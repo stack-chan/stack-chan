@@ -1,4 +1,5 @@
 /* Headless host for the mcsim screen ABI. Test-only, never included in firmware. */
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <stdint.h>
@@ -8,13 +9,14 @@
 static double interval;
 static gint64 deadline;
 static int frames;
+static int captureLimit = 128;
 static const char *output;
 static void noop(txScreen *screen) { (void)screen; }
 static void changed(txScreen *screen) {
   uint32_t hash = 2166136261u;
   for (int i = 0; i < screen->width * screen->height * 4; i++) hash = (hash ^ screen->buffer[i]) * 16777619u;
   printf("FRAME %08x\n", hash);
-  if (frames < 128) {
+  if (frames < captureLimit) {
     char path[4096];
     snprintf(path, sizeof(path), "%s/frame-%03d.rgba", output, frames);
     FILE *file = fopen(path, "wb");
@@ -31,7 +33,10 @@ static void stop(txScreen *screen) { (void)screen; interval = 0; }
 static void abortScreen(txScreen *screen, int status) {
   (void)screen; fprintf(stderr, "SIMULATOR ABORT %d\n", status); exit(1);
 }
-static void post(txScreen *screen, char *message, int size) { (void)screen; (void)message; (void)size; }
+static void post(txScreen *screen, char *message, int size) {
+  (void)screen;
+  if (size == 0) printf("POST %s\n", message);
+}
 static gboolean tick(gpointer data) {
   txScreen *screen = data;
   if (interval && g_get_monotonic_time() >= deadline) {
@@ -42,9 +47,15 @@ static gboolean tick(gpointer data) {
 }
 static gboolean finish(gpointer loop) { g_main_loop_quit(loop); return G_SOURCE_REMOVE; }
 int main(int argc, char **argv) {
-  if (argc < 3 || argc > 5) return 2;
-  int rotation = argc == 5 ? atoi(argv[4]) : 0;
+  if (argc < 3 || argc > 6) return 2;
+  int rotation = argc >= 5 ? atoi(argv[4]) : 0;
   if (rotation != 0 && rotation != 90 && rotation != 180 && rotation != 270) return 2;
+  if (argc == 6) {
+    char *end;
+    long limit = strtol(argv[5], &end, 10);
+    if (*end != '\0' || limit < 1 || limit > INT_MAX) return 2;
+    captureLimit = (int)limit;
+  }
   output = argv[2];
   void *library = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
   if (!library) { fprintf(stderr, "%s\n", dlerror()); return 2; }

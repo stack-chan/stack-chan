@@ -167,6 +167,7 @@ const balloonAndSpeakFeature: ModFeature<DefaultBehaviorDeps, DefaultBehaviorFea
 const handGestureFeature = createHandGestureFeature<DefaultBehaviorDeps>(({ robot }) => ({
   setHandAnimation: (animation) => robot.ui.setHandAnimation(animation),
   closeDrawer: () => robot.ui.closeDrawer(),
+  localize,
   addDrawerButton: (button) => {
     robot.drawer.addDrawerButton({
       key: button.key,

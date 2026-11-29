@@ -171,13 +171,17 @@ equal(
 const handsButton = buttons.find((button) => button.key === 'handAnimation')
 equal(handsButton?.kind, 'choice', 'hands should be exposed as a hierarchical option menu')
 equal(handsButton?.value, 'none', 'hands should start with no animation')
-equal(handsButton?.options?.length, 4, 'hands should expose every animation mode')
 equal(handsButton?.options?.[0]?.label, '無し', 'the first hand option should hide the hands')
 equal(handsButton?.options?.[1]?.label, 'グーチョキパー', 'the hand menu should expose rock-paper-scissors')
 equal(handsButton?.options?.[2]?.label, '拍手', 'the hand menu should expose clapping')
 equal(handsButton?.options?.[3]?.label, '考え中', 'the hand menu should expose thinking')
 equal(selectedHandAnimations[0], 'none', 'hands should initially be hidden through the typed UI API')
 const handAnimations = ['none', 'rock-paper-scissors', 'clap', 'thinking'] as const
+equal(
+  handsButton?.options?.map(({ value }) => value).join(','),
+  handAnimations.join(','),
+  'the drawer should expose every animation mode in order',
+)
 const drawerCloseCountBeforeHandSelections = drawerCloseCount
 for (const animation of handAnimations) {
   const selectionCount = selectedHandAnimations.length

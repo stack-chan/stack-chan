@@ -37,9 +37,10 @@ Rows, from top to bottom:
 
 `hands-source-right.png` is the five-row authoring sheet assembled from the
 built-in image generation results. `hands-source-right-alpha.png` is the same
-five-row source after chroma-key removal. The side-open artwork was generated
-separately, then appended as row 5 so source rows and runtime state rows use the
-same order.
+five-row source after chroma-key removal. The fifth source row records the
+original side-open artwork. The Node.js generator replaces both runtime
+side-open rows with a foreshortened `open/up` hand rotated in eight directions.
+The downward variant is the horizontal open hand used for bongos.
 The left-hand rows are generated from the right-hand rows. The direction is
 remapped before mirroring so that, for example, both `right/up-right` and
 `left/up-right` still gesture toward the upper right.
@@ -60,6 +61,10 @@ python "${CODEX_HOME:-$HOME/.codex}/skills/.system/imagegen/scripts/remove_chrom
 python host/modules/ui/components/hands/tools/build-static-atlas.py \
   host/modules/ui/components/hands/assets/hands-source-right-alpha.png \
   host/modules/ui/components/hands/assets
+
+node host/modules/ui/components/hands/tools/build-side-open-atlas.mjs
 ```
+
+Run the Node.js command on the existing atlas to regenerate just the side-open rows.
 
 The source generation prompt is recorded in `generation-prompt.md`.

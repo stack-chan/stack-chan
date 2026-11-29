@@ -1,0 +1,14 @@
+{
+  "service": {
+    "uuid": "15190001-12F4-C226-88ED-2AC5579F2A85",
+    "characteristics": {
+      "nonOwner": {
+        "uuid": "8E0C0001-1D68-FB92-BF61-48377421680E",
+        "maxBytes": 66,
+        "type": "ArrayBuffer",
+        "permissions": "write",
+        "properties": "write,indicate"
+      }
+    }
+  }
+}

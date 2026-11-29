@@ -1,0 +1,24 @@
+name: Find Hub CoreS3 prototype
+on:
+  pull_request:
+    paths:
+      - firmware/experiments/find-hub/**
+      - .github/workflows/find-hub-poc.yml
+permissions:
+  contents: read
+jobs:
+  cores3:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: Test protocol and build standalone firmware
+        working-directory: firmware
+        shell: bash
+        run: |
+          source "$HOME/.local/share/xs-dev-export.sh"
+          node --test experiments/find-hub/*.test.mjs
+          git -C "$MODDABLE" apply "$PWD/experiments/find-hub/privacy-moddable.patch"
+          npm run build -- --manifest=experiments/find-hub/manifest.json

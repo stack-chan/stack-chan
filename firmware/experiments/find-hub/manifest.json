@@ -1,0 +1,28 @@
+{
+  "build": { "NAME": "stack-chan-host" },
+  "include": [
+    "../../host/platforms/core_s3_audioout/manifest.select.json",
+    "$(MODDABLE)/examples/manifest_base.json",
+    "$(MODDABLE)/examples/manifest_piu.json",
+    "$(MODULES)/files/preference/manifest.json",
+    "$(MODULES)/network/ble/manifest_server.json",
+    "$(MODULES)/embedded/crypt/random/manifest.json",
+    "$(MODULES)/pins/i2s/manifest.json",
+    "./crypto-manifest.json"
+  ],
+  "modules": {
+    "main": "./main",
+    "beacon": "./beacon",
+    "pairing": "./pairing",
+    "dult": "./dult",
+    "privacy": "./privacy",
+    "findhub-store": "./owner-store",
+    "findhub-speaker": "./ring-speaker"
+  },
+  "ble": { "*": ["./bleservices/*"] },
+  "resources": { "*-mask": ["$(MODDABLE)/examples/assets/fonts/OpenSans-Regular-16"] },
+  "creation": { "stack": 2048 },
+  "config": { "startupSound": false }
+}
+
+

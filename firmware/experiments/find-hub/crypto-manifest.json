@@ -1,0 +1,16 @@
+{
+  "include": "$(MODULES)/crypt/digest/manifest.json",
+  "modules": {
+    "*": [
+      "$(MODULES)/crypt/arith/ec",
+      "$(MODULES)/crypt/arith/ecp",
+      "$(MODULES)/crypt/arith/modular",
+      "$(MODULES)/crypt/arith/xsBigIntEx",
+      "$(MODULES)/crypt/bin/bin",
+      "$(MODULES)/crypt/etc/hmac"
+    ],
+    "find-hub/crypto": "./crypto",
+    "find-hub/crypto-moddable": "./crypto-moddable",
+    "find-hub/vectors": "./vectors"
+  }
+}

@@ -54,6 +54,11 @@ test('sound completion belongs to initiating connection and stale callbacks are 
   h.service.disconnect(4)
   h.finish()
   assert.equal(h.replies.length, 7)
+  h.service.identify()
+  h.write(0x300)
+  h.service.stopByUser()
+  assert.deepEqual(h.replies.at(-1), [4, 3, 3])
+  assert.equal(h.write(0x404)[1], 5)
 })
 
 test('malformed commands and missing registered product data do not activate sound', () => {

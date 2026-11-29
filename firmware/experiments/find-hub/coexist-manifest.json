@@ -1,0 +1,13 @@
+{
+  "include": [
+    "./manifest.json",
+    "$(MODULES)/network/ble/manifest_client.json",
+    "$(MODULES)/embedded/network/interface/wifi/manifest.json"
+  ],
+  "modules": { "setup/find-hub-coexist": "./coexist" },
+  "platforms": {
+    "esp32": {
+      "esp32Config": { "CONFIG_ESP_COEX_SW_COEXIST_ENABLE": "y" }
+    }
+  }
+}

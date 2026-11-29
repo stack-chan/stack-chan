@@ -12,7 +12,8 @@ export function checkCryptoVectors(crypto) {
   // Google Fast Pair, Cryptographic Test Cases (public fixture keys only).
   // https://developers.google.com/nearby/fast-pair/specifications/appendix/cryptotestcases
   check('SHA-256', crypto.sha256(bytes('112233445566')), 'bb000ddd92a0a2a346f0b531f278af06e370f86932ccafccc892d68d350f80f8')
-  const key = bytes('a0baf0bb951ff7b6cf5e3f4561c3321d')
+  // Exercise nonzero byte offsets, as in values parsed directly from GATT.
+  const key = bytes('00a0baf0bb951ff7b6cf5e3f4561c3321dff').subarray(1, 17)
   const plain = 'f30f4e786c59a7bbf3873b5a49ba97ea'
   const cipher = 'ac9a16f0953a3f223dd10cf536e09e9c'
   check('AES encrypt', crypto.aesEncrypt(key, bytes(plain)), cipher)
@@ -24,6 +25,13 @@ export function checkCryptoVectors(crypto) {
     bytes('36ac682c508215668fbefe247d01d5eb96e6318e855b2d64b5195d38ee7e37be1838c0b948c3f75520e07e70f07291419ace2d28143c5adb2dbd98ee3c8e4fbf'))
   check('ECDH', shared, '9dade4f86ac3488bbac2ac34b5fe68a0ee5a6706f543d9061ad57889498ae6ba')
   check('Fast Pair AES key', crypto.sha256(shared).subarray(0, 16), 'b07f1f17c236cbd33523c515f350ae57')
+  let rejected = false
+  try {
+    crypto.ecdh(shared, new Uint8Array(64))
+  } catch {
+    rejected = true
+  }
+  if (!rejected) throw new Error('Find Hub crypto self-test: invalid peer point')
 
   // Separate fixtures generated using OpenSSL secp160r1 with the test EIK 00..1f.
   const eik = Uint8Array.from({ length: 32 }, (_, i) => i)

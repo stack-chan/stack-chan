@@ -4,13 +4,14 @@ CoreS3 に単独で書き込む実験用ファームウェア。標準 Host の�
 
 ## セットアップ
 
-Moddable 10.1.1 と、このリポジトリの ESP32 用開発環境を使用する。以下は X1 のシェルで `firmware/` をカレントディレクトリにした例。SDK パッチは専用の SDK チェックアウトに適用する。
+Moddable 10.1.1 と、このリポジトリの ESP32 用開発環境を使用する。以下は Bash で `firmware/` をカレントディレクトリにした例。SDK パッチは専用の SDK チェックアウトに適用する。
 
 ```sh
 npm ci
-node --test experiments/find-hub/*.test.mjs
+node --experimental-vm-modules --test experiments/find-hub/*.test.mjs
 git -C "$MODDABLE" apply --check "$PWD/experiments/find-hub/privacy-moddable.patch"
 git -C "$MODDABLE" apply "$PWD/experiments/find-hub/privacy-moddable.patch"
+git -C "$MODDABLE" apply "$PWD/experiments/find-hub/beacon-att-moddable.patch"
 npm run build -- --manifest=experiments/find-hub/manifest.json
 # 接続した M5StackChan のポートを確認してから実行
 npm run deploy -- --manifest=experiments/find-hub/manifest.json --port=/dev/ttyACM1
@@ -38,7 +39,7 @@ Google に組み込み機器として device proposal を提出し、専用 Mode
 | Enable radio | 未登録なら 5 分間の受付。資格情報を持たないビルドはローカル GATT 検査用 |
 | Disable radio | 広告を停止。所有者情報は保持し、再起動後も停止 |
 | Test / stop sound | 本体で試聴、または鳴動中に停止 |
-| Hold 2s: identify | 識別モードを 5 分間開く |
+| Identify を 2 秒長押しし、10 秒以内にもう一度 2 秒長押し | 識別モードを 5 分間開く |
 | Hold 3s: allow key recovery | 認証付き EIK 復旧を 60 秒間許可 |
 | Hold 5s: erase owner | EIK、アカウント鍵、保存したアドレスを消去して無線を停止 |
 
@@ -55,3 +56,17 @@ EIK とアカウント鍵は正規 Seeker が発行し、デバイスは認証�
 ## 先行実装
 
 GoogleFindMyTools の ESP32 実装と暗号モジュールを調査した。同プロジェクトは実験的なネットワーククライアントと独自のデバイス登録経路も提供する。この PoC のプロビジョニングは Google 公開の Fast Pair / Beacon Actions 仕様に基づく。[GoogleFindMyTools](https://github.com/leonboe1/GoogleFindMyTools) · [公式暗号テストケース](https://developers.google.com/nearby/fast-pair/specifications/appendix/cryptotestcases)
+
+## 検証記録（2026-11-29、NucBox）
+
+| 対象 | 得られた結果 |
+| --- | --- |
+| Node.js | プロトコル・UI・模擬ストレージを検査。チャレンジ失効、再起動相当の再読み込み、識別許可、鳴動、モーションアラーム、無線の停止を含む |
+| XS の暗号処理 | Windows ネイティブ XS で実装本体をリンクして実行。SHA-256、AES、HMAC、P-256 ECDH は Google の公開ベクトルと一致。secp160r1 の EID とマスクは OpenSSL で作った独立ベクトルと一致 |
+| ESP32 のビルド前段 | CoreS3 用 makefile と GATT テーブルを生成。2 サービス・5 特性。主要 JS モジュールは XS バイトコードへコンパイル成功 |
+| ローカルの最終リンク | SDK が要求する ESP-IDF 6.1 に対し、NucBox の IDF は 6.0.2。インストール済み Xtensa コンパイラも Windows エラー 623 で起動できず |
+| OTA / 無線・実機 | USB 確認時に CoreS3 は未接続。電波上のパケット、Android 登録・探索・鳴動、実機 NVS、音圧、IMU 感度、長時間稼働、CPU・ヒープ・消費電力の実測値は未取得 |
+
+Windows XS の再現は `node scripts/run-mcconfig.mjs -m -p x-cli-win -t build experiments/find-hub/crypto-xs/manifest.json`、続いて `dist/bin/win/release/findhub-crypto-check.exe` を実行する。BLE スキャンと Wi-Fi の競合を検査する別ビルドの手順は [coexist.md](coexist.md) にある。
+
+標準 SDK の BLEServer、GATT 生成、暗号・楕円曲線演算、Preference、Piu、AudioOut を利用した。SDK 向け差分は、NimBLE の NRPA 指定と、対象特性で JS の検証結果を ATT ステータスとして返す処理の 2 点。両パッチの適用を 10.1.1 のソースで確認した。長いフラッシュ書き込み中の ATT 待ち時間と通知の順序は実機で確認する必要がある。

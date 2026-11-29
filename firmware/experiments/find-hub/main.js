@@ -7,7 +7,7 @@ import Random from 'embedded:crypt/random'
 import Time from 'time'
 import Timer from 'timer'
 import { BeaconActions } from 'beacon'
-import { Dult } from 'dult'
+import { Dult, DultMotion } from 'dult'
 import { FastPair, accountData } from 'pairing'
 import { Rotation } from 'privacy'
 import { OwnerStore } from 'findhub-store'
@@ -56,6 +56,8 @@ let radio
 let needsSync = !!store.beacon
 let accountDeadline = 0
 let recoveryUntil = 0
+let confirmIdentifyUntil = 0
+let motionDue = Preference.get(domain, 'motionDue')
 let status
 let toggle
 let stateText = vectorsPassed ? 'Crypto self-test passed / radio off' : 'Crypto self-test FAILED / radio off'
@@ -73,6 +75,7 @@ function disable() {
   radio = undefined
   active?.shutdown()
   recoveryUntil = 0
+  confirmIdentifyUntil = 0
   speaker.stop()
   show('Radio off')
 }
@@ -82,6 +85,8 @@ function resetOwner() {
   store.saveBeacon(undefined)
   needsSync = false
   accountDeadline = 0
+  motionDue = undefined
+  Preference.delete(domain, 'motionDue')
   show('Owner cleared / radio off')
 }
 
@@ -95,7 +100,33 @@ class Accessory extends BLEServer {
     this.fpRotation = new Rotation(random)
     this.pairUntil = now() + 300000
     this.identity = new Uint8Array(this.localAddress).reverse()
+    const IMU = globalThis.device?.sensor?.IMU
+    this.motion = new DultMotion({
+      random: () => new DataView(random(4).buffer).getUint32(0) / 0x100000000,
+      sample: () => {
+        if (!this.imu) {
+          this.imu = new IMU({})
+          Timer.delay(30)
+        }
+        return this.imu.sample().accelerometer
+      },
+      sleep: () => {
+        this.imu?.close()
+        this.imu = undefined
+      },
+      ring: () => {
+        if (speaker.audio) return true
+        if (!speaker.start('motion', 1000)) throw new Error('Motion alert sound unavailable')
+        return true
+      },
+      saveDue: seconds => {
+        if (seconds === undefined) Preference.delete(domain, 'motionDue')
+        else Preference.set(domain, 'motionDue', seconds)
+        motionDue = seconds
+      },
+    })
     this.dult = new Dult({
+      motionReady: () => typeof IMU === 'function',
       modelId: modelID,
       manufacturer: new Uint8Array(ArrayBuffer.fromString(settings.manufacturer ?? '')),
       model: new Uint8Array(ArrayBuffer.fromString(settings.model ?? '')),
@@ -112,7 +143,10 @@ class Accessory extends BLEServer {
         identifier.set(crypto.hmac(crypto.sha256(derivation).slice(0, 8), first).slice(0, 8), 10)
         return identifier
       },
-      startSound: (ms, done) => speaker.start('dult', ms, done),
+      startSound: (ms, done) => {
+        speaker.stop('motion')
+        return speaker.start('dult', ms, done)
+      },
       stopSound: () => speaker.stop('dult'),
       indicate: (connection, bytes) => {
         if (connection === this.connection) this.send('nonOwner', bytes, true)
@@ -142,6 +176,7 @@ class Accessory extends BLEServer {
       })
     }
     this.tryPublish(true)
+    if (radio === this) globalThis.startFindHubCoexistence?.()
   }
 
   tryPublish(force = false) {
@@ -173,11 +208,13 @@ class Accessory extends BLEServer {
     }
 
     const state = store.beacon
-    const sync = state && needsSync
+    // The owner may be out of range when a lost tracker reboots. Keep sending
+    // location frames while also advertising the owner's clock-sync filter.
+    const sync = state && needsSync && Math.floor(now() / 1000) % 5 === 4
     if (!state && !store.keys.length && now() >= this.pairUntil) { disable(); return }
-    // Keep the address fixed while an unprovisioned Seeker writes the EIK.
-    if (!state && store.keys.length && this.address && this.mode === 'account' && !force) return
-    const current = (sync ? this.fpRotation : this.rotation).update(clock(), !!state?.protection && !sync,
+    // Keep the same address throughout discovery and while the Seeker writes the EIK.
+    if (!state && this.address && this.mode === (store.keys.length ? 'account' : 'discoverable') && !force) return
+    const current = (sync && state.protection ? this.fpRotation : this.rotation).update(clock(), !!state?.protection && !sync,
       !sync && state?.protection ? store.address : undefined)
     const mode = state && !sync ? 'beacon' : store.keys.length ? 'account' : 'discoverable'
     if (!force && !current.changed && this.mode === mode) return
@@ -186,20 +223,31 @@ class Accessory extends BLEServer {
     let uuid = fpUUID
     if (mode === 'beacon') {
       uuid = fhnUUID
-      this.currentEid = crypto.eid(state.eik, current.eidTime)
+      if (!this.currentEid || this.eidTime !== current.eidTime || this.eidKey !== state.eik) {
+        this.currentEid = crypto.eid(state.eik, current.eidTime)
+        this.eidTime = current.eidTime
+        this.eidKey = state.eik
+      }
       data = encodeAdvertisement(this.currentEid, state.protection).subarray(7)
       if (state.protection && (!store.address || current.addressSince !== store.address.addressSince ||
           !current.address.every((byte, i) => byte === store.address.address[i]))) {
         store.saveAddress(current)
       }
     } else if (mode === 'account') {
-      data = accountData(store.keys, random(2), crypto)
+      if (this.filterAddress !== current.address || this.filterKeys !== store.keys) {
+        this.filter = accountData(store.keys, random(2), crypto)
+        this.filterAddress = current.address
+        this.filterKeys = store.keys
+      }
+      data = this.filter
     } else {
       data = modelID
     }
-    if (!(mode === 'account' && !state && this.address)) this.address = current.address
+    if (state || !this.address) this.address = current.address
+    const advertisingData = { flags: 6, serviceDataUUID16: { uuid, data } }
+    if (mode !== 'beacon') advertisingData.txPowerLevel = power
     this.startPrivateAdvertising({
-      advertisingData: { flags: 6, serviceDataUUID16: { uuid, data } },
+      advertisingData,
       interval: mode === 'discoverable' ? { min: 160, max: 160 } : { min: 256, max: 256 },
     }, this.address.buffer)
     this.mode = mode
@@ -211,6 +259,11 @@ class Accessory extends BLEServer {
     this.connection = connection
     this.stopAdvertising()
     show('BLE connected')
+  }
+
+  onAuthenticated() {
+    // This locator performs only application-layer Fast Pair. End unsolicited SMP sessions.
+    if (radio === this) this.disconnect()
   }
 
   onDisconnected() {
@@ -294,6 +347,7 @@ class Accessory extends BLEServer {
     this.beacon?.disconnect()
     this.pair?.disconnect()
     this.dult?.reset()
+    this.motion?.suspend()
     this.stopAdvertising()
     if (this.connection !== undefined) this.disconnect()
     this.close()
@@ -333,11 +387,19 @@ export default new Application(null, {
       row('Test / stop sound', () => {
         if (!speaker.audio) { speaker.start('local', 1000); return }
         radio?.beacon?.stopRing()
-        radio?.dult?.reset()
+        radio?.dult?.stopByUser()
         speaker.stop()
       }),
-      row('Hold 2s: identify', () => {
-        if (store.beacon && radio?.dult) { radio.dult.identify(); show('Identify mode / 5 minutes') }
+      row('Hold twice: identify', () => {
+        if (!store.beacon || !radio?.dult) return
+        if (now() >= confirmIdentifyUntil) {
+          confirmIdentifyUntil = now() + 10000
+          show('Hold Identify again within 10s')
+        } else {
+          confirmIdentifyUntil = 0
+          radio.dult.identify()
+          show('Identify mode / 5 minutes')
+        }
       }, 2000),
       row('Hold 3s: allow key recovery', () => {
         if (store.beacon && radio) { recoveryUntil = now() + 60000; show('Key recovery / 60 seconds') }
@@ -353,8 +415,19 @@ Timer.repeat(() => {
     checkpoint = clock()
     Preference.set(domain, 'clock', checkpoint)
   }
+  try {
+    radio?.motion?.tick(clockBase * 1000 + now(), !!store.beacon?.protection, motionDue)
+  } catch {
+    disable()
+    show('Motion alert unavailable / radio off')
+  }
   radio?.tryPublish()
-}, 1000)
+}, 500)
 if (Preference.get(domain, 'enabled') && store.beacon) enable()
+
+
+
+
+
 
 

@@ -69,7 +69,7 @@ export class BeaconActions {
     if (!ring) return
     this.ringing = undefined
     this.io.silence()
-    if (ring.connected) this.io.notify(this.signed(ring.key, ring.challenge, 5, Uint8Array.of(reason, 0, 0, 0)))
+    if (reason !== null && ring.connected) this.io.notify(this.signed(ring.key, ring.challenge, 5, Uint8Array.of(reason, 0, 0, 0)))
   }
 
   ring(key, challenge, data) {
@@ -144,13 +144,13 @@ export class BeaconActions {
         if (!io.ready()) fail(UNAUTHENTICATED)
         const eik = crypto.aesDecrypt(key, data.subarray(0, 32))
         this.save({ eik, protection: state?.protection ?? false, skipRingAuth: state?.skipRingAuth ?? false })
-        this.stopRing()
+        this.stopRing(null)
         break
       }
       case 3:
         if (!matchesEik(data)) fail(UNAUTHENTICATED)
         this.save(undefined)
-        this.stopRing()
+        this.stopRing(null)
         break
       case 4:
         if (!io.recoveryConsent()) fail(NO_CONSENT)

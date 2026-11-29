@@ -33,6 +33,14 @@ export class Dult {
     if (this.sound?.connection === connection) this.sound.connection = undefined
   }
 
+  stopByUser() {
+    const sound = this.sound
+    if (!sound) return
+    this.sound = undefined
+    this.io.stopSound()
+    if (sound.connection !== undefined) this.io.indicate(sound.connection, frame(SOUND_COMPLETED))
+  }
+
   reset() {
     this.identifiedAt = undefined
     if (this.sound) {

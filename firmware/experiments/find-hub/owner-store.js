@@ -8,13 +8,20 @@ const key = 'owner-v1'
 export class OwnerStore {
   constructor() {
     const raw = Preference.get(domain, key)
-    const record = raw === undefined ? {} : JSON.parse(raw)
-    this.keys = (record.keys ?? []).map(value => Uint8Array.from(value))
-    this.beacon = record.beacon && { ...record.beacon, eik: Uint8Array.from(record.beacon.eik) }
-    this.address = record.address && { ...record.address, address: Uint8Array.from(record.address.address) }
-    if (this.keys.length > 10 || this.keys.some(k => k.length !== 16 || k[0] !== 4) ||
-        (this.beacon && (!this.keys.length || this.beacon.eik.length !== 32))) {
-      throw new Error('Invalid owner record')
+    try {
+      const record = raw === undefined ? {} : JSON.parse(raw)
+      this.keys = (record.keys ?? []).map(value => Uint8Array.from(value))
+      this.beacon = record.beacon && { ...record.beacon, eik: Uint8Array.from(record.beacon.eik) }
+      this.address = record.address && { ...record.address, address: Uint8Array.from(record.address.address) }
+      if (this.keys.length > 10 || this.keys.some(k => k.length !== 16 || k[0] !== 4) ||
+          (this.beacon && (!this.keys.length || this.beacon.eik.length !== 32))) {
+        throw new Error('Invalid owner record')
+      }
+    } catch {
+      this.keys = []
+      this.beacon = undefined
+      this.address = undefined
+      this.locked = true
     }
   }
 
@@ -26,6 +33,7 @@ export class OwnerStore {
     }
     if (keys.length) Preference.set(domain, key, JSON.stringify(record))
     else Preference.delete(domain, key)
+    this.locked = false
     this.keys = keys
     this.beacon = beacon
     this.address = address
@@ -47,3 +55,4 @@ export class OwnerStore {
     this.commit(this.keys, this.beacon, address)
   }
 }
+

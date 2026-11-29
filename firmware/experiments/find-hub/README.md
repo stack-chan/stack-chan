@@ -65,7 +65,7 @@ GoogleFindMyTools の ESP32 実装と暗号モジュールを調査した。同�
 | XS の暗号処理 | Windows ネイティブ XS で実装本体をリンクして実行。SHA-256、AES、HMAC、P-256 ECDH は Google の公開ベクトルと一致。secp160r1 の EID とマスクは OpenSSL で作った独立ベクトルと一致 |
 | ESP32 のビルド前段 | CoreS3 用 makefile と GATT テーブルを生成。2 サービス・5 特性。主要 JS モジュールは XS バイトコードへコンパイル成功 |
 | ローカルの最終リンク | SDK が要求する ESP-IDF 6.1 に対し、NucBox の IDF は 6.0.2。インストール済み Xtensa コンパイラも Windows エラー 623 で起動できず |
-| OTA / 無線・実機 | USB 確認時に CoreS3 は未接続。電波上のパケット、Android 登録・探索・鳴動、実機 NVS、音圧、IMU 感度、長時間稼働、CPU・ヒープ・消費電力の実測値は未取得 |
+| USB・実機 | COM6 に Espressif USB Serial/JTAG (303A:1001) を確認。esptool と pySerial はポートを開く段階で Windows エラー 5（アクセス拒否）。書き込み前に停止。電波上のパケット、Android 登録・探索・鳴動、実機 NVS、音圧、IMU 感度、長時間稼働、CPU・ヒープ・消費電力の実測値は未取得 |
 
 Windows XS の再現は `node scripts/run-mcconfig.mjs -m -p x-cli-win -t build experiments/find-hub/crypto-xs/manifest.json`、続いて `dist/bin/win/release/findhub-crypto-check.exe` を実行する。BLE スキャンと Wi-Fi の競合を検査する別ビルドの手順は [coexist.md](coexist.md) にある。
 

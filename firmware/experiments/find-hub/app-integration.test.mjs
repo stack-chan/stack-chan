@@ -5,13 +5,13 @@ import vm from 'node:vm'
 
 // Execute the app with its actual UI callbacks and persistence, backed by
 // in-memory peripherals. Over-the-air behaviour is checked by inspect_gatt.py.
-async function boot(preferences = new Map(), selfTestPasses = true) {
+async function boot(preferences = new Map(), selfTestPasses = true, registered = false) {
   let ms = 0
   let server
   let repeat
   const sounds = []
   const timers = new Map()
-  const context = vm.createContext({ Uint8Array, DataView, ArrayBuffer, trace() {} })
+  const context = vm.createContext({ Uint8Array, DataView, ArrayBuffer, trace() {}, device: { sensor: { IMU: class {} } } })
   class BufferWithString extends ArrayBuffer {
     static fromString(text) { return Uint8Array.from(Buffer.from(text)).buffer }
   }
@@ -22,7 +22,8 @@ async function boot(preferences = new Map(), selfTestPasses = true) {
     hit() { return true }
   }
   class Server {
-    constructor() { server = this; this.localAddress = new ArrayBuffer(6) }
+    constructor() { server = this; this.localAddress = new ArrayBuffer(6); this.writeAuthorizationEnabled = registered }
+    startPrivateAdvertising(options, address) { this.startAdvertising(options); this.addressBytes = new Uint8Array(address) }
     startAdvertising(options) { this.ad = options.advertisingData }
     stopAdvertising() { delete this.ad }
     close() { this.closed = true }
@@ -31,9 +32,11 @@ async function boot(preferences = new Map(), selfTestPasses = true) {
   const imports = {
     'bleserver': { default: Server },
     'btutils': { uuid: ([str]) => str },
-    'mc/config': { default: {} },
+    'mc/config': { default: registered ? { findHub: {
+      modelId: '000000', antiSpoofingKey: '01'.repeat(32), manufacturer: 'Fixture', model: 'Fixture', calibratedPower: -10,
+    } } : {} },
     'piu/MC': { Application: View, Behavior: class {}, Column: View, Label: View, Skin: View, Style: View },
-    'embedded:crypt/random': { default: class { read(n) { return new ArrayBuffer(n) } } },
+    'embedded:crypt/random': { default: class { counter = 0; read(n) { return new Uint8Array(n).fill(++this.counter).buffer } } },
     'time': { default: { get ticks() { return ms }, delta: (a, b) => b - a } },
     'timer': { default: {
       repeat(cb) { repeat = cb },
@@ -50,7 +53,10 @@ async function boot(preferences = new Map(), selfTestPasses = true) {
       close() { sounds.push(false) }
       enqueue() {}
     } },
-    'find-hub/crypto-moddable': { default: {} },
+    'find-hub/crypto-moddable': { default: {
+      eid: () => ({ identifier: new Uint8Array(20), flagMask: 97 }),
+      sha256: () => new Uint8Array(32),
+    } },
     'find-hub/vectors': { checkCryptoVectors() { if (!selfTestPasses) throw new Error('mismatch') } },
   }
   const aliases = {
@@ -126,4 +132,42 @@ test('a failed power-on crypto self-test prevents radio use', async () => {
   app.tap('Enable radio')
   assert.equal(app.server, undefined)
   assert.equal(app.status(), 'Crypto self-test FAILED / radio off')
+})
+
+
+test('a separated tracker resumes its saved address and keeps beaconing during postboot clock sync', async () => {
+  const address = [8, 7, 6, 5, 4, 3]
+  const prefs = new Map([
+    ['enabled', true],
+    ['owner-v1', JSON.stringify({
+      keys: [[4, ...Array(15).fill(1)]], beacon: { eik: Array(32).fill(2), protection: true },
+      address: { address, addressSince: 0 },
+    })],
+  ])
+  const app = await boot(prefs, true, true)
+  app.server.onReady()
+  assert.deepEqual([...app.server.addressBytes], address)
+  assert.equal(app.server.ad.serviceDataUUID16.uuid, 'FEAA')
+  assert.equal(app.server.ad.serviceDataUUID16.data[0], 0x41)
+  app.advance(4000)
+  assert.notDeepEqual([...app.server.addressBytes], address)
+  assert.equal(app.server.ad.serviceDataUUID16.uuid, 'FE2C')
+  app.advance(1000)
+  assert.deepEqual([...app.server.addressBytes], address)
+  assert.equal(app.server.ad.serviceDataUUID16.uuid, 'FEAA')
+  app.tap('Disable radio')
+  assert.equal((await boot(prefs, true, true)).server, undefined)
+  assert.ok(prefs.has('owner-v1'))
+})
+
+test('a corrupt owner record keeps the radio off until it is erased locally', async () => {
+  const prefs = new Map([['owner-v1', 'bad record'], ['enabled', true]])
+  const app = await boot(prefs)
+  app.tap('Enable radio')
+  assert.equal(app.server, undefined)
+  assert.equal(prefs.get('owner-v1'), 'bad record')
+  app.tap('Hold 5s: erase owner', 5000)
+  app.tap('Enable radio')
+  app.server.onReady()
+  assert.equal(app.status(), 'Local GATT test / no beacon')
 })

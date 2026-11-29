@@ -62,6 +62,8 @@ let status
 let toggle
 let stateText = vectorsPassed ? 'Crypto self-test passed / radio off' : 'Crypto self-test FAILED / radio off'
 
+if (store.locked) stateText = 'Owner record unreadable / hold Erase'
+
 function show(text) {
   if (stateText !== text) trace('[Find Hub] ' + text + '\n')
   stateText = text
@@ -155,8 +157,15 @@ class Accessory extends BLEServer {
     this.beacon = new BeaconActions({
       crypto, now, clock, nonce: () => random(8),
       load: () => store.beacon,
-      save: state => store.saveBeacon(state),
-      accountKeys: () => store.keys, ready: () => this.canProvision(),
+      save: state => {
+        if (state && !store.beacon) {
+          checkpoint = clock()
+          Preference.set(domain, 'clock', checkpoint)
+        }
+        store.saveBeacon(state)
+      },
+      accountKeys: () => store.keys,
+      ready: () => this.canProvision() && (!!store.beacon || now() < accountDeadline),
       recoveryConsent: () => now() < recoveryUntil,
       calibratedPower: power, eid: () => this.currentEid?.identifier ?? crypto.eid(store.beacon.eik, clock()).identifier,
       ring: (ds, done) => {
@@ -356,6 +365,7 @@ class Accessory extends BLEServer {
 
 function enable() {
   if (radio) return
+  if (store.locked) { show('Owner record unreadable / hold Erase'); return }
   if (!vectorsPassed) { show('Crypto self-test FAILED / radio off'); return }
   radio = new Accessory({ authorizeWrite: 'beaconActions' })
   Preference.set(domain, 'enabled', true)
@@ -424,6 +434,7 @@ Timer.repeat(() => {
   radio?.tryPublish()
 }, 500)
 if (Preference.get(domain, 'enabled') && store.beacon) enable()
+
 
 
 

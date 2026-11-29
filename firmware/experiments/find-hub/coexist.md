@@ -13,8 +13,8 @@ count and the Wi-Fi state. It does not retain discovered addresses or names.
 
 1. Place one known advertising device nearby, tap Enable radio and record
    the serial log. The scanner listens for 10 ms every 100 ms.
-2. From X1 on the same LAN, run
-   `ping -c 15 <IPv4-address-from-the-serial-log>`.
+2. From NucBox on the same LAN, run
+   `ping -n 15 <IPv4-address-from-the-serial-log>` on Windows.
 3. During those pings, run
    `python experiments/find-hub/inspect_gatt.py <current-accessory-BLE-address>`.
 4. Record the ping replies, GATT result and increase in advertisement counts

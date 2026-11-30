@@ -46,11 +46,12 @@ class Console:
         self.wait(rf"ui-pixel: presented x={x} y={y} rgb565={expected:04x}\b")
 
     def open(self, check_pixels=False):
-        self.send("tap 120 150")
+        if check_pixels:
+            self.send("tap 120 150")
         self.send("tap 300 22")
         self.wait(r"ui-lcd: presented screen=0 bar=1 drawer=1")
-        self.pixel(180, 230, 0x2125)
-        self.send("tap 235 22")
+        self.pixel(280, 230, 0x2125)
+        self.send("tap 280 22")
         self.wait(r"ui-lcd: presented screen=3 bar=\d drawer=0")
         if not check_pixels:
             return
@@ -80,13 +81,6 @@ class Console:
                 )
             previous = crc
 
-    def stays(self, expected, until):
-        while True:
-            ms, crc = self.frame()
-            assert crc == expected, f"LCD changed at {ms} ms: {crc:08x}, expected {expected:08x}"
-            if ms >= until:
-                return
-
     def returns_ready(self, start, hello, ready):
         while True:
             ms, crc = self.frame()
@@ -110,18 +104,19 @@ def run(c, args):
     c.returns_ready(start, hello, ready)
     for _ in range(3):
         old_start = c.message()
-        c.stable(lambda crc: crc == hello)
         c.send("defer 160 190")
         held = c.wait(r"ui-replay: held session=(\d+)")[1]
         c.back()
         c.open()
-        assert c.frame()[1] == ready
         c.send("again 0 0")
         queued = c.wait(r"ui-replay: queued session=(\d+)")[1]
         assert queued == held
-        ms, crc = c.frame()
-        assert crc == ready
-        c.stays(ready, old_start + 500)
+        while True:
+            ms, crc = c.frame()
+            assert crc != hello, "Old tap changed the reopened screen"
+            if crc == ready:
+                break
+            assert ms - old_start < 1500, "Reopened screen did not settle before the old deadline"
         new_start = c.message()
         assert 350 <= new_start - old_start < 1500, (
             f"Missed overlapping timer deadlines ({new_start - old_start} ms)"

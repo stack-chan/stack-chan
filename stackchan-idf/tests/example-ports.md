@@ -2,9 +2,9 @@
 
 移植元は `feat/mod-hand-prop-gestures` の `c8fc50f1`。43ディレクトリのうち、42件に実行用の入口があり、`provider-dialogues` は他の MOD が使うモジュール集である。
 
-2026年12月1日時点で、対応する22件を `b76475d4` のソースから独立した `.scmod` にビルドできた。その後の `light` と `local_peer_hello` を加えると24件。残る18件は、この一覧を作成した作業ツリーに通常のゲストパッケージがない。パッケージ数には元のプロバイダや全画面を実装していない行も含む。調べたローカルの初回・更新用 ZIP の同梱 MOD はどちらも `default-behavior.scmod` で、各 example をまとめた配布物は確認できていない。
+2026年12月1日時点で、対応する22件を `b76475d4` のソースから独立した `.scmod` にビルドできた。その後の `light`、`local_peer_hello`、`rfid` を加えると25件。パッケージ数には元のプロバイダや全画面を実装していない行も含む。調べたローカルの初回・更新用 ZIP の同梱 MOD はどちらも `default-behavior.scmod` で、各 example をまとめた配布物は確認できていない。
 
-## ビルドできた24件
+## ビルドできた25件
 
 PC 欄の「ゲスト」はビルドした WebAssembly の実行、「描画」はレンダラや画素の参照試験を表す。空欄相当の「未確認」は、この MOD を対象にした成功記録を確認できなかった範囲。実機の個別条件は[移植検証記録](port-status.md)にある。
 
@@ -33,11 +33,12 @@ PC 欄の「ゲスト」はビルドした WebAssembly の実行、「描画」�
 | stackchan_minigames | stackchan_minigames | ゲストから JUMP/CATCH の2件を選択、終了・再入場 | CoreS3 で2ゲームの一覧・起動・入力・戻る |
 | unit_temperature | unit_temperature | ゲストで SHT3x の値、CRC の部分的失敗、未接続 | 実物の温湿度ユニットとの照合は未確認 |
 | voice_path_check | voice_path_check | ゲストで PTT 2ターン、各段階の中断・再開・失敗 | LAN 版。直接プロバイダ、WebRTC、WebSocket worker、XiaoZhi は残る。lan_dialogue の実機結果は別 |
+| rfid | rfid | 実ゲストで Drawer の周期選択・対象確認・明示的な書き込みと読み戻し。模擬チップでタグ着脱、書込み失敗後の再試行、読み取り専用の拒否 | 実物タグの検出・読み書きは未確認 |
 | web_radio | web_radio | ローカル HTTP と wasm3 で選局・再生 | COM12 で約128 kbpsの試験配信を受信。Drawer から選局・停止し、切断後に同じ局へ再接続した。3回の再生でアンダーランは0回。外部配信元の継続受信は未確認 |
 
 ビルド手順は [SDK のパッケージツール](../tools/mod.py)にある。`media_player` はパッケージ付属の `build.py` で URL を指定し、`minimal_voice` と `voice_path_check` は [サービス接続先を定めるビルダー](../packages/https_pcm/build.py)を使う。`podcast` は `packages/podcast/xml/yxml.c` もリンクする。ビルド成果物とシリアルポートのポート名だけでは操作成功を判定していない。
 
-## 通常ゲストが未統合の18件
+## 通常ゲストが未統合の17件
 
 各行とも配布用ゲストの PC・実機完了は未確認。試作や下位機能で確認できる範囲を併記する。
 
@@ -59,7 +60,6 @@ PC 欄の「ゲスト」はビルドした WebAssembly の実行、「描画」�
 | mimic_follow | ピア発見と追従ゲストの試作あり。通常ホストと相手側の兼ね合いを検証 |
 | mimic_main | ピア発見と送信ゲストの試作あり。通常ホストと追従側での検証が残る |
 | openai_live_webrtc | シグナリング・音声トランスポートの試作あり。実サービス・実音声を含む通常 MOD は未統合 |
-| rfid | ST25R3916 と Type 2 タグ処理・ゲストの試作あり。実物タグの確認が残る |
 | setup_rs30x | 元コードはボタン A のコールバックを再代入するため、最終的にパン角を交互に変える。前の ID 書込みハンドラは実行されない。通常 MOD は未統合 |
 
 `provider-dialogues` の manifest が登録するのは `example-text-turn`。起動フックは持たず、`chatgpt` と `ai_stackchan_api` の経路で検証する。

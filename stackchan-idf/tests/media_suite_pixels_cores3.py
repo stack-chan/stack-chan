@@ -55,7 +55,7 @@ def check(args, origin):
         serial.Serial(port=None, baudrate=115200, timeout=0.15) as port,
     ):
         feed.rss = (
-            '<rss xmlns:itunes="urn:itunes"><channel>'
+            '<rss version="2.0" xmlns:itunes="urn:itunes"><channel>'
             + "".join(
                 f"<item><title>Episode {i} &amp; Guests</title><guid>#{i}</guid>"
                 f'<enclosure type="audio/mpeg" url="{origin}{media.TRACK}"/>'
@@ -71,6 +71,7 @@ def check(args, origin):
         HardReset(port, uses_usb=True)()
         c.wait(r"mod-boot: ready slot=mod_[ab] generation=\d+", 45)
         c.wait("Wi-Fi address", 45)
+        c.wait(r"ui-lcd: presented screen=0 bar=0 drawer=0 apps=2", 15)
 
         def tap(x, y, shown=None):
             c.send(f"tap {x} {y}")

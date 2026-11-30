@@ -3,6 +3,7 @@
 import argparse
 import contextlib
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -18,6 +19,7 @@ class Feed(BaseHTTPRequestHandler):
 
     def do_GET(self):
         self.server.paths.append(self.path)
+        print("HTTP", self.path, flush=True)
         if self.path in ("/feed.xml", "/shows/image"):
             self.send_response(302)
             self.send_header(
@@ -27,7 +29,7 @@ class Feed(BaseHTTPRequestHandler):
             return
         if self.path == "/shows/list":
             kind = "application/rss+xml"
-            data = b"""<rss xmlns:itunes="urn:itunes"><channel><itunes:image href="image"/>
+            data = b"""<rss version="2.0" xmlns:itunes="urn:itunes"><channel><itunes:image href="image"/>
                 <item><title>Artwork test</title><guid>1</guid><itunes:image href="missing.jpg"/>
                 <enclosure type="audio/mpeg" url="track.mp3"/></item>
                 <item><title>Slow</title><guid>2</guid><itunes:image href="slow.jpg"/>
@@ -85,20 +87,40 @@ def main():
             HardReset(port, uses_usb=True)()
             console.wait(r"mod-boot: ready slot=mod_[ab] generation=\d+", 45)
             console.wait("Wi-Fi address", 45)
+            console.wait(r"ui-lcd: presented screen=0 bar=0 drawer=0 apps=2", 15)
             console.send("tap 100 120")
             console.wait(media.FACE)
             console.send("tap 254 22")
             console.wait(r"ui-lcd: presented screen=1")
             console.send("tap 120 74")
             console.wait(r"ui-lcd: presented screen=2 .*id=podcast")
-            console.pixel(40, 84, 0xF800)
-            console.pixel(40, 55, 0)
-            console.pixel(40, 110, 0)
+
+            def pixel(x, y, expected):
+                deadline = time.monotonic() + 12
+                last = None
+                while time.monotonic() < deadline:
+                    console.send(f"watch {x} {y}")
+                    match = console.wait(
+                        rf"ui-pixel: presented x={x} y={y} rgb565=([0-9a-fA-F]{{4}})"
+                    )
+                    value = int(match[1], 16)
+                    if value != last:
+                        print(f"LCD ({x},{y}) = {value:04x}", flush=True)
+                        last = value
+                    if value == expected:
+                        return
+                    time.sleep(0.1)
+                raise AssertionError(f"LCD ({x},{y}) expected {expected:04x}, last {last}")
+
+            pixel(40, 84, 0xF800)
+            pixel(40, 55, 0)
+            pixel(40, 110, 0)
 
             def change(row):
+                pixel(305, 114, 0xE75E)
                 console.send("tap 150 107")
                 console.wait(r"ui-touch: release x=150 y=107")
-                console.pixel(8, 126, 0xE75E)
+                pixel(8, row, 0xE75E)
                 console.send(f"tap 150 {row}")
                 console.wait(rf"ui-touch: release x=150 y={row}")
 
@@ -106,9 +128,9 @@ def main():
             assert http.partial.wait(6), http.paths
             change(170)
             http.resume.set()
-            console.pixel(40, 84, 0x001F)
-            console.pixel(40, 55, 0)
-            console.pixel(40, 84, 0x001F)
+            pixel(40, 84, 0x001F)
+            pixel(40, 55, 0)
+            pixel(40, 84, 0x001F)
             console.send("tap 22 22")
             console.wait(media.FACE)
             assert http.paths == [

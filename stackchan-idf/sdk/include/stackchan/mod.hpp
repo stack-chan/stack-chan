@@ -207,6 +207,18 @@ template<size_t N> struct AvatarBytecode {
     uint8_t bytes[N];
 };
 template<size_t N> struct ImageAvatarPack { char name[40]; uint8_t bytes[N]; };
+using FaceMotion = void (*)(uint32_t tickMillis, sc_face_motion_pose& pose);
+namespace detail {
+inline FaceMotion faceMotions[8]{};
+inline unsigned faceMotionCount{};
+inline Status runFaceMotions() {
+    auto tick=read<sc_face_motion_tick>(SC_FACE_MOTION_READ);
+    if (tick.isErr()) return Status::err(tick.error());
+    auto state=tick.value();
+    for (unsigned i=0;i<faceMotionCount;++i) faceMotions[i](state.interval_ms,state.pose);
+    return write(SC_FACE_MOTION_APPLY,state.pose);
+}
+}
 struct UI {
     Status showBalloon(Text text, ShowBalloonOptions options = {}) const;
     Status showBalloonLines(const Text* lines, uint32_t count, ShowBalloonOptions options = {}) const;
@@ -214,6 +226,19 @@ struct UI {
         return showBalloonLines(lines, N, options);
     }
     Status hideBalloon() const { return detail::call(SC_BALLOON_HIDE); }
+    Status setFaceMotions(const FaceMotion* motions, unsigned count, uint32_t intervalMs) const {
+        if (count>8 || (count && (!motions || !intervalMs))) return Status::err(SC_INVALID);
+        for (unsigned i=0;i<count;++i) if (!motions[i]) return Status::err(SC_INVALID);
+        auto result=detail::write(SC_FACE_MOTION_INTERVAL,count ? intervalMs : 0);
+        if (result.isOk()) {
+            for (unsigned i=0;i<count;++i) detail::faceMotions[i]=motions[i];
+            detail::faceMotionCount=count;
+        }
+        return result;
+    }
+    template<size_t N> Status setFaceMotions(const FaceMotion (&motions)[N],uint32_t intervalMs=33) const {
+        return setFaceMotions(motions,N,intervalMs);
+    }
     template<size_t N> Status registerFace(const ImageAvatarPack<N>& pack) const {
         return detail::call(SC_IMAGE_AVATAR_REGISTER, const_cast<ImageAvatarPack<N>*>(&pack), sizeof(pack));
     }
@@ -414,6 +439,7 @@ inline sc_status dispatch(Mod mod, uint32_t event) {
         case SC_LAUNCH: return mod.onLaunch ? mod.onLaunch().error() : SC_OK;
         case SC_CONTEXT_CREATED: return mod.onContextCreated ? mod.onContextCreated(ctx).error() : SC_OK;
         case SC_TOUCH_ENDED: return mod.onTouchEnded ? mod.onTouchEnded(ctx).error() : SC_OK;
+        case SC_FACE_MOTION_TICK: return detail::runFaceMotions().error();
         case SC_TIMER: return mod.onTimer ? mod.onTimer(ctx).error() : SC_OK;
         case SC_CLOSE: return mod.onClose ? mod.onClose(ctx).error() : SC_OK;
         default: return SC_INVALID;

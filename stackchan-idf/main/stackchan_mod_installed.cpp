@@ -97,6 +97,7 @@ void InstalledMod::disposeMiniApp() {
 }
 std::optional<uint32_t> InstalledMod::timerDelayMs() const {
     auto next = timer_;
+    if (motionTimer_ && (!next || *motionTimer_ < *next)) next = motionTimer_;
     if (frameTimer_ && (!next || *frameTimer_ < *next)) next = frameTimer_;
     if (!active_ || !next) return {};
     auto delay = std::chrono::ceil<std::chrono::milliseconds>(*next - std::chrono::steady_clock::now());
@@ -120,6 +121,14 @@ void InstalledMod::fireTimer() {
                      (unsigned)uxTaskGetStackHighWaterMark(nullptr));
 #endif
     }
+    if (active_ && motionTimer_ && *motionTimer_ <= std::chrono::steady_clock::now()) {
+        motionTimer_=std::chrono::steady_clock::now()+std::chrono::milliseconds(motionInterval_);
+        if (ctx_.ui.snapshot(false).faceMotionEnabled) {
+            motionTick_=true;
+            touchEnded(SC_FACE_MOTION_TICK);
+            motionTick_=false;
+        }
+    }
     if (active_ && frameTimer_ && *frameTimer_ <= std::chrono::steady_clock::now()) {
         frameTimer_.reset();
         if (guestMiniApp_) touchEnded(SC_MINI_APP_FRAME_BASE + guestMiniApp_);
@@ -132,6 +141,9 @@ void InstalledMod::close() {
     release();
 }
 void InstalledMod::release() {
+    motionTimer_.reset();
+    motionInterval_=0;
+    motionTick_=false;
     frameTimer_.reset();
     guestMiniApp_ = 0;
     disposeRequested_ = false;
@@ -263,9 +275,37 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
         ctx_.face.setGaze(Eye(gaze.eye), gaze.x, gaze.y);
         return SC_OK;
     }
+    case SC_FACE_MOTION_INTERVAL:
+        if (!read(data,size,value) || (value && (value<10 || value>60000))) return SC_INVALID;
+        motionInterval_=value;
+        if (value && ctx_.ui.snapshot(false).faceMotionEnabled) motionTimer_=std::chrono::steady_clock::now()+std::chrono::milliseconds(value);
+        else motionTimer_.reset();
+        ctx_.ui.enableCustomMotion(value!=0);
+        return SC_OK;
+    case SC_FACE_MOTION_READ: {
+        if (!motionTick_ || size!=sizeof(sc_face_motion_tick)) return SC_INVALID;
+        const auto f=ctx_.ui.snapshot(false);
+        sc_face_motion_tick tick{motionInterval_, {f.leftEye,f.rightEye,f.mouth,0,f.leftGaze.x,f.leftGaze.y,
+            f.rightGaze.x,f.rightGaze.y,unsigned(f.emotion),f.primary,f.secondary}};
+        std::memcpy(data,&tick,sizeof(tick));
+        return SC_OK;
+    }
+    case SC_FACE_MOTION_APPLY: {
+        sc_face_motion_pose p;
+        if (!motionTick_ || !read(data,size,p) || p.emotion>unsigned(Emotion::hot)) return SC_INVALID;
+        for (auto n:{p.left_open,p.right_open,p.mouth,p.breath,p.left_x,p.left_y,p.right_x,p.right_y})
+            if (!std::isfinite(n)) return SC_INVALID;
+        auto ratio=[](float n){ return std::clamp(n,0.f,1.f); };
+        auto axis=[](float n){ return std::clamp(n,-1.f,1.f); };
+        ctx_.ui.applyMotion({ratio(p.left_open),ratio(p.right_open),ratio(p.mouth),axis(p.breath),
+            {axis(p.left_x),axis(p.left_y)},{axis(p.right_x),axis(p.right_y)},Emotion(p.emotion),p.primary,p.secondary});
+        return SC_OK;
+    }
     case SC_FACE_MOTION:
         if (!read(data, size, value) || value > 1) return SC_INVALID;
         ctx_.ui.setFaceMotionEnabled(value != 0);
+        if (motionInterval_ && value) motionTimer_=std::chrono::steady_clock::now()+std::chrono::milliseconds(motionInterval_);
+        else motionTimer_.reset();
         return SC_OK;
     case SC_EYE: {
         sc_eye eye;

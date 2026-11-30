@@ -25,6 +25,12 @@ struct Animation {
     uint32_t startMs{};
     std::string_view key() const { return name.data(); }
 };
+struct MotionPose {
+    float left, right, mouth, breath;
+    expression::EyeGaze leftGaze, rightGaze;
+    Emotion emotion;
+    uint16_t primary, secondary;
+};
 struct Frame {
     uint16_t primary = 0xffff, secondary = 0;
     float leftEye = 1, rightEye = 1, mouth = 0;
@@ -34,6 +40,8 @@ struct Frame {
     bool faceMotionEnabled = true;
     std::shared_ptr<expression::Avatar> avatar;
     uint32_t avatarStart{};
+    bool customMotion = false;
+    float customBreath = 0;
     Animation hand, prop, effect;
 };
 
@@ -45,6 +53,7 @@ struct FrameTiming {
 class ExpressionState {
     mutable std::mutex mutex_;
     Frame frame_;
+    std::optional<MotionPose> motionPose_;
     std::atomic<uint32_t> renderedFrames_{};
     bool measuring_ = false;
     uint64_t windowStart_{};
@@ -92,8 +101,24 @@ public:
         return true;
     }
     uint32_t renderedFrames() const { return renderedFrames_.load(); }
-    void reset() { std::lock_guard guard(mutex_); frame_ = Frame{}; measuring_ = false; }
-    Frame snapshot() const { std::lock_guard guard(mutex_); return frame_; }
+    void reset() { std::lock_guard guard(mutex_); frame_ = Frame{}; motionPose_.reset(); measuring_ = false; }
+    Frame snapshot(bool applyMotion=true) const {
+        std::lock_guard guard(mutex_);
+        auto f=frame_;
+        if (applyMotion && f.faceMotionEnabled && motionPose_) {
+            const auto& p=*motionPose_;
+            f.leftEye=p.left; f.rightEye=p.right; f.mouth=p.mouth; f.customBreath=p.breath;
+            f.leftGaze=p.leftGaze; f.rightGaze=p.rightGaze; f.emotion=p.emotion;
+            f.primary=p.primary; f.secondary=p.secondary;
+        }
+        return f;
+    }
+    void enableCustomMotion(bool enabled) {
+        std::lock_guard guard(mutex_);
+        frame_.customMotion=enabled;
+        motionPose_.reset();
+    }
+    void applyMotion(MotionPose pose) { std::lock_guard guard(mutex_); motionPose_=pose; }
     bool setHandAnimation(std::string_view key) { return select(&Frame::hand, key); }
     bool playHandProp(std::string_view key) { return select(&Frame::prop, key); }
     bool addEffect(std::string_view key) { return select(&Frame::effect, key); }
@@ -110,7 +135,7 @@ public:
         std::lock_guard guard(mutex_);
         if (frame_.avatar == avatar) frame_.avatar.reset();
     }
-    void setFaceMotionEnabled(bool enabled) { std::lock_guard guard(mutex_); frame_.faceMotionEnabled = enabled; }
+    void setFaceMotionEnabled(bool enabled) { std::lock_guard guard(mutex_); frame_.faceMotionEnabled = enabled; if (!enabled) motionPose_.reset(); }
     void setGaze(Eye eye, float x, float y) {
         if (!std::isfinite(x) || !std::isfinite(y)) return;
         std::lock_guard guard(mutex_);

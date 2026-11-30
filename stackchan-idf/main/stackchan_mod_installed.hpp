@@ -29,6 +29,9 @@ private:
     std::optional<std::chrono::steady_clock::time_point> timer_;
     std::optional<std::chrono::steady_clock::time_point> frameTimer_;
     uint16_t guestMiniApp_{};
+    uint32_t motionInterval_{};
+    std::optional<std::chrono::steady_clock::time_point> motionTimer_;
+    bool motionTick_{};
     stackchan::expression::DrawerModel::CanvasCallback *callbackCanvas_{};
     bool disposeRequested_{};
     bool available_{}, active_{}, closeRequested_{}, audioOwned_{}, torqueOwned_{}, lightsOwned_{};

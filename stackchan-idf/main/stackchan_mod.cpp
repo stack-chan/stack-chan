@@ -198,7 +198,7 @@ void renderTask(void* data) {
         balloon.snapshot(balloonRevision, balloonFrame);
         auto ms = ExpressionState::nowMs();
         const auto playback = voice::coreS3Audio().playbackStats();
-        const bool animateEyes = frame.faceMotionEnabled && frame.design != expression::FaceDesign::relaxed;
+        const bool animateEyes = frame.faceMotionEnabled && !frame.customMotion && frame.design != expression::FaceDesign::relaxed;
         const float eyelid = animateEyes ? blink.sample(ms) : 1.f;
         const float mouth = std::max(frame.mouth, playback.active ?
             std::min(1.f, playback.outputLevelQ15 / 4096.f) : 0.f);
@@ -208,7 +208,8 @@ void renderTask(void* data) {
             motion.left.x += drift.x; motion.left.y += drift.y;
             motion.right.x += drift.x; motion.right.y += drift.y;
         }
-        if (frame.faceMotionEnabled && frame.design != expression::FaceDesign::jitome)
+        if (frame.faceMotionEnabled && frame.customMotion) motion.breathOffset = std::lround(6.f * frame.customBreath);
+        else if (frame.faceMotionEnabled && frame.design != expression::FaceDesign::jitome)
             motion.breathOffset = std::lround(6.f * std::sin(float(ms % 6000) * (6.2831853f / 6000.f)));
         expression::Palette avatarPalette{frame.primary,frame.secondary};
         const bool customReady = frame.avatar && frame.avatar->prepare(frame.emotion, frame.leftEye*eyelid,

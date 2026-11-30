@@ -104,6 +104,34 @@ int main(int argc, char** argv) {
     context.drawer = &drawer;
     InstalledMod mod(context);
     assert(mod.start() == mod_loader::Installed::empty);
+    if (argc==5 && std::strcmp(argv[1],"--avatars")==0) {
+        for (int i=2;i<=3;++i) {
+            select(argv[i]);
+            assert(mod.start()==mod_loader::Installed::loaded);
+            auto retained=scene.snapshot().avatar;
+            assert(retained);
+            for (int tap=0;tap<3;++tap) mod.touchEnded();
+            if (i==2) assert(!scene.snapshot().avatar);
+            mod.close();
+            assert(!scene.snapshot().avatar && retained->prepare(Emotion::happy,1,1,1,{}, {},0));
+        }
+        select(argv[4]);
+        assert(mod.start()==mod_loader::Installed::loaded);
+        for (int i=0;i<24;++i) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(35));
+            mod.fireTimer();
+            auto f=scene.snapshot(), desired=scene.snapshot(false);
+            assert(f.customMotion && f.mouth>0 && desired.mouth==0 && f.leftGaze.x==f.rightGaze.x);
+            assert(f.leftEye==(f.leftGaze.x>0 ? .125f : 1.f));
+        }
+        mod.touchEnded();
+        assert(!mod.timerDelayMs() && scene.snapshot().mouth==0);
+        mod.touchEnded();
+        assert(mod.timerDelayMs());
+        mod.close();
+        assert(!mod.timerDelayMs() && !scene.snapshot().customMotion);
+        return 0;
+    }
     for (size_t run = 0; run < 2; ++run) {
         select(argv[1]);
         assert(mod.start() == mod_loader::Installed::loaded);

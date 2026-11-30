@@ -16,14 +16,21 @@ enum sc_operation {
     SC_MINI_APP_SET_VIEW, SC_MINI_APP_LAUNCHER, SC_MINI_APP_CLOSE,
     SC_MINI_APP_SPRITE, SC_MINI_APP_CANVAS, SC_MINI_APP_SCHEDULE_FRAME,
     SC_AVDS_REGISTER = 108, SC_AVATAR_UNREGISTER, SC_IMAGE_AVATAR_REGISTER,
+    SC_FACE_MOTION_INTERVAL, SC_FACE_MOTION_READ, SC_FACE_MOTION_APPLY,
     SC_FACE_DESIGN = 64, SC_FACE_GAZE, SC_FACE_MOTION
 };
 enum sc_status {
     SC_OK = 0, SC_INVALID = -1, SC_UNAVAILABLE = -2, SC_BUSY = -3,
     SC_IO = -4, SC_LIMIT = -5
 };
-enum sc_event { SC_LAUNCH = 0, SC_TOUCH_ENDED = 1, SC_CLOSE = 2, SC_CONTEXT_CREATED = 3, SC_TIMER = 4 };
+enum sc_event { SC_LAUNCH = 0, SC_TOUCH_ENDED = 1, SC_CLOSE = 2, SC_CONTEXT_CREATED = 3, SC_TIMER = 4, SC_FACE_MOTION_TICK = 5 };
 struct sc_eye { uint32_t eye; float open; };
+struct sc_face_motion_pose {
+    float left_open, right_open, mouth, breath, left_x, left_y, right_x, right_y;
+    uint32_t emotion;
+    uint16_t primary, secondary;
+};
+struct sc_face_motion_tick { uint32_t interval_ms; struct sc_face_motion_pose pose; };
 struct sc_gaze { uint32_t eye; float x, y; };
 struct sc_color { uint8_t theme, r, g, b; };
 struct sc_budget { uint32_t milliseconds, bytes; };

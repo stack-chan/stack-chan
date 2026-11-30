@@ -2,14 +2,18 @@
 
 移植元は `feat/mod-hand-prop-gestures` の `c8fc50f1`。43ディレクトリのうち、42件に実行用の入口があり、`provider-dialogues` は他の MOD が使うモジュール集である。
 
-2026年12月1日時点で、対応する22件を `b76475d4` のソースから独立した `.scmod` にビルドできた。その後の `light`、`local_peer_hello`、`rfid` を加えると25件。パッケージ数には元のプロバイダや全画面を実装していない行も含む。調べたローカルの初回・更新用 ZIP の同梱 MOD はどちらも `default-behavior.scmod` で、各 example をまとめた配布物は確認できていない。
+2026年12月1日時点で、元の42件中29件を独立した `.scmod` にビルドできた。各 MOD の対応機能と実機試験の範囲を以下に示す。調べたローカルの初回・更新用 ZIP の同梱 MOD はどちらも `default-behavior.scmod` で、各 example をまとめた配布物は確認できていない。
 
-## ビルドできた25件
+## ビルドできた29件
 
 PC 欄の「ゲスト」はビルドした WebAssembly の実行、「描画」はレンダラや画素の参照試験を表す。空欄相当の「未確認」は、この MOD を対象にした成功記録を確認できなかった範囲。実機の個別条件は[移植検証記録](port-status.md)にある。
 
 | 元 example | C++ パッケージ | PC で確認した範囲 | 実機で確認した範囲・残件 |
 |---|---|---|---|
+| calibration | calibration | 起動、A/B押下時のオフセット保存、1秒ごとの読み取り、C押下の500 ms後のトルク解除。元例と模擬サーボへのレジスタ操作20件が一致 | 実サーボの EEPROM 保存は未確認 |
+| setup_rs30x | setup_rs30x | A押下でパン軸に −10° と +10° を交互に指定。元ドライバーと UART の全バイトが一致。解放・別ボタン・他ドライバーでは送信なし | RS30X を接続した動作は未確認 |
+| mimic_main | mimic_main | 実ゲストと mDNS マルチキャストで名前の取得、姿勢の公開、重複名処理 | COM12 の実エンコーダー値を読み取り、トルクを解除したまま COM6 へ送信 |
+| mimic_follow | mimic_follow | 実ゲストが姿勢 TXT を解釈して100 msの目標を生成 | COM6 で姿勢の受信と目標生成を確認。位置合わせの追従誤差で両軸を停止し、元 MOD の100 ms指令による実移動は未検証。[実測記録](mimic_pair_hil/RESULTS.md) |
 | avatar-dsl | avatar_dsl | XS と Linux の共通エンジンでクリップ・描画を画素照合 | COM12 で3顔と再登録を照合。任意のユーザー定義の網羅は対象外 |
 | drawer_screen | drawer_screen | wasm3 で Ready／Hello!、戻る、タイマー破棄、再表示 | COM12 で LCD CRC と旧イベント破棄 |
 | face | face | 個別ゲストの PC 試験は未確認 | COM12 で原版の表情、吹き出し、位置付きエモーティコンを画素照合 |
@@ -28,7 +32,7 @@ PC 欄の「ゲスト」はビルドした WebAssembly の実行、「描画」�
 | mini_app_ui_sample | mini_app_ui_sample | ゲストで選択、About、トースト、Exit | 実機で Forest 選択と About 開閉、顔に戻る操作 |
 | minimal_voice | minimal_voice | ゲストで履歴を含む2発話・ドレイン失敗 | 元例の直接 OpenAI ではなく LAN 上の会話サービスに接続。このゲスト固有の実機試験は未確認 |
 | monologue | monologue | ゲストで日本語台詞、PCM、二重入力と終了 | StackchanVoice の実機試験あり。30台詞をこのゲストから実機再生した記録は未確認 |
-| podcast | podcast | ローカル HTTP と wasm3 で RSS、エピソード選択、再生 | COM12 で RSS 取得、番組選択、顔に戻った後の再生継続、停止、回線切断後の再生を確認。アンダーランが残る。外部番組の到達性・アートワーク・自動リダイレクトは未確認 |
+| podcast | podcast | ローカル HTTP と wasm3 で RSS、エピソード選択、再生 | COM12 で RSS 取得、顔に戻った後の再生、途中停止、回線切断、再生再開、自然終了を確認。4回の再生ともアンダーラン0回。外部番組の到達性・アートワーク・自動リダイレクトは未確認 |
 | stackchan_catch | stackchan_catch | wasm3 で操作・得点・失敗・再開 | COM12 で一覧から起動、位置を転送画素で照合、顔に復帰 |
 | stackchan_minigames | stackchan_minigames | ゲストから JUMP/CATCH の2件を選択、終了・再入場 | CoreS3 で2ゲームの一覧・起動・入力・戻る |
 | unit_temperature | unit_temperature | ゲストで SHT3x の値、CRC の部分的失敗、未接続 | 実物の温湿度ユニットとの照合は未確認 |
@@ -38,7 +42,7 @@ PC 欄の「ゲスト」はビルドした WebAssembly の実行、「描画」�
 
 ビルド手順は [SDK のパッケージツール](../tools/mod.py)にある。`media_player` はパッケージ付属の `build.py` で URL を指定し、`minimal_voice` と `voice_path_check` は [サービス接続先を定めるビルダー](../packages/https_pcm/build.py)を使う。`podcast` は `packages/podcast/xml/yxml.c` もリンクする。ビルド成果物とシリアルポートのポート名だけでは操作成功を判定していない。
 
-## 通常ゲストが未統合の17件
+## 通常ゲストが未統合の13件
 
 各行とも配布用ゲストの PC・実機完了は未確認。試作や下位機能で確認できる範囲を併記する。
 
@@ -48,7 +52,6 @@ PC 欄の「ゲスト」はビルドした WebAssembly の実行、「描画」�
 | ai_stackchan_api | HTTP サーバーと API MOD の試作あり。通常ホストへ統合しクライアントからルートを確認する必要がある |
 | beacon_advertiser | 広告ゲストとパケット試験の試作あり。NimBLE を他の BLE 機能と共存させて実機検証 |
 | beacon_scanner | スキャンゲストと試作あり。広告進入・退出を実際の相手で検証 |
-| calibration | 元例は SCServo のオフセット操作と保存を含む。ホストの校正値や可動域の試験は別機能 |
 | chat_audioio | 顔と画面表示の試作あり。ChatAudioIO の worker、音声入出力と接続状態を含む通常 MOD は未統合 |
 | chatgpt | WebSocket の文字起こし入力、履歴、返答の文分割・送信・読み上げが未統合 |
 | cheerup_ble_lite | BLE 受信・姿勢と発話の試作あり。対応端末との実機試験が残る |
@@ -57,9 +60,6 @@ PC 欄の「ゲスト」はビルドした WebAssembly の実行、「描画」�
 | dynamixel | 低レベルの通信ドライバと元例の起動時シーケンス、ボタン操作、個体設定は別。通常 MOD は未統合 |
 | mcp | HTTP/MCP サーバー試作あり。配布用通常ゲストとホストの統合、クライアントでの確認が残る |
 | mediapipe_ble | BLE の検出値を顔に反映する試作あり。入力を送る実機との照合が残る |
-| mimic_follow | ピア発見と追従ゲストの試作あり。通常ホストと相手側の兼ね合いを検証 |
-| mimic_main | ピア発見と送信ゲストの試作あり。通常ホストと追従側での検証が残る |
 | openai_live_webrtc | シグナリング・音声トランスポートの試作あり。実サービス・実音声を含む通常 MOD は未統合 |
-| setup_rs30x | 元コードはボタン A のコールバックを再代入するため、最終的にパン角を交互に変える。前の ID 書込みハンドラは実行されない。通常 MOD は未統合 |
 
 `provider-dialogues` の manifest が登録するのは `example-text-turn`。起動フックは持たず、`chatgpt` と `ai_stackchan_api` の経路で検証する。

@@ -151,6 +151,34 @@ class Fixture:
             result["channel"] = True
             print("ordered channel ready", flush=True)
             ch.send(json.dumps({"type": "session.started", "session": {"id": ident}}))
+            if body["session"].get("triggers"):
+                source_type = "session.input_transcript.delta"
+                if source_type not in {t.get("event_type") for t in body["session"]["triggers"]}:
+                    return
+                ch.send(
+                    json.dumps({"type": source_type, "event_id": "fixture-input", "end_ms": 100})
+                )
+                ch.send(
+                    json.dumps(
+                        {
+                            "type": "decision.event",
+                            "source_event_type": source_type,
+                            "source_event_id": "fixture-input",
+                            "trigger_id": "fixture-trigger",
+                            "delegation_id": None,
+                            "event": {
+                                "type": "decision.completed",
+                                "decision": {
+                                    "answers": [
+                                        {"type": "choice", "name": "expression", "choice": "happy"},
+                                        {"type": "choice", "name": "gesture", "choice": "none"},
+                                    ]
+                                },
+                            },
+                        }
+                    )
+                )
+                result["decision_sent"] = True
 
             @ch.on("message")
             def message(data):

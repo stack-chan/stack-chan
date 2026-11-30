@@ -1,6 +1,9 @@
 #include <stackchan/balloon.hpp>
 #include <stackchan/drawer.hpp>
 #include <stackchan/live.hpp>
+#ifdef STACKCHAN_LIVE_DECISIONS
+#include "decision_mode.hpp"
+#endif
 
 namespace {
 using namespace stackchan;
@@ -19,6 +22,10 @@ constexpr Text messages[]{"OpenAI 会話を終了しました",
 constexpr sc_live_options options{"gpt-live-1", "gpt-6-luna", "marin", "日本語で短く自然に会話してください。",
                                   10};
 sc_live_status previous{};
+#ifdef STACKCHAN_LIVE_DECISIONS
+live::DecisionMode reactions;
+constexpr sc_live_subscribed_options subscribed{options, live::decisions};
+#endif
 uint32_t mouth{};
 bool active(uint32_t state) {
     return state >= SC_LIVE_CONNECTING && state <= SC_LIVE_CLOSING;
@@ -39,6 +46,10 @@ Status render(StackchanContext& ctx, sc_live_status value) {
     if (value.state > SC_LIVE_FAILED)
         return Status::err(SC_INVALID);
     if (value.state != previous.state) {
+#ifdef STACKCHAN_LIVE_DECISIONS
+        if (previous.state == SC_LIVE_CONNECTED)
+            reactions.reset(ctx, false);
+#endif
         ctx.ui.setFaceMotionEnabled(!active(value.state));
         ctx.ui.setDrawerButtonState(session, active(value.state));
         ctx.ui.showBalloon(messages[value.state]);
@@ -60,7 +71,13 @@ Status tick(StackchanContext& ctx) {
     if (status.isErr())
         return status.error() == SC_UNAVAILABLE ? Status::ok({}) : Status::err(status.error());
     auto drawn = render(ctx, status.value());
-    return drawn.isOk() ? ctx.lifecycle.schedule(100) : drawn;
+    if (drawn.isErr())
+        return drawn;
+#ifdef STACKCHAN_LIVE_DECISIONS
+    return ctx.lifecycle.schedule(reactions.tick(ctx, status.value().state == SC_LIVE_CONNECTED));
+#else
+    return ctx.lifecycle.schedule(100);
+#endif
 }
 Status choose(StackchanContext& ctx, uint16_t action) {
     auto status = live::status();
@@ -69,7 +86,11 @@ Status choose(StackchanContext& ctx, uint16_t action) {
     const auto value = status.value();
     if (action == 1) {
         bool ending = active(value.state);
+#ifdef STACKCHAN_LIVE_DECISIONS
+        auto changed = ending ? live::close() : live::open(subscribed);
+#else
         auto changed = ending ? live::close() : live::open(options);
+#endif
         if (changed.isErr() && changed.error() == SC_BUSY)
             return Status::ok({});
         const uint32_t state = changed.isErr() ? SC_LIVE_FAILED
@@ -82,6 +103,9 @@ Status choose(StackchanContext& ctx, uint16_t action) {
     return ctx.ui.setDrawerButtonState(microphone, value.state == SC_LIVE_CONNECTED && value.muted);
 }
 Status close(StackchanContext& ctx) {
+#ifdef STACKCHAN_LIVE_DECISIONS
+    reactions.reset(ctx, true);
+#endif
     ctx.lifecycle.cancelTimer();
     live::close();
     ctx.ui.setFaceMotionEnabled(true);

@@ -22,7 +22,7 @@ class GazeState {
     std::optional<Point> target_;
     robot_io::Rotation body_{};
     int64_t releaseAt_{}, sampleAt_{};
-    bool explicitTorque_{};
+    bool explicitTorque_{}, temporary_{}, superseded_{};
     void release() {
         if (releaseAt_ && motion_ && !explicitTorque_)
             motion_->setTorque(false);
@@ -43,14 +43,33 @@ public:
     void reset() {
         away();
         release();
+        if (temporary_)
+            endTemporary();
         explicitTorque_ = false;
         sampleAt_ = 0;
         body_ = {};
     }
     bool torque(bool enable) {
-        if (!motion_ || !motion_->setTorque(enable || releaseAt_ != 0))
+        if (!motion_ || !motion_->setTorque(enable || releaseAt_ != 0 || temporary_))
             return false;
         explicitTorque_ = enable;
+        return true;
+    }
+    bool beginTemporary() {
+        if (!motion_ || temporary_ || releaseAt_ || (!explicitTorque_ && !motion_->setTorque(true)))
+            return false;
+        temporary_ = true;
+        superseded_ = false;
+        return true;
+    }
+    bool temporaryPose(robot_io::Rotation pose, double seconds) {
+        return temporary_ && (superseded_ || motion_->setPose({pose}, seconds));
+    }
+    void supersedeTemporary() { superseded_ = temporary_; }
+    bool endTemporary() {
+        if (temporary_ && !explicitTorque_ && !motion_->setTorque(false))
+            return false;
+        temporary_ = false;
         return true;
     }
     int tick(int64_t now, unsigned travelMs) {
@@ -70,8 +89,8 @@ public:
             }
             const auto r = angle(local);
             constexpr double threshold = 3.14159265358979323846 / 6;
-            if (motion_ && !releaseAt_ && (std::abs(r.y) > threshold || std::abs(r.p) > threshold) &&
-                motion_->setTorque(true)) {
+            if (motion_ && !temporary_ && !releaseAt_ &&
+                (std::abs(r.y) > threshold || std::abs(r.p) > threshold) && motion_->setTorque(true)) {
                 const unsigned ms = std::clamp(travelMs, 500u, 1000u);
                 releaseAt_ = now + ms + 50;
                 if (!motion_->setPose({angle(*target_)}, ms * .001))
@@ -86,6 +105,10 @@ public:
     virtual bool lookAt(Point) = 0;
     virtual void lookAway() = 0;
     virtual bool setTorque(bool) = 0;
+    virtual bool beginTemporary() { return false; }
+    virtual bool temporaryPose(robot_io::Rotation, double) { return false; }
+    virtual bool endTemporary() { return true; }
+    virtual void supersedeTemporary() {}
     virtual void reset() = 0;
 
 protected:

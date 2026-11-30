@@ -1,9 +1,9 @@
 #include "stackchan_mod_installed.hpp"
 #include "../../host/runtime/chat_audioio_wire.hpp"
 #include "../../host/runtime/dynamixel.hpp"
+#include "../../host/runtime/responses_model.hpp"
 #include "../../host/runtime/responses_text.hpp"
 #include "../../host/runtime/rs30x_pan.hpp"
-#include "../../host/runtime/responses_model.hpp"
 #include "../sdk/include/stackchan/beacon_abi.h"
 #include "../sdk/include/stackchan/dnssd_abi.h"
 #include "../sdk/include/stackchan/effect_abi.h"
@@ -14,6 +14,7 @@
 #include "../sdk/include/stackchan/remote_session_abi.h"
 #include "../sdk/include/stackchan/rfid_abi.h"
 #include "../sdk/include/stackchan/stk_ble_abi.h"
+#include "../sdk/include/stackchan/temporary_motion_abi.h"
 #include "../sdk/include/stackchan/units_abi.h"
 #include "../sdk/include/stackchan/websocket_abi.h"
 #include "../sdk/include/stackchan/wifi_setup_abi.h"
@@ -327,6 +328,8 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
             return platform_.websocketCall(op, data, size);
         return SC_UNAVAILABLE;
     case SC_LIVE_OPEN:
+    case SC_LIVE_OPEN_SUBSCRIBED:
+    case SC_LIVE_NEXT_EVENT:
     case SC_LIVE_STATUS:
     case SC_LIVE_MUTE:
     case SC_LIVE_CLOSE:
@@ -765,10 +768,28 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
         if (!(ctx_.gaze ? ctx_.gaze->setTorque(value) : ctx_.motion->setTorque(value))) return SC_IO;
         torqueOwned_ = value != 0;
         return SC_OK;
+    case SC_TEMPORARY_MOTION: {
+        sc_temporary_motion cmd{};
+        if (!read(data, size, cmd))
+            return SC_INVALID;
+        if (!ctx_.gaze)
+            return SC_UNAVAILABLE;
+        if (cmd.operation == 0)
+            return ctx_.gaze->beginTemporary() ? SC_OK : SC_BUSY;
+        if (cmd.operation == 2)
+            return ctx_.gaze->endTemporary() ? SC_OK : SC_IO;
+        const auto& p = cmd.pose;
+        if (cmd.operation != 1 || !std::isfinite(p.yaw) || !std::isfinite(p.pitch) ||
+            !std::isfinite(p.roll) || !std::isfinite(p.seconds) || p.seconds < 0)
+            return SC_INVALID;
+        return ctx_.gaze->temporaryPose({p.yaw, p.pitch, p.roll}, p.seconds) ? SC_OK : SC_IO;
+    }
     case SC_POSE: {
         sc_pose p;
         if (!read(data,size,p)) return SC_INVALID;
         if (!ctx_.motion) return SC_UNAVAILABLE;
+        if (ctx_.gaze)
+            ctx_.gaze->supersedeTemporary();
         poseOwned_ = true;
         return ctx_.motion->setPose({{p.yaw,p.pitch,p.roll}},p.seconds) ? SC_OK : SC_IO;
     }

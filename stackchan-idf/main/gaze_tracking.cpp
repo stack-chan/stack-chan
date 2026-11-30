@@ -51,6 +51,22 @@ public:
         if (task_)
             xTaskNotifyGive(task_);
     }
+    bool beginTemporary() override {
+        std::lock_guard lock(mutex_);
+        return state_.beginTemporary();
+    }
+    bool temporaryPose(robot_io::Rotation pose, double seconds) override {
+        std::lock_guard lock(mutex_);
+        return state_.temporaryPose(pose, seconds);
+    }
+    bool endTemporary() override {
+        std::lock_guard lock(mutex_);
+        return state_.endTemporary();
+    }
+    void supersedeTemporary() override {
+        std::lock_guard lock(mutex_);
+        state_.supersedeTemporary();
+    }
 };
 } // namespace
 Gaze &gazeController(ExpressionState &face, robot_io::Motion *motor) {

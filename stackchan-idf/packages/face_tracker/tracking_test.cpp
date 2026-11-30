@@ -66,4 +66,16 @@ int main() {
     assert(!motor.enabled);
     gaze.reset();
     assert(gaze.tick(1600, 500) == -1 && !gaze.target({NAN, 0, 0}));
+    motor.failPose = false;
+    assert(gaze.beginTemporary() && motor.enabled && !gaze.beginTemporary());
+    assert(gaze.torque(false) && motor.enabled);
+    assert(gaze.temporaryPose({.1, .12, 0}, .18));
+    auto moved = motor.moves;
+    gaze.supersedeTemporary();
+    assert(gaze.temporaryPose({}, .18) && motor.moves == moved);
+    assert(gaze.endTemporary() && !motor.enabled);
+    assert(gaze.torque(true) && gaze.beginTemporary() && gaze.endTemporary() && motor.enabled);
+    assert(gaze.torque(false) && gaze.beginTemporary());
+    gaze.reset();
+    assert(!motor.enabled && !gaze.temporaryPose({}, .18));
 }

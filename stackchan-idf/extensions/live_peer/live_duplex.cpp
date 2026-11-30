@@ -8,7 +8,9 @@
 #include <driver/i2s_std.h>
 #include <esp_ae_rate_cvt.h>
 #include <esp_heap_caps.h>
+#include <esp_log.h>
 #include <freertos/FreeRTOS.h>
+#include <freertos/idf_additions.h>
 #include <freertos/stream_buffer.h>
 #include <freertos/task.h>
 #include <new>
@@ -26,11 +28,12 @@ struct Duplex::Device {
     };
     Samples* buffers{};
     esp_ae_rate_cvt_handle_t converter{};
-    std::atomic<bool> finished{}, stopping{}, muted{}, failed{};
+    std::atomic<bool> stopping{}, muted{}, failed{};
     std::atomic<unsigned> reference{};
     m5::speaker_config_t speaker{};
     unsigned gain{};
     bool leased{}, codecs{}, enabledRx{}, enabledTx{}, configured{};
+    unsigned setupStage{};
     bool reserve(unsigned volume) {
         auto& runtime = voice::coreS3Audio();
         if (std::holds_alternative<voice::Failure>(runtime.acquire({128 * 1024, 1000}, {})))
@@ -42,6 +45,7 @@ struct Duplex::Device {
         return true;
     }
     bool setup() {
+        setupStage = 1;
         speaker = M5.Speaker.config();
         auto microphone = M5.Mic.config();
         if (speaker.pin_bck != 34 || speaker.pin_ws != microphone.pin_ws ||
@@ -55,6 +59,7 @@ struct Duplex::Device {
         rate.bits_per_sample = 16;
         rate.complexity = 2;
         rate.perf_type = ESP_AE_RATE_CVT_PERF_TYPE_SPEED;
+        setupStage = 2;
         if (esp_ae_rate_cvt_open(&rate, &converter) != ESP_AE_ERR_OK)
             return false;
         if (M5.Mic.isRunning())
@@ -65,9 +70,11 @@ struct Duplex::Device {
         config.sample_rate = 48000;
         M5.Speaker.config(config);
         configured = true;
+        setupStage = 3;
         codecs = M5.setCoreS3DuplexCodecs(true);
         if (!codecs)
             return false;
+        setupStage = 4;
         buffers =
             static_cast<Samples*>(heap_caps_calloc(1, sizeof(Samples), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
         if (!buffers)
@@ -78,6 +85,7 @@ struct Duplex::Device {
         bus.dma_desc_num = 3;
         bus.dma_frame_num = block;
         bus.auto_clear = true;
+        setupStage = 5;
         if (!input || !output || i2s_new_channel(&bus, &tx, &rx) != ESP_OK)
             return false;
         i2s_std_config_t wire{};
@@ -88,18 +96,21 @@ struct Duplex::Device {
         wire.gpio_cfg.ws = gpio_num_t(speaker.pin_ws);
         wire.gpio_cfg.dout = gpio_num_t(speaker.pin_data_out);
         wire.gpio_cfg.din = gpio_num_t(microphone.pin_data_in);
+        setupStage = 6;
         if (i2s_channel_init_std_mode(rx, &wire) != ESP_OK || i2s_channel_init_std_mode(tx, &wire) != ESP_OK)
             return false;
+        setupStage = 7;
         enabledRx = i2s_channel_enable(rx) == ESP_OK;
         enabledTx = enabledRx && i2s_channel_enable(tx) == ESP_OK;
-        return enabledTx && xTaskCreatePinnedToCore(
-                                [](void* raw) {
-                                    auto* self = static_cast<Device*>(raw);
-                                    self->pump();
-                                    self->finished.store(true);
-                                    vTaskDelete(nullptr);
-                                },
-                                "live-i2s", 4096, this, 18, &task, 0) == pdPASS;
+        setupStage = 8;
+        return enabledTx &&
+               xTaskCreatePinnedToCoreWithCaps(
+                   [](void* raw) {
+                       auto* self = static_cast<Device*>(raw);
+                       self->pump();
+                       vTaskSuspend(nullptr);
+                   },
+                   "live-i2s", 4096, this, 18, &task, 0, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) == pdPASS;
     }
     void pump() {
         auto& txSamples = buffers->tx;
@@ -149,8 +160,11 @@ struct Duplex::Device {
     }
     ~Device() {
         stopping = true;
-        while (task && !finished.load())
-            vTaskDelay(1);
+        if (task) {
+            while (eTaskGetState(task) != eSuspended)
+                vTaskDelay(1);
+            vTaskDeleteWithCaps(task);
+        }
         if (enabledRx)
             i2s_channel_disable(rx);
         if (enabledTx)
@@ -187,7 +201,12 @@ bool Duplex::reserve(unsigned volume) {
     return false;
 }
 bool Duplex::start() {
-    return device_ && !device_->task && device_->setup();
+    if (!device_ || device_->task)
+        return false;
+    if (device_->setup())
+        return true;
+    ESP_LOGW("live-session", "duplex_stage=%u", device_->setupStage);
+    return false;
 }
 void Duplex::close() {
     if (device_) {

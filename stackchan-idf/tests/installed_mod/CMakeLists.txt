@@ -55,6 +55,23 @@ if(EXISTS "${STACKCHAN_WEBRTC_SOLUTION}/components/esp_peer/include/esp_peer.h" 
     target_compile_features(live_signaling PRIVATE cxx_std_17)
     target_compile_options(live_signaling PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/UNDEBUG>" "$<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-UNDEBUG>")
     add_test(NAME live-signaling-contract COMMAND live_signaling)
+    add_executable(live_decisions "${root}/packages/openai_live_webrtc/decisions_test.cpp"
+        "${components}/mod_loader/mod_loader.cpp" "${STACKCHAN_LIVE_CJSON}/cJSON.c")
+    target_include_directories(live_decisions PRIVATE "${root}/sdk/include" "${live_peer}/include"
+        "${components}/mod_loader/include" "${root}/.wasm3/source" "${STACKCHAN_LIVE_CJSON}")
+    target_compile_features(live_decisions PRIVATE cxx_std_17)
+    target_compile_options(live_decisions PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/UNDEBUG>" "$<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-UNDEBUG>")
+    target_link_libraries(live_decisions PRIVATE m3)
+    add_test(NAME package-live-decisions COMMAND "${Python3_EXECUTABLE}" "${root}/tools/mod.py" build
+        "${root}/packages/openai_live_webrtc/decisions/mod.cpp" -o "${CMAKE_CURRENT_BINARY_DIR}/live-decisions.scmod")
+    set_tests_properties(package-live-decisions PROPERTIES FIXTURES_SETUP live_decisions_package)
+    add_test(NAME live-decisions-guest COMMAND live_decisions "${CMAKE_CURRENT_BINARY_DIR}/live-decisions.scmod")
+    set_tests_properties(live-decisions-guest PROPERTIES FIXTURES_REQUIRED live_decisions_package)
+    add_executable(live_reactions "${root}/packages/openai_live_webrtc/reactions_test.cpp" "${STACKCHAN_LIVE_CJSON}/cJSON.c")
+    target_include_directories(live_reactions PRIVATE "${root}/sdk/include" "${live_peer}/include" "${STACKCHAN_LIVE_CJSON}")
+    target_compile_features(live_reactions PRIVATE cxx_std_17)
+    target_compile_options(live_reactions PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/UNDEBUG>" "$<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-UNDEBUG>")
+    add_test(NAME live-reaction-order COMMAND live_reactions)
 endif()
 add_executable(live_guest "${root}/packages/openai_live_webrtc/wasm3_test.cpp" "${components}/mod_loader/mod_loader.cpp")
 target_include_directories(live_guest PRIVATE "${root}/sdk/include" "${components}/mod_loader/include" "${root}/.wasm3/source")

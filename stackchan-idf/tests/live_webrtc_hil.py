@@ -22,7 +22,7 @@ root = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(root / "tools"), str(root / "tests"), str(root / "tests/mimic_pair_hil")]
 
 
-def exercise(port):
+def exercise(port, decisions):
     import serial
     from drawer_screen_cores3 import Console
 
@@ -85,16 +85,20 @@ def exercise(port):
         with ThreadPoolExecutor(max_workers=1) as pool:
             stimulus = pool.submit(winsound.PlaySound, stream.getvalue(), winsound.SND_MEMORY)
             mouths = []
+            emotions = set()
             until = time.monotonic() + 4.6
             while time.monotonic() < until:
                 c.send("proof 0 0")
-                sample = c.wait(r"ui-proof: .*?mouth=([\d.]+)")
-                mouths.append(float(sample[1]))
+                sample = c.wait(r"ui-proof: .*?emotion=(\d+).*?mouth=([\d.]+)")
+                emotions.add(int(sample[1]))
+                mouths.append(float(sample[2]))
                 time.sleep(0.25)
             stimulus.result()
         print(f"LCD mouth min={min(mouths):g} max={max(mouths):g}", flush=True)
         if min(mouths) != 0 or max(mouths) <= 0:
             raise AssertionError("The presented mouth did not follow the tone and silence")
+        if decisions and 3 not in emotions:
+            raise AssertionError("The correlated decision did not display the happy face")
         for value in (1, 0):
             button(1)
             c.wait(rf"live-session: mute={value}", 8)
@@ -112,6 +116,11 @@ def exercise(port):
         ):
             raise AssertionError("Incomplete microphone, speaker or hangup")
         c.wait(r"live-session: ended state=0\b")
+        if decisions:
+            time.sleep(0.3)
+            c.send("proof 0 0")
+            c.wait(r"ui-proof: .*?emotion=0\b")
+            print("LCD decision happy=3 restored=0", flush=True)
 
 
 def checked_snapshot(folder, dev, a, preserve, firmware, mod):
@@ -208,7 +217,7 @@ def run(a):
                     d.detach()
                     if tuple(mod.boot_selection(a.port) or ()) != tuple(record["trial"]):
                         raise RuntimeError("The Live MOD did not start")
-                    exercise(a.port)
+                    exercise(a.port, a.decisions)
                 finally:
                     preserve.restore(d, folder, firmware, mod)
         finally:
@@ -241,6 +250,7 @@ def run(a):
         print(json.dumps(result), flush=True)
         if not (
             result["channel"]
+            and bool(result.get("decision_sent")) == a.decisions
             and result["closed_by_event"]
             and result["muted"] == result["unmuted"] == 1
             and result["input_marker_packets"] >= 5
@@ -252,6 +262,11 @@ def run(a):
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument(
+        "--decisions",
+        action="store_true",
+        help="verify the optional decision expression and its reset",
+    )
     p.add_argument(
         "--baseline",
         type=Path,

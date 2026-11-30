@@ -4,6 +4,7 @@
 #include "stackchan/live_conversation.hpp"
 #include "stackchan/live_duplex.hpp"
 #include "stackchan/live_opus.hpp"
+#include "stackchan/live_subscription.hpp"
 #include <algorithm>
 #include <atomic>
 #include <cJSON.h>
@@ -17,6 +18,7 @@
 #include <freertos/task.h>
 #include <media_lib_adapter.h>
 #include <memory>
+#include <mutex>
 #include <new>
 #include <nvs.h>
 #include <string>
@@ -26,6 +28,16 @@ namespace {
 std::atomic<uint32_t> phase{SC_LIVE_IDLE}, level{};
 std::atomic<int> wanted{-1};
 std::atomic<bool> muted{}, stop{}, running{};
+std::mutex eventLock;
+Subscription* events{};
+void discardSubscription() {
+    std::lock_guard lock(eventLock);
+    if (events) {
+        events->~Subscription();
+        heap_caps_free(events);
+        events = nullptr;
+    }
+}
 using Json = std::unique_ptr<cJSON, decltype(&cJSON_Delete)>;
 const char* field(cJSON* object, const char* name) {
     auto value = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(object, name));
@@ -39,6 +51,8 @@ bool valid(const sc_live_options& options) {
 std::string body(const sc_live_options& settings) {
     Json session(cJSON_CreateObject(), cJSON_Delete);
     if (!session)
+        return {};
+    if (events && !events->addTriggers(session.get()))
         return {};
     auto* audio = cJSON_AddObjectToObject(session.get(), "audio");
     auto* output = audio ? cJSON_AddObjectToObject(audio, "output") : nullptr;
@@ -224,6 +238,10 @@ class Call final : public Events {
         }
         Json event(cJSON_ParseWithLength(bytes.data(), bytes.size()), cJSON_Delete);
         std::string_view type = field(event.get(), "type");
+        if (!stop && events && !type.empty()) {
+            std::lock_guard lock(eventLock);
+            events->offer(event.get(), type.data());
+        }
         if (type == "session.started" && !stop) {
             started =
                 peer.sessionId() == field(cJSON_GetObjectItemCaseSensitive(event.get(), "session"), "id");
@@ -274,6 +292,7 @@ void task(void* arg) {
     auto end = call->run();
     call->~Call();
     heap_caps_free(call);
+    discardSubscription();
     level = 0;
     muted = false;
     wanted = -1;
@@ -289,13 +308,37 @@ int32_t hostCall(uint32_t op, uint8_t* data, uint32_t size) {
         memcpy(data, &value, sizeof(value));
         return SC_OK;
     }
-    if (op == SC_LIVE_OPEN && size == sizeof(sc_live_options) && data) {
+    if (op == SC_LIVE_NEXT_EVENT && size == sizeof(sc_live_event) && data) {
+        std::lock_guard lock(eventLock);
+        if (!events)
+            return SC_UNAVAILABLE;
+        return events->next(data) ? SC_OK : SC_LIMIT;
+    }
+    if (((op == SC_LIVE_OPEN && size == sizeof(sc_live_options)) ||
+         (op == SC_LIVE_OPEN_SUBSCRIBED && size == sizeof(sc_live_subscribed_options))) &&
+        data) {
         sc_live_options settings{};
         memcpy(&settings, data, sizeof(settings));
         if (!valid(settings))
             return SC_INVALID;
         if (running.exchange(true))
             return SC_BUSY;
+        if (op == SC_LIVE_OPEN_SUBSCRIBED) {
+            auto* storage = heap_caps_malloc(sizeof(Subscription), MALLOC_CAP_8BIT | MALLOC_CAP_SPIRAM);
+            if (!storage) {
+                running = false;
+                return SC_LIMIT;
+            }
+            auto* subscription = new (storage) Subscription;
+            if (!subscription->configure(data + offsetof(sc_live_subscribed_options, subscription))) {
+                subscription->~Subscription();
+                heap_caps_free(storage);
+                running = false;
+                return SC_INVALID;
+            }
+            std::lock_guard lock(eventLock);
+            events = subscription;
+        }
         auto* memory = heap_caps_malloc(sizeof(Call), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
         stop = false;
         phase = SC_LIVE_CONNECTING;
@@ -307,6 +350,7 @@ int32_t hostCall(uint32_t op, uint8_t* data, uint32_t size) {
             heap_caps_free(memory);
         }
         phase = SC_LIVE_FAILED;
+        discardSubscription();
         ESP_LOGW("live-session", "worker_unavailable=%u",
                  unsigned(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL)));
         running = false;

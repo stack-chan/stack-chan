@@ -51,6 +51,17 @@ static void testCanvas() {
     assert(!menu.touchBegin(22,22).event);
     menu.touchMove(100,22);
     menu.touchEnd(100,22);
+    {
+        struct GlyphPacket { sc_mini_canvas header; sc_mini_draw glyph; };
+        GlyphPacket text{{3,1,0x2468,0},{SC_MINI_GLYPH,'A',-1,1,14,14,0x7fff}};
+        assert(menu.setMiniAppCanvas(&text,sizeof(text)));
+        auto view=menu.snapshot();
+        std::array<uint16_t,14*14> rendered{};
+        view.canvas.draw({rendered.data(),14,14,14,0,45});
+        assert(std::count(rendered.begin(),rendered.end(),0x7fff)>0);
+        text.glyph.height=15;
+        assert(!menu.setMiniAppCanvas(&text,sizeof(text)));
+    }
     packet.commands[1].sprite=9;
     assert(!menu.setMiniAppCanvas(&packet,sizeof(packet)));
     packet.commands[1].sprite=0;

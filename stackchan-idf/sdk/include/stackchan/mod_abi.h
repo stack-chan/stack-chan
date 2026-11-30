@@ -71,7 +71,7 @@ enum { SC_MINI_APP_CREATE_BASE = 0x20000, SC_MINI_APP_DISPOSE_BASE = 0x30000,
 enum { SC_MAIN_CHANGED = 0x1000000, SC_MAIN_TOUCH_BASE = 0x1100000 };
 struct sc_mini_app { uint32_t handle; char id[65], title[129]; uint8_t icon, reserved; };
 struct sc_mini_app_view { uint32_t handle; char text[257]; uint8_t reserved[3]; };
-enum { SC_MINI_RECT = 0, SC_MINI_SPRITE = 1 };
+enum { SC_MINI_RECT = 0, SC_MINI_SPRITE = 1, SC_MINI_GLYPH = 2 };
 struct sc_mini_canvas { uint16_t handle, count, background, reserved; };
 // sprite is the opacity for rectangles and the atlas slot for sprite blits.
 struct sc_mini_draw { uint8_t kind, sprite; int16_t x, y; uint16_t width, height, color; };

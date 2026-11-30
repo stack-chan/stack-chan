@@ -1,3 +1,4 @@
+#include "drawer_glyph.hpp"
 #include "stackchan/drawer_model.hpp"
 #include <algorithm>
 #include <cmath>
@@ -84,25 +85,8 @@ void rect(Surface s, int x, int y, int w, int h, uint16_t color) {
     }
 }
 
-extern "C" const uint8_t _binary_drawer_font_bin_start[];
-
-constexpr int glyphRecord = 31;
-unsigned word(const uint8_t *p) { return p[0] | unsigned(p[1]) << 8; }
-const uint8_t *findGlyph(uint32_t cp) {
-    const uint8_t *drawerFont = _binary_drawer_font_bin_start + 2;
-    int lo = 0, hi = word(_binary_drawer_font_bin_start);
-    while (lo < hi) {
-        int mid = lo + (hi - lo) / 2;
-        const auto *glyph = drawerFont + mid * glyphRecord;
-        if (word(glyph) == cp)
-            return glyph;
-        if (word(glyph) < cp)
-            lo = mid + 1;
-        else
-            hi = mid;
-    }
-    return nullptr;
-}
+using font::findGlyph;
+using font::word;
 void label(Surface s, int x, int y, std::string_view text) {
     int y0 = std::max(0, s.originY - y), y1 = std::min(14, s.originY + s.height - y);
     if (y0 >= y1)

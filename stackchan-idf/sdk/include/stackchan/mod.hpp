@@ -163,6 +163,16 @@ template<size_t N> struct MiniAppCanvas {
         commands[header.count++] = {SC_MINI_RECT, opacity, x, y, width, height, color};
         return Status::ok({});
     }
+    Status label(int16_t x,int16_t y,Text text,uint16_t color,unsigned scale=1) {
+        if(scale!=1 && scale!=2) return Status::err(SC_INVALID);
+        if(text.size>N-header.count) return Status::err(SC_LIMIT);
+        for(unsigned i=0;i<text.size;++i) if(text.data[i]<32 || text.data[i]>126) return Status::err(SC_INVALID);
+        for(unsigned i=0;i<text.size;++i) {
+            if(text.data[i]!=' ') commands[header.count++]={SC_MINI_GLYPH,uint8_t(text.data[i]),x,y,uint16_t(14*scale),uint16_t(14*scale),color};
+            x+=8*scale;
+        }
+        return Status::ok({});
+    }
     Status sprite(uint8_t slot, int16_t x, int16_t y, uint16_t width, uint16_t height) {
         if (header.count >= N) return Status::err(SC_LIMIT);
         commands[header.count++] = {SC_MINI_SPRITE, slot, x, y, width, height, 0};

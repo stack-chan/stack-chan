@@ -1,3 +1,4 @@
+#include "drawer_glyph.hpp"
 #include "stackchan/mini_canvas.hpp"
 #include "../../sdk/include/stackchan/mod_abi.h"
 #include <algorithm>
@@ -95,6 +96,10 @@ bool MiniCanvas::present(const void *data, size_t size, uint16_t handle) {
         const auto &cmd=spare->commands[i];
         if (!cmd.width || !cmd.height) return false;
         if (cmd.kind==SC_MINI_RECT) continue;
+        if (cmd.kind==SC_MINI_GLYPH) {
+            if(cmd.sprite<32 || cmd.sprite>126 || (cmd.height!=14 && cmd.height!=28) || cmd.width!=14*(cmd.height/14)) return false;
+            continue;
+        }
         if (cmd.kind!=SC_MINI_SPRITE || cmd.sprite>=storage_->sprites.size()) return false;
         const auto &sprite=storage_->sprites[cmd.sprite];
         if (sprite.width!=cmd.width || sprite.height!=cmd.height) return false;
@@ -126,6 +131,15 @@ void MiniCanvas::draw(Surface s) const {
                 auto *dst=row(y)+(x-s.originX);
                 if (cmd.sprite==255) std::fill_n(dst,end-x,cmd.color);
                 else for (int j=0;j<end-x;++j) dst[j]=blend(dst[j],cmd.color,cmd.sprite);
+            }
+        } else if (cmd.kind==SC_MINI_GLYPH) {
+            const auto* glyph=font::findGlyph(cmd.sprite);
+            if (!glyph) continue;
+            const int scale=cmd.height/14;
+            for(int y=begin;y<limit;++y) {
+                auto bits=font::word(glyph+3+2*((y-cy)/scale));
+                auto* dst=row(y);
+                for(int j=x;j<end;++j) if(bits & (1u<<((j-cmd.x)/scale))) dst[j-s.originX]=cmd.color;
             }
         } else {
             const auto &sprite=storage_->sprites[cmd.sprite];

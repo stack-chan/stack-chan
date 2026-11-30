@@ -1,3 +1,4 @@
+#include "wake_listening.hpp"
 #include <stackchan/balloon.hpp>
 #include <stackchan/drawer.hpp>
 #include <stackchan/live.hpp>
@@ -9,6 +10,10 @@ namespace {
 using namespace stackchan;
 constexpr char session[] = "openai-live:session";
 constexpr char microphone[] = "openai-live:mute";
+constexpr char wakeKey[] = "openai-live:wake";
+constexpr DrawerItem wakeItem{{3, "openai-live:wake", "ウェイクワード待機", ""}, SC_DRAWER_TOGGLE, 0, 0, {}};
+live::WakeListening wake;
+bool hasWake{}, wakeEnabled{};
 constexpr DrawerItem buttons[]{
     {{1, "openai-live:session", "OpenAI 会話", ""}, SC_DRAWER_TOGGLE, 0, 0, {}},
     {{2, "openai-live:mute", "マイクミュート", ""}, SC_DRAWER_TOGGLE, 0, 0, {}},
@@ -30,11 +35,42 @@ uint32_t mouth{};
 bool active(uint32_t state) {
     return state >= SC_LIVE_CONNECTING && state <= SC_LIVE_CLOSING;
 }
+Status setWake(StackchanContext& ctx, bool enable) {
+    wakeEnabled = enable;
+    ctx.ui.setDrawerButtonState(wakeKey, enable);
+    if (enable)
+        return Status::ok({});
+    auto closed = wake.close(ctx);
+    if (wake.faulted())
+        ctx.ui.showBalloon("音声の解放を確認できません");
+    return closed;
+}
+Status wakeError(StackchanContext& ctx) {
+    setWake(ctx, false);
+    return ctx.ui.showBalloon(wake.faulted() ? Text("音声の解放を確認できません")
+                                             : Text("ウェイクワードを開始できません"));
+}
+Status openSession() {
+#ifdef STACKCHAN_LIVE_DECISIONS
+    return live::open(subscribed);
+#else
+    return live::open(options);
+#endif
+}
 Status start(StackchanContext& ctx) {
     previous = {};
     mouth = 0;
     if (live::status().isErr())
         return ctx.ui.showBalloon("OpenAI WebRTC 対応ホストが必要です");
+    auto configured = live::configured();
+    auto network = ctx.connectivity.network();
+    hasWake = configured.isOk() && configured.value() && network.isOk();
+    wakeEnabled = false;
+    if (hasWake) {
+        auto added = ctx.ui.addDrawerItem(wakeItem);
+        if (added.isErr())
+            return added;
+    }
     for (const auto& item : buttons) {
         auto added = ctx.ui.addDrawerItem(item);
         if (added.isErr())
@@ -52,7 +88,10 @@ Status render(StackchanContext& ctx, sc_live_status value) {
 #endif
         ctx.ui.setFaceMotionEnabled(!active(value.state));
         ctx.ui.setDrawerButtonState(session, active(value.state));
-        ctx.ui.showBalloon(messages[value.state]);
+        ctx.ui.showBalloon(hasWake && value.state == SC_LIVE_CONNECTED ? Text("話しかけてください")
+                                                                       : messages[value.state]);
+        if (hasWake && (value.state == SC_LIVE_FAILED || value.state == SC_LIVE_CONFIGURATION))
+            setWake(ctx, false);
     }
     if (value.state != previous.state || value.muted != previous.muted)
         ctx.ui.setDrawerButtonState(microphone, value.state == SC_LIVE_CONNECTED && value.muted);
@@ -73,6 +112,25 @@ Status tick(StackchanContext& ctx) {
     auto drawn = render(ctx, status.value());
     if (drawn.isErr())
         return drawn;
+    if (wakeEnabled && !active(status.value().state)) {
+        if (!wake.listening()) {
+            if (wake.open(ctx).isErr())
+                wakeError(ctx);
+            else
+                ctx.ui.showBalloon("「Hi, Stack Chan」で会話を開始");
+        } else {
+            const auto detected = wake.poll(ctx);
+            if (detected.isErr())
+                wakeError(ctx);
+            else if (detected.value()) {
+                if (wake.close(ctx).isErr())
+                    wakeError(ctx);
+                else if (openSession().isErr())
+                    setWake(ctx, false);
+            }
+        }
+        return ctx.lifecycle.schedule(wake.listening() ? 1 : 100);
+    }
 #ifdef STACKCHAN_LIVE_DECISIONS
     return ctx.lifecycle.schedule(reactions.tick(ctx, status.value().state == SC_LIVE_CONNECTED));
 #else
@@ -84,13 +142,19 @@ Status choose(StackchanContext& ctx, uint16_t action) {
     if (status.isErr())
         return Status::err(status.error());
     const auto value = status.value();
+    if (hasWake && action == 3) {
+        if (wake.faulted())
+            return ctx.ui.showBalloon("音声の解放を確認できません");
+        return setWake(ctx, !wakeEnabled);
+    }
     if (action == 1) {
         bool ending = active(value.state);
-#ifdef STACKCHAN_LIVE_DECISIONS
-        auto changed = ending ? live::close() : live::open(subscribed);
-#else
-        auto changed = ending ? live::close() : live::open(options);
-#endif
+        if (hasWake) {
+            auto released = ending ? setWake(ctx, false) : wake.close(ctx);
+            if (released.isErr() || wake.faulted())
+                return ctx.ui.showBalloon("音声の解放を確認できません");
+        }
+        auto changed = ending ? live::close() : openSession();
         if (changed.isErr() && changed.error() == SC_BUSY)
             return Status::ok({});
         const uint32_t state = changed.isErr() ? SC_LIVE_FAILED
@@ -99,6 +163,8 @@ Status choose(StackchanContext& ctx, uint16_t action) {
         return render(ctx, {state, 0, 0, 0});
     } else if (action == 2 && value.state == SC_LIVE_CONNECTED && !value.pending_mute) {
         live::mute(!value.muted);
+    } else if (hasWake && action == 2 && !active(value.state) && wakeEnabled) {
+        setWake(ctx, false);
     }
     return ctx.ui.setDrawerButtonState(microphone, value.state == SC_LIVE_CONNECTED && value.muted);
 }
@@ -107,6 +173,10 @@ Status close(StackchanContext& ctx) {
     reactions.reset(ctx, true);
 #endif
     ctx.lifecycle.cancelTimer();
+    if (hasWake) {
+        setWake(ctx, false);
+        ctx.ui.removeDrawerButton(wakeKey);
+    }
     live::close();
     ctx.ui.setFaceMotionEnabled(true);
     ctx.face.setMouthOpen(0);

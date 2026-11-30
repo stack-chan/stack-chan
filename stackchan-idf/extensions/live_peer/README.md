@@ -8,6 +8,10 @@ The production worker reads the existing `ai/token` preference and uses the sour
 
 The playback reference gates the microphone until the peer sends 500 ms of silent audio, matching the source host.
 
+When the host has a configured Live credential, the Drawer also offers **ウェイクワード待機**. Enable it and say “Hi, Stack Chan” to start a conversation. Standby feeds 16 kHz mono microphone frames to WakeNet on the device. On a match, the MOD closes the local detector and releases its microphone before opening the network session. A completed session resumes standby if the toggle is still enabled. Stopping the session, a provider error, or pressing mute while listening disables standby. An unconfirmed microphone release blocks further sessions until the MOD is reloaded.
+
+For the CoreS3 LAN fixture, pass `--wake-phrase PATH.wav` to play a fixed recording of the phrase through the PC speaker. The test expects a local detection before signaling starts. It also verifies the bidirectional media path after the handoff.
+
 To enable the source MOD's optional `decisionsReactions` setting, build `packages/openai_live_webrtc/decisions/mod.cpp`. The resulting MOD subscribes to transcript identifiers and correlated decision events. A matching decision can change the expression or request a 0.12-radian nod over two 180 ms movements. The temporary motion lease preserves the existing torque request.
 
 MODs that need provider events can pass `sc_live_subscribed_options` to `live::open`. Set the trigger array as JSON and name up to four event types. Each of the twelve optional field selectors accepts a dot-separated object path. For an array, specify the first matching element through one or two string key/value pairs, then name the scalar field to return. The host copies only the selected strings, numbers, booleans and nulls. `live::nextEvent` returns them in selector order. A `present` value of zero means the queue is empty. If the eight-event queue or the text storage fills, the next read returns `SC_LIMIT` so the MOD can discard correlations that depended on lost events. Closing a session releases the subscription.

@@ -44,7 +44,7 @@ PC 欄の「ゲスト」はビルドした WebAssembly の実行、「描画」�
 | mini_app_ui_sample | mini_app_ui_sample | ゲストで選択、About、トースト、Exit | 実機で Forest 選択と About 開閉、顔に戻る操作 |
 | minimal_voice | minimal_voice | ゲストで履歴を含む2発話・ドレイン失敗 | 元例の直接 OpenAI ではなく LAN 上の会話サービスに接続。このゲスト固有の実機試験は未確認 |
 | monologue | monologue | ゲストで日本語台詞、PCM、二重入力と終了 | StackchanVoice の実機試験あり。30台詞をこのゲストから実機再生した記録は未確認 |
-| openai_live_webrtc | openai_live_webrtc | 原版JS 30件、signaling・実Wasm 3件、PC間のTLS/DTLS-SRTP・双方向Opus・ordered SCTP 2件が合格 | COM12でローカル対向との双方向Opus、口パク、ミュート・解除、終了を確認。実サービス未接続。Decisions による表情変更と終了時の復帰を確認。WakeNetは別途検証 |
+| openai_live_webrtc | openai_live_webrtc | 原版JS 30件、signaling・実Wasm 3件、PC間のTLS/DTLS-SRTP・双方向Opus・ordered SCTP 2件が合格 | COM12でローカル対向との双方向Opus、口パク、ミュート・解除、終了を確認。実サービス未接続。Decisions による表情変更と終了時の復帰を確認。WakeNetの合言葉で実機の会話開始を確認 |
 | podcast | podcast | ローカル HTTP と wasm3 で RSS、エピソード選択、再生 | COM12 で RSS 取得、顔に戻った後の再生、途中停止、回線切断、再生再開、自然終了を確認。4回の再生ともアンダーラン0回。外部番組の到達性・アートワーク・自動リダイレクトは未確認 |
 | stackchan_catch | stackchan_catch | wasm3 で操作・得点・失敗・再開 | COM12 で一覧から起動、位置を転送画素で照合、顔に復帰 |
 | stackchan_minigames | stackchan_minigames | ゲストから JUMP/CATCH の2件を選択、終了・再入場 | CoreS3 で2ゲームの一覧・起動・入力・戻る |
@@ -64,6 +64,8 @@ PC 欄の「ゲスト」はビルドした WebAssembly の実行、「描画」�
 ドロワーからミュートと解除を1回ずつ行い、対応するイベントIDのACKを確認した。終了時はordered SCTPの `session.close` / `session.closed` でアイドルに戻った。6領域のハッシュと元の会話MOD `mod_b` 世代47の起動を復元確認した。再現手順は [Live WebRTC on CoreS3](../extensions/live_peer/README.md) を参照。
 
 `decisions/mod.cpp` から作成した MOD では、対向が発話 ID に対応する `happy` を返すと LCD に表情 3 が現れ、終了後に標準表情 0 に戻った。サーボは無効にして `gesture: none` を送った。うなずきの 2 段階の角度変更と元のトルク要求への復帰は PC の実 Wasm と模擬ドライバーで検証した。COM12 は 20 ms の入力を 200 回送り、48 kHz の返答を 329,280 サンプル再生経路に渡した。口の開度は 0～0.2、ピークは 358。ミュートと解除、HTTP 201、終了 ACK を確認した。
+
+WakeNet 2.4.7 の「Hi, Stack Chan」モデルを含む標準ホストは 0x381d30 バイトで、既存の 4 MiB 領域に 516,816 バイトの空きがある。COM12 のローカル対向試験では、ドロワーで「ウェイクワード待機」を有効にし、16 kHz・512 サンプル単位で本体マイクを監視した。3 秒間の待機で接続が始まらないことを確認した後、Windows のスピーカーで Microsoft Zira の合言葉を再生した。1 回目に検出して双方向 Opus 会話に切り替わった。受け渡し後は 20 ms の入力を 176 回送り、48 kHz の下りを 330,240 サンプル再生経路に渡した。口開度 0～0.2、表情 3→0、ミュート・解除、終了 ACK を確認した。試験後は元の会話 MOD 世代 47 と 6 領域を照合した。この 1 回の測定から、騒音下での認識率は算出していない。
 
 `provider-dialogues` の manifest が登録するのは `example-text-turn`。起動フックは持たず、`chatgpt` と `ai_stackchan_api` の経路で検証する。
 

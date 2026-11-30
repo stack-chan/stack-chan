@@ -22,7 +22,7 @@ root = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(root / "tools"), str(root / "tests"), str(root / "tests/mimic_pair_hil")]
 
 
-def exercise(port, decisions):
+def exercise(port, decisions, wake_phrase):
     import serial
     from drawer_screen_cores3 import Console
 
@@ -58,18 +58,42 @@ def exercise(port, decisions):
 
         c = Console(Trace())
 
-        def button(index):
+        def button(action):
             c.send("panel 0 0")
             p = c.wait(r"ui-panel: crc=\w+ pixels=\d+ edge=(\d+) page=(-?\d+) rows=(\d+)")
             if int(p[1]) != 160:
                 c.send("tap 300 18")
                 c.wait(r"ui-lcd: presented screen=0 bar=1 drawer=1")
                 time.sleep(0.3)
+            order = (3, 1, 2)
+            index = order.index(action)
             c.send(f"tap 220 {20 + index * 48}")
-            expected = 0x10000 + index + 1
+            expected = 0x10000 + action
             c.wait(rf"ui-touch: release x=220 y=\d+ event={expected}\b")
 
-        button(0)
+        if wake_phrase:
+            import winsound
+
+            button(3)
+            listening = c.wait(r"wake-proof: listening chunk=(\d+)", 12)
+            print(f"Local 16 kHz detector chunk={listening[1]}", flush=True)
+            try:
+                c.wait(r"live-session: (?:offer|connected)", 3)
+            except TimeoutError:
+                pass
+            else:
+                raise AssertionError("The conversation started before the wake phrase")
+            for attempt in range(1, 6):
+                winsound.PlaySound(str(wake_phrase), winsound.SND_FILENAME)
+                try:
+                    c.wait(r"wake-proof: detected", 4)
+                    print(f"Acoustic wake detected on playback {attempt}", flush=True)
+                    break
+                except TimeoutError:
+                    if attempt == 5:
+                        raise AssertionError("WakeNet did not start a session") from None
+        else:
+            button(1)
         opened = c.wait(r"live-session: (connected|worker_unavailable=\d+|ended state=\d+)", 95)
         if opened[1] != "connected":
             raise AssertionError(f"Live session ended before opening: {opened[1]}")
@@ -100,9 +124,9 @@ def exercise(port, decisions):
         if decisions and 3 not in emotions:
             raise AssertionError("The correlated decision did not display the happy face")
         for value in (1, 0):
-            button(1)
+            button(2)
             c.wait(rf"live-session: mute={value}", 8)
-        button(0)
+        button(1)
         info = c.wait(
             r"live-session: capture=(\d+) output=(\d+) peak=(\d+) code=(-?\d+) http=(\d+)", 20
         )
@@ -217,7 +241,7 @@ def run(a):
                     d.detach()
                     if tuple(mod.boot_selection(a.port) or ()) != tuple(record["trial"]):
                         raise RuntimeError("The Live MOD did not start")
-                    exercise(a.port, a.decisions)
+                    exercise(a.port, a.decisions, a.wake_phrase)
                 finally:
                     preserve.restore(d, folder, firmware, mod)
         finally:
@@ -262,6 +286,11 @@ def run(a):
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument(
+        "--wake-phrase",
+        type=Path,
+        help="play a fixed offline-synthesized 'Hi, Stack Chan' WAV through the PC speaker",
+    )
     p.add_argument(
         "--decisions",
         action="store_true",

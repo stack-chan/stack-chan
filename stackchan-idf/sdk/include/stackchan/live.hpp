@@ -3,6 +3,9 @@
 #include "mod.hpp"
 
 namespace stackchan::live {
+inline Result<uint32_t> configured() {
+    return detail::read<uint32_t>(SC_LIVE_CONFIGURED);
+}
 inline Result<sc_live_status> status() {
     return detail::read<sc_live_status>(SC_LIVE_STATUS);
 }

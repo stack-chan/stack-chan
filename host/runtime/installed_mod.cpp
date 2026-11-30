@@ -1,4 +1,5 @@
 #include "installed_mod.hpp"
+#include "../../stackchan-idf/sdk/include/stackchan/wakeword_abi.h"
 #include "gaze_tracking.hpp"
 #include "stackchan/balloon_model.hpp"
 #include "stackchan_camera.hpp"
@@ -83,6 +84,10 @@ void InstalledMod::release(bool discardPlayback) {
     if (ctx_.drawer) {
         ctx_.drawer->setChatStatus(0, 0);
         ctx_.drawer->timelines.disposeOwner(animation::Owner::mod);
+    }
+    if (ownsWakeDetector_) {
+        platform_.wakeCall(SC_WAKE_CLOSE, nullptr, 0);
+        ownsWakeDetector_ = false;
     }
     if (platform_.release)
         platform_.release();

@@ -30,7 +30,8 @@ if(NOT EXISTS "${STACKCHAN_WEBRTC_SOLUTION}/components/esp_peer/CMakeLists.txt")
     message(FATAL_ERROR "Run python prepare.py in stackchan-idf to install the pinned ESP WebRTC peer")
 endif()
 list(APPEND EXTRA_COMPONENT_DIRS "${STACKCHAN_WEBRTC_SOLUTION}/components/esp_peer"
-    "${CMAKE_CURRENT_SOURCE_DIR}/extensions/live_peer")
+    "${CMAKE_CURRENT_SOURCE_DIR}/extensions/live_peer"
+    "${CMAKE_CURRENT_SOURCE_DIR}/optional/stackchan_wakenet")
 list(APPEND SDKCONFIG_DEFAULTS "${CMAKE_CURRENT_SOURCE_DIR}/extensions/live_peer/sdkconfig.defaults")
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 project(stack-chan-host)

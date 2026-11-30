@@ -8,6 +8,7 @@ import sys
 import tempfile
 import types
 import unittest
+import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
@@ -134,9 +135,14 @@ class UpdateTest(unittest.TestCase):
             firmware.flash_release(device, images, table, True)
             device.write(table["nvs"].offset, wifi_page())
             newer = work / "newer.zip"
+            notice = work / "esp-idf/stackchan_wakenet/assets/esp-sr-2.4.7-LICENSE.txt"
+            notice.parent.mkdir(parents=True)
+            notice.write_bytes(b"WakeNet redistribution notice")
             (work / "stack-chan-host.bin").write_bytes(b"\xe9second")
             args.output = newer
             firmware.package_release(args)
+            with zipfile.ZipFile(newer) as archive:
+                self.assertEqual(archive.comment, notice.read_bytes())
             hardware = argparse.Namespace(
                 release=release,
                 update_release=newer,

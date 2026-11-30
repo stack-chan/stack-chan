@@ -16,6 +16,7 @@
 #include "../sdk/include/stackchan/stk_ble_abi.h"
 #include "../sdk/include/stackchan/temporary_motion_abi.h"
 #include "../sdk/include/stackchan/units_abi.h"
+#include "../sdk/include/stackchan/wakeword_abi.h"
 #include "../sdk/include/stackchan/websocket_abi.h"
 #include "../sdk/include/stackchan/wifi_setup_abi.h"
 #include "gaze_tracking.hpp"
@@ -327,8 +328,25 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
         if (platform_.websocketCall)
             return platform_.websocketCall(op, data, size);
         return SC_UNAVAILABLE;
+    case SC_WAKE_START:
+    case SC_WAKE_CHUNK:
+    case SC_WAKE_DETECT:
+    case SC_WAKE_RESET:
+    case SC_WAKE_CLOSE: {
+        if (!platform_.wakeCall)
+            return SC_UNAVAILABLE;
+        if (op != SC_WAKE_START && !ownsWakeDetector_)
+            return op == SC_WAKE_CLOSE && size == 0 ? SC_OK : SC_INVALID;
+        const auto result = platform_.wakeCall(op, data, size);
+        if (op == SC_WAKE_START && result > 0)
+            ownsWakeDetector_ = true;
+        if (op == SC_WAKE_CLOSE && result == SC_OK)
+            ownsWakeDetector_ = false;
+        return result;
+    }
     case SC_LIVE_OPEN:
     case SC_LIVE_OPEN_SUBSCRIBED:
+    case SC_LIVE_CONFIGURED:
     case SC_LIVE_NEXT_EVENT:
     case SC_LIVE_STATUS:
     case SC_LIVE_MUTE:

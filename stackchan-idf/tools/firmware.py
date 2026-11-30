@@ -215,6 +215,9 @@ def package_release(args):
     with tempfile.TemporaryDirectory(dir=args.output.parent) as work:
         tmp = Path(work) / "release.zip"
         with zipfile.ZipFile(tmp, "w", compression=zipfile.ZIP_DEFLATED) as bundle:
+            notice = source / "esp-idf/stackchan_wakenet/assets/esp-sr-2.4.7-LICENSE.txt"
+            if notice.is_file():
+                bundle.comment = notice.read_bytes()
             for name, data in images.items():
                 bundle.writestr(name, data)
             bundle.writestr("manifest.json", json.dumps({"format": 1, "sha256": hashes}, indent=2))

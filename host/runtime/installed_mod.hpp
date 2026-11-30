@@ -25,6 +25,7 @@ struct ModPlatform {
     int32_t (*websocketCall)(uint32_t, uint8_t*, uint32_t){};
     int32_t (*stkCall)(uint32_t, uint8_t*, uint32_t){};
     int32_t (*liveCall)(uint32_t, uint8_t*, uint32_t){};
+    int32_t (*wakeCall)(uint32_t, const uint8_t*, uint32_t){};
 };
 class InstalledMod {
   public:
@@ -46,6 +47,7 @@ class InstalledMod {
     stackchan::StackchanContext& ctx_;
     ModPlatform platform_;
     bool ownsRuntime_{};
+    bool ownsWakeDetector_{};
     stackchan::mod_loader::Module module_;
     struct RegisteredAvatar {
         std::array<char, 40> name{};

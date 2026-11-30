@@ -13,6 +13,7 @@
 #include <freertos/FreeRTOS.h>
 
 void stackchan_wifi_close();
+extern "C" int stackchan_wake_call(unsigned, const uint8_t*, unsigned);
 ModPlatform espIdfModPlatform() {
     return {[](const char* line, size_t length) {
                 if (usb_serial_jtag_is_driver_installed() && usb_serial_jtag_is_connected() &&
@@ -48,5 +49,8 @@ ModPlatform espIdfModPlatform() {
             [](ModServer& server) { server.close(); },
             stackchan::websocket::hostCall,
             stackchan::ble::stkCall,
-            stackchan::live::hostCall};
+            stackchan::live::hostCall,
+            [](uint32_t op, const uint8_t* data, uint32_t size) -> int32_t {
+                return stackchan_wake_call(op, data, size);
+            }};
 }

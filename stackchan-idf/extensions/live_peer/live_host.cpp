@@ -303,6 +303,15 @@ void task(void* arg) {
 }
 } // namespace
 int32_t hostCall(uint32_t op, uint8_t* data, uint32_t size) {
+    if (op == SC_LIVE_CONFIGURED && size == sizeof(uint32_t) && data) {
+#ifdef STACKCHAN_LIVE_FIXTURE_URL
+        const uint32_t configured = 1;
+#else
+        const uint32_t configured = !credential().empty();
+#endif
+        memcpy(data, &configured, sizeof(configured));
+        return SC_OK;
+    }
     if (op == SC_LIVE_STATUS && size == sizeof(sc_live_status) && data) {
         sc_live_status value{phase.load(), level.load(), muted.load(), wanted.load() >= 0};
         memcpy(data, &value, sizeof(value));

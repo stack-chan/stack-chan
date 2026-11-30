@@ -2,6 +2,7 @@
 #include "stackchan/drawer_abi.h"
 #include "stackchan/live_abi.h"
 #include "stackchan/mod_loader.hpp"
+#include "stackchan/wakeword_abi.h"
 #include <cassert>
 #include <cstring>
 #include <fstream>
@@ -13,11 +14,47 @@ struct Host {
     bool available = true, motion = true, acquired = false;
     float mouth{};
     unsigned toggles{}, opens{}, closes{}, mutes{};
+    bool configured{}, listening{}, detector{}, matched{}, failRelease{};
     sc_live_status state{};
     std::string balloon;
     static int32_t dispatch(void* self, uint32_t op, uint8_t* data, uint32_t size) {
         auto& h = *static_cast<Host*>(self);
         switch (op) {
+        case SC_LIVE_CONFIGURED:
+        case SC_NETWORK: {
+            const uint32_t value = op == SC_NETWORK ? 0 : uint32_t(h.configured);
+            assert(size == sizeof(value));
+            memcpy(data, &value, size);
+            break;
+        }
+        case SC_AUDIO_ACQUIRE:
+            assert(!h.listening && !h.acquired);
+            h.listening = true;
+            break;
+        case SC_AUDIO_INPUT:
+            assert(h.listening);
+            break;
+        case SC_AUDIO_RELEASE:
+            assert(h.listening && !h.detector);
+            if (h.failRelease)
+                return SC_IO;
+            h.listening = false;
+            break;
+        case SC_WAKE_START:
+            assert(h.listening && !h.detector);
+            h.detector = true;
+            return 512;
+        case SC_WAKE_CLOSE:
+            assert(h.detector);
+            h.detector = false;
+            break;
+        case SC_AUDIO_READ:
+            assert(h.listening && h.detector && size == 644);
+            memset(data + 4, 101, size - 4);
+            break;
+        case SC_WAKE_DETECT:
+            assert(h.listening && h.detector && size == 640 && *data == 101);
+            return h.matched;
         case SC_LIVE_STATUS:
             if (!h.available)
                 return SC_UNAVAILABLE;
@@ -25,6 +62,7 @@ struct Host {
             memcpy(data, &h.state, size);
             break;
         case SC_LIVE_OPEN: {
+            assert(!h.listening && !h.detector);
             sc_live_options o{};
             assert(sizeof(o) == size);
             memcpy(&o, data, size);
@@ -106,4 +144,33 @@ int main(int argc, char** argv) {
     assert(h.mutes == 1);
     event(SC_CLOSE);
     assert(!h.acquired && !h.toggles && h.closes == 2 && h.motion && h.mouth == 0);
+    h.state = {};
+    h.configured = true;
+    event(SC_CONTEXT_CREATED);
+    assert(h.toggles == 3 && !h.listening);
+    event(SC_DRAWER_ACTION_BASE + 3);
+    event(SC_TIMER);
+    event(SC_TIMER);
+    assert(h.listening && h.detector && h.opens == 2);
+    event(SC_DRAWER_ACTION_BASE + 2);
+    assert(!h.listening && !h.detector && h.opens == 2);
+    event(SC_DRAWER_ACTION_BASE + 3);
+    event(SC_TIMER);
+    h.matched = true;
+    event(SC_TIMER);
+    assert(!h.listening && !h.detector && h.opens == 3 && h.acquired);
+    h.state.state = SC_LIVE_CONNECTED;
+    event(SC_TIMER);
+    assert(h.balloon == "話しかけてください");
+    h.state = {};
+    h.acquired = false;
+    event(SC_TIMER);
+    assert(h.listening);
+    h.failRelease = true;
+    event(SC_TIMER);
+    event(SC_DRAWER_ACTION_BASE + 1);
+    assert(h.opens == 3 && !h.detector && h.listening && h.balloon == "音声の解放を確認できません");
+    h.failRelease = false;
+    event(SC_CLOSE);
+    assert(!h.listening && !h.detector && !h.toggles);
 }

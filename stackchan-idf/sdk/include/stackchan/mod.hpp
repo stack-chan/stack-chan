@@ -306,6 +306,8 @@ struct Face {
 };
 struct Motion {
     Result<sc_pose> getPose() const { return detail::read<sc_pose>(SC_MOTION_GET_POSE); }
+    Status lookAt(sc_point target) const { return detail::write(SC_MOTION_LOOK_AT,target); }
+    Status lookAway() const { return detail::call(SC_MOTION_LOOK_AWAY); }
     Status setTorque(bool on) const { return detail::write(SC_TORQUE, uint32_t(on)); }
     Status setPose(sc_pose pose) const { return detail::write(SC_POSE, pose); }
 };

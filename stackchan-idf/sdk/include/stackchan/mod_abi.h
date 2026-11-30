@@ -6,6 +6,7 @@
 // ABI v1 uses wasm32 little-endian integers and IEEE binary32. Strings are
 // length-delimited UTF-8. The call borrows its buffer until it returns.
 enum sc_operation {
+    SC_MOTION_LOOK_AT = 181, SC_MOTION_LOOK_AWAY,
     SC_INPUT_CAPS = 120, SC_INPUT_LISTEN, SC_INPUT_RUN, SC_INPUT_PANEL_SAMPLE,
     SC_INPUT_CONFIGURE_PANEL, SC_INPUT_NEXT, SC_INPUT_TEST_COUNTS,
     SC_LIGHT_BLINK = 140, SC_LIGHT_RAINBOW, SC_LIGHT_PRESENT, SC_BATTERY_LEVEL, SC_LIGHT_TRACE,
@@ -56,6 +57,7 @@ struct sc_voice_timing {
     uint64_t reply_first_frame_us, reply_last_frame_us, reply_max_frame_gap_us;
     uint32_t reply_frames, reserved;
 };
+struct sc_point { float x, y, z; };
 struct sc_pose { float yaw, pitch, roll, seconds; };
 struct sc_light { uint8_t r, g, b, reserved; uint32_t duration_ms; int32_t index, count; };
 // URL, content type, Authorization header value, then request body follow the header.

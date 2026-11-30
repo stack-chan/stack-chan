@@ -13,6 +13,7 @@ INCLUDES = [f"-I{path}" for path in sorted(COMPONENTS.glob("*/include"))]
 VOICE = COMPONENTS / "voice/voice.cpp"
 CASES = {
     "sht3x": ["packages/unit_temperature/test.cpp"],
+    "unitv2-gaze": ["-Isdk/include", "packages/face_tracker/tracking_test.cpp"],
     "camera-pixels": ["packages/camera_check/pixels_test.cpp"],
     "input-gestures": ["packages/input_check/gestures_test.cpp"],
     "external-servos": ["components/robot_io/servo_packets.cpp", "components/robot_io/servo_drivers.cpp",

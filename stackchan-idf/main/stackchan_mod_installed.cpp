@@ -1,6 +1,7 @@
 #include "stackchan_units.hpp"
 #include "../sdk/include/stackchan/units_abi.h"
 #include "stackchan_mod_installed.hpp"
+#include "gaze_tracking.hpp"
 #include "stackchan_camera.hpp"
 #include "stackchan_inputs.hpp"
 #include "stackchan/drawer_model.hpp"
@@ -170,6 +171,7 @@ void InstalledMod::release() {
     active_ = available_ = closeRequested_ = false;
     timer_.reset();
     http_.close();
+    if (ctx_.gaze) ctx_.gaze->reset();
     if (ctx_.camera) ctx_.camera->stop();
     if (ctx_.inputDevices) ctx_.inputDevices->reset();
     if (audioOwned_) ctx_.audio.speaker.runtime.release();
@@ -527,10 +529,22 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
 #endif
         return result;
     }
+    case SC_MOTION_LOOK_AT: {
+        sc_point point{};
+        if (!read(data,size,point) || !std::isfinite(point.x) || !std::isfinite(point.y) || !std::isfinite(point.z))
+            return SC_INVALID;
+        if (!ctx_.gaze) return SC_UNAVAILABLE;
+        return ctx_.gaze->lookAt({point.x,point.y,point.z}) ? SC_OK : SC_LIMIT;
+    }
+    case SC_MOTION_LOOK_AWAY:
+        if (size) return SC_INVALID;
+        if (!ctx_.gaze) return SC_UNAVAILABLE;
+        ctx_.gaze->lookAway();
+        return SC_OK;
     case SC_TORQUE:
         if (!read(data,size,value) || value > 1) return SC_INVALID;
         if (!ctx_.motion) return SC_UNAVAILABLE;
-        if (!ctx_.motion->setTorque(value)) return SC_IO;
+        if (!(ctx_.gaze ? ctx_.gaze->setTorque(value) : ctx_.motion->setTorque(value))) return SC_IO;
         torqueOwned_ = value != 0;
         return SC_OK;
     case SC_POSE: {

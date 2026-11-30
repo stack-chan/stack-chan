@@ -13,3 +13,5 @@
 | アプリ | 会話 MOD、JUMP、手・小物などの個別パッケージ | 移植元の `firmware/mods/examples` と照合して残る利用例を移植し、必要な機器・サービスで検証 |
 
 会話の測定条件は [CascadedConversation 試験](cascaded-conversation-cores3.md)、画面遷移は [AppBar 試験](appbar-cores3.md)、ゲーム中の衝突・再スタート・顔画面への復帰は [JUMP の操作試験](../packages/stackchan_jump/README.md)に記録している。
+
+UnitV2 と同じ形式で2か所の顔検出枠を送る LAN 試験サーバーを使い、COM12 の顔の左右の視線差が −0.00604 と 0.00000 の間で変化することを確認した。実物の UnitV2 カメラはこの試験に含まない。

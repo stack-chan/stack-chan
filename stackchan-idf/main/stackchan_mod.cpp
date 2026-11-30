@@ -5,6 +5,7 @@
 #include "stackchan/cores3_audio.hpp"
 #include "stackchan/mod_host.hpp"
 #include "stackchan_mod_installed.hpp"
+#include "gaze_tracking.hpp"
 #include "stackchan_camera.hpp"
 #include "stackchan_inputs.hpp"
 #include "stackchan/drawer_model.hpp"
@@ -360,6 +361,7 @@ void stackchan_mod_start(board::Board& board) {
     auto hardware = robot_io::open(board);
     static StackchanContext context{scene, scene, {{audio}, {audio}}, {network}, {}, hardware.motion, hardware.lighting};
     context.drawer = &drawer;
+    context.gaze = &motion::gazeController(scene,hardware.motion);
     auto& devices = input::device(board);
     if (xTaskCreate(inputTask, "stackchan-input", 4096, &devices, 1, nullptr) == pdPASS)
         context.inputDevices = &devices;

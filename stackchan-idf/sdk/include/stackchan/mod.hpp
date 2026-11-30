@@ -149,7 +149,20 @@ enum class Eye : uint32_t { left, right };
 enum class Theme : uint8_t { primary, secondary };
 enum class NetworkState : uint32_t { connecting, connected, skipped, failed };
 using DrawerButton = sc_drawer_button;
+using MiniAppDefinition = sc_mini_app;
+using MiniAppView = sc_mini_app_view;
+struct MiniApps {
+    static constexpr uint16_t width = 320, height = 196;
+    Status registerApp(const MiniAppDefinition& definition) const {
+        return detail::write(SC_MINI_APP_REGISTER, definition);
+    }
+    Status unregisterApp(Text id) const { return detail::text(SC_MINI_APP_UNREGISTER, id); }
+    Status setView(const MiniAppView& view) const { return detail::write(SC_MINI_APP_SET_VIEW, view); }
+    Status openLauncher() const { return detail::call(SC_MINI_APP_LAUNCHER); }
+    Status close() const { return detail::call(SC_MINI_APP_CLOSE); }
+};
 struct UI {
+    MiniApps miniApps;
     Status setDrawerButtons(const DrawerButton* buttons, uint32_t count) const;
     template<size_t N> Status setDrawerButtons(const DrawerButton (&buttons)[N]) const {
         return setDrawerButtons(buttons,N);
@@ -306,9 +319,22 @@ struct Mod {
     Status (*onClose)(StackchanContext&);
     Status (*onDrawerAction)(StackchanContext&, uint16_t) = nullptr;
     Status (*onTimer)(StackchanContext&) = nullptr;
+    Status (*onMiniAppCreate)(StackchanContext&, uint16_t) = nullptr;
+    Status (*onMiniAppDispose)(StackchanContext&, uint16_t) = nullptr;
+    Status (*onMiniAppTouch)(StackchanContext&, uint16_t x, uint16_t y) = nullptr;
 };
 inline sc_status dispatch(Mod mod, uint32_t event) {
     static StackchanContext ctx;
+    if (event >= SC_MINI_APP_TOUCH_BASE && event < SC_MINI_APP_TOUCH_BASE + (MiniApps::width << 8)) {
+        const auto x = uint16_t((event - SC_MINI_APP_TOUCH_BASE) >> 8);
+        const auto y = uint16_t(event & 255);
+        if (y >= MiniApps::height) return SC_INVALID;
+        return mod.onMiniAppTouch ? mod.onMiniAppTouch(ctx, x, y).error() : SC_OK;
+    }
+    if (event > SC_MINI_APP_CREATE_BASE && event <= SC_MINI_APP_CREATE_BASE + 65535)
+        return mod.onMiniAppCreate ? mod.onMiniAppCreate(ctx, uint16_t(event - SC_MINI_APP_CREATE_BASE)).error() : SC_OK;
+    if (event > SC_MINI_APP_DISPOSE_BASE && event <= SC_MINI_APP_DISPOSE_BASE + 65535)
+        return mod.onMiniAppDispose ? mod.onMiniAppDispose(ctx, uint16_t(event - SC_MINI_APP_DISPOSE_BASE)).error() : SC_OK;
     if (event > SC_DRAWER_ACTION_BASE && event <= SC_DRAWER_ACTION_BASE + 65535)
         return mod.onDrawerAction ? mod.onDrawerAction(ctx,uint16_t(event - SC_DRAWER_ACTION_BASE)).error() : SC_OK;
     switch (event) {

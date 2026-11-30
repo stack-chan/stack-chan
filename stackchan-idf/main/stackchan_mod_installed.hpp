@@ -19,10 +19,13 @@ private:
     int32_t call(uint32_t op, uint8_t* data, uint32_t size);
     int32_t transfer(bool record, uint8_t* data, uint32_t size);
     void release();
+    void disposeMiniApp();
     stackchan::StackchanContext& ctx_;
     stackchan::mod_loader::Module module_;
     ModHttpStream http_;
     std::optional<std::chrono::steady_clock::time_point> timer_;
+    uint16_t guestMiniApp_{};
+    bool disposeRequested_{};
     bool available_{}, active_{}, closeRequested_{}, audioOwned_{}, torqueOwned_{}, lightsOwned_{};
 #if CONFIG_STACKCHAN_TRACE_PLAYBACK_RENDER
     bool sawCapture_{}, traceDialogue_{};

@@ -15,3 +15,11 @@ endmenu
 config STACKCHAN_TRACE_PLAYBACK_RENDER
     bool "Log animation activity for completed LCD frames during audio playback"
     default n
+
+config STACKCHAN_TEST_TOUCH_CONSOLE
+    bool "Accept coordinate test input on the USB serial console"
+    depends on ESP_CONSOLE_USB_SERIAL_JTAG
+    default n
+    help
+        Accept tap, down, move or up followed by pixel coordinates on a line.
+        Coordinates enter the LCD touch handler. Use for hardware UI testing.

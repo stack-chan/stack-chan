@@ -1,5 +1,5 @@
 set(STACKCHAN_MOD_SOURCE "${CMAKE_CURRENT_LIST_DIR}/../mods/hand_props/mod.cpp"
     CACHE FILEPATH "C++ MOD entry point")
-idf_component_register(SRCS app_main.cpp stackchan_mod.cpp stackchan_mod_network.cpp stackchan_mod_installed.cpp stackchan_mod_http.cpp "${STACKCHAN_MOD_SOURCE}"
+idf_component_register(SRCS app_main.cpp stackchan_mod.cpp stackchan_mod_network.cpp stackchan_mod_installed.cpp stackchan_mod_http.cpp "../.upstream/main/battery.cpp" "${STACKCHAN_MOD_SOURCE}"
     INCLUDE_DIRS "." REQUIRES mod_loader esp_http_client mbedtls board mod_host voice expression nvs_flash esp_wifi esp_netif esp_event esp_timer lwip)
 target_compile_features(${COMPONENT_LIB} PUBLIC cxx_std_20)

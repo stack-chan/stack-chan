@@ -66,6 +66,10 @@ python tools/mod.py install build/packages/render.scmod --port PORT
 
 マイク入力から日本語で会話するには [会話 MOD の起動手順](packages/lan_dialogue/README.md)を参照。呼吸、まばたき、口パク、拍手を表示しながら行った [CoreS3 の会話計測](tests/cascaded-conversation-cores3.md)も掲載している。
 
+## AppBar とミニアプリ
+
+顔をタップすると AppBar が現れる。右端のメニューから DrawerMenu、右から2番目のアプリボタンから MOD が登録したミニアプリの一覧を開ける。アプリの「戻る」は顔画面に戻る。[C++ MOD の実装例](packages/miniapp/README.md)と [CoreS3 の操作試験](tests/appbar-cores3.md)を参照。
+
 ## 移植元
 
 - ボードサポートと音声合成は [ciniml/stackchan-idf の固定リビジョン](https://github.com/ciniml/stackchan-idf/tree/34ad86d375646e47e25594df9b9308fdca0512dc)。

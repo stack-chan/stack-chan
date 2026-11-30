@@ -78,7 +78,7 @@ int32_t ModHttpStream::read(uint8_t*, uint32_t) { assert(false && "unexpected ne
 void ModHttpStream::close() {}
 
 int main(int argc, char** argv) {
-    assert(argc == 3 || argc == 4);
+    assert(argc >= 3 && argc <= 5);
     ExpressionState scene;
     std::atomic<NetworkState> network{NetworkState::skipped};
     AudioDevice audio;
@@ -121,7 +121,7 @@ int main(int argc, char** argv) {
         assert(audio.released == attempts + 1);
         mod.close();
     }
-    if (argc==4) {
+    if (argc>=4) {
         select(argv[3]);
         assert(mod.start()==mod_loader::Installed::loaded);
         const auto open=drawer.snapshot();
@@ -133,5 +133,35 @@ int main(int argc, char** argv) {
         assert(scene.snapshot().emotion==Emotion::happy && !drawer.snapshot().opened);
         mod.close();
         assert(drawer.snapshot().count==0);
+    }
+    if (argc == 5) {
+        select(argv[4]);
+        assert(mod.start() == mod_loader::Installed::loaded);
+        assert(drawer.snapshot().appCount == 2);
+        auto tap = [&](int x, int y) {
+            drawer.touchBegin(x, y);
+            const auto hit = drawer.touchEnd(x, y);
+            if (hit.event) mod.touchEnded(hit.event);
+        };
+        tap(100, 120);
+        tap(254, 22);
+        tap(120, 74);
+        assert(drawer.activeMiniApp() == 1);
+        assert(std::strstr(drawer.snapshot().view.text, "C++ MiniApp"));
+        tap(120, 118);
+        assert(std::strcmp(drawer.snapshot().view.text, "Taps: 1") == 0);
+        tap(22, 22);
+        assert(drawer.activeMiniApp() == 0);
+        mod.touchEnded(SC_MINI_APP_CREATE_BASE + 1);
+        mod.touchEnded(SC_MINI_APP_TOUCH_BASE + (120u << 8) + 74);
+        tap(254, 22);
+        tap(120, 118);
+        assert(drawer.activeMiniApp() == 0);
+        assert(scene.snapshot().emotion == Emotion::happy);
+        tap(254, 22);
+        tap(120, 74);
+        assert(drawer.activeMiniApp() == 1);
+        mod.close();
+        assert(drawer.snapshot().appCount == 0);
     }
 }

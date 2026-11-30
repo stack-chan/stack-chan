@@ -30,19 +30,49 @@ uint32_t nextCodepoint(std::string_view &text) {
     return value;
 }
 
-template <size_t N> bool validString(const char (&bytes)[N], bool allowEmpty = false) {
+template <size_t N> bool validString(const char (&bytes)[N], bool allowEmpty = false, bool multiline = false) {
     auto end = std::find(bytes, bytes + N, '\0');
     if (end == bytes + N || (!allowEmpty && end == bytes))
         return false;
     std::string_view s(bytes, end - bytes);
     while (!s.empty())
-        if (auto c = nextCodepoint(s); c < 32 || c == 127)
+        if (auto c = nextCodepoint(s); (c < 32 && !(multiline && c == '\n')) || c == 127)
             return false;
     return true;
 }
 bool valid(const sc_drawer_button &b) {
     return b.action_id && b.action_id <= 65535 && validString(b.key) && validString(b.label) &&
            validString(b.icon, true);
+}
+bool validAppId(std::string_view id) {
+    bool separator = true;
+    for (char c : id) {
+        if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) separator = false;
+        else {
+            if (separator || (c != '.' && c != '_' && c != '-')) return false;
+            separator = true;
+        }
+    }
+    return !separator;
+}
+bool normalizeTitle(char (&bytes)[129]) {
+    std::string_view input(bytes);
+    auto text = input;
+    size_t first = input.size(), end = 0;
+    unsigned length = 0, endLength = 0;
+    while (!text.empty()) {
+        auto start = input.size()-text.size();
+        uint32_t c = nextCodepoint(text);
+        bool space = c == 32 || c == 0xa0 || c == 0x1680 || (c >= 0x2000 && c <= 0x200a) ||
+                     c == 0x2028 || c == 0x2029 || c == 0x202f || c == 0x205f || c == 0x3000 || c == 0xfeff;
+        if (!space) first = std::min(first,start);
+        if (first < input.size()) length += c > 0xffff ? 2 : 1;
+        if (!space) { end = input.size()-text.size(); endLength = length; }
+    }
+    if (end <= first || endLength > 32) return false;
+    std::memmove(bytes,bytes+first,end-first);
+    bytes[end-first] = 0;
+    return true;
 }
 void rect(Surface s, int x, int y, int w, int h, uint16_t color) {
     int x0 = std::max(x, s.originX), x1 = std::min(x + w, s.originX + s.width);
@@ -93,6 +123,97 @@ void label(Surface s, int x, int y, std::string_view text) {
                     s.pixels[(y + row - s.originY) * s.stride + x + i - s.originX] = 0xffff;
         }
         x += advance;
+    }
+}
+
+void contentText(Surface s, std::string_view text) {
+    int y = 60;
+    while (!text.empty() && y < height) {
+        const auto line = text;
+        size_t bytes = 0;
+        int width = 0;
+        while (!text.empty() && text.front() != '\n') {
+            auto next = text;
+            const auto *glyph = findGlyph(nextCodepoint(next));
+            int advance = glyph ? glyph[2] : 8;
+            if (width + advance > right - 24) break;
+            width += advance;
+            bytes += text.size() - next.size();
+            text = next;
+        }
+        label(s, 12, y, line.substr(0,bytes));
+        if (!text.empty() && text.front() == '\n') text.remove_prefix(1);
+        y += 18;
+    }
+}
+
+void drawFaceBar(Surface s, const DrawerSnapshot &state) {
+    if (s.originY >= 44 || s.originY + s.height <= 0) return;
+    if (state.batteryPercent >= 0) {
+        rect(s,8,10,40,4,0xffff);
+        rect(s,8,30,40,4,0xffff);
+        rect(s,8,14,4,16,0xffff);
+        rect(s,44,14,4,16,0xffff);
+        rect(s,48,18,6,8,0xffff);
+        for (int i=0; i<(state.batteryPercent+24)/25; ++i)
+            rect(s,14+i*8,16,6,12,0xffff);
+    }
+    char clock[6] = "--:--";
+    if (state.hour >= 0 && state.minute >= 0) {
+        clock[0] = char('0'+state.hour/10); clock[1] = char('0'+state.hour%10);
+        clock[3] = char('0'+state.minute/10); clock[4] = char('0'+state.minute%10);
+    }
+    int width = 0;
+    for (const char c : std::string_view(clock)) {
+        if (auto glyph = findGlyph(c)) width += glyph[2]*2;
+    }
+    int x = (right-width)/2;
+    for (const char c : std::string_view(clock)) {
+        const auto *glyph = findGlyph(c);
+        if (!glyph) continue;
+        for (int row=0; row<14; ++row) {
+            const auto bits = word(glyph+3+row*2);
+            for (int col=0; col<glyph[2]; ++col)
+                if (bits & (1u<<col)) rect(s,x+col*2,8+row*2,2,2,0xffff);
+        }
+        x += glyph[2]*2;
+    }
+    if (state.appCount) drawDrawerIcon(s,"apps",{238,6});
+    drawDrawerIcon(s,"menu",{282,6});
+}
+
+void drawScreen(Surface s, const DrawerSnapshot &state) {
+    if (state.screen == ScreenKind::face) {
+        if (state.appBarVisible) drawFaceBar(s,state);
+        return;
+    }
+    constexpr uint16_t background = 0x1082, surface = 0x2125, pressed = 0x31a7, border = 0x4a8b;
+    rect(s,0,0,right,height,background);
+    rect(s,0,0,right,44,surface);
+    drawDrawerIcon(s,"back",{6,6});
+    if (state.screen == ScreenKind::app) {
+        for (unsigned i=0;i<state.appCount;++i)
+            if (state.apps[i].handle == state.activeHandle) label(s,48,15,state.apps[i].title);
+        contentText(s,state.view.text);
+        return;
+    }
+    label(s,48,15,"ミニアプリ");
+    if (!state.appCount) {
+        label(s,98,135,"ミニアプリがありません");
+        return;
+    }
+    const int top = std::max(52,s.originY), bottom = std::min(height-8,s.originY+s.height);
+    if (top >= bottom) return;
+    s.pixels += (top-s.originY)*s.stride;
+    s.originY = top;
+    s.height = bottom-top;
+    for (unsigned i=0;i<state.appCount;++i) {
+        int y = 52 + int(i)*rowHeight - state.listScroll;
+        if (y+rowHeight <= top || y >= bottom) continue;
+        rect(s,0,y,right,rowHeight,int(i)==state.listPressed ? pressed : surface);
+        rect(s,0,y+rowHeight-1,right,1,border);
+        drawDrawerIcon(s,"play",{6,int16_t(y+6)});
+        label(s,44,y+15,state.apps[i].title);
     }
 }
 } // namespace
@@ -158,6 +279,34 @@ bool DrawerModel::removeDrawerButton(std::string_view key) {
         }
     return true;
 }
+void DrawerModel::reveal() {
+    state_.appBarVisible = true;
+    hideAt_ = now_ + 4000;
+}
+void DrawerModel::returnToFace() {
+    state_.screen = ScreenKind::face;
+    state_.opened = false;
+    state_.activeHandle = 0;
+    state_.view = {};
+    state_.listPressed = -1;
+    reveal();
+}
+void DrawerModel::tick(uint64_t ms) {
+    std::lock_guard guard(lock_);
+    now_ = ms;
+    if (!clockStarted_) {
+        clockStarted_ = true;
+        reveal();
+    } else if (state_.screen == ScreenKind::face && !touching_ && ms >= hideAt_) {
+        state_.appBarVisible = false;
+    }
+}
+void DrawerModel::setStatus(int hour, int minute, int batteryPercent) {
+    std::lock_guard guard(lock_);
+    state_.hour = hour >= 0 && hour < 24 ? hour : -1;
+    state_.minute = minute >= 0 && minute < 60 ? minute : -1;
+    state_.batteryPercent = batteryPercent >= 0 && batteryPercent <= 100 ? batteryPercent : -1;
+}
 void DrawerModel::openDrawer() {
     std::lock_guard guard(lock_);
     state_.opened = true;
@@ -166,59 +315,188 @@ void DrawerModel::closeDrawer() {
     std::lock_guard guard(lock_);
     state_.opened = false;
     state_.pressed = -1;
+    reveal();
+}
+bool DrawerModel::registerMiniApp(const void *data, size_t size) {
+    sc_mini_app app{};
+    if (!data || size != sizeof(app)) return false;
+    std::memcpy(&app, data, size);
+    if (!app.handle || app.handle > 65535 || app.icon > 1 || app.reserved ||
+        !validString(app.id) || !validAppId(app.id) || !validString(app.title) || !normalizeTitle(app.title)) return false;
+    std::lock_guard guard(lock_);
+    if (state_.appCount == state_.apps.size()) return false;
+    for (unsigned i = 0; i < state_.appCount; ++i) {
+        if (state_.apps[i].handle == app.handle || std::strcmp(state_.apps[i].id,app.id) == 0)
+            return false;
+    }
+    auto end = state_.apps.begin()+state_.appCount;
+    auto insert = std::upper_bound(state_.apps.begin(),end,app,[](const auto &a,const auto &b) {
+        return std::strcmp(a.title,b.title)<0;
+    });
+    std::move_backward(insert,end,end+1);
+    *insert = app;
+    ++state_.appCount;
+    return true;
+}
+bool DrawerModel::unregisterMiniApp(std::string_view id) {
+    std::lock_guard guard(lock_);
+    for (unsigned i = 0; i < state_.appCount; ++i) {
+        if (id != state_.apps[i].id) continue;
+        if (state_.apps[i].handle == state_.activeHandle) returnToFace();
+        std::move(state_.apps.begin()+i+1, state_.apps.begin()+state_.appCount, state_.apps.begin()+i);
+        --state_.appCount;
+        if (!state_.appCount && state_.screen == ScreenKind::launcher) returnToFace();
+        state_.listPressed = -1;
+        state_.listScroll = std::min(state_.listScroll,std::max(0,int(state_.appCount)*rowHeight-180));
+        return true;
+    }
+    return false;
+}
+bool DrawerModel::setMiniAppView(const void *data, size_t size) {
+    sc_mini_app_view view{};
+    if (!data || size != sizeof(view)) return false;
+    std::memcpy(&view,data,size);
+    if (!validString(view.text,true,true) || view.reserved[0] || view.reserved[1] || view.reserved[2]) return false;
+    std::lock_guard guard(lock_);
+    if (state_.screen != ScreenKind::app || view.handle != state_.activeHandle) return false;
+    state_.view = view;
+    return true;
+}
+void DrawerModel::openMiniAppLauncher() {
+    std::lock_guard guard(lock_);
+    if (!state_.appCount || state_.screen == ScreenKind::app) return;
+    state_.opened = false;
+    state_.screen = ScreenKind::launcher;
+    state_.appBarVisible = true;
+    state_.listScroll = 0;
+    state_.listPressed = -1;
+}
+uint16_t DrawerModel::exitMiniApp() {
+    std::lock_guard guard(lock_);
+    auto handle = state_.activeHandle;
+    returnToFace();
+    return handle;
+}
+uint16_t DrawerModel::activeMiniApp() const {
+    std::lock_guard guard(lock_);
+    return state_.activeHandle;
 }
 void DrawerModel::reset() {
     std::lock_guard guard(lock_);
-    state_.count = 0;
-    state_.opened = false;
+    state_.count = state_.appCount = 0;
     state_.pressed = -1;
-    state_.scroll = 0;
+    state_.scroll = state_.listScroll = 0;
+    touching_ = false;
+    returnToFace();
 }
 DrawerSnapshot DrawerModel::snapshot() const {
     std::lock_guard guard(lock_);
     return state_;
 }
-void DrawerModel::touchBegin(int x, int y) {
+DrawerModel::Target DrawerModel::target(int x,int y) const {
+    if (state_.opened) return Target::drawer;
+    if (state_.appBarVisible && y >= 0 && y < 44 && x >= 0 && x < right) {
+        if (state_.screen == ScreenKind::face) {
+            if (x >= right-44) return Target::menu;
+            if (state_.appCount && x >= right-88) return Target::apps;
+        } else if (x < 44) return Target::back;
+    }
+    switch (state_.screen) {
+        case ScreenKind::launcher: return Target::launcher;
+        case ScreenKind::app: return Target::content;
+        default: return Target::face;
+    }
+}
+int DrawerModel::launcherRow(int x,int y) const {
+    if (x < 0 || x >= right || y < 52 || y >= height-8) return -1;
+    const int row = (y-52+state_.listScroll)/rowHeight;
+    return row < int(state_.appCount) ? row : -1;
+}
+void DrawerModel::touchBegin(int x,int y) {
     std::lock_guard guard(lock_);
-    captured_ = state_.opened;
+    touching_ = true;
+    downTarget_ = target(x,y);
     dragged_ = false;
     downX_ = x;
     downY_ = y;
-    scrollStart_ = state_.scroll;
-    int row = (y + state_.scroll) / rowHeight;
-    state_.pressed =
-        captured_ && x >= left && x < right && y >= 0 && y < height && row < int(state_.count) ? row : -1;
+    downId_ = 0;
+    if (downTarget_ == Target::content || downTarget_ == Target::back) downId_ = state_.activeHandle;
+    scrollStart_ = downTarget_ == Target::launcher ? state_.listScroll : state_.scroll;
+    if (downTarget_ == Target::launcher) {
+        state_.listPressed = launcherRow(x,y);
+        if (state_.listPressed >= 0) downId_ = state_.apps[state_.listPressed].handle;
+    }
+    const int row = (y + state_.scroll) / rowHeight;
+    state_.pressed = downTarget_ == Target::drawer && x >= left && x < right && y >= 0 && y < height &&
+                     row < int(state_.count) ? row : -1;
+    if (state_.pressed >= 0) downId_ = state_.buttons[state_.pressed].action_id;
 }
-void DrawerModel::moved(int x, int y) {
-    if (!captured_ || !state_.opened)
-        return;
-    if (std::abs(y - downY_) > 6 || std::abs(x - downX_) > 6) {
+void DrawerModel::moved(int x,int y) {
+    if (!touching_) return;
+    if (std::abs(y-downY_) > 6 || std::abs(x-downX_) > 6) {
         dragged_ = true;
-        state_.pressed = -1;
+        state_.pressed = state_.listPressed = -1;
     }
-    if (downX_ >= left && std::abs(y - downY_) >= 8)
-        state_.scroll = std::clamp(scrollStart_ + downY_ - y, 0, maxScroll(state_.count));
+    if (std::abs(y-downY_) < 8) return;
+    if (downTarget_ == Target::drawer && state_.opened && downX_ >= left)
+        state_.scroll = std::clamp(scrollStart_+downY_-y,0,maxScroll(state_.count));
+    if (downTarget_ == Target::launcher && downY_ >= 52 && state_.screen == ScreenKind::launcher)
+        state_.listScroll = std::clamp(scrollStart_+downY_-y,0,std::max(0,int(state_.appCount)*rowHeight-180));
 }
-void DrawerModel::touchMove(int x, int y) {
+void DrawerModel::touchMove(int x,int y) {
     std::lock_guard guard(lock_);
-    moved(x, y);
+    moved(x,y);
 }
-DrawerHit DrawerModel::touchEnd(int x, int y) {
+DrawerHit DrawerModel::touchEnd(int x,int y) {
     std::lock_guard guard(lock_);
-    moved(x, y);
-    DrawerHit hit{captured_, 0};
-    if (captured_ && !dragged_ && state_.opened) {
-        if (downX_ < left && x < left)
-            state_.opened = false;
-        else if (state_.pressed >= 0 && x >= left && x < right && y >= 0 && y < height &&
-                 state_.pressed == (y + state_.scroll) / rowHeight)
-            hit.actionId = uint16_t(state_.buttons[state_.pressed].action_id);
+    if (!touching_) return {true,0};
+    moved(x,y);
+    touching_ = false;
+    DrawerHit hit{downTarget_ != Target::face,0};
+    if (!dragged_ && downTarget_ == target(x,y)) {
+        switch (downTarget_) {
+        case Target::face: reveal(); break;
+        case Target::menu: state_.opened = true; break;
+        case Target::drawer:
+            if (downX_ < left && x < left) {
+                state_.opened = false;
+                reveal();
+            } else if (state_.pressed >= 0 && x >= left && x < right && y >= 0 && y < height &&
+                       state_.pressed == (y+state_.scroll)/rowHeight &&
+                       state_.buttons[state_.pressed].action_id == downId_)
+                hit.actionId = uint16_t(downId_);
+            break;
+        case Target::apps:
+            state_.screen = ScreenKind::launcher;
+            state_.listScroll = 0;
+            break;
+        case Target::launcher: {
+            const int row = launcherRow(x,y);
+            if (row >= 0 && row == state_.listPressed && downId_ == state_.apps[row].handle) {
+                state_.screen = ScreenKind::app;
+                state_.activeHandle = uint16_t(downId_);
+                state_.view = {};
+                state_.view.handle = downId_;
+                hit.event = SC_MINI_APP_CREATE_BASE + downId_;
+            }
+            break;
+        }
+        case Target::back:
+            if (downId_ != state_.activeHandle) break;
+            if (state_.activeHandle) hit.event = SC_MINI_APP_DISPOSE_BASE + state_.activeHandle;
+            returnToFace();
+            break;
+        case Target::content:
+            if (downId_ == state_.activeHandle && downY_ >= 44 && x >= 0 && x < right && y >= 44 && y < height)
+                hit.event = SC_MINI_APP_TOUCH_BASE | (uint32_t(x)<<8) | uint32_t(y-44);
+            break;
+        }
     }
-    state_.pressed = -1;
-    captured_ = false;
+    state_.pressed = state_.listPressed = -1;
     return hit;
 }
 void drawDrawer(Surface s, const DrawerSnapshot &state) {
+    drawScreen(s,state);
     if (!state.opened)
         return;
     constexpr uint16_t background = 0x2125, pressed = 0x31a7, border = 0x4a8b;

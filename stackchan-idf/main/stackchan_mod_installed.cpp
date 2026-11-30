@@ -58,10 +58,32 @@ mod_loader::Installed InstalledMod::start() {
     return mod_loader::Installed::invalid;
 }
 void InstalledMod::touchEnded(uint32_t event) {
+    if (!active_) return;
+    if (event >= SC_MINI_APP_TOUCH_BASE &&
+        (!guestMiniApp_ || !ctx_.drawer || ctx_.drawer->activeMiniApp() != guestMiniApp_)) return;
+    if (event > SC_MINI_APP_CREATE_BASE && event <= SC_MINI_APP_CREATE_BASE + UINT16_MAX) {
+        const auto handle = uint16_t(event - SC_MINI_APP_CREATE_BASE);
+        if (!ctx_.drawer || ctx_.drawer->activeMiniApp() != handle) return;
+        disposeMiniApp();
+        guestMiniApp_ = handle;
+    } else if (event > SC_MINI_APP_DISPOSE_BASE && event <= SC_MINI_APP_DISPOSE_BASE + UINT16_MAX) {
+        if (guestMiniApp_ != event - SC_MINI_APP_DISPOSE_BASE) return;
+        guestMiniApp_ = 0;
+    }
     if (active_ && !module_.event(event)) {
         ESP_LOGE("stackchan", "MOD event %lu failed: %s", static_cast<unsigned long>(event), module_.error());
         release();
-    } else if (closeRequested_) close();
+    } else {
+        if (disposeRequested_) disposeMiniApp();
+        if (closeRequested_) close();
+    }
+}
+void InstalledMod::disposeMiniApp() {
+    disposeRequested_ = false;
+    const auto handle = guestMiniApp_;
+    guestMiniApp_ = 0;
+    if (handle && !module_.event(SC_MINI_APP_DISPOSE_BASE + handle))
+        ESP_LOGE("stackchan", "MiniApp dispose failed: %s", module_.error());
 }
 std::optional<uint32_t> InstalledMod::timerDelayMs() const {
     if (!active_ || !timer_) return {};
@@ -90,10 +112,13 @@ void InstalledMod::fireTimer() {
 }
 
 void InstalledMod::close() {
+    disposeMiniApp();
     if (active_) module_.event(SC_CLOSE);
     release();
 }
 void InstalledMod::release() {
+    guestMiniApp_ = 0;
+    disposeRequested_ = false;
     active_ = available_ = closeRequested_ = false;
     timer_.reset();
     http_.close();
@@ -309,6 +334,30 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
     case SC_HTTP_CLOSE:
         if (size) return SC_INVALID;
         http_.close();
+        return SC_OK;
+    case SC_MINI_APP_REGISTER:
+    case SC_MINI_APP_UNREGISTER:
+    case SC_MINI_APP_SET_VIEW:
+    case SC_MINI_APP_LAUNCHER:
+    case SC_MINI_APP_CLOSE:
+        if (!ctx_.drawer) return SC_UNAVAILABLE;
+        if (op == SC_MINI_APP_REGISTER) return ctx_.drawer->registerMiniApp(data, size) ? SC_OK : SC_INVALID;
+        if (op == SC_MINI_APP_SET_VIEW) {
+            if (ctx_.drawer->setMiniAppView(data, size)) return SC_OK;
+            uint32_t handle = 0;
+            if (size != sizeof(sc_mini_app_view)) return SC_INVALID;
+            std::memcpy(&handle, data, sizeof(handle));
+            // A physical Back tap can unmount this view while its callback runs.
+            return handle && handle == guestMiniApp_ && ctx_.drawer->activeMiniApp() != handle ? SC_OK : SC_INVALID;
+        }
+        if (op == SC_MINI_APP_UNREGISTER) {
+            if (!ctx_.drawer->unregisterMiniApp(text)) return SC_INVALID;
+        } else {
+            if (size) return SC_INVALID;
+            if (op == SC_MINI_APP_LAUNCHER) ctx_.drawer->openMiniAppLauncher();
+            else ctx_.drawer->exitMiniApp();
+        }
+        if (guestMiniApp_ && ctx_.drawer->activeMiniApp() != guestMiniApp_) disposeRequested_ = true;
         return SC_OK;
     case SC_DRAWER_SET:
     case SC_DRAWER_ADD:

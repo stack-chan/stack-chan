@@ -6,21 +6,38 @@
 #include <mutex>
 
 namespace stackchan::expression {
+enum class ScreenKind { face, launcher, app };
 struct DrawerSnapshot {
     std::array<sc_drawer_button, 16> buttons{};
+    std::array<sc_mini_app, 8> apps{};
+    sc_mini_app_view view{};
     unsigned count = 0;
-    int scroll = 0, pressed = -1;
+    unsigned appCount = 0;
+    uint16_t activeHandle = 0;
+    ScreenKind screen = ScreenKind::face;
+    int scroll = 0, pressed = -1, listScroll = 0, listPressed = -1;
+    int hour = -1, minute = -1, batteryPercent = -1;
     bool opened = false;
+    bool appBarVisible = true;
 };
 struct DrawerHit {
     bool consumed;
     uint16_t actionId;
+    uint32_t event = 0;
 };
 class DrawerModel {
     mutable std::mutex lock_;
     DrawerSnapshot state_;
     int downX_ = 0, downY_ = 0, scrollStart_ = 0;
-    bool captured_ = false, dragged_ = false;
+    enum class Target { face, menu, apps, back, drawer, launcher, content };
+    Target downTarget_ = Target::face;
+    uint32_t downId_ = 0;
+    bool touching_ = false, dragged_ = false, clockStarted_ = false;
+    uint64_t now_ = 0, hideAt_ = 0;
+    Target target(int x, int y) const;
+    int launcherRow(int x,int y) const;
+    void reveal();
+    void returnToFace();
     void moved(int x, int y);
 
   public:
@@ -29,6 +46,14 @@ class DrawerModel {
     bool removeDrawerButton(std::string_view key);
     void openDrawer();
     void closeDrawer();
+    void tick(uint64_t monotonicMs);
+    void setStatus(int hour, int minute, int batteryPercent);
+    bool registerMiniApp(const void *data, size_t size);
+    bool unregisterMiniApp(std::string_view id);
+    bool setMiniAppView(const void *data, size_t size);
+    void openMiniAppLauncher();
+    uint16_t exitMiniApp();
+    uint16_t activeMiniApp() const;
     void reset();
     DrawerSnapshot snapshot() const;
     void touchBegin(int x, int y);

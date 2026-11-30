@@ -1,0 +1,46 @@
+#pragma once
+#include <cstddef>
+#include <cstdio>
+#include <cstring>
+
+namespace stackchan {
+struct TouchCommand {
+    enum Phase { tap, down, move, up } phase;
+    int x, y;
+};
+
+class TouchConsoleParser {
+public:
+    bool feed(char c, TouchCommand& command) {
+        if (c == '\r') return false;
+        if (c != '\n') {
+            if (size_ < sizeof(line_) - 1) line_[size_++] = c;
+            else overflow_ = true;
+            return false;
+        }
+        line_[size_] = 0;
+        const bool ok = !overflow_ && parse(command);
+        size_ = 0;
+        overflow_ = false;
+        return ok;
+    }
+private:
+    bool parse(TouchCommand& command) const {
+        char verb[6], extra;
+        int x, y;
+        if (std::sscanf(line_, "%5s %4d %4d %c", verb, &x, &y, &extra) != 3 ||
+            x < 0 || x >= 320 || y < 0 || y >= 240) return false;
+        if (!std::strcmp(verb, "tap")) command.phase = TouchCommand::tap;
+        else if (!std::strcmp(verb, "down")) command.phase = TouchCommand::down;
+        else if (!std::strcmp(verb, "move")) command.phase = TouchCommand::move;
+        else if (!std::strcmp(verb, "up")) command.phase = TouchCommand::up;
+        else return false;
+        command.x = x;
+        command.y = y;
+        return true;
+    }
+    char line_[48]{};
+    size_t size_{};
+    bool overflow_{};
+};
+}

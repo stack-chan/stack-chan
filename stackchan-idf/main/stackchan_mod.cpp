@@ -6,12 +6,18 @@
 #include "stackchan/drawer_model.hpp"
 #include <freertos/queue.h>
 #include <board/board.hpp>
+#include "../.upstream/main/battery.hpp"
 #include <esp_log.h>
 #include <esp_random.h>
 #include <esp_timer.h>
 #include <cmath>
+#include <ctime>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
+#if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
+#include "touch_console.hpp"
+#include <unistd.h>
+#endif
 
 using namespace stackchan;
 esp_err_t stackchan_start_network(std::atomic<NetworkState>&);
@@ -26,6 +32,21 @@ constexpr int width = 320, height = 240, rows = 30;
 std::array<uint16_t, width * rows> pixels;
 QueueHandle_t inputs;
 expression::DrawerModel drawer;
+
+#if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
+QueueHandle_t testCoordinates;
+void consoleTask(void*) {
+    TouchConsoleParser parser;
+    TouchCommand command;
+    char bytes[64];
+    for (;;) {
+        const auto n = read(STDIN_FILENO, bytes, sizeof(bytes));
+        for (int i = 0; i < n; ++i)
+            if (parser.feed(bytes[i], command)) xQueueSend(testCoordinates, &command, portMAX_DELAY);
+        if (n <= 0) vTaskDelay(pdMS_TO_TICKS(20));
+    }
+}
+#endif
 
 class BlinkMotion {
     uint32_t phaseStart_{};
@@ -74,18 +95,64 @@ struct PlaybackRenderTrace {
 #endif
 
 void renderTask(void* data) {
-    auto& display = static_cast<board::Board*>(data)->display();
+    auto& board = *static_cast<board::Board*>(data);
+    auto& display = board.display();
+    app::BatteryMonitor battery;
+    const bool hasBattery = board.has_battery() && battery.begin();
+    int batteryPercent = -1;
+    int64_t nextBatteryMs = 0, nextClockMs = 0;
     display.setSwapBytes(true);
     auto wake = xTaskGetTickCount();
     bool pressed = false;
     int lastX = 0, lastY = 0;
+#if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
+    bool testPressed = false, releaseTap = false;
+    int testX = 0, testY = 0;
+    int lastScreen = -1, lastAppCount = -1, lastHandle = -1;
+    bool lastAppBar = false, lastDrawer = false;
+    std::array<char, 41> lastTitle{};
+#endif
     BlinkMotion blink;
 #if CONFIG_STACKCHAN_TRACE_PLAYBACK_RENDER
     PlaybackRenderTrace trace;
 #endif
     for (;;) {
-        int x, y;
+        int x = lastX, y = lastY;
+        const int64_t nowMs = esp_timer_get_time() / 1000;
+        drawer.tick(nowMs);
+        if (nowMs >= nextClockMs) {
+            if (hasBattery && nowMs >= nextBatteryMs) {
+                const auto reading = battery.read();
+                batteryPercent = reading && std::isfinite(reading->voltage) && reading->voltage > 0
+                    ? app::battery_percent_from_voltage(reading->voltage) : -1;
+                nextBatteryMs = nowMs + 60000;
+            }
+            const auto now = std::time(nullptr);
+            std::tm local{};
+            const bool valid = localtime_r(&now, &local) && local.tm_year >= 120;
+            drawer.setStatus(valid ? local.tm_hour : -1, valid ? local.tm_min : -1, batteryPercent);
+            nextClockMs = nowMs + 1000;
+        }
         bool down = display.getTouch(&x, &y) != 0;
+#if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
+        if (!down && testCoordinates) {
+            TouchCommand command;
+            if (releaseTap) {
+                testPressed = releaseTap = false;
+            } else if (xQueueReceive(testCoordinates, &command, 0) == pdTRUE) {
+                testX = command.x;
+                testY = command.y;
+                if (command.phase == TouchCommand::tap || command.phase == TouchCommand::down) {
+                    testPressed = true;
+                    releaseTap = command.phase == TouchCommand::tap;
+                } else if (command.phase == TouchCommand::up) {
+                    if (testPressed) { lastX = testX; lastY = testY; }
+                    testPressed = false;
+                }
+            }
+            if (testPressed) { down = true; x = testX; y = testY; }
+        }
+#endif
         if (down) {
             lastX = x;
             lastY = y;
@@ -93,9 +160,13 @@ void renderTask(void* data) {
             else drawer.touchBegin(x,y);
         } else if (pressed) {
             auto touch = drawer.touchEnd(lastX,lastY);
-            if (!touch.consumed || touch.actionId) {
-                uint32_t event = touch.consumed ? SC_DRAWER_ACTION_BASE + touch.actionId : SC_TOUCH_ENDED;
-                xQueueSend(inputs, &event, 0);
+            if (touch.event || touch.actionId || !touch.consumed) {
+                uint32_t event = touch.event ? touch.event :
+                    (touch.actionId ? SC_DRAWER_ACTION_BASE + touch.actionId : SC_TOUCH_ENDED);
+                if (xQueueSend(inputs, &event, 0) != pdTRUE) ESP_LOGW("stackchan", "UI event queue full");
+#if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
+                ESP_LOGI("ui-touch","release x=%d y=%d event=%lu",lastX,lastY,(unsigned long)event);
+#endif
             }
         }
         pressed = down;
@@ -122,6 +193,29 @@ void renderTask(void* data) {
             display.pushImage(0, y, width, rows, pixels.data());
         }
         display.endWrite();
+#if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
+        std::array<char, 41> title{};
+        for (size_t i = 0; i + 1 < title.size() && i < sizeof(menu.view.text) && menu.view.text[i]; ++i) {
+            const auto c = static_cast<unsigned char>(menu.view.text[i]);
+            title[i] = c < 32 || c == 127 ? '?' : static_cast<char>(c);
+        }
+        if (int(menu.screen) != lastScreen || int(menu.appCount) != lastAppCount ||
+            menu.activeHandle != lastHandle || menu.appBarVisible != lastAppBar ||
+            menu.opened != lastDrawer || title != lastTitle) {
+            const char* activeId = "";
+            for (unsigned i = 0; i < menu.appCount; ++i)
+                if (menu.apps[i].handle == menu.activeHandle) activeId = menu.apps[i].id;
+            ESP_LOGI("ui-lcd","presented screen=%d bar=%d drawer=%d apps=%u active=%u id=%.64s view=%.40s",
+                     int(menu.screen), int(menu.appBarVisible), int(menu.opened), unsigned(menu.appCount),
+                     unsigned(menu.activeHandle), activeId, title.data());
+            lastScreen = int(menu.screen);
+            lastAppCount = int(menu.appCount);
+            lastHandle = menu.activeHandle;
+            lastAppBar = menu.appBarVisible;
+            lastDrawer = menu.opened;
+            lastTitle = title;
+        }
+#endif
         voice::coreS3Audio().framePresented();
         scene.framePresented();
 #if CONFIG_STACKCHAN_TRACE_PLAYBACK_RENDER
@@ -139,6 +233,13 @@ void renderTask(void* data) {
 void stackchan_mod_start(board::Board& board) {
     inputs = xQueueCreate(16, sizeof(uint32_t));
     if (!inputs) { ESP_LOGE("stackchan", "Input queue allocation failed"); return; }
+#if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
+    testCoordinates = xQueueCreate(16, sizeof(TouchCommand));
+    if (!testCoordinates || xTaskCreate(consoleTask, "test-touch", 4096, nullptr, 1, nullptr) != pdPASS) {
+        ESP_LOGE("ui-touch", "Coordinate test input unavailable");
+        return;
+    }
+#endif
     constexpr BaseType_t renderCore = portNUM_PROCESSORS > 1 ? 1 : 0;
     if (xTaskCreatePinnedToCore(renderTask, "stackchan-render", 10240, &board, 2, nullptr, renderCore) != pdPASS) {
         ESP_LOGE("stackchan", "Display task creation failed");
@@ -168,6 +269,6 @@ void stackchan_mod_start(board::Board& board) {
         const TickType_t wait = delay ? std::max<TickType_t>(1, pdMS_TO_TICKS(*delay)) : portMAX_DELAY;
         if (xQueueReceive(inputs, &event, wait) != pdTRUE) continue;
         if (selected == mod_loader::Installed::loaded) installed.touchEnded(event);
-        else if (context.input.touch.onTouchEnded) context.input.touch.onTouchEnded();
+        else if (event == SC_TOUCH_ENDED && context.input.touch.onTouchEnded) context.input.touch.onTouchEnded();
     }
 }

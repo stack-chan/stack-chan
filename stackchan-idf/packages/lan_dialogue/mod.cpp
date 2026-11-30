@@ -446,6 +446,37 @@ Status wake(StackchanContext &ctx) {
     auto hand = ctx.ui.setHandAnimation("clap");
     return hand.isErr() ? hand : next(ctx, Step::start, 100);
 }
+constexpr uint16_t infoApp = 1, startConversation = 1;
+
+Status showConversationInfo(StackchanContext &ctx, uint16_t handle) {
+    if (handle != infoApp)
+        return Status::err(SC_INVALID);
+    MiniAppView view{infoApp, "会話回数: ", {}};
+    char digits[10];
+    unsigned count = 0;
+    uint32_t value = turns;
+    do {
+        digits[count++] = static_cast<char>('0' + value % 10);
+        value /= 10;
+    } while (value);
+    auto offset = sizeof("会話回数: ") - 1;
+    while (count)
+        view.text[offset++] = digits[--count];
+    return ctx.ui.miniApps.setView(view);
+}
+
+Status contextCreated(StackchanContext &ctx) {
+    auto registered = ctx.ui.miniApps.registerApp({infoApp, "conversation-info", "会話情報", 1, 0});
+    if (registered.isErr())
+        return registered.error() == SC_UNAVAILABLE ? wake(ctx) : registered;
+    auto button = ctx.ui.addDrawerButton({startConversation, "start-conversation", "会話を開始", ""});
+    return button.isErr() ? button : wake(ctx);
+}
+
+Status drawerAction(StackchanContext &ctx, uint16_t action) {
+    return action == startConversation ? wake(ctx) : Status::err(SC_INVALID);
+}
+
 Status close(StackchanContext &ctx) {
     if (frameWindow) {
         ctx.ui.endFrameWindow();
@@ -455,6 +486,6 @@ Status close(StackchanContext &ctx) {
     teardown(CloseOptions::Mode::abort);
     return ctx.lifecycle.cancelTimer();
 }
-constexpr Mod mod{nullptr, wake, wake, close, nullptr, tick};
+constexpr Mod mod{nullptr, contextCreated, wake, close, drawerAction, tick, showConversationInfo};
 } // namespace
 STACKCHAN_MOD(mod)

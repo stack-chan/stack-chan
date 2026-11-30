@@ -1,4 +1,4 @@
-"""Exercise the installed-MOD bridge with the SDK's two independently built packages."""
+"""Run the installed bridge against hand_props, voice_echo, and optionally drawer and miniapp packages."""
 from pathlib import Path
 import subprocess
 import sys

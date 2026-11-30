@@ -830,6 +830,31 @@ uint16_t DrawerModel::activeMiniApp() const {
     std::lock_guard guard(lock_);
     return state_.activeHandle;
 }
+int32_t DrawerModel::addFaceButton(sc_face_button& b) {
+    std::lock_guard guard(lock_);
+    if (b.token || b.x < 0 || b.y < 0 || b.width < 1 || b.height < 1 || b.x + b.width > right ||
+        b.y + b.height > height || b.width * b.height > 12800 || !validString(b.label))
+        return SC_INVALID;
+    if (state_.faceButton.token)
+        return SC_BUSY;
+    if (nextFaceButton_ > SC_FACE_BUTTON_TOKEN_LIMIT)
+        return SC_LIMIT;
+    b.token = nextFaceButton_++;
+    state_.faceButton = b;
+    return SC_OK;
+}
+bool DrawerModel::removeFaceButton(uint32_t token) {
+    std::lock_guard guard(lock_);
+    if (!token || token != state_.faceButton.token)
+        return false;
+    state_.faceButton = {};
+    state_.faceButtonPressed = false;
+    return true;
+}
+bool DrawerModel::ownsFaceButton(uint32_t token) const {
+    std::lock_guard guard(lock_);
+    return token && state_.faceButton.token == token;
+}
 void DrawerModel::reset() {
     std::lock_guard guard(lock_);
     state_.count = state_.appCount = 0;
@@ -838,6 +863,8 @@ void DrawerModel::reset() {
     state_.pressed = -1;
     state_.scroll = state_.listScroll = 0;
     touching_ = false;
+    state_.faceButton = {};
+    state_.faceButtonPressed = false;
     if (drawerTimeline_)
         timelines.dispose(animation::Owner::host, drawerTimeline_);
     drawerTimeline_ = 0;
@@ -863,6 +890,10 @@ DrawerModel::Target DrawerModel::target(int x,int y) const {
             if (state_.appCount && x >= right-88) return Target::apps;
         } else if (x < 44) return Target::back;
     }
+    const auto& b = state_.faceButton;
+    if (state_.screen == ScreenKind::face && b.token && x >= b.x && y >= b.y && x < b.x + b.width &&
+        y < b.y + b.height)
+        return Target::faceButton;
     switch (state_.screen) {
         case ScreenKind::launcher: return Target::launcher;
         case ScreenKind::main:
@@ -879,6 +910,11 @@ DrawerHit DrawerModel::touchBegin(int x,int y) {
     std::lock_guard guard(lock_);
     touching_ = true;
     downTarget_ = target(x,y);
+    if (downTarget_ == Target::faceButton) {
+        downId_ = state_.faceButton.token;
+        state_.faceButtonPressed = true;
+        return {true, 0, SC_FACE_BUTTON_EVENT + 2 * downId_ + 1, 0};
+    }
     state_.pressedBarButton = downTarget_ == Target::apps   ? FaceBarButton::apps
                               : downTarget_ == Target::menu ? FaceBarButton::menu
                                                             : FaceBarButton::none;
@@ -945,6 +981,11 @@ void DrawerModel::activateDrawerRow(unsigned row, DrawerHit& hit) {
 DrawerHit DrawerModel::touchEnd(int x,int y) {
     std::lock_guard guard(lock_);
     if (!touching_) return {true,0};
+    if (downTarget_ == Target::faceButton) {
+        touching_ = false;
+        state_.faceButtonPressed = false;
+        return {true, 0, downId_ == state_.faceButton.token ? SC_FACE_BUTTON_EVENT + 2 * downId_ : 0, 0};
+    }
     moved(x,y);
     touching_ = false;
     state_.pressedBarButton = FaceBarButton::none;
@@ -953,6 +994,8 @@ DrawerHit DrawerModel::touchEnd(int x,int y) {
         (downTarget_ == Target::apps || downTarget_ == Target::menu) && downTarget_ == target(downX_, downY_);
     if (!dragged_ && (capturedBarButton || downTarget_ == target(x, y))) {
         switch (downTarget_) {
+        case Target::faceButton:
+            break;
         case Target::face: reveal(); break;
         case Target::menu:
             moveDrawer(true);

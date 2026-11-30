@@ -73,6 +73,9 @@ bool read(const uint8_t* data, uint32_t size, T& value) {
 
 void InstalledMod::touchEnded(uint32_t event,uint32_t mainSession) {
     if (!active_) return;
+    if (event > SC_FACE_BUTTON_EVENT && event <= SC_FACE_BUTTON_EVENT + 2 * SC_FACE_BUTTON_TOKEN_LIMIT + 1 &&
+        (!ctx_.drawer || !ctx_.drawer->ownsFaceButton((event - SC_FACE_BUTTON_EVENT) >> 1)))
+        return;
     if (event > SC_DRAWER_SELECTION_BASE && event <= SC_DRAWER_SELECTION_BASE + SC_DRAWER_TOKEN_LIMIT) {
         sc_drawer_selection selection{event - SC_DRAWER_SELECTION_BASE, 0, {}};
         if (!ctx_.drawer || !ctx_.drawer->readDrawerSelection(selection))
@@ -998,6 +1001,21 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
         if (!ctx_.balloon) return SC_UNAVAILABLE;
         ctx_.balloon->hide();
         return SC_OK;
+    case SC_FACE_BUTTON_ADD: {
+        sc_face_button button{};
+        if (!ctx_.drawer || !read(data, size, button))
+            return SC_INVALID;
+        auto status = ctx_.drawer->addFaceButton(button);
+        if (status == SC_OK)
+            std::memcpy(data, &button, sizeof(button));
+        return status;
+    }
+    case SC_FACE_BUTTON_REMOVE: {
+        uint32_t token{};
+        if (!ctx_.drawer || !read(data, size, token))
+            return SC_INVALID;
+        return ctx_.drawer->removeFaceButton(token) ? SC_OK : SC_UNAVAILABLE;
+    }
     case SC_DRAWER_ITEM_ADD:
         if (!ctx_.drawer)
             return SC_UNAVAILABLE;

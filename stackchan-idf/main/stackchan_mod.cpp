@@ -10,6 +10,7 @@
 #include "stackchan/saccade.hpp"
 #include "stackchan_camera.hpp"
 #include "stackchan_clock_zone.hpp"
+#include "stackchan_face_button.hpp"
 #include "stackchan_inputs.hpp"
 #include "stackchan_mod_installed.hpp"
 #include "stackchan_timelines.hpp"
@@ -174,6 +175,7 @@ void renderTask(void* data) {
     solidBands.fill(-1);
     static expression::DrawerSnapshot menu;
     widgets::Display widgetDisplay;
+    widgets::FaceButtonDisplay faceButtonDisplay;
     animation::Renderer timelineRenderer;
     BlinkMotion blink;
     expression::Saccade saccade(esp_random(), ExpressionState::nowMs());
@@ -214,6 +216,7 @@ void renderTask(void* data) {
         bool panelRequested = false;
         unsigned panelPixels = 0;
         uint32_t proofCrc = 0;
+        uint32_t overlayCrc = 0, overlayPixels = 0;
         if (!down && testCoordinates) {
             TouchCommand command;
             if (releaseTap) {
@@ -398,6 +401,7 @@ void renderTask(void* data) {
         pressed = down;
         auto frame = scene.snapshot();
         drawer.snapshot(menu);
+        faceButtonDisplay.update(menu);
         balloon.snapshot(balloonRevision, balloonFrame);
         auto ms = ExpressionState::nowMs();
         const auto playback = voice::coreS3Audio().playbackStats();
@@ -459,9 +463,20 @@ void renderTask(void* data) {
                                      frame.effectBounds);
             if (menu.screen == expression::ScreenKind::face)
                 expression::drawBalloon(surface, balloonFrame, palette);
+            faceButtonDisplay.compose(surface, menu.faceButton);
             expression::drawDrawer(surface, menu, frame.secondary);
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
             captureEdge(surface);
+            if (proofRequested && menu.screen == expression::ScreenKind::face && menu.faceButton.token) {
+                const auto& box = menu.faceButton;
+                for (int line = std::max<int>(y, box.y); line < std::min(y + stripHeight, box.y + box.height);
+                     ++line) {
+                    const auto* data =
+                        reinterpret_cast<const uint8_t*>(pixels.data() + (line - y) * width + box.x);
+                    overlayCrc = esp_rom_crc32_le(overlayCrc, data, box.width * sizeof(uint16_t));
+                    overlayPixels += box.width;
+                }
+            }
             if (panelRequested) {
                 for (int row = 0; row < stripHeight; ++row)
                     proofCrc = esp_rom_crc32_le(proofCrc,
@@ -508,6 +523,9 @@ void renderTask(void* data) {
                      int(menu.opened), (unsigned long long)menu.drawerStartedMs, menu.drawerFrom);
         }
         if (proofRequested) {
+            if (overlayPixels)
+                ESP_LOGI("ui-button", "crc=%08x pixels=%u pressed=%d", unsigned(overlayCrc),
+                         unsigned(overlayPixels), int(menu.faceButtonPressed));
             constexpr auto caps = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
             ESP_LOGI("ui-heap", "free=%u largest=%u", unsigned(heap_caps_get_free_size(caps)),
                      unsigned(heap_caps_get_largest_free_block(caps)));

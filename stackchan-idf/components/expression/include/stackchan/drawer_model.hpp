@@ -51,6 +51,8 @@ struct DrawerSnapshot {
     bool opened = false;
     bool appBarVisible = true;
     FaceBarButton pressedBarButton{};
+    sc_face_button faceButton{};
+    bool faceButtonPressed{};
     bool fullScreen = false;
 };
 unsigned drawerRowCount(const DrawerSnapshot& state);
@@ -78,10 +80,11 @@ class DrawerModel {
     std::unique_ptr<Password> password_;
     uint32_t canvasSession_ = 0, nextMain_ = 1;
     int downX_ = 0, downY_ = 0, scrollStart_ = 0;
-    enum class Target { face, menu, apps, back, drawer, launcher, content };
+    enum class Target : uint8_t { face, menu, apps, back, drawer, launcher, content, faceButton };
     Target downTarget_ = Target::face;
     uint32_t downId_ = 0;
     uint32_t nextDrawerToken_ = 1;
+    uint32_t nextFaceButton_ = 1;
     int drawerRootScroll_ = 0;
     unsigned drawerSlot(const char* key) const;
     void replaceDrawerButton(unsigned row, const sc_drawer_button& button);
@@ -104,6 +107,9 @@ class DrawerModel {
     int32_t createWidget(sc_widget& node);
     bool setWidgetLabel(const sc_widget& node);
     bool setButtonColor(const sc_widget_button_color& change);
+    int32_t addFaceButton(sc_face_button&);
+    bool removeFaceButton(uint32_t token);
+    bool ownsFaceButton(uint32_t token) const;
     bool setScrollChildTop(const sc_widget_child_top& change);
     bool copyWidgets(uint32_t session, uint32_t revision, WidgetTree& out) const;
     bool setThumbnail(uint32_t session, uint16_t id, const thumbnail::Image&);

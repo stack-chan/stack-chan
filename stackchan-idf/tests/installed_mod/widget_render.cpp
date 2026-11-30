@@ -1,4 +1,5 @@
 #include "../../sdk/include/stackchan/timezone.hpp"
+#include "stackchan_face_button.hpp"
 #include "stackchan_password_keys.hpp"
 #include "stackchan_widgets.hpp"
 #include "ui_font_samples.hpp"
@@ -138,6 +139,49 @@ static void fullScreenButtonContract() {
 }
 
 void widgetRenderContract() {
+    {
+        expression::DrawerModel model;
+        sc_face_button spec{0, 88, 168, 144, 40, 0x21a8, 0x134e, 0xffff, "押して話す"};
+        assert(model.addFaceButton(spec) == SC_OK && spec.token);
+        widgets::FaceButtonDisplay control;
+        std::array<uint16_t, 320 * 240> frame;
+        auto pixels = [&] {
+            auto snapshot = model.snapshot();
+            control.update(snapshot);
+            frame.fill(0x0800);
+            for (int y = 0; y < 240; y += 8)
+                control.compose({frame.data() + 320 * y, 320, 8, 320, 0, y}, snapshot.faceButton);
+            if (snapshot.faceButton.token) {
+                uint32_t crc{};
+                for (int y = spec.y; y < spec.y + spec.height; ++y)
+                    crc = crc32(crc, reinterpret_cast<const Bytef*>(frame.data() + y * 320 + spec.x),
+                                spec.width * 2);
+                std::fprintf(stderr, "Original PTT overlay %08x, C++ %08x\n",
+                             snapshot.faceButtonPressed ? 0x431a5f2d : 0x2371fd37, crc);
+                assert(crc == (snapshot.faceButtonPressed ? 0x431a5f2du : 0x2371fd37u));
+            }
+        };
+        pixels();
+        assert(frame[168 * 320 + 87] == 0x0800 && frame[168 * 320 + 88] == 0x21a8);
+        assert(frame[207 * 320 + 231] == 0x21a8 && frame[208 * 320 + 231] == 0x0800);
+        assert(std::count(frame.begin(), frame.end(), 0xffff) > 20);
+        assert(model.touchBegin(88, 168).event == SC_FACE_BUTTON_EVENT + 2 * spec.token + 1);
+        pixels();
+        assert(frame[168 * 320 + 88] == 0x134e);
+        model.touchMove(4, 239);
+        assert(model.touchEnd(4, 239).event == SC_FACE_BUTTON_EVENT + 2 * spec.token);
+        pixels();
+        assert(frame[168 * 320 + 88] == 0x21a8);
+        model.touchBegin(100, 180);
+        assert(model.removeFaceButton(spec.token));
+        auto old = spec.token;
+        spec.token = 0;
+        assert(model.addFaceButton(spec) == SC_OK && spec.token != old);
+        assert(!model.ownsFaceButton(old) && !model.touchEnd(100, 180).event);
+        model.reset();
+        pixels();
+        assert(std::count(frame.begin(), frame.end(), 0x0800) == 320 * 240);
+    }
     {
         expression::DrawerModel model;
         sc_mini_app_view screen{};

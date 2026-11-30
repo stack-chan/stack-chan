@@ -252,6 +252,13 @@ inline Status runFaceMotions() {
 }
 }
 struct UI {
+    Result<uint32_t> addFaceButton(sc_face_button button) const {
+        button.token = 0;
+        return detail::call(SC_FACE_BUTTON_ADD, &button, sizeof(button)).map([&](Unit) {
+            return button.token;
+        });
+    }
+    Status removeFaceButton(uint32_t token) const { return detail::write(SC_FACE_BUTTON_REMOVE, token); }
     Result<TimelineHandle> createTimeline(int32_t initial) const {
         return detail::createTimeline(initial, 0);
     }
@@ -584,9 +591,14 @@ struct Mod {
     Status (*onMiniAppFrame)(StackchanContext&, uint16_t) = nullptr;
     Status (*onMiniAppTouchBegin)(StackchanContext&, uint16_t x, uint16_t y) = nullptr;
     Status (*onDrawerSelection)(StackchanContext&, uint16_t, Text) = nullptr;
+    Status (*onFaceButton)(StackchanContext&, uint32_t, bool) = nullptr;
 };
 inline sc_status dispatch(Mod mod, uint32_t event) {
     static StackchanContext ctx;
+    if (event > SC_FACE_BUTTON_EVENT && event <= SC_FACE_BUTTON_EVENT + 2 * SC_FACE_BUTTON_TOKEN_LIMIT + 1) {
+        auto value = event - SC_FACE_BUTTON_EVENT;
+        return mod.onFaceButton ? mod.onFaceButton(ctx, value >> 1, value & 1).error() : SC_OK;
+    }
     if (event > SC_DRAWER_SELECTION_BASE && event <= SC_DRAWER_SELECTION_BASE + SC_DRAWER_TOKEN_LIMIT) {
         if (!mod.onDrawerSelection)
             return SC_OK;

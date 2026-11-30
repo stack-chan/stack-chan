@@ -1,6 +1,7 @@
 #pragma once
 #include "artwork_abi.h"
 #include "camera_abi.h"
+#include "face_button_abi.h"
 #include "input_abi.h"
 #include <stdint.h>
 

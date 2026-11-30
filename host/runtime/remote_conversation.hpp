@@ -192,6 +192,13 @@ class RemoteControl final : public EventPort {
         if (transport != session_.transport())
             outbound_ = session_.connect(transport);
     }
+    void mediaStatusChanged(MediaStatus status) override {
+        using conversation::RemoteState;
+        constexpr RemoteState states[]{RemoteState::standby, RemoteState::recognizing,
+                                       RemoteState::speaking, RemoteState::listening,
+                                       RemoteState::connecting, RemoteState::blocked};
+        session_.observe(states[static_cast<unsigned>(status)]);
+    }
     void receive(uint16_t id, uint32_t sequence, uint16_t flags, const uint8_t* bytes,
                  unsigned count) override {
         Message* slot = nullptr;

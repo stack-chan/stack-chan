@@ -49,11 +49,21 @@ struct Events final : stackchan::usb::EventPort {
         assert(!dock->sendEventChunk(id, seq, flags, bytes, count));
     }
 };
+struct Captions final : stackchan::usb::CaptionPort {
+    std::string current;
+    unsigned count{};
+    void showCaption(const std::string& text) override {
+        current = text;
+        ++count;
+    }
+    void clearCaption() override { current.clear(); }
+};
 int main(int argc, char** argv) {
     Audio audio;
     const bool withEvents = argc == 2 && std::string(argv[1]) == "events";
     Events events;
-    stackchan::usb::Dock dock(audio, withEvents ? &events : nullptr);
+    Captions captions;
+    stackchan::usb::Dock dock(audio, withEvents ? &events : nullptr, withEvents ? nullptr : &captions);
     events.dock = &dock;
     std::string line;
     for (; std::getline(std::cin, line);) {
@@ -70,7 +80,11 @@ int main(int argc, char** argv) {
                    (withEvents || (audio.samples >= 800 && audio.drains >= 3 && audio.aborts >= 1)));
             return 0;
         }
-        if (line == "capture") {
+        if (line == "caption") {
+            out.assign(captions.current.begin(), captions.current.end());
+        } else if (line == "caption-count") {
+            out.push_back(static_cast<uint8_t>(captions.count));
+        } else if (line == "capture") {
             dock.pump(true);
             drain();
         } else {

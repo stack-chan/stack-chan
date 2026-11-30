@@ -1,8 +1,11 @@
 #pragma once
 #include <cstddef>
 #include <cstdint>
+#include <array>
+#include <string>
 
 namespace stackchan::usb {
+enum class MediaStatus : uint8_t { idle, recognizing, speaking, listening, connecting, error };
 struct Audio {
     virtual bool begin(bool microphone) = 0;
     virtual bool read(int16_t *samples, unsigned count) = 0;
@@ -13,6 +16,7 @@ struct Audio {
     ~Audio() = default;
 };
 struct EventPort {
+    virtual void mediaStatusChanged(MediaStatus) {}
     virtual void connection(bool connected, bool supportsEvents) = 0;
     virtual void receive(uint16_t id, uint32_t sequence, uint16_t flags, const uint8_t* bytes,
                          unsigned count) = 0;
@@ -20,10 +24,17 @@ struct EventPort {
   protected:
     ~EventPort() = default;
 };
+struct CaptionPort {
+    virtual void showCaption(const std::string& text) = 0;
+    virtual void clearCaption() = 0;
+  protected:
+    ~CaptionPort() = default;
+};
 class Dock {
   public:
     static constexpr unsigned maxPayload = 4096, header = 20, micBytes = 640;
-    explicit Dock(Audio& audio, EventPort* events = nullptr) : audio_(audio), events_(events) {}
+    explicit Dock(Audio& audio, EventPort* events = nullptr, CaptionPort* captions = nullptr)
+        : audio_(audio), events_(events), captions_(captions) {}
     ~Dock() { reset(); }
     Dock(const Dock &) = delete;
     // Incoming transport fragments may be smaller or larger than a protocol frame.
@@ -35,6 +46,9 @@ class Dock {
     unsigned space() const { return sizeof(rx_) - filled_; }
     void consume(unsigned n);
     void reset();
+    MediaStatus displayStatus() const {
+        return direction_ == Direction::speaker ? MediaStatus::speaking : presentationStatus_;
+    }
     void abortAudio() { stop(true); }
     bool sendEventChunk(uint16_t id, uint32_t sequence, uint16_t flags, const uint8_t* bytes, unsigned size);
 
@@ -42,6 +56,12 @@ class Dock {
     enum class Direction { none, mic, speaker };
     Audio &audio_;
     EventPort* events_;
+    CaptionPort* captions_;
+    std::array<std::string, 16> queuedCaptions_;
+    unsigned captionCount_{};
+    MediaStatus status_{}, presentationStatus_{};
+    void setStatus(MediaStatus status);
+    uint16_t lastSpeaker_{};
     bool eventsReady_{};
     alignas(4) uint8_t rx_[header + maxPayload + 4]{};
     uint8_t tx_[header + micBytes + 4]{};

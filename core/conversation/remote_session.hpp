@@ -36,6 +36,10 @@ class RemoteSession {
 
   public:
     RemoteState state() const { return state_; }
+    void observe(RemoteState state) {
+        state_ = state;
+        error_.clear();
+    }
     DockState transport() const { return transport_; }
     const std::string& error() const { return error_; }
     uint32_t lastRequest() const { return sequence_; }

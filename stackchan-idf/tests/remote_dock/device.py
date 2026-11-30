@@ -20,12 +20,12 @@ def load(name, file):
     return module
 
 
-def exercise(port):
+def exercise(port, captions=False):
     wire = load("dock_wire", ROOT / "packages/usb_audio/verify.py")
     peer = wire.Peer(SimpleNamespace(port=port))
     try:
         peer.write(wire.frame(flags=1, data=struct.pack("<II", 4096, 0x63F)))
-        assert struct.unpack("<II", peer.receive(0, 2)[3]) == (4096, 0x63F)
+        assert struct.unpack("<II", peer.receive(0, 2)[3]) == (4096, 0xf7f)
 
         def request(operation):
             stream, seq, rate, data = peer.receive(6, 3, deadline=8)
@@ -57,6 +57,17 @@ def exercise(port):
         assert 1.5 < retry < 3.5, retry
         peer.write(wire.frame(6, 3, 21, 0, data=task.replace(b'"running"', b'"idle"')))
         time.sleep(0.1)
+        if captions:
+            peer.write(wire.frame(flags=32, stream=7, rate=16000))
+            assert peer.receive(0, 33)[0] == 7
+            peer.write(wire.frame(flags=37, stream=7, rate=16000, data=b"discard\nfirst line\nsecond line"))
+            pcm = struct.pack("<320h", *(1000 if (i // 8) % 2 else -1000 for i in range(320)))
+            for sequence in range(16):
+                peer.write(wire.frame(2, 0, 7, sequence, 16000, pcm))
+                assert peer.receive(0, 33)[0] == 7
+                time.sleep(0.016)
+            peer.write(wire.frame(flags=34, stream=7, rate=16000))
+            assert peer.receive(0, 35)[0] == 7
 
         def approval(operation, key, **fields):
             data = json.dumps(
@@ -82,9 +93,15 @@ def exercise(port):
         stop = request("stop")
         assert stop != first
         result(first, True, "speaking")
-        result(stop, False, "blocked")
+        result(stop, True, "standby")
+        # Returning from approval reveals the AppBar for four seconds over the status badge.
+        time.sleep(4.25)
+        for status in (1, 2, 3, 4, 5):
+            peer.write(wire.frame(flags=48, data=bytes([status])))
+            time.sleep(1.10 if status in (1, 4) else 0.12)
         second = request("start")
         assert second not in (first, stop)
+        peer.write(wire.frame(flags=48, data=b"\0"))
         result(second, True, "speaking")
         final = request("stop")
         assert final not in (first, stop, second)
@@ -101,6 +118,20 @@ def exercise(port):
         assert proof, "No USB task LCD evidence after the dock released the console"
         assert proof.groups() == (b"-1", b"ffe7d4e1,e791df9f,20903da5,a8a109f9"), proof.groups()
         assert b"usb-approval: first-frame=ff4e1f52" in captured, captured[-1500:]
+        expected = [
+            b"9be64287,540f202e,0171897c,2b3c5fd5",
+            b"eda6441c,00000000,00000000,00000000",
+            b"4fb2edb6,00000000,00000000,00000000",
+            b"20a943fd,428931e0,f19a24e5,9d420b9e",
+            b"85949caf,00000000,00000000,00000000",
+        ]
+        for state, crcs in enumerate(expected, 1):
+            assert f"usb-media: state={state} crcs=".encode() + crcs in captured, captured[-2500:]
+        if captions:
+            mouth = re.search(rb"usb-caption: visible=0 last=5e8f66d3 mouth=-1 steps=([0-9a-f]+)", captured)
+            assert mouth and int(mouth.group(1), 16) & (1 << 5), captured[-2500:]
+            print(f"{port}: {mouth.group().decode()}", flush=True)
+        print(f"{port}: 11 media status frames matched the XS/Piu LCD regions", flush=True)
         print(f"{port}: {proof.group().decode()}", flush=True)
         print(
             f"{port}: EVENT, fragmented results, stale response, retry {retry:.3f}s, failure recovery and detached stop retry passed",
@@ -120,6 +151,7 @@ def main():
     for key in ("host", "fixture", "table", "backup", "original-mod"):
         parser.add_argument("--" + key, required=True, type=Path)
     parser.add_argument("--port", required=True)
+    parser.add_argument("--captions", action="store_true")
     parser.add_argument("--original-slot", required=True)
     parser.add_argument("--original-generation", required=True, type=int)
     parser.add_argument("--original-host-hint", type=Path)
@@ -139,7 +171,7 @@ def main():
             dev.detach()
             assert tuple(mod.boot_selection(args.port) or ()) == tuple(snap["trial"])
             time.sleep(4)
-            exercise(args.port)
+            exercise(args.port, args.captions)
         finally:
             preserve.restore(dev, args.backup, firmware, mod)
 

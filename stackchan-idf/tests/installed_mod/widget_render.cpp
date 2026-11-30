@@ -1,6 +1,7 @@
 #include "../../sdk/include/stackchan/timezone.hpp"
 #include "stackchan_face_button.hpp"
 #include "stackchan_approval_view.hpp"
+#include "stackchan_usb_caption.hpp"
 #include "stackchan_password_keys.hpp"
 #include "stackchan_widgets.hpp"
 #include "ui_font_samples.hpp"
@@ -209,6 +210,16 @@ static void fullScreenButtonContract() {
 }
 
 void widgetRenderContract() {
+    {
+        expression::BalloonModel balloon;
+        assert(usb::showCaptionBalloon(balloon, "first line\nsecond line"));
+        uint64_t revision{};
+        expression::BalloonLayout state;
+        balloon.snapshot(revision, state);
+        std::array<uint16_t, 284 * 24> body{};
+        expression::drawBalloon({body.data(), 284, 24, 284, 18, 202}, state, {0xffff, 0});
+        assert(crc32(0, reinterpret_cast<const Bytef*>(body.data()), sizeof(body)) == 0x5e8f66d3);
+    }
     {
         expression::DrawerModel model;
         sc_face_button spec{0, 88, 168, 144, 40, 0x21a8, 0x134e, 0xffff, "押して話す"};

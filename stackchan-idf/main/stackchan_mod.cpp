@@ -30,9 +30,9 @@
 #include <nvs.h>
 #include "stackchan_usb_dock.hpp"
 #include "stackchan_task_badge.hpp"
+#include <esp_heap_caps.h>
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
 #include "touch_console.hpp"
-#include <esp_heap_caps.h>
 #include <esp_rom_crc.h>
 #include <fcntl.h>
 #include <unistd.h>
@@ -179,14 +179,24 @@ void renderTask(void* data) {
     widgets::Display widgetDisplay;
     widgets::FaceButtonDisplay faceButtonDisplay;
     usb::TaskBadge taskBadge;
+    usb::StatusBadge statusBadge;
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
     std::array<uint32_t, 4> taskBadgeCrcs{};
+    std::array<std::array<uint32_t, 4>, 6> statusCrcs{};
     uint32_t approvalProofSession{}, firstApprovalCrc{};
+    uint32_t lastCaptionCrc{};
+    unsigned dockMouthSteps{};
 #endif
     animation::Renderer timelineRenderer;
     BlinkMotion blink;
     expression::Saccade saccade(esp_random(), ExpressionState::nowMs());
     static expression::BalloonLayout balloonFrame;
+    auto releaseCaption = [](expression::BalloonLayout* p) {
+        std::destroy_at(p);
+        heap_caps_free(p);
+    };
+    std::unique_ptr<expression::BalloonLayout, decltype(releaseCaption)> captionFrame(nullptr, releaseCaption);
+    uint64_t captionRevision{};
     uint64_t balloonRevision = 0;
 #if CONFIG_STACKCHAN_TRACE_PLAYBACK_RENDER
     PlaybackRenderTrace trace;
@@ -410,16 +420,38 @@ void renderTask(void* data) {
         drawer.snapshot(menu);
         faceButtonDisplay.update(menu);
         balloon.snapshot(balloonRevision, balloonFrame);
+        const bool captionVisible = usb::captionVisible();
+        if (captionVisible) {
+            if (!captionFrame) {
+                void* memory = heap_caps_malloc(sizeof(expression::BalloonLayout), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+                if (memory)
+                    captionFrame.reset(new (memory) expression::BalloonLayout);
+            }
+            if (captionFrame)
+                usb::snapshotCaption(captionRevision, *captionFrame);
+        } else if (captionFrame) {
+            captionFrame.reset();
+            captionRevision = 0;
+        }
         auto ms = ExpressionState::nowMs();
         taskBadge.update(usb::taskRunning(), ms);
+        const auto mediaStatus = usb::displayStatus();
+        statusBadge.update(mediaStatus, ms);
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
         uint32_t taskBadgeCrc{};
+        uint32_t statusCrc{};
+        uint32_t captionCrc{}, captionPixels{};
         const int badgeFrame = taskBadge.frame(ms);
 #endif
         const auto playback = voice::coreS3Audio().playbackStats();
         const bool animateEyes = frame.faceMotionEnabled && !frame.customMotion && frame.design != expression::FaceDesign::relaxed;
         const float eyelid = animateEyes ? blink.sample(ms) : 1.f;
-        const float mouth = std::max(frame.mouth, playback.active && menu.chatState != SC_CHAT_UI_LISTENING ?
+        const int dockMouth = usb::playbackMouthStep();
+#if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
+        if (dockMouth >= 0)
+            dockMouthSteps |= 1u << dockMouth;
+#endif
+        const float mouth = dockMouth >= 0 ? dockMouth * 0.1f : std::max(frame.mouth, playback.active && menu.chatState != SC_CHAT_UI_LISTENING ?
             std::min(1.f, playback.outputLevelQ15 / 4096.f) : 0.f);
         expression::FaceMotion motion{frame.leftGaze, frame.rightGaze};
         if (animateEyes) {
@@ -486,8 +518,11 @@ void renderTask(void* data) {
                                      frame.effectBounds);
             if (menu.screen == expression::ScreenKind::face)
                 expression::drawBalloon(surface, balloonFrame, palette);
+            if (menu.screen == expression::ScreenKind::face && captionFrame)
+                expression::drawBalloon(surface, *captionFrame, palette);
             faceButtonDisplay.compose(surface, menu.faceButton);
             taskBadge.draw(surface, ms);
+            statusBadge.draw(surface, ms);
             expression::drawDrawer(surface, menu, frame.secondary);
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
             if (badgeFrame >= 0)
@@ -495,6 +530,17 @@ void renderTask(void* data) {
                     taskBadgeCrc = esp_rom_crc32_le(taskBadgeCrc,
                         reinterpret_cast<const uint8_t*>(pixels.data() + (row - y) * width + 252), 28 * 2);
             captureEdge(surface);
+            if (mediaStatus != usb::MediaStatus::idle && menu.screen == expression::ScreenKind::face)
+                for (int row = std::max(y, 8); row < std::min(y + stripHeight, 36); ++row)
+                    statusCrc = esp_rom_crc32_le(statusCrc,
+                        reinterpret_cast<const uint8_t*>(pixels.data() + (row - y) * width + 284), 28 * 2);
+            if (captionFrame && menu.screen == expression::ScreenKind::face) {
+                for (int cy = std::max(y, 202); cy < std::min(y + stripHeight, 226); ++cy) {
+                    captionCrc = esp_rom_crc32_le(captionCrc,
+                        reinterpret_cast<const uint8_t*>(pixels.data() + (cy - y) * width + 18), 284 * 2);
+                    captionPixels += 284;
+                }
+            }
             if (proofRequested && menu.screen == expression::ScreenKind::face && menu.faceButton.token) {
                 const auto& box = menu.faceButton;
                 for (int line = std::max<int>(y, box.y); line < std::min(y + stripHeight, box.y + box.height);
@@ -541,6 +587,10 @@ void renderTask(void* data) {
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
         if (badgeFrame >= 0 && endY >= 36)
             taskBadgeCrcs[badgeFrame] = taskBadgeCrc;
+        if (mediaStatus != usb::MediaStatus::idle && menu.screen == expression::ScreenKind::face && endY >= 36)
+            statusCrcs[unsigned(mediaStatus)][statusBadge.frame(ms)] = statusCrc;
+        if (captionPixels == 284 * 24)
+            lastCaptionCrc = captionCrc;
         if (widgetFrame && captureApproval && approvalPixels == width * height) {
             approvalProofSession = menu.mainSession;
             firstApprovalCrc = approvalCrc;
@@ -561,6 +611,14 @@ void renderTask(void* data) {
                      int(menu.opened), (unsigned long long)menu.drawerStartedMs, menu.drawerFrom);
         }
         if (proofRequested) {
+            for (unsigned state = 1; state < statusCrcs.size(); ++state) {
+                const auto& frames = statusCrcs[state];
+                ESP_LOGI("usb-media", "state=%u crcs=%08lx,%08lx,%08lx,%08lx", state,
+                         (unsigned long)frames[0], (unsigned long)frames[1],
+                         (unsigned long)frames[2], (unsigned long)frames[3]);
+            }
+            ESP_LOGI("usb-caption", "visible=%d last=%08lx mouth=%d steps=%x", captionVisible,
+                     (unsigned long)lastCaptionCrc, dockMouth, dockMouthSteps);
             ESP_LOGI("usb-approval", "first-frame=%08lx", (unsigned long)firstApprovalCrc);
             ESP_LOGI("usb-task", "frame=%d crcs=%08lx,%08lx,%08lx,%08lx", badgeFrame,
                      (unsigned long)taskBadgeCrcs[0], (unsigned long)taskBadgeCrcs[1],

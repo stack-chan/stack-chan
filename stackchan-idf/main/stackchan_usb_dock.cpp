@@ -3,6 +3,8 @@
 #include "../../host/runtime/remote_conversation.hpp"
 #include "../sdk/include/stackchan/remote_session_abi.h"
 #include "stackchan/usb_audio_wire.hpp"
+#include "stackchan_usb_caption.hpp"
+#include "../../core/conversation/usb_mouth.hpp"
 #include "stackchan/voice.hpp"
 #include <driver/usb_serial_jtag.h>
 #include <esp_heap_caps.h>
@@ -23,8 +25,14 @@
 namespace stackchan::usb {
 namespace {
 bool ok(voice::Status status) { return !std::holds_alternative<voice::Failure>(status); }
-class BoardAudio final : public Audio {
+std::mutex captionLock;
+expression::BalloonModel* captionSource{};
+uint64_t captionGeneration{};
+std::atomic<bool> captionActive{};
+class BoardAudio final : public Audio, public CaptionPort {
     voice::AudioRuntime &runtime_;
+    expression::BalloonModel captionBalloon_;
+    conversation::UsbPlaybackMouth mouth_;
     bool enabled_ = true;
 
   public:
@@ -36,18 +44,41 @@ class BoardAudio final : public Audio {
             runtime_.abortPlayback();
             return false;
         }
+        if (!mic)
+            mouth_.start(uint32_t(esp_timer_get_time() / 1000));
         return true;
     }
     bool read(int16_t *samples, unsigned n) override { return ok(runtime_.read({16000, 1}, samples, n)); }
     bool write(const int16_t *samples, unsigned n, unsigned rate) override {
-        return ok(runtime_.write({rate, 1}, samples, n));
+        if (!ok(runtime_.write({rate, 1}, samples, n)))
+            return false;
+        mouth_.samples(samples, n);
+        return true;
     }
-    bool finish(bool abort) override { return ok(abort ? runtime_.abortPlayback() : runtime_.release()); }
+    bool finish(bool abort) override {
+        mouth_.stop();
+        return ok(abort ? runtime_.abortPlayback() : runtime_.release());
+    }
+    int mouthStep() { return mouth_.step(uint32_t(esp_timer_get_time() / 1000)); }
     void disable() { enabled_ = false; }
+    void showCaption(const std::string& text) override {
+        std::lock_guard lock(captionLock);
+        if (!showCaptionBalloon(captionBalloon_, text))
+            return;
+        captionSource = &captionBalloon_;
+        ++captionGeneration;
+        captionActive.store(true);
+    }
+    void clearCaption() override {
+        std::lock_guard lock(captionLock);
+        captionActive.store(false);
+        captionSource = nullptr;
+        ++captionGeneration;
+    }
 };
 struct Active {
     Active(voice::AudioRuntime& runtime, bool remote, expression::DrawerModel* drawer)
-        : audio(runtime), control(esp_random()), dock(audio, remote ? &control : nullptr),
+        : audio(runtime), control(esp_random()), dock(audio, remote ? &control : nullptr, &audio),
           remoteEnabled(remote), approval(drawer) {}
     BoardAudio audio;
     RemoteControl control;
@@ -61,6 +92,8 @@ struct Active {
 };
 Active *active;
 std::atomic<bool> runningTask{};
+std::atomic<MediaStatus> displayedStatus{MediaStatus::idle};
+std::atomic<int> displayedMouth{-1};
 std::atomic<uint32_t> approvalSession{}, approvalWidgets{}, presentedSession{};
 uint32_t retirementGeneration{};
 std::mutex consoleLock;
@@ -81,6 +114,8 @@ int readTouchConsole(char *data, unsigned size) {
 }
 static void destroyDock() {
     runningTask.store(false);
+    displayedStatus.store(MediaStatus::idle);
+    displayedMouth.store(-1);
     approvalSession.store(0);
     active->approval.close();
     active->dock.reset();
@@ -205,6 +240,8 @@ int32_t pollDock() {
     if (view.session() && presentedSession.load() == view.session())
         queue.displayed(view.revision());
     runningTask.store(active->control.taskRunning());
+    displayedStatus.store(active->dock.displayStatus());
+    displayedMouth.store(active->audio.mouthStep());
     return result;
 }
 bool isApprovalFrame(uint32_t session, uint32_t revision) {
@@ -221,6 +258,21 @@ bool approvalTap(uint32_t session, uint32_t event) {
     return active && active->approval.tap(active->control.approvals(), session, event);
 }
 bool taskRunning() { return runningTask.load(); }
+MediaStatus displayStatus() { return displayedStatus.load(); }
+int playbackMouthStep() { return displayedMouth.load(); }
+bool captionVisible() { return captionActive.load(); }
+void snapshotCaption(uint64_t& revision, expression::BalloonLayout& layout) {
+    std::lock_guard lock(captionLock);
+    if (revision == captionGeneration)
+        return;
+    revision = captionGeneration;
+    if (captionSource) {
+        uint64_t force = UINT64_MAX;
+        captionSource->snapshot(force, layout);
+    } else {
+        layout.width = 0;
+    }
+}
 static void finishStop(void*) {
     uint32_t generation{};
     xTaskNotifyWait(0, UINT32_MAX, &generation, portMAX_DELAY);
@@ -243,6 +295,8 @@ void closeDock(bool finishRequest) {
     if (!active || active->retiring)
         return;
     runningTask.store(false);
+    displayedStatus.store(MediaStatus::idle);
+    displayedMouth.store(-1);
     active->control.closeApprovals();
     approvalSession.store(0);
     active->approval.close();

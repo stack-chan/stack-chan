@@ -1,4 +1,5 @@
 #include "stackchan/usb_audio_wire.hpp"
+#include "../../../core/conversation/usb_caption.hpp"
 #include <algorithm>
 #include <cstring>
 
@@ -6,7 +7,7 @@ namespace stackchan::usb {
 namespace {
 constexpr uint16_t hello = 1, helloAck = 2, failure = 3, micStart = 16, micStarted = 17, micStop = 18,
                    micStopped = 19, speakerStart = 32, speakerCredit = 33, speakerEnd = 34, speakerDone = 35,
-                   speakerAbort = 36;
+                   speakerAbort = 36, speakerText = 37, mediaStatus = 48;
 constexpr uint32_t capabilities = 0x3f | (1 << 9); // PCM, credit, 8/16/24 kHz, stream IDs.
 constexpr uint32_t eventCapability = 1u << 10;
 uint16_t u16(const uint8_t *p) { return uint16_t(p[0]) | (uint16_t(p[1]) << 8); }
@@ -31,6 +32,14 @@ uint32_t crc(const uint8_t *p, unsigned size) {
 }
 bool Dock::stop(bool abort) {
     bool ok = direction_ == Direction::none || audio_.finish(abort);
+    if (direction_ == Direction::speaker) {
+        lastSpeaker_ = id_;
+        if (presentationStatus_ == MediaStatus::speaking)
+            presentationStatus_ = MediaStatus::idle;
+        if (captions_)
+            captions_->clearCaption();
+    }
+    captionCount_ = 0;
     direction_ = Direction::none;
     id_ = 0;
     credit_ = rate_ = 0;
@@ -38,11 +47,21 @@ bool Dock::stop(bool abort) {
 }
 void Dock::reset() {
     stop(true);
+    setStatus(MediaStatus::idle);
     if (events_ && limit_)
         events_->connection(false, false);
     eventsReady_ = false;
     filled_ = sent_ = length_ = limit_ = lastMic_ = 0;
+    lastSpeaker_ = 0;
     ctlSequence_ = micSequence_ = rxSequence_ = 0;
+}
+void Dock::setStatus(MediaStatus status) {
+    if (status == status_)
+        return;
+    status_ = status;
+    presentationStatus_ = status;
+    if (events_)
+        events_->mediaStatusChanged(status);
 }
 unsigned Dock::accept(const uint8_t *p, unsigned n) {
     n = std::min(n, unsigned(sizeof(rx_)) - filled_);
@@ -106,11 +125,15 @@ void Dock::handle(const uint8_t *p) {
             return;
         }
         stop(true);
+        setStatus(MediaStatus::idle);
         lastMic_ = 0;
+        lastSpeaker_ = 0;
         limit_ = std::min(u32(p), uint32_t(maxPayload));
         uint8_t payload[8];
         put32(payload, limit_);
-        put32(payload + 4, capabilities | (events_ ? eventCapability : 0u));
+        constexpr uint32_t presentationCapabilities = (1u << 6) | (1u << 8) | (1u << 11);
+        put32(payload + 4, capabilities | (events_ ? eventCapability : 0u) |
+              (captions_ ? presentationCapabilities : 0u));
         control(helloAck, 0, 0, payload, 8);
         eventsReady_ = events_ && (u32(p + 4) & eventCapability);
         if (events_)
@@ -151,11 +174,46 @@ void Dock::handle(const uint8_t *p) {
             error(4, id);
             return;
         }
+        for (unsigned i = 0; i < captionCount_; ++i)
+            captions_->showCaption(queuedCaptions_[i]);
+        captionCount_ = 0;
         grant(n);
         return;
     }
     if (type)
         return;
+    if (cmd == mediaStatus && captions_) {
+        if (id || rate || n != 1 || p[0] > uint8_t(MediaStatus::error))
+            error(1, id);
+        else
+            setStatus(static_cast<MediaStatus>(p[0]));
+        return;
+    }
+    if (cmd == speakerText && captions_) {
+        if (!id || (rate != 8000 && rate != 16000 && rate != 24000)) {
+            error(1, id);
+            return;
+        }
+        if (direction_ != Direction::speaker || id != id_) {
+            if (direction_ != Direction::speaker && id == lastSpeaker_)
+                error(1, id);
+            return;
+        }
+        if (rate != rate_ || !n || n > 1024) {
+            error(1, id);
+            return;
+        }
+        if (captionCount_ == queuedCaptions_.size()) {
+            error(8, id);
+            return;
+        }
+        auto text = conversation::usbCaption({reinterpret_cast<const char*>(p), n});
+        if (!text)
+            error(1, id);
+        else
+            queuedCaptions_[captionCount_++] = std::move(*text);
+        return;
+    }
     if (cmd == micStart || cmd == speakerStart) {
         bool mic = cmd == micStart;
         if (!id || n || (mic ? rate != 16000 : rate != 8000 && rate != 16000 && rate != 24000)) {

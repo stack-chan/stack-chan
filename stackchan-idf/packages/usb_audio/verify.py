@@ -11,7 +11,7 @@ import zlib
 
 HEADER = struct.Struct("<HBBHHIII")
 U32 = struct.Struct("<I")
-CAPS = 0x23f
+CAPS = 0xb7f
 ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -101,10 +101,41 @@ def verify(peer):
         assert (s,r)==(stream,rate) and U32.unpack(p)[0]>=640
         samples=[round(1600*math.sin(2*math.pi*440*i/rate)) for i in range(320)]
         pcm=struct.pack("<320h",*samples)
+        if stream == 1:
+            def caption(data, key=stream, hz=rate):
+                peer.write(frame(flags=37, stream=key, rate=hz, data=data))
+
+            def expect_caption(text):
+                if peer.sim:
+                    peer.simulated("caption")
+                    assert bytes(peer.buffer) == text.encode()
+                    peer.buffer.clear()
+
+            caption(b"old", key=9)
+            for invalid in (b"", b" \r\n ", b"\xed\xa0\x80", b"\xf0\x9f", b"a" * 1025):
+                caption(invalid)
+                assert U32.unpack(peer.receive(0,3)[3]) == (1,)
+            caption(b"wrong rate", hz=24000)
+            assert U32.unpack(peer.receive(0,3)[3]) == (1,)
+            for _ in range(15):
+                caption(b"before")
+            caption(("　discard\r\n" + "猫" * 35 + "🙂　").encode())
+            caption(b"overflow")
+            assert U32.unpack(peer.receive(0,3)[3]) == (8,)
+            expect_caption("")
         peer.write(frame(2,0,stream,0,rate,pcm))
         assert U32.unpack(peer.receive(0,33)[3])[0]==len(pcm)
+        if stream == 1:
+            expect_caption("猫" * 35 + "\n🙂")
+            caption(b"no following samples")
         peer.write(frame(flags=34,stream=stream,rate=rate))
         assert peer.receive(0,35)[0]==stream
+        if stream == 1:
+            expect_caption("")
+            if peer.sim:
+                peer.simulated("caption-count")
+                assert peer.buffer == b"\x10"
+                peer.buffer.clear()
     peer.write(frame(flags=32,stream=1,rate=24000))
     peer.receive(0,33)
     vector=json.loads((ROOT.parent/"firmware/vendor/stack-chan-dock/contracts/usb-cdc-v2/test-vectors.json").read_text())

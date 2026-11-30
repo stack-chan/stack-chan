@@ -1,6 +1,10 @@
 # USB Audio Dock
 
-This C++ MOD exposes the original Android dock's framed USB media protocol v2 over the CoreS3 USB Serial/JTAG connector. The PC or Android device starts either 16 kHz microphone capture or mono PCM16 playback at 8, 16 or 24 kHz. The peer negotiates the maximum frame length in HELLO and waits for speaker credit before sending samples. The host does not advertise captions, diagnostics, motion commands or status subscriptions.
+This C++ MOD exposes the original Android dock's framed USB media protocol v2 over the CoreS3 USB Serial/JTAG connector. The PC or Android device starts either 16 kHz microphone capture or mono PCM16 playback at 8, 16 or 24 kHz. The peer negotiates the maximum frame length in HELLO and waits for speaker credit before sending samples.
+
+The host accepts sentence captions (`SPEAKER_TEXT`, control 37) for the current speaker stream. A caption appears when the host accepts the following PCM. The balloon keeps the last two lines and closes on speaker end, abort or disconnect. A caption can contain up to 1,024 bytes of UTF-8. The host can queue 16 captions between PCM writes and returns error 8 if the queue is full.
+
+A `STATUS` control (48) carries a single byte with stream ID and sample rate both zero. Values 0 through 5 select idle, recognizing, speaking, listening, connecting and error. During speaker playback the face shows a muted microphone and the mouth follows pre-gain PCM in tenths. A remote conversation MOD receives status changes through the existing remote session. A matching conversation result still acknowledges its start or stop request.
 
 Build and install from the stackchan-idf directory with the USB dock host firmware running.
 

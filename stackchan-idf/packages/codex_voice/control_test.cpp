@@ -19,8 +19,12 @@ struct Silent final : usb::Audio {
 };
 struct Host {
     Silent audio;
+    struct Captions final : usb::CaptionPort {
+        void showCaption(const std::string&) override {}
+        void clearCaption() override {}
+    } captions;
     usb::RemoteControl control{12345};
-    usb::Dock dock{audio, &control};
+    usb::Dock dock{audio, &control, &captions};
     uint64_t now{};
     bool toggle{}, mounted{}, listening{};
     sc_status activation{SC_BUSY}, requestError{SC_OK};
@@ -185,7 +189,29 @@ void approvalEvents() {
     request("late");
     assert(queue.active() == nullptr);
 }
+void mediaStatusEvents() {
+    using conversation::RemoteState;
+    Host h;
+    h.input(0, 1, 0, 0, std::string_view("\0\x10\0\0\x3f\x06\0\0", 8));
+    h.take();
+    h.control.request(conversation::Operation::start, 2);
+    constexpr RemoteState expected[]{RemoteState::standby, RemoteState::recognizing, RemoteState::speaking,
+                                     RemoteState::listening, RemoteState::connecting, RemoteState::blocked};
+    for (char state : {1, 2, 3, 4, 5, 0}) {
+        h.input(0, 48, 0, 0, std::string_view(&state, 1));
+        assert(h.control.session().state() == expected[unsigned(state)] && h.control.session().pending());
+        assert(int(h.dock.displayStatus()) == state && !h.dock.pending());
+    }
+    h.input(0, 48, 1, 0, "\x04");
+    assert(h.take() == std::string("\x01\0\0\0", 4));
+    h.input(0, 48, 0, 0, "\x06");
+    assert(h.take() == std::string("\x01\0\0\0", 4));
+    h.input(0, 48, 0, 0, "\x03");
+    h.dock.reset();
+    assert(h.control.session().state() == RemoteState::standby);
+}
 int main(int argc, char** argv) {
+    mediaStatusEvents();
     using conversation::approvalPage;
     using conversation::approvalTitle;
     assert(approvalTitle("　 変更\t\n  内容　") == "変更 内容");
@@ -219,7 +245,7 @@ int main(int argc, char** argv) {
     assert(h.balloon.empty());
     h.input(0, 1, 0, 0, std::string_view("\0\x10\0\0\x3f\x06\0\0", 8));
     auto hello = h.take();
-    assert(hello.size() == 8 && hello[5] == 6);
+    assert(hello.size() == 8 && uint8_t(hello[4]) == 0x7f && uint8_t(hello[5]) == 0xf);
     auto tick = [&] { assert(guest.event(SC_TIMER)); };
     tick();
     auto start = h.take();

@@ -203,6 +203,14 @@ public:
         std::lock_guard lock(lock_);
         return config_.driver == Driver::pwm ? std::optional<Pose>(trajectory_.pose()) : serial_.getPose();
     }
+    std::optional<bool> dynamixelRegister(uint8_t id, uint16_t reg, int32_t& value) override {
+        std::lock_guard lock(lock_);
+        return serial_.dynamixelRegister(id, reg, value);
+    }
+    void closeDynamixel() override {
+        std::lock_guard lock(lock_);
+        serial_.closeDynamixel();
+    }
     void detach() override {
         if (config_.driver != Driver::pwm) {
             setTorque(false);

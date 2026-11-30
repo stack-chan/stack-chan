@@ -54,6 +54,7 @@ class SerialMotion final : public Motion, private Rs30xPan {
     Registers &registers_;
     std::array<Axis, 2> axes_;
     std::array<double, 2> scsOffsets_{};
+    uint8_t dxlTorque_{}, dxlLeds_{};
     bool enabled_{}, initialized_{};
     bool setTorqueBit(const Axis &, bool);
     bool initDynamixel();
@@ -63,6 +64,8 @@ public:
     SerialMotion(Driver driver, Registers &regs, uint8_t yaw, uint8_t pitch)
         : driver_(driver), registers_(regs), axes_{Axis{yaw}, Axis{pitch}} {}
     bool setTorque(bool) override;
+    std::optional<bool> dynamixelRegister(uint8_t id, uint16_t address, int32_t& value) override;
+    void closeDynamixel() override;
     Rs30xPan* rs30xPan() override { return driver_ == Driver::rs30x ? this : nullptr; }
     bool setAngleInTime(float degrees, float centiseconds) override;
     bool setPose(Pose pose, double seconds) override;

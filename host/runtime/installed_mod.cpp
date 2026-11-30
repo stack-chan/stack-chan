@@ -111,6 +111,8 @@ void InstalledMod::release(bool discardPlayback) {
     }
     if (torqueOwned_ || poseOwned_)
         ctx_.motion->detach();
+    if (ctx_.motion)
+        ctx_.motion->closeDynamixel();
     poseOwned_ = false;
     if (lightsOwned_)
         ctx_.lighting->lightOff("head");

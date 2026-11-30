@@ -60,6 +60,71 @@ bool SerialMotion::setAngleInTime(float degrees, float centiseconds) {
     word(data + 2, int(centiseconds), true);
     return registers_.write(axes_[0].id, 30, data, sizeof(data));
 }
+std::optional<bool> SerialMotion::dynamixelRegister(uint8_t id, uint16_t address, int32_t& value) {
+    if (driver_ != Driver::dynamixel || (id != axes_[0].id && id != axes_[1].id))
+        return {};
+    if (address == 128 || address == 132) {
+        uint8_t bytes[4]{};
+        if (!registers_.read(id, address, bytes, sizeof(bytes)))
+            return false;
+        uint32_t bits =
+            bytes[0] | uint32_t(bytes[1]) << 8 | uint32_t(bytes[2]) << 16 | uint32_t(bytes[3]) << 24;
+        std::memcpy(&value, &bits, sizeof(value));
+        return true;
+    }
+    unsigned width;
+    switch (address) {
+    case 8:
+        if (value < 0 || value > 4)
+            return false;
+        width = 1;
+        break;
+    case 11:
+        if (value != 0 && value != 1 && value != 3 && value != 4 && value != 5 && value != 16)
+            return false;
+        width = 1;
+        break;
+    case 64:
+    case 65: {
+        if (value != 0 && value != 1)
+            return false;
+        uint8_t bit = id == axes_[0].id ? 1 : 2;
+        auto& active = address == 64 ? dxlTorque_ : dxlLeds_;
+        if (value)
+            active |= bit;
+        bool ok = writeLittle(registers_, id, address, value, 1);
+        if (ok && !value)
+            active &= ~bit;
+        return ok;
+    }
+    case 102:
+        if (value < INT16_MIN || value > INT16_MAX)
+            return false;
+        width = 2;
+        break;
+    case 108:
+    case 112:
+        if (value < 0)
+            return false;
+        width = 4;
+        break;
+    case 116:
+        width = 4;
+        break;
+    default:
+        return false;
+    }
+    return writeLittle(registers_, id, address, value, width);
+}
+void SerialMotion::closeDynamixel() {
+    for (unsigned axis = 0; axis < axes_.size(); ++axis) {
+        int32_t off = 0;
+        if (dxlTorque_ & (1u << axis))
+            dynamixelRegister(axes_[axis].id, 64, off);
+        if (dxlLeds_ & (1u << axis))
+            dynamixelRegister(axes_[axis].id, 65, off);
+    }
+}
 bool SerialMotion::setTorqueBit(const Axis &axis, bool enabled) {
     const uint8_t reg = driver_ == Driver::dynamixel ? 64 : driver_ == Driver::rs30x ? 36 : 40;
     const uint8_t value = enabled;

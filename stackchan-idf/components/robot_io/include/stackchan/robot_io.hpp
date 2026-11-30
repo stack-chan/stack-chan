@@ -32,6 +32,8 @@ class Motion {
     virtual std::optional<Pose> getPose() = 0;
     virtual bool beginPoseSensing() { return false; }
     virtual Rs30xPan* rs30xPan() { return nullptr; }
+    virtual std::optional<bool> dynamixelRegister(uint8_t, uint16_t, int32_t&) { return {}; }
+    virtual void closeDynamixel() {}
     virtual std::optional<bool> scsCalibrate(ScsAction, unsigned, double&) { return {}; }
     virtual void detach() { setTorque(false); }
     virtual ~Motion() = default;

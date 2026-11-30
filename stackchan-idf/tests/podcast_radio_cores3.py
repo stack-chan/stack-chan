@@ -51,6 +51,10 @@ def prepare(folder, origin, compiler):
         ],
         check=True,
     )
+    decoded = subprocess.check_output(
+        ["ffmpeg", "-v", "error", "-i", str(folder / "tone.mp3"), "-f", "s16le", "-ac", "1", "-"]
+    )
+    (folder / "tone.samples").write_text(str(len(decoded) // 2), encoding="ascii")
     with TemporaryDirectory() as tmp:
         for package, relative, define, endpoint in (
             ("podcast", "podcast/mod.cpp", "STACKCHAN_PODCAST_FEED", "/feed.xml"),
@@ -87,6 +91,7 @@ class Stream:
 
 class Feed(ThreadingHTTPServer):
     def __init__(self, address, folder, origin):
+        self.folder = folder
         self.streams = defaultdict(list)
         self.cv = threading.Condition()
         self.audio = (folder / "tone.mp3").read_bytes()
@@ -203,8 +208,8 @@ class Console:
         self.port.write(f"tap {x} {y}\n".encode("ascii"))
         self.wait(expr or rf"ui-touch: release x={x} y={y}\b", start=mark)
 
-    def release(self, mark, action):
-        match = self.wait(RELEASE, start=mark)
+    def release(self, mark, action, *, timeout=20, expected_samples=None):
+        match = self.wait(RELEASE, timeout=timeout, start=mark)
         submitted, output, peak, underruns = map(int, match.groups())
         if not (submitted > 0 and output > 0 and peak > 0):
             raise RuntimeError(f"inaudible or empty stream after {action}")
@@ -212,6 +217,14 @@ class Console:
             f"{action}: submitted={submitted} output={output} peak={peak} underruns={underruns}",
             flush=True,
         )
+        if expected_samples is not None:
+            if submitted != expected_samples:
+                raise AssertionError(
+                    f"{action} submitted {submitted} of {expected_samples} samples"
+                )
+            expected_output = round(expected_samples * 48000 / 44100)
+            if abs(output - expected_output) > 256:
+                raise AssertionError(f"{action} mixed {output} of {expected_output} output frames")
         return underruns
 
     def heap(self, phase):
@@ -246,6 +259,10 @@ class Console:
 def podcast(c, feed):
     c.tap(100, 120, FACE)
 
+    def finished(mark, action, **checks):
+        if c.release(mark, action, **checks):
+            raise AssertionError(f"{action} had playback underruns")
+
     def enter():
         c.tap(254, 22, r"ui-lcd: presented screen=1")
         c.tap(130, 74, APP)
@@ -273,17 +290,28 @@ def podcast(c, feed):
         raise RuntimeError("Podcast released playback while returning to the face")
     mark = len(c.lines)
     c.tap(226, 143)
-    c.release(mark, "Podcast stop after returning from the face")
+    finished(mark, "Podcast stop after returning from the face")
     c.tap(70, 143)
     second = feed.progress(TRACK, 1, 32768)
     mark = len(c.lines)
     second.cut.set()
-    c.release(mark, "Podcast interrupted HTTP response")
+    finished(mark, "Podcast interrupted HTTP response")
     c.tap(70, 143)
     feed.progress(TRACK, 2, 32768)
     mark = len(c.lines)
     c.tap(226, 143)
-    c.release(mark, "Podcast replay and stop")
+    finished(mark, "Podcast replay and stop")
+    expected = int((feed.folder / "tone.samples").read_text(encoding="ascii"))
+    mark = len(c.lines)
+    c.tap(70, 143)
+    last = feed.progress(TRACK, 3, 32768)
+    finished(mark, "Podcast natural EOF", timeout=80, expected_samples=expected)
+    with feed.cv:
+        assert last.sent == len(feed.audio)
+        elapsed = last.last_write - last.started
+        kbps = (last.sent - 2048) * 8 / elapsed / 1000
+    print(f"complete finite episode: {kbps:.2f} kbps over {elapsed:.2f}s", flush=True)
+    assert 126 <= kbps <= 130
     c.tap(22, 22, FACE)
 
 

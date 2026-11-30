@@ -24,7 +24,8 @@ struct Host {
     sc_drawer_selection selection{};
     stackchan::voice::PlaybackBuffer playback;
     unsigned now{}, remaining{}, fraction{}, gaps{}, played{}, sessionSamples{};
-    bool running{}, radio{}, otherOwner{}, shortResponse{};
+    bool running{}, draining{}, otherOwner{}, shortResponse{};
+    unsigned releaseGaps{}, releasedSamples{};
     unsigned denied{};
     void advance(unsigned until) {
         for (; now < until; ++now) {
@@ -37,7 +38,8 @@ struct Host {
                 if (!remaining) {
                     playback.retire(0);
                     if (!playback.ready()) {
-                        ++gaps;
+                        if (!draining || played < sessionSamples)
+                            ++gaps;
                         running = false;
                         break;
                     }
@@ -116,26 +118,26 @@ int32_t call(void* state,uint32_t op,uint8_t* bytes,uint32_t size) {
         }
         assert(!h.leased);
         h.leased = true;
-        if (h.radio) {
-            sc_budget b;
-            std::memcpy(&b, bytes, sizeof(b));
-            assert(h.playback.open(std::min<unsigned>(unsigned(b.milliseconds) * 44100 / 1000, b.bytes / 2)));
-            h.now = h.fraction = h.played = h.remaining = h.sessionSamples = 0;
-            h.running = false;
-        }
+        sc_budget b;
+        std::memcpy(&b, bytes, sizeof(b));
+        assert(h.playback.open(std::min<unsigned>(unsigned(b.milliseconds) * 44100 / 1000, b.bytes / 2)));
+        h.now = h.fraction = h.played = h.remaining = h.sessionSamples = 0;
+        h.running = h.draining = false;
         return SC_OK;
     }
     case SC_AUDIO_RELEASE:
         assert(h.leased);
         h.leased = false;
-        if (h.radio) {
-            h.playback.seal();
-            h.running = true;
-            while (h.played < h.sessionSamples)
-                h.advance(h.now + 1);
-            assert(h.played == h.sessionSamples);
-            h.playback.close();
-        }
+        h.releaseGaps = h.gaps;
+        h.playback.seal();
+        h.draining = true;
+        h.running = true;
+        while (h.played < h.sessionSamples)
+            h.advance(h.now + 1);
+        assert(h.played == h.sessionSamples);
+        h.releasedSamples = h.played;
+        assert(h.gaps == h.releaseGaps);
+        h.playback.close();
         return SC_OK;
     case SC_AUDIO_VOLUME: return SC_OK;
     case SC_HTTP_OPEN: {
@@ -157,12 +159,12 @@ int32_t call(void* state,uint32_t op,uint8_t* bytes,uint32_t size) {
     }
     case SC_HTTP_READ: {
         assert(h.http);
-        if (h.radio) {
+        if (h.leased) {
             unsigned packet = h.cursor / 2048;
             h.advance(packet * 128 + (packet % 4 == 3 ? 96 : 0));
         }
         size_t n=std::min({size-sizeof(sc_http_read),size_t(193),h.body.size()-h.cursor});
-        if (h.radio)
+        if (h.leased)
             n = std::min(n, 2048 - h.cursor % 2048);
         sc_http_read read{uint32_t(n)};std::memcpy(bytes,&read,sizeof(read));
         if(n) std::memcpy(bytes+sizeof(read),h.body.data()+h.cursor,n);
@@ -178,8 +180,7 @@ int32_t call(void* state,uint32_t op,uint8_t* bytes,uint32_t size) {
         if (pcm && !f.discard) {
             assert(h.leased);
             h.samples += f.frames;
-            if (h.radio)
-                h.write(pcm, f.frames);
+            h.write(pcm, f.frames);
         }
         std::memcpy(bytes,&f,sizeof(f));return code;
     }
@@ -193,14 +194,13 @@ int main(int argc,char** argv) {
     std::vector<uint8_t> wasm{std::istreambuf_iterator<char>(input),{}};
     Host host{};
     host.port = std::stoi(argv[2]);
-    host.radio = std::string(argv[3]) == "web_radio";
     stackchan::mod_loader::Module mod;
     assert(mod.open(wasm.data(),wasm.size(),call,&host));
     auto event=[&](uint32_t kind){if(!mod.event(kind)){fprintf(stderr,"event %u: %s\n",kind,mod.error());abort();}};
     auto tick = [&] {
         assert(host.timer);
         host.timer = false;
-        if (host.radio)
+        if (host.leased)
             host.advance(host.now + 2);
         event(SC_TIMER);
     };
@@ -223,6 +223,27 @@ int main(int argc,char** argv) {
         auto first=host.samples;while(host.samples==first) tick();
         event(SC_MINI_APP_CREATE_BASE+1);
         tap(245,94);assert(!host.leased && !host.http);
+        tap(45, 94);
+        host.gaps = 0;
+        const auto startSamples = host.samples;
+        while (host.timer)
+            tick();
+        assert(!host.leased && !host.http);
+        assert(host.releasedSamples == host.samples - startSamples && host.releasedSamples >= 3 * 44100);
+        fprintf(stderr, "finite 128 kbps playback gaps=%u; drained %u samples\n", host.releaseGaps,
+                host.releasedSamples);
+        assert(host.releaseGaps == 0);
+        tap(45, 94);
+        while (host.sessionSamples < 46080 || !host.leased)
+            tick();
+        tap(45, 94);
+        assert(!host.leased);
+        const auto beforeResume = host.samples;
+        host.gaps = 0;
+        tap(45, 94);
+        while (host.timer)
+            tick();
+        assert(host.samples > beforeResume && host.releaseGaps == 0);
     } else {
         assert(host.options.size() == 9 && !strcmp(host.options[0].value, "off"));
         auto select = [&](unsigned i) {

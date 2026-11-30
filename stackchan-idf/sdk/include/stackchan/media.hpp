@@ -18,6 +18,7 @@ struct Progress {
 struct LivePrebuffer {
     uint8_t bytes[8 * SC_MEDIA_CHUNK];
 };
+using Prebuffer = LivePrebuffer;
 class MediaPlayer {
     Http http_;
     voice::Speaker speaker_;
@@ -31,6 +32,7 @@ class MediaPlayer {
     double position_{}, duration_{}, seekTo_{}, decoded_{};
     float volume_ = 1;
     LivePrebuffer* prebuffer_{};
+    Mode bufferedMode_ = Mode::live;
     uint32_t filled_{}, consumed_{};
     bool priming_{}, inputEnded_{};
     static Status command(unsigned op, void* data = nullptr, uint32_t size = 0) {
@@ -76,7 +78,7 @@ class MediaPlayer {
     }
     Status connect() {
         filled_ = consumed_ = 0;
-        priming_ = mode_ == Mode::live && prebuffer_;
+        priming_ = !seekTo_ && mode_ == bufferedMode_ && prebuffer_;
         inputEnded_ = false;
         auto started = command(SC_MP3_OPEN);
         if (started.isErr()) return started;
@@ -98,7 +100,8 @@ class MediaPlayer {
     }
 public:
     MediaPlayer() = default;
-    constexpr explicit MediaPlayer(LivePrebuffer& buffer) : url_{}, prebuffer_(&buffer) {}
+    constexpr explicit MediaPlayer(Prebuffer& buffer, Mode mode = Mode::live)
+        : url_{}, prebuffer_(&buffer), bufferedMode_(mode) {}
     MediaPlayer(const MediaPlayer&) = delete;
     State state() const { return state_; }
     Progress progress() const { return {position_, duration_, true, mode_ == Mode::finite && length_ != 0}; }
@@ -184,6 +187,8 @@ public:
                 if (!frame.sample_rate) return fail(SC_IO);
                 decoded_ += double(frame.frames) / frame.sample_rate;
                 if (decoded_ > position_) position_ = decoded_;
+                if (frame.discard && decoded_ >= seekTo_ && mode_ == bufferedMode_ && prebuffer_)
+                    priming_ = true;
                 if (!frame.discard) state_ = State::playing;
                 return Next::ok(1);
             } else if (frame.state == SC_MEDIA_ENDED) {

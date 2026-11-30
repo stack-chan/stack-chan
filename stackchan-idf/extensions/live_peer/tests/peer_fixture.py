@@ -76,8 +76,10 @@ class Tone(AudioStreamTrack):
 
 
 class Fixture:
-    def __init__(self, allowed):
+    def __init__(self, allowed, delegation=None):
         self.allowed = allowed
+        self.delegation = delegation
+        self.delegated = 0
         self.sessions = {}
         self.observations = []
 
@@ -99,6 +101,17 @@ class Fixture:
         body = await request.json()
         if body["transport"]["type"] != "webrtc" or body["session"].get("store") is not False:
             raise web.HTTPBadRequest()
+        if self.delegation is not None:
+            expected = {
+                "none": {},
+                "hosted": {
+                    "delegation": {"type": "responses", "responses": {"model": "fixture-hosted"}}
+                },
+                "client": {"delegation": {"type": "client"}},
+            }[self.delegation]
+            actual = {k: v for k, v in body["session"].items() if k == "delegation"}
+            if actual != expected or body["session"]["model"] != "fixture-live":
+                raise web.HTTPBadRequest()
         offer = body["transport"]["sdp"]
         print("signaling offer received", flush=True)
         if "UDP/TLS/RTP/SAVPF" not in offer or "opus/48000" not in offer.lower():
@@ -151,6 +164,32 @@ class Fixture:
             result["channel"] = True
             print("ordered channel ready", flush=True)
             ch.send(json.dumps({"type": "session.started", "session": {"id": ident}}))
+            if self.delegation == "client":
+                for role, end, delta in (
+                    ("input", 1, "hello"),
+                    ("output", 2, "welcome"),
+                    ("input", 3, "later"),
+                ):
+                    ch.send(
+                        json.dumps(
+                            {
+                                "type": "session." + role + "_transcript.delta",
+                                "start_ms": 0,
+                                "end_ms": end,
+                                "delta": delta,
+                            }
+                        )
+                    )
+                for _ in range(2):
+                    ch.send(
+                        json.dumps(
+                            {
+                                "type": "session.delegation.created",
+                                "offset_ms": 2,
+                                "delegation": {"id": "task", "target": "client"},
+                            }
+                        )
+                    )
             if body["session"].get("triggers"):
                 source_type = "session.input_transcript.delta"
                 if source_type not in {t.get("event_type") for t in body["session"]["triggers"]}:
@@ -185,10 +224,20 @@ class Fixture:
                 if not isinstance(data, str):
                     return
                 event = json.loads(data)
+                if event["type"] == "session.commentary.append":
+                    if (
+                        event.get("delegation_id") == "task"
+                        and event.get("content") == "fixture answer"
+                    ):
+                        result["commentary"] = result.get("commentary", 0) + 1
+                    return
                 if event["type"] == "session.close":
                     ch.send(json.dumps({"type": "session.closed", "reason": "client_requested"}))
                     result["closed_by_event"] = True
                     result["state_before_close"] = pc.connectionState
+                    if self.delegation is not None:
+                        result["delegation"] = self.delegation
+                        result["model_calls"] = self.delegated
                     print(json.dumps(result), flush=True)
                     return
                 for cmd, ack in [("mute", "muted"), ("unmute", "unmuted")]:
@@ -241,10 +290,44 @@ class Fixture:
             print(json.dumps(result), flush=True)
         return web.Response(status=200)
 
+    async def delegate(self, request):
+        if (
+            self.delegation != "client"
+            or request.remote != self.allowed
+            or request.headers.get("Authorization") != "Bearer fixture-model"
+        ):
+            raise web.HTTPForbidden()
+        body = await request.json()
+        messages = body.get("input", [])
+        if body.get("model") != "fixture-model" or [
+            (m["role"], m["content"][0]["text"]) for m in messages
+        ] != [("user", "hello"), ("assistant", "welcome")]:
+            raise web.HTTPBadRequest()
+        self.delegated += 1
+        reply = {
+            "id": "r",
+            "status": "completed",
+            "output": [
+                {
+                    "id": "m",
+                    "role": "assistant",
+                    "type": "message",
+                    "phase": "final_answer",
+                    "content": [{"type": "output_text", "text": "fixture answer"}],
+                }
+            ],
+        }
+        return web.Response(
+            text="data: " + json.dumps({"type": "response.completed", "response": reply}) + "\n\n",
+            content_type="text/event-stream",
+        )
+
     def application(self):
         app = web.Application(client_max_size=131072)
         app.router.add_post("/v1/live/sessions", self.start)
         app.router.add_post("/v1/live/sessions/{ident}/hangup", self.hangup)
+        if self.delegation == "client":
+            app.router.add_post("/v1/responses", self.delegate)
 
         async def shutdown(_):
             for _, result in self.sessions.values():
@@ -262,13 +345,14 @@ def main():
     parser.add_argument("--device", required=True, type=ipaddress.IPv4Address)
     parser.add_argument("--tls", type=Path, required=True)
     parser.add_argument("--port", type=int, default=8521)
+    parser.add_argument("--delegation", choices=("none", "hosted", "client"))
     args = parser.parse_args()
     tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     tls.load_cert_chain(args.tls / "server.pem", args.tls / "server-key.pem")
     tls.set_servername_callback(lambda *_: print("TLS client hello", flush=True))
     with local_candidates(args.bind):
         web.run_app(
-            Fixture(str(args.device)).application(),
+            Fixture(str(args.device), args.delegation).application(),
             host=str(args.bind),
             port=args.port,
             ssl_context=tls,

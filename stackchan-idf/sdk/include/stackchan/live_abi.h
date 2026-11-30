@@ -13,6 +13,8 @@ enum {
     SC_LIVE_OPEN_SUBSCRIBED = 454,
     SC_LIVE_NEXT_EVENT = 455,
     SC_LIVE_CONFIGURED = 457,
+    SC_LIVE_OPEN_ROUTED = 458,
+    SC_LIVE_DELEGATE = 459,
     SC_LIVE_IDLE = 0,
     SC_LIVE_CONNECTING,
     SC_LIVE_CONNECTED,
@@ -39,6 +41,40 @@ struct sc_live_subscribed_options {
     struct sc_live_options session;
     struct sc_live_subscription subscription;
 };
+struct sc_live_route_options {
+    struct sc_live_options session;
+    uint32_t delegation, budget_ms, budget_bytes;
+    char api_key[512];
+};
+#ifdef __cplusplus
+enum : uint8_t {
+#else
+enum {
+#endif
+    SC_DELEGATE_NONE = 0,
+    SC_DELEGATE_HOSTED = 1,
+    SC_DELEGATE_CLIENT = 2
+};
+struct sc_live_fragment {
+    uint32_t serial;
+    uint16_t offset, bytes;
+    uint8_t assistant, reserved[3];
+};
+struct sc_live_delegation_input {
+    uint32_t job, count, bytes;
+    struct sc_live_fragment fragments[128];
+    char text[8192 * 3];
+};
+struct sc_live_delegation_reply {
+    uint32_t job, bytes;
+    char text[4096 * 3];
+};
+struct sc_live_delegation_context {
+    uint32_t format, job, bytes;
+    char json[65536];
+};
+#define SC_LIVE_RESPONSES_INPUT 0u
+#define SC_LIVE_CHAT_MESSAGES 1u
 struct sc_live_event {
     uint16_t present, bytes;
     uint32_t reserved;

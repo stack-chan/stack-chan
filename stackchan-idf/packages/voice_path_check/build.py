@@ -78,6 +78,60 @@ def main():
                     )
         if llm.get("kind") == "chat":
             defines["STACKCHAN_PATH_CHAT"] = 1
+    elif route == "webrtc":
+        source = "webrtc.cpp"
+        live = settings.get("live", {})
+        delegation = settings.get("delegation", "none")
+        if delegation not in ("none", "hosted", "client"):
+            parser.error("unsupported WebRTC delegation")
+        model = settings.get("llm", {}).get("model", "")
+        if delegation == "hosted" and not model:
+            parser.error("hosted delegation requires llm.model")
+        defines = {
+            "STACKCHAN_PATH_LIVE_KEY": live.get("apiKey", ""),
+            "STACKCHAN_PATH_LIVE_MODEL": live.get("model", ""),
+            "STACKCHAN_PATH_VOICE": live.get("voice", "marin"),
+            "STACKCHAN_PATH_BACKEND": model if delegation == "hosted" else "",
+            "STACKCHAN_PATH_DELEGATION": ("none", "hosted", "client").index(delegation),
+        }
+        for name, capacity in (
+            ("STACKCHAN_PATH_LIVE_KEY", 512),
+            ("STACKCHAN_PATH_LIVE_MODEL", 64),
+            ("STACKCHAN_PATH_VOICE", 32),
+            ("STACKCHAN_PATH_BACKEND", 64),
+        ):
+            value = defines[name]
+            if (
+                not isinstance(value, str)
+                or (not value and name != "STACKCHAN_PATH_BACKEND")
+                or len(value.encode()) >= capacity
+                or any(ord(c) < 32 for c in value)
+            ):
+                parser.error(f"invalid WebRTC setting {name}")
+        if delegation == "client":
+            llm = settings.get("llm", {})
+            key = llm.get("apiKey")
+            if not isinstance(key, str) or not key or not isinstance(model, str) or not model:
+                parser.error("client delegation requires llm.model and llm.apiKey")
+            chat = llm.get("kind") == "chat"
+            endpoint = llm.get("endpoint", "" if chat else "https://api.openai.com/v1/responses")
+            url = urlsplit(endpoint)
+            if (
+                url.scheme != "https"
+                or not url.hostname
+                or url.username
+                or url.password
+                or url.fragment
+            ):
+                parser.error("invalid client delegation HTTPS endpoint")
+            defines.update(
+                STACKCHAN_PATH_MODEL=model,
+                STACKCHAN_PATH_LLM_KEY=key,
+                STACKCHAN_PATH_MODEL_URL=endpoint,
+                STACKCHAN_PATH_CLIENT=1,
+            )
+            if chat:
+                defines["STACKCHAN_PATH_CHAT"] = 1
     elif route == "websocket":
         source = "websocket/mod.cpp"
         try:
@@ -98,7 +152,7 @@ def main():
         )
         defines = {}
     else:
-        parser.error("expected route lan, cascade, websocket or xiaozhi")
+        parser.error("expected route lan, cascade, webrtc, websocket or xiaozhi")
     limit = settings.get("maxMs", 90000)
     if type(limit) not in (int, float) or not math.isfinite(limit):
         limit = 90000

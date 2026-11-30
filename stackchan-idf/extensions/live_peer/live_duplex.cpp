@@ -34,9 +34,9 @@ struct Duplex::Device {
     unsigned gain{};
     bool leased{}, codecs{}, enabledRx{}, enabledTx{}, configured{};
     unsigned setupStage{};
-    bool reserve(unsigned volume) {
+    bool reserve(unsigned volume, unsigned budgetMs, unsigned budgetBytes) {
         auto& runtime = voice::coreS3Audio();
-        if (std::holds_alternative<voice::Failure>(runtime.acquire({128 * 1024, 1000}, {})))
+        if (std::holds_alternative<voice::Failure>(runtime.acquire({budgetMs, budgetBytes}, {})))
             return false;
         leased = true;
         if (std::holds_alternative<voice::Failure>(runtime.setVolume(float(volume) / 100.f)))
@@ -188,14 +188,14 @@ struct Duplex::Device {
             voice::coreS3Audio().release();
     }
 };
-bool Duplex::reserve(unsigned volume) {
+bool Duplex::reserve(unsigned volume, unsigned budgetMs, unsigned budgetBytes) {
     if (device_ || volume > 100)
         return false;
     auto* storage = heap_caps_malloc(sizeof(Device), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
     if (!storage)
         return false;
     device_ = new (storage) Device;
-    if (device_->reserve(volume))
+    if (device_->reserve(volume, budgetMs, budgetBytes))
         return true;
     close();
     return false;

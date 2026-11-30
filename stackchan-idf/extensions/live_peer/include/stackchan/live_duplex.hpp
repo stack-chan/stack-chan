@@ -9,7 +9,7 @@ class Duplex {
     Duplex(const Duplex&) = delete;
     Duplex& operator=(const Duplex&) = delete;
     ~Duplex() { close(); }
-    bool reserve(unsigned volume);
+    bool reserve(unsigned volume, unsigned budgetMs = 1000, unsigned budgetBytes = 128 * 1024);
     bool start();
     void close();
     void mute(bool value);

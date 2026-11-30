@@ -1,6 +1,6 @@
 # Voice path verification
 
-The installed MOD tests build both direct provider packages from nested `config.voicePathCheck` examples. Each package runs through the exported lifecycle with the host's wasm3 limits. From the configured `tests/installed_mod` build directory, build the `ai_stackchan_replay` target and run `ctest -R voice-path- --output-on-failure`.
+The installed MOD tests build six ordinary packages from nested `config.voicePathCheck` examples. Each package runs through the exported lifecycle with the host's wasm3 limits. From the configured `tests/installed_mod` build directory, build the `ai_stackchan_replay` target and run `ctest -R voice-path- --output-on-failure`.
 
 ## CoreS3 direct providers
 
@@ -24,3 +24,25 @@ python trial.py --port COM12 --host fixture.bin --sdkconfig fixture.sdkconfig \
 ```
 
 `trial.py` stores the six-region backup under Windows current-user DPAPI. With `--baseline`, it verifies every saved region against the device before starting. It verifies the six regions and the original ready slot after each run and also restores them if the exercise fails.
+
+## CoreS3 WebRTC delegation
+
+On COM12, each ordinary package connected to the same private TLS signaling server and Opus peer. The PC speaker played a four-second 421 Hz tone into the robot's microphone. The peer detected it in the received RTP stream and sent 733 Hz audio back. All three sessions returned HTTP 201, opened the data channel and closed on the drawer's **Stop test** action.
+
+| Delegation | Received RTP packets | Packets containing microphone tone | Device output frames | Playback peak | Separate device model calls | Correlated replies |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| None | 203 | 30 | 326,400 | 1,000 | 0 | 0 |
+| Hosted | 194 | 24 | 324,480 | 1,000 | 0 | 0 |
+| Client | 153 | 17 | 336,000 | 999 | 1 | 1 |
+
+The peer checked the hosted model selection in the signaling request. For client delegation, it sent transcript events and a duplicate job, accepted the independent HTTPS Responses request only for the expected conversation prefix, and checked the returned commentary's job ID and text. All services in this test ran on the local network. The device counters measure submitted playback. This trial did not measure audible gaps or rendering FPS.
+
+Repeat the commands below for each of `none`, `hosted` and `client`. The fixture host must trust the local certificate, use its private signaling URL, enable the touch console and select the `none` servo driver.
+
+```sh
+python live_cores3.py --bind <pc-ip> --delegation client --build client.scmod
+python trial.py --port COM12 --host fixture.bin --sdkconfig fixture.sdkconfig \
+  --original-host original.bin --original-mod original.scmod --table partition-table.bin \
+  --package client.scmod -- live_cores3.py --bind <pc-ip> --device <robot-ip> \
+  --delegation client --certificates <tls-directory>
+```

@@ -8,8 +8,9 @@ using namespace stackchan;
 using namespace stackchan::voice;
 class ChatText final : public LLM {
     Text model_, endpoint_, key_;
-    web::Buffer<16384> body_{web::ReserveBuffer{}}, delta_{web::ReserveBuffer{}};
-    Http::Request<17408> packet_;
+    web::Buffer<65536> body_{web::ReserveBuffer{}};
+    web::Buffer<16384> delta_{web::ReserveBuffer{}};
+    Http::Request<68096> packet_;
     sc_chat_reply reply_{};
     OutputContent content_{};
     OutputItem result_{OutputMessage{}};
@@ -23,7 +24,11 @@ class ChatText final : public LLM {
         body_.byte('}');
         for (uint32_t i = 0; i < req.input.size; ++i) {
             const auto& m = req.input.data[i];
-            if (m.type == InputItem::Type::inputMessage) {
+            if (m.type == InputItem::Type::providerItem && m.provider.sequence &&
+                m.provider.provider.data == endpoint_.data && m.provider.provider.size == endpoint_.size) {
+                body_.byte(',');
+                body_.append(m.provider.valueJson);
+            } else if (m.type == InputItem::Type::inputMessage) {
                 body_.append(",{\"role\":");
                 body_.quote(m.input.role == Role::user ? Text("user") : Text("system"));
                 body_.append(",\"content\":[");
@@ -56,6 +61,7 @@ class ChatText final : public LLM {
 
   public:
     ChatText(Text model, Text endpoint, Text key) : model_(model), endpoint_(endpoint), key_(key) {}
+    Text identity() const { return endpoint_; }
     Capabilities capabilities() const override { return {false, false}; }
     ProviderResult<ModelResponse> createResponse(const ResponseRequest& req,
                                                  const AgentOptions& opts) override {

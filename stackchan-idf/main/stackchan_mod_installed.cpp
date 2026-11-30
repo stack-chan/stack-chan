@@ -352,6 +352,8 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
     case SC_LIVE_OPEN:
     case SC_LIVE_OPEN_SUBSCRIBED:
     case SC_LIVE_CONFIGURED:
+    case SC_LIVE_OPEN_ROUTED:
+    case SC_LIVE_DELEGATE:
     case SC_LIVE_NEXT_EVENT:
     case SC_LIVE_STATUS:
     case SC_LIVE_MUTE:

@@ -2,10 +2,10 @@
 #include "../../sdk/include/stackchan/live_abi.h"
 #include "../../sdk/include/stackchan/mod_abi.h"
 #include "stackchan/live_conversation.hpp"
+#include "stackchan/live_delegations.hpp"
 #include "stackchan/live_duplex.hpp"
 #include "stackchan/live_opus.hpp"
 #include "stackchan/live_subscription.hpp"
-#include "xiaozhi_codec.hpp"
 #include <algorithm>
 #include <atomic>
 #include <cJSON.h>
@@ -31,8 +31,14 @@ std::atomic<int> wanted{-1};
 std::atomic<bool> muted{}, stop{}, running{};
 std::mutex eventLock;
 Subscription* events{};
+Delegations* delegates{};
 void discardSubscription() {
     std::lock_guard lock(eventLock);
+    if (delegates) {
+        delegates->~Delegations();
+        heap_caps_free(delegates);
+        delegates = nullptr;
+    }
     if (events) {
         events->~Subscription();
         heap_caps_free(events);
@@ -44,12 +50,13 @@ const char* field(cJSON* object, const char* name) {
     auto value = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(object, name));
     return value ? value : "";
 }
-bool valid(const sc_live_options& options) {
+bool valid(const sc_live_options& options, uint32_t mode) {
     auto bounded = [](const auto& s) { return s[0] && memchr(s, 0, sizeof(s)); };
-    return bounded(options.model) && bounded(options.backend_model) && bounded(options.voice) &&
-           memchr(options.instructions, 0, sizeof(options.instructions)) && options.volume_percent <= 100;
+    return bounded(options.model) && (mode != SC_DELEGATE_HOSTED || bounded(options.backend_model)) &&
+           bounded(options.voice) && memchr(options.instructions, 0, sizeof(options.instructions)) &&
+           options.volume_percent <= 100;
 }
-std::string body(const sc_live_options& settings) {
+std::string body(const sc_live_options& settings, uint32_t mode) {
     Json session(cJSON_CreateObject(), cJSON_Delete);
     if (!session)
         return {};
@@ -57,13 +64,20 @@ std::string body(const sc_live_options& settings) {
         return {};
     auto* audio = cJSON_AddObjectToObject(session.get(), "audio");
     auto* output = audio ? cJSON_AddObjectToObject(audio, "output") : nullptr;
-    auto* delegation = cJSON_AddObjectToObject(session.get(), "delegation");
-    auto* responses = delegation ? cJSON_AddObjectToObject(delegation, "responses") : nullptr;
-    if (!output || !responses || !cJSON_AddStringToObject(session.get(), "model", settings.model) ||
+    if (mode == SC_DELEGATE_HOSTED) {
+        auto* delegation = cJSON_AddObjectToObject(session.get(), "delegation");
+        auto* responses = delegation ? cJSON_AddObjectToObject(delegation, "responses") : nullptr;
+        if (!responses || !cJSON_AddStringToObject(delegation, "type", "responses") ||
+            !cJSON_AddStringToObject(responses, "model", settings.backend_model))
+            return {};
+    } else if (mode == SC_DELEGATE_CLIENT) {
+        auto* delegation = cJSON_AddObjectToObject(session.get(), "delegation");
+        if (!delegation || !cJSON_AddStringToObject(delegation, "type", "client"))
+            return {};
+    }
+    if (!output || !cJSON_AddStringToObject(session.get(), "model", settings.model) ||
         !cJSON_AddStringToObject(session.get(), "instructions", settings.instructions) ||
         !cJSON_AddStringToObject(output, "voice", settings.voice) ||
-        !cJSON_AddStringToObject(delegation, "type", "responses") ||
-        !cJSON_AddStringToObject(responses, "model", settings.backend_model) ||
         !cJSON_AddBoolToObject(session.get(), "store", false))
         return {};
     std::unique_ptr<char, decltype(&cJSON_free)> serialized(cJSON_PrintUnformatted(session.get()),
@@ -103,14 +117,14 @@ std::string credential() {
 #endif
 class Call final : public Events {
   public:
-    explicit Call(const sc_live_options& o) : settings(o), peer(http, *this) {}
+    explicit Call(const sc_live_route_options& o) : options(o), peer(http, *this) {}
     uint32_t run() {
 #ifdef STACKCHAN_LIVE_FIXTURE_URL
         const char* endpoint = STACKCHAN_LIVE_FIXTURE_URL;
         std::string key;
 #else
         const char* endpoint = "https://api.openai.com/v1/live/sessions";
-        auto key = credential();
+        auto key = options.api_key[0] ? std::string(options.api_key) : credential();
         if (key.empty())
             return SC_LIVE_CONFIGURATION;
 #endif
@@ -119,13 +133,14 @@ class Call final : public Events {
             vTaskDelay(pdMS_TO_TICKS(25));
         if (stop)
             return SC_LIVE_IDLE;
-        auto session = body(settings);
+        auto session = body(options.session, options.delegation);
         if (!networkReady() || session.empty()) {
             ESP_LOGW("live-session", "startup network=%u options=%u", unsigned(networkReady()),
                      unsigned(!session.empty()));
             return SC_LIVE_FAILED;
         }
-        if (!mediaReady() || !duplex.reserve(settings.volume_percent)) {
+        if (!mediaReady() ||
+            !duplex.reserve(options.session.volume_percent, options.budget_ms, options.budget_bytes)) {
             ESP_LOGW("live-session", "duplex unavailable");
             return SC_LIVE_FAILED;
         }
@@ -197,7 +212,35 @@ class Call final : public Events {
     }
 
   private:
+    void enqueue(std::string_view delegation, std::string_view content) {
+        if (!delegates->enqueue(delegation, content))
+            failed = true;
+    }
+    int flushComments() {
+        if (!delegates)
+            return 0;
+        std::pair<std::string, std::string> comment;
+        {
+            std::lock_guard lock(eventLock);
+            delegates->dispatch(esp_timer_get_time(),
+                                [this](const auto& id, auto text) { enqueue(id, text); });
+            if (!delegates->pop(comment))
+                return 0;
+        }
+        Json payload(cJSON_CreateObject(), cJSON_Delete);
+        char eventId[32];
+        snprintf(eventId, sizeof(eventId), "result_%lu", static_cast<unsigned long>(++sequence));
+        if (!payload || !cJSON_AddStringToObject(payload.get(), "type", "session.commentary.append") ||
+            !cJSON_AddStringToObject(payload.get(), "event_id", eventId) ||
+            !cJSON_AddStringToObject(payload.get(), "delegation_id", comment.first.c_str()) ||
+            !cJSON_AddStringToObject(payload.get(), "content", comment.second.c_str()))
+            return ESP_PEER_ERR_FAIL;
+        std::unique_ptr<char, decltype(&cJSON_free)> json(cJSON_PrintUnformatted(payload.get()), cJSON_free);
+        return json ? peer.sendEvent(json.get()) : ESP_PEER_ERR_FAIL;
+    }
     int command() {
+        if (auto error = flushComments())
+            return error;
         int target = wanted.load();
         if (target < 0)
             return 0;
@@ -239,6 +282,23 @@ class Call final : public Events {
         }
         Json event(cJSON_ParseWithLength(bytes.data(), bytes.size()), cJSON_Delete);
         std::string_view type = field(event.get(), "type");
+        if (!stop && delegates && started) {
+            const auto number = [&](const char* key) {
+                return cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(event.get(), key));
+            };
+            std::lock_guard lock(eventLock);
+            if (type == "session.input_transcript.delta" || type == "session.output_transcript.delta") {
+                auto* delta = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(event.get(), "delta"));
+                if (!delta || !delegates->fragment(type == "session.output_transcript.delta",
+                                                   number("start_ms"), number("end_ms"), delta))
+                    ESP_LOGW("live-session", "invalid transcript fragment");
+            } else if (type == "session.delegation.created") {
+                auto* item = cJSON_GetObjectItemCaseSensitive(event.get(), "delegation");
+                if (!strcmp(field(item, "target"), "client"))
+                    delegates->request(field(item, "id"), number("offset_ms"), esp_timer_get_time(),
+                                       [this](auto id, auto text) { enqueue(id, text); });
+            }
+        }
         if (!stop && events && !type.empty()) {
             std::lock_guard lock(eventLock);
             events->offer(event.get(), type.data());
@@ -275,7 +335,7 @@ class Call final : public Events {
              value == ESP_PEER_STATE_DATA_CHANNEL_DISCONNECTED))
             failed = true;
     }
-    sc_live_options settings;
+    sc_live_route_options options;
     HttpsPost http;
     Duplex duplex;
     Opus codec;
@@ -304,8 +364,6 @@ void task(void* arg) {
 }
 } // namespace
 int32_t hostCall(uint32_t op, uint8_t* data, uint32_t size) {
-    if (op >= SC_OPUS_OPEN && op <= SC_OPUS_CLOSE)
-        return xiaozhiCodec(op, data, size, mediaReady);
     if (op == SC_LIVE_CONFIGURED && size == sizeof(uint32_t) && data) {
 #ifdef STACKCHAN_LIVE_FIXTURE_URL
         const uint32_t configured = 1;
@@ -326,15 +384,56 @@ int32_t hostCall(uint32_t op, uint8_t* data, uint32_t size) {
             return SC_UNAVAILABLE;
         return events->next(data) ? SC_OK : SC_LIMIT;
     }
-    if (((op == SC_LIVE_OPEN && size == sizeof(sc_live_options)) ||
+    if (op == SC_LIVE_DELEGATE && data) {
+        std::lock_guard lock(eventLock);
+        if (!delegates || phase != SC_LIVE_CONNECTED || stop)
+            return SC_UNAVAILABLE;
+        if (size == sizeof(sc_live_delegation_input)) {
+            delegates->take(data);
+            return SC_OK;
+        }
+        if (size == sizeof(sc_live_delegation_context)) {
+            uint32_t format{};
+            memcpy(&format, data, sizeof(format));
+            return delegates->context(data, format) ? SC_OK : SC_INVALID;
+        }
+        if (size == sizeof(sc_live_delegation_reply)) {
+            uint32_t header[2]{};
+            memcpy(header, data, sizeof(header));
+            auto* text = reinterpret_cast<const char*>(data + sizeof(header));
+            if (header[1] > sizeof(sc_live_delegation_reply::text) || memchr(text, 0, header[1]))
+                return SC_INVALID;
+            return delegates->submit(header[0], {text, header[1]}) ? SC_OK : SC_INVALID;
+        }
+        return SC_INVALID;
+    }
+    if (((op == SC_LIVE_OPEN_ROUTED && size == sizeof(sc_live_route_options)) ||
+         (op == SC_LIVE_OPEN && size == sizeof(sc_live_options)) ||
          (op == SC_LIVE_OPEN_SUBSCRIBED && size == sizeof(sc_live_subscribed_options))) &&
         data) {
-        sc_live_options settings{};
-        memcpy(&settings, data, sizeof(settings));
-        if (!valid(settings))
+        sc_live_route_options settings{{}, SC_DELEGATE_HOSTED, 1000, 128 * 1024, {}};
+        if (op == SC_LIVE_OPEN_ROUTED) {
+            memcpy(&settings, data, sizeof(settings));
+            if (settings.delegation > SC_DELEGATE_CLIENT || !settings.budget_ms ||
+                settings.budget_ms > 2000 || !settings.budget_bytes || settings.budget_bytes > 128 * 1024 ||
+                !settings.api_key[0] || !memchr(settings.api_key, 0, sizeof(settings.api_key)))
+                return SC_INVALID;
+        } else {
+            memcpy(&settings.session, data, sizeof(settings.session));
+        }
+        if (!valid(settings.session, settings.delegation))
             return SC_INVALID;
         if (running.exchange(true))
             return SC_BUSY;
+        if (settings.delegation == SC_DELEGATE_CLIENT) {
+            auto* storage = heap_caps_malloc(sizeof(Delegations), MALLOC_CAP_8BIT | MALLOC_CAP_SPIRAM);
+            if (!storage) {
+                running = false;
+                return SC_LIMIT;
+            }
+            std::lock_guard lock(eventLock);
+            delegates = new (storage) Delegations;
+        }
         if (op == SC_LIVE_OPEN_SUBSCRIBED) {
             auto* storage = heap_caps_malloc(sizeof(Subscription), MALLOC_CAP_8BIT | MALLOC_CAP_SPIRAM);
             if (!storage) {
@@ -388,7 +487,6 @@ int32_t hostCall(uint32_t op, uint8_t* data, uint32_t size) {
     return SC_INVALID;
 }
 void releaseHost() {
-    releaseXiaozhiCodec();
     stop = true;
     while (running.load())
         vTaskDelay(1);

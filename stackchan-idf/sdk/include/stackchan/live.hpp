@@ -19,8 +19,20 @@ inline Status open(const sc_live_subscribed_options& options) {
 inline Status nextEvent(sc_live_event& event) {
     return detail::call(SC_LIVE_NEXT_EVENT, &event, sizeof(event));
 }
+inline Status open(const sc_live_route_options& options) {
+    return detail::call(SC_LIVE_OPEN_ROUTED, const_cast<sc_live_route_options*>(&options), sizeof(options));
+}
 inline Status mute(bool value) {
     return detail::write(SC_LIVE_MUTE, uint32_t(value));
+}
+inline Status nextDelegation(sc_live_delegation_input& input) {
+    return detail::call(SC_LIVE_DELEGATE, &input, sizeof(input));
+}
+inline Status finishDelegation(const sc_live_delegation_reply& reply) {
+    return detail::call(SC_LIVE_DELEGATE, const_cast<sc_live_delegation_reply*>(&reply), sizeof(reply));
+}
+inline Status nextDelegation(sc_live_delegation_context& context) {
+    return detail::call(SC_LIVE_DELEGATE, &context, sizeof(context));
 }
 inline Status close() {
     return detail::call(SC_LIVE_CLOSE);

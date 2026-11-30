@@ -22,6 +22,8 @@ struct Display::Projection {
     expression::WidgetTree tree{};
     unsigned used{};
     uint32_t session{}, revision{};
+    uint16_t dragged{};
+    int lastPercent{-1};
     graphics::LvglLease runtime;
     int drawerEdge = expression::drawerHiddenX;
     void* output{};
@@ -63,6 +65,8 @@ struct Display::Projection {
             const auto& n = tree.nodes[i];
             if (i < used) {
                 lv_obj_set_pos(objects[i], n.bounds.x, n.bounds.y);
+                if (n.kind == SC_WIDGET_SLIDER && dragged != n.id)
+                    lv_slider_set_value(lv_obj_get_child(objects[i], 0), n.color, LV_ANIM_OFF);
                 if (labels[i] && std::strcmp(lv_label_get_text(labels[i]), n.text))
                     lv_label_set_text(labels[i], n.text);
                 continue;
@@ -87,6 +91,20 @@ struct Display::Projection {
                 lv_obj_set_style_text_color(label, color(n.color), LV_PART_MAIN);
                 lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
                 lv_obj_center(label);
+            } else if (n.kind == SC_WIDGET_SLIDER) {
+                auto track = lv_slider_create(obj);
+                if (!track)
+                    return false;
+                lv_obj_set_clickable(track, false);
+                lv_obj_set_size(track, n.bounds.width - 24, 6);
+                lv_obj_center(track);
+                lv_slider_set_range(track, 0, 100);
+                lv_slider_set_value(track, n.color, LV_ANIM_OFF);
+                lv_obj_set_style_bg_color(track, color(0x4a8b), LV_PART_MAIN);
+                lv_obj_set_style_bg_color(track, color(0x247f), LV_PART_INDICATOR);
+                lv_obj_set_style_bg_color(track, color(0x247f), LV_PART_KNOB);
+                lv_obj_set_clickable(obj, true);
+                lv_obj_set_user_data(obj, &tree.nodes[i]);
             } else {
                 lv_obj_set_style_bg_color(obj, color(n.color), LV_PART_MAIN);
                 lv_obj_set_style_bg_opa(obj, LV_OPA_COVER, LV_PART_MAIN);
@@ -115,7 +133,45 @@ uint16_t Display::button(uint32_t owner, int x, int y) const {
     lv_point_t p{x, y};
     auto obj = lv_indev_search_obj(view_->root, &p);
     const auto* node = obj ? static_cast<const sc_widget*>(lv_obj_get_user_data(obj)) : nullptr;
-    return node ? node->id : 0;
+    return node && node->kind == SC_WIDGET_BUTTON ? node->id : 0;
+}
+uint32_t Display::slide(Drag phase, int x, int y, bool enabled) {
+    if (!view_)
+        return 0;
+    auto& v = *view_;
+    if (!enabled) {
+        if (!v.dragged)
+            return 0;
+        auto id = v.dragged;
+        v.dragged = 0;
+        auto percent = v.tree.nodes[id - 1].color;
+        lv_slider_set_value(lv_obj_get_child(v.objects[id - 1], 0), percent, LV_ANIM_OFF);
+        return SC_WIDGET_SLIDE_BASE + (unsigned(id) << 8) + percent;
+    }
+    if (phase == Drag::begin) {
+        v.dragged = 0;
+        v.lastPercent = -1;
+        lv_point_t p{x, y};
+        auto obj = lv_indev_search_obj(v.root, &p);
+        const auto* n = obj ? static_cast<const sc_widget*>(lv_obj_get_user_data(obj)) : nullptr;
+        if (n && n->kind == SC_WIDGET_SLIDER)
+            v.dragged = n->id;
+    }
+    if (!v.dragged)
+        return 0;
+    auto obj = v.objects[v.dragged - 1];
+    lv_area_t area;
+    lv_obj_get_coords(obj, &area);
+    const int width = lv_area_get_width(&area) - 24;
+    const int p = std::clamp<int>(((x - area.x1 - 12) * 100 + width / 2) / width, 0, 100);
+    const unsigned id = v.dragged;
+    if (phase == Drag::end)
+        v.dragged = 0;
+    else if (p == v.lastPercent)
+        return 0;
+    lv_slider_set_value(lv_obj_get_child(obj, 0), p, LV_ANIM_OFF);
+    v.lastPercent = p;
+    return SC_WIDGET_SLIDE_BASE + (id << 8) + (phase == Drag::end ? 128 : 0) + unsigned(p);
 }
 bool Display::draw(expression::DrawerModel& model, const expression::DrawerSnapshot& screen, uint16_t* pixels,
                    size_t bytes, bool invalidate, void* output, Flush flush) {

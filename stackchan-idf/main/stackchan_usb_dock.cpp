@@ -56,7 +56,7 @@ int readTouchConsole(char *data, unsigned size) {
     if (usb_serial_jtag_is_driver_installed())
         return usb_serial_jtag_read_bytes(data, size, 0);
     // Let the dock install its interrupt driver only when it owns the port.
-    return usb_serial_jtag_ll_read_rxfifo(reinterpret_cast<uint8_t *>(data), size);
+    return usb_serial_jtag_ll_read_rxfifo(reinterpret_cast<uint8_t*>(data), size);
 #else
     return ::read(STDIN_FILENO, data, size);
 #endif

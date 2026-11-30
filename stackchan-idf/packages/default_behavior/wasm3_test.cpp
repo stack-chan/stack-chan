@@ -7,6 +7,7 @@
 #include "../../sdk/include/stackchan/widget_abi.h"
 #include "stackchan/localization.hpp"
 #include "stackchan/mod_loader.hpp"
+#include "stackchan/volume.hpp"
 #include <cassert>
 #include <cstdio>
 #include <cstring>
@@ -23,7 +24,9 @@ struct Host {
         cameraClosed{}, motion{};
     uint32_t pendingScreen{};
     unsigned locale = SC_EN;
-    std::string savedLanguage;
+    std::string savedLanguage, savedVolume;
+    bool busy{}, preview{}, leased{};
+    unsigned previewFrames{}, previews{}, aborts{}, volumeWrites{};
     std::vector<sc_widget> nodes;
     std::string screen, balloon, effect, face, hand, said;
     std::map<std::string, unsigned> actions;
@@ -73,8 +76,9 @@ struct Host {
             break;
         case SC_WIDGET_SCHEDULE: {
             const auto& timer = *reinterpret_cast<const sc_widget_delay*>(data);
-            assert(timer.session == session && timer.ms == 1);
-            pendingScreen = session;
+            assert(timer.session == session && (timer.ms == 1 || timer.ms == 120));
+            if (timer.ms == 1)
+                pendingScreen = session;
             break;
         }
         case SC_WIDGET_CREATE: {
@@ -85,8 +89,24 @@ struct Host {
             nodes.push_back(node);
             break;
         }
+        case SC_WIDGET_LABEL: {
+            auto n = *reinterpret_cast<sc_widget*>(data);
+            assert(n.session == session);
+            std::memcpy(nodes.at(n.id - 1).text, n.text, sizeof(n.text));
+            break;
+        }
+        case SC_WIDGET_SLIDER_VALUE: {
+            auto n = *reinterpret_cast<sc_widget*>(data);
+            nodes.at(n.id - 1).color = n.color;
+            break;
+        }
         case SC_PREF_SET: {
             auto& pref = *reinterpret_cast<sc_preference*>(data);
+            if (std::string(pref.domain) == "tts" && std::string(pref.key) == "volume") {
+                savedVolume.assign(reinterpret_cast<char*>(data + sizeof(pref)), pref.length);
+                ++volumeWrites;
+                break;
+            }
             assert(std::string(pref.domain) == "ui" && std::string(pref.key) == "language" &&
                    pref.kind == SC_PREF_TEXT);
             savedLanguage.assign(reinterpret_cast<char*>(data + sizeof(pref)), pref.length);
@@ -104,8 +124,15 @@ struct Host {
             actions[b.key] = b.action_id;
             break;
         }
-        case SC_PREF_GET:
-            return SC_UNAVAILABLE;
+        case SC_PREF_GET: {
+            auto& pref = *reinterpret_cast<sc_preference*>(data);
+            if (std::string(pref.domain) != "tts" || savedVolume.empty())
+                return SC_UNAVAILABLE;
+            pref.kind = SC_PREF_TEXT;
+            pref.length = savedVolume.size();
+            std::memcpy(data + sizeof(pref), savedVolume.c_str(), savedVolume.size() + 1);
+            break;
+        }
         case SC_INPUT_CAPS: {
             sc_input_caps caps{7, 7};
             std::memcpy(data, &caps, sizeof(caps));
@@ -166,6 +193,12 @@ struct Host {
             sc_budget b{};
             std::memcpy(&b, data, n);
             assert(b.bytes <= 24000);
+            if (busy || leased)
+                return SC_BUSY;
+            leased = true;
+            preview = b.bytes == 5760;
+            if (preview)
+                ++previews;
             break;
         }
         case SC_AUDIO_INPUT:
@@ -176,7 +209,27 @@ struct Host {
             std::memset(data + 4, 0x36, n - 4);
             ++reads;
             break;
+        case SC_AUDIO_VOLUME: {
+            float gain;
+            std::memcpy(&gain, data, 4);
+            assert(leased && gain == 1);
+            break;
+        }
+        case SC_AUDIO_ABORT:
+            assert(leased && preview);
+            leased = preview = false;
+            ++aborts;
+            break;
         case SC_AUDIO_WRITE:
+            if (preview) {
+                assert(leased && n == 644 && get() == 16000);
+                auto samples = reinterpret_cast<const int16_t*>(data + 4);
+                assert(samples[0] == 0 && samples[4] > 0 && samples[8] == 0 && samples[12] < 0);
+                for (unsigned i = 16; i < 320; ++i)
+                    assert(samples[i] == samples[i % 16]);
+                previewFrames += 320;
+                break;
+            }
             assert(!inputEnabled && n == 644);
             if (reads)
                 assert(data[4] == 0x36);
@@ -185,6 +238,12 @@ struct Host {
         case SC_AUDIO_DRAIN:
             break;
         case SC_AUDIO_RELEASE:
+            assert(leased);
+            leased = false;
+            if (preview) {
+                preview = false;
+                break;
+            }
             ++released;
             break;
         case SC_CAMERA_CAPTURE: {
@@ -213,6 +272,13 @@ struct Host {
 };
 int main(int argc, char** argv) {
     assert(argc == 2);
+    for (unsigned i = 0; i <= 100; ++i) {
+        char value[5];
+        auto size = stackchan::volume::format(i, value);
+        assert(stackchan::volume::percent(value, size) == int(i));
+        assert(stackchan::volume::gain(128, i) == (128 * i + 50) / 100);
+    }
+    assert(stackchan::volume::percent("4e-1", 4) == 40 && stackchan::volume::percent("oops", 4) == 50);
     std::ifstream file(argv[1], std::ios::binary);
     std::vector<uint8_t> package{std::istreambuf_iterator<char>(file), {}};
     assert(package.size() > 20);
@@ -263,6 +329,43 @@ int main(int argc, char** argv) {
     find("Time Zone");
     ticks(1);
     assert(h.actions.empty());
+    button("Volume");
+    find("Volume: 50%");
+    auto slider = [&](unsigned percent, bool release) {
+        for (auto n : h.nodes)
+            if (n.kind == SC_WIDGET_SLIDER) {
+                run(SC_WIDGET_SLIDE_BASE + (unsigned(n.id) << 8) + (release ? 128 : 0) + percent);
+                return;
+            }
+        assert(false);
+    };
+    slider(75, false);
+    find("Volume: 75%");
+    assert(!h.volumeWrites && !h.leased);
+    slider(75, true);
+    assert(h.savedVolume == "0.75" && h.previewFrames == 1920);
+    slider(75, true);
+    assert(h.volumeWrites == 1);
+    slider(25, true);
+    slider(33, true);
+    assert(h.previews == 1 && h.savedVolume == "0.33");
+    run(SC_WIDGET_TIMEOUT);
+    assert(h.previews == 2 && h.previewFrames == 3840 && h.leased);
+    button("<");
+    ticks(1);
+    assert(!h.leased && h.aborts == 1);
+    button("Volume");
+    find("Volume: 33%");
+    h.busy = true;
+    slider(0, true);
+    assert(h.savedVolume == "0" && !h.leased && h.previews == 2);
+    h.busy = false;
+    slider(100, true);
+    assert(h.savedVolume == "1" && h.leased);
+    run(SC_WIDGET_TIMEOUT);
+    assert(!h.leased);
+    button("<");
+    ticks(1);
     button("Display Language");
     button("日本語");
     assert(h.locale == SC_JA && h.savedLanguage == "ja");

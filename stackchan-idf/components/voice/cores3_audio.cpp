@@ -1,10 +1,12 @@
 #include "stackchan/cores3_audio.hpp"
 
+#include "../../sdk/include/stackchan/volume.hpp"
 #include <M5Unified.h>
-#include <esp_timer.h>
 #include <esp_log.h>
+#include <esp_timer.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
+#include <nvs.h>
 
 #include "capture_sequence.hpp"
 #include "cores3_playback.hpp"
@@ -18,6 +20,23 @@ extern "C" void stackchan_mic_block_complete(void* end) {
     capture.completed(end, esp_timer_get_time());
 }
 namespace {
+int savedVolumePercent() {
+    nvs_handle_t space{};
+    if (nvs_open("tts", NVS_READONLY, &space) != ESP_OK)
+        return 100;
+    char value[64]{};
+    size_t bytes = sizeof(value);
+    int percent = 100;
+    if (nvs_get_str(space, "volume", value, &bytes) == ESP_OK && bytes)
+        percent = volume::percent(value, bytes - 1);
+    else {
+        int32_t numeric{};
+        if (nvs_get_i32(space, "volume", &numeric) == ESP_OK)
+            percent = numeric > 0 ? 100 : 0;
+    }
+    nvs_close(space);
+    return percent;
+}
 class CoreS3Audio final : public AudioRuntime {
 public:
     Status acquire(MediaBudget budget, LevelListener onLevel) override {
@@ -31,6 +50,8 @@ public:
         leased_ = true;
         inputEnabled_ = false;
         savedVolume_ = M5.Speaker.getVolume();
+        percent_ = savedVolumePercent();
+        M5.Speaker.setVolume(volume::gain(savedVolume_, percent_));
         return success();
     }
 
@@ -50,7 +71,7 @@ public:
         std::lock_guard<std::mutex> lock(mutex_);
         if (!leased_ || quarantined_) return Failure::cancelled;
         if (!(gain >= 0 && gain <= 1)) return Failure::unsupported_capability;
-        M5.Speaker.setVolume(static_cast<uint8_t>(255 * gain + 0.5f));
+        M5.Speaker.setVolume(volume::gain(static_cast<uint8_t>(255 * gain + 0.5f), percent_));
         return success();
     }
 
@@ -125,6 +146,15 @@ private:
         if (!leased_) return success();
         stopInput();
         auto result = playback_.drain(discard);
+#if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
+        const auto measured = playback_.stats();
+        if (measured.submittedFrames)
+            ESP_LOGI("ui-audio",
+                     "gain=%u volume=%d submitted=%lu output=%lu underruns=%lu discarded=%d baseline=%u",
+                     unsigned(M5.Speaker.getVolume()), percent_, (unsigned long)measured.submittedFrames,
+                     (unsigned long)measured.outputFrames, (unsigned long)measured.underruns, int(discard),
+                     unsigned(savedVolume_));
+#endif
         M5.Speaker.setVolume(savedVolume_);
         onLevel_ = {};
         leased_ = false;
@@ -163,6 +193,7 @@ private:
     MediaBudget budget_;
     LevelListener onLevel_;
     CoreS3Playback playback_;
+    int percent_{100};
     uint8_t savedVolume_ = 0;
     bool announceCapture_ = false;
     uint32_t capturedUs_ = 0;

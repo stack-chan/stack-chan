@@ -253,8 +253,24 @@ void renderTask(void* data) {
                 if (hit.event && xQueueSend(inputs, &input, 0) != pdTRUE)
                     ESP_LOGW("stackchan", "UI event queue full");
             }
+            if (widgetDisplay.session()) {
+                auto phase = pressed ? widgets::Display::Drag::move : widgets::Display::Drag::begin;
+                uint32_t session = widgetDisplay.session();
+                auto slide = widgetDisplay.slide(phase, x, y - 44, drawer.trackingMain(session));
+                InputEvent input{slide, session};
+                if (slide && xQueueSend(inputs, &input, 0) != pdTRUE)
+                    ESP_LOGW("stackchan", "UI event queue full");
+            }
         } else if (pressed) {
+            uint32_t slideSession = widgetDisplay.session();
+            auto slide = slideSession ? widgetDisplay.slide(widgets::Display::Drag::end, lastX, lastY - 44,
+                                                            drawer.trackingMain(slideSession))
+                                      : 0;
             auto touch = drawer.touchEnd(lastX,lastY);
+            if (slide) {
+                touch.event = slide;
+                touch.mainSession = slideSession;
+            }
             if (touch.event || touch.actionId || !touch.consumed) {
                 uint32_t event = touch.event ? touch.event :
                     (touch.actionId ? SC_DRAWER_ACTION_BASE + touch.actionId : SC_TOUCH_ENDED);

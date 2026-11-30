@@ -27,6 +27,18 @@ struct MainScreenHandle {
                                uint16_t foreground = 0x1082) const {
         return createNode(parent, bounds, SC_WIDGET_TEXT, foreground, text);
     }
+    Result<WidgetHandle> slider(WidgetHandle parent, WidgetRect bounds, uint16_t percent) const {
+        return createNode(parent, bounds, SC_WIDGET_SLIDER, percent, {});
+    }
+    Status setSlider(WidgetHandle node, uint16_t percent) const {
+        if (node.session != session || !node.id || percent > 100)
+            return Status::err(SC_INVALID);
+        sc_widget n{};
+        n.session = session;
+        n.id = node.id;
+        n.color = percent;
+        return detail::call(SC_WIDGET_SLIDER_VALUE, &n, sizeof(n));
+    }
     Status setLabel(WidgetHandle node, Text text) const {
         sc_widget item{};
         if (node.session != session || !node.id || text.size >= sizeof(item.text) ||
@@ -93,6 +105,7 @@ struct MainScreen {
     void (*onTouch)(void*,MainScreenHandle,uint16_t x,uint16_t y){};
     void (*onTap)(void*, MainScreenHandle, WidgetHandle){};
     void (*onTimeout)(void*, MainScreenHandle){};
+    void (*onSlide)(void*, MainScreenHandle, WidgetHandle, unsigned percent, bool released){};
 };
 namespace detail {
 struct ScreenBinding { MainScreen hooks; MainScreenHandle handle; };

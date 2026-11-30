@@ -4,6 +4,7 @@
 #include "motion.hpp"
 #include "settings.hpp"
 #include "stackchan/preferences.hpp"
+#include "volume_settings.hpp"
 
 namespace {
 using namespace stackchan;
@@ -26,7 +27,7 @@ enum Action : uint16_t {
 };
 // An 8-bit tag changes the guest instructions without shrinking the deployed package.
 // NOLINTNEXTLINE(performance-enum-size)
-enum class Screen : int32_t { none, splash, choice, preview, settings, languages };
+enum class Screen : int32_t { none, splash, choice, preview, settings, languages, volume };
 constexpr DrawerButton buttons[3][12]{
     {
         {face, "toggleFace", "顔", ""},
@@ -81,6 +82,7 @@ unsigned language;
 MainScreenHandle mounted;
 Action choosing;
 SettingsRows settingsRows;
+VolumeSettings volumeSettings;
 
 AudioTest audio;
 Reactions motion;
@@ -135,10 +137,12 @@ void closed(void*) {
     screen = Screen::none;
     mounted = {};
     previewAt = 0;
-    if (closing || switching)
+    if (previous == Screen::volume && robot)
+        volumeSettings.close(*robot);
+    if (closing || switching || !robot)
         return;
 
-    if (previous == Screen::languages) {
+    if (previous == Screen::languages || previous == Screen::volume) {
         openSettings = true;
         robot->lifecycle.schedule(1);
     } else if (previous == Screen::settings) {
@@ -151,16 +155,34 @@ void settingsTap(void*, MainScreenHandle, WidgetHandle);
 void drawSettings(void*, MainScreenHandle view) {
     if (view.session != mounted.session)
         return;
-    auto result = settingsRows.draw(view, robot->i18n, screen == Screen::languages, language);
+    Status result = Status::ok({});
+    if (screen == Screen::volume && settingsRows.next >= 3) {
+        if (settingsRows.next == 8) {
+            volumeSettings.timeout(*robot, view);
+            return;
+        }
+        result = volumeSettings.build(*robot, view, settingsRows.next++ - 3);
+        if (result.isOk() && settingsRows.next < 8)
+            result = view.schedule(1);
+    } else {
+        result = settingsRows.draw(view, robot->i18n, screen == Screen::languages, language,
+                                   screen == Screen::volume);
+    }
     if (result.isErr())
         view.close();
 }
 Status show(Screen next, Text text) {
     switching = true;
     MainScreen hooks{text, nullptr, nullptr, nullptr, closed, touchScreen};
-    if (next == Screen::settings || next == Screen::languages) {
+    if (next == Screen::settings || next == Screen::languages || next == Screen::volume) {
         hooks.onTap = settingsTap;
         hooks.onTimeout = drawSettings;
+    }
+    if (next == Screen::volume) {
+        settingsRows.next = 0;
+        settingsRows.back = {};
+        hooks.onSlide = [](void*, MainScreenHandle view, WidgetHandle slider, unsigned percent,
+                           bool released) { volumeSettings.slide(*robot, view, slider, percent, released); };
     }
     auto h = robot->ui.setMain(hooks);
     switching = false;
@@ -186,6 +208,7 @@ Status settings(bool languages) {
         return view;
     settingsRows.next = 0;
     settingsRows.back = {};
+    settingsRows.volumeRow = {};
     settingsRows.languageRow = {};
     for (auto& choice : settingsRows.choices)
         choice = {};
@@ -196,6 +219,9 @@ void settingsTap(void*, MainScreenHandle view, WidgetHandle tapped) {
         return;
     if (tapped.id == settingsRows.back.id) {
         view.close();
+    } else if (screen == Screen::settings && tapped.id == settingsRows.volumeRow.id) {
+        if (show(Screen::volume, {}).isOk())
+            mounted.schedule(1);
     } else if (screen == Screen::settings && tapped.id == settingsRows.languageRow.id) {
         settings(true);
     } else if (screen == Screen::languages) {
@@ -483,7 +509,7 @@ Status tick(StackchanContext& ctx) {
         return splash();
     }
     if (!booted) {
-        if (screen != Screen::settings && screen != Screen::languages)
+        if (screen != Screen::settings && screen != Screen::languages && screen != Screen::volume)
             return beginBoot();
         return Status::ok({});
     }

@@ -125,7 +125,11 @@ void InstalledMod::touchEnded(uint32_t event,uint32_t mainSession) {
     if (!active_) return;
     if (event == SC_INPUT_CHANGED && (!ctx_.inputDevices || !ctx_.inputDevices->pending())) return;
     expression::DrawerModel::CanvasCallback canvas;
-    if (event == SC_WIDGET_TIMEOUT || (event > SC_WIDGET_TAP_BASE && event <= SC_WIDGET_TAP_END)) {
+    if (event > SC_WIDGET_SLIDE_BASE && event <= SC_WIDGET_SLIDE_END) {
+        const auto id = uint16_t((event - SC_WIDGET_SLIDE_BASE) >> 8);
+        if (!ctx_.drawer || (event & 127) > 100 || !ctx_.drawer->widgetSlider(mainSession, id))
+            return;
+    } else if (event == SC_WIDGET_TIMEOUT || (event > SC_WIDGET_TAP_BASE && event <= SC_WIDGET_TAP_END)) {
         if (!ctx_.drawer || !mainSession || mainSession != ctx_.drawer->currentMain())
             return;
         if (event != SC_WIDGET_TIMEOUT &&
@@ -595,6 +599,7 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
     case SC_AUDIO_DRAIN:
         if (size) return SC_INVALID;
         return audioOwned_ ? status(audio.drainPlayback()) : SC_UNAVAILABLE;
+    case SC_AUDIO_ABORT:
     case SC_AUDIO_RELEASE: {
         if (size) return SC_INVALID;
         if (!audioOwned_) return SC_OK;
@@ -604,7 +609,7 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
 #if CONFIG_STACKCHAN_TRACE_PLAYBACK_RENDER
         auto drainStart = esp_timer_get_time();
 #endif
-        auto result = status(audio.release());
+        auto result = status(op == SC_AUDIO_ABORT ? audio.abortPlayback() : audio.release());
 #if CONFIG_STACKCHAN_TRACE_PLAYBACK_RENDER
         const auto measured = audio.playbackStats();
         ESP_LOGI("voice-render", "lease_us=%lld read_us=%lld write_us=%lld drain_us=%lld submitted=%u output=%u peak=%u underruns=%u",
@@ -784,6 +789,10 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
         sc_timeline_binding b;
         return ctx_.drawer && read(data, size, b) && ctx_.drawer->bindAnimation(b) ? SC_OK : SC_INVALID;
     }
+    case SC_WIDGET_SLIDER_VALUE: {
+        sc_widget n;
+        return ctx_.drawer && read(data, size, n) && ctx_.drawer->setWidgetSlider(n) ? SC_OK : SC_INVALID;
+    }
     case SC_WIDGET_CREATE:
     case SC_WIDGET_LABEL: {
         sc_widget item;
@@ -792,6 +801,10 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
         if (op == SC_WIDGET_LABEL)
             return ctx_.drawer->setWidgetLabel(item) ? SC_OK : SC_INVALID;
         auto status = ctx_.drawer->createWidget(item);
+#if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
+        if (status == SC_OK && item.kind == SC_WIDGET_SLIDER)
+            ESP_LOGI("ui-slider", "mounted value=%u", unsigned(item.color));
+#endif
         if (status == SC_OK)
             std::memcpy(data, &item, sizeof(item));
         return status;

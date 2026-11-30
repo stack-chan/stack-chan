@@ -69,6 +69,9 @@ class DrawerModel {
     int32_t createWidget(sc_widget& node);
     bool setWidgetLabel(const sc_widget& node);
     bool copyWidgets(uint32_t session, uint32_t revision, WidgetTree& out) const;
+    bool setWidgetSlider(const sc_widget& node);
+    bool trackingMain(uint32_t session) const;
+    bool widgetSlider(uint32_t session, uint16_t id) const;
     bool widgetButton(uint32_t session, uint16_t id) const;
     bool setDrawerButtons(const void *data, size_t size);
     bool addDrawerButton(const void *data, size_t size);

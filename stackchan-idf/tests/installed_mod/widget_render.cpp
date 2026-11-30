@@ -73,9 +73,25 @@ void widgetRenderContract() {
 
     drawer.closeMain(screen.handle);
     assert(drawer.setMain(screen));
+    auto slider = add(SC_WIDGET_SLIDER, 0, {12, 60, 296, 52}, 50, "");
+    assert(display.draw(drawer, drawer.snapshot(), scratch.data(), sizeof(scratch), false, flush));
+    auto drag = [&](widgets::Display::Drag phase, int x, bool enabled = true) {
+        return display.slide(phase, x, 80, enabled);
+    };
+    auto base = uint32_t(SC_WIDGET_SLIDE_BASE + (slider.id << 8));
+    assert(drag(widgets::Display::Drag::begin, 160) == base + 50);
+    assert(drag(widgets::Display::Drag::move, 160) == 0);
+    assert(drag(widgets::Display::Drag::move, 24) == base);
+    assert(drag(widgets::Display::Drag::end, 300) == base + 128 + 100);
+    assert(drag(widgets::Display::Drag::move, 300) == 0);
+    assert(!drag(widgets::Display::Drag::begin, 160, false));
+    assert(drag(widgets::Display::Drag::begin, 24) == base);
+    assert(drag(widgets::Display::Drag::move, 24, false) == base + 50);
+    assert(!drag(widgets::Display::Drag::end, 25));
+    assert(!display.button(screen.handle, 160, 80));
     auto label = add(SC_WIDGET_TEXT, 0, {0, 0, 32, 32}, 0x1082, "日");
     for (const auto& pair : {std::pair{"日", 0x65e5u}, std::pair{"设", 0x8bbeu}}) {
-        std::strcpy(label.text, pair.first);
+        std::snprintf(label.text, sizeof(label.text), "%s", pair.first);
         assert(drawer.setWidgetLabel(label));
         assert(display.draw(drawer, drawer.snapshot(), scratch.data(), sizeof(scratch), false, flush));
         auto glyph = expression::font::findGlyph(pair.second);

@@ -4,7 +4,7 @@
 namespace default_behavior {
 using namespace stackchan;
 struct SettingsRows {
-    WidgetHandle languageRow, choices[3], back;
+    WidgetHandle volumeRow, languageRow, choices[3], back;
     unsigned next{};
     static constexpr Text menu[]{"settings.wifiTitle", "settings.volumeTitle", "settings.timezoneTitle",
                                  "settings.languageTitle"};
@@ -20,7 +20,7 @@ struct SettingsRows {
         return node.isOk() ? Status::ok({}) : Status::err(node.error());
     }
 
-    Status draw(MainScreenHandle view, I18n& i18n, bool languages, unsigned selected) {
+    Status draw(MainScreenHandle view, I18n& i18n, bool languages, unsigned selected, bool volume = false) {
         const unsigned step = next++;
         if (step == 0) {
             auto node = view.button({}, {0, 0, 44, 36}, 0xdefb);
@@ -33,15 +33,18 @@ struct SettingsRows {
                 return Status::err(node.error());
         } else if (step == 2) {
             auto title = text(view, i18n, {}, {44, 0, 232, 36},
-                              languages ? Text{"settings.languageTitle"} : Text{"settings.title"}, 0x1082);
+                              volume      ? Text{"settings.volumeTitle"}
+                              : languages ? Text{"settings.languageTitle"}
+                                          : Text{"settings.title"},
+                              0x1082);
             if (title.isErr())
                 return title;
         } else {
             const unsigned row = (step - 3) / 2;
             const int16_t height = languages ? 48 : 40;
             WidgetRect bounds{0, int16_t(36 + row * height), 320, height};
-            const bool enabled = languages || row == 3;
-            auto& button = languages ? choices[row] : languageRow;
+            const bool enabled = languages || row == 1 || row == 3;
+            auto& button = languages ? choices[row] : row == 1 ? volumeRow : languageRow;
             if ((step - 3) % 2 == 0) {
                 if (enabled) {
                     auto node = view.button({}, bounds, languages && row == selected ? 0xbdf7 : 0xef7d);

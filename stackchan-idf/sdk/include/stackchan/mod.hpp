@@ -376,6 +376,7 @@ struct AudioRuntime {
     Status acquire(sc_budget budget) const { return detail::write(SC_AUDIO_ACQUIRE, budget); }
     Status setInputEnabled(bool enabled) const { return detail::write(SC_AUDIO_INPUT, uint32_t(enabled)); }
     Status setVolume(float gain) const { return detail::write(SC_AUDIO_VOLUME, gain); }
+    Status abortPlayback() const { return detail::call(SC_AUDIO_ABORT); }
     Status drainPlayback() const { return detail::call(SC_AUDIO_DRAIN); }
     Status release() const { return detail::call(SC_AUDIO_RELEASE); }
 };
@@ -531,6 +532,16 @@ inline sc_status dispatch(Mod mod, uint32_t event) {
     static StackchanContext ctx;
     if (event == SC_INPUT_CHANGED) return ctx.input.dispatch().error();
     if (event==SC_CLOSE) detail::shutdownMain();
+    if (event > SC_WIDGET_SLIDE_BASE && event <= SC_WIDGET_SLIDE_END) {
+        detail::reconcileMain();
+        auto screen = detail::mainScreen;
+        auto id = uint16_t((event - SC_WIDGET_SLIDE_BASE) >> 8);
+        auto value = event & 127;
+        if (screen.handle.session && id && value <= 100 && screen.hooks.onSlide)
+            screen.hooks.onSlide(screen.hooks.user, screen.handle, {screen.handle.session, id}, value,
+                                 event & 128);
+        return SC_OK;
+    }
     if ((event > SC_WIDGET_TAP_BASE && event <= SC_WIDGET_TAP_END) || event == SC_WIDGET_TIMEOUT) {
         detail::reconcileMain();
         const auto screen = detail::mainScreen;

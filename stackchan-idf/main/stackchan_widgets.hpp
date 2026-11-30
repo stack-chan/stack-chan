@@ -19,6 +19,8 @@ class Display {
         return draw(model, screen, buffer, bytes, force, &output,
                     [](void* value, expression::Surface s) { (*static_cast<F*>(value))(s); });
     }
+    enum class Drag : uint8_t { begin, move, end };
+    uint32_t slide(Drag, int x, int y, bool enabled);
     uint16_t button(uint32_t session, int x, int y) const;
     uint32_t session() const;
 

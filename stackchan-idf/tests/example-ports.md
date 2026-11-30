@@ -12,8 +12,8 @@ PC 欄の「ゲスト」はビルドした WebAssembly の実行、「描画」�
 |---|---|---|---|
 | chatgpt | chatgpt | 実ゲストと模擬 WebSocket ピアで、文字起こしの入力、返答の文分割・送信順、実辞書による音声合成、失敗後の再受付、A/B/C ボタンと視線を確認 | COM12 の実ピア・外部プロバイダとの通話は未確認 |
 | cheerup_ble_lite | cheerup_ble_lite | 実ゲストで原版 WAV の PCM と接続・切断・後片付け | COM6 の実 BLE 書込で表情が切り替わり、3回の歓声すべてで音声アンダーラン0。サーボは無効。[測定結果](../packages/mediapipe_ble/README.md) |
-| cheerup_ws | cheerup_ws | ローカルの WebSocket と実ゲストで姿勢の補間、表情、歓声 PCM、正常・異常切断後の再接続と解放を確認。サーボが利用できない場合も表情と歓声を確認 | 実サーボの角度と実スピーカーでの歓声は未確認。[ビルド・検証手順](../packages/cheerup_ws/README.md) |
-| ai_stackchan_api | ai_stackchan_api | ローカルのプロバイダを使い、2ターン目の履歴継続、並行するチャットへの「お話中です」、プロバイダ・発話が失敗した後の再受付を確認 | COM12 で表情・発話と空トークン時のエラーを確認。辞書音声版では、LAN の先行チャットが200・503を返す2条件で、2件目が60 ms・201 msで「お話中です」を受信。プロバイダへの要求は各1件で、503直後の新規チャットも成功。応答音声は両条件ともアンダーラン0。外部プロバイダ・マイクは未使用。[実測](http_server/README.md) |
+| cheerup_ws | cheerup_ws | ローカルの WebSocket と実ゲストで姿勢の補間、表情、歓声 PCM、正常・異常切断後の再接続と解放を確認。サーボが利用できない場合も表情と歓声を確認 | COM12の実WebSocketで3回再生し、すべて音声アンダーラン0。LCDの表情と再接続を確認。サーボは無効。[ビルド・検証手順](../packages/cheerup_ws/README.md) |
+| ai_stackchan_api | ai_stackchan_api | ローカルのプロバイダを使い、2ターン目の履歴継続、並行するチャットへの「お話中です」、プロバイダ・発話が失敗した後の再受付を確認 | COM12 で表情・発話と空トークン時のエラーを確認。LAN上でSSE正常応答、HTTP 503、SSE失敗、次の会話への復帰を検証。4件ともstream=true・store=falseで端末の履歴を送信。並行要求は72/205/65 msで応答し、各プロバイダ呼び出しは1件。3件の応答音声はアンダーラン0。外部プロバイダ・マイクは未使用。[実測](http_server/README.md) |
 | mcp | mcp | HTTP クライアントと実ゲストで認証、ツール列挙、表情、発話要求、終了時の解放を確認 | COM12 でヘルスチェック、認証、初期化、列挙、表情変更が成功。辞書付きの通常 MOD で「今日は晴れです。テストします。」の発話完了応答を確認。[実機試験](http_server/device.py) |
 | dynamixel | dynamixel | [移植元の UART 記録](../packages/dynamixel/README.md)と起動・タイマー更新の34フレーム、通信速度設定の4フレームが一致 | 外部 DYNAMIXEL を接続した実動作は未確認 |
 | beacon_advertiser | beacon_advertiser | 実ゲストの広告更新と終了、パケットと BLE の所有権 | COM6 の Drawer から Hello、Bye、Hello を送信し、再起動後に Bye を送信 |

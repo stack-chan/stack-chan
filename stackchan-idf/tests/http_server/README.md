@@ -18,3 +18,13 @@ On December 1, 2026, the ESP-IDF 5.5.2 host and separately installed wasm3 MODs 
 | 503 | わかりません！ | 21,699 | 43,398 | 232 | 0 | 0 µs | 201 ms | 1 |
 
 The next independent chat succeeded after the 503. The fixture requested playback statistics after each primary request finished. The tests used an on-device dictionary and synthesizer for every utterance. The PC supplied a fixed Responses-compatible message or an HTTP 503. No external API or microphone took part. The timing is for one LAN run per provider outcome.
+
+A second CoreS3 trial exercised the streamed Responses implementation and its 45-second deadline against the credential-free LAN fixture. All four requests carried `stream: true`, `store: false`, and client-held input history. Each failed turn contributed its user input to the next request. Only the successful response contributed an assistant message. The fixture returned the following results.
+
+| Provider outcome | Duplicate reply | Submitted at 24 kHz | Output at 48 kHz | Underruns |
+| --- | ---: | ---: | ---: | ---: |
+| HTTP 200 with response.completed | 72 ms | 54,099 | 108,198 | 0 |
+| HTTP 503 | 205 ms | 21,699 | 43,398 | 0 |
+| HTTP 200 with response.failed | 65 ms | 21,699 | 43,398 | 0 |
+
+Each concurrent request received お話中です and triggered no additional provider call. A fourth independent chat succeeded. The firmware used ESP-IDF 5.5.2 and the no-motion driver. All six flash regions matched their pre-test contents after restoration and the original conversation MOD booted from slot B, generation 47.

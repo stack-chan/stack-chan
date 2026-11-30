@@ -131,9 +131,31 @@ def concurrent(board, bind):
             if not 0 < count <= 16384:
                 self.send_error(400)
                 return
-            hits.append(json.loads(self.rfile.read(count))["input"][-1]["content"][0]["text"])
+            packet = json.loads(self.rfile.read(count))
+            assert packet["stream"] is True and packet["store"] is False
+            assert "previous_response_id" not in packet and packet["tools"] == []
+            assert packet["max_output_tokens"] == 1024
+            items = packet["input"]
+            roles = [item["role"] for item in items]
+            expected = (
+                ["user"],
+                ["user", "assistant", "user"],
+                ["user", "assistant", "user", "user"],
+                ["user", "assistant", "user", "user", "user"],
+            )
+            assert roles == expected[len(hits)], (roles, expected[len(hits)])
+            assert [i["content"][0]["text"] for i in items if i["role"] == "assistant"] == (
+                [PHRASE] if hits else []
+            )
+            print(
+                "SSE POST",
+                len(hits) + 1,
+                "stream=true store=false roles=" + ",".join(roles),
+                flush=True,
+            )
+            hits.append(items[-1]["content"][0]["text"])
             entered.set()
-            if not release.wait(10) or failure:
+            if not release.wait(10) or failure == "503":
                 self.send_error(503)
                 return
             response = {
@@ -148,11 +170,16 @@ def concurrent(board, bind):
                     }
                 ],
             }
+            if failure == "model":
+                response = {
+                    "id": "failed",
+                    "status": "failed",
+                    "error": {"message": "fixture model failed"},
+                }
+            kind = "response.failed" if failure == "model" else "response.completed"
             data = (
                 "data: "
-                + json.dumps(
-                    {"type": "response.completed", "response": response}, ensure_ascii=False
-                )
+                + json.dumps({"type": kind, "response": response}, ensure_ascii=False)
                 + "\r\n\r\n"
             ).encode()
             self.send_response(200)
@@ -165,7 +192,7 @@ def concurrent(board, bind):
         serving = threading.Thread(target=server.serve_forever, daemon=True)
         serving.start()
         try:
-            for failure in (False, True):
+            for failure in (False, "503", "model"):
                 entered.clear()
                 release.clear()
                 before = len(hits)
@@ -182,10 +209,12 @@ def concurrent(board, bind):
                 status, report = http(board, "GET", "/__fixture?audio=1", binary=True)
                 assert status == 200
                 submitted, output, rate, underruns, gap, level, peak = struct.unpack("<7I", report)
-                print(f"speaker: submitted={submitted}, output={output} at {rate}Hz, "
-                      f"peak_q15={peak}, underruns={underruns}, longest_gap_us={gap}")
+                print(
+                    f"speaker: submitted={submitted}, output={output} at {rate}Hz, "
+                    f"peak_q15={peak}, underruns={underruns}, longest_gap_us={gap}"
+                )
                 assert submitted and output and rate and peak
-                print(f"provider={'503' if failure else '200'}; duplicate={elapsed}ms; provider_calls=1")
+                print(f"provider={failure or 'completed'}; duplicate={elapsed}ms; provider_calls=1")
             failure = False
             assert form(board, "/chat", text="復帰") == (200, PHRASE)
             print("next chat passed")

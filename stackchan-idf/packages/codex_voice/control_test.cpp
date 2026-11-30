@@ -1,3 +1,4 @@
+#include "../../../core/conversation/approval_text.hpp"
 #include "../../../host/runtime/remote_conversation.hpp"
 #include "stackchan/balloon_abi.h"
 #include "stackchan/drawer_abi.h"
@@ -185,6 +186,20 @@ void approvalEvents() {
     assert(queue.active() == nullptr);
 }
 int main(int argc, char** argv) {
+    using conversation::approvalPage;
+    using conversation::approvalTitle;
+    assert(approvalTitle("　 変更\t\n  内容　") == "変更 内容");
+    const std::string prefix(29, 'a');
+    assert(approvalTitle(prefix + "🙂　") == prefix + "🙂");
+    assert(approvalTitle(prefix + "🙂b") == prefix + "…");
+    std::string full;
+    for (unsigned i = 0; i < 36 * 8; ++i)
+        full += "あ";
+    assert(approvalPage(full, false, 0).count == 1);
+    assert(approvalPage(full + "🙂", false, 1).text == "🙂");
+    assert(approvalPage("a\r\nb\rc\td", false, 0).text == "a\nb\nc  d");
+    assert(approvalPage("末尾\r", true, 0).text == "末尾\n\n（末尾は省略されています）");
+    assert(approvalPage("\n\n\n\n\n\n\n\n", false, 0).count == 2);
     approvalEvents();
     assert(argc == 2);
     std::ifstream file(argv[1], std::ios::binary);

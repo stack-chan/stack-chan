@@ -1,5 +1,5 @@
 #pragma once
-#include <cstdint>
+#include <stdint.h>
 
 namespace ai_stackchan {
 template <class Ui> class Presentation {

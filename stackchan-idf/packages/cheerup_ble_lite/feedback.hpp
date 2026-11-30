@@ -44,8 +44,10 @@ struct Playback {
         uint32_t target = offset / 2 + 2 * 882;
         if (stats.isOk()) {
             auto meter = stats.value();
-            const uint32_t played = meter.output_sample_rate
-                ? uint32_t(uint64_t(meter.output_frames) * 44100 / meter.output_sample_rate) : 0;
+            const uint32_t played =
+                meter.output_sample_rate
+                    ? uint32_t(uint64_t(meter.output_frames) * 44100 / meter.output_sample_rate)
+                    : 0;
             target = played + leadFrames;
         }
         while (offset < clip.size && offset / 2 < target) {

@@ -75,7 +75,8 @@ void Dock::frame(uint8_t type, uint16_t flags, uint16_t id, uint32_t seq, uint32
 void Dock::control(uint16_t cmd, uint16_t id, uint32_t rate, const void *data, unsigned size) {
     frame(0, cmd, id, ctlSequence_++, rate, data, size);
 }
-bool Dock::sendEventChunk(uint16_t id, uint32_t sequence, uint16_t flags, const uint8_t* bytes, unsigned size) {
+bool Dock::sendEventChunk(uint16_t id, uint32_t sequence, uint16_t flags, const uint8_t* bytes,
+                          unsigned size) {
     if (!eventsReady_ || pending() || !id || (flags & ~3u) || (sequence == 0) != bool(flags & 1u) ||
         size > micBytes || size > limit_ || (size && !bytes))
         return false;

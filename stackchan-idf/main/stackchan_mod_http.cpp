@@ -3,8 +3,8 @@
 #include <cstring>
 #include <esp_crt_bundle.h>
 #include <esp_http_client.h>
-#include <new>
 #include <esp_timer.h>
+#include <new>
 #include <string>
 #include <strings.h>
 #if CONFIG_STACKCHAN_TRACE_PLAYBACK_RENDER

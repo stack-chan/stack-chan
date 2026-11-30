@@ -66,7 +66,8 @@ int main(int argc, char** argv) {
             }
         };
         if (line == "exit") {
-            assert(!audio.acquired && (withEvents || (audio.samples >= 800 && audio.drains >= 3 && audio.aborts >= 1)));
+            assert(!audio.acquired &&
+                   (withEvents || (audio.samples >= 800 && audio.drains >= 3 && audio.aborts >= 1)));
             return 0;
         }
         if (line == "capture") {

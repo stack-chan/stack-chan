@@ -1,11 +1,13 @@
-#include "stackchan/koe.hpp"
+#include "stackchan/stackchan_voice_tts.hpp"
 
 namespace {
 using namespace stackchan;
-voice::StackchanVoice synth;
-bool leased = false;
+voice::StackchanVoiceTTS provider;
+voice::Synthesis* session{};
+bool leased{};
 Status stop(StackchanContext& ctx) {
-    synth.close();
+    if (session) session->close();
+    session = nullptr;
     if (!leased) return Status::ok({});
     leased = false;
     return ctx.audio.speaker.runtime.release();
@@ -15,17 +17,21 @@ Status touch(StackchanContext& ctx) {
     auto status = ctx.audio.speaker.runtime.acquire({100, 2048});
     if (status.isErr()) return status;
     leased = true;
-    status = synth.setKoe("konnichiwa, sutakkuchan desu.", 100, true);
-    if (status.isOk()) status = ctx.lifecycle.schedule(1);
+    auto opened = provider.open({"cute", {24000, 1}});
+    if (opened.isOk()) session = opened.value();
+    if (!session || session->write("こんにちは、スタックチャンです。今日は晴れです。").isErr() ||
+        session->endInput().isErr()) status = Status::err(SC_IO);
+    else status = ctx.lifecycle.schedule(1);
     if (status.isErr()) stop(ctx);
     return status;
 }
 Status pump(StackchanContext& ctx) {
-    if (!leased) return Status::ok({});
-    voice::MonoPcm<SC_KOE_FRAME> frame;
-    auto read = synth.read(frame);
+    if (!session) return Status::ok({});
+    voice::MonoPcm<768> frame;
+    frame.sampleRate = 24000;
+    auto read = session->output().read(frame.samples, 768);
     if (read.isOk() && !read.value()) return stop(ctx);
-    auto status = read.isOk() ? ctx.audio.speaker.write(frame, read.value()) : Status::err(read.error());
+    auto status = read.isOk() ? ctx.audio.speaker.write(frame, read.value()) : Status::err(SC_IO);
     if (status.isOk()) status = ctx.lifecycle.schedule(1);
     if (status.isErr()) stop(ctx);
     return status;

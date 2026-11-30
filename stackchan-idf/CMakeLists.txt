@@ -18,3 +18,4 @@ set(EXTRA_COMPONENT_DIRS
     "${base}/components/saanotts")
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 project(stack-chan-host)
+esptool_py_flash_to_partition(flash voice_dict "${CMAKE_CURRENT_SOURCE_DIR}/../firmware/vendor/stackchan-voice/data/stackchan-ja.aqd")

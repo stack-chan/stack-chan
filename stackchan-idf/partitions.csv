@@ -4,3 +4,4 @@ phy_init,data,phy,0xf000,0x1000
 factory,app,factory,0x10000,4M
 mod_a,data,0x40,,512K
 mod_b,data,0x41,,512K
+voice_dict,data,0x42,,2M

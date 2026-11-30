@@ -87,10 +87,11 @@ bool SerialMotion::readPosition(const Axis &axis, int64_t &value) {
     }
     return true;
 }
-std::optional<bool> SerialMotion::scsCalibrate(ScsAction action, unsigned index, double &angle) {
-    if (driver_ != Driver::scservo || index >= axes_.size()) return {};
-    const auto &axis = axes_[index];
-    auto &offset = scsOffsets_[index];
+std::optional<bool> SerialMotion::scsCalibrate(ScsAction action, unsigned index, double& angle) {
+    if (driver_ != Driver::scservo || index >= axes_.size())
+        return {};
+    const auto& axis = axes_[index];
+    auto& offset = scsOffsets_[index];
     uint8_t bytes[2]{};
     const auto writeWord = [&](uint8_t reg, int value) {
         word(bytes, value, false);
@@ -98,26 +99,32 @@ std::optional<bool> SerialMotion::scsCalibrate(ScsAction action, unsigned index,
     };
     switch (action) {
     case ScsAction::zero:
-        if (!writeWord(31, 0)) return false;
+        if (!writeWord(31, 0))
+            return false;
         offset = 0;
         return true;
     case ScsAction::angle:
     case ScsAction::capture: {
         int64_t raw;
-        if (!readPosition(axis, raw)) return false;
+        if (!readPosition(axis, raw))
+            return false;
         angle = raw * 200. / 1024 - offset;
-        if (action == ScsAction::angle) return true;
+        if (action == ScsAction::angle)
+            return true;
         const double next = angle - 90;
         const int encoded = (next < 0 ? 0x8000 : 0) | (int(std::abs(next)) & 0x7fff);
-        if (!writeWord(31, encoded)) return false;
+        if (!writeWord(31, encoded))
+            return false;
         offset = next;
-        if (!writeLittle(registers_, axis.id, 48, 0, 1)) return false;
+        if (!writeLittle(registers_, axis.id, 48, 0, 1))
+            return false;
         const bool saved = writeWord(31, encoded);
         const bool locked = writeLittle(registers_, axis.id, 48, 1, 1);
         return saved && locked;
     }
     case ScsAction::offset:
-        if (!registers_.read(axis.id, 31, bytes, 2)) return false;
+        if (!registers_.read(axis.id, 31, bytes, 2))
+            return false;
         angle = ((bytes[0] & 127) * 256 + bytes[1]) * (bytes[0] & 128 ? -1 : 1);
         return true;
     case ScsAction::center:

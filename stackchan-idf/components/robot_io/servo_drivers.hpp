@@ -67,7 +67,7 @@ public:
     bool setAngleInTime(float degrees, float centiseconds) override;
     bool setPose(Pose pose, double seconds) override;
     std::optional<Pose> getPose() override;
-    std::optional<bool> scsCalibrate(ScsAction, unsigned, double &) override;
+    std::optional<bool> scsCalibrate(ScsAction, unsigned, double&) override;
     bool tick();
 };
 

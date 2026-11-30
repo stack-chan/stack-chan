@@ -389,9 +389,8 @@ def main():
     if a.action == "run" and (not a.bundle or not a.conversation):
         cli.error("Run requires --bundle and --conversation")
     sys.path.insert(0, str(a.tools.resolve()))
-    import mod
-
     import firmware
+    import mod
 
     boards = (a.sender, a.receiver)
     if a.action.startswith("prepare-"):

@@ -5,7 +5,8 @@
 #include <cstdlib>
 #include <optional>
 #include <vector>
-template <typename... A> void ESP_LOGI(A&&...) {}
+template <typename... A> void ESP_LOGI(A&&...) {
+}
 #define pdMS_TO_TICKS(ms) (ms)
 void vTaskDelay(int) {
 }
@@ -67,7 +68,7 @@ int main() {
     Rig aligned;
     aligned.yaw_.raw = 434;
     aligned.pitch_.raw = 744;
-    assert(aligned.run({410,636,100}) && aligned.pitch_.target == 744 && aligned.yaw_.target == 434);
+    assert(aligned.run({410, 636, 100}) && aligned.pitch_.target == 744 && aligned.yaw_.target == 434);
     for (int failure = 0; failure < 7; ++failure) {
         Rig bad;
         Rig::Target goal;
@@ -91,5 +92,5 @@ int main() {
     }
     Rig stalled;
     stalled.pitch_.stalled = true;
-    assert(!stalled.run({410,740,100}) && !stalled.powered_ && stalled.pitch_.stages==1);
+    assert(!stalled.run({410, 740, 100}) && !stalled.powered_ && stalled.pitch_.stages == 1);
 }

@@ -240,6 +240,10 @@ def hardware_command(path, database):
     source = path
     if path.is_relative_to(HOST) and path.suffix in HEADERS:
         source = path.with_suffix(".cpp")
+        if source not in database and not source.exists():
+            peers = sorted(p for p in database if p.parent == path.parent and p.suffix == ".cpp")
+            if peers:
+                source = peers[0]
     if source not in database:
         if path.is_relative_to(HOST):
             raise RuntimeError(
@@ -336,9 +340,9 @@ def portable_command(path):
 
 
 def tidy_cpp(path, spans, tidy, database, native):
-    if path.is_relative_to(CORE):
+    if path.is_relative_to(CORE) or path.is_relative_to(HOST / "drivers"):
         language, standard = ("c", "c11") if path.suffix in {".c", ".h"} else ("c++", "c++17")
-        cwd, flags = CORE, ["-std=" + standard, "-x", language, *host_target_flags()]
+        cwd, flags = path.parent, ["-std=" + standard, "-x", language, *host_target_flags()]
         if path.is_relative_to(CORE_AVDS):
             flags.append("-I" + str(CORE_AVDS))
     elif is_hardware(path):

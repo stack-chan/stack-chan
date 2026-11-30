@@ -195,7 +195,7 @@ public:
         xTaskNotifyGive(task_);
         return true;
     }
-    std::optional<bool> scsCalibrate(ScsAction action, unsigned axis, double &angle) override {
+    std::optional<bool> scsCalibrate(ScsAction action, unsigned axis, double& angle) override {
         std::lock_guard lock(lock_);
         return serial_.scsCalibrate(action, axis, angle);
     }

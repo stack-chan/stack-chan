@@ -1,0 +1,241 @@
+#include "stackchan/mod_loader.hpp"
+#include "stackchan/mod_abi.h"
+#include <algorithm>
+#include <cassert>
+#include <cstring>
+#include <fstream>
+#include <iostream>
+#include <iterator>
+#include <string>
+#include <vector>
+
+struct Device {
+    std::string timeoutPath;
+    std::string response, transcript, synthesized;
+    uint32_t turns{}, capture{}, offset{}, audible{}, written{}, uploaded{}, reports{}, resets{}, acquires{};
+    bool input{}, lease{}, http{}, breakResponse{}, failedReport{}, awaitingMic{};
+    uint32_t followupGap{}, recognitionAttempts{}, emptyResponses{}, failedReports{}, maxEmpty{}, responses{};
+    uint64_t lastRelease{};
+    uint64_t time = 10000000, lastInput{}, firstOutput{};
+};
+template <class T> T load(const uint8_t *p) {
+    T v;
+    std::memcpy(&v, p, sizeof(v));
+    return v;
+}
+template <class T> void put(uint8_t *p, const T &v) { std::memcpy(p, &v, sizeof(v)); }
+int32_t dispatch(void *state, uint32_t op, uint8_t *data, uint32_t size) {
+    auto &d = *static_cast<Device *>(state);
+    switch (op) {
+    case SC_HAND:
+    case SC_EMOTION:
+    case SC_SCHEDULE:
+        if (op == SC_SCHEDULE && d.awaitingMic)
+            d.followupGap += load<uint32_t>(data) * 1000;
+        return SC_OK;
+    case SC_NETWORK_WAIT:
+        put(data, 1u);
+        return SC_OK;
+    case SC_AUDIO_ACQUIRE:
+        assert(!d.lease);
+        ++d.acquires;
+        d.lease = true;
+        d.capture = d.written = 0;
+        d.firstOutput = 0;
+        return SC_OK;
+    case SC_AUDIO_INPUT:
+        d.input = load<uint32_t>(data);
+        return SC_OK;
+    case SC_AUDIO_VOLUME:
+        return SC_OK;
+    case SC_AUDIO_READ: {
+        assert(d.lease && d.input);
+        auto n = (size - 4) / 2;
+        assert(n == 1280);
+        ++d.capture;
+        d.time += 80000;
+        d.lastInput = d.time;
+        if (d.awaitingMic) {
+            assert(d.followupGap < 100000 && "follow-up capture must start before report/settling");
+            d.awaitingMic = false;
+        }
+        bool speech = d.turns == 0 ? (d.capture == 1 || d.capture == 4 || (d.capture >= 13 && d.capture < 39))
+                                   : d.turns == 1 && d.capture <= 2;
+        for (uint32_t i = 0; i < n; ++i)
+            put(data + 4 + 2 * i, int16_t(speech ? (((i / 16) % 2) ? 4800 : -4800) : 0));
+        return SC_OK;
+    }
+    case SC_AUDIO_WRITE: {
+        assert(d.lease && !d.input && load<uint32_t>(data) == 16000);
+        if (!d.firstOutput)
+            d.firstOutput = d.time;
+        uint32_t n = size - 4;
+        for (uint32_t i = 0; i < n; ++i)
+            assert(data[4 + i] == uint8_t((d.written + i) * 31));
+        d.written += n;
+        d.time += n * 1000000ull / 32000;
+        return SC_OK;
+    }
+    case SC_AUDIO_RELEASE:
+        assert(d.lease);
+        d.lease = false;
+        if (d.written) {
+            ++d.turns;
+            d.awaitingMic = true;
+            d.followupGap = 0;
+            d.lastRelease = d.time;
+        }
+        return SC_OK;
+    case SC_AUDIO_STATS: {
+        sc_audio_stats a{d.written / 2, d.written / 2, 16000, 0, 0, 0, 1500};
+        put(data, a);
+        return SC_OK;
+    }
+    case SC_VOICE_TIMING: {
+        sc_voice_timing t{d.time, d.lastInput, d.firstOutput, d.firstOutput, d.time, 40000, 30, 0};
+        put(data, t);
+        return SC_OK;
+    }
+    case SC_FRAME_WINDOW: {
+        if (!load<uint32_t>(data)) {
+            sc_frame_window w{0, 30, 1200000, 20000, 1180000, 40000};
+            put(data, w);
+        }
+        return SC_OK;
+    }
+    case SC_HTTP_OPEN: {
+        assert(!d.http);
+        d.http = true;
+        auto h = load<sc_http_open>(data);
+        std::string url(reinterpret_cast<char *>(data + sizeof h), h.url_size);
+        std::string body(reinterpret_cast<char *>(data + size - h.body_size), h.body_size);
+        auto path = url.substr(url.rfind('/'));
+        if (path == d.timeoutPath) {
+            d.http = false;
+            return SC_IO;
+        }
+        d.response.clear();
+        d.offset = 0;
+        d.time += 120000;
+        if (d.awaitingMic)
+            d.followupGap += 120000;
+        h.status = 200;
+        if (path == "/transcribe-reset") {
+            ++d.resets;
+            d.uploaded = 0;
+            h.status = 204;
+        } else if (path == "/transcribe-part") {
+            assert(body.size() == 60000);
+            d.uploaded += body.size();
+            h.status = 204;
+        } else if (path == "/transcribe") {
+            d.uploaded += body.size();
+            ++d.recognitionAttempts;
+            assert(d.uploaded > 10000);
+            d.transcript = d.turns ? "and tomorrow?" : "weather today?";
+            d.transcript += std::string(890, 'x');
+            d.response = d.transcript;
+            if (d.emptyResponses < d.maxEmpty)
+                d.response = (++d.emptyResponses % 2) ? "" : " \t\xe3\x80\x80";
+            d.uploaded = 0;
+        } else if (path == "/respond") {
+            ++d.responses;
+            assert(body.find(d.transcript) != std::string::npos);
+            if (d.turns)
+                assert(body.find("sunny") != std::string::npos);
+            d.response = d.turns ? "cloudy" : "sunny";
+            d.response += std::string(1220, 'z');
+            d.synthesized = d.response;
+        } else if (path == "/synthesize") {
+            assert(body == d.synthesized);
+            d.response.resize(41022);
+            for (size_t i = 0; i < d.response.size(); ++i)
+                d.response[i] = char(i * 31);
+        } else if (path == "/dialogue-report") {
+            if (load<uint32_t>((const uint8_t *)body.data() + 84) == 0) {
+                ++d.failedReports;
+                assert(body.size() == 160 && load<uint32_t>((const uint8_t *)body.data() + 84) == 0);
+                d.failedReport = true;
+                h.status = 204;
+                put(data, h);
+                return SC_OK;
+            }
+            assert(load<uint32_t>((const uint8_t *)body.data() + 132) == 41022 && body.size() == 160 &&
+                   load<uint32_t>((const uint8_t *)body.data() + 84) == 1);
+            assert(load<uint64_t>((const uint8_t *)body.data() + 40) >
+                   load<uint64_t>((const uint8_t *)body.data()));
+            assert(load<uint64_t>((const uint8_t *)body.data() + 144) == 80000);
+            assert(load<uint32_t>((const uint8_t *)body.data() + 156) == 1280);
+            ++d.reports;
+            h.status = 204;
+        } else {
+            assert(false);
+        }
+        put(data, h);
+        return SC_OK;
+    }
+    case SC_HTTP_READ: {
+        if (d.breakResponse && d.offset && d.response == d.transcript)
+            return SC_IO;
+        auto n = std::min<uint32_t>({size - 4, uint32_t(d.response.size() - d.offset), 3201u});
+        std::memcpy(data + 4, d.response.data() + d.offset, n);
+        d.offset += n;
+        put(data, n);
+        return SC_OK;
+    }
+    case SC_HTTP_CLOSE:
+        assert(d.http);
+        d.http = false;
+        return SC_OK;
+    default:
+        return SC_UNAVAILABLE;
+    }
+}
+int main(int argc, char **argv) {
+    std::ifstream f(argv[1], std::ios::binary);
+    std::vector<uint8_t> data{std::istreambuf_iterator<char>(f), {}};
+    Device d;
+    stackchan::mod_loader::Module m;
+    assert(data.size() > 20 && m.open(data.data() + 20, data.size() - 20, dispatch, &d));
+    assert(m.event(SC_LAUNCH) && m.event(SC_CONTEXT_CREATED));
+    unsigned count = 0;
+    while (d.reports < 2 && count++ < 1000)
+        if (!m.event(SC_TIMER)) {
+            std::cerr << m.error() << " at event " << count;
+            return 1;
+        }
+    assert(d.reports == 2 && d.turns == 2 && d.responses == 2 && d.resets == 1 && d.acquires == 3 &&
+           !d.lease && m.event(SC_CLOSE));
+    for (const std::string fault : {"empty", "disconnect", "/respond", "/synthesize"}) {
+        Device interrupted;
+        interrupted.breakResponse = fault == "disconnect";
+        interrupted.maxEmpty = fault == "empty";
+        if (fault.front() == '/') interrupted.timeoutPath = fault;
+        stackchan::mod_loader::Module retry;
+        assert(retry.open(data.data() + 20, data.size() - 20, dispatch, &interrupted));
+        assert(retry.event(SC_CONTEXT_CREATED));
+        for (unsigned i = 0; i < 200 && !interrupted.failedReport; ++i)
+            assert(retry.event(SC_TIMER));
+        interrupted.breakResponse = false;
+        interrupted.timeoutPath.clear();
+        for (unsigned i = 0; i < 1200 && !interrupted.reports; ++i)
+            assert(retry.event(SC_TIMER));
+        assert(interrupted.failedReport && interrupted.reports && retry.event(SC_CLOSE));
+    }
+    Device persistent;
+    persistent.maxEmpty = 9;
+    stackchan::mod_loader::Module limit;
+    assert(limit.open(data.data() + 20, data.size() - 20, dispatch, &persistent));
+    assert(limit.event(SC_CONTEXT_CREATED));
+    for (unsigned i = 0; i < 600; ++i)
+        assert(limit.event(SC_TIMER));
+    assert(persistent.recognitionAttempts == 3 && !persistent.lease && persistent.failedReports == 3);
+    persistent.maxEmpty = 0;
+    assert(limit.event(SC_TOUCH_ENDED));
+    for (unsigned i = 0; i < 400 && !persistent.turns; ++i)
+        assert(limit.event(SC_TIMER));
+    assert(persistent.turns == 1 && limit.event(SC_CLOSE));
+    std::cout << "Two microphone/VAD/STT/LLM/TTS turns; history, audio bytes, measurements, limits and "
+                 "release verified in "
+              << count << " ticks\n";
+}

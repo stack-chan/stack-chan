@@ -1,0 +1,31 @@
+"""Run the C++ port's device-independent contracts with a native C++17 compiler."""
+from pathlib import Path
+import os
+import shlex
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+COMPONENTS = ROOT / "components"
+FLAGS = ["-std=c++17", "-pthread", "-Wall", "-Wextra", "-Werror", "-fno-exceptions", "-fno-rtti"]
+INCLUDES = [f"-I{path}" for path in sorted(COMPONENTS.glob("*/include"))]
+VOICE = COMPONENTS / "voice/voice.cpp"
+CASES = {
+    "robot-geometry": ["components/robot_io/tests/conversions.cpp"],
+    "mod-lifecycle": ["components/mod_host/tests/lifecycle.cpp"],
+    "render-during-mod": ["components/mod_host/tests/render_during_mod.cpp"],
+    "pcm-streaming": ["components/voice/tests/playback.cpp"],
+    "voice": [VOICE, "components/voice/tests/voice.cpp"],
+    "minimal-voice": [VOICE, "mods/minimal_voice/workflow.cpp", "mods/minimal_voice/test.cpp"],
+    "voice-echo": [VOICE, "mods/voice_echo/mod.cpp", "mods/voice_echo/test.cpp"],
+}
+
+with tempfile.TemporaryDirectory() as work:
+    for name, sources in CASES.items():
+        exe = Path(work) / (name + ".exe")
+        print(f"Testing {name}", flush=True)
+        compiler = shlex.split(os.environ.get("CXX", "g++"))
+        subprocess.run([*compiler, *FLAGS, *INCLUDES, *sources, "-o", exe], cwd=ROOT, check=True)
+        subprocess.run([exe], check=True, timeout=30)
+subprocess.run([sys.executable, COMPONENTS / "expression/tests/verify.py"], check=True)

@@ -1,0 +1,54 @@
+"""Build the CPU renderer and compare a complete animation frame with the original PNG layers."""
+from array import array
+from io import BytesIO
+from pathlib import Path
+import subprocess
+import tempfile
+import gzip
+from PIL import Image
+
+root = Path(__file__).resolve().parents[1]
+revision = "c8fc50f1f53cf8df222bc977b4f468d64071687c"
+with tempfile.TemporaryDirectory() as temporary:
+    directory = Path(temporary)
+    # IDF EMBED_FILES supplies this symbol on-device.
+    asm = directory / "atlas.S"
+    asm.write_text('.section .rodata\n.global _binary_sprites_bin_start\n_binary_sprites_bin_start:\n'
+                   f'.incbin "{(root/"sprites.bin").as_posix()}"\n')
+    with asm.open("a") as f:
+        f.write('.global _binary_drawer_font_bin_start\n_binary_drawer_font_bin_start:\n'
+                f'.incbin "{(root/"drawer_font.bin").as_posix()}"\n'
+                '.global _binary_drawer_font_bin_end\n_binary_drawer_font_bin_end:\n')
+    drawer = directory / "drawer.exe"
+    subprocess.run(["g++", "-std=c++17", "-Wall", "-Wextra", "-Werror", "-I",root/"include",
+                    root/"expression.cpp", root/"drawer_model.cpp", root/"tests/drawer.cpp", asm, "-o", drawer], check=True)
+    subprocess.run([drawer], check=True)
+    exe = directory / "render.exe"
+    subprocess.run(["g++", "-std=c++17", "-Wall", "-Wextra", "-Werror", "-I",root/"include",
+                    root/"expression.cpp", root/"tests/render.cpp", asm, "-o", exe],check=True)
+    subprocess.run([exe],check=True)
+    actual = directory / "bongos.rgb565"
+    subprocess.run([exe, actual],check=True)
+    expected = array("H", [0])*(320*240)
+    layers = [("color-outline", 0x8b4548), ("color-fill", 0xcb764b), ("color-accent",0xffda8b),
+              ("outer-mask", 0xffffff), ("inner-mask",0)]
+    for layer, rgb in layers:
+        path = f"firmware/mods/examples/hand_props/assets/hand-props-{layer}.png"
+        image = Image.open(BytesIO(subprocess.check_output(["git","show",revision+":"+path],cwd=root)))
+        mask = image.convert("RGBA").getchannel("A").crop((273,261,403,331))
+        color = ((rgb>>8)&0xf800) | ((rgb>>5)&0x7e0) | ((rgb>>3)&0x1f)
+        for y in range(70):
+            for x in range(130):
+                if mask.getpixel((x,y)):
+                    expected[(163+y)*320+93+x]=color
+    if actual.read_bytes() != expected.tobytes():
+        raise AssertionError("play-bongos frame differs from authored layers at 160 ms")
+    subprocess.run([exe, actual, "icons"],check=True)
+    path = "firmware/host/modules/ui/components/foundation/__tests__/ui-controls/icons.rgba.gz"
+    golden = gzip.decompress(subprocess.check_output(["git","show",revision+":"+path],cwd=root))
+    # The original Piu simulator recorded BGRA after expanding the RGB565 channels.
+    expected = array("H", (((r>>3)<<11)|((g>>2)<<5)|(b>>3)
+                            for b,g,r,a in zip(golden[::4],golden[1::4],golden[2::4],golden[3::4])))
+    if actual.read_bytes() != expected.tobytes():
+        raise AssertionError("Drawer icons differ from original enabled/disabled framebuffer")
+print("Face, gestures, strip composition, authored bongo frame and drawer golden passed")

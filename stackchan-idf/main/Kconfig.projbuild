@@ -1,0 +1,17 @@
+menu "Stack-chan Wi-Fi"
+    config STACKCHAN_WIFI_SSID
+        string "Fallback station SSID"
+        default ""
+        help
+            Used on boards without credentials saved in stackchan_cfg.
+    config STACKCHAN_WIFI_PASSWORD
+        string "Fallback station password"
+        default ""
+        depends on STACKCHAN_WIFI_SSID != ""
+        help
+            The firmware image contains this password. Leave empty for an open network.
+endmenu
+
+config STACKCHAN_TRACE_PLAYBACK_RENDER
+    bool "Log animation activity for completed LCD frames during audio playback"
+    default n

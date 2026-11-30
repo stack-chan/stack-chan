@@ -1,0 +1,8 @@
+/.upstream/
+/build/
+/managed_components/
+/sdkconfig
+/sdkconfig.old
+/dependencies.lock
+/.wasm3/
+__pycache__/

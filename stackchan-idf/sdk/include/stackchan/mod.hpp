@@ -1,0 +1,331 @@
+#pragma once
+
+#include "mod_abi.h"
+#include <stddef.h>
+
+extern "C" __attribute__((import_module("stackchan"), import_name("call")))
+int32_t stackchan_call(uint32_t operation, void* bytes, uint32_t size);
+
+namespace stackchan {
+struct Unit {};
+namespace detail {
+template<class E> struct ResultState {
+    bool ok;
+    E error;
+    constexpr bool isOk() const { return ok; }
+    static constexpr ResultState success() { return {true,{}}; }
+    static constexpr ResultState failure(E e) { return {false,e}; }
+};
+template<> struct ResultState<sc_status> {
+    sc_status error;
+    constexpr bool isOk() const { return error == SC_OK; }
+    static constexpr ResultState success() { return {SC_OK}; }
+    static constexpr ResultState failure(sc_status e) { return {e}; }
+};
+}
+
+template<class T, class E = sc_status> class Result {
+    using State = detail::ResultState<E>;
+    State state_;
+    T value_;
+    constexpr Result(State state, T value) : state_(state), value_(value) {}
+public:
+    static constexpr Result ok(T value) { return {State::success(),value}; }
+    static constexpr Result err(E error) { return {State::failure(error),{}}; }
+    constexpr bool isOk() const { return state_.isOk(); }
+    constexpr bool isErr() const { return !isOk(); }
+    constexpr E error() const { return state_.error; }
+    constexpr T value() const { return value_; }
+
+    template<class Fn> auto andThen(Fn fn) const -> decltype(fn(value_)) {
+        return isOk() ? fn(value_) : decltype(fn(value_))::err(error());
+    }
+    template<class Fn> auto map(Fn fn) const -> Result<decltype(fn(value_)), E> {
+        using Next = Result<decltype(fn(value_)), E>;
+        return isOk() ? Next::ok(fn(value_)) : Next::err(error());
+    }
+    template<class OnOk, class OnError> decltype(auto) match(OnOk ok, OnError err) const {
+        if (isOk()) return ok(value_);
+        return err(error());
+    }
+    template<class Fn> auto mapErr(Fn fn) const -> Result<T, decltype(fn(state_.error))> {
+        using Next = Result<T, decltype(fn(state_.error))>;
+        return isOk() ? Next::ok(value_) : Next::err(fn(error()));
+    }
+};
+template<class T, class OnMissing>
+auto ensure(T* value, OnMissing missing) -> Result<T*, decltype(missing())> {
+    using Checked = Result<T*, decltype(missing())>;
+    return value ? Checked::ok(value) : Checked::err(missing());
+}
+using Status = Result<Unit>;
+struct Bytes { const uint8_t* data; uint32_t size; };
+struct Text {
+    const char* data = nullptr;
+    uint32_t size = 0;
+    constexpr Text() = default;
+    constexpr Text(const char* data, uint32_t size) : data(data), size(size) {}
+    template<size_t N> constexpr Text(const char (&literal)[N]) : data(literal), size(N - 1) {}
+};
+
+namespace detail {
+#ifdef __wasm__
+__attribute__((target("bulk-memory")))
+#endif
+inline void copy(void* destination, const void* source, uint32_t count) {
+    if (count) __builtin_memcpy(destination, source, count);
+}
+inline Status call(sc_operation op, void* data = nullptr, uint32_t size = 0) {
+    auto code = static_cast<sc_status>(stackchan_call(op, data, size));
+    return code == SC_OK ? Status::ok({}) : Status::err(code);
+}
+template<class T> Status write(sc_operation op, T value) { return call(op, &value, sizeof(T)); }
+template<class T> Result<T> read(sc_operation op) {
+    T value{};
+    return call(op, &value, sizeof(T)).map([&](Unit) { return value; });
+}
+inline Status text(sc_operation op, Text value) {
+    return call(op, const_cast<char*>(value.data), value.size);
+}
+}
+
+// A successful setup keeps its scope until MOD shutdown. Failed setup releases
+// earlier acquisitions in reverse order. Cleanup callbacks run on the MOD worker.
+template<size_t Capacity> class ModScope {
+    static_assert(Capacity > 0);
+    enum class State { open, closing, closed };
+    struct Entry { void (*close)(void*); void* resource; };
+    Entry entries_[Capacity]{};
+    size_t count_ = 0;
+    State state_ = State::open;
+public:
+    constexpr ModScope() = default;
+    ModScope(const ModScope&) = delete;
+    ModScope& operator=(const ModScope&) = delete;
+    Status own(void (*cleanup)(void*), void* resource = nullptr) {
+        if (!cleanup) return Status::err(SC_INVALID);
+        if (state_ == State::closed) {
+            cleanup(resource);
+            return Status::ok({});
+        }
+        if (count_ == Capacity) return Status::err(SC_LIMIT);
+        entries_[count_++] = {cleanup, resource};
+        return Status::ok({});
+    }
+    template<class Open, class MapError>
+    auto acquire(Open open, void (*cleanup)(void*), MapError mapError) -> decltype(open()) {
+        using Opened = decltype(open());
+        if (!cleanup) return Opened::err(mapError(SC_INVALID));
+        auto opened = open();
+        if (opened.isErr()) return opened;
+        auto registered = own(cleanup, opened.value());
+        if (registered.isErr()) {
+            cleanup(opened.value());
+            return Opened::err(mapError(registered.error()));
+        }
+        return opened;
+    }
+    template<class Open> auto acquire(Open open, void (*cleanup)(void*)) -> decltype(open()) {
+        return acquire(open, cleanup, [](sc_status cause) { return cause; });
+    }
+    void close() {
+        if (state_ != State::open) return;
+        state_ = State::closing;
+        while (count_) {
+            auto entry = entries_[--count_];
+            entry.close(entry.resource);
+        }
+        state_ = State::closed;
+    }
+};
+template<size_t N, class Run>
+auto withResourceScope(ModScope<N>& scope, Run run) -> decltype(run(scope)) {
+    auto result = run(scope);
+    if (result.isErr()) scope.close();
+    return result;
+}
+enum class Emotion : uint32_t { neutral, angry, sad, happy, sleepy, doubtful, cold, hot };
+enum class Eye : uint32_t { left, right };
+enum class Theme : uint8_t { primary, secondary };
+enum class NetworkState : uint32_t { connecting, connected, skipped, failed };
+using DrawerButton = sc_drawer_button;
+struct UI {
+    Status setDrawerButtons(const DrawerButton* buttons, uint32_t count) const;
+    template<size_t N> Status setDrawerButtons(const DrawerButton (&buttons)[N]) const {
+        return setDrawerButtons(buttons,N);
+    }
+    Status addDrawerButton(const DrawerButton& button) const;
+    Status removeDrawerButton(Text key) const;
+    Status openDrawer() const;
+    Status closeDrawer() const;
+    Status setHandAnimation(Text name) const { return detail::text(SC_HAND, name); }
+    Status playHandProp(Text name) const { return detail::text(SC_PROP, name); }
+    Status addEffect(Text name) const { return detail::text(SC_EFFECT, name); }
+    Status removeEffect() const { return detail::text(SC_EFFECT, {}); }
+    Status beginFrameWindow() const {
+        return detail::write(SC_FRAME_WINDOW, sc_frame_window{1,0,0,0,0,0});
+    }
+    Result<sc_frame_window> endFrameWindow() const {
+        return detail::read<sc_frame_window>(SC_FRAME_WINDOW);
+    }
+    Result<uint32_t> renderedFrames() const { return detail::read<uint32_t>(SC_RENDERED_FRAMES); }
+};
+struct Face {
+    Status setEmotion(Emotion value) const { return detail::write(SC_EMOTION, static_cast<uint32_t>(value)); }
+    Status setEyeOpen(Eye eye, float open) const { return detail::write(SC_EYE, sc_eye{static_cast<uint32_t>(eye), open}); }
+    Status setMouthOpen(float open) const { return detail::write(SC_MOUTH, open); }
+    Status setColor(Theme theme, uint8_t r, uint8_t g, uint8_t b) const {
+        return detail::write(SC_COLOR, sc_color{static_cast<uint8_t>(theme), r, g, b});
+    }
+};
+struct Motion {
+    Status setTorque(bool on) const { return detail::write(SC_TORQUE, uint32_t(on)); }
+    Status setPose(sc_pose pose) const { return detail::write(SC_POSE, pose); }
+};
+struct Lighting {
+    Status lightOn(uint8_t r, uint8_t g, uint8_t b, uint32_t ms=0, int32_t index=0, int32_t count=12) const {
+        return detail::write(SC_LIGHT_ON, sc_light{r,g,b,0,ms,index,count});
+    }
+    Status lightOff(int32_t index=0, int32_t count=12) const {
+        return detail::write(SC_LIGHT_OFF, sc_light{0,0,0,0,0,index,count});
+    }
+};
+
+namespace voice {
+template<size_t N> struct MonoPcm {
+    uint32_t sampleRate;
+    int16_t samples[N];
+};
+struct AudioRuntime {
+    Result<sc_voice_timing> timing() const { return detail::read<sc_voice_timing>(SC_VOICE_TIMING); }
+    Result<sc_audio_stats> playbackStats() const { return detail::read<sc_audio_stats>(SC_AUDIO_STATS); }
+    Status acquire(sc_budget budget) const { return detail::write(SC_AUDIO_ACQUIRE, budget); }
+    Status setInputEnabled(bool enabled) const { return detail::write(SC_AUDIO_INPUT, uint32_t(enabled)); }
+    Status setVolume(float gain) const { return detail::write(SC_AUDIO_VOLUME, gain); }
+    Status release() const { return detail::call(SC_AUDIO_RELEASE); }
+};
+struct Microphone {
+    AudioRuntime runtime;
+    template<size_t N> Status read(MonoPcm<N>& pcm) const {
+        return detail::call(SC_AUDIO_READ, &pcm, sizeof(uint32_t) + N * sizeof(int16_t));
+    }
+};
+struct Speaker {
+    AudioRuntime runtime;
+    // The first four bytes are writable scratch, followed by mono s16le PCM.
+    // Network receive buffers may supply an unaligned subspan.
+    Status writePacked(uint32_t sampleRate, uint8_t* frame, uint32_t frameBytes) const {
+        if (!frame || frameBytes < sizeof(sc_pcm) || (frameBytes & 1) ||
+            sampleRate < 8000 || sampleRate > 48000) return Status::err(SC_INVALID);
+        if (frameBytes > sizeof(sc_pcm) + 24000) return Status::err(SC_LIMIT);
+        if (frameBytes == sizeof(sc_pcm)) return Status::ok({});
+        __builtin_memcpy(frame,&sampleRate,sizeof(sampleRate));
+        return detail::call(SC_AUDIO_WRITE,frame,frameBytes);
+    }
+    template<size_t N> Status write(const MonoPcm<N>& pcm, size_t count = N) const {
+        if (count > N) return Status::err(SC_INVALID);
+        if (!count) return Status::ok({});
+        return detail::call(SC_AUDIO_WRITE, const_cast<MonoPcm<N>*>(&pcm), sizeof(uint32_t) + count * sizeof(int16_t));
+    }
+};
+}
+struct ConversationCapability {
+    Status say(Text text) const { return detail::text(SC_SAY, text); }
+};
+struct Audio : ConversationCapability { voice::Microphone microphone; voice::Speaker speaker; };
+
+// Each caller supplies storage large enough for its request. The host owns one
+// active response until close; neither the request nor the read buffer escapes.
+struct Http {
+    enum class Method : uint32_t { get, post };
+    template<size_t N> struct Request { sc_http_open header; uint8_t data[N]; };
+    template<size_t N> struct Chunk { sc_http_read header; uint8_t data[N]; };
+
+    template<size_t N>
+    Result<int32_t> open(Request<N>& request, Method method, Text url,
+                         Text contentType = {}, Text authorization = {}, Bytes body = {}) const {
+        uint64_t size = uint64_t(url.size) + contentType.size + authorization.size + body.size;
+        if (size > N) return Result<int32_t>::err(SC_LIMIT);
+        request.header = {uint32_t(method), url.size, contentType.size, authorization.size, body.size, 0};
+        uint32_t offset = 0;
+        auto append = [&](const void* data, uint32_t count) {
+            detail::copy(request.data + offset, data, count);
+            offset += count;
+        };
+        append(url.data, url.size);
+        append(contentType.data, contentType.size);
+        append(authorization.data, authorization.size);
+        append(body.data, body.size);
+        return detail::call(SC_HTTP_OPEN, &request, sizeof(request.header) + offset)
+            .map([&](Unit) { return request.header.status; });
+    }
+
+    template<size_t N> Result<Bytes> read(Chunk<N>& chunk) const {
+        static_assert(N > 0 && N <= 8192);
+        return detail::call(SC_HTTP_READ, &chunk, sizeof(chunk.header) + N)
+            .andThen([&](Unit) {
+                if (chunk.header.count > N) return Result<Bytes>::err(SC_IO);
+                return Result<Bytes>::ok({chunk.data, chunk.header.count});
+            });
+    }
+    template<size_t N> static Result<uint32_t> crc32(Chunk<N>& chunk, uint32_t count, uint32_t seed = 0) {
+        if (count > N) return Result<uint32_t>::err(SC_INVALID);
+        chunk.header.count = seed;
+        return detail::call(SC_CRC32, &chunk, sizeof(chunk.header) + count)
+            .map([&](Unit) { return chunk.header.count; });
+    }
+    Status close() const { return detail::call(SC_HTTP_CLOSE); }
+};
+struct Connectivity {
+    Http http;
+    Result<NetworkState> wait(uint32_t timeoutMs) const {
+        auto result = detail::call(SC_NETWORK_WAIT, &timeoutMs, sizeof(timeoutMs));
+        return result.map([&](Unit) { return static_cast<NetworkState>(timeoutMs); });
+    }
+    Result<NetworkState> network() const { return detail::read<NetworkState>(SC_NETWORK); }
+};
+struct Lifecycle {
+    Status schedule(uint32_t delayMs) const { return detail::write(SC_SCHEDULE, delayMs); }
+    Status cancelTimer() const { return schedule(0); }
+    Status close() const { return detail::call(SC_REQUEST_CLOSE); }
+};
+struct StackchanContext {
+    UI ui;
+    Face face;
+    Audio audio;
+    ConversationCapability conversation;
+    Motion motion;
+    Lighting lighting;
+    Connectivity connectivity;
+    Lifecycle lifecycle;
+};
+struct Mod {
+    Status (*onLaunch)();
+    Status (*onContextCreated)(StackchanContext&);
+    Status (*onTouchEnded)(StackchanContext&);
+    Status (*onClose)(StackchanContext&);
+    Status (*onDrawerAction)(StackchanContext&, uint16_t) = nullptr;
+    Status (*onTimer)(StackchanContext&) = nullptr;
+};
+inline sc_status dispatch(Mod mod, uint32_t event) {
+    static StackchanContext ctx;
+    if (event > SC_DRAWER_ACTION_BASE && event <= SC_DRAWER_ACTION_BASE + 65535)
+        return mod.onDrawerAction ? mod.onDrawerAction(ctx,uint16_t(event - SC_DRAWER_ACTION_BASE)).error() : SC_OK;
+    switch (event) {
+        case SC_LAUNCH: return mod.onLaunch ? mod.onLaunch().error() : SC_OK;
+        case SC_CONTEXT_CREATED: return mod.onContextCreated ? mod.onContextCreated(ctx).error() : SC_OK;
+        case SC_TOUCH_ENDED: return mod.onTouchEnded ? mod.onTouchEnded(ctx).error() : SC_OK;
+        case SC_TIMER: return mod.onTimer ? mod.onTimer(ctx).error() : SC_OK;
+        case SC_CLOSE: return mod.onClose ? mod.onClose(ctx).error() : SC_OK;
+        default: return SC_INVALID;
+    }
+}
+}
+
+#define STACKCHAN_MOD(definition) \
+    extern "C" __attribute__((export_name("stackchan_abi_version"))) int32_t stackchan_abi_version() { return 1; } \
+    extern "C" __attribute__((export_name("stackchan_event"))) int32_t stackchan_event(uint32_t event) { \
+        return stackchan::dispatch(definition, event); \
+    }
+
+#include "drawer.hpp"

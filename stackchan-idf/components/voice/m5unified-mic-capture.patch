@@ -1,0 +1,31 @@
+--- a/src/utility/Mic_Class.cpp
++++ b/src/utility/Mic_Class.cpp
+@@ -23,6 +23,9 @@
+ #if __has_include(<sdkconfig.h>)
+ #include <sdkconfig.h>
+ #include <esp_log.h>
++#if defined(CONFIG_IDF_TARGET_ESP32S3)
++extern "C" void stackchan_mic_block_complete(void*) __attribute__((weak));
++#endif
+ #include <math.h>
+ 
+ #if defined ( CONFIG_IDF_TARGET_ESP32C3 ) || defined ( CONFIG_IDF_TARGET_ESP32C6 ) || defined ( CONFIG_IDF_TARGET_ESP32H2 ) || defined ( CONFIG_IDF_TARGET_ESP32S3 ) || defined ( CONFIG_IDF_TARGET_ESP32P4 )
+@@ -693,6 +696,9 @@
+         dst_remain -= output_num;
+         if ((int32_t)dst_remain <= 0)
+         {
++#if defined(CONFIG_IDF_TARGET_ESP32S3)
++          if (stackchan_mic_block_complete) stackchan_mic_block_complete(current_rec->data);
++#endif
+           current_rec->length = 0;
+           break;
+         }
+@@ -754,6 +760,8 @@
+       do { vTaskDelay(1); } while (_task_handle);
+     }
+ 
++    _rec_info[0] = {};
++    _rec_info[1] = {};
+     if (_cb_set_enabled) { _cb_set_enabled(_cb_set_enabled_args, false); }
+     _i2s_driver_uninstall(_cfg.i2s_port);
+   }

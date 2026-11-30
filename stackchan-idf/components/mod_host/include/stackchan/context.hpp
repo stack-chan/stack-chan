@@ -1,0 +1,139 @@
+#pragma once
+
+#include "stackchan/voice.hpp"
+#include "stackchan/speech.hpp"
+#include "stackchan/robot_io.hpp"
+#include "stackchan/expression.hpp"
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <mutex>
+#include <functional>
+#include <string_view>
+
+namespace stackchan {
+namespace expression { class DrawerModel; }
+
+enum class Theme { primary, secondary };
+enum class Eye { left, right };
+
+struct Animation {
+    std::array<char, 40> name{};
+    uint32_t startMs{};
+    std::string_view key() const { return name.data(); }
+};
+struct Frame {
+    uint16_t primary = 0xffff, secondary = 0;
+    float leftEye = 1, rightEye = 1, mouth = 0;
+    Emotion emotion = Emotion::neutral;
+    Animation hand, prop, effect;
+};
+
+struct FrameTiming {
+    uint32_t frames{};
+    uint64_t elapsedUs{}, firstUs{}, lastUs{}, maxGapUs{};
+};
+
+class ExpressionState {
+    mutable std::mutex mutex_;
+    Frame frame_;
+    std::atomic<uint32_t> renderedFrames_{};
+    bool measuring_ = false;
+    uint64_t windowStart_{};
+    FrameTiming timing_{};
+    static uint64_t nowUs() {
+        using namespace std::chrono;
+        return duration_cast<microseconds>(steady_clock::now().time_since_epoch()).count();
+    }
+    bool select(Animation Frame::* layer, std::string_view name) {
+        Animation value;
+        if (name.size() >= value.name.size() || name.find('\0') != name.npos) return false;
+        std::copy(name.begin(), name.end(), value.name.begin());
+        value.startMs = nowMs();
+        std::lock_guard guard(mutex_);
+        frame_.*layer = value;
+        return true;
+    }
+public:
+    static uint32_t nowMs() {
+        using namespace std::chrono;
+        return static_cast<uint32_t>(duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count());
+    }
+    void framePresented() {
+        ++renderedFrames_;
+        std::lock_guard guard(mutex_);
+        if (!measuring_) return;
+        const auto offset = nowUs() - windowStart_;
+        if (timing_.frames) timing_.maxGapUs = std::max(timing_.maxGapUs, offset - timing_.lastUs);
+        else timing_.firstUs = offset;
+        timing_.lastUs = offset;
+        ++timing_.frames;
+    }
+    void beginFrameWindow() {
+        std::lock_guard guard(mutex_);
+        timing_ = {};
+        windowStart_ = nowUs();
+        measuring_ = true;
+    }
+    bool endFrameWindow(FrameTiming& result) {
+        std::lock_guard guard(mutex_);
+        if (!measuring_) return false;
+        measuring_ = false;
+        timing_.elapsedUs = nowUs() - windowStart_;
+        result = timing_;
+        return true;
+    }
+    uint32_t renderedFrames() const { return renderedFrames_.load(); }
+    void reset() { std::lock_guard guard(mutex_); frame_ = Frame{}; measuring_ = false; }
+    Frame snapshot() const { std::lock_guard guard(mutex_); return frame_; }
+    bool setHandAnimation(std::string_view key) { return select(&Frame::hand, key); }
+    bool playHandProp(std::string_view key) { return select(&Frame::prop, key); }
+    bool addEffect(std::string_view key) { return select(&Frame::effect, key); }
+    void removeEffect() { select(&Frame::effect, {}); }
+    void setEmotion(Emotion emotion) { std::lock_guard guard(mutex_); frame_.emotion = emotion; }
+    void setEyeOpen(Eye eye, float value) {
+        if (!std::isfinite(value)) return;
+        std::lock_guard guard(mutex_);
+        (eye == Eye::left ? frame_.leftEye : frame_.rightEye) = std::clamp(value, 0.f, 1.f);
+    }
+    void setMouthOpen(float value) {
+        if (!std::isfinite(value)) return;
+        std::lock_guard guard(mutex_);
+        frame_.mouth = std::clamp(value, 0.f, 1.f);
+    }
+    void setColor(Theme key, uint8_t r, uint8_t g, uint8_t b) {
+        uint16_t color = (r >> 3) << 11 | (g >> 2) << 5 | (b >> 3);
+        std::lock_guard guard(mutex_);
+        (key == Theme::primary ? frame_.primary : frame_.secondary) = color;
+    }
+};
+
+enum class NetworkState { connecting, connected, skipped, failed };
+struct Connectivity { const std::atomic<NetworkState>& network; };
+struct TouchInput { std::function<void()> onTouchEnded; };
+struct Input { TouchInput touch; };
+struct ConversationCapability {
+    voice::Speaker speaker;
+    voice::Status say(std::string_view kana) const { return speech::say(speaker, kana); }
+};
+struct Audio {
+    voice::Microphone microphone;
+    voice::Speaker speaker;
+    voice::Status say(std::string_view kana) const { return speech::say(speaker, kana); }
+};
+struct StackchanContext {
+    ExpressionState& face;
+    ExpressionState& ui;
+    Audio audio;
+    Connectivity connectivity;
+    Input input{};
+    robot_io::Motion* motion{};
+    robot_io::Lighting* lighting{};
+    ConversationCapability conversation{audio.speaker};
+    expression::DrawerModel* drawer{};
+};
+
+} // namespace stackchan

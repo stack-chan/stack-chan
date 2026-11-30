@@ -1,0 +1,52 @@
+#pragma once
+
+#include <cstdint>
+#include <optional>
+#include <string_view>
+
+namespace stackchan {
+enum class Emotion { neutral, angry, sad, happy, sleepy, doubtful, cold, hot };
+}
+
+namespace stackchan::expression {
+
+struct Surface {
+    uint16_t *pixels;
+    int width, height, stride;
+    int originX = 0, originY = 0;
+};
+
+struct Point {
+    int16_t x, y;
+};
+struct Palette {
+    uint16_t primary = 0xffff, secondary = 0;
+};
+enum class HandShape : uint8_t { fist, point, peace, open, sideOpen };
+struct HandState {
+    HandShape shape;
+    Point position;
+    float rotation; // Clockwise radians.
+};
+struct HandPairState {
+    std::optional<HandState> left, right;
+};
+
+struct EyeGaze {
+    float x = 0, y = 0;
+};
+struct FaceMotion {
+    EyeGaze left, right;
+    int16_t breathOffset = 0;
+};
+void drawFace(Surface, Emotion, float leftOpen, float rightOpen, float mouthOpen, Palette = {},
+              FaceMotion = {});
+bool drawDrawerIcon(Surface, std::string_view name, Point topLeft, bool enabled = true);
+
+void drawHandPose(Surface, const HandPairState &, Palette = {});
+bool drawHandAnimation(Surface, std::string_view name, uint32_t elapsedMs, Palette = {});
+bool drawHandProp(Surface, std::string_view name, uint32_t elapsedMs, Palette = {},
+                  std::optional<Point> position = {});
+bool drawEmoticon(Surface, std::string_view name, uint32_t elapsedMs);
+
+} // namespace stackchan::expression

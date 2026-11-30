@@ -1,0 +1,41 @@
+#pragma once
+
+#include <cstdint>
+#include <optional>
+#include <string_view>
+
+namespace stackchan::board {
+class Board;
+}
+namespace stackchan::robot_io {
+struct Rotation {
+    double y = 0, p = 0, r = 0;
+};
+struct Pose {
+    Rotation rotation;
+};
+
+class Motion {
+  public:
+    virtual bool setTorque(bool enabled) = 0;
+    virtual bool setPose(Pose pose, double seconds = .5) = 0;
+    virtual std::optional<Pose> getPose() = 0;
+    virtual ~Motion() = default;
+};
+
+class Lighting {
+  public:
+    virtual bool lightOn(std::string_view name, uint8_t r, uint8_t g, uint8_t b, uint32_t durationMs = 0,
+                         int index = 0, int count = 12) = 0;
+    virtual bool lightOff(std::string_view name, int index = 0, int count = 12) = 0;
+    virtual bool lightBlink(std::string_view name, uint8_t r, uint8_t g, uint8_t b, uint32_t durationMs,
+                            int index = 0, int count = 12) = 0;
+    virtual bool lightRainbow(std::string_view name, int index = 0, int count = 12) = 0;
+    virtual ~Lighting() = default;
+};
+struct Capabilities {
+    Motion *motion = nullptr;
+    Lighting *lighting = nullptr;
+};
+Capabilities open(board::Board &board);
+} // namespace stackchan::robot_io

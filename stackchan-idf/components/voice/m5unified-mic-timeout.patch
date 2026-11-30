@@ -1,0 +1,19 @@
+diff --git a/src/utility/Mic_Class.cpp b/src/utility/Mic_Class.cpp
+--- a/src/utility/Mic_Class.cpp
++++ b/src/utility/Mic_Class.cpp
+@@ -772,7 +772,14 @@
+ 
+     if (!begin()) { return false; }
+     if (array_len == 0) { return true; }
+-    while (_rec_info[_rec_flip].length) { xSemaphoreTake(_task_semaphore, 1); }
++    // A stalled capture worker must not hold the MOD worker or its audio lease forever.
++    const TickType_t started = xTaskGetTickCount();
++    while (_rec_info[_rec_flip].length) {
++      if (xTaskGetTickCount() - started >= pdMS_TO_TICKS(2000)) {
++        return false;
++      }
++      xSemaphoreTake(_task_semaphore, 1);
++    }
+     _rec_info[_rec_flip] = info;
+     if (this->_task_handle)
+     {

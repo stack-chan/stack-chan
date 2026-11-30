@@ -1,0 +1,54 @@
+--- a/src/utility/Speaker_Class.cpp
++++ b/src/utility/Speaker_Class.cpp
+@@ -42,6 +42,12 @@
+ #endif
+ 
+ #include <math.h>
++
++#if defined(CONFIG_IDF_TARGET_ESP32S3)
++extern "C" void stackchan_speaker_feed(const int16_t*, size_t, uint32_t, unsigned) __attribute__((weak));
++extern "C" void stackchan_speaker_slot_released(void) __attribute__((weak));
++extern "C" void stackchan_speaker_silence(void) __attribute__((weak));
++#endif
+ 
+ namespace m5
+ {
+@@ -556,6 +562,9 @@
+           {
+             size_t write_bytes;
+             _i2s_write(i2s_port, sound_buf32, dma_buf_len * sizeof(int32_t), &write_bytes, portMAX_DELAY);
++#if defined(CONFIG_IDF_TARGET_ESP32S3)
++            if (write_bytes && stackchan_speaker_silence) stackchan_speaker_silence();
++#endif
+           }
+ 
+           if (!retry)
+@@ -644,6 +653,9 @@
+           ch_info->flip = !ch_info->flip;
+ #if !defined (SDL_h_)
+           xSemaphoreGive(self->_task_semaphore);
++#if defined(CONFIG_IDF_TARGET_ESP32S3)
++          if (stackchan_speaker_slot_released) stackchan_speaker_slot_released();
++#endif
+ #endif
+           std::swap(current_wav, next_wav);
+ 
+@@ -884,10 +896,17 @@
+         size_t data_bytes = data_length * sizeof(int16_t) << self->_cfg.buzzer;
+         _i2s_write(i2s_port, sound_buf32, data_bytes, &write_bytes, 0);
+         if (write_bytes < data_bytes) {
++          size_t tail_bytes = 0;
+           auto sb8 = (uint8_t*)sound_buf32;
+-          _i2s_write(i2s_port, &sb8[write_bytes], data_bytes - write_bytes, &write_bytes, portMAX_DELAY);
++          _i2s_write(i2s_port, &sb8[write_bytes], data_bytes - write_bytes, &tail_bytes, portMAX_DELAY);
++          write_bytes += tail_bytes;
+           buf_cnt = self->_cfg.dma_buf_count;
+         }
++#if defined(CONFIG_IDF_TARGET_ESP32S3)
++        if (stackchan_speaker_feed && !self->_cfg.buzzer && !self->_cfg.use_dac)
++          stackchan_speaker_feed((const int16_t*)sound_buf32, write_bytes / sizeof(int16_t),
++                                 (spk_sample_rate_x256 + 128) >> 8, out_stereo ? 2 : 1);
++#endif
+ #endif
+       }
+     }

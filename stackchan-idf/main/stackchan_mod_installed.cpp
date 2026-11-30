@@ -1,0 +1,351 @@
+#include "stackchan_mod_installed.hpp"
+#include "stackchan/drawer_model.hpp"
+#include <esp_log.h>
+#include <cstring>
+#include <memory>
+#include <new>
+#include <chrono>
+#include <thread>
+#ifdef ESP_PLATFORM
+#include <esp_rom_crc.h>
+#include <esp_timer.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
+#endif
+
+using namespace stackchan;
+namespace {
+#if CONFIG_STACKCHAN_TRACE_PLAYBACK_RENDER
+int64_t readUs{}, writeUs{}, transferStartUs{};
+struct MeasureCall {
+    int64_t& total;
+    int64_t start = esp_timer_get_time();
+    ~MeasureCall() { total += esp_timer_get_time() - start; }
+};
+#endif
+int32_t status(voice::Status result) {
+    auto* error = std::get_if<voice::Failure>(&result);
+    if (!error) return SC_OK;
+    switch (*error) {
+    case voice::Failure::device_busy: return SC_BUSY;
+    case voice::Failure::resource_exhausted: return SC_LIMIT;
+    case voice::Failure::unsupported_capability: return SC_UNAVAILABLE;
+    default: return SC_IO;
+    }
+}
+template<class T>
+bool read(const uint8_t* data, uint32_t size, T& value) {
+    if (size != sizeof(value)) return false;
+    std::memcpy(&value, data, sizeof(value));
+    return true;
+}
+}
+
+mod_loader::Installed InstalledMod::start() {
+    if (available_ || active_) close();
+    auto installed = mod_loader::openInstalled(module_, dispatch, this);
+    if (installed == mod_loader::Installed::empty) return installed;
+    if (installed == mod_loader::Installed::loaded && module_.event(SC_LAUNCH)) {
+        available_ = true;
+        if (module_.event(SC_CONTEXT_CREATED)) {
+            active_ = true;
+            if (closeRequested_) close();
+            return installed;
+        }
+    }
+    ESP_LOGE("stackchan", "MOD load or initialization failed: %s", module_.error());
+    release();
+    return mod_loader::Installed::invalid;
+}
+void InstalledMod::touchEnded(uint32_t event) {
+    if (active_ && !module_.event(event)) {
+        ESP_LOGE("stackchan", "MOD event %lu failed: %s", static_cast<unsigned long>(event), module_.error());
+        release();
+    } else if (closeRequested_) close();
+}
+std::optional<uint32_t> InstalledMod::timerDelayMs() const {
+    if (!active_ || !timer_) return {};
+    auto delay = std::chrono::ceil<std::chrono::milliseconds>(*timer_ - std::chrono::steady_clock::now());
+    return delay.count() <= 0 ? 0u : static_cast<uint32_t>(delay.count());
+}
+
+void InstalledMod::fireTimer() {
+    auto delay = timerDelayMs();
+    if (delay && *delay == 0) {
+        timer_.reset();
+#if CONFIG_STACKCHAN_TRACE_PLAYBACK_RENDER
+        const auto serial = ++timerSerial_;
+        const bool traced = traceDialogue_;
+        if (traced) ESP_LOGI("mod-calls", "timer=%lu enter stack_min=%u", (unsigned long)serial,
+                             (unsigned)uxTaskGetStackHighWaterMark(nullptr));
+#endif
+        touchEnded(SC_TIMER);
+#if CONFIG_STACKCHAN_TRACE_PLAYBACK_RENDER
+        if (traced || traceDialogue_)
+            ESP_LOGI("mod-calls", "timer=%lu leave active=%u pending=%u stack_min=%u",
+                     (unsigned long)serial, (unsigned)active_, (unsigned)timer_.has_value(),
+                     (unsigned)uxTaskGetStackHighWaterMark(nullptr));
+#endif
+    }
+}
+
+void InstalledMod::close() {
+    if (active_) module_.event(SC_CLOSE);
+    release();
+}
+void InstalledMod::release() {
+    active_ = available_ = closeRequested_ = false;
+    timer_.reset();
+    http_.close();
+    if (audioOwned_) ctx_.audio.speaker.runtime.release();
+    if (torqueOwned_) ctx_.motion->setTorque(false);
+    if (lightsOwned_) ctx_.lighting->lightOff("head");
+    audioOwned_ = torqueOwned_ = lightsOwned_ = false;
+    ctx_.ui.reset();
+    if (ctx_.drawer) ctx_.drawer->reset();
+    module_.close();
+}
+int32_t InstalledMod::dispatch(void* self, uint32_t op, uint8_t* data, uint32_t size) {
+    auto& mod = *static_cast<InstalledMod*>(self);
+#if CONFIG_STACKCHAN_TRACE_PLAYBACK_RENDER
+    if (op == SC_AUDIO_ACQUIRE) mod.sawCapture_ = mod.traceDialogue_ = false;
+    if (op == SC_AUDIO_READ) mod.sawCapture_ = true;
+    if (op == SC_AUDIO_WRITE) mod.traceDialogue_ = false;
+    if (op == SC_HTTP_OPEN && mod.sawCapture_) mod.traceDialogue_ = true;
+    const bool traced = mod.traceDialogue_ && (op == SC_HTTP_OPEN || op == SC_HTTP_READ ||
+                        op == SC_HTTP_CLOSE || op == SC_VOICE_TIMING || op == SC_SCHEDULE);
+    if (traced) ESP_LOGI("mod-calls", "timer=%lu op=%u enter bytes=%u stack_min=%u",
+                         (unsigned long)mod.timerSerial_, (unsigned)op, (unsigned)size,
+                         (unsigned)uxTaskGetStackHighWaterMark(nullptr));
+#endif
+    const auto status = mod.call(op, data, size);
+#if CONFIG_STACKCHAN_TRACE_PLAYBACK_RENDER
+    if (traced) {
+        int32_t detail = 0;
+        if (status == SC_OK && op == SC_HTTP_OPEN && size >= sizeof(sc_http_open)) {
+            sc_http_open header;
+            std::memcpy(&header, data, sizeof(header));
+            detail = header.status;
+        } else if (status == SC_OK && (op == SC_HTTP_READ || op == SC_SCHEDULE) && size >= sizeof(detail))
+            std::memcpy(&detail, data, sizeof(detail));
+        ESP_LOGI("mod-calls", "timer=%lu op=%u leave status=%d detail=%d stack_min=%u",
+                 (unsigned long)mod.timerSerial_, (unsigned)op, (int)status, (int)detail,
+                 (unsigned)uxTaskGetStackHighWaterMark(nullptr));
+    }
+#endif
+    return status;
+}
+int32_t InstalledMod::transfer(bool record, uint8_t* data, uint32_t size) {
+    if (!audioOwned_) return SC_UNAVAILABLE;
+    if (size <= sizeof(sc_pcm) || (size % 2) || size > 24000 + sizeof(sc_pcm)) return SC_INVALID;
+    sc_pcm header{};
+    std::memcpy(&header, data, sizeof(header));
+    size_t count = (size - sizeof(header)) / sizeof(int16_t);
+    // A guest may place the header or samples at any byte offset.
+    std::unique_ptr<int16_t[]> pcm(new (std::nothrow) int16_t[count]);
+    if (!pcm) return SC_LIMIT;
+    auto* samples = data + sizeof(header);
+    auto format = voice::PcmFormat{header.sample_rate, 1};
+    if (!record) {
+        std::memcpy(pcm.get(), samples, count * sizeof(int16_t));
+        return status(ctx_.audio.speaker.write(format, pcm.get(), count));
+    }
+    auto result = status(ctx_.audio.microphone.read(format, pcm.get(), count));
+    if (result == SC_OK) std::memcpy(samples, pcm.get(), count * sizeof(int16_t));
+    return result;
+}
+
+int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
+    if (!available_) return SC_UNAVAILABLE;
+    const auto text = std::string_view(size ? reinterpret_cast<const char*>(data) : "", size);
+    uint32_t value{};
+    float gain{};
+    auto& audio = ctx_.audio.speaker.runtime;
+    switch (op) {
+    case SC_HAND: return ctx_.ui.setHandAnimation(text) ? SC_OK : SC_INVALID;
+    case SC_PROP: return ctx_.ui.playHandProp(text) ? SC_OK : SC_INVALID;
+    case SC_EFFECT: return ctx_.ui.addEffect(text) ? SC_OK : SC_INVALID;
+    case SC_EMOTION:
+        if (!read(data, size, value) || value > unsigned(Emotion::hot)) return SC_INVALID;
+        ctx_.face.setEmotion(Emotion(value));
+        return SC_OK;
+    case SC_EYE: {
+        sc_eye eye;
+        if (!read(data,size,eye) || eye.eye > 1 || !std::isfinite(eye.open)) return SC_INVALID;
+        ctx_.face.setEyeOpen(Eye(eye.eye),eye.open);
+        return SC_OK;
+    }
+    case SC_MOUTH:
+        if (!read(data,size,gain) || !std::isfinite(gain)) return SC_INVALID;
+        ctx_.face.setMouthOpen(gain);
+        return SC_OK;
+    case SC_COLOR: {
+        sc_color color;
+        if (!read(data,size,color) || color.theme > 1) return SC_INVALID;
+        ctx_.face.setColor(Theme(color.theme),color.r,color.g,color.b);
+        return SC_OK;
+    }
+    case SC_NETWORK:
+    case SC_RENDERED_FRAMES:
+        if (size != sizeof(value)) return SC_INVALID;
+        value = op == SC_NETWORK ? uint32_t(ctx_.connectivity.network.load()) : ctx_.ui.renderedFrames();
+        std::memcpy(data,&value,size);
+        return SC_OK;
+    case SC_NETWORK_WAIT: {
+        if (!read(data,size,value) || value > 60000) return SC_INVALID;
+        auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(value);
+        while (ctx_.connectivity.network.load() == NetworkState::connecting &&
+               std::chrono::steady_clock::now() < until) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        }
+        value = uint32_t(ctx_.connectivity.network.load());
+        std::memcpy(data, &value, size);
+        return SC_OK;
+    }
+    case SC_CRC32:
+        if (size < sizeof(value) || size > 8192 + sizeof(value)) return SC_INVALID;
+        std::memcpy(&value, data, sizeof(value));
+#ifdef ESP_PLATFORM
+        value = esp_rom_crc32_le(value, data + sizeof(value), size - sizeof(value));
+#else
+        value = ~value;
+        for (uint32_t i = sizeof(value); i < size; ++i) {
+            value ^= data[i];
+            for (int bit = 0; bit < 8; ++bit) value = (value >> 1) ^ ((value & 1) ? 0xedb88320u : 0);
+        }
+        value = ~value;
+#endif
+        std::memcpy(data, &value, sizeof(value));
+        return SC_OK;
+    case SC_SAY:
+        if (size > 4096) return SC_LIMIT;
+        return status(ctx_.conversation.say(text));
+    case SC_VOICE_TIMING: {
+        if (size != sizeof(sc_voice_timing)) return SC_INVALID;
+        const auto t = audio.timing();
+        const sc_voice_timing result{t.nowUs,t.lastInputUs,t.firstOutputUs,t.replyFirstFrameUs,
+                                     t.replyLastFrameUs,t.replyMaxFrameGapUs,t.replyFrames,0};
+        std::memcpy(data, &result, sizeof(result));
+        return SC_OK;
+    }
+    case SC_AUDIO_STATS: {
+        if (size != sizeof(sc_audio_stats)) return SC_INVALID;
+        const auto stats = audio.playbackStats();
+        const sc_audio_stats report{stats.submittedFrames, stats.outputFrames, stats.outputSampleRate,
+                                    stats.underruns, stats.longestGapUs, stats.outputLevelQ15, stats.peakLevelQ15};
+        std::memcpy(data, &report, sizeof(report));
+        return SC_OK;
+    }
+    case SC_AUDIO_ACQUIRE: {
+        if (audioOwned_) return SC_BUSY;
+        sc_budget budget;
+        if (!read(data,size,budget) || !budget.bytes || !budget.milliseconds) return SC_INVALID;
+        if (budget.bytes > 24000) return SC_LIMIT;
+        auto code = status(audio.acquire({budget.milliseconds,budget.bytes}));
+        audioOwned_ = code == SC_OK;
+#if CONFIG_STACKCHAN_TRACE_PLAYBACK_RENDER
+        if (audioOwned_) {
+            readUs = writeUs = 0;
+            transferStartUs = esp_timer_get_time();
+        }
+#endif
+        return code;
+    }
+    case SC_AUDIO_INPUT:
+        if (!read(data,size,value) || value > 1) return SC_INVALID;
+        return audioOwned_ ? status(audio.setInputEnabled(value)) : SC_UNAVAILABLE;
+    case SC_AUDIO_VOLUME:
+        if (!read(data,size,gain) || !(gain >= 0 && gain <= 1)) return SC_INVALID;
+        return audioOwned_ ? status(audio.setVolume(gain)) : SC_UNAVAILABLE;
+    case SC_AUDIO_READ: return transfer(true,data,size);
+    case SC_AUDIO_WRITE: {
+#if CONFIG_STACKCHAN_TRACE_PLAYBACK_RENDER
+        MeasureCall measure{writeUs};
+#endif
+        return transfer(false,data,size);
+    }
+    case SC_AUDIO_RELEASE: {
+        if (size) return SC_INVALID;
+        if (!audioOwned_) return SC_OK;
+        audioOwned_ = false;
+#if CONFIG_STACKCHAN_TRACE_PLAYBACK_RENDER
+        auto drainStart = esp_timer_get_time();
+#endif
+        auto result = status(audio.release());
+#if CONFIG_STACKCHAN_TRACE_PLAYBACK_RENDER
+        ESP_LOGI("voice-render", "lease_us=%lld read_us=%lld write_us=%lld drain_us=%lld",
+            esp_timer_get_time() - transferStartUs, readUs, writeUs, esp_timer_get_time() - drainStart);
+#endif
+        return result;
+    }
+    case SC_TORQUE:
+        if (!read(data,size,value) || value > 1) return SC_INVALID;
+        if (!ctx_.motion) return SC_UNAVAILABLE;
+        if (!ctx_.motion->setTorque(value)) return SC_IO;
+        torqueOwned_ = value != 0;
+        return SC_OK;
+    case SC_POSE: {
+        sc_pose p;
+        if (!read(data,size,p)) return SC_INVALID;
+        if (!ctx_.motion) return SC_UNAVAILABLE;
+        return ctx_.motion->setPose({{p.yaw,p.pitch,p.roll}},p.seconds) ? SC_OK : SC_IO;
+    }
+    case SC_LIGHT_ON:
+    case SC_LIGHT_OFF: {
+        sc_light light;
+        if (!read(data,size,light)) return SC_INVALID;
+        if (!ctx_.lighting) return SC_UNAVAILABLE;
+        if (op == SC_LIGHT_OFF) return ctx_.lighting->lightOff("head",light.index,light.count) ? SC_OK : SC_IO;
+        lightsOwned_ = true;
+        return ctx_.lighting->lightOn("head",light.r,light.g,light.b,light.duration_ms,light.index,light.count) ? SC_OK : SC_IO;
+    }
+    case SC_HTTP_OPEN: return http_.open(data,size);
+    case SC_HTTP_READ: {
+#if CONFIG_STACKCHAN_TRACE_PLAYBACK_RENDER
+        MeasureCall measure{readUs};
+#endif
+        return http_.read(data,size);
+    }
+    case SC_HTTP_CLOSE:
+        if (size) return SC_INVALID;
+        http_.close();
+        return SC_OK;
+    case SC_DRAWER_SET:
+    case SC_DRAWER_ADD:
+    case SC_DRAWER_REMOVE:
+    case SC_DRAWER_OPEN:
+    case SC_DRAWER_CLOSE:
+        if (!ctx_.drawer) return SC_UNAVAILABLE;
+        if (op == SC_DRAWER_SET) return ctx_.drawer->setDrawerButtons(data, size) ? SC_OK : SC_INVALID;
+        if (op == SC_DRAWER_ADD) return ctx_.drawer->addDrawerButton(data, size) ? SC_OK : SC_INVALID;
+        if (op == SC_DRAWER_REMOVE) return ctx_.drawer->removeDrawerButton(text) ? SC_OK : SC_INVALID;
+        if (size) return SC_INVALID;
+        if (op == SC_DRAWER_OPEN) ctx_.drawer->openDrawer();
+        else ctx_.drawer->closeDrawer();
+        return SC_OK;
+    case SC_FRAME_WINDOW: {
+        sc_frame_window window{};
+        if (!read(data,size,window)) return SC_INVALID;
+        if (window.command == 1) {
+            ctx_.ui.beginFrameWindow();
+            return SC_OK;
+        }
+        if (window.command) return SC_INVALID;
+        FrameTiming timing;
+        if (!ctx_.ui.endFrameWindow(timing)) return SC_UNAVAILABLE;
+        window = {0, timing.frames, timing.elapsedUs, timing.firstUs, timing.lastUs, timing.maxGapUs};
+        std::memcpy(data, &window, sizeof(window));
+        return SC_OK;
+    }
+    case SC_SCHEDULE:
+        if (!read(data,size,value) || value > 86400000) return SC_INVALID;
+        if (value) timer_ = std::chrono::steady_clock::now() + std::chrono::milliseconds(value);
+        else timer_.reset();
+        return SC_OK;
+    case SC_REQUEST_CLOSE:
+        if (size) return SC_INVALID;
+        closeRequested_ = true;
+        return SC_OK;
+    default: return SC_UNAVAILABLE;
+    }
+}

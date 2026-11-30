@@ -1,0 +1,28 @@
+cmake_minimum_required(VERSION 3.22)
+project(installed_mod_test LANGUAGES C CXX)
+set(root "${CMAKE_CURRENT_LIST_DIR}/../..")
+set(components "${root}/components")
+add_subdirectory("${root}/.wasm3/source" wasm3 EXCLUDE_FROM_ALL)
+add_subdirectory("${components}/speech/tests" speech EXCLUDE_FROM_ALL)
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+set(expression "${components}/expression")
+set(assets "${expression}/sprites.bin" "${expression}/drawer_font.bin")
+set(embedded "${CMAKE_CURRENT_BINARY_DIR}/embedded_assets.c")
+add_custom_command(OUTPUT "${embedded}"
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/embed.py" "${embedded}" ${assets}
+    DEPENDS ${assets} "${CMAKE_CURRENT_LIST_DIR}/embed.py" VERBATIM)
+add_executable(installed_mod_test "${embedded}" "${expression}/drawer_model.cpp" "${expression}/expression.cpp" harness.cpp "${root}/main/stackchan_mod_installed.cpp"
+    "${components}/mod_loader/mod_loader.cpp" "${components}/voice/voice.cpp"
+    "${components}/speech/formant_tts.cpp")
+target_compile_features(installed_mod_test PRIVATE cxx_std_20)
+target_include_directories(installed_mod_test PRIVATE ports "${root}/main"
+    "${components}/mod_loader/include" "${components}/mod_host/include" "${components}/voice/include"
+    "${components}/speech/include" "${components}/expression/include" "${components}/robot_io/include"
+    "${root}/sdk/include")
+target_compile_definitions(m3 PRIVATE d_m3HasGasMetering=1 d_m3MaxLinearMemoryPages=8 d_m3MaxNativeStack=16384)
+target_link_libraries(installed_mod_test PRIVATE jtts m3)
+if(MSVC)
+    target_compile_options(installed_mod_test PRIVATE /UNDEBUG)
+else()
+    target_compile_options(installed_mod_test PRIVATE -UNDEBUG)
+endif()

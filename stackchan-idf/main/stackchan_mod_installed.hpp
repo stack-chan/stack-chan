@@ -1,0 +1,31 @@
+#pragma once
+#include "stackchan/context.hpp"
+#include "stackchan/mod_loader.hpp"
+#include "stackchan_mod_http.hpp"
+#include <chrono>
+
+class InstalledMod {
+public:
+    explicit InstalledMod(stackchan::StackchanContext& context) : ctx_(context) {}
+    ~InstalledMod() { close(); }
+    stackchan::mod_loader::Installed start();
+    void touchEnded(uint32_t event = SC_TOUCH_ENDED);
+    void close();
+    std::optional<uint32_t> timerDelayMs() const;
+    void fireTimer();
+
+private:
+    static int32_t dispatch(void*, uint32_t, uint8_t*, uint32_t);
+    int32_t call(uint32_t op, uint8_t* data, uint32_t size);
+    int32_t transfer(bool record, uint8_t* data, uint32_t size);
+    void release();
+    stackchan::StackchanContext& ctx_;
+    stackchan::mod_loader::Module module_;
+    ModHttpStream http_;
+    std::optional<std::chrono::steady_clock::time_point> timer_;
+    bool available_{}, active_{}, closeRequested_{}, audioOwned_{}, torqueOwned_{}, lightsOwned_{};
+#if CONFIG_STACKCHAN_TRACE_PLAYBACK_RENDER
+    bool sawCapture_{}, traceDialogue_{};
+    uint32_t timerSerial_{};
+#endif
+};

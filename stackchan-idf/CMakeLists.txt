@@ -1,0 +1,20 @@
+cmake_minimum_required(VERSION 3.22)
+
+set(IDF_TARGET esp32s3 CACHE STRING "M5Stack CoreS3 target")
+if(NOT IDF_TARGET STREQUAL "esp32s3")
+    message(FATAL_ERROR "The CoreS3 host requires IDF_TARGET=esp32s3")
+endif()
+set(base "${CMAKE_CURRENT_SOURCE_DIR}/.upstream")
+if(NOT EXISTS "${base}/components/M5Unified/src/M5Unified.h")
+    message(FATAL_ERROR "Run python prepare.py from stackchan-idf before configuring")
+endif()
+set(EXTRA_COMPONENT_DIRS
+    "${base}/components/M5Unified"
+    "${base}/components/tl_expected"
+    "${base}/components/board"
+    "${base}/components/scs_servo"
+    "${base}/components/jtts"
+    "${base}/components/hts_engine"
+    "${base}/components/saanotts")
+include($ENV{IDF_PATH}/tools/cmake/project.cmake)
+project(stack-chan-host)

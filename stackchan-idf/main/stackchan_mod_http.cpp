@@ -1,0 +1,83 @@
+#include "stackchan_mod_http.hpp"
+#include <esp_crt_bundle.h>
+#include <cstring>
+#include <string>
+#if CONFIG_STACKCHAN_TRACE_PLAYBACK_RENDER
+#include <atomic>
+namespace { std::atomic_bool receiving{}; }
+bool ModHttpStream::receivingBody() { return receiving.load(); }
+#endif
+
+int32_t ModHttpStream::open(uint8_t* data, uint32_t size) {
+    if (client_) return SC_BUSY;
+    sc_http_open request{};
+    if (size < sizeof(request)) return SC_INVALID;
+    std::memcpy(&request, data, sizeof(request));
+    if (request.method > 1 || !request.url_size || request.url_size > 2048 ||
+        request.content_type_size > 128 || request.authorization_size > 2048 ||
+        request.body_size > 65536 || (!request.method && request.body_size)) return SC_INVALID;
+    if (size != sizeof(request) + request.url_size + request.content_type_size +
+                request.authorization_size + request.body_size) return SC_INVALID;
+    auto* text = reinterpret_cast<const char*>(data + sizeof(request));
+    std::string url(text, request.url_size);
+    text += request.url_size;
+    std::string type(text, request.content_type_size);
+    text += request.content_type_size;
+    std::string authorization(text, request.authorization_size);
+    text += request.authorization_size;
+    auto valid = [](const std::string& s) { return s.find_first_of("\r\n\0", 0, 3) == s.npos; };
+    if (!valid(url) || !valid(type) || !valid(authorization)) return SC_INVALID;
+    const bool tls = url.rfind("https://", 0) == 0;
+    if (!tls && (url.rfind("http://", 0) != 0 || !authorization.empty())) return SC_INVALID;
+    esp_http_client_config_t cfg{};
+    cfg.url = url.c_str();
+    cfg.method = request.method ? HTTP_METHOD_POST : HTTP_METHOD_GET;
+    // STT and language-model providers may finish inference before sending response headers.
+    cfg.timeout_ms = request.method ? 30000 : 10000;
+    cfg.buffer_size = 8192;
+    cfg.disable_auto_redirect = true;
+    cfg.crt_bundle_attach = esp_crt_bundle_attach;
+    client_ = esp_http_client_init(&cfg);
+    if (!client_) return SC_LIMIT;
+    auto fail = [this]() { close(); return SC_IO; };
+    if (!type.empty() && esp_http_client_set_header(client_, "Content-Type", type.c_str()) != ESP_OK) return fail();
+    if (!authorization.empty() && esp_http_client_set_header(client_, "Authorization", authorization.c_str()) != ESP_OK) return fail();
+    if (esp_http_client_open(client_, request.body_size) != ESP_OK) return fail();
+    size_t pos = 0;
+    while (pos < request.body_size) {
+        int n = esp_http_client_write(client_, text + pos, request.body_size - pos);
+        if (n <= 0) return fail();
+        pos += n;
+    }
+    if (esp_http_client_fetch_headers(client_) < 0) return fail();
+    request.status = esp_http_client_get_status_code(client_);
+    std::memcpy(data, &request, sizeof(request));
+    return SC_OK;
+}
+
+int32_t ModHttpStream::read(uint8_t* data, uint32_t size) {
+    if (!client_) return SC_UNAVAILABLE;
+    if (size <= sizeof(sc_http_read) || size > 8192 + sizeof(sc_http_read)) return SC_INVALID;
+    auto* buffer = reinterpret_cast<char*>(data + sizeof(sc_http_read));
+    int n = esp_http_client_read(client_, buffer, size - sizeof(sc_http_read));
+    if (n < 0 || (!n && !esp_http_client_is_complete_data_received(client_))) {
+        close();
+        return SC_IO;
+    }
+    sc_http_read result{static_cast<uint32_t>(n)};
+#if CONFIG_STACKCHAN_TRACE_PLAYBACK_RENDER
+    receiving.store(n > 0 && !esp_http_client_is_complete_data_received(client_));
+#endif
+    std::memcpy(data, &result, sizeof(result));
+    return SC_OK;
+}
+
+void ModHttpStream::close() {
+#if CONFIG_STACKCHAN_TRACE_PLAYBACK_RENDER
+    receiving.store(false);
+#endif
+    if (client_) {
+        esp_http_client_cleanup(client_);
+        client_ = nullptr;
+    }
+}

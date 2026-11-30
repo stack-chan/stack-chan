@@ -1,0 +1,44 @@
+"""Fetch pinned board support and the C++ MOD interpreter."""
+from pathlib import Path
+import subprocess
+
+
+BASE = Path(__file__).resolve().parent / ".upstream"
+URL = "https://github.com/ciniml/stackchan-idf.git"
+REVISION = "34ad86d375646e47e25594df9b9308fdca0512dc"
+
+
+def git(directory, *args, **kwargs):
+    return subprocess.run(["git", "-C", directory, *args], **kwargs)
+
+
+def checkout(directory, url, revision):
+    directory.mkdir(exist_ok=True)
+    if not (directory / ".git").is_dir():
+        if any(directory.iterdir()):
+            raise SystemExit(f"Expected an empty dependency directory at {directory}")
+        git(directory, "init", check=True)
+    if git(directory, "cat-file", "-e", revision, stderr=subprocess.DEVNULL).returncode:
+        git(directory, "fetch", "--depth=1", url, revision, check=True)
+    git(directory, "checkout", "--detach", revision, check=True)
+
+
+def prepare():
+    checkout(BASE.parent / ".wasm3", "https://github.com/wasm3/wasm3.git",
+             "28ecb9af6d2040e474a70f7cb7f43666740141fb")
+    checkout(BASE, URL, REVISION)
+    git(BASE, "submodule", "update", "--init", "--depth=1", check=True)
+    unified = BASE / "components/M5Unified"
+    patches = (
+        BASE / "patches/m5unified.patch",
+        BASE.parent / "components/voice/m5unified-mic-timeout.patch",
+        BASE.parent / "components/voice/m5unified-mic-capture.patch",
+        BASE.parent / "components/voice/m5unified-speaker-meter.patch",
+    )
+    for patch in patches:
+        if git(unified, "apply", "--reverse", "--check", patch, stderr=subprocess.DEVNULL).returncode:
+            git(unified, "apply", patch, check=True)
+
+
+if __name__ == "__main__":
+    prepare()

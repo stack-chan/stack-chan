@@ -1,0 +1,53 @@
+#pragma once
+#include <stdint.h>
+
+// ABI v1 uses wasm32 little-endian integers and IEEE binary32. Strings are
+// length-delimited UTF-8. The call borrows its buffer until it returns.
+enum sc_operation {
+    SC_HAND = 1, SC_PROP, SC_EFFECT, SC_EMOTION, SC_EYE, SC_MOUTH, SC_COLOR,
+    SC_NETWORK, SC_RENDERED_FRAMES, SC_SAY,
+    SC_AUDIO_ACQUIRE, SC_AUDIO_INPUT, SC_AUDIO_VOLUME, SC_AUDIO_READ,
+    SC_AUDIO_WRITE, SC_AUDIO_RELEASE,
+    SC_TORQUE, SC_POSE, SC_LIGHT_ON, SC_LIGHT_OFF,
+    SC_HTTP_OPEN, SC_HTTP_READ, SC_HTTP_CLOSE, SC_REQUEST_CLOSE, SC_NETWORK_WAIT, SC_CRC32,
+    SC_DRAWER_SET, SC_DRAWER_ADD, SC_DRAWER_REMOVE, SC_DRAWER_OPEN, SC_DRAWER_CLOSE, SC_SCHEDULE, SC_FRAME_WINDOW,
+    SC_AUDIO_STATS, SC_VOICE_TIMING
+};
+enum sc_status {
+    SC_OK = 0, SC_INVALID = -1, SC_UNAVAILABLE = -2, SC_BUSY = -3,
+    SC_IO = -4, SC_LIMIT = -5
+};
+enum sc_event { SC_LAUNCH = 0, SC_TOUCH_ENDED = 1, SC_CLOSE = 2, SC_CONTEXT_CREATED = 3, SC_TIMER = 4 };
+struct sc_eye { uint32_t eye; float open; };
+struct sc_color { uint8_t theme, r, g, b; };
+struct sc_budget { uint32_t milliseconds, bytes; };
+// SC_AUDIO_READ / WRITE append mono int16_t samples after this header.
+struct sc_pcm { uint32_t sample_rate; };
+struct sc_audio_stats {
+    uint32_t submitted_frames, output_frames, output_sample_rate, underruns;
+    uint32_t longest_gap_us, output_level_q15, peak_level_q15;
+};
+struct sc_voice_timing {
+    uint64_t now_us, last_input_us, first_output_us;
+    uint64_t reply_first_frame_us, reply_last_frame_us, reply_max_frame_gap_us;
+    uint32_t reply_frames, reserved;
+};
+struct sc_pose { float yaw, pitch, roll, seconds; };
+struct sc_light { uint8_t r, g, b, reserved; uint32_t duration_ms; int32_t index, count; };
+// URL, content type, Authorization header value, then request body follow the header.
+// method: 0 GET, 1 POST. On success status contains the HTTP response code.
+struct sc_http_open {
+    uint32_t method, url_size, content_type_size, authorization_size, body_size;
+    int32_t status;
+};
+// SC_HTTP_READ fills the bytes following this header, then sets count. Zero is EOF.
+struct sc_http_read { uint32_t count; };
+enum { SC_DRAWER_ACTION_BASE = 0x10000 };
+struct sc_drawer_button { uint32_t action_id; char key[32], label[64], icon[16]; };
+
+// command 1 starts a new window; command 0 ends it. Offsets use the device
+// monotonic clock, relative to the window start. Only completed frames count.
+struct sc_frame_window {
+    uint32_t command, frames;
+    uint64_t elapsed_us, first_us, last_us, max_gap_us;
+};

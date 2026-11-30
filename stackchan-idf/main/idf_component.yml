@@ -1,0 +1,5 @@
+dependencies:
+  idf: ">=5.5.0,<6.0.0"
+  m5stack/m5gfx:
+    version: "*"
+    override_path: "../.upstream/third_party/m5gfx"

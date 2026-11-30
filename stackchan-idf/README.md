@@ -1,0 +1,73 @@
+# Stack-chan の ESP-IDF ホストと C++ MOD
+
+CoreS3 用のホストが LCD、タッチ、音声デバイス、Wi-Fi を所有する。MOD は C++ ソースを wasm32 にコンパイルし、単独の `.scmod` ファイルとして配布する。ホストはフラッシュ上の MOD を wasm3 で実行する。利用者はホストのビルド環境を用意せずに、ESP-IDF のパーティション書き込みツールで MOD を交換できる。
+
+## CoreS3 用ホストをビルドする
+
+ESP-IDF 5.5 系の開発シェルで、このディレクトリから実行する。
+
+```sh
+python prepare.py
+idf.py build
+```
+
+初回の `prepare.py` は固定リビジョンのボードサポートと wasm3 を取得し、M5Unified にパッチを適用する。ホストの出力は `build/stack-chan-host.bin`。初回導入ではブートローダーとパーティション表も必要になる。`idf.py -p PORT flash` は既存のアプリケーションとパーティション表を書き換える。
+
+Wi-Fi は保存済みの `stackchan_cfg/wifi_ssid` と `wifi_pass`、次に Moddable 版の `wifi/ssid` と `password` を読む。初回設定には `idf.py menuconfig` の「Stack-chan Wi-Fi」も使える。この方法で設定した認証情報はホストのバイナリに含まれる。
+
+## MOD を単独で作成・交換する
+
+ビルドには wasm32 対応の clang++ と wasm-ld を使う。`--compiler` でコンパイラのパスを指定できる。
+
+```sh
+python tools/mod.py build packages/hand_props/mod.cpp -o build/packages/hand_props.scmod
+python tools/mod.py build packages/voice_echo/mod.cpp -o build/packages/voice_echo.scmod
+python tools/mod.py install build/packages/voice_echo.scmod --port PORT
+```
+
+インストーラは接続先のパーティション表から `mod_a` と `mod_b` を探し、古い方に書き込んで読み戻す。ホストは起動時に世代番号と CRC を検査し、読み込める最新の MOD を選ぶ。使用できるパッケージがなければ組み込みの手の小物デモを起動する。更新後の起動ログには `Starting installed MOD` または `Starting built-in MOD` が出る。
+
+`hand_props` は画面から指を離すたびに小物を切り替える。`voice_echo` は MOD 自身が会話プロバイダを実装し、タッチをきっかけに録音と再生を行う。音声データはデバイス内で扱う。
+
+## 実装と互換性
+
+| 領域 | 移植内容 |
+| --- | --- |
+| MOD の境界 | SDK の `StackchanContext`、起動・初期化・タッチ・終了フック、型付き `Result`、逆順の資源解放。ホストと MOD の間では固定幅の数値と長さ付きのバッファを渡す。 |
+| 描画 | LCD を専用タスクが所有する。各フレームの先頭で表情とアニメーションの状態をコピーし、ロックを解放してから RGB565 の帯に描く。ネットワーク待ちと音声処理は MOD 側で行う。 |
+| 表情と UI | 標準の顔、手振り、小物、表情エフェクト、ドロワーのアクション行とアイコン、スクロール、選択イベント。任意の Piu ビューと MOD 独自のアトラスには個別の移植が必要。 |
+| 音声 | マイクとスピーカーの排他利用、PCM 転送、履歴・イベントを扱う会話パイプライン、発話受理と再生完了、割り込み、終了処理。かな読みはローカルの jtts で合成する。LAN 上の VOICEVOX ENGINE を使う独立 MOD は [VOICEVOX のビルド手順](packages/voicevox/README.md) を参照。 |
+| 通信 | Wi-Fi STA と再接続。別配布の MOD から HTTP/HTTPS の GET・POST、応答の分割読み出しができる。 |
+| 実機 I/O | CoreS3 の M5 ベースでサーボのトルク・姿勢と頭部 LED を操作する。他のベースでは対応機能が異なる。 |
+
+アプリケーションの判断と入出力は分けている。たとえば `mods/minimal_voice/workflow.cpp` は「再生完了を待って次の入力へ進む」「失敗したら中止する」を値と関数で表し、通信やスピーカーの実装は会話プロバイダが受け持つ。
+
+C++ ホスト内の音声型は `components/voice/include/stackchan/voice.hpp`、独立配布 MOD 用の音声型は `sdk/include/stackchan/voice.hpp` にある。独立配布 SDK のプロバイダ契約は `sdk/include/stackchan/voice_contracts.hpp` にある。MOD が履歴のメモリを所有し、音声イベントとキャンセルを MOD タスクで処理する。既存の JavaScript MOD、外部の STT・LLM・WebRTC プロバイダ、カメラ、ミニアプリ、独自の画面は個別に移植する必要がある。
+
+## 検証
+
+`python tests/verify.py` は C++ のライフサイクル、通信待ちと描画状態の分離、音声パイプライン、幾何変換、画像との一致を確認する。ホスト用の g++、Python、Pillow と、下記の移植元コミットを含む Git チェックアウトを使う。
+
+`tests/installed_mod` は実際の wasm3 とホストの ABI をリンクし、別々にビルドした手の小物 MOD と音声 MOD を同じプロセスで交換する。フラッシュと音声デバイスはテスト用の実装を使う。
+
+`packages/render_while_receiving` は実機向けの通信試験。PC と CoreS3 を同じ LAN につなぐ。PC の LAN アドレスに合わせて MOD をビルドし、検証サーバーを別の端末で起動してからインストールする。
+
+```sh
+python packages/render_while_receiving/probe.py build --origin http://192.168.1.20:4242 -o build/packages/render.scmod
+python packages/render_while_receiving/probe.py serve --bind 192.168.1.20 --port 4242
+python tools/mod.py install build/packages/render.scmod --port PORT
+```
+
+サーバーは試験ごとに異なるデータを送る。MOD が返した総バイト数とチェックサムを照合し、受信中に LCD へのフレーム転送が複数回完了したことを確認する。
+
+[HTTPS 音声再生の実機試験](packages/https_pcm/README.md)では、呼吸、まばたき、口パク、拍手を表示しながら音声をストリーミング再生する。LCD の転送完了時刻、スピーカーへの PCM 供給、マイクで拾った実音を記録して比較できる。
+
+[Windows 日本語 TTS MOD](packages/windows_tts/README.md) は新音声 I/F で本文を送り、Microsoft Haruka Desktop がリクエストごとに合成する音声を HTTPS で受信・再生する。最後の文の合成中も、それまでに届いた音声で読み上げと口パクが続く。
+
+マイク入力から日本語で会話するには [会話 MOD の起動手順](packages/lan_dialogue/README.md)を参照。呼吸、まばたき、口パク、拍手を表示しながら行った [CoreS3 の会話計測](tests/cascaded-conversation-cores3.md)も掲載している。
+
+## 移植元
+
+- ボードサポートと音声合成は [ciniml/stackchan-idf の固定リビジョン](https://github.com/ciniml/stackchan-idf/tree/34ad86d375646e47e25594df9b9308fdca0512dc)。
+- 新音声 I/F、手と小物、MOD のライフサイクルは [feat/mod-hand-prop-gestures](https://github.com/stack-chan/stack-chan/tree/c8fc50f1f53cf8df222bc977b4f468d64071687c)。このリビジョンは [DDD・ROP の変更](https://github.com/stack-chan/stack-chan/tree/58d4225af19a4c282cb677c08a299371048065bb) と [音声ストリーミングの変更](https://github.com/stack-chan/stack-chan/tree/36fa67d16f4d46b800409f70865c89407e0086b7) を含む。
+- 追加の表情エフェクトは [effect-refresh](https://github.com/stack-chan/stack-chan/tree/b994b06ca4279bc69daeba40fe60b1b082f9b672)。

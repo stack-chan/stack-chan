@@ -1,0 +1,205 @@
+#include "stackchan/robot_io.hpp"
+#include "geometry.hpp"
+#include <M5Unified.h>
+#include <board/board.hpp>
+#include <board/io_expander_py32.hpp>
+#include <board/led_strip.hpp>
+#include <esp_log.h>
+#include <esp_timer.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
+#include <mutex>
+#include <scs_servo/scs_servo.hpp>
+
+namespace stackchan::robot_io {
+namespace {
+using scs_servo::ScsBus;
+using scs_servo::ScsServo;
+
+class BaseMotion final : public Motion {
+    board::Board &board_;
+    ScsBus bus_;
+    ScsServo yaw_, pitch_;
+    std::mutex lock_;
+    bool powered_ = false;
+
+    bool powerOn() {
+        if (powered_)
+            return true;
+        if (!board_.set_servo_power(true))
+            return false;
+        powered_ = true;
+        vTaskDelay(pdMS_TO_TICKS(100));
+        return true;
+    }
+
+  public:
+    BaseMotion(board::Board &board, ScsBus &&bus)
+        : board_(board), bus_(std::move(bus)), yaw_(bus_, scs_servo::kYawId),
+          pitch_(bus_, scs_servo::kPitchId) {}
+    bool setTorque(bool enabled) override {
+        std::lock_guard guard(lock_);
+        if (enabled) {
+            if (!powerOn())
+                return false;
+            if (yaw_.enable_torque(true) && pitch_.enable_torque(true))
+                return true;
+        } else if (!powered_)
+            return true;
+        auto yawOff = yaw_.enable_torque(false);
+        auto pitchOff = pitch_.enable_torque(false);
+        bool off = bool(board_.set_servo_power(false));
+        powered_ = !off;
+        return !enabled && yawOff && pitchOff && off;
+    }
+    bool setPose(Pose pose, double seconds) override {
+        auto goal = goalFor(pose, seconds);
+        if (!goal)
+            return false;
+        std::lock_guard guard(lock_);
+        if (!powered_)
+            return false;
+        return yaw_.write_goal_position(goal->yaw, goal->timeMs, 0) &&
+               pitch_.write_goal_position(goal->pitch, goal->timeMs, 0);
+    }
+    std::optional<Pose> getPose() override {
+        std::lock_guard guard(lock_);
+        if (!powered_)
+            return {};
+        auto y = yaw_.read_present_position(), p = pitch_.read_present_position();
+        if (!y || !p)
+            return {};
+        return Pose{{radiansFromRaw(*y, yawAxis), -radiansFromRaw(*p, pitchAxis), 0}};
+    }
+};
+
+struct Rgb {
+    uint8_t r = 0, g = 0, b = 0;
+};
+enum class LightMode { steady, timed, blink, rainbow };
+class HeadLighting final : public Lighting {
+    board::Py32Expander expander_;
+    board::Py32LedStrip strip_;
+    std::mutex lock_;
+    TaskHandle_t task_ = nullptr;
+    LightMode mode_ = LightMode::steady;
+    LedRange range_{0, 12};
+    Rgb color_;
+    uint32_t period_ = 0;
+    int phase_ = 0;
+    int64_t due_ = 0;
+    static constexpr Rgb rainbowColors[] = {{255, 0, 0}, {255, 128, 0}, {255, 255, 0},
+                                            {0, 255, 0}, {0, 64, 255},  {96, 0, 255}};
+
+    bool show(bool enabled) {
+        for (int i = range_.start; i < range_.end; ++i) {
+            Rgb rgb = mode_ == LightMode::rainbow ? rainbowColors[(i + phase_) % 6]
+                      : enabled                   ? color_
+                                                  : Rgb{};
+            strip_.set(i, rgb.r, rgb.g, rgb.b);
+        }
+        return bool(strip_.show());
+    }
+    void run() {
+        for (;;) {
+            TickType_t wait = portMAX_DELAY;
+            {
+                std::lock_guard guard(lock_);
+                if (mode_ != LightMode::steady) {
+                    auto now = esp_timer_get_time() / 1000;
+                    if (now >= due_) {
+                        bool enabled =
+                            mode_ == LightMode::rainbow || (mode_ == LightMode::blink && phase_ == 0);
+                        if (!show(enabled))
+                            ESP_LOGW("stackchan", "PY32 LED refresh failed");
+                        if (mode_ == LightMode::timed)
+                            mode_ = LightMode::steady;
+                        else {
+                            phase_ = (phase_ + 1) % (mode_ == LightMode::blink ? 2 : 6);
+                            due_ = now + period_;
+                        }
+                    }
+                    if (mode_ != LightMode::steady) {
+                        auto remaining = std::min<int64_t>(due_ - now, 60000);
+                        wait = std::max<TickType_t>(1, pdMS_TO_TICKS(remaining));
+                    }
+                }
+            }
+            ulTaskNotifyTake(pdTRUE, wait);
+        }
+    }
+    bool select(std::string_view name, LightMode mode, Rgb color, uint32_t ms, int index, int count) {
+        if (name != "head")
+            return false;
+        std::lock_guard guard(lock_);
+        mode_ = mode;
+        range_ = ledRange(index, count);
+        color_ = color;
+        period_ = ms;
+        phase_ = 0;
+        due_ = esp_timer_get_time() / 1000 + ms;
+        bool ok = true;
+        if (mode == LightMode::steady || mode == LightMode::timed)
+            ok = show(true);
+        xTaskNotifyGive(task_);
+        return ok;
+    }
+
+  public:
+    explicit HeadLighting(board::Py32Expander expander) : expander_(expander), strip_(expander_, 12) {}
+    bool begin() {
+        // The shipped M5 base routes "head" to PY32 pin 13; Board::led_strip() drives the optional cat ears.
+        constexpr uint8_t driveHigh = 0x14, pin = 13;
+        uint8_t drive{};
+        auto &i2c = m5::In_I2C;
+        if (!expander_.set_direction(pin, true) || !expander_.set_pull_up(pin, true) ||
+            !i2c.readRegister(expander_.address(), driveHigh, &drive, 1, expander_.kI2cFreq) ||
+            !i2c.writeRegister8(expander_.address(), driveHigh, drive & ~(1u << (pin - 8)),
+                                expander_.kI2cFreq) ||
+            !expander_.set_led_count(12))
+            return false;
+        vTaskDelay(pdMS_TO_TICKS(200));
+        if (!strip_.show())
+            return false;
+        return xTaskCreate([](void *p) { static_cast<HeadLighting *>(p)->run(); }, "stackchan-led", 3072,
+                           this, 2, &task_) == pdPASS;
+    }
+    bool lightOn(std::string_view n, uint8_t r, uint8_t g, uint8_t b, uint32_t duration, int i,
+                 int count) override {
+        return select(n, duration ? LightMode::timed : LightMode::steady, {r, g, b}, duration, i, count);
+    }
+    bool lightOff(std::string_view n, int i, int count) override {
+        return select(n, LightMode::steady, {}, 0, i, count);
+    }
+    bool lightBlink(std::string_view n, uint8_t r, uint8_t g, uint8_t b, uint32_t duration, int i,
+                    int count) override {
+        return select(n, LightMode::blink, {r, g, b}, std::max<uint32_t>(50, duration / 2), i, count);
+    }
+    bool lightRainbow(std::string_view n, int i, int count) override {
+        return select(n, LightMode::rainbow, {}, 100, i, count);
+    }
+};
+} // namespace
+
+Capabilities open(board::Board &board) {
+    if (board.kind() != board::BoardKind::M5Base)
+        return {};
+    static Capabilities caps = [&] {
+        Capabilities result;
+        auto cfg = board.servo_bus_config();
+        auto bus = ScsBus::create({cfg.uart, cfg.tx, cfg.rx, cfg.baud, 20, cfg.echo_cancel});
+        if (bus) {
+            static BaseMotion motion(board, std::move(*bus));
+            result.motion = &motion;
+        }
+        auto expander = board::Py32Expander::probe();
+        if (expander) {
+            static HeadLighting lights(*expander);
+            if (lights.begin())
+                result.lighting = &lights;
+        }
+        return result;
+    }();
+    return caps;
+}
+} // namespace stackchan::robot_io

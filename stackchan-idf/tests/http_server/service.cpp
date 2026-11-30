@@ -46,6 +46,11 @@ int main() {
         failRoute = i;
         assert(a.open(8080).error() == SC_IO && listeners.empty() && serverAllocations == 0);
     }
+    failRoute = 2;
+    failStop = true;
+    assert(a.open(8080).error() == SC_IO && serverAllocations == 1);
+    assert(a.open(8080).error() == SC_IO && serverAllocations == 1);
+    failStop = false;
     failRoute = -1;
     assert(a.open(8080).isOk());
     const auto stale = lastHandle;
@@ -82,7 +87,14 @@ int main() {
     handle = lastHandle;
     assert(other.call(SC_SERVER_CLOSE, reinterpret_cast<uint8_t*>(&handle), sizeof(handle)) ==
            SC_UNAVAILABLE);
+    failStop = true;
     host.close();
+    assert(serverAllocations == 2 && listeners.size() == 2);
+    assert(host.call(SC_SERVER_CLOSE, reinterpret_cast<uint8_t*>(&handle), sizeof(handle)) == SC_UNAVAILABLE);
+    assert(c.open(8080).error() == SC_IO);
+    failStop = false;
+    assert(c.open(8080).isOk() && lastHandle != handle && listeners.size() == 1);
+    assert(c.close().isOk());
     assert(serverAllocations == 0 && listeners.empty());
     HttpServerService<2, 256> guarded;
     assert(guarded.openWithBusyReply(8090, SC_POST, "/chat", "busy").isOk());

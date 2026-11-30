@@ -73,8 +73,10 @@ int32_t ModServer::Listener::close() {
     return SC_OK;
 }
 void ModServer::close() {
-    for (auto& slot : slots_)
+    for (auto& slot : slots_) {
+        slot.handle = 0;
         slot.close();
+    }
 }
 int32_t ModServer::Listener::open(uint16_t portNumber, uint32_t bodyLimit, unsigned slot,
                                   const sc_server_guard* rule) {
@@ -131,9 +133,12 @@ int32_t ModServer::call(uint32_t op, uint8_t* data, uint32_t size) {
         std::memcpy(&opts, data, sizeof(opts));
         if (!opts.port || opts.port > 65535 || !opts.body_limit || opts.body_limit > SC_SERVER_BODY_LIMIT)
             return SC_INVALID;
-        for (auto& slot : slots_)
+        for (auto& slot : slots_) {
+            if (slot.runtime && !slot.handle && slot.close() != SC_OK)
+                return SC_IO;
             if (slot.runtime && slot.port == opts.port)
                 return SC_BUSY;
+        }
         for (unsigned i = 0; i < 2; ++i) {
             auto& slot = slots_[i];
             if (slot.runtime)

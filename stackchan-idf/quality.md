@@ -12,11 +12,12 @@ python "$IDF_PATH/tools/idf_tools.py" install esp-clang
 python -m pip install -r tools/requirements-quality.txt
 python prepare.py
 IDF_TOOLCHAIN=clang idf.py -B build/quality -DIDF_TOOLCHAIN=clang reconfigure
+cmake -S tests/installed_mod -B build/quality/native -G Ninja -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DSTACKCHAN_LVGL_SOURCE="$PWD/managed_components/lvgl__lvgl"
 python tools/quality.py --check-config
 python tools/tests/test_quality.py
 ```
 
-`build/quality` は静的解析専用のビルドディレクトリ。CoreS3 ホストは ESP-IDF が生成した Clang のコンパイルコマンドを使って解析する。ほかのビルドディレクトリを使う場合は `--build-dir` で指定する。ゲスト MOD は wasm32 の freestanding 設定、デバイス非依存テストはローカルの C/C++ コンパイラ環境を使う。
+`build/quality` は静的解析専用のビルドディレクトリ。CoreS3 ホストは ESP-IDF が生成した Clang のコンパイルコマンドを使って解析する。ほかのビルドディレクトリを使う場合は `--build-dir` で指定する。ゲスト MOD は wasm32 の freestanding 設定、CMake の native テストは `build/quality/native/compile_commands.json` の実ターゲット設定、独立したテストはローカルの C/C++ コンパイラ環境を使う。
 
 ## 日常のチェック
 

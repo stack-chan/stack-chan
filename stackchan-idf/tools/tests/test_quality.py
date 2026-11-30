@@ -1,5 +1,6 @@
 """Check tool configuration, changed-line isolation, and real diagnostic failures."""
 
+import json
 import shutil
 import subprocess
 import sys
@@ -68,6 +69,35 @@ class QualityGateTest(unittest.TestCase):
         self.assertEqual(clean.returncode, 0, clean.stderr)
         self.py.write_text(self.py.read_text().replace("return 1", "return missing"))
         self.assertIn("F821", self.gate().stderr)
+
+    def test_native_target_definitions_and_wasm_guest_fixtures(self):
+        tests = self.root / "tests/installed_mod"
+        tests.mkdir(parents=True)
+        (tests / "CMakeLists.txt").touch()
+        native = tests / "widget_render.cpp"
+        native.write_text("#ifndef NATIVE_TARGET_FLAG\n#error missing target settings\n#endif\n")
+        (tests / "widget_session_mod.cpp").write_text(
+            "#ifndef __wasm__\n#error guest requires wasm32\n#endif\n"
+        )
+        database = self.root / "build/quality/native/compile_commands.json"
+        database.parent.mkdir(parents=True)
+        database.write_text(
+            json.dumps(
+                [
+                    {
+                        "directory": str(self.root),
+                        "file": str(native),
+                        "arguments": ["c++", "-DNATIVE_TARGET_FLAG", "-c", str(native)],
+                    }
+                ]
+            )
+        )
+        result = self.gate("--only", "tidy")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        database.write_text("[]")
+        result = self.gate("--only", "tidy")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("missing from the native test build", result.stderr)
 
     def test_format_new_file_and_changed_lines(self):
         self.py.write_text(self.py.read_text().replace("return 1", "return [1,2]"))

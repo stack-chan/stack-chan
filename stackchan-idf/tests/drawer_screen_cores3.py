@@ -122,7 +122,9 @@ def run(c, args):
         assert crc == ready
         c.stays(ready, old_start + 500)
         new_start = c.message()
-        assert 350 <= new_start - old_start < 1500, f"Missed overlapping timer deadlines ({new_start-old_start} ms)"
+        assert 350 <= new_start - old_start < 1500, (
+            f"Missed overlapping timer deadlines ({new_start - old_start} ms)"
+        )
         c.stable(lambda crc: crc == hello)
         c.returns_ready(new_start, hello, ready)
         c.back()

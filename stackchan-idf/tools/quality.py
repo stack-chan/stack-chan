@@ -155,14 +155,19 @@ def format_cpp(path, spans, binary, fix):
 
 def is_guest(path):
     relative = path.relative_to(ROOT)
+    if relative.parts[0] == "tests":
+        if path.name == "mod.cpp":
+            return True
+        return relative.parts[:2] == ("tests", "installed_mod") and (
+            path.stem.endswith("_mod")
+            or path.stem
+            in {"fail_context", "crc_probe", "unsupported_abi", "user_context", "boot_failure"}
+        )
     return (
         relative.parts[0] in ("packages", "sdk")
         and "tests" not in relative.parts
         and path.stem != "reference"
-        and not any(s in path.stem for s in ("test", "Test"))
-    ) or (
-        relative.parts[:2] == ("tests", "installed_mod")
-        and path.stem in {"fail_context", "crc_probe", "unsupported_abi", "user_context"}
+        and (path.suffix in HEADERS or "test" not in path.stem.lower())
     )
 
 
@@ -179,7 +184,7 @@ def compilation_database(folder):
     path = folder / "compile_commands.json"
     if not path.is_file():
         raise RuntimeError(
-            f"missing {path}; generate the ESP-IDF Clang compilation database as described in quality.md"
+            f"missing {path}; generate the compilation databases as described in quality.md"
         )
     entries = {}
     for row in json.loads(path.read_text(encoding="utf8")):
@@ -188,6 +193,21 @@ def compilation_database(folder):
         args = row["arguments"] if "arguments" in row else shlex.split(row["command"])
         entries[file] = (cwd, args)
     return entries
+
+
+def compile_flags(cwd, args, source):
+    flags = []
+    skip = False
+    for arg in args[1:]:
+        if skip:
+            skip = False
+        elif arg in ("-o", "-MT", "-MF", "-MQ"):
+            skip = True
+        elif arg not in ("-c", "-MD", "-MMD") and (
+            arg.startswith("-") or (cwd / arg).resolve() != source
+        ):
+            flags.append(arg)
+    return flags
 
 
 def hardware_command(path, database):
@@ -223,17 +243,7 @@ def hardware_command(path, database):
     cwd, args = database[source]
     if "clang" not in Path(args[0]).name:
         raise RuntimeError("ESP-IDF compile database must use IDF_TOOLCHAIN=clang")
-    flags = []
-    skip = False
-    for arg in args[1:]:
-        if skip:
-            skip = False
-        elif arg in ("-o", "-MT", "-MF", "-MQ"):
-            skip = True
-        elif arg not in ("-c", "-MD", "-MMD") and (
-            arg.startswith("-") or (cwd / arg).resolve() != source
-        ):
-            flags.append(arg)
+    flags = compile_flags(cwd, args, source)
     if "-fno-exceptions" in flags:
         flags.append("-DRESULT_DISABLE_EXCEPTIONS")
     if source.suffix != ".c":
@@ -249,6 +259,13 @@ def native_target():
     if result.returncode:
         raise RuntimeError("native tests require a host C compiler")
     return result.stdout.strip()
+
+
+def host_target_flags():
+    flags = ["--target=" + native_target()]
+    if sys.platform.startswith("linux"):
+        flags.append("--gcc-toolchain=/usr")
+    return flags
 
 
 def portable_command(path):
@@ -270,9 +287,7 @@ def portable_command(path):
         if not c:
             flags += ["-fno-rtti", "-fno-exceptions"]
     else:
-        flags += ["--target=" + native_target()]
-        if sys.platform.startswith("linux"):
-            flags.append("--gcc-toolchain=/usr")
+        flags += host_target_flags()
         paths = [
             ROOT / "main",
             ROOT / "tests/installed_mod/ports",
@@ -288,8 +303,22 @@ def portable_command(path):
     return ROOT, flags
 
 
-def tidy_cpp(path, spans, tidy, database):
-    cwd, flags = hardware_command(path, database) if is_hardware(path) else portable_command(path)
+def tidy_cpp(path, spans, tidy, database, native):
+    if is_hardware(path):
+        cwd, flags = hardware_command(path, database)
+    elif path in native and not is_guest(path):
+        cwd, args = native[path]
+        flags = compile_flags(cwd, args, path) + host_target_flags()
+    elif (
+        path.relative_to(ROOT).parts[:2] == ("tests", "installed_mod")
+        and path.suffix not in HEADERS
+        and not is_guest(path)
+    ):
+        raise RuntimeError(
+            f"{path.name} is missing from the native test build; reconfigure with LVGL as in quality.md"
+        )
+    else:
+        cwd, flags = portable_command(path)
     selected = {"name": str(path)}
     if spans:
         selected["lines"] = spans
@@ -395,8 +424,19 @@ def main():
         database = (
             compilation_database(args.build_dir.resolve()) if any(map(is_hardware, cpp)) else {}
         )
+        needs_native = any(
+            path.suffix not in HEADERS and not is_guest(path) and not is_hardware(path)
+            for path in cpp
+        )
+        native = (
+            compilation_database(args.build_dir.resolve() / "native")
+            if needs_native and (ROOT / "tests/installed_mod/CMakeLists.txt").exists()
+            else {}
+        )
         with ThreadPoolExecutor(max_workers=args.jobs) as pool:
-            for output in pool.map(lambda item: tidy_cpp(*item, tidy, database), cpp.items()):
+            for output in pool.map(
+                lambda item: tidy_cpp(*item, tidy, database, native), cpp.items()
+            ):
                 diagnostics += output
     print(f"Selected {len(cpp)} C/C++ and {len(python)} Python files.")
     for message in diagnostics:

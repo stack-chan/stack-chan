@@ -92,7 +92,7 @@ struct Display::Projection {
                 lv_obj_set_style_bg_opa(obj, LV_OPA_COVER, LV_PART_MAIN);
                 if (n.kind == SC_WIDGET_BUTTON) {
                     lv_obj_set_clickable(obj, true);
-                    lv_obj_set_user_data(obj, reinterpret_cast<void*>(uintptr_t(n.id)));
+                    lv_obj_set_user_data(obj, &tree.nodes[i]);
                 }
             }
             ++used;
@@ -114,7 +114,8 @@ uint16_t Display::button(uint32_t owner, int x, int y) const {
         return 0;
     lv_point_t p{x, y};
     auto obj = lv_indev_search_obj(view_->root, &p);
-    return obj ? uint16_t(reinterpret_cast<uintptr_t>(lv_obj_get_user_data(obj))) : 0;
+    const auto* node = obj ? static_cast<const sc_widget*>(lv_obj_get_user_data(obj)) : nullptr;
+    return node ? node->id : 0;
 }
 bool Display::draw(expression::DrawerModel& model, const expression::DrawerSnapshot& screen, uint16_t* pixels,
                    size_t bytes, bool invalidate, void* output, Flush flush) {

@@ -1,11 +1,12 @@
 #pragma once
 #include <cstddef>
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
 
 namespace stackchan {
 struct TouchCommand {
-    enum Phase { tap, down, move, up, watch, proof, defer, again } phase;
+    enum Phase : uint8_t { tap, down, move, up, watch, proof, defer, again } phase;
     int x, y;
 };
 

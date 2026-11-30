@@ -35,11 +35,10 @@ struct MainScreenHandle {
         item.session = session;
         item.id = node.id;
         detail::copy(item.text, text.data, text.size);
-        return detail::write(static_cast<sc_operation>(SC_WIDGET_LABEL), item);
+        return detail::write(SC_WIDGET_LABEL, item);
     }
     Status schedule(uint32_t delayMs) const {
-        return detail::write(static_cast<sc_operation>(SC_WIDGET_SCHEDULE),
-                             sc_widget_delay{session, delayMs});
+        return detail::write(SC_WIDGET_SCHEDULE, sc_widget_delay{session, delayMs});
     }
 
   private:
@@ -55,7 +54,7 @@ struct MainScreenHandle {
         item.color = color;
         item.bounds = bounds;
         detail::copy(item.text, text.data, text.size);
-        auto result = detail::call(static_cast<sc_operation>(SC_WIDGET_CREATE), &item, sizeof(item));
+        auto result = detail::call(SC_WIDGET_CREATE, &item, sizeof(item));
         if (result.isErr())
             return Result<WidgetHandle>::err(result.error());
         return Result<WidgetHandle>::ok({session, item.id});

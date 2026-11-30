@@ -5,8 +5,8 @@ using namespace stackchan;
 
 constexpr uint16_t openAction = 1;
 constexpr Text drawerKey{"drawer-screen"};
-enum Node { background, back, backLabel, message, showMessage, showLabel };
-enum class Kind { container, button, label };
+enum Node : uint8_t { background, back, backLabel, message, showMessage, showLabel };
+enum class Kind : uint8_t { container, button, label };
 struct NodeSpec {
     Kind kind;
     Node parent;

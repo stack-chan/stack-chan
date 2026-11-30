@@ -336,7 +336,14 @@ void yxml_init(yxml_t *x, void *stack, size_t stacksize) {
 }
 
 
-yxml_ret_t yxml_parse(yxml_t *x, int _ch) {
+#if defined(__wasm__)
+#define YXML_DISPATCH __attribute__((noinline))
+#else
+#define YXML_DISPATCH
+#endif
+static YXML_DISPATCH yxml_ret_t yxml_parse_misc(yxml_t *x, unsigned ch);
+
+YXML_DISPATCH yxml_ret_t yxml_parse(yxml_t *x, int _ch) {
 	/* Ensure that characters are in the range of 0..255 rather than -126..125.
 	 * All character comparisons are done with positive integers. */
 	unsigned ch = (unsigned)(_ch+256) & 0xff;
@@ -360,6 +367,8 @@ yxml_ret_t yxml_parse(yxml_t *x, int _ch) {
 	}
 	x->byte++;
 
+	if(x->state >= YXMLS_misc0)
+		return yxml_parse_misc(x, ch);
 	switch((yxml_state_t)x->state) {
 	case YXMLS_string:
 		if(ch == *x->string) {
@@ -768,6 +777,16 @@ yxml_ret_t yxml_parse(yxml_t *x, int _ch) {
 			x->nextstate = YXMLS_misc1;
 			return yxml_pistart(x, ch);
 		}
+		break;
+	default:
+		break;
+	}
+	return YXML_ESYN;
+}
+
+static yxml_ret_t yxml_parse_misc(yxml_t *x, unsigned ch) {
+	switch((yxml_state_t)x->state) {
+	default:
 		break;
 	case YXMLS_misc0:
 		if(yxml_isSP(ch))

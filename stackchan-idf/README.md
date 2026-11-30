@@ -13,7 +13,7 @@ python prepare.py
 idf.py build
 ```
 
-初回の `prepare.py` は固定リビジョンのボードサポートと wasm3 を取得し、M5Unified にパッチを適用する。ホストの出力は `build/stack-chan-host.bin`。
+初回の `prepare.py` は固定リビジョンのボードサポートと wasm3 を取得し、M5Unified と wasm3 にパッチを適用する。Xtensa では wasm3 が連続する命令を4個ずつ実行してループへ戻るため、長い関数でも直列の命令数に比例してネイティブスタックが増えない。関数の呼び出しには16 KiBの上限を適用する。ホストの出力は `build/stack-chan-host.bin`。
 
 ## 初回セットアップとホスト更新
 

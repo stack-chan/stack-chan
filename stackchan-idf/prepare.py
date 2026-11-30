@@ -1,7 +1,7 @@
 """Fetch pinned board support and the C++ MOD interpreter."""
-from pathlib import Path
-import subprocess
 
+import subprocess
+from pathlib import Path
 
 BASE = Path(__file__).resolve().parent / ".upstream"
 URL = "https://github.com/ciniml/stackchan-idf.git"
@@ -23,11 +23,22 @@ def checkout(directory, url, revision):
     git(directory, "checkout", "--detach", revision, check=True)
 
 
+def apply_patch(directory, patch):
+    if git(directory, "apply", "--reverse", "--check", patch, stderr=subprocess.DEVNULL).returncode:
+        git(directory, "apply", patch, check=True)
+
+
 def prepare():
-    checkout(BASE.parent / ".wasm3", "https://github.com/wasm3/wasm3.git",
-             "28ecb9af6d2040e474a70f7cb7f43666740141fb")
-    checkout(BASE.parent / ".dr_libs", "https://github.com/mackron/dr_libs.git",
-             "dfbebc36e7a17a0f9511798c1bd77d96f0e74413")
+    wasm3 = BASE.parent / ".wasm3"
+    checkout(
+        wasm3, "https://github.com/wasm3/wasm3.git", "28ecb9af6d2040e474a70f7cb7f43666740141fb"
+    )
+    apply_patch(wasm3, BASE.parent / "components/mod_loader/wasm3-dispatch.patch")
+    checkout(
+        BASE.parent / ".dr_libs",
+        "https://github.com/mackron/dr_libs.git",
+        "dfbebc36e7a17a0f9511798c1bd77d96f0e74413",
+    )
     checkout(BASE, URL, REVISION)
     git(BASE, "submodule", "update", "--init", "--depth=1", check=True)
     unified = BASE / "components/M5Unified"
@@ -38,8 +49,7 @@ def prepare():
         BASE.parent / "components/voice/m5unified-speaker-meter.patch",
     )
     for patch in patches:
-        if git(unified, "apply", "--reverse", "--check", patch, stderr=subprocess.DEVNULL).returncode:
-            git(unified, "apply", patch, check=True)
+        apply_patch(unified, patch)
 
 
 if __name__ == "__main__":

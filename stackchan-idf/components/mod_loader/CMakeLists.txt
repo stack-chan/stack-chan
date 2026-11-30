@@ -8,5 +8,5 @@ idf_component_register(SRCS "mod_loader.cpp" "${common}/core/mod/package.cpp"
     "${common}/host/runtime/mod_slots.cpp" "${common}/host/targets/esp_idf/mod_partitions.cpp" ${sources}
     INCLUDE_DIRS "include" PRIV_INCLUDE_DIRS "${m3}" PRIV_REQUIRES esp_partition)
 target_compile_definitions(${COMPONENT_LIB} PRIVATE ESP32=1 M3_IN_IRAM=1
-    d_m3HasGasMetering=1 d_m3MaxLinearMemoryPages=8 d_m3MaxNativeStack=16384)
+    d_m3UseDispatchLoop=1 d_m3HasGasMetering=1 d_m3MaxLinearMemoryPages=8 d_m3MaxNativeStack=16384)
 set_source_files_properties(${sources} PROPERTIES COMPILE_OPTIONS "-O2;-foptimize-sibling-calls;-Wno-error")

@@ -28,7 +28,7 @@ target_include_directories(installed_mod_test PRIVATE "${root}/.dr_libs" "${root
     "${components}/mod_loader/include" "${components}/mod_host/include" "${components}/voice/include"
     "${components}/speech/include" "${components}/expression/include" "${components}/robot_io/include"
     "${root}/sdk/include")
-target_compile_definitions(m3 PRIVATE d_m3HasGasMetering=1 d_m3MaxLinearMemoryPages=8 d_m3MaxNativeStack=16384)
+target_compile_definitions(m3 PRIVATE d_m3UseDispatchLoop=1 d_m3HasGasMetering=1 d_m3MaxLinearMemoryPages=8 d_m3MaxNativeStack=16384)
 if(CMAKE_C_COMPILER_ID MATCHES "^(GNU|Clang|AppleClang)$")
     target_compile_options(m3 PRIVATE -O2 -foptimize-sibling-calls)
 endif()

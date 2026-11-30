@@ -1,0 +1,223 @@
+diff --git a/source/m3_config.h b/source/m3_config.h
+--- a/source/m3_config.h
++++ b/source/m3_config.h
+@@ -214,6 +214,12 @@
+ // own work covers the load latency. See the comment in m3_exec.h.
+ #ifndef d_m3PreloadNextOp
+ #  define d_m3PreloadNextOp                    0
++#endif
++
++// Keep sequential instructions off the native stack on ABIs where an
++// indirect tail call is compiled as a call followed by a return.
++#ifndef d_m3UseDispatchLoop
++#  define d_m3UseDispatchLoop                  0
+ #endif
+
+ #ifndef d_m3FoldSetLocal
+diff --git a/source/m3_exec_defs.h b/source/m3_exec_defs.h
+--- a/source/m3_exec_defs.h
++++ b/source/m3_exec_defs.h
+@@ -44,16 +44,33 @@
+ #endif
+
+
++#if d_m3UseDispatchLoop
++typedef struct M3DispatchFrame {
++    unsigned remaining;
++    pc_t pc;
++    m3stack_t sp;
++    M3MemoryHeader* mem;
++    m3reg_t r0;
++#if d_m3HasFloat
++    f64 fp0;
++#endif
++} M3DispatchFrame;
++#define d_m3DispatchParam , M3DispatchFrame* _dispatch
++#define d_m3DispatchArg , _dispatch
++#else
++#define d_m3DispatchParam
++#define d_m3DispatchArg
++#endif
+ #define d_m3RetSig                  static inline m3ret_t vectorcall
+ #if (d_m3EnableOpProfiling || d_m3EnableOpTracing)
+-typedef m3ret_t(vectorcall* IM3Operation)(d_m3OpSig, cstr_t i_operationName);
+-#  define d_m3Op(NAME)              M3_NO_UBSAN d_m3RetSig op_##NAME (d_m3OpSig, cstr_t i_operationName)
++typedef m3ret_t(vectorcall* IM3Operation)(d_m3OpSig d_m3DispatchParam, cstr_t i_operationName);
++#  define d_m3Op(NAME)              M3_NO_UBSAN d_m3RetSig op_##NAME (d_m3OpSig d_m3DispatchParam, cstr_t i_operationName)
+
+ #  define nextOpImpl()              ((IM3Operation)(* _pc))(_pc + 1, d_m3OpArgs, __FUNCTION__)
+ #  define jumpOpImpl(PC)            ((IM3Operation)(*  PC))( PC + 1, d_m3OpArgs, __FUNCTION__)
+ #else
+-typedef m3ret_t(vectorcall* IM3Operation)(d_m3OpSig);
+-#  define d_m3Op(NAME)              M3_NO_UBSAN d_m3RetSig op_##NAME (d_m3OpSig)
++typedef m3ret_t(vectorcall* IM3Operation)(d_m3OpSig d_m3DispatchParam);
++#  define d_m3Op(NAME)              M3_NO_UBSAN d_m3RetSig op_##NAME (d_m3OpSig d_m3DispatchParam)
+
+ #  define nextOpImpl()              ((IM3Operation)(* _pc))(_pc + 1, d_m3OpArgs)
+ #  define jumpOpImpl(PC)            ((IM3Operation)(*  PC))( PC + 1, d_m3OpArgs)
+@@ -62,13 +79,74 @@
+ #define nextOpDirect()              M3_MUSTTAIL return nextOpImpl()
+ #define jumpOpDirect(PC)            M3_MUSTTAIL return jumpOpImpl((pc_t)(PC))
+
++#if d_m3UseDispatchLoop
++// Returning this frame hands control back to its own dispatch loop. Traps,
++// loop identifiers and suspension results pass through untouched.
++static inline m3ret_t ContinueDispatch (d_m3OpSig d_m3DispatchParam)
++{
++    _dispatch->pc = _pc;
++    _dispatch->sp = _sp;
++    _dispatch->mem = _mem;
++    _dispatch->r0 = _r0;
++#if d_m3HasFloat
++    _dispatch->fp0 = _fp0;
++#endif
++    return _dispatch;
++}
++
++static inline m3ret_t DispatchFirst (IM3Operation op, d_m3OpSig)
++{
++    M3DispatchFrame frame;
++    for (;;) {
++        frame.remaining = 4;
++#if d_m3EnableOpProfiling || d_m3EnableOpTracing
++        m3ret_t result = op (_pc, d_m3OpArgs, &frame, d_m3BaseCstr);
++#else
++        m3ret_t result = op (_pc, d_m3OpArgs, &frame);
++#endif
++        if (result != &frame) return result;
++        op = (IM3Operation)*frame.pc;
++        _pc = frame.pc + 1;
++        _sp = frame.sp;
++        _mem = frame.mem;
++        _r0 = frame.r0;
++#if d_m3HasFloat
++        _fp0 = frame.fp0;
++#endif
++    }
++}
++
++#undef nextOpImpl
++#undef jumpOpImpl
++#undef nextOpDirect
++#undef jumpOpDirect
++#define nextOpImpl() DispatchFirst ((IM3Operation)*_pc, _pc + 1, d_m3OpArgs)
++#define jumpOpImpl(PC) DispatchFirst ((IM3Operation)*(PC), (PC) + 1, d_m3OpArgs)
++#if d_m3EnableOpProfiling || d_m3EnableOpTracing
++#define d_m3DispatchName , __FUNCTION__
++#else
++#define d_m3DispatchName
++#endif
++#define jumpOpDirect(PC) do {                                                       \
++    pc_t target = (pc_t)(PC);                                                       \
++    if (--_dispatch->remaining)                                                     \
++        return ((IM3Operation)*target)(target + 1, d_m3OpArgs, _dispatch d_m3DispatchName); \
++    return ContinueDispatch (target, d_m3OpArgs, _dispatch);                        \
++} while (0)
++#define nextOpDirect() jumpOpDirect(_pc)
++#endif
++
+ #if (d_m3EnableOpProfiling || d_m3EnableOpTracing)
+ d_m3RetSig RunCode (d_m3OpSig, cstr_t i_operationName)
+ #else
+ d_m3RetSig RunCode (d_m3OpSig)
+ #endif
+ {
++#if d_m3UseDispatchLoop
++    return nextOpImpl();
++#else
+     nextOpDirect();
++#endif
+ }
+
+ d_m3EndExternC
+diff --git a/source/m3_exec.h b/source/m3_exec.h
+--- a/source/m3_exec.h
++++ b/source/m3_exec.h
+@@ -59,11 +59,11 @@
+
+
+ #if d_m3EnableOpProfiling
+-d_m3RetSig profileOp (d_m3OpSig, cstr_t i_operationName);
+-#  define nextOp()                 M3_MUSTTAIL return profileOp (d_m3OpAllArgs, __FUNCTION__)
++d_m3RetSig profileOp (d_m3OpSig d_m3DispatchParam, cstr_t i_operationName);
++#  define nextOp()                 M3_MUSTTAIL return profileOp (d_m3OpAllArgs d_m3DispatchArg, __FUNCTION__)
+ #elif d_m3EnableOpTracing
+-d_m3RetSig debugOp (d_m3OpSig, cstr_t i_operationName);
+-#  define nextOp()                 M3_MUSTTAIL return debugOp (d_m3OpAllArgs, __FUNCTION__)
++d_m3RetSig debugOp (d_m3OpSig d_m3DispatchParam, cstr_t i_operationName);
++#  define nextOp()                 M3_MUSTTAIL return debugOp (d_m3OpAllArgs d_m3DispatchArg, __FUNCTION__)
+ #else
+ #  define nextOp()                 nextOpDirect()
+ #endif
+@@ -76,7 +76,7 @@
+ //
+ // Preloading is dropped in profiling and tracing builds, where dispatch goes through a
+ // hook instead and the loaded pointer would be the wrong thing to call.
+-#if d_m3PreloadNextOp && !(d_m3EnableOpProfiling || d_m3EnableOpTracing)
++#if d_m3PreloadNextOp && !(d_m3EnableOpProfiling || d_m3EnableOpTracing || d_m3UseDispatchLoop)
+ #  define d_m3PreloadNext()        const IM3Operation _nextOp = (IM3Operation) (* _pc)
+ #  define nextOpPreloaded()        M3_MUSTTAIL return _nextOp (_pc + 1, d_m3OpArgs)
+ #else
+@@ -85,11 +85,11 @@
+ #endif
+
+ #if d_m3EnableOpProfiling
+-d_m3RetSig profileJumpOp (d_m3OpSig, cstr_t i_operationName);
++d_m3RetSig profileJumpOp (d_m3OpSig d_m3DispatchParam, cstr_t i_operationName);
+ // An operation that leaves by a branch never reaches nextOp, so without this it is
+ // absent from the profile entirely and its outgoing edges are attributed to whatever
+ // ran before it. Has to stay one statement: jumpOp appears in brace-less else arms.
+-#  define jumpOp(PC)               M3_MUSTTAIL return profileJumpOp ((pc_t)(PC), d_m3OpArgs, __FUNCTION__)
++#  define jumpOp(PC)               M3_MUSTTAIL return profileJumpOp ((pc_t)(PC), d_m3OpArgs d_m3DispatchArg, __FUNCTION__)
+ #else
+ #  define jumpOp(PC)               jumpOpDirect(PC)
+ #endif
+@@ -292,7 +292,11 @@
+         return possible_trap;
+     }
+
++#if d_m3UseDispatchLoop
++    return nextOpImpl();
++#else
+     nextOpDirect();
++#endif
+ }
+
+ #define d_m3CommutativeOpMacro(RES, REG, TYPE, NAME, OP, ...) \
+@@ -3679,7 +3683,9 @@
+         return d_m3CallWithRegs(check, _sp, _mem, _r0, _fp0);
+     }
+
+-#  if (d_m3EnableOpProfiling || d_m3EnableOpTracing)
++#  if d_m3UseDispatchLoop
++    return DispatchFirst(op, d_m3OpAllArgs);
++#  elif (d_m3EnableOpProfiling || d_m3EnableOpTracing)
+     return op(_pc, d_m3OpArgs, d_m3BaseCstr);
+ #  else
+     return op(_pc, d_m3OpArgs);
+@@ -4073,7 +4079,7 @@
+ // debug/profiling
+ //---------------------------------------------------------------------------------------------------------------------
+ #if d_m3EnableOpTracing
+-d_m3RetSig debugOp (d_m3OpSig, cstr_t i_opcode)
++d_m3RetSig debugOp (d_m3OpSig d_m3DispatchParam, cstr_t i_opcode)
+ {
+     char name[100];
+     strcpy(name, strstr(i_opcode, "op_") + 3);
+@@ -4088,7 +4094,7 @@
+ #endif
+
+ #if d_m3EnableOpProfiling
+-d_m3RetSig profileOp (d_m3OpSig, cstr_t i_operationName)
++d_m3RetSig profileOp (d_m3OpSig d_m3DispatchParam, cstr_t i_operationName)
+ {
+     ProfileHit(i_operationName);
+
+@@ -4097,6 +4103,6 @@
+
+ // Same, for an operation leaving by a branch: jumpOp hands the target pc in as _pc,
+ // so dispatching from here lands exactly where jumpOpDirect would have.
+-d_m3RetSig profileJumpOp (d_m3OpSig, cstr_t i_operationName)
++d_m3RetSig profileJumpOp (d_m3OpSig d_m3DispatchParam, cstr_t i_operationName)
+ {
+     ProfileHit(i_operationName);

@@ -13,7 +13,9 @@ template <class Drawer> MainEvent routeMainEvent(uint32_t event, uint32_t owner,
                                                                                  : MainEvent::discard;
     }
     const bool tap = event > SC_WIDGET_TAP_BASE && event <= SC_WIDGET_TAP_END;
-    const bool scroll = event >= SC_WIDGET_SCROLL_ZERO - 15 && event <= SC_WIDGET_SCROLL_ZERO + 15;
+    const bool scroll =
+        (event >= SC_WIDGET_SCROLL_ZERO - 15 && event <= SC_WIDGET_SCROLL_ZERO + 15) ||
+        (event >= SC_WIDGET_PIXEL_SCROLL_ZERO - 239 && event <= SC_WIDGET_PIXEL_SCROLL_ZERO + 239);
     const bool touch = event >= SC_MAIN_TOUCH_BASE && event < SC_MAIN_TOUCH_BASE + (320u << 8);
     if (!tap && !scroll && !touch && event != SC_WIDGET_TIMEOUT)
         return MainEvent::unrelated;

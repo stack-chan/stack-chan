@@ -50,16 +50,16 @@ def verify(c, mode):
         c.wait(r"screen=1 bar=1 drawer=0 apps=6")
         x = 42
         for char in "A5あ日":
-            x += glyph(c, char, x, 67, 0xFFFF, 0x2125)
+            x += glyph(c, char, x, 68, 0xFFFF, 0x2125)
         for char in "设东":
-            x += glyph(c, char, x, 66, 0xFFFF, 0x2125, fallback=True)
+            x += glyph(c, char, x, 67, 0xFFFF, 0x2125, fallback=True)
         c.send("tap 22 22")
     else:
         c.send("tap 120 150")
         c.send("tap 300 22")
         c.wait(r"ui-lcd: presented screen=0 bar=1 drawer=1")
         time.sleep(0.25)
-        glyph(c, "M", 172, 15, 0xFFFF, 0x2125)
+        glyph(c, "M", 172, 16, 0xFFFF, 0x2125)
         c.send("tap 280 22")
         c.wait(r"ui-lcd: presented screen=3 bar=\d drawer=0")
         glyph(c, "R", 150, 132, 0x1082, 0xFFFF)

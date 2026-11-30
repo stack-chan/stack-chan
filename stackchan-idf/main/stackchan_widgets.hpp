@@ -24,13 +24,16 @@ class Display {
     uint32_t slide(Drag, int x, int y, bool enabled);
     bool keyboardPointer(bool down, int x, int y, bool enabled, uint16_t& confirm);
     uint16_t button(uint32_t session, int x, int y) const;
+    uint16_t buttonPointer(Drag phase, int x, int y, bool enabled);
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
     const sc_widget* presentedNode(unsigned index) const;
 #endif
     void beginScroll(int x, int y);
     int moveScroll(int x, int y);
+    uint32_t scrollEvent(int delta) const;
     bool endScroll();
     uint32_t session() const;
+    int originY() const;
 
   private:
     struct Projection;

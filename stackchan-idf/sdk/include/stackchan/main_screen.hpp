@@ -20,15 +20,62 @@ struct MainScreenHandle {
                                    uint16_t background = 0xffff) const {
         return createNode(parent, bounds, SC_WIDGET_CONTAINER, background, {});
     }
-    Result<WidgetHandle> scrollRegion(WidgetHandle parent, WidgetRect bounds) const {
-        return createNode(parent, bounds, SC_WIDGET_SCROLL_REGION, 0xffff, {});
+    Result<WidgetHandle> scrollRegion(WidgetHandle parent, WidgetRect bounds,
+                                      bool pixelScroll = false) const {
+        return createNode(parent, bounds, SC_WIDGET_SCROLL_REGION, pixelScroll ? 1 : 0xffff, {});
+    }
+    Result<WidgetHandle> screenBackground(uint16_t color) const {
+        return createNode({}, {0, 0, 320, 240}, SC_WIDGET_SCREEN_BACKGROUND, color, {});
     }
     Result<WidgetHandle> button(WidgetHandle parent, WidgetRect bounds, uint16_t background = 0xdefb) const {
         return createNode(parent, bounds, SC_WIDGET_BUTTON, background, {});
     }
+    enum class ButtonAppearance : uint8_t {
+        rounded = SC_WIDGET_ACTION_BUTTON,
+        row = SC_WIDGET_ROW_BUTTON,
+        plain = SC_WIDGET_PLAIN_BUTTON
+    };
+    Result<WidgetHandle> actionButton(WidgetHandle parent, WidgetRect bounds,
+                                      ButtonAppearance appearance = ButtonAppearance::rounded,
+                                      uint16_t background = 0x2125, Text icon = {}) const {
+        return createNode(parent, bounds, static_cast<uint16_t>(appearance), background, icon);
+    }
     Result<WidgetHandle> label(WidgetHandle parent, WidgetRect bounds, Text text,
                                uint16_t foreground = 0x1082) const {
         return createNode(parent, bounds, SC_WIDGET_TEXT, foreground, text);
+    }
+    Status setButtonColor(WidgetHandle node, uint16_t background) const {
+        if (!session || node.session != session || !node.id)
+            return Status::err(SC_INVALID);
+        return detail::write(SC_WIDGET_BUTTON_COLOR, sc_widget_button_color{session, node.id, background});
+    }
+    Status setScrollChildTop(WidgetHandle node, int16_t top) const {
+        if (!session || node.session != session || !node.id)
+            return Status::err(SC_INVALID);
+        return detail::write(SC_WIDGET_SCROLL_CHILD_TOP, sc_widget_child_top{session, node.id, top});
+    }
+    Result<WidgetHandle> leftLabel(WidgetHandle parent, WidgetRect bounds, Text text,
+                                   uint16_t foreground = 0xffff) const {
+        return createNode(parent, bounds, SC_WIDGET_LEFT_TEXT, foreground, text);
+    }
+    Result<WidgetHandle> icon(WidgetHandle parent, WidgetRect bounds, Text name) const {
+        return createNode(parent, bounds, SC_WIDGET_ICON, 0xffff, name);
+    }
+    Result<WidgetHandle> levelRow(WidgetHandle parent, WidgetRect bounds) const {
+        return createNode(parent, bounds, SC_WIDGET_LEVEL_ROW, 0, {});
+    }
+    Status setLevelRow(WidgetHandle row, int16_t top, uint16_t bars, Text caption) const {
+        sc_widget item{};
+        if (row.session != session || !row.id || bars > 4 || caption.size >= sizeof(item.text) ||
+            (caption.size && !caption.data))
+            return Status::err(SC_INVALID);
+        item.session = session;
+        item.id = row.id;
+        item.kind = SC_WIDGET_LEVEL_ROW;
+        item.color = bars;
+        item.bounds.y = top;
+        detail::copy(item.text, caption.data, caption.size);
+        return detail::write(SC_WIDGET_LABEL, item);
     }
     Result<WidgetHandle> passwordKeyboard(WidgetHandle parent, WidgetRect bounds) const {
         return createNode(parent, bounds, SC_WIDGET_PASSWORD, 0, {});
@@ -113,6 +160,7 @@ struct MainScreen {
     void (*onTimeout)(void*, MainScreenHandle){};
     void (*onSlide)(void*, MainScreenHandle, WidgetHandle, unsigned percent, bool released){};
     void (*onScroll)(void*, MainScreenHandle, int rows){};
+    void (*onPixelScroll)(void*, MainScreenHandle, int pixels){};
 };
 namespace detail {
 struct ScreenBinding { MainScreen hooks; MainScreenHandle handle; };

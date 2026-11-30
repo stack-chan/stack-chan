@@ -56,6 +56,10 @@ python tools/mod.py install build/packages/voice_echo.scmod --port PORT
 
 [drawer_screen](packages/drawer_screen/mod.cpp) は Drawer にボタンを登録し、`ctx.ui.setMain` で画面を開く。画面ハンドルからコンテナ、ラベル、ボタンを作成し、親ハンドルで階層を指定する。タップは画面の `onTap` に届く。`screen.schedule` で登録したタイマーと子ウィジェットはその画面の寿命に従い、画面を閉じると `onClose` が呼ばれる。
 
+AppBar の下に開く画面の描画領域は 320×196。設定のように LCD 全体を使う場合は、最初に `screen.screenBackground(color)` を呼ぶと、描画とタッチの原点が LCD 左上になり、320×240 を使用できる。
+
+`screen.actionButton(parent, bounds)` は半径6 pxの角丸ボタンを作る。押下中は背景色が変わり、指が開始位置から縦か横に8 pxを超えて動くとタップが取り消される。`screen.slider(parent, bounds, percent)` はドラッグに追従し、`onSlide` で途中の値と指を離したときの値を区別できる。音量設定では途中の値を表示し、指を離したときに確定する。[音量設定の実装](packages/default_behavior/volume_settings.hpp)
+
 [timeline_motion](packages/timeline_motion/mod.cpp) は `screen.createTimeline(20)` で Timeline を作り、`bindX` で矩形と結び付け、`to(252, 180, TimelineCurve::quadEaseOut)` で滑らかに移動する。再生中の `to` は表示中の値から開始する。複数区間を組み合わせる場合は `play` に [TimelineStep](sdk/include/stackchan/timeline.hpp) の配列を渡す。各区間でレーン、開始オフセットと所要時間（ms）、イージング、終了値を指定し、必要に応じて開始値を設定する。画面を閉じると、その画面から作った Timeline のハンドルも失効する。
 ## 実装と互換性
 

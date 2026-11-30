@@ -12,6 +12,7 @@
 #include <cassert>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <map>
@@ -64,10 +65,10 @@ struct Host {
             break;
         case SC_WIFI_ROW: {
             auto& row = *reinterpret_cast<sc_wifi_row*>(data);
-            assert(row.revision == wifi.revision && row.index < 3);
+            assert(row.revision == wifi.revision && row.index < wifi.count);
             std::snprintf(row.name, sizeof(row.name), "Fixture%u", unsigned(row.index));
             row.secured = true;
-            row.signal = -52 - int(row.index);
+            row.signal = -60 - int(row.index) * 10;
             break;
         }
         case SC_WIFI_CONNECT: {
@@ -133,6 +134,31 @@ struct Host {
             auto n = *reinterpret_cast<sc_widget*>(data);
             assert(n.session == session);
             std::memcpy(nodes.at(n.id - 1).text, n.text, sizeof(n.text));
+            if (n.kind == SC_WIDGET_LEVEL_ROW) {
+                assert(nodes.at(n.id - 1).kind == n.kind && n.color <= 4);
+                nodes.at(n.id - 1).color = n.color;
+                nodes.at(n.id - 1).bounds.y = n.bounds.y;
+            }
+            break;
+        }
+        case SC_WIDGET_BUTTON_COLOR: {
+            sc_widget_button_color change{};
+            assert(n == sizeof(change));
+            std::memcpy(&change, data, n);
+            assert(change.session == session && change.id && change.id <= nodes.size());
+            auto& row = nodes.at(change.id - 1);
+            assert(row.kind == SC_WIDGET_ROW_BUTTON);
+            row.color = change.color;
+            break;
+        }
+        case SC_WIDGET_SCROLL_CHILD_TOP: {
+            sc_widget_child_top change{};
+            assert(n == sizeof(change));
+            std::memcpy(&change, data, n);
+            assert(change.session == session);
+            auto& child = nodes.at(change.id - 1);
+            assert(child.parent && nodes.at(child.parent - 1).kind == SC_WIDGET_SCROLL_REGION);
+            child.bounds.y = change.top;
             break;
         }
         case SC_WIDGET_SLIDER_VALUE: {
@@ -323,7 +349,7 @@ struct Host {
     }
 };
 int main(int argc, char** argv) {
-    assert(argc == 2);
+    assert(argc == 2 || argc == 4);
     for (unsigned i = 0; i <= 100; ++i) {
         char value[5];
         auto size = stackchan::volume::format(i, value);
@@ -335,6 +361,8 @@ int main(int argc, char** argv) {
     std::vector<uint8_t> package{std::istreambuf_iterator<char>(file), {}};
     assert(package.size() > 20);
     Host h;
+    if (argc == 4)
+        h.locale = unsigned(stackchan::expression::normalizeLocale(argv[3]));
     stackchan::mod_loader::Module mod;
     assert(mod.open(package.data() + 20, package.size() - 20, Host::call, &h));
     auto dispatch = [&](unsigned e) {
@@ -365,16 +393,57 @@ int main(int argc, char** argv) {
     ticks(1);
     auto find = [&](const char* name) {
         for (const auto& n : h.nodes)
-            if (n.kind == SC_WIDGET_TEXT && std::string(n.text) == name)
+            if ((sc_widget_is_label(n.kind) || n.kind == SC_WIDGET_LEVEL_ROW) && std::string(n.text) == name)
                 return n;
         std::fprintf(stderr, "missing settings label %s\n", name);
         std::abort();
     };
     auto button = [&](const char* name) {
+        if (std::string(name) == "<" || std::string(name) == "check") {
+            for (const auto& item : h.nodes)
+                if (sc_widget_is_button(item.kind) &&
+                    std::string(item.text) == (std::string(name) == "<" ? "back" : "check")) {
+                    run(SC_WIDGET_TAP_BASE + item.id);
+                    return;
+                }
+        }
         auto n = find(name);
-        assert(n.parent && h.nodes.at(n.parent - 1).kind == SC_WIDGET_BUTTON);
+        if (n.kind == SC_WIDGET_LEVEL_ROW) {
+            run(SC_WIDGET_TAP_BASE + n.id);
+            return;
+        }
+        assert(n.parent && sc_widget_is_button(h.nodes.at(n.parent - 1).kind));
         run(SC_WIDGET_TAP_BASE + n.parent);
     };
+    if (argc == 4) {
+        const std::filesystem::path output(argv[2]);
+        auto save = [&](const char* name) {
+            std::ofstream file(output / name, std::ios::binary);
+            file.write(reinterpret_cast<const char*>(h.nodes.data()), h.nodes.size() * sizeof(sc_widget));
+            assert(file.good());
+        };
+        auto select = [&](const char* icon) {
+            for (const auto& n : h.nodes) {
+                if (sc_widget_is_button(n.kind) && std::strcmp(n.text, icon) == 0) {
+                    run(SC_WIDGET_TAP_BASE + n.id);
+                    return;
+                }
+            }
+            assert(false);
+        };
+        save("menu");
+        select("clock");
+        save("timezone");
+        select("back");
+        ticks(1);
+        select("volume");
+        save("volume");
+        select("back");
+        ticks(1);
+        select("language");
+        save("language");
+        return 0;
+    }
     find("Settings");
     find("Wi-Fi Settings");
     find("Volume");
@@ -382,22 +451,28 @@ int main(int argc, char** argv) {
     ticks(1);
     assert(h.actions.empty());
     button("Wi-Fi Settings");
+    assert(find("No networks").color == 0);
     button("Scan");
     button("Cancel");
     button("Scan");
     ++h.wifi.revision;
-    h.wifi.count = 3;
+    h.wifi.count = 4;
     h.wifi.state = SC_WIFI_LIST;
     run(SC_WIDGET_TIMEOUT);
-    find("Fixture0 (-52 dBm)");
-    find("Fixture1 (-53 dBm)");
-    run(SC_WIDGET_SCROLL_ZERO + 1);
-    button("Fixture2 (-54 dBm)");
+    assert(find("Fixture0").color == 4);
+    assert(find("Fixture1").color == 3);
+    assert(find("Fixture2").color == 2);
+    run(SC_WIDGET_PIXEL_SCROLL_ZERO + 9);
+    assert(find("Fixture0").bounds.y == -9);
+    run(SC_WIDGET_PIXEL_SCROLL_ZERO + 230);
+    assert(find("Fixture3").color == 1);
+    assert(find("Fixture1").bounds.y == -6);
+    button("Fixture2");
     find("Wi-Fi Password");
     button("<");
     assert(h.joins == 0);
-    button("Fixture2 (-54 dBm)");
-    button("OK");
+    button("Fixture2");
+    button("check");
     assert(h.joins == 1);
     button("Cancel");
     button("Offline");
@@ -454,8 +529,14 @@ int main(int argc, char** argv) {
     button("<");
     ticks(1);
     button("Time Zone");
-    find("[*] Tokyo  UTC+09:00");
-    run(SC_WIDGET_SCROLL_ZERO - 15);
+    auto selectedZone = [&](const char* text, bool selected) {
+        const auto label = find(text);
+        assert(label.parent && label.bounds.x == 42);
+        const auto& row = h.nodes.at(label.parent - 1);
+        assert(row.kind == SC_WIDGET_ROW_BUTTON && std::string(row.text) == "clock");
+        assert(row.color == (selected ? 0x31a7 : 0x2125));
+    };
+    selectedZone("Honolulu  UTC-10:00", false);
     constexpr const char* cities[]{"Honolulu", "Los Angeles", "Denver", "Chicago", "New York", "São Paulo",
                                    "London",   "Paris",       "Cairo",  "Moscow",  "Dubai",    "Delhi",
                                    "Bangkok",  "Beijing",     "Tokyo",  "Sydney",  "Auckland"};
@@ -463,30 +544,34 @@ int main(int argc, char** argv) {
     const auto zoneNodes = h.nodes.size();
     for (int page = 0; page < 6; ++page) {
         for (const auto& n : h.nodes)
-            if (n.kind == SC_WIDGET_TEXT) {
+            if (sc_widget_is_label(n.kind)) {
                 const std::string caption = n.text;
                 for (const char* city : cities)
-                    if (caption.find(std::string("] ") + city + "  UTC") != std::string::npos)
+                    if (caption.find(std::string(city) + "  UTC") == 0)
                         seen.insert(city);
             }
         assert(h.nodes.size() == zoneNodes && zoneNodes <= SC_WIDGET_LIMIT);
-        run(SC_WIDGET_SCROLL_ZERO + 3);
+        run(SC_WIDGET_PIXEL_SCROLL_ZERO + 132);
     }
     assert(seen.size() == 17);
-    button("[ ] Auckland  UTC+12:00");
+    selectedZone("Tokyo  UTC+09:00", true);
+    button("Auckland  UTC+12:00");
+    selectedZone("Auckland  UTC+12:00", true);
     button("<");
     ticks(1);
     assert(h.savedZone.empty());
     button("Time Zone");
-    find("[*] Tokyo  UTC+09:00");
-    run(SC_WIDGET_SCROLL_ZERO - 3);
-    button("[ ] Delhi  UTC+05:30");
+    run(SC_WIDGET_PIXEL_SCROLL_ZERO + 220);
+    run(SC_WIDGET_PIXEL_SCROLL_ZERO + 220);
+    button("Delhi  UTC+05:30");
     assert(h.savedZone.empty());
     button("Save");
     ticks(1);
     assert(h.savedZone == "delhi");
     button("Time Zone");
-    find("[*] Delhi  UTC+05:30");
+    run(SC_WIDGET_PIXEL_SCROLL_ZERO + 220);
+    run(SC_WIDGET_PIXEL_SCROLL_ZERO + 220);
+    selectedZone("Delhi  UTC+05:30", true);
     button("<");
     ticks(1);
     button("Display Language");
@@ -576,7 +661,9 @@ int main(int argc, char** argv) {
     tap(52);
     ticks(1);
     button("Time Zone");
-    find("[*] Delhi  UTC+05:30");
+    run(SC_WIDGET_PIXEL_SCROLL_ZERO + 220);
+    run(SC_WIDGET_PIXEL_SCROLL_ZERO + 220);
+    selectedZone("Delhi  UTC+05:30", true);
     button("<");
     ticks(1);
     button("<");

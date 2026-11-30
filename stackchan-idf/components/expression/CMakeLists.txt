@@ -3,3 +3,4 @@ idf_component_register(SRCS "expression.cpp" "avatar.cpp" "image_avatar.cpp" "${
 target_sources(${COMPONENT_LIB} PRIVATE balloon.cpp)
 target_sources(${COMPONENT_LIB} PRIVATE "${avds}/avds-raster.c" "${avds}/avds-raster-standalone.c")
 target_add_binary_data(${COMPONENT_LIB} "balloon.bin" BINARY)
+target_add_binary_data(${COMPONENT_LIB} "settings_font.bin" BINARY)

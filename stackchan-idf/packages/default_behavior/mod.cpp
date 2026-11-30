@@ -167,13 +167,14 @@ void drawSettings(void*, MainScreenHandle view) {
     if (view.session != mounted.session)
         return;
     Status result = Status::ok({});
-    if (screen == Screen::volume && settingsRows.next >= 3) {
-        if (settingsRows.next == 8) {
+    if (screen == Screen::volume && settingsRows.next >= SettingsHeader::steps) {
+        constexpr unsigned complete = SettingsHeader::steps + 5;
+        if (settingsRows.next == complete) {
             volumeSettings.timeout(*robot, view);
             return;
         }
-        result = volumeSettings.build(*robot, view, settingsRows.next++ - 3);
-        if (result.isOk() && settingsRows.next < 8)
+        result = volumeSettings.build(*robot, view, settingsRows.next++ - SettingsHeader::steps);
+        if (result.isOk() && settingsRows.next < complete)
             result = view.schedule(1);
     } else {
         result = settingsRows.draw(view, robot->i18n, screen == Screen::languages, language,
@@ -195,18 +196,18 @@ Status show(Screen next, Text text) {
             if (view.session == mounted.session && wifiSettings.tick(view, robot->i18n).isErr())
                 view.close();
         };
-        hooks.onScroll = [](void*, MainScreenHandle view, int rows) {
+        hooks.onPixelScroll = [](void*, MainScreenHandle view, int pixels) {
             if (view.session == mounted.session) {
-                wifiSettings.scroll(rows);
+                wifiSettings.scroll(pixels);
                 view.schedule(1);
             }
         };
     }
     if (next == Screen::timezones) {
         hooks.onTap = settingsTap;
-        hooks.onScroll = [](void*, MainScreenHandle v, int rows) {
+        hooks.onPixelScroll = [](void*, MainScreenHandle v, int pixels) {
             if (v.session == mounted.session)
-                zones.scroll(v, robot->i18n, rows);
+                zones.scroll(v, pixels);
         };
         hooks.onTimeout = [](void*, MainScreenHandle v) {
             if (v.session == mounted.session && zones.draw(v, robot->i18n).isErr())

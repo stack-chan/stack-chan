@@ -175,7 +175,6 @@ void renderTask(void* data) {
     static expression::DrawerSnapshot menu;
     widgets::Display widgetDisplay;
     animation::Renderer timelineRenderer;
-    uint16_t pressedWidget = 0;
     BlinkMotion blink;
     expression::Saccade saccade(esp_random(), ExpressionState::nowMs());
     static expression::BalloonLayout balloonFrame;
@@ -227,17 +226,20 @@ void renderTask(void* data) {
                     for (unsigned i = 0; const auto* node = widgetDisplay.presentedNode(i); ++i) {
                         password |= node->kind == SC_WIDGET_PASSWORD;
                         list |= node->kind == SC_WIDGET_SCROLL_REGION;
-                        offlineChoice |=
-                            node->kind == SC_WIDGET_BUTTON && node->bounds.x == 166 && node->bounds.y == 122;
-                        if (node->kind != SC_WIDGET_TEXT)
-                            continue;
-                        named |= !std::strcmp(node->text, stackchan::wifi::fixtureName);
-                        constexpr auto len = sizeof(stackchan::wifi::fixtureName) - 1;
-                        if (node->parent && !std::strncmp(node->text, stackchan::wifi::fixtureName, len) &&
-                            !std::strncmp(node->text + len, " (", 2)) {
-                            auto parent = widgetDisplay.presentedNode(node->parent - 1);
-                            if (parent)
-                                visible = parent->bounds.y / SC_WIDGET_SCROLL_PIXELS;
+                        offlineChoice |= node->kind == SC_WIDGET_ACTION_BUTTON && node->color == 0xeb0c &&
+                                         !std::strcmp(node->text, "play");
+                        if (!std::strcmp(node->text, stackchan::wifi::fixtureName)) {
+                            named |= sc_widget_is_label(node->kind);
+                            if (node->kind == SC_WIDGET_LEVEL_ROW && node->color && node->parent) {
+                                const auto* region = widgetDisplay.presentedNode(node->parent - 1);
+                                if (region && region->kind == SC_WIDGET_SCROLL_REGION) {
+                                    const int top = std::max(0, int(node->bounds.y));
+                                    const int bottom = std::min(int(region->bounds.height),
+                                                                int(node->bounds.y) + node->bounds.height);
+                                    if (top < bottom)
+                                        visible = region->bounds.y + (top + bottom) / 2;
+                                }
+                            }
                         }
                     }
                     ESP_LOGI("ui-wifi-fixture", "visible=%d password=%d list=%d offline=%d", visible,
@@ -247,25 +249,30 @@ void renderTask(void* data) {
                         testUtc = command.x == 1 ? 1704139200 : 0;
                         nextClockMs = 0;
                     }
-                    const char* rows[]{"-", "-", "-"};
-                    int count = 0, marked = -1;
-                    for (unsigned i = 0; count < 3; ++i) {
+                    const char* rows[]{"-", "-", "-", "-"};
+                    int count = 0, marked = -1, firstTop = 0;
+                    for (unsigned i = 0; count < 4; ++i) {
                         const auto* node = widgetDisplay.presentedNode(i);
                         if (!node)
                             break;
-                        if (node->kind != SC_WIDGET_TEXT)
+                        if (!sc_widget_is_label(node->kind) || !node->parent)
                             continue;
                         const char* offset = std::strstr(node->text, "UTC");
                         if (!offset)
                             continue;
-                        if (node->text[0] == '[' && node->text[1] == '*')
+                        const auto* row = widgetDisplay.presentedNode(node->parent - 1);
+                        if (!row || row->kind != SC_WIDGET_ROW_BUTTON)
+                            continue;
+                        if (count == 0)
+                            firstTop = row->bounds.y;
+                        if (row->color == 0x31a7)
                             marked = count;
                         rows[count++] = offset;
                     }
                     drawer.snapshot(menu);
-                    ESP_LOGI("ui-zone", "utc=%lld offset=%d clock=%d,%d rows=%s,%s,%s mark=%d",
+                    ESP_LOGI("ui-zone", "utc=%lld offset=%d clock=%d,%d rows=%s,%s,%s,%s mark=%d top=%d",
                              (long long)(testUtc ? testUtc : std::time(nullptr)), stackchan_clock_offset(),
-                             menu.hour, menu.minute, rows[0], rows[1], rows[2], marked);
+                             menu.hour, menu.minute, rows[0], rows[1], rows[2], rows[3], marked, firstTop);
                 } else if (command.phase == TouchCommand::edge) {
                     edgeMode = command.x;
                     edgeY = command.y;
@@ -308,15 +315,14 @@ void renderTask(void* data) {
             lastY = y;
             if (pressed) {
                 drawer.touchMove(x, y);
-                const int rows = widgetDisplay.moveScroll(x, y - 44);
-                if (rows) {
-                    InputEvent input{uint32_t(SC_WIDGET_SCROLL_ZERO + rows), widgetDisplay.session()};
+                const int delta = widgetDisplay.moveScroll(x, y - widgetDisplay.originY());
+                if (delta) {
+                    InputEvent input{widgetDisplay.scrollEvent(delta), widgetDisplay.session()};
                     if (xQueueSend(inputs, &input, 0) != pdTRUE)
                         ESP_LOGW("stackchan", "UI event queue full");
                 }
             } else {
-                widgetDisplay.beginScroll(x, y - 44);
-                pressedWidget = widgetDisplay.button(widgetDisplay.session(), x, y - 44);
+                widgetDisplay.beginScroll(x, y - widgetDisplay.originY());
                 const auto hit = drawer.touchBegin(x,y);
                 InputEvent input{hit.event,hit.mainSession};
                 if (hit.event && xQueueSend(inputs, &input, 0) != pdTRUE)
@@ -326,8 +332,9 @@ void renderTask(void* data) {
                 auto phase = pressed ? widgets::Display::Drag::move : widgets::Display::Drag::begin;
                 uint32_t session = widgetDisplay.session();
                 const bool enabled = drawer.trackingMain(session);
-                widgetDisplay.keyboardPointer(true, x, y - 44, enabled, keyConfirm);
-                auto slide = widgetDisplay.slide(phase, x, y - 44, enabled);
+                widgetDisplay.buttonPointer(phase, x, y - widgetDisplay.originY(), enabled);
+                widgetDisplay.keyboardPointer(true, x, y - widgetDisplay.originY(), enabled, keyConfirm);
+                auto slide = widgetDisplay.slide(phase, x, y - widgetDisplay.originY(), enabled);
                 InputEvent input{slide, session};
                 if (slide && xQueueSend(inputs, &input, 0) != pdTRUE)
                     ESP_LOGW("stackchan", "UI event queue full");
@@ -335,10 +342,14 @@ void renderTask(void* data) {
         } else if (pressed) {
             const bool scrolled = widgetDisplay.endScroll();
             uint32_t slideSession = widgetDisplay.session();
-            auto slide = slideSession ? widgetDisplay.slide(widgets::Display::Drag::end, lastX, lastY - 44,
+            const auto releasedButton = widgetDisplay.buttonPointer(widgets::Display::Drag::end, lastX,
+                                                                    lastY - widgetDisplay.originY(),
+                                                                    drawer.trackingMain(slideSession));
+            auto slide = slideSession ? widgetDisplay.slide(widgets::Display::Drag::end, lastX,
+                                                            lastY - widgetDisplay.originY(),
                                                             drawer.trackingMain(slideSession))
                                       : 0;
-            bool keyTouch = widgetDisplay.keyboardPointer(false, lastX, lastY - 44,
+            bool keyTouch = widgetDisplay.keyboardPointer(false, lastX, lastY - widgetDisplay.originY(),
                                                           drawer.trackingMain(slideSession), keyConfirm);
             auto touch = drawer.touchEnd(lastX,lastY);
             if (keyTouch) {
@@ -350,13 +361,14 @@ void renderTask(void* data) {
                 touch.event = slide;
                 touch.mainSession = slideSession;
             }
+            uint32_t event = 0;
             if (touch.event || touch.actionId || !touch.consumed) {
-                uint32_t event = touch.event ? touch.event :
-                    (touch.actionId ? SC_DRAWER_ACTION_BASE + touch.actionId : SC_TOUCH_ENDED);
+                event = touch.event
+                            ? touch.event
+                            : (touch.actionId ? SC_DRAWER_ACTION_BASE + touch.actionId : SC_TOUCH_ENDED);
                 if (widgetDisplay.session() && touch.mainSession == widgetDisplay.session() &&
                     event >= SC_MAIN_TOUCH_BASE && event < SC_MAIN_TOUCH_BASE + (320u << 8)) {
-                    const auto button = widgetDisplay.button(touch.mainSession, lastX, lastY - 44);
-                    event = !scrolled && button && button == pressedWidget ? SC_WIDGET_TAP_BASE + button : 0;
+                    event = !scrolled && releasedButton ? SC_WIDGET_TAP_BASE + releasedButton : 0;
                 }
                 InputEvent input{event,touch.mainSession};
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
@@ -367,11 +379,11 @@ void renderTask(void* data) {
 #endif
                     if (event && xQueueSend(inputs, &input, 0) != pdTRUE)
                     ESP_LOGW("stackchan", "UI event queue full");
-#if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
-                if (!keyTouch)
-                    ESP_LOGI("ui-touch", "release x=%d y=%d event=%lu", lastX, lastY, (unsigned long)event);
-#endif
             }
+#if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
+            if (!keyTouch)
+                ESP_LOGI("ui-touch", "release x=%d y=%d event=%lu", lastX, lastY, (unsigned long)event);
+#endif
         }
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
         if (!down)
@@ -404,7 +416,7 @@ void renderTask(void* data) {
         if ((menu.mainSession && menu.widgetRevision) || menu.screen == expression::ScreenKind::launcher) {
             bool force = false;
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
-            force = refreshEdge || proofRequested || (lastPixel < 0 && watchY >= 44);
+            force = refreshEdge || proofRequested || (lastPixel < 0 && watchY >= (menu.fullScreen ? 0 : 44));
 #endif
             auto flushWidgets = [&](expression::Surface band) {
                 expression::drawDrawerOverlay(band, menu);
@@ -425,7 +437,7 @@ void renderTask(void* data) {
             widgetDisplay.reset();
         if (widgetFrame)
             solidBands.fill(-1);
-        const int endY = widgetFrame ? 44 : height;
+        const int endY = widgetFrame ? widgetDisplay.originY() : height;
         for (int y = 0; y < endY; y += rows) {
             const int stripHeight = std::min(rows, endY - y);
             pixels.fill(frame.secondary);

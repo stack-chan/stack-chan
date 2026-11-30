@@ -31,15 +31,15 @@ def enter(c):
     HardReset(c.port, uses_usb=True)()
     c.wait("mod-boot: ready slot=", 45)
     tap(c, 160, 100)
-    c.pixel(5, 100, 0xEF7D)
-    tap(c, 160, 100)
+    c.pixel(318, 82, 0x2125)
+    tap(c, 160, 62)
     result = c.wait(r"ui-wifi: state=\d+ count=0 online=(\d)")
     time.sleep(0.45)
     return bool(int(result[1]))
 
 
 def scan(c):
-    tap(c, 65, 126)
+    tap(c, 65, 96)
     m = c.wait(r"ui-wifi: state=2 count=(\d+) online=(\d)", 20)
     n = int(m[1])
     c.connected_on_scan = bool(int(m[2]))
@@ -58,8 +58,8 @@ def choose(c, index, count):
                 "Expected the access point list, but its password keyboard is still visible"
             )
         visible = int(state[1])
-        if visible in (0, 1):
-            tap(c, 160, 173 + visible * 38)
+        if 126 <= visible < 240:
+            tap(c, 160, visible)
             time.sleep(0.55)
             c.send("wftst 1 0")
             c.wait("ui-wifi-fixture: visible=-1 password=1")
@@ -78,9 +78,9 @@ def submit(c, secret):
     keys = "qwertyuiop"
     for ch in secret:
         x = round((7 + keys.index(ch) * 4) * 320 / 52)
-        c.send(f"tap {x} 138")
+        c.send(f"tap {x} 98")
         time.sleep(0.18)
-    tap(c, 298, 62)
+    tap(c, 298, 20)
 
 
 def fixture_row(c, ap):
@@ -109,14 +109,14 @@ def wait_page(c, page):
 
 def run(c, ap, secret):
     enter(c)
-    tap(c, 65, 126)
+    tap(c, 65, 96)
     c.wait(r"ui-wifi: state=1 count=\d+ online=\d", 10)
-    tap(c, 65, 126)
+    tap(c, 65, 96)
     c.wait(r"ui-wifi: state=(?:0|4) count=\d+ online=\d", 10)
     n = scan(c)
     if ap is None:
-        tap(c, 20, 62)
-        c.pixel(5, 100, 0xEF7D)
+        tap(c, 20, 20)
+        c.pixel(318, 82, 0x2125)
         print(f"Scanned {n} distinct access points and returned to Settings.")
         return
     index, client = fixture_row(c, ap)
@@ -126,7 +126,7 @@ def run(c, ap, secret):
     c.wait(r"ui-wifi: state=5", 35)
     ap.wait(rf"qa-ap rejected client={client}", 20)
     wait_page(c, "list")
-    tap(c, 235, 125)
+    tap(c, 235, 96)
     wait_page(c, "offline")
     tap(c, 78, 191)
     wait_page(c, "list")
@@ -147,7 +147,7 @@ def run(c, ap, secret):
     c.wait(r"ui-wifi: state=5", 35)
     ap.wait(rf"qa-ap rejected client={client}", 20)
     wait_page(c, "list")
-    tap(c, 235, 125)
+    tap(c, 235, 96)
     wait_page(c, "offline")
     tap(c, 239, 191)
     c.wait(r"ui-lcd: presented screen=0", 8)

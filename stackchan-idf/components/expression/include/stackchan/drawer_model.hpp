@@ -43,6 +43,7 @@ struct DrawerSnapshot {
     int hour = -1, minute = -1, batteryPercent = -1;
     bool opened = false;
     bool appBarVisible = true;
+    bool fullScreen = false;
 };
 struct DrawerHit {
     bool consumed;
@@ -86,6 +87,8 @@ class DrawerModel {
     void applyAnimation(const sc_timeline_binding& target, int32_t value);
     int32_t createWidget(sc_widget& node);
     bool setWidgetLabel(const sc_widget& node);
+    bool setButtonColor(const sc_widget_button_color& change);
+    bool setScrollChildTop(const sc_widget_child_top& change);
     bool copyWidgets(uint32_t session, uint32_t revision, WidgetTree& out) const;
     bool setWidgetSlider(const sc_widget& node);
     bool trackingMain(uint32_t session) const;

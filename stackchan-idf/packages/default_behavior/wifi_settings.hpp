@@ -1,4 +1,5 @@
 #pragma once
+#include "settings_chrome.hpp"
 #include "stackchan/wifi_setup.hpp"
 namespace default_behavior {
 using namespace stackchan;
@@ -9,20 +10,25 @@ class WifiSettings {
 
   private:
     WifiSetup service_{};
+    SettingsHeader header_{};
     Page page_{Page::list};
-    unsigned step_{}, first_{}, selected_{}, refresh_{};
+    unsigned step_{}, offset_{}, selected_{}, refresh_{};
     sc_wifi_status state_{};
     sc_wifi_row selectedAp_{};
     WidgetHandle back_, primary_, secondary_, region_, keyboard_, status_, primaryLabel_, secondaryLabel_;
-    WidgetHandle rows_[2]{}, labels_[2]{};
+    static constexpr unsigned rowHeight = 40, viewportHeight = 114, visibleRows = 4;
+    WidgetHandle rows_[visibleRows]{};
     MessageBuffer<160> message_{}, extra_{};
     Text prepared_{};
-    char rowTitle_[52]{};
-    static constexpr unsigned firstRowStep = 7, refreshDone = 11;
+    static constexpr unsigned firstRowStep = 7, refreshDone = firstRowStep + visibleRows;
+    static constexpr unsigned listSteps = SettingsHeader::steps + 6 + visibleRows;
     bool busy() const { return state_.state == SC_WIFI_CONNECTING || state_.state == SC_WIFI_SCANNING; }
     bool online() const { return state_.connected && state_.state != SC_WIFI_FAILED; }
-    Status button(MainScreenHandle v, WidgetHandle parent, WidgetRect rect, WidgetHandle& dest) {
-        auto r = v.button(parent, rect);
+    Status button(MainScreenHandle v, WidgetHandle parent, WidgetRect rect, WidgetHandle& dest,
+                  Text icon = {}, uint16_t color = 0x2125) {
+        auto appearance =
+            parent.id ? MainScreenHandle::ButtonAppearance::row : MainScreenHandle::ButtonAppearance::rounded;
+        auto r = v.actionButton(parent, rect, appearance, color, icon);
         if (r.isErr())
             return Status::err(r.error());
         dest = r.value();
@@ -30,7 +36,7 @@ class WifiSettings {
     }
     Status label(MainScreenHandle v, WidgetHandle parent, WidgetRect rect, Text text,
                  WidgetHandle* out = nullptr) {
-        auto r = v.label(parent, rect, text);
+        auto r = v.leftLabel(parent, rect, text, 0xffff);
         if (r.isErr())
             return Status::err(r.error());
         if (out)
@@ -38,12 +44,6 @@ class WifiSettings {
         return Status::ok({});
     }
     Result<Text> tr(I18n& i, Text key) { return i.localize(key, message_); }
-    Status title(MainScreenHandle v, I18n& i) {
-        auto t = tr(i, page_ == Page::list       ? Text{"settings.wifiTitle"}
-                       : page_ == Page::password ? Text{"settings.passwordTitle"}
-                                                 : Text{"settings.offlineTitle"});
-        return t.isErr() ? Status::err(t.error()) : label(v, {}, {44, 0, 232, 36}, t.value());
-    }
     Status childText(MainScreenHandle v, I18n& i, WidgetHandle node, WidgetRect rect, Text key) {
         auto t = tr(i, key);
         return t.isErr() ? Status::err(t.error()) : label(v, node, rect, t.value());
@@ -60,34 +60,34 @@ class WifiSettings {
             return Status::ok({});
         const Text line =
             second ? Text{text.data + split + 1, text.size - split - 1} : Text{text.data, split};
-        return label(view, {}, {6, int16_t(second ? 72 : 40), 308, 32}, line);
+        return label(view, {}, {20, int16_t(second ? 94 : 58), 280, 36}, line);
     }
     Status list(MainScreenHandle v, I18n& i, unsigned n) {
         switch (n) {
         case 3:
-            return label(v, {}, {8, 36, 304, 26}, {}, &status_);
+            return label(v, {}, {12, 44, 296, 28}, {}, &status_);
         case 4:
-            return button(v, {}, {4, 64, 152, 40}, primary_);
+            return button(v, {}, {8, 76, 148, 44}, primary_, "scan");
         case 5:
-            return label(v, primary_, {0, 0, 152, 40}, {}, &primaryLabel_);
+            return label(v, primary_, {42, 0, 98, 44}, {}, &primaryLabel_);
         case 6:
-            return button(v, {}, {164, 64, 152, 40}, secondary_);
+            return button(v, {}, {164, 76, 148, 44}, secondary_, "play", 0x464f);
         case 7:
-            return label(v, secondary_, {0, 0, 152, 40}, {}, &secondaryLabel_);
+            return label(v, secondary_, {42, 0, 98, 44}, {}, &secondaryLabel_);
         case 8: {
-            auto r = v.scrollRegion({}, {0, 110, 320, 2 * SC_WIDGET_SCROLL_PIXELS});
+            auto r = v.scrollRegion({}, {0, 126, 320, viewportHeight}, true);
             if (r.isErr())
                 return Status::err(r.error());
             region_ = r.value();
             return Status::ok({});
         }
         default: {
-            unsigned index = (n - 9) / 2;
-            if (n % 2)
-                return button(v, region_,
-                              {0, int16_t(index * SC_WIDGET_SCROLL_PIXELS), 320, SC_WIDGET_SCROLL_PIXELS},
-                              rows_[index]);
-            return label(v, rows_[index], {0, 0, 320, SC_WIDGET_SCROLL_PIXELS}, {}, &labels_[index]);
+            const unsigned index = n - 9;
+            auto row = v.levelRow(region_, {0, int16_t(index * rowHeight), 320, rowHeight});
+            if (row.isErr())
+                return Status::err(row.error());
+            rows_[index] = row.value();
+            return Status::ok({});
         }
         }
     }
@@ -120,42 +120,37 @@ class WifiSettings {
         }
         if (n == 4 || n == 6)
             return v.setLabel(n == 4 ? primaryLabel_ : secondaryLabel_, prepared_);
-        const unsigned rowIndex = (n - firstRowStep) / 2;
-        if ((n - firstRowStep) % 2)
-            return v.setLabel(labels_[rowIndex], prepared_);
-        const unsigned index = first_ + rowIndex;
-        prepared_ = {};
+        const unsigned rowIndex = n - firstRowStep;
+        const unsigned index = offset_ / rowHeight + rowIndex;
+        const int16_t y = int16_t(int(rowIndex * rowHeight) - int(offset_ % rowHeight));
         if (index >= state_.count) {
-            if (!state_.count && !rowIndex && state_.state != SC_WIFI_SCANNING)
-                return prepare(tr(i, "settings.noNetworks"));
-            return Status::ok({});
+            if (!state_.count && !rowIndex) {
+                auto caption = tr(i, "settings.noNetworks");
+                if (caption.isErr())
+                    return Status::err(caption.error());
+                return v.setLevelRow(rows_[rowIndex], y, 0, caption.value());
+            }
+            return v.setLevelRow(rows_[rowIndex], y, 0, {});
         }
         auto r = service_.row(state_.revision, index);
         if (r.isErr())
-            return Status::ok({});
-        const auto& row = r.value();
-        char* title = rowTitle_;
-        unsigned len = 0;
+            return v.setLevelRow(rows_[rowIndex], y, 0, {});
+        auto row = r.value();
+        unsigned len = 0, units = 0, prefix = 0;
         while (len < 32 && row.name[len]) {
-            title[len] = row.name[len];
+            const unsigned char byte = row.name[len];
+            if ((byte & 0xc0) != 0x80)
+                units += byte >= 0xf0 ? 2 : 1;
+            if (units <= 27)
+                prefix = len + 1;
             ++len;
         }
-        title[len++] = ' ';
-        title[len++] = '(';
-        int signal = row.signal;
-        if (signal < 0) {
-            title[len++] = '-';
-            signal = -signal;
+        if (units > 30) {
+            detail::copy(row.name + prefix, "...", 3);
+            len = prefix + 3;
         }
-        if (signal >= 100)
-            title[len++] = char('0' + signal / 100);
-        if (signal >= 10)
-            title[len++] = char('0' + signal / 10 % 10);
-        title[len++] = char('0' + signal % 10);
-        detail::copy(title + len, " dBm)", 5);
-        len += 5;
-        prepared_ = {title, len};
-        return Status::ok({});
+        const unsigned bars = row.signal >= -60 ? 4 : row.signal >= -70 ? 3 : row.signal >= -82 ? 2 : 1;
+        return v.setLevelRow(rows_[rowIndex], y, bars, {row.name, len});
     }
 
   public:
@@ -167,7 +162,7 @@ class WifiSettings {
             return false;
         service_ = s.value();
         page_ = Page::list;
-        first_ = 0;
+        offset_ = 0;
         return true;
     }
     void close() {
@@ -182,41 +177,44 @@ class WifiSettings {
         prepared_ = {};
         state_ = {};
         back_ = primary_ = secondary_ = keyboard_ = {};
-        rows_[0] = rows_[1] = {};
+        for (auto& row : rows_)
+            row = {};
     }
-    void scroll(int rows) {
-        if (page_ != Page::list || step_ < 13)
+    void scroll(int pixels) {
+        if (page_ != Page::list || step_ < listSteps)
             return;
-        int end = state_.count > 2 ? int(state_.count) - 2 : 0;
-        int next = int(first_) + rows;
-        first_ = unsigned(next < 0 ? 0 : next > end ? end : next);
-        refresh_ = firstRowStep;
+        const int end = int(state_.count * rowHeight) - int(viewportHeight);
+        const int next = int(offset_) + pixels;
+        offset_ = unsigned(end <= 0 || next < 0 ? 0 : next > end ? end : next);
+        if (refresh_ >= firstRowStep)
+            refresh_ = firstRowStep;
     }
     Status tick(MainScreenHandle v, I18n& i) {
-        unsigned limit = page_ == Page::list ? 13 : page_ == Page::password ? 7 : 9;
+        unsigned limit = page_ == Page::list ? listSteps : page_ == Page::password ? 8 : 10;
         if (step_ < limit) {
-            auto n = step_++;
+            const unsigned stage = step_++;
+            const unsigned n = stage < SettingsHeader::steps ? stage : stage - SettingsHeader::steps + 3;
             Status r = Status::ok({});
-            if (n == 0)
-                r = button(v, {}, {0, 0, 44, 36}, back_);
-            else if (n == 1)
-                r = label(v, back_, {0, 0, 44, 36}, "<");
-            else if (n == 2)
-                r = title(v, i);
-            else if (page_ == Page::list)
+            if (stage < SettingsHeader::steps) {
+                const Text key = page_ == Page::list       ? Text{"settings.wifiTitle"}
+                                 : page_ == Page::password ? Text{"settings.passwordTitle"}
+                                                           : Text{"settings.offlineTitle"};
+                r = header_.build(v, i, key, n);
+                back_ = header_.back;
+            } else if (page_ == Page::list)
                 r = list(v, i, n);
             else if (page_ == Page::password) {
                 if (n == 3)
-                    r = button(v, {}, {276, 0, 44, 36}, primary_);
+                    r = button(v, {}, {280, 0, 40, 40}, primary_, "check");
                 else if (n == 4)
-                    r = label(v, primary_, {0, 0, 44, 36}, "OK");
+                    r = Status::ok({});
                 else if (n == 5) {
                     unsigned len = 0;
                     while (len < 32 && selectedAp_.name[len])
                         ++len;
-                    r = label(v, {}, {4, 36, 312, 20}, {selectedAp_.name, len});
+                    r = label(v, {}, {12, 40, 296, 12}, {selectedAp_.name, len});
                 } else {
-                    auto field = v.passwordKeyboard({}, {0, 56, 320, 140});
+                    auto field = v.passwordKeyboard({}, {0, 52, 320, 188});
                     if (field.isErr())
                         return Status::err(field.error());
                     keyboard_ = field.value();
@@ -225,13 +223,13 @@ class WifiSettings {
                 if (n == 3 || n == 4)
                     r = offlineLine(v, i, n == 4);
                 if (n == 5)
-                    r = button(v, {}, {6, 122, 148, 48}, primary_);
+                    r = button(v, {}, {8, 180, 148, 44}, primary_, "back");
                 if (n == 6)
-                    r = childText(v, i, primary_, {0, 0, 148, 48}, "settings.cancel");
+                    r = childText(v, i, primary_, {42, 0, 98, 44}, "settings.cancel");
                 if (n == 7)
-                    r = button(v, {}, {166, 122, 148, 48}, secondary_);
+                    r = button(v, {}, {164, 180, 148, 44}, secondary_, "play", 0xeb0c);
                 if (n == 8)
-                    r = childText(v, i, secondary_, {0, 0, 148, 48}, "settings.clearAndBoot");
+                    r = childText(v, i, secondary_, {42, 0, 98, 44}, "settings.clearAndBoot");
             }
             if (r.isErr())
                 return r;
@@ -247,8 +245,7 @@ class WifiSettings {
             if (state_.handle && state_.revision == s.revision && state_.connected == s.connected)
                 return v.schedule(200);
             state_ = s;
-            if (first_ >= s.count)
-                first_ = 0;
+            scroll(0);
             refresh_ = 0;
             return v.schedule(1);
         }
@@ -306,10 +303,10 @@ class WifiSettings {
             page_ = Page::offline;
             return Action::remount;
         }
-        for (unsigned row = 0; !busy() && refresh_ >= refreshDone && row < 2; ++row) {
-            if (tap.id != rows_[row].id || first_ + row >= state_.count)
+        for (unsigned row = 0; !busy() && refresh_ >= refreshDone && row < visibleRows; ++row) {
+            if (tap.id != rows_[row].id || offset_ / rowHeight + row >= state_.count)
                 continue;
-            selected_ = first_ + row;
+            selected_ = offset_ / rowHeight + row;
             auto ap = service_.row(state_.revision, selected_);
             if (ap.isErr())
                 return Action::stay;

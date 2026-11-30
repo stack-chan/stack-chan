@@ -24,25 +24,34 @@ class State(NamedTuple):
     minute: int
     rows: tuple
     mark: int
+    top: int
 
     @property
     def first(self):
-        for i in range(len(MINUTES) - 2):
-            if self.rows == MINUTES[i : i + 3]:
+        for i in range(len(MINUTES) - 3):
+            if self.rows == MINUTES[i : i + 4]:
                 return i
         return -1
+
+    @property
+    def scroll(self):
+        return self.first * 44 - self.top
 
 
 def snapshot(c, command=0):
     c.send(f"zone {command} 0")
-    m = c.wait(r"ui-zone: utc=(\d+) offset=(-?\d+) clock=(-?\d+),(-?\d+) rows=([^ ]+) mark=(-?\d+)")
+    m = c.wait(
+        r"ui-zone: utc=(\d+) offset=(-?\d+) clock=(-?\d+),(-?\d+) rows=([^ ]+) mark=(-?\d+) top=(-?\d+)"
+    )
 
     def offset(s):
         if s == "-":
             return None
         return (int(s[4:6]) * 60 + int(s[7:9])) * (-1 if s[3] == "-" else 1)
 
-    return State(*map(int, m.groups()[:4]), tuple(map(offset, m[5].split(","))), int(m[6]))
+    return State(
+        *map(int, m.groups()[:4]), tuple(map(offset, m[5].split(","))), int(m[6]), int(m[7])
+    )
 
 
 def wait(c, condition):
@@ -56,10 +65,10 @@ def wait(c, condition):
 
 
 def screen(c):
-    c.pixel(5, 180, 0xEF7D)
-    tap(c, 160, 180)
-    c.pixel(12, 218, 0xB6D6)
-    return wait(c, lambda s: s.first >= 0 and s.mark >= 0 and s.rows[s.mark] == s.offset)
+    c.pixel(5, 150, 0x2125)
+    tap(c, 160, 150)
+    c.pixel(12, 214, 0x464F)
+    return wait(c, lambda s: s.first == 0 and s.top == 0)
 
 
 def reboot(c):
@@ -85,25 +94,29 @@ def clock(c, expected):
 
 
 def scroll(c, s, destination, seen):
-    while s.first != destination:
-        step = max(-2, min(2, destination - s.first))
-        start = 179 if step > 0 else 100
-        stop = start - step * 38
-        expected = s.first + step
+    while s.scroll != destination:
+        step = max(-96, min(96, destination - s.scroll))
+        if abs(step) < 8:
+            step = 16 if step < 0 else -16
+        start = 165 if step > 0 else 52
+        stop = start - step
+        expected = max(0, min(608, s.scroll + step))
         c.send(f"down 160 {start}")
         time.sleep(0.12)
         c.send(f"move 160 {stop}")
         time.sleep(0.12)
         c.send(f"up 160 {stop}")
-        s = wait(c, lambda current, expected=expected: current.first == expected)
+        s = wait(
+            c, lambda current, expected=expected: current.first >= 0 and current.scroll == expected
+        )
         seen.update(s.rows)
     return s
 
 
 def select(c, s, value):
     i = MINUTES.index(value)
-    s = scroll(c, s, max(0, min(14, i - 1)), set())
-    tap(c, 160, 99 + 38 * (i - s.first))
+    s = scroll(c, s, max(0, min(608, (i - 1) * 44)), set())
+    tap(c, 160, 62 + 44 * i - s.scroll)
     return wait(
         c,
         lambda state: (
@@ -112,22 +125,25 @@ def select(c, s, value):
     )
 
 
-def run(c):
+def run(c, selection_only=False):
     initial = reboot(c)
     clock(c, initial.offset)
     seen = set(initial.rows)
     first = scroll(c, initial, 0, seen)
-    last = scroll(c, first, 14, seen)
+    last = scroll(c, first, 608, seen)
     assert seen == set(MINUTES), seen
     draft = select(c, last, 720 if initial.offset != 720 else -600)
     assert draft.offset == initial.offset
-    tap(c, 20, 60)
+    tap(c, 20, 20)
     s = screen(c)
     assert s.offset == initial.offset
+    if selection_only:
+        print(f"Verified all {len(seen)} cities, 608 px of scrolling, selection and cancellation.")
+        return
     for choice in [0, 330] if initial.offset == 330 else [330]:
         select(c, s, choice)
-        tap(c, 160, 218)
-        c.pixel(5, 180, 0xEF7D)
+        tap(c, 160, 210)
+        c.pixel(5, 150, 0x2125)
         applied = clock(c, choice)
         s = reboot(c)
         assert s.offset == choice
@@ -145,8 +161,20 @@ def run(c):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", required=True)
+    parser.add_argument(
+        "--selection-only",
+        action="store_true",
+        help="Verify selection and cancellation without saving",
+    )
     args = parser.parse_args()
     with firmware.device_lock(args.port), firmware.Device(args.port) as device:
+        if args.selection_only:
+            with serial.Serial(port=None, baudrate=115200, timeout=0.2) as port:
+                port.port = args.port
+                port.dtr = port.rts = False
+                port.open()
+                run(Console(port), selection_only=True)
+            return
         partition = firmware.partitions(device.read(firmware.TABLE, firmware.SECTOR))["nvs"]
         if partition.type != 1 or partition.subtype != 2:
             raise ValueError("expected a data/nvs partition")

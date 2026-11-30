@@ -238,7 +238,9 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
     switch (op) {
     case SC_PEER_ID: case SC_PEER_OPEN: case SC_PEER_CLOSE: case SC_PEER_DISCOVER:
     case SC_PEER_SEND: case SC_PEER_BROADCAST: case SC_PEER_NEXT:
-        return platform_.peerCall ? platform_.peerCall(op, data, size) : SC_PEER_NOT_SUPPORTED;
+        if (platform_.peerCall)
+            return platform_.peerCall(op, data, size);
+        return SC_PEER_NOT_SUPPORTED;
     case SC_LOCALIZE: return expression::localizedMessage(data,size);
     case SC_LOCALE_GET:
         if (!ctx_.drawer || size!=sizeof(value)) return SC_INVALID;
@@ -728,6 +730,16 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
     case SC_WIDGET_SLIDER_VALUE: {
         sc_widget n;
         return ctx_.drawer && read(data, size, n) && ctx_.drawer->setWidgetSlider(n) ? SC_OK : SC_INVALID;
+    }
+    case SC_WIDGET_BUTTON_COLOR: {
+        sc_widget_button_color change;
+        return ctx_.drawer && read(data, size, change) && ctx_.drawer->setButtonColor(change) ? SC_OK
+                                                                                              : SC_INVALID;
+    }
+    case SC_WIDGET_SCROLL_CHILD_TOP: {
+        sc_widget_child_top change;
+        return ctx_.drawer && read(data, size, change) && ctx_.drawer->setScrollChildTop(change) ? SC_OK
+                                                                                                 : SC_INVALID;
     }
     case SC_WIDGET_CREATE:
     case SC_WIDGET_LABEL: {

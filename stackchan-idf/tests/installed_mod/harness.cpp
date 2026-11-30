@@ -126,6 +126,11 @@ void lightingContracts(InstalledMod&, stackchan::StackchanContext&);
 
 int main(int argc, char** argv) {
 #if STACKCHAN_TEST_WIDGET_RENDER
+    if (argc == 5 && std::strcmp(argv[1], "--settings-frame") == 0) {
+        extern void settingsFrame(const char*, const char*, const char*);
+        settingsFrame(argv[2], argv[3], argv[4]);
+        return 0;
+    }
     if (argc == 2 && std::strcmp(argv[1], "--timeline-render") == 0) {
         extern void timelineRenderContract();
         timelineRenderContract();

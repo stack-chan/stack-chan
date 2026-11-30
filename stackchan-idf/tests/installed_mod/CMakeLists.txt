@@ -10,6 +10,7 @@ set(expression "${components}/expression")
 set(avds "${root}/../core/expression/avds")
 set(assets "${expression}/sprites.bin" "${expression}/face_masks.bin" "${expression}/drawer_font.bin")
 list(APPEND assets "${expression}/balloon.bin")
+list(APPEND assets "${expression}/settings_font.bin")
 set(embedded "${CMAKE_CURRENT_BINARY_DIR}/embedded_assets.c")
 add_custom_command(OUTPUT "${embedded}"
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/embed.py" "${embedded}" ${assets}
@@ -118,6 +119,9 @@ if(STACKCHAN_LVGL_SOURCE)
     add_test(NAME timeline-mod COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/widget_sessions.py" "$<TARGET_FILE:installed_mod_test>" --timeline)
     add_test(NAME animation-timeline COMMAND installed_mod_test --timeline-render)
     add_test(NAME widget-projection COMMAND installed_mod_test --widget-render)
+    add_test(NAME settings-pixels COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/settings_pixels.py"
+        "$<TARGET_FILE:default_behavior_test>" "$<TARGET_FILE:installed_mod_test>" "${default_package}")
+    set_tests_properties(settings-pixels PROPERTIES FIXTURES_REQUIRED default_package)
 endif()
 
 add_test(NAME widget-session-events COMMAND "${Python3_EXECUTABLE}"

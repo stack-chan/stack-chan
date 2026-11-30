@@ -1,68 +1,51 @@
 #pragma once
-#include "stackchan/mod.hpp"
+#include "settings_chrome.hpp"
 
 namespace default_behavior {
 using namespace stackchan;
-struct SettingsRows {
-    WidgetHandle wifiRow, volumeRow, zoneRow, languageRow, choices[3], back;
+struct SettingsRows : SettingsHeader {
+    WidgetHandle wifiRow, volumeRow, zoneRow, languageRow, choices[3];
     unsigned next{};
     static constexpr Text menu[]{"settings.wifiTitle", "settings.volumeTitle", "settings.timezoneTitle",
                                  "settings.languageTitle"};
+    static constexpr Text icons[]{"wifi", "volume", "clock", "language"};
     static constexpr Text names[]{"language.japanese", "language.english", "language.chineseSimplified"};
     MessageBuffer<96> buffer{};
 
-    Status text(MainScreenHandle view, I18n& i18n, WidgetHandle parent, WidgetRect rect, Text key,
-                uint16_t ink) {
-        const auto value = i18n.localize(key, buffer);
-        if (value.isErr())
-            return Status::err(value.error());
-        const auto node = view.label(parent, rect, value.value(), ink);
-        return node.isOk() ? Status::ok({}) : Status::err(node.error());
-    }
-
     Status draw(MainScreenHandle view, I18n& i18n, bool languages, unsigned selected, bool volume = false) {
         const unsigned step = next++;
-        if (step == 0) {
-            auto node = view.button({}, {0, 0, 44, 36}, 0xdefb);
-            if (node.isErr())
-                return Status::err(node.error());
-            back = node.value();
-        } else if (step == 1) {
-            auto node = view.label(back, {0, 0, 44, 36}, "<");
-            if (node.isErr())
-                return Status::err(node.error());
-        } else if (step == 2) {
-            auto title = text(view, i18n, {}, {44, 0, 232, 36},
-                              volume      ? Text{"settings.volumeTitle"}
-                              : languages ? Text{"settings.languageTitle"}
-                                          : Text{"settings.title"},
-                              0x1082);
-            if (title.isErr())
-                return title;
+        if (step < steps) {
+            const Text title = volume      ? Text{"settings.volumeTitle"}
+                               : languages ? Text{"settings.languageTitle"}
+                                           : Text{"settings.title"};
+            auto header = build(view, i18n, title, step);
+            if (header.isErr())
+                return header;
         } else {
-            const unsigned row = (step - 3) / 2;
-            const int16_t height = languages ? 48 : 40;
-            WidgetRect bounds{0, int16_t(36 + row * height), 320, height};
+            const unsigned row = (step - steps) / 2;
             auto& button = languages  ? choices[row]
                            : row == 0 ? wifiRow
                            : row == 1 ? volumeRow
                            : row == 2 ? zoneRow
                                       : languageRow;
-            if ((step - 3) % 2 == 0) {
-                {
-                    auto node = view.button({}, bounds, languages && row == selected ? 0xbdf7 : 0xef7d);
-                    if (node.isErr())
-                        return Status::err(node.error());
-                    button = node.value();
-                }
+            if ((step - steps) % 2 == 0) {
+                const WidgetRect rect{0, int16_t(40 + row * 44), 320, 44};
+                auto node = view.actionButton({}, rect, MainScreenHandle::ButtonAppearance::row,
+                                              languages && row == selected ? 0x31a7 : 0x2125,
+                                              languages ? Text{"language"} : icons[row]);
+                if (node.isErr())
+                    return Status::err(node.error());
+                button = node.value();
             } else {
-                bounds.x = bounds.y = 0;
-                auto label = text(view, i18n, button, bounds, languages ? names[row] : menu[row], 0x1082);
+                auto value = i18n.localize(languages ? names[row] : menu[row], buffer);
+                if (value.isErr())
+                    return Status::err(value.error());
+                auto label = view.leftLabel(button, {42, 0, 270, 44}, value.value());
                 if (label.isErr())
-                    return label;
+                    return Status::err(label.error());
             }
         }
-        return next < (languages ? 9u : 11u) ? view.schedule(1) : Status::ok({});
+        return next < steps + (languages ? 6u : 8u) ? view.schedule(1) : Status::ok({});
     }
 };
 } // namespace default_behavior

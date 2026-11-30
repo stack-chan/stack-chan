@@ -4,6 +4,7 @@
 #include <array>
 #include <cassert>
 #include <cstdio>
+#include <zlib.h>
 
 void launcherRenderContract() {
     using namespace stackchan;
@@ -22,6 +23,12 @@ void launcherRenderContract() {
         assert(display.draw(drawer, drawer.snapshot(), scratch.data(), sizeof(scratch), false, flush));
     };
     auto pixel = [&](int x, int y) { return lcd[(y - 44) * 320 + x]; };
+    drawer.openMiniAppLauncher();
+    auto empty = drawer.snapshot();
+    assert(empty.screen == expression::ScreenKind::face);
+    empty.screen = expression::ScreenKind::launcher;
+    assert(display.draw(drawer, empty, scratch.data(), sizeof(scratch), false, flush));
+    assert(crc32(0, reinterpret_cast<const uint8_t*>(lcd.data()), sizeof(lcd)) == 0xb056549b);
     for (unsigned i = 6; i > 0; --i) {
         sc_mini_app app{i};
         std::snprintf(app.title, sizeof(app.title), "App %u", i);
@@ -31,13 +38,14 @@ void launcherRenderContract() {
     }
     drawer.openMiniAppLauncher();
     draw();
+    assert(crc32(0, reinterpret_cast<const uint8_t*>(lcd.data()), sizeof(lcd)) == 0x9d7f63e4);
     assert(pixel(1, 51) == 0x1082 && pixel(1, 52) == 0x2125 && pixel(1, 95) == 0x31a7);
     assert(pixel(14, 73) == 0xffff && pixel(17, 73) == 0x1082);
     const auto& firstLetter = fontSamples[0];
     for (unsigned y = 0; y < firstLetter.height; ++y)
         for (unsigned x = 0; x < firstLetter.width; ++x) {
             const bool ink = firstLetter.rows[y] & (1u << (firstLetter.width - x - 1));
-            assert(pixel(42 + x, 67 + y) == (ink ? 0xffff : 0x2125));
+            assert(pixel(42 + x, 68 + y) == (ink ? 0xffff : 0x2125));
         }
     transferred = 0;
     draw();
@@ -53,4 +61,12 @@ void launcherRenderContract() {
     assert(drawer.touchEnd(100, 210).event == SC_MINI_APP_CREATE_BASE + 6);
     display.reset();
     assert(!display.active());
+
+    expression::DrawerSnapshot menu;
+    menu.drawerEdge = expression::drawerOpenX;
+    menu.count = 1;
+    menu.buttons[0] = {1, "hello", "Hello", "play"};
+    std::array<uint16_t, 160 * 240> panel{};
+    expression::drawDrawerOverlay({panel.data(), 160, 240, 160, 160, 0}, menu);
+    assert(crc32(0, reinterpret_cast<const uint8_t*>(panel.data()), sizeof(panel)) == 0xcec8daef);
 }

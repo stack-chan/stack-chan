@@ -181,7 +181,7 @@ void drawScreen(Surface s, const DrawerSnapshot& state, uint16_t faceBackground)
     }
     label(s,48,15,hostMessage(state.locale,"miniApps.title"));
     if (!state.appCount) {
-        label(s,98,135,hostMessage(state.locale,"miniApps.empty"));
+        label(s, 12, 135, hostMessage(Locale::ja, "miniApps.empty"), 0xbe19);
         return;
     }
     const int top = std::max(52,s.originY), bottom = std::min(height-8,s.originY+s.height);
@@ -193,9 +193,9 @@ void drawScreen(Surface s, const DrawerSnapshot& state, uint16_t faceBackground)
         int y = 52 + int(i)*rowHeight - state.listScroll;
         if (y+rowHeight <= top || y >= bottom) continue;
         rect(s,0,y,right,rowHeight,int(i)==state.listPressed ? pressed : surface);
-        rect(s,0,y+rowHeight-1,right,1,border);
+        rect(s, 0, y + rowHeight - 1, right, 1, int(i) == state.listPressed ? border : pressed);
         drawDrawerIcon(s, miniAppIcon(state.apps[i].icon), {8, int16_t(y + 6)});
-        label(s,44,y+15,state.apps[i].title);
+        label(s, 42, y + 16, state.apps[i].title);
     }
 }
 } // namespace
@@ -262,12 +262,15 @@ bool DrawerModel::removeDrawerButton(std::string_view key) {
     return true;
 }
 void DrawerModel::reveal() {
+    if (state_.fullScreen)
+        return;
     state_.appBarVisible = true;
     hideAt_ = now_ + 4000;
 }
 void DrawerModel::returnToFace() {
     timelines.invalidateScreen(state_.mainSession);
     state_.mainSession = 0;
+    state_.fullScreen = false;
     state_.widgetRevision = 0;
     password_.reset();
     widgets_.reset();
@@ -454,14 +457,27 @@ void DrawerModel::applyAnimation(const sc_timeline_binding& target, int32_t valu
 }
 int32_t DrawerModel::createWidget(sc_widget& n) {
     std::lock_guard guard(lock_);
+    const bool background = n.kind == SC_WIDGET_SCREEN_BACKGROUND;
+    const bool icon = n.kind == SC_WIDGET_ICON;
+    const bool label = sc_widget_is_label(n.kind);
+    const bool levelRow = n.kind == SC_WIDGET_LEVEL_ROW;
+    if (levelRow && (n.color > 4 || n.bounds.width < 54 || n.bounds.height < 30))
+        return SC_INVALID;
+    if (background &&
+        (widgets_ || n.parent || n.bounds.x || n.bounds.y || n.bounds.width != 320 || n.bounds.height != 240))
+        return SC_INVALID;
     if (!n.session || n.session != state_.mainSession || n.id || n.kind < SC_WIDGET_CONTAINER ||
-        (n.kind > SC_WIDGET_SCROLL_REGION && n.kind != SC_WIDGET_PASSWORD) ||
+        (n.kind > SC_WIDGET_PASSWORD && !sc_widget_is_button(n.kind) && !background && !label && !icon) ||
         (n.kind == SC_WIDGET_SLIDER && (n.color > 100 || n.bounds.width <= 24)) || n.bounds.width <= 0 ||
-        n.bounds.height <= 0 || n.bounds.width > 320 || n.bounds.height > 196 ||
-        !validString(n.text, true, true) || (n.kind != SC_WIDGET_TEXT && n.text[0]))
+        n.bounds.height <= 0 || n.bounds.width > 320 ||
+        n.bounds.height > (background || state_.fullScreen ? 240 : 196) || !validString(n.text, true, true))
+        return SC_INVALID;
+    const bool namedIcon =
+        icon || (n.kind >= SC_WIDGET_ACTION_BUTTON && n.kind <= SC_WIDGET_PLAIN_BUTTON && n.text[0]);
+    if (namedIcon ? !hasDrawerIcon(n.text) : (!label && !levelRow && n.text[0]))
         return SC_INVALID;
     const unsigned count = widgets_ ? widgets_->count : 0;
-    if (n.parent > count || (n.parent && widgets_->nodes[n.parent - 1].kind == SC_WIDGET_TEXT))
+    if (n.parent > count || (n.parent && sc_widget_is_label(widgets_->nodes[n.parent - 1].kind)))
         return SC_INVALID;
     if (count == SC_WIDGET_LIMIT)
         return SC_LIMIT;
@@ -478,6 +494,10 @@ int32_t DrawerModel::createWidget(sc_widget& n) {
         password_->node = uint16_t(count + 1);
     }
     n.id = uint16_t(++widgets_->count);
+    if (background) {
+        state_.fullScreen = true;
+        state_.appBarVisible = false;
+    }
     widgets_->nodes[count] = n;
     ++state_.widgetRevision;
     return SC_OK;
@@ -488,9 +508,16 @@ bool DrawerModel::setWidgetLabel(const sc_widget& n) {
         !validString(n.text, true, true))
         return false;
     auto& label = widgets_->nodes[n.id - 1];
-    if (label.kind != SC_WIDGET_TEXT)
+    const bool levelRow = label.kind == SC_WIDGET_LEVEL_ROW;
+    if (levelRow ? n.kind != SC_WIDGET_LEVEL_ROW || n.color > 4
+                 : !sc_widget_is_label(label.kind) || n.kind == SC_WIDGET_LEVEL_ROW)
         return false;
-    if (std::strcmp(label.text, n.text)) {
+    if (std::strcmp(label.text, n.text) ||
+        (levelRow && (label.color != n.color || label.bounds.y != n.bounds.y))) {
+        if (levelRow) {
+            label.color = n.color;
+            label.bounds.y = n.bounds.y;
+        }
         std::memcpy(label.text, n.text, sizeof(n.text));
         ++state_.widgetRevision;
     }
@@ -512,6 +539,35 @@ bool DrawerModel::setWidgetSlider(const sc_widget& n) {
         return false;
     if (target.color != n.color) {
         target.color = n.color;
+        ++state_.widgetRevision;
+    }
+    return true;
+}
+bool DrawerModel::setButtonColor(const sc_widget_button_color& change) {
+    std::lock_guard guard(lock_);
+    if (!widgets_ || !change.session || change.session != state_.mainSession || !change.id ||
+        change.id > widgets_->count)
+        return false;
+    auto& node = widgets_->nodes[change.id - 1];
+    if (node.kind != SC_WIDGET_BUTTON && node.kind != SC_WIDGET_ROW_BUTTON &&
+        node.kind != SC_WIDGET_ACTION_BUTTON)
+        return false;
+    if (node.color != change.color) {
+        node.color = change.color;
+        ++state_.widgetRevision;
+    }
+    return true;
+}
+bool DrawerModel::setScrollChildTop(const sc_widget_child_top& change) {
+    std::lock_guard guard(lock_);
+    if (!widgets_ || !change.session || change.session != state_.mainSession || !change.id ||
+        change.id > widgets_->count)
+        return false;
+    auto& node = widgets_->nodes[change.id - 1];
+    if (!node.parent || widgets_->nodes[node.parent - 1].kind != SC_WIDGET_SCROLL_REGION)
+        return false;
+    if (node.bounds.y != change.top) {
+        node.bounds.y = change.top;
         ++state_.widgetRevision;
     }
     return true;
@@ -548,7 +604,8 @@ bool DrawerModel::takePassword(uint32_t session, uint16_t id, char (&out)[65]) {
 bool DrawerModel::widgetButton(uint32_t session, uint16_t id) const {
     std::lock_guard guard(lock_);
     return widgets_ && session == state_.mainSession && id && id <= widgets_->count &&
-           (widgets_->nodes[id - 1].kind == SC_WIDGET_BUTTON ||
+           (widgets_->nodes[id - 1].kind != SC_WIDGET_LEVEL_ROW || widgets_->nodes[id - 1].color) &&
+           (sc_widget_is_button(widgets_->nodes[id - 1].kind) ||
             widgets_->nodes[id - 1].kind == SC_WIDGET_PASSWORD);
 }
 bool DrawerModel::setMainText(const sc_mini_app_view& view) {
@@ -713,8 +770,10 @@ DrawerHit DrawerModel::touchEnd(int x,int y) {
             break;
         case Target::content:
             if (state_.mainSession) {
-                if (downId_==state_.mainSession && downY_>=44 && x>=0 && x<right && y>=44 && y<height) {
-                    hit.event=SC_MAIN_TOUCH_BASE+(uint32_t(x)<<8)+uint32_t(y-44);
+                const int top = state_.fullScreen ? 0 : 44;
+                if (downId_ == state_.mainSession && downY_ >= top && x >= 0 && x < right && y >= top &&
+                    y < height) {
+                    hit.event = SC_MAIN_TOUCH_BASE + (uint32_t(x) << 8) + uint32_t(y - top);
                     hit.mainSession=state_.mainSession;
                 }
                 break;
@@ -746,11 +805,11 @@ void drawDrawerOverlay(Surface s, const DrawerSnapshot& state) {
             continue;
         if (int(i) == state.pressed)
             rect(s, left, y, right - left, rowHeight, pressed);
-        rect(s, left, y + rowHeight - 1, right - left, 1, border);
+        rect(s, left, y + rowHeight - 1, right - left, 1, int(i) == state.pressed ? border : pressed);
         const auto &b = state.buttons[i];
         if (b.icon[0])
             drawDrawerIcon(s, b.icon, {int16_t(left + 4), int16_t(y + 6)});
-        label(s, left + (b.icon[0] ? 36 : 12), y + 15, b.label);
+        label(s, left + (b.icon[0] ? 36 : 12), y + 16, b.label);
     }
 }
 } // namespace stackchan::expression

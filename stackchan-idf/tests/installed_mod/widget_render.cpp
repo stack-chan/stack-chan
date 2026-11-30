@@ -6,10 +6,115 @@
 #include <cassert>
 #include <cstdio>
 #include <cstring>
+#include <fstream>
 #include <zlib.h>
 using namespace stackchan;
 
+void settingsFrame(const char* path, const char* locale, const char* output) {
+    expression::DrawerModel model;
+    model.setLocale(expression::normalizeLocale(locale));
+    sc_mini_app_view screen{};
+    assert(model.setMain(screen));
+    std::ifstream input(path, std::ios::binary);
+    sc_widget node;
+    while (input.read(reinterpret_cast<char*>(&node), sizeof(node))) {
+        const auto id = node.id;
+        node.session = screen.handle;
+        node.id = 0;
+        assert(model.createWidget(node) == SC_OK && node.id == id);
+    }
+    assert(input.eof() && !input.gcount());
+    widgets::Display display;
+    std::array<uint16_t, 320 * 30> scratch{};
+    std::array<uint16_t, 320 * 240> lcd{};
+    auto flush = [&](expression::Surface s) {
+        for (int y = 0; y < s.height; ++y)
+            std::copy_n(s.pixels + y * s.stride, s.width, lcd.data() + (s.originY + y) * 320 + s.originX);
+    };
+    assert(display.draw(model, model.snapshot(), scratch.data(), sizeof(scratch), true, flush));
+    std::ofstream file(output, std::ios::binary);
+    file.write(reinterpret_cast<const char*>(lcd.data()), sizeof(lcd));
+    assert(file.good());
+}
+
+static void fullScreenButtonContract() {
+    expression::DrawerModel drawer;
+    widgets::Display display;
+    sc_mini_app_view screen{};
+    assert(drawer.setMain(screen));
+    sc_widget background{screen.handle, 0, 0, SC_WIDGET_SCREEN_BACKGROUND, 0x1082, {0, 0, 320, 240}, {}};
+    assert(drawer.createWidget(background) == SC_OK);
+    sc_widget action{screen.handle, 0, 0, SC_WIDGET_ACTION_BUTTON, 0x2125, {8, 4, 148, 44}, {}};
+    assert(drawer.createWidget(action) == SC_OK);
+    drawer.tick(10);
+    assert(drawer.snapshot().fullScreen && !drawer.snapshot().appBarVisible);
+    std::array<uint16_t, 320 * 8> scratch{};
+    std::array<uint16_t, 320 * 240> pixels{};
+    auto draw = [&] {
+        auto flush = [&](expression::Surface band) {
+            assert(band.originY >= 0 && band.originY + band.height <= 240);
+            for (int y = 0; y < band.height; ++y)
+                std::copy_n(band.pixels + y * band.stride, band.width,
+                            pixels.begin() + (y + band.originY) * 320 + band.originX);
+        };
+        assert(display.draw(drawer, drawer.snapshot(), scratch.data(), sizeof(scratch), false, flush));
+    };
+    draw();
+    assert(display.originY() == 0 && pixels[4 * 320 + 8] == 0x1082 && pixels[12 * 320 + 30] == 0x2125);
+    using Drag = widgets::Display::Drag;
+    display.buttonPointer(Drag::begin, 30, 12, true);
+    display.buttonPointer(Drag::move, 38, 12, true);
+    draw();
+    assert(pixels[12 * 320 + 30] == 0x31a7);
+    display.buttonPointer(Drag::move, 39, 12, true);
+    draw();
+    assert(pixels[12 * 320 + 30] == 0x2125 && !display.buttonPointer(Drag::end, 30, 12, true));
+    drawer.touchBegin(30, 12);
+    display.buttonPointer(Drag::begin, 30, 12, true);
+    assert(display.buttonPointer(Drag::end, 30, 12, true) == action.id);
+    const auto hit = drawer.touchEnd(30, 12);
+    assert(hit.mainSession == screen.handle && hit.event == SC_MAIN_TOUCH_BASE + (30 << 8) + 12);
+
+    sc_widget region{screen.handle, 0, 0, SC_WIDGET_SCROLL_REGION, 1, {0, 126, 320, 114}, {}};
+    assert(drawer.createWidget(region) == SC_OK);
+    sc_widget row{screen.handle, 0, region.id, SC_WIDGET_LEVEL_ROW, 0, {0, 0, 320, 40}, "No networks"};
+    assert(drawer.createWidget(row) == SC_OK);
+    draw();
+    auto sample = [&](int x, int y) { return pixels[y * 320 + x]; };
+    assert(sample(315, 165) == 0x1082 && !display.button(screen.handle, 310, 146));
+    assert(!drawer.widgetButton(screen.handle, row.id));
+    std::snprintf(row.text, sizeof(row.text), "First");
+    row.color = 3;
+    assert(drawer.setWidgetLabel(row));
+    draw();
+    assert(display.button(screen.handle, 310, 146) == row.id && drawer.widgetButton(screen.handle, row.id));
+    for (int i = 0; i < 4; ++i) {
+        const int x = 10 + 6 * i, top = 150 - 4 * i;
+        const uint16_t color = i < 3 ? 0xffff : 0x632d;
+        assert(sample(x, top) == color && sample(x + 3, 154) == color);
+        assert(sample(x, top - 1) == 0x2125 && sample(x + 4, 154) == 0x2125);
+    }
+    assert(sample(315, 165) == 0x31a7);
+    display.beginScroll(180, 180);
+    assert(!display.moveScroll(180, 173));
+    assert(display.scrollEvent(display.moveScroll(180, 171)) == SC_WIDGET_PIXEL_SCROLL_ZERO + 9);
+    assert(display.scrollEvent(display.moveScroll(180, 175)) == SC_WIDGET_PIXEL_SCROLL_ZERO - 4);
+    assert(display.endScroll());
+    display.buttonPointer(Drag::begin, 200, 140, true);
+    display.buttonPointer(Drag::move, 200, 148, true);
+    assert(!display.buttonPointer(Drag::end, 200, 140, true));
+    row.color = 0;
+    row.text[0] = 0;
+    assert(drawer.setWidgetLabel(row));
+    draw();
+    assert(!display.button(screen.handle, 310, 146));
+    for (int y = 126; y < 166; ++y)
+        for (int x = 0; x < 320; ++x)
+            assert(sample(x, y) == 0x1082);
+}
+
 void widgetRenderContract() {
+    fullScreenButtonContract();
     expression::DrawerModel drawer;
     constexpr int64_t utc = 1704139200; // 2024-01-01 20:00 UTC
     auto checkClock = [&](const char* id, int hour, int minute) {
@@ -66,6 +171,16 @@ void widgetRenderContract() {
     assert(!display.button(screen.handle, 160, 94));
     transferred = 0;
     assert(display.draw(drawer, snap, scratch.data(), sizeof(scratch), false, flush) && !transferred);
+    assert(!drawer.setButtonColor({screen.handle, message.id, 0x31a7}));
+    assert(!drawer.setButtonColor({screen.handle, 0, 0x31a7}));
+    assert(!drawer.setButtonColor({screen.handle, SC_WIDGET_LIMIT + 1, 0x31a7}));
+    assert(drawer.setButtonColor({screen.handle, back.id, 0x31a7}));
+    assert(display.draw(drawer, drawer.snapshot(), scratch.data(), sizeof(scratch), false, flush));
+    assert(lcd[5 * 320 + 25] == 0x31a7);
+    assert(drawer.setButtonColor({screen.handle, back.id, 0xdefb}));
+    assert(display.draw(drawer, drawer.snapshot(), scratch.data(), sizeof(scratch), false, flush));
+    assert(lcd == ready);
+    transferred = 0;
     std::strcpy(message.text, "Hello!");
     assert(drawer.setWidgetLabel(message));
     assert(display.draw(drawer, drawer.snapshot(), scratch.data(), sizeof(scratch), false, flush));
@@ -78,7 +193,9 @@ void widgetRenderContract() {
     assert(display.draw(drawer, drawer.snapshot(), scratch.data(), sizeof(scratch), false, flush) &&
            lcd == ready);
     auto scrollArea = add(SC_WIDGET_SCROLL_REGION, 0, {0, 40, 140, 110}, 0xffff, "");
-    add(SC_WIDGET_BUTTON, scrollArea.id, {0, 0, 140, 38}, 0xdefb, "");
+    auto child = add(SC_WIDGET_BUTTON, scrollArea.id, {0, 0, 140, 38}, 0xdefb, "");
+    assert(!drawer.setScrollChildTop({screen.handle, back.id, -7}));
+    assert(drawer.setScrollChildTop({screen.handle, child.id, -7}));
     assert(display.draw(drawer, drawer.snapshot(), scratch.data(), sizeof(scratch), false, flush));
     display.beginScroll(30, 110);
     assert(display.moveScroll(30, 70) == 1);
@@ -90,6 +207,7 @@ void widgetRenderContract() {
     assert(display.moveScroll(60, 51) == 0 && !display.endScroll());
     drawer.closeMain(screen.handle);
     assert(drawer.setMain(screen) && screen.handle != message.session);
+    assert(!drawer.setButtonColor({message.session, back.id, 0x31a7}));
     assert(!drawer.setWidgetLabel(message) && !display.button(screen.handle, 160, 26));
     sc_widget invalid{screen.handle, 0, 42, SC_WIDGET_BUTTON, 0xffff, {0, 0, 12, 12}, {}};
     assert(drawer.createWidget(invalid) == SC_INVALID);
@@ -102,22 +220,47 @@ void widgetRenderContract() {
 
     drawer.closeMain(screen.handle);
     assert(drawer.setMain(screen));
-    auto slider = add(SC_WIDGET_SLIDER, 0, {12, 60, 296, 52}, 50, "");
+    add(SC_WIDGET_CONTAINER, 0, {0, 40, 320, 156}, 0x1082, "");
+    auto slider = add(SC_WIDGET_SLIDER, 0, {12, 98, 296, 52}, 50, "");
     assert(display.draw(drawer, drawer.snapshot(), scratch.data(), sizeof(scratch), false, flush));
     auto drag = [&](widgets::Display::Drag phase, int x, bool enabled = true) {
-        return display.slide(phase, x, 80, enabled);
+        return display.slide(phase, x, 124, enabled);
+    };
+    auto checkSlider = [&](unsigned percent) {
+        assert(display.draw(drawer, drawer.snapshot(), scratch.data(), sizeof(scratch), false, flush));
+        const int knob = 24 + int((272 * percent + 50) / 100);
+        for (int y = 98; y < 150; ++y) {
+            for (int x = 12; x < 308; ++x) {
+                uint16_t color = 0x1082;
+                if (y >= 122 && y < 126 && x >= 24 && x < 296)
+                    color = x < knob ? 0x45fd : 0x4a8b;
+                if (y >= 113 && y < 135 && x >= knob - 7 && x < knob + 7)
+                    color = 0xffff;
+                assert(lcd[y * 320 + x] == color);
+            }
+        }
     };
     auto base = uint32_t(SC_WIDGET_SLIDE_BASE + (slider.id << 8));
+    checkSlider(50);
     assert(drag(widgets::Display::Drag::begin, 160) == base + 50);
     assert(drag(widgets::Display::Drag::move, 160) == 0);
     assert(drag(widgets::Display::Drag::move, 24) == base);
+    checkSlider(0);
     assert(drag(widgets::Display::Drag::end, 300) == base + 128 + 100);
+    checkSlider(100);
     assert(drag(widgets::Display::Drag::move, 300) == 0);
     assert(!drag(widgets::Display::Drag::begin, 160, false));
     assert(drag(widgets::Display::Drag::begin, 24) == base);
     assert(drag(widgets::Display::Drag::move, 24, false) == base + 50);
     assert(!drag(widgets::Display::Drag::end, 25));
-    assert(!display.button(screen.handle, 160, 80));
+    assert(drag(widgets::Display::Drag::begin, 94) == base + 26);
+    slider.color = 35;
+    assert(drawer.setWidgetSlider(slider));
+    checkSlider(26);
+    assert(drag(widgets::Display::Drag::move, 900, false) == base + 35);
+    checkSlider(35);
+    assert(!drag(widgets::Display::Drag::end, 900));
+    assert(!display.button(screen.handle, 160, 124));
     auto label = add(SC_WIDGET_TEXT, 0, {0, 0, 32, 32}, 0x1082, "日");
     for (const auto& glyph : fontSamples) {
         std::snprintf(label.text, sizeof(label.text), "%s", glyph.text);

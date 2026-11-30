@@ -56,7 +56,7 @@ class VolumeSettings {
                     saved_ = pref.header.number > 0 ? 100 : 0;
             }
         } else if (step == 1) {
-            auto label = view.label({}, {16, 48, 288, 28}, {});
+            auto label = view.leftLabel({}, {16, 58, 288, 28}, {});
             if (label.isErr())
                 return Status::err(label.error());
             value_ = label.value();
@@ -67,10 +67,10 @@ class VolumeSettings {
             auto hint = ctx.i18n.localize("settings.volumeHint", message);
             if (hint.isErr())
                 return Status::err(hint.error());
-            auto label = view.label({}, {8, 146, 304, 40}, hint.value(), 0x630c);
+            auto label = view.leftLabel({}, {16, 166, 288, 40}, hint.value(), 0xbe19);
             return label.isOk() ? Status::ok({}) : Status::err(label.error());
         } else {
-            auto track = view.slider({}, {12, 88, 296, 52}, saved_);
+            auto track = view.slider({}, {12, 98, 296, 52}, saved_);
             if (track.isErr())
                 return Status::err(track.error());
             slider_ = track.value();

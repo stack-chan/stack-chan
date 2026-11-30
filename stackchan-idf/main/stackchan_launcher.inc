@@ -43,9 +43,7 @@ struct Launcher {
     std::array<uint32_t, 8> handles{};
     std::array<std::unique_ptr<LauncherIcon>, 8> icons{};
     unsigned count{};
-    bool emptyTranslated{};
     int scroll{-1}, pressed{-1};
-    expression::Locale locale{expression::Locale::ja};
 
     bool start(lv_obj_t* root) {
         lv_obj_set_style_bg_color(root, color(0x1082), 0);
@@ -60,7 +58,9 @@ struct Launcher {
         empty = lv_label_create(root);
         if (!empty) return false;
         lv_obj_set_style_text_font(empty, widgetFont(), 0);
-        lv_obj_set_style_text_color(empty, color(0xbdf9), 0);
+        lv_obj_set_style_text_color(empty, color(0xbe19), 0);
+        lv_label_set_text(empty, expression::hostMessage(expression::Locale::ja, "miniApps.empty").data());
+        lv_obj_align(empty, LV_ALIGN_LEFT_MID, 12, 0);
         return true;
     }
     const lv_image_dsc_t* icon(uint8_t kind) {
@@ -109,7 +109,7 @@ struct Launcher {
             lv_obj_set_style_text_font(title, widgetFont(), 0);
             lv_obj_set_style_text_color(title, lv_color_white(), 0);
             lv_label_set_text(title, app.title);
-            lv_obj_align(title, LV_ALIGN_LEFT_MID, 42, 0);
+            lv_obj_align(title, LV_ALIGN_LEFT_MID, 42, 1);
         }
         pressed = state.listPressed;
         return true;
@@ -133,12 +133,6 @@ struct Launcher {
         if (scroll != state.listScroll) {
             scroll = state.listScroll;
             lv_obj_set_y(column, -scroll);
-        }
-        if (!count && (locale != state.locale || !emptyTranslated)) {
-            locale = state.locale;
-            lv_label_set_text(empty, expression::hostMessage(locale, "miniApps.empty").data());
-            lv_obj_center(empty);
-            emptyTranslated = true;
         }
         lv_obj_set_hidden(empty, count != 0);
         return true;

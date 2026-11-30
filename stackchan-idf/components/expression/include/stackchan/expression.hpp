@@ -56,6 +56,7 @@ std::optional<FaceDesign> faceDesign(std::string_view key);
 void drawFaceDesign(Surface, FaceDesign, Emotion, float leftOpen, float rightOpen, float mouthOpen,
                     Palette = {}, FaceMotion = {});
 bool drawDrawerIcon(Surface, std::string_view name, Point topLeft, bool enabled = true);
+bool hasDrawerIcon(std::string_view name);
 bool drawDrawerIcon(Surface, std::string_view name, Point topLeft, bool enabled, uint16_t ink);
 
 void drawHandPose(Surface, const HandPairState &, Palette = {});

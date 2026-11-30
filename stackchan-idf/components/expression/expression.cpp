@@ -219,6 +219,12 @@ void drawFace(Surface s, Emotion emotion, float leftOpen, float rightOpen, float
     drawRectMouth(s, 160, 148 + offset, mouthOpen, 50, 90, 8, 58, palette.primary);
 }
 
+bool hasDrawerIcon(std::string_view name) {
+    for (const auto& icon : drawerIcons)
+        if (icon.name == name)
+            return true;
+    return false;
+}
 bool drawDrawerIcon(Surface s, std::string_view name, Point topLeft, bool enabled) {
     return drawDrawerIcon(s, name, topLeft, enabled, 0xffff);
 }

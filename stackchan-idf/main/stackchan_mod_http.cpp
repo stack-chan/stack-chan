@@ -8,7 +8,9 @@
 namespace { std::atomic_bool receiving{}; }
 bool ModHttpStream::receivingBody() { return receiving.load(); }
 #else
-bool ModHttpStream::receivingBody() { return false; }
+bool ModHttpStream::receivingBody() {
+    return false;
+}
 #endif
 
 int32_t ModHttpStream::open(uint8_t* data, uint32_t size) {

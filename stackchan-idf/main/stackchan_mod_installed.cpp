@@ -1,10 +1,10 @@
 #include "stackchan_mod_installed.hpp"
-#include "main_event.hpp"
 #include "../sdk/include/stackchan/effect_abi.h"
 #include "../sdk/include/stackchan/localization_abi.h"
 #include "../sdk/include/stackchan/units_abi.h"
 #include "../sdk/include/stackchan/wifi_setup_abi.h"
 #include "gaze_tracking.hpp"
+#include "main_event.hpp"
 #include "stackchan/balloon_model.hpp"
 #include "stackchan/drawer_model.hpp"
 #include "stackchan_camera.hpp"
@@ -64,20 +64,24 @@ void InstalledMod::touchEnded(uint32_t event,uint32_t mainSession) {
     if (event == SC_INPUT_CHANGED && (!ctx_.inputDevices || !ctx_.inputDevices->pending())) return;
     expression::DrawerModel::CanvasCallback canvas;
     const auto main = ui::routeMainEvent(event, mainSession, ctx_.drawer);
-    if (main == ui::MainEvent::discard) return;
+    if (main == ui::MainEvent::discard)
+        return;
     if (main == ui::MainEvent::unrelated) {
         if (event > SC_MINI_APP_CREATE_BASE && event <= SC_MINI_APP_CREATE_BASE + UINT16_MAX) {
             const auto handle = uint16_t(event - SC_MINI_APP_CREATE_BASE);
-            if (!ctx_.drawer || !ctx_.drawer->beginCanvasCallback(handle, canvas)) return;
+            if (!ctx_.drawer || !ctx_.drawer->beginCanvasCallback(handle, canvas))
+                return;
             disposeMiniApp();
             guestMiniApp_ = handle;
             callbackCanvas_ = &canvas;
         } else if (event > SC_MINI_APP_DISPOSE_BASE && event <= SC_MINI_APP_DISPOSE_BASE + UINT16_MAX) {
-            if (guestMiniApp_ != event - SC_MINI_APP_DISPOSE_BASE) return;
+            if (guestMiniApp_ != event - SC_MINI_APP_DISPOSE_BASE)
+                return;
             guestMiniApp_ = 0;
             frameTimer_.reset();
         } else if (event >= SC_MINI_APP_TOUCH_BASE) {
-            if (!guestMiniApp_ || !ctx_.drawer || !ctx_.drawer->beginCanvasCallback(guestMiniApp_, canvas)) return;
+            if (!guestMiniApp_ || !ctx_.drawer || !ctx_.drawer->beginCanvasCallback(guestMiniApp_, canvas))
+                return;
             callbackCanvas_ = &canvas;
         }
     }

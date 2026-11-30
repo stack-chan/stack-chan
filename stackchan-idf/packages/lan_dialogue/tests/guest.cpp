@@ -1,5 +1,5 @@
-#include "stackchan/mod_loader.hpp"
 #include "stackchan/mod_abi.h"
+#include "stackchan/mod_loader.hpp"
 #include "wasm3.h"
 #include <algorithm>
 #include <cassert>
@@ -97,7 +97,8 @@ int32_t dispatch(void *state, uint32_t op, uint8_t *data, uint32_t size) {
                                    : d.turns < d.spokenTurns && d.capture <= 2;
         if (d.gameTrial) speech = (d.acquires == 2 && d.capture <= 3) ||
                                   (d.resumeTalk && !d.turns && d.capture >= 7 && d.capture < 17);
-        if (!d.spokenTurns) speech = false;
+        if (!d.spokenTurns)
+            speech = false;
         for (uint32_t i = 0; i < n; ++i)
             put(data + 4 + 2 * i, int16_t(speech ? (((i / 16) % 2) ? 4800 : -4800) : 0));
         return SC_OK;

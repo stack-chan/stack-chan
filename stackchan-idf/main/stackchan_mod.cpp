@@ -210,12 +210,16 @@ void renderTask(void* data) {
         }
         if (frame.faceMotionEnabled && frame.design != expression::FaceDesign::jitome)
             motion.breathOffset = std::lround(6.f * std::sin(float(ms % 6000) * (6.2831853f / 6000.f)));
+        expression::Palette avatarPalette{frame.primary,frame.secondary};
+        const bool customReady = frame.avatar && frame.avatar->prepare(frame.emotion, frame.leftEye*eyelid,
+            frame.rightEye*eyelid, mouth, avatarPalette, motion, ms-frame.avatarStart);
         display.startWrite();
         for (int y=0; y<height; y+=rows) {
             pixels.fill(frame.secondary);
             expression::Surface surface{pixels.data(),width,rows,width,0,y};
             expression::Palette palette{frame.primary,frame.secondary};
-            expression::drawFaceDesign(surface, frame.design, frame.emotion, frame.leftEye * eyelid, frame.rightEye * eyelid,
+            if (customReady) frame.avatar->draw(surface);
+            else expression::drawFaceDesign(surface, frame.design, frame.emotion, frame.leftEye * eyelid, frame.rightEye * eyelid,
                                  mouth, palette, motion);
             expression::drawHandAnimation(surface,frame.hand.key(),ms-frame.hand.startMs,palette);
             expression::drawHandProp(surface,frame.prop.key(),ms-frame.prop.startMs,palette);

@@ -23,6 +23,8 @@ private:
     void disposeMiniApp();
     stackchan::StackchanContext& ctx_;
     stackchan::mod_loader::Module module_;
+    struct RegisteredAvatar { std::array<char, 40> name{}; std::shared_ptr<stackchan::expression::Avatar> avatar; };
+    std::array<RegisteredAvatar, 4> avatars_{};
     ModHttpStream http_;
     std::optional<std::chrono::steady_clock::time_point> timer_;
     std::optional<std::chrono::steady_clock::time_point> frameTimer_;

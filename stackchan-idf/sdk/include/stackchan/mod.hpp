@@ -202,6 +202,10 @@ struct ShowBalloonOptions {
     int16_t width = SC_BALLOON_AUTO, height = SC_BALLOON_AUTO;
     BalloonTail tail = BalloonTail::automatic;
 };
+template<size_t N> struct AvatarBytecode {
+    char name[40];
+    uint8_t bytes[N];
+};
 struct UI {
     Status showBalloon(Text text, ShowBalloonOptions options = {}) const;
     Status showBalloonLines(const Text* lines, uint32_t count, ShowBalloonOptions options = {}) const;
@@ -209,6 +213,10 @@ struct UI {
         return showBalloonLines(lines, N, options);
     }
     Status hideBalloon() const { return detail::call(SC_BALLOON_HIDE); }
+    template<size_t N> Status registerFace(const AvatarBytecode<N>& avatar) const {
+        return detail::call(SC_AVDS_REGISTER, const_cast<AvatarBytecode<N>*>(&avatar), sizeof(avatar));
+    }
+    Status unregisterFace(Text name) const { return detail::text(SC_AVATAR_UNREGISTER, name); }
     MiniApps miniApps;
     Status setDrawerButtons(const DrawerButton* buttons, uint32_t count) const;
     template<size_t N> Status setDrawerButtons(const DrawerButton (&buttons)[N]) const {

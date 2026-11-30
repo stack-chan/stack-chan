@@ -143,6 +143,7 @@ void InstalledMod::release() {
     if (lightsOwned_) ctx_.lighting->lightOff("head");
     audioOwned_ = torqueOwned_ = lightsOwned_ = false;
     ctx_.ui.reset();
+    avatars_ = {};
     if (ctx_.drawer) ctx_.drawer->reset();
     if (ctx_.balloon) ctx_.balloon->hide();
     module_.close();
@@ -215,7 +216,39 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
         if (!read(data, size, value) || value > unsigned(Emotion::hot)) return SC_INVALID;
         ctx_.face.setEmotion(Emotion(value));
         return SC_OK;
+    case SC_AVDS_REGISTER: {
+        if (size <= 40 || size > 40+70000) return SC_INVALID;
+        const auto end = text.substr(0,40).find('\0');
+        if (!end || end == text.npos) return SC_INVALID;
+        const auto key = text.substr(0,end);
+        if (expression::faceDesign(key)) return SC_INVALID;
+        RegisteredAvatar* slot = nullptr;
+        for (auto& entry : avatars_) {
+            if (entry.avatar && key == entry.name.data()) return SC_INVALID;
+            if (!entry.avatar && !slot) slot = &entry;
+        }
+        if (!slot) return SC_LIMIT;
+        auto avatar = expression::loadAvds(data+40,size-40);
+        if (!avatar) return SC_INVALID;
+        std::memcpy(slot->name.data(),data,end+1);
+        slot->avatar = std::move(avatar);
+        return SC_OK;
+    }
+    case SC_AVATAR_UNREGISTER:
+        for (auto& entry : avatars_) {
+            if (!entry.avatar || text != entry.name.data()) continue;
+            ctx_.ui.unregisterAvatar(entry.avatar);
+            entry = {};
+            return SC_OK;
+        }
+        return SC_INVALID;
     case SC_FACE_DESIGN: {
+        for (auto& entry : avatars_) {
+            if (entry.avatar && text == entry.name.data()) {
+                ctx_.ui.setAvatar(entry.avatar);
+                return SC_OK;
+            }
+        }
         const auto design = expression::faceDesign(text);
         if (!design) return SC_INVALID;
         ctx_.ui.setFace(*design);

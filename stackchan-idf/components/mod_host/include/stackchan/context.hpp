@@ -3,7 +3,7 @@
 #include "stackchan/voice.hpp"
 #include "stackchan/speech.hpp"
 #include "stackchan/robot_io.hpp"
-#include "stackchan/expression.hpp"
+#include "stackchan/avatar.hpp"
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -32,6 +32,8 @@ struct Frame {
     expression::FaceDesign design = expression::FaceDesign::simple;
     expression::EyeGaze leftGaze{}, rightGaze{};
     bool faceMotionEnabled = true;
+    std::shared_ptr<expression::Avatar> avatar;
+    uint32_t avatarStart{};
     Animation hand, prop, effect;
 };
 
@@ -97,7 +99,17 @@ public:
     bool addEffect(std::string_view key) { return select(&Frame::effect, key); }
     void removeEffect() { select(&Frame::effect, {}); }
     void setEmotion(Emotion emotion) { std::lock_guard guard(mutex_); frame_.emotion = emotion; }
-    void setFace(expression::FaceDesign design) { std::lock_guard guard(mutex_); frame_.design = design; }
+    void setFace(expression::FaceDesign design) { std::lock_guard guard(mutex_); frame_.design = design; frame_.avatar.reset(); }
+    void setAvatar(std::shared_ptr<expression::Avatar> avatar) {
+        std::lock_guard guard(mutex_);
+        frame_.design = expression::FaceDesign::simple;
+        frame_.avatar = std::move(avatar);
+        frame_.avatarStart = nowMs();
+    }
+    void unregisterAvatar(const std::shared_ptr<expression::Avatar>& avatar) {
+        std::lock_guard guard(mutex_);
+        if (frame_.avatar == avatar) frame_.avatar.reset();
+    }
     void setFaceMotionEnabled(bool enabled) { std::lock_guard guard(mutex_); frame_.faceMotionEnabled = enabled; }
     void setGaze(Eye eye, float x, float y) {
         if (!std::isfinite(x) || !std::isfinite(y)) return;

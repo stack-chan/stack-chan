@@ -255,3 +255,99 @@ test('StackchanRuntimeAudio close stops WebRadio', async () => {
   runtime.close()
   assert.equal(stopped, true)
 })
+
+test('paired PCM and legacy audio share the hardware reservation until the lease has closed', async () => {
+  installBareSpecifierPackages()
+  const { writeAliasPackageSubpath } = await import('../../modules/testing/node-alias-package.js')
+  const moduleRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../../modules')
+  for (const name of ['scope', 'media'])
+    writeAliasPackageSubpath(moduleRoot, 'stackchan', `voice/${name}`, resolve(moduleRoot, `voice/${name}.js`))
+  const { bindAudioRuntime } = await import('../../modules/voice/runtime.js')
+  const { createVoiceScope, deferred } = await import('../../modules/voice/scope.js')
+  const { createPcmSource, createPcmSink, mono, pcmMedia } = await import('../../modules/voice/media.js')
+  const { StackchanRuntimeAudio } = await import('../runtime-audio.js')
+  let guard: (() => void) | undefined
+  const raw = {
+    recording: false,
+    start() {
+      guard?.()
+      this.recording = true
+    },
+    stop() {
+      this.recording = false
+    },
+    async record() {
+      guard?.()
+      return new ArrayBuffer(0)
+    },
+    setCaptureGuard(value: () => void) {
+      guard = value
+    },
+  }
+  const opening = deferred<void>(),
+    release = deferred<void>()
+  let opens = 0,
+    closes = 0
+  const budget = { maxBufferedMs: 250, maxBufferedBytes: 24000 }
+  const formats = { input: [mono(16000)], output: [mono(24000)], duplex: 'half' } as const
+  const host = new StackchanRuntimeAudio({
+    tts: fakeTTS(),
+    microphone: raw as unknown as ConstructorParameters<typeof StackchanRuntimeAudio>[0]['microphone'],
+    createVoiceRuntime: (options) =>
+      bindAudioRuntime(options, async () => {
+        opens++
+        await opening.promise
+        return {
+          input: createPcmSource(mono(16000), 0).output,
+          media: pcmMedia,
+          output: {
+            ...createPcmSink(mono(24000), () => {}),
+            budget,
+            begin() {
+              return this
+            },
+            async fence() {
+              return []
+            },
+            async finish(outputId) {
+              return {
+                outputId,
+                generation: 0,
+                state: 'played',
+                position: { basis: 'estimate', renderedFrames: 0, sampleRate: 24000 },
+              }
+            },
+          },
+          async setInputEnabled() {},
+          setVolume() {},
+          async close() {
+            closes++
+            await release.promise
+          },
+        }
+      }),
+  })
+  const mic = host.pairedMicrophone
+  assert.ok(mic)
+  const speaker = host.pairedSpeaker
+  assert.equal(mic, raw)
+  assert.equal(mic.runtime, speaker.runtime)
+  const scope = createVoiceScope()
+  const acquire = () => mic.runtime.acquire(mic, speaker, formats, { signal: scope.signal, budget })
+  raw.start()
+  await assert.rejects(acquire, { code: 'device_busy' })
+  raw.stop()
+  const pending = acquire()
+  await assert.rejects(acquire, { code: 'device_busy' })
+  assert.throws(() => raw.start(), /audio busy/)
+  await assert.rejects(() => host.tone(440, 0.1), /audio busy/)
+  await assert.rejects(() => mic.record(), /audio busy/)
+  await assert.rejects(() => host.say('test'), /audio busy/)
+  const closed = host.close()
+  opening.resolve()
+  release.resolve()
+  await closed
+  await assert.rejects(pending, { code: 'cancelled' })
+  await assert.rejects(acquire, { code: 'cancelled' })
+  assert.deepEqual([opens, closes], [1, 1])
+})

@@ -9,6 +9,7 @@ export type StackchanAppBehaviorOption = {
 }
 
 export type StackchanAppBehavior = {
+  onClose?: () => Promise<void> | void
   onLaunch?: () => Promise<boolean> | boolean
   onContextCreated?: (context: StackchanContext, option: StackchanAppBehaviorOption) => Promise<void> | void
 }

@@ -132,7 +132,10 @@ async function main() {
     context = createStackchanContext(preferences, {
       connectivity: bootServices.connectivity,
       remoteConversationSession: ownedDock?.remoteConversationSession,
-      closeHandlers: ownedDock ? [() => ownedDock.close()] : undefined,
+      closeHandlers: [
+        ...appBehaviors.map((behavior) => () => behavior.onClose?.()),
+        ...(ownedDock ? [() => ownedDock.close()] : []),
+      ],
     })
     ownedDock?.onContextCreated(context)
     registerExperimentalMiniApps(experimentalMiniApps, context.ui.miniApps)

@@ -3,12 +3,24 @@ import type { TTS, WebRadioCapability, WebRadioStartOptions } from 'capabilities
 import type Microphone from 'microphone'
 import type Speaker from 'speaker'
 import { type Maybe, noop, waitForCompletion } from 'stackchan-util'
+import type {
+  AudioRuntime,
+  Microphone as VoiceMicrophone,
+  Speaker as VoiceSpeaker,
+} from '../modules/voice/contracts.js'
+import type { CreateAudioRuntime, PairedAudioRuntime } from '../modules/voice/runtime-types.js'
+
+async function unsupportedPcm(): Promise<never> {
+  throw Object.assign(new Error('PCM audio unavailable'), { code: 'unsupported_capability' })
+}
+const unavailable: AudioRuntime = { acquire: unsupportedPcm, acquirePlayback: unsupportedPcm }
 
 export type RuntimeAudioConstructorParam = {
   tts: TTS
-  microphone?: Microphone
+  microphone?: Microphone & { setCaptureGuard?(guard: () => void): void }
   speaker?: Speaker
   webRadio?: WebRadioCapability
+  createVoiceRuntime?: CreateAudioRuntime
 }
 
 type RuntimeAudioOptions = {
@@ -16,19 +28,57 @@ type RuntimeAudioOptions = {
 }
 
 export class StackchanRuntimeAudio {
-  #microphone: Microphone | undefined
+  #microphone: RuntimeAudioConstructorParam['microphone']
   #options: RuntimeAudioOptions
   #speaker: Speaker | undefined
   #tts: TTS
   #webRadio: WebRadioCapability | undefined
   #activeOperations = 0
+  #pairedMicrophone?: Microphone & VoiceMicrophone
+  #pairedSpeaker: VoiceSpeaker
+  #voiceReserved = false
+  #voice?: PairedAudioRuntime
+  #closed = false
 
   constructor(params: RuntimeAudioConstructorParam, options: RuntimeAudioOptions = {}) {
     this.#options = options
     this.#microphone = params.microphone
     this.#speaker = params.speaker
     this.#webRadio = params.webRadio
+    if (params.createVoiceRuntime) {
+      this.#voice = params.createVoiceRuntime({
+        microphone: this.#microphone,
+        acquireExclusive: () => {
+          if (this.#closed || this.#voiceReserved || this.#activeOperations || this.#microphone?.recording)
+            throw new Error('audio busy')
+          this.#webRadio?.stop()
+          this.#voiceReserved = true
+          return () => {
+            this.#voiceReserved = false
+          }
+        },
+      })
+      this.#microphone?.setCaptureGuard?.(() => this.#requireAvailable())
+    }
+    this.#pairedSpeaker = this.#voice?.speaker ?? { id: 'builtin-speaker', runtime: unavailable }
+    if (this.#microphone)
+      this.#pairedMicrophone = Object.assign(
+        this.#microphone,
+        this.#voice?.microphone ?? { id: 'builtin-microphone', runtime: unavailable },
+      )
     this.useTTS(params.tts)
+  }
+
+  #requireAvailable() {
+    if (this.#voiceReserved || this.#closed) throw new Error('audio busy')
+  }
+
+  get pairedMicrophone() {
+    return this.#pairedMicrophone
+  }
+
+  get pairedSpeaker() {
+    return this.#pairedSpeaker
   }
 
   get microphone() {
@@ -47,7 +97,8 @@ export class StackchanRuntimeAudio {
         return runtime.#webRadio?.state ?? 'idle'
       },
       start(options: WebRadioStartOptions) {
-        if (runtime.#activeOperations > 0) return Promise.reject(new Error('audio busy'))
+        if (runtime.#activeOperations > 0 || runtime.#voiceReserved || runtime.#closed)
+          return Promise.reject(new Error('audio busy'))
         const webRadio = runtime.#webRadio
         if (!webRadio) return Promise.reject(new Error('WebRadio is not supported'))
         return webRadio.start(options)
@@ -76,6 +127,7 @@ export class StackchanRuntimeAudio {
   }
 
   async say(text: string, volume?: number): Promise<Maybe<string>> {
+    this.#requireAvailable()
     this.#webRadio?.stop()
     this.#activeOperations += 1
     try {
@@ -96,6 +148,7 @@ export class StackchanRuntimeAudio {
   }
 
   async sing(koe: string, volume?: number): Promise<Maybe<string>> {
+    this.#requireAvailable()
     this.#webRadio?.stop()
     this.#activeOperations += 1
     try {
@@ -121,13 +174,20 @@ export class StackchanRuntimeAudio {
     if (!this.#microphone) {
       throw Error('This device does not support a microphone.')
     }
-    return this.#microphone.record(durationMilliSec)
+    this.#requireAvailable()
+    this.#activeOperations++
+    try {
+      return await this.#microphone.record(durationMilliSec)
+    } finally {
+      this.#activeOperations--
+    }
   }
 
   async tone(hz: number, duration: number, volume?: number): Promise<void> {
     if (volume !== undefined && (volume < 0 || volume > 1)) {
       throw new Error('Volume must be between 0 and 1')
     }
+    this.#requireAvailable()
     this.#webRadio?.stop()
     this.#activeOperations += 1
     try {
@@ -139,6 +199,7 @@ export class StackchanRuntimeAudio {
 
   async playAudio(buffer: BorrowedAudioBuffer): Promise<boolean> {
     if (!this.#speaker) return false
+    this.#requireAvailable()
     this.#webRadio?.stop()
     this.#activeOperations += 1
     try {
@@ -148,7 +209,13 @@ export class StackchanRuntimeAudio {
     }
   }
 
-  close(): void {
+  close(): void | Promise<void> {
+    this.#closed = true
+    if (this.#voice) return this.#voice.close().finally(() => this.#closeLegacy())
+    this.#closeLegacy()
+  }
+
+  #closeLegacy() {
     try {
       this.#webRadio?.stop()
     } finally {

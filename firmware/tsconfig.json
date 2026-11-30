@@ -18,6 +18,10 @@
     "sourceMap": true,
     "target": "es2024",
     "paths": {
+      "stackchan/internal/turn-state": ["./typings/turn-state.d.ts"],
+      "stackchan/voice": ["./host/modules/voice/index.ts"],
+      "stackchan/voice/*": ["./host/modules/voice/*.ts"],
+      "domain-values": ["./host/modules/util/domain-values.ts"],
       "jitome-face": ["./host/modules/ui/components/face/jitome/jitome-face"],
       "jitome-face/geometry": ["./host/modules/ui/components/face/jitome/geometry"],
       "face-state": [

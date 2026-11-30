@@ -197,7 +197,11 @@ export class StackchanRuntimeContext implements StackchanContext {
    * @returns Microphone instance
    */
   get microphone() {
-    return this.#audioRuntime.microphone
+    return this.#audioRuntime.pairedMicrophone
+  }
+
+  get speaker() {
+    return this.#audioRuntime.pairedSpeaker
   }
 
   /**
@@ -443,7 +447,10 @@ export class StackchanRuntimeContext implements StackchanContext {
         return context.tts
       },
       get microphone() {
-        return context.microphone
+        return context.#audioRuntime.pairedMicrophone
+      },
+      get speaker() {
+        return context.#audioRuntime.pairedSpeaker
       },
       useTTS(tts) {
         context.useTTS(tts)

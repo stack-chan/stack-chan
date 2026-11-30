@@ -18,7 +18,12 @@ int main(void) {
     assert(!sc_turn_apply(&state, 3, SC_TURN_RESPONSE_READY));
     assert(!sc_turn_apply(&state, 4, SC_TURN_DRAINED));
     assert(state.generation == 4 && state.phase == SC_TURN_THINKING);
-    assert(sc_turn_apply(&state, 4, SC_TURN_RESPONSE_READY));
+    assert(!sc_turn_apply(&state, 3, SC_TURN_COMPLETE_WITHOUT_AUDIO));
+    assert(sc_turn_apply(&state, 4, SC_TURN_COMPLETE_WITHOUT_AUDIO));
+    assert(state.phase == SC_TURN_COMPLETED);
+    assert(sc_turn_apply(&state, 4, SC_TURN_SUBMIT));
+    assert(sc_turn_apply(&state, 5, SC_TURN_RESPONSE_READY));
+    assert(!sc_turn_apply(&state, 5, SC_TURN_COMPLETE_WITHOUT_AUDIO));
     state.generation = UINT32_MAX;
     assert(sc_turn_apply(&state, UINT32_MAX, SC_TURN_INTERRUPT));
     assert(!sc_turn_apply(&state, UINT32_MAX, SC_TURN_SUBMIT));

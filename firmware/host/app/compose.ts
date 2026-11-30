@@ -40,6 +40,7 @@ import { TTS as RemoteTTS } from 'tts-remote'
 import { TTS as StackchanVoiceTTS } from 'tts-stackchan-voice'
 import { TTS as VoiceVoxTTS } from 'tts-voicevox'
 import { TTS as VoiceVoxWebTTS } from 'tts-voicevox-web'
+import type { CreateAudioRuntime } from '../modules/voice/runtime-types.js'
 
 type DeviceButton = {
   read: () => number
@@ -266,6 +267,11 @@ export function createStackchanContext(
     speaker,
     webRadio,
     microphone,
+    createVoiceRuntime:
+      Modules.has('audio-in') && Modules.has('pins/audioout')
+        ? (Modules.importNow('stackchan/voice/device', true) as { createAudioRuntime: CreateAudioRuntime })
+            .createAudioRuntime
+        : undefined,
     camera,
     led,
   } satisfies ConstructorParameters<typeof StackchanRuntimeContext>[0]

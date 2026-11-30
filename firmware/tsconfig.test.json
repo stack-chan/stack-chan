@@ -11,6 +11,10 @@
     "module": "NodeNext",
     "moduleResolution": "NodeNext",
     "paths": {
+      "stackchan/internal/turn-state": ["./typings/turn-state.d.ts"],
+      "stackchan/voice": ["./host/modules/voice/index.ts"],
+      "stackchan/voice/*": ["./host/modules/voice/*.ts"],
+      "domain-values": ["./host/modules/util/domain-values.ts"],
       "piu/MC": [
         "./node_modules/@moddable/typings/piu/MC.d.ts"
       ],

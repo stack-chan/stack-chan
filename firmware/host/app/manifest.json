@@ -14,6 +14,7 @@
     "../modules/audio/manifest.json",
     "../modules/connectivity/manifest.json",
     "../modules/conversation/manifest.json",
+    "../modules/voice/manifest.json",
     "../modules/camera/manifest.json",
     "../modules/lighting/manifest.json",
     "../modules/ui/manifest.json",

@@ -15,7 +15,13 @@ export default class Microphone {
     this.#abortRecording = null
   }
 
+  #guard?: () => void
+  setCaptureGuard(guard: () => void) {
+    this.#guard = guard
+  }
+
   start() {
+    this.#guard?.()
     if (this.recording) {
       throw new Error('already recording')
     }
@@ -40,6 +46,7 @@ export default class Microphone {
   }
 
   async record(durationMilliSec = 3000): Promise<OwnedAudioBuffer> {
+    this.#guard?.()
     if (this.recording) {
       throw new Error('already recording')
     }

@@ -113,7 +113,8 @@ export type MotionCapability = {
 
 export type AudioCapability = {
   tts: TTS
-  microphone?: {
+  speaker: import('stackchan/voice/contracts').Speaker
+  microphone?: import('stackchan/voice/contracts').Microphone & {
     record(durationMilliSec?: number): Promise<OwnedAudioBuffer>
   }
   /**

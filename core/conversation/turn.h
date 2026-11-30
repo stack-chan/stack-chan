@@ -33,7 +33,8 @@ enum {
     SC_TURN_PLAYBACK_BEGIN,
     SC_TURN_EOF,
     SC_TURN_DRAINED,
-    SC_TURN_INTERRUPT
+    SC_TURN_INTERRUPT,
+    SC_TURN_COMPLETE_WITHOUT_AUDIO
 };
 struct sc_turn_state {
     uint32_t generation, phase;

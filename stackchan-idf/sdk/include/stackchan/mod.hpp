@@ -476,9 +476,11 @@ struct Camera {
 
 }
 #include "inputs.hpp"
+#include "i18n.hpp"
 namespace stackchan {
 struct StackchanContext {
     Inputs input;
+    I18n i18n;
     Status showBalloon(Text text, ShowBalloonOptions options = {}) const { return ui.showBalloon(text, options); }
     Status hideBalloon() const { return ui.hideBalloon(); }
     Camera camera;

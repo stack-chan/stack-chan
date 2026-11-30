@@ -2,6 +2,7 @@
 #include "stackchan_camera.hpp"
 #include "stackchan_inputs.hpp"
 #include "stackchan/drawer_model.hpp"
+#include "../sdk/include/stackchan/localization_abi.h"
 #include "stackchan/balloon_model.hpp"
 #include <esp_log.h>
 #include <cstring>
@@ -238,6 +239,16 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
     float gain{};
     auto& audio = ctx_.audio.speaker.runtime;
     switch (op) {
+    case SC_LOCALIZE: return expression::localizedMessage(data,size);
+    case SC_LOCALE_GET:
+        if (!ctx_.drawer || size!=sizeof(value)) return SC_INVALID;
+        value=unsigned(ctx_.drawer->locale());
+        std::memcpy(data,&value,sizeof(value));
+        return SC_OK;
+    case SC_LOCALE_SET:
+        if (!ctx_.drawer) return SC_UNAVAILABLE;
+        ctx_.drawer->setLocale(expression::normalizeLocale(text));
+        return SC_OK;
 #ifdef ESP_PLATFORM
     case SC_PREF_GET: case SC_PREF_SET: case SC_PREF_DELETE: case SC_PREF_KEYS:
         return stackchan_preference_call(op, data, size);

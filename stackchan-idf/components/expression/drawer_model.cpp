@@ -205,9 +205,9 @@ void drawScreen(Surface s, const DrawerSnapshot &state) {
         else contentText(s,state.view.text);
         return;
     }
-    label(s,48,15,"ミニアプリ");
+    label(s,48,15,hostMessage(state.locale,"miniApps.title"));
     if (!state.appCount) {
-        label(s,98,135,"ミニアプリがありません");
+        label(s,98,135,hostMessage(state.locale,"miniApps.empty"));
         return;
     }
     const int top = std::max(52,s.originY), bottom = std::min(height-8,s.originY+s.height);

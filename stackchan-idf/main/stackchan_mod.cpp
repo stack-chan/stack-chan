@@ -13,6 +13,7 @@
 #include "../.upstream/main/battery.hpp"
 #include <M5Unified.h>
 #include <esp_log.h>
+#include <nvs.h>
 #include <esp_random.h>
 #include <esp_timer.h>
 #include <cmath>
@@ -328,6 +329,14 @@ void stackchan_mod_start(board::Board& board) {
         return;
     }
 #endif
+    nvs_handle_t uiPreferences{};
+    if (nvs_open("ui",NVS_READONLY,&uiPreferences)==ESP_OK) {
+        char language[64]{};
+        size_t n=sizeof(language);
+        if (nvs_get_str(uiPreferences,"language",language,&n)==ESP_OK)
+            drawer.setLocale(expression::normalizeLocale(language));
+        nvs_close(uiPreferences);
+    }
     constexpr BaseType_t renderCore = portNUM_PROCESSORS > 1 ? 1 : 0;
     if (xTaskCreatePinnedToCore(renderTask, "stackchan-render", 10240, &board, 2, nullptr, renderCore) != pdPASS) {
         ESP_LOGE("stackchan", "Display task creation failed");

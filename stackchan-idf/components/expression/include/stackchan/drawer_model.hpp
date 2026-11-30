@@ -2,6 +2,7 @@
 #include "../../../../sdk/include/stackchan/mod_abi.h"
 #include "stackchan/expression.hpp"
 #include "stackchan/mini_canvas.hpp"
+#include "stackchan/localization.hpp"
 #include <array>
 #include <cstddef>
 #include <mutex>
@@ -17,6 +18,7 @@ struct DrawerSnapshot {
     unsigned appCount = 0;
     uint16_t activeHandle = 0;
     uint32_t mainSession = 0;
+    Locale locale = Locale::ja;
     ScreenKind screen = ScreenKind::face;
     int scroll = 0, pressed = -1, listScroll = 0, listPressed = -1;
     int hour = -1, minute = -1, batteryPercent = -1;
@@ -51,6 +53,8 @@ class DrawerModel {
     void openDrawer();
     void closeDrawer();
     void tick(uint64_t monotonicMs);
+    Locale locale() const { std::lock_guard guard(lock_); return state_.locale; }
+    void setLocale(Locale locale) { std::lock_guard guard(lock_); state_.locale=locale; }
     void setStatus(int hour, int minute, int batteryPercent);
     int batteryPercent() const;
     bool registerMiniApp(const void *data, size_t size);

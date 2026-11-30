@@ -1,11 +1,8 @@
 import PWM from 'embedded:io/pwm'
-import {
-  type MotionCompletion,
-  type MotionDurationSeconds,
-  type MotionResultCallback,
-  motionDurationSecondsToMilliseconds,
-} from 'motion-controller'
+import type { MotionCompletion, MotionDurationSeconds, MotionResultCallback } from 'motion-controller'
+import { neckTargetRad } from 'neck-trajectory'
 import type { Maybe, Rotation } from 'stackchan-util'
+import Time from 'time'
 import Timer from 'timer'
 
 const INTERVAL = 16.5
@@ -35,10 +32,6 @@ class Servo {
   }
 }
 
-function easeInOutSine(ratio) {
-  return -(Math.cos(Math.PI * ratio) - 1) / 2
-}
-
 type PWMServoDriverProps = {
   pwmPan?: number
   pwmTilt?: number
@@ -51,6 +44,12 @@ export class PWMServoDriver {
   _panRef
   _tiltRef
   _driveHandler
+  #fromYaw = 0
+  #fromPitch = 0
+  #goalYaw = 0
+  #goalPitch = 0
+  #started = 0
+  #durationUs = 0
   _range
   _offsetPan
   _offsetTilt
@@ -88,39 +87,44 @@ export class PWMServoDriver {
 
   applyRotation(rotation: Rotation, time: MotionDurationSeconds = 0.5, callback?: MotionCompletion): void {
     trace(`applyPose: ${JSON.stringify(rotation)}\n`)
+    const now = Time.ticks
     if (this._driveHandler != null) {
+      this.#sample(now)
       trace('clearing\n')
       Timer.clear(this._driveHandler)
       this._driveHandler = null
     }
-    const startPan = this._panRef.current
-    const startTilt = this._tiltRef.current
-    const diffPan = (rotation.y * 180) / Math.PI - startPan
-    const diffTilt = (rotation.p * 180) / Math.PI - startTilt
-    let cnt = 0
-    const numFrame = motionDurationSecondsToMilliseconds(time) / INTERVAL
+    this.#fromYaw = this._panRef.current
+    this.#fromPitch = this._tiltRef.current
+    this.#goalYaw = rotation.y
+    this.#goalPitch = rotation.p
+    this.#started = now
+    this.#durationUs = Math.max(0, Math.round(time * 1000000))
     this._driveHandler = Timer.repeat(() => {
-      if (cnt >= numFrame) {
+      if (this.#sample(Time.ticks)) {
         Timer.clear(this._driveHandler)
         this._driveHandler = null
       }
-      const ratio = easeInOutSine(cnt / numFrame)
-      const p = startPan + diffPan * ratio
-      const t = startTilt + diffTilt * ratio
+      const p = (this._panRef.current * 180) / Math.PI
+      const t = (this._tiltRef.current * 180) / Math.PI
       const writingPan = Math.max(Math.min(p + 90, 170), 10) + this._offsetPan
       const writingTilt = Math.max(Math.min(t + 90, 100), 65) + this._offsetTilt
       this._pan.write(writingPan)
       this._tilt.write(writingTilt)
-      this._panRef.current = p
-      this._tiltRef.current = t
-      cnt += 1
     }, INTERVAL)
     callback?.()
   }
 
+  #sample(now: number): boolean {
+    const elapsedUs = Time.delta(this.#started, now) * 1000
+    this._panRef.current = neckTargetRad(this.#fromYaw, this.#goalYaw, elapsedUs, this.#durationUs)
+    this._tiltRef.current = neckTargetRad(this.#fromPitch, this.#goalPitch, elapsedUs, this.#durationUs)
+    return elapsedUs >= this.#durationUs
+  }
+
   getRotation(callback: MotionResultCallback<Maybe<Rotation>>): void {
-    this.#rotation.y = (Math.PI * this._panRef.current) / 180
-    this.#rotation.p = (Math.PI * this._tiltRef.current) / 180
+    this.#rotation.y = this._panRef.current
+    this.#rotation.p = this._tiltRef.current
     this.#rotation.r = 0.0
     callback(this.#rotationResult)
   }

@@ -1,4 +1,5 @@
 #include "servo_drivers.hpp"
+#include "../../../core/motion/neck_trajectory.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -188,11 +189,10 @@ bool PwmTrajectory::aim(Pose pose, double seconds, uint64_t now) {
 bool PwmTrajectory::tick(uint64_t now) {
     if (!active_)
         return false;
-    const double ratio = duration_ ? std::min(1., double(now - start_) / duration_) : 1.;
-    const double ease = (1. - std::cos(pi * ratio)) / 2.;
-    current_.rotation = {from_.rotation.y + (goal_.rotation.y - from_.rotation.y) * ease,
-                         from_.rotation.p + (goal_.rotation.p - from_.rotation.p) * ease, 0};
-    active_ = ratio < 1;
+    const uint64_t elapsed = now >= start_ ? now - start_ : 0;
+    current_.rotation = {sc_neck_target_rad(from_.rotation.y, goal_.rotation.y, elapsed, duration_),
+                         sc_neck_target_rad(from_.rotation.p, goal_.rotation.p, elapsed, duration_), 0};
+    active_ = elapsed < duration_;
     return true;
 }
 std::array<double, 2> PwmTrajectory::degrees(int pan, int tilt) const {

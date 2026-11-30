@@ -12,12 +12,17 @@ FLAGS = ["-std=c++17", "-pthread", "-Wall", "-Wextra", "-Werror", "-fno-exceptio
 INCLUDES = [f"-I{path}" for path in sorted(COMPONENTS.glob("*/include"))]
 VOICE = COMPONENTS / "voice/voice.cpp"
 CASES = {
+    "neck-targets": ["../core/motion/neck_trajectory.cpp", "../core/motion/tests/targets.cpp"],
     "sht3x": ["packages/unit_temperature/test.cpp"],
     "unitv2-gaze": ["-Isdk/include", "packages/face_tracker/tracking_test.cpp"],
     "camera-pixels": ["packages/camera_check/pixels_test.cpp"],
     "input-gestures": ["packages/input_check/gestures_test.cpp"],
-    "external-servos": ["components/robot_io/servo_packets.cpp", "components/robot_io/servo_drivers.cpp",
-                        "components/robot_io/tests/external.cpp"],
+    "external-servos": [
+        "components/robot_io/servo_packets.cpp",
+        "components/robot_io/servo_drivers.cpp",
+        "components/robot_io/tests/external.cpp",
+        "../core/motion/neck_trajectory.cpp",
+    ],
     "robot-geometry": ["components/robot_io/tests/conversions.cpp"],
     "mod-lifecycle": ["components/mod_host/tests/lifecycle.cpp"],
     "render-during-mod": ["components/mod_host/tests/render_during_mod.cpp"],

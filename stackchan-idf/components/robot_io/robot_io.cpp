@@ -18,6 +18,40 @@ namespace {
 using scs_servo::ScsBus;
 using scs_servo::ScsServo;
 
+#if CONFIG_STACKCHAN_TEST_NECK_TRACE
+const char* servoError(scs_servo::ScsError error) {
+    using Error = scs_servo::ScsError;
+    switch (error) {
+    case Error::UartInit:
+        return "UartInit";
+    case Error::Timeout:
+        return "Timeout";
+    case Error::BadHeader:
+        return "BadHeader";
+    case Error::BadLength:
+        return "BadLength";
+    case Error::ChecksumMismatch:
+        return "ChecksumMismatch";
+    case Error::IdMismatch:
+        return "IdMismatch";
+    case Error::ServoError:
+        return "ServoError";
+    case Error::BufferTooSmall:
+        return "BufferTooSmall";
+    case Error::InvalidArgument:
+        return "InvalidArgument";
+    }
+    return "unknown";
+}
+void probeServo(ScsServo& servo, unsigned id) {
+    const auto ping = servo.ping();
+    ESP_LOGI("neck-hil", "ping id=%u result=%s", id, ping ? "ack" : servoError(ping.error()));
+    const auto position = servo.read_present_position();
+    ESP_LOGI("neck-hil", "probe-read id=%u result=%s raw=%d", id,
+             position ? "ack" : servoError(position.error()), position ? int(*position) : -1);
+}
+#endif
+
 class BaseMotion final : public Motion {
     board::Board &board_;
     ScsBus bus_;
@@ -25,13 +59,28 @@ class BaseMotion final : public Motion {
     std::mutex lock_;
     bool powered_ = false;
 
+    bool power(bool on) {
+        std::lock_guard bus(board::peripheralBus());
+        const auto result = board_.set_servo_power(on);
+#if CONFIG_STACKCHAN_TEST_NECK_TRACE
+        ESP_LOGI("neck-hil", "power on=%d py32_write=%s error=%d", on, result ? "ack" : "failed",
+                 result ? 0 : int(result.error()));
+#endif
+        return bool(result);
+    }
+    bool torque(ScsServo& servo, [[maybe_unused]] unsigned id, bool on) {
+        const auto result = servo.enable_torque(on);
+#if CONFIG_STACKCHAN_TEST_NECK_TRACE
+        ESP_LOGI("neck-hil", "torque id=%u on=%d result=%s", id, on,
+                 result ? "ack" : servoError(result.error()));
+#endif
+        return bool(result);
+    }
     bool powerOn() {
         if (powered_)
             return true;
-        {
-            std::lock_guard bus(board::peripheralBus());
-            if (!board_.set_servo_power(true)) return false;
-        }
+        if (!power(true))
+            return false;
         powered_ = true;
         vTaskDelay(pdMS_TO_TICKS(100));
         return true;
@@ -46,16 +95,23 @@ class BaseMotion final : public Motion {
         if (enabled) {
             if (!powerOn())
                 return false;
-            if (yaw_.enable_torque(true) && pitch_.enable_torque(true))
+#if CONFIG_STACKCHAN_TEST_NECK_TRACE
+            probeServo(yaw_, scs_servo::kYawId);
+            probeServo(pitch_, scs_servo::kPitchId);
+#endif
+            if (torque(yaw_, scs_servo::kYawId, true) && torque(pitch_, scs_servo::kPitchId, true))
                 return true;
         } else if (!powered_)
             return true;
-        auto yawOff = yaw_.enable_torque(false);
-        auto pitchOff = pitch_.enable_torque(false);
-        std::lock_guard bus(board::peripheralBus());
-        bool off = bool(board_.set_servo_power(false));
+        auto yawOff = torque(yaw_, scs_servo::kYawId, false);
+        auto pitchOff = torque(pitch_, scs_servo::kPitchId, false);
+        bool off = power(false);
         powered_ = !off;
-        return !enabled && yawOff && pitchOff && off;
+        const bool released = yawOff && pitchOff && off;
+#if CONFIG_STACKCHAN_TEST_NECK_TRACE
+        ESP_LOGI("neck-hil", "off ok=%d after_enable_failure=%d", released, enabled);
+#endif
+        return !enabled && released;
     }
     bool setPose(Pose pose, double seconds) override {
         auto goal = goalFor(pose, seconds);
@@ -64,16 +120,36 @@ class BaseMotion final : public Motion {
         std::lock_guard guard(lock_);
         if (!powered_)
             return false;
-        return yaw_.write_goal_position(goal->yaw, goal->timeMs, 0) &&
-               pitch_.write_goal_position(goal->pitch, goal->timeMs, 0);
+#if CONFIG_STACKCHAN_TEST_NECK_TRACE
+        const auto begin = esp_timer_get_time();
+#endif
+        const bool written = yaw_.write_goal_position(goal->yaw, goal->timeMs, 0) &&
+                             pitch_.write_goal_position(goal->pitch, goal->timeMs, 0);
+#if CONFIG_STACKCHAN_TEST_NECK_TRACE
+        ESP_LOGI("neck-hil", "goal t=%lld,%lld rad=%.8f,%.8f raw=%u,%u ms=%u ok=%d", begin,
+                 esp_timer_get_time(), pose.rotation.y, pose.rotation.p, unsigned(goal->yaw),
+                 unsigned(goal->pitch), unsigned(goal->timeMs), written);
+#endif
+        return written;
     }
     std::optional<Pose> getPose() override {
         std::lock_guard guard(lock_);
         if (!powered_)
             return {};
-        auto y = yaw_.read_present_position(), p = pitch_.read_present_position();
+#if CONFIG_STACKCHAN_TEST_NECK_TRACE
+        const auto begin = esp_timer_get_time();
+#endif
+        auto y = yaw_.read_present_position();
+#if CONFIG_STACKCHAN_TEST_NECK_TRACE
+        const auto between = esp_timer_get_time();
+#endif
+        auto p = pitch_.read_present_position();
         if (!y || !p)
             return {};
+#if CONFIG_STACKCHAN_TEST_NECK_TRACE
+        ESP_LOGI("neck-hil", "read t=%lld,%lld,%lld raw=%u,%u", begin, between, esp_timer_get_time(),
+                 unsigned(*y), unsigned(*p));
+#endif
         return Pose{{radiansFromRaw(*y, yawAxis), -radiansFromRaw(*p, pitchAxis), 0}};
     }
 };
@@ -218,10 +294,22 @@ Capabilities open(board::Board &board) {
         const auto config = servo::configuration(board);
         if (config.driver == servo::Driver::board && board.kind() == board::BoardKind::M5Base) {
             auto cfg = board.servo_bus_config();
-            auto bus = ScsBus::create({cfg.uart, cfg.tx, cfg.rx, cfg.baud, 20, cfg.echo_cancel});
+#if CONFIG_STACKCHAN_TEST_NECK_TRACE
+            constexpr int timeoutMs = 120;
+#else
+            constexpr int timeoutMs = 20;
+#endif
+            auto bus = ScsBus::create({cfg.uart, cfg.tx, cfg.rx, cfg.baud, timeoutMs, cfg.echo_cancel});
             if (bus) {
                 static BaseMotion motion(board, std::move(*bus));
                 result.motion = &motion;
+#if CONFIG_STACKCHAN_TEST_NECK_TRACE
+                ESP_LOGI("neck-hil",
+                         "source=BaseMotion.read_present_position uart=%d tx=%d rx=%d baud=%u echo=%d "
+                         "timeout_ms=%d power_wait_ms=100",
+                         int(cfg.uart), int(cfg.tx), int(cfg.rx), unsigned(cfg.baud), cfg.echo_cancel,
+                         timeoutMs);
+#endif
             }
         } else {
             result.motion = servo::openExternal(config);

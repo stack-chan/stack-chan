@@ -25,6 +25,11 @@ config STACKCHAN_TEST_TOUCH_CONSOLE
         The watch command reports changes in the RGB565 value sent to the LCD
         at one coordinate. Use for hardware UI testing.
 
+config STACKCHAN_TEST_NECK_TRACE
+    bool "Trace BaseMotion goal writes and physical position reads"
+    depends on STACKCHAN_TEST_TOUCH_CONSOLE
+    default n
+
 config STACKCHAN_SERVO_DRIVER
     string "Servo driver (board, preferences, m5stackchan, scservo, rs30x, dynamixel, pwm, none)"
     default "board"

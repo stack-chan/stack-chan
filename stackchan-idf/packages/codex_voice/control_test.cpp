@@ -1,4 +1,5 @@
 #include "../../../host/runtime/remote_conversation.hpp"
+#include "stackchan/balloon_abi.h"
 #include "stackchan/drawer_abi.h"
 #include "stackchan/input_abi.h"
 #include "stackchan/mod_loader.hpp"
@@ -21,18 +22,22 @@ struct Host {
     usb::Dock dock{audio, &control};
     uint64_t now{};
     bool toggle{}, mounted{}, listening{};
+    sc_status activation{SC_BUSY}, requestError{SC_OK};
+    std::string balloon;
     int swipe{-1};
     static int32_t call(void* self, uint32_t op, uint8_t* data, uint32_t n) {
         auto& h = *static_cast<Host*>(self);
         switch (op) {
         case SC_REMOTE_ACTIVATE:
-            return SC_OK;
+            return h.activation;
         case SC_REMOTE_DEACTIVATE:
             h.control.request(conversation::Operation::stop, h.now);
             return SC_OK;
         case SC_REMOTE_START:
         case SC_REMOTE_STOP:
         case SC_REMOTE_STATUS: {
+            if (op != SC_REMOTE_STATUS && h.requestError != SC_OK)
+                return h.requestError;
             if (op != SC_REMOTE_STATUS)
                 h.control.request(op == SC_REMOTE_START ? conversation::Operation::start
                                                         : conversation::Operation::stop,
@@ -74,7 +79,14 @@ struct Host {
             }
             return SC_OK;
         }
+        case SC_BALLOON_SHOW:
+            assert(n >= sizeof(sc_balloon_header));
+            h.balloon.assign(reinterpret_cast<char*>(data) + sizeof(sc_balloon_header),
+                             n - sizeof(sc_balloon_header));
+            return SC_OK;
         case SC_BALLOON_HIDE:
+            h.balloon.clear();
+            return SC_OK;
         case SC_SCHEDULE:
             return SC_OK;
         default:
@@ -112,7 +124,15 @@ int main(int argc, char** argv) {
     mod_loader::Module guest;
     assert(bytes.size() > 20 && guest.open(bytes.data() + 20, bytes.size() - 20, Host::call, &h));
     assert(guest.event(SC_CONTEXT_CREATED) && h.mounted && h.listening);
+    assert(guest.event(SC_DRAWER_ACTION_BASE + 1) && !h.toggle);
+    assert(h.balloon == "Codex有効化失敗\nUSB ポートを使用中");
+    h.activation = SC_OK;
+    h.requestError = SC_IO;
+    assert(guest.event(SC_DRAWER_ACTION_BASE + 1) && !h.toggle);
+    assert(h.balloon == "Codex開始失敗\nUSB 通信エラー");
+    h.requestError = SC_OK;
     assert(guest.event(SC_DRAWER_ACTION_BASE + 1) && h.toggle);
+    assert(h.balloon.empty());
     h.input(0, 1, 0, 0, std::string_view("\0\x10\0\0\x3f\x06\0\0", 8));
     auto hello = h.take();
     assert(hello.size() == 8 && hello[5] == 6);
@@ -136,6 +156,10 @@ int main(int argc, char** argv) {
     h.input(6, 2, 17, 1, result.substr(44));
     tick();
     assert(h.control.session().state() == conversation::RemoteState::listening && h.toggle);
+    h.requestError = SC_IO;
+    assert(guest.event(SC_DRAWER_ACTION_BASE + 1) && h.toggle);
+    assert(h.balloon == "Codex停止失敗\nUSB 通信エラー");
+    h.requestError = SC_OK;
     h.swipe = SC_BACKWARD_SWIPE;
     assert(guest.event(SC_INPUT_CHANGED));
     tick();

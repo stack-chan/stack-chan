@@ -6,6 +6,25 @@ using namespace stackchan;
 constexpr Text key = "codex-voice:session";
 StackchanContext* robot{};
 bool active{}, activated{}, listening{};
+Text errorText(sc_status error) {
+    switch (error) {
+    case SC_BUSY: return "USB ポートを使用中";
+    case SC_LIMIT: return "USB のメモリが不足";
+    case SC_IO: return "USB 通信エラー";
+    case SC_INVALID: return "USB 要求が無効";
+    default: return "USB会話未接続";
+    }
+}
+void showError(Text title, sc_status error) {
+    const Text reason = errorText(error);
+    char message[96];
+    if (title.size + 1 + reason.size > sizeof(message))
+        return;
+    detail::copy(message, title.data, title.size);
+    message[title.size] = '\n';
+    detail::copy(message + title.size + 1, reason.data, reason.size);
+    robot->showBalloon({message, title.size + 1 + reason.size});
+}
 void reflect(const sc_remote_status& status) {
     bool next = status.state != 0 && status.state != 5;
     if (next != active && robot->ui.setDrawerButtonState(key, next).isOk())
@@ -15,16 +34,24 @@ void request(bool start) {
     if (!robot)
         return;
     const auto& session = robot->conversation.remoteSession;
-    if (!activated && start)
-        activated = session.activate().isOk();
+    if (!activated && start) {
+        auto activation = session.activate();
+        if (activation.isErr()) {
+            reflect({});
+            showError("Codex有効化失敗", activation.error());
+            return;
+        }
+        activated = true;
+    }
     if (!activated) {
-        robot->showBalloon(start ? Text{"Codex有効化失敗\nUSB会話未接続"} : Text{"USB会話未接続"});
+        robot->showBalloon("USB会話未接続");
         return;
     }
     auto result = start ? session.requestStart() : session.requestStop();
     if (result.isErr()) {
-        robot->showBalloon(start ? Text{"Codex開始失敗\nUSB会話未接続"}
-                                 : Text{"Codex停止失敗\nUSB会話未接続"});
+        if (start)
+            reflect({});
+        showError(start ? Text{"Codex開始失敗"} : Text{"Codex停止失敗"}, result.error());
         return;
     }
     reflect(result.value());

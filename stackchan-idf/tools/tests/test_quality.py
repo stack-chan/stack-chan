@@ -1,0 +1,84 @@
+"""Check tool configuration, changed-line isolation, and real diagnostic failures."""
+
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+SOURCE = Path(__file__).resolve().parents[2]
+
+
+class QualityGateTest(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.repo = Path(temporary.name)
+        self.root = self.repo / "stackchan-idf"
+        (self.root / "tools").mkdir(parents=True)
+        (self.root / "packages/probe").mkdir(parents=True)
+        for f in (".clang-tidy", ".clang-format", "ruff.toml", "tools/quality.py"):
+            shutil.copy(SOURCE / f, self.root / f)
+        self.py = self.root / "tools/example.py"
+        self.cpp = self.root / "packages/probe/mod.cpp"
+        self.py.write_text("old_value   =    1\n\n\ndef result():\n    return 1\n", encoding="utf8")
+        self.cpp.write_text(
+            "int old( ){return 0;}\n\nunsigned result() {\n    return 1;\n}\n", encoding="utf8"
+        )
+        self.git("init", "-q")
+        self.git("add", ".")
+        self.base = self.git("write-tree").strip()
+
+    def git(self, *arguments):
+        return subprocess.check_output(["git", *arguments], cwd=self.repo, text=True)
+
+    def gate(self, *arguments):
+        return subprocess.run(
+            [sys.executable, "tools/quality.py", "--base", self.base, *arguments],
+            cwd=self.root,
+            capture_output=True,
+            text=True,
+        )
+
+    def test_unchanged_debt_and_new_diagnostics(self):
+        self.py.write_text(self.py.read_text().replace("return 1", "return 2"))
+        self.cpp.write_text(self.cpp.read_text().replace("return 1", "return 2"))
+        clean = self.gate()
+        self.assertEqual(clean.returncode, 0, clean.stderr)
+        self.py.write_text(self.py.read_text().replace("return 2", "return missing"))
+        self.cpp.write_text(self.cpp.read_text().replace("return 2", "return sizeof(sizeof(int))"))
+        errors = self.gate()
+        self.assertNotEqual(errors.returncode, 0)
+        self.assertIn("F821", errors.stderr)
+        self.assertIn("bugprone-sizeof-expression", errors.stderr)
+
+    def test_first_pull_request_checks_changes_since_adoption(self):
+        self.git("config", "user.name", "test")
+        self.git("config", "user.email", "test@localhost")
+        self.git("rm", "--cached", "-q", "-r", ".")
+        self.git("commit", "--allow-empty", "-qm", "upstream before port")
+        original = self.git("rev-parse", "HEAD").strip()
+        self.git("add", str(self.py), str(self.cpp))
+        self.git("commit", "-qm", "existing port")
+        self.git("add", ".")
+        self.git("commit", "-qm", "introduce gate")
+        self.base = original
+        clean = self.gate()
+        self.assertEqual(clean.returncode, 0, clean.stderr)
+        self.py.write_text(self.py.read_text().replace("return 1", "return missing"))
+        self.assertIn("F821", self.gate().stderr)
+
+    def test_format_new_file_and_changed_lines(self):
+        self.py.write_text(self.py.read_text().replace("return 1", "return [1,2]"))
+        new = self.root / "packages/probe/new.hpp"
+        new.write_text("inline int value( ){return 1;}\n")
+        self.assertNotEqual(self.gate("--only", "format").returncode, 0)
+        self.assertEqual(self.gate("--fix-format").returncode, 0)
+        self.assertEqual(self.gate("--only", "format").returncode, 0)
+        self.assertIn("old_value   =    1", self.py.read_text())
+        self.assertIn("return [1, 2]", self.py.read_text())
+
+
+if __name__ == "__main__":
+    unittest.main()

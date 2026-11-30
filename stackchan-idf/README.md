@@ -75,3 +75,5 @@ python tools/mod.py install build/packages/render.scmod --port PORT
 - ボードサポートと音声合成は [ciniml/stackchan-idf の固定リビジョン](https://github.com/ciniml/stackchan-idf/tree/34ad86d375646e47e25594df9b9308fdca0512dc)。
 - 新音声 I/F、手と小物、MOD のライフサイクルは [feat/mod-hand-prop-gestures](https://github.com/stack-chan/stack-chan/tree/c8fc50f1f53cf8df222bc977b4f468d64071687c)。このリビジョンは [DDD・ROP の変更](https://github.com/stack-chan/stack-chan/tree/58d4225af19a4c282cb677c08a299371048065bb) と [音声ストリーミングの変更](https://github.com/stack-chan/stack-chan/tree/36fa67d16f4d46b800409f70865c89407e0086b7) を含む。
 - 追加の表情エフェクトは [effect-refresh](https://github.com/stack-chan/stack-chan/tree/b994b06ca4279bc69daeba40fe60b1b082f9b672)。
+
+[ESP-IDF lint / format](quality.md)

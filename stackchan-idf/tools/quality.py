@@ -1,0 +1,411 @@
+"""Check changed Stack-chan IDF sources, or audit all tracked sources with --all."""
+
+import argparse
+import json
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+from concurrent.futures import ThreadPoolExecutor
+from functools import cache
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+REPO = ROOT.parent
+CPP = {".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx"}
+HEADERS = {".h", ".hh", ".hpp", ".hxx"}
+# yxml is a vendored parser with an upstream license and retained source formatting.
+VENDORED = ROOT / "packages/podcast/xml"
+RUFF = "0.17.6"
+ESP_LLVM = "19.1.2"
+
+
+def git(*args):
+    return subprocess.check_output(["git", *args], cwd=REPO)
+
+
+def paths(output):
+    return [REPO / os.fsdecode(name) for name in output.split(b"\0") if name]
+
+
+def selection(base, whole):
+    prefix = ROOT.name + "/"
+    files = paths(git("ls-files", "-z", "--", prefix))
+    untracked = set(paths(git("ls-files", "--others", "--exclude-standard", "-z", "--", prefix)))
+    files.extend(untracked)
+    if not whole:
+        # Existing sources start participating when the gate is first added, even when
+        # the initial PR was forked before the ESP-IDF port existed.
+        adoption = (
+            git("log", "--diff-filter=A", "--format=%H", "-1", "HEAD", "--", prefix + ".clang-tidy")
+            .decode()
+            .strip()
+            if invoke(["git", "rev-parse", "--verify", "--quiet", "HEAD"], cwd=REPO).returncode == 0
+            else ""
+        )
+        base = git("rev-parse", "--verify", "--end-of-options", base).decode().strip()
+        if adoption:
+            parent = invoke(["git", "rev-parse", "--verify", "--quiet", adoption + "^"], cwd=REPO)
+            if (
+                parent.returncode == 0
+                and invoke(
+                    ["git", "merge-base", "--is-ancestor", base, parent.stdout.strip()], cwd=REPO
+                ).returncode
+                == 0
+            ):
+                base = parent.stdout.strip()
+        base = git("rev-parse", "--verify", "--end-of-options", base + "^{tree}").decode().strip()
+        changed = set(
+            paths(git("diff", "--name-only", "--diff-filter=ACMRT", "-z", base, "--", prefix))
+        )
+        files = sorted(changed | untracked)
+    result = {}
+    for path in sorted(set(files)):
+        if not path.is_file() or path.suffix not in CPP | {".py"} or VENDORED in path.parents:
+            continue
+        if whole or path in untracked:
+            result[path] = []
+            continue
+        output = git(
+            "diff",
+            "-U0",
+            "--no-color",
+            "--no-ext-diff",
+            "--no-textconv",
+            base,
+            "--",
+            path.relative_to(REPO),
+        )
+        spans = []
+        for start, count in re.findall(rb"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@", output, re.M):
+            start, length = int(start), int(count or b"1")
+            # A deletion can introduce a syntax or control-flow error at the remaining boundary.
+            spans.append((max(1, start), max(1, start + max(1, length) - 1)))
+        if spans:
+            result[path] = spans
+    return result
+
+
+def invoke(args, *, cwd=ROOT):
+    return subprocess.run(
+        args,
+        cwd=cwd,
+        text=True,
+        encoding="utf8",
+        errors="replace",
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+    )
+
+
+def require(name, version):
+    found = shutil.which(name)
+    if not found:
+        raise RuntimeError(f"{name} missing; see quality.md")
+    result = invoke([found, "--version"])
+    if (
+        result.returncode
+        or not re.search(r"\b" + re.escape(version) + r"\b", result.stdout)
+        or (name.startswith("clang-") and "Espressif" not in result.stdout)
+    ):
+        raise RuntimeError(f"expected {name} {version}, got {result.stdout.strip()}")
+    return found
+
+
+def check_python(path, spans, ruff, fix_format, lint=True):
+    messages = []
+    # Ruff range end positions are exclusive; apply later hunks first when editing.
+    for region in reversed(spans or [None]):
+        command = [ruff, "format", "--config", str(ROOT / "ruff.toml")]
+        if not fix_format:
+            command.append("--check")
+        if region:
+            command.extend(["--range", f"{region[0]}:1-{region[1] + 1}:1"])
+        result = invoke([*command, str(path)])
+        if result.returncode:
+            messages.append(result.stdout)
+    if not lint:
+        return messages
+    result = invoke(
+        [ruff, "check", "--config", str(ROOT / "ruff.toml"), "--output-format", "json", str(path)]
+    )
+    if result.returncode not in (0, 1):
+        return messages + [result.stdout]
+    for issue in json.loads(result.stdout):
+        first, last = issue["location"]["row"], issue["end_location"]["row"]
+        if (
+            not spans
+            or issue["code"] in ("invalid-syntax", "E999")
+            or any(first <= end and last >= start for start, end in spans)
+        ):
+            messages.append(f"{path.relative_to(REPO)}:{first}: {issue['code']} {issue['message']}")
+    return messages
+
+
+def format_cpp(path, spans, binary, fix):
+    command = [binary, "--style=file:" + str(ROOT / ".clang-format")]
+    command += ["-i"] if fix else ["--dry-run", "--Werror"]
+    command += [f"--lines={a}:{b}" for a, b in spans]
+    result = invoke([*command, str(path)])
+    return [result.stdout] if result.returncode else []
+
+
+def is_guest(path):
+    relative = path.relative_to(ROOT)
+    return (
+        relative.parts[0] in ("packages", "sdk")
+        and "tests" not in relative.parts
+        and path.stem != "reference"
+        and not any(s in path.stem for s in ("test", "Test"))
+    ) or (
+        relative.parts[:2] == ("tests", "installed_mod")
+        and path.stem in {"fail_context", "crc_probe", "unsupported_abi", "user_context"}
+    )
+
+
+def is_hardware(path):
+    rel = path.relative_to(ROOT)
+    return (
+        rel.parts[0] in ("components", "main", "mods", "optional", "extensions")
+        and "tests" not in rel.parts
+        and "test" not in path.stem
+    )
+
+
+def compilation_database(folder):
+    path = folder / "compile_commands.json"
+    if not path.is_file():
+        raise RuntimeError(
+            f"missing {path}; generate the ESP-IDF Clang compilation database as described in quality.md"
+        )
+    entries = {}
+    for row in json.loads(path.read_text(encoding="utf8")):
+        cwd = Path(row["directory"])
+        file = (cwd / row["file"]).resolve()
+        args = row["arguments"] if "arguments" in row else shlex.split(row["command"])
+        entries[file] = (cwd, args)
+    return entries
+
+
+def hardware_command(path, database):
+    source = path
+    if source not in database:
+        rel = path.relative_to(ROOT)
+        group = (
+            ROOT.joinpath(*rel.parts[:2])
+            if rel.parts[0] in ("components", "optional", "extensions")
+            else ROOT / rel.parts[0]
+        )
+        choices = [p for p in database if p.is_relative_to(group)]
+        if rel.parts[0] == "mods":
+            # A native MOD linked into a test or firmware uses the public host component headers.
+            choices = [unit for unit in database if unit.is_relative_to(ROOT / "main")]
+        elif path.suffix in HEADERS and not choices:
+            # Header-only IDF components have no row. Use the real command of a consumer
+            # that has this component's include directory in its search path.
+            include_arg = "-I" + str(group / "include")
+            choices = [
+                unit
+                for unit, (_, flags) in database.items()
+                if unit.is_relative_to(ROOT / "main") and include_arg in flags
+            ]
+        elif path.suffix not in HEADERS:
+            choices = []
+        if not choices:
+            raise RuntimeError(
+                f"{rel} has no ESP-IDF compile command. Enable the relevant component or pass its --build-dir."
+            )
+        # Analyze headers in the same component's compilation environment.
+        source = min(choices, key=lambda p: (p.stem != path.stem, p.suffix == ".c", str(p)))
+    cwd, args = database[source]
+    if "clang" not in Path(args[0]).name:
+        raise RuntimeError("ESP-IDF compile database must use IDF_TOOLCHAIN=clang")
+    flags = []
+    skip = False
+    for arg in args[1:]:
+        if skip:
+            skip = False
+        elif arg in ("-o", "-MT", "-MF", "-MQ"):
+            skip = True
+        elif arg not in ("-c", "-MD", "-MMD") and (
+            arg.startswith("-") or (cwd / arg).resolve() != source
+        ):
+            flags.append(arg)
+    if "-fno-exceptions" in flags:
+        flags.append("-DRESULT_DISABLE_EXCEPTIONS")
+    if source.suffix != ".c":
+        flags.append("-Wno-error=enum-constexpr-conversion")
+    if path.suffix in HEADERS:
+        flags += ["-x", "c" if source.suffix == ".c" and path.suffix == ".h" else "c++"]
+    return cwd, flags
+
+
+@cache
+def native_target():
+    result = invoke(["cc", "-dumpmachine"])
+    if result.returncode:
+        raise RuntimeError("native tests require a host C compiler")
+    return result.stdout.strip()
+
+
+def portable_command(path):
+    rel = path.relative_to(ROOT)
+    guest = is_guest(path)
+    c = path.suffix == ".c"
+    flags = ["-std=c11" if c else "-std=c++17", "-x", "c" if c else "c++"]
+    if guest:
+        # Match tools/mod.py's freestanding guest ABI and the required build-time fixture origins.
+        flags += [
+            "--target=wasm32",
+            "-mcpu=mvp",
+            "-ffreestanding",
+            "-fno-builtin",
+            "-Isdk/include",
+            '-DSTACKCHAN_PCM_ORIGIN="https://fixture.invalid"',
+            '-DSTACKCHAN_MEDIA_URL="https://fixture.invalid/media"',
+        ]
+        if not c:
+            flags += ["-fno-rtti", "-fno-exceptions"]
+    else:
+        flags += ["--target=" + native_target()]
+        if sys.platform.startswith("linux"):
+            flags.append("--gcc-toolchain=/usr")
+        paths = [
+            ROOT / "main",
+            ROOT / "tests/installed_mod/ports",
+            ROOT / "components/mod_loader/tests/esp",
+            ROOT / ".wasm3/source",
+            ROOT / ".dr_libs",
+            ROOT.parent / "firmware/vendor/stackchan-voice/include",
+        ]
+        components = sorted((ROOT / "components").glob("*/include"))
+        sdk = [ROOT / "sdk/include"]
+        paths += sdk + components if rel.parts[0] == "sdk" else components + sdk
+        flags += ["-I" + str(p) for p in paths]
+    return ROOT, flags
+
+
+def tidy_cpp(path, spans, tidy, database):
+    cwd, flags = hardware_command(path, database) if is_hardware(path) else portable_command(path)
+    selected = {"name": str(path)}
+    if spans:
+        selected["lines"] = spans
+    command = [
+        tidy,
+        "--quiet",
+        "--config-file=" + str(ROOT / ".clang-tidy"),
+        "--line-filter=" + json.dumps([selected]),
+        str(path),
+        "--",
+        *flags,
+    ]
+    with tempfile.TemporaryDirectory() as folder:
+        if path.suffix in HEADERS:
+            wrapper = Path(folder) / "header.cpp"
+            includes = [path]
+            sdk = ROOT / "sdk/include/stackchan"
+            if path.is_relative_to(sdk) and (sdk / "mod.hpp").is_file():
+                includes.insert(0, sdk / "mod.hpp")
+            wrapper.write_text(
+                "".join("#include " + json.dumps(p.as_posix()) + "\n" for p in includes),
+                encoding="utf8",
+            )
+            command[command.index(str(path))] = str(wrapper)
+        result = invoke(command, cwd=cwd)
+    return [result.stdout] if result.returncode else []
+
+
+def verify_config():
+    tidy = require("clang-tidy", ESP_LLVM)
+    formatter = require("clang-format", ESP_LLVM)
+    ruff = require("ruff", RUFF)
+    commands = [
+        [tidy, "--verify-config", "--config-file=" + str(ROOT / ".clang-tidy")],
+        [formatter, "--dump-config", "--style=file:" + str(ROOT / ".clang-format")],
+        [
+            ruff,
+            "check",
+            "--config",
+            str(ROOT / "ruff.toml"),
+            "--show-settings",
+            str(Path(__file__)),
+        ],
+    ]
+    for command in commands:
+        result = invoke(command)
+        if result.returncode:
+            raise RuntimeError(result.stdout)
+    print(f"Validated Espressif LLVM {ESP_LLVM} and Ruff {RUFF} configuration.")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--check-config",
+        action="store_true",
+        help="validate all three tool configurations and versions",
+    )
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument(
+        "--base", default="HEAD", help="base commit for staged, unstaged and untracked changes"
+    )
+    group.add_argument("--all", action="store_true", help="audit all project-owned sources")
+    parser.add_argument(
+        "--build-dir",
+        type=Path,
+        default=ROOT / "build/quality",
+        help="ESP-IDF Clang build directory",
+    )
+    parser.add_argument(
+        "--fix-format", action="store_true", help="apply formatter changes to the selected lines"
+    )
+    parser.add_argument(
+        "--only", choices=("format", "tidy", "python"), help="run one family of checks"
+    )
+    parser.add_argument("--jobs", type=int, default=2)
+    args = parser.parse_args()
+    if args.jobs < 1:
+        parser.error("jobs must be positive")
+    if args.check_config:
+        verify_config()
+        return 0
+    if args.fix_format:
+        if args.only and args.only != "format":
+            parser.error("--fix-format only runs the formatters")
+        args.only = "format"
+    selected = selection(args.base, args.all)
+    cpp = {p: s for p, s in selected.items() if p.suffix in CPP}
+    python = {p: s for p, s in selected.items() if p.suffix == ".py"}
+    diagnostics = []
+    if python and args.only in (None, "python", "format"):
+        ruff = require("ruff", RUFF)
+        for path, spans in python.items():
+            diagnostics += check_python(
+                path, spans, ruff, args.fix_format, lint=args.only != "format"
+            )
+    if cpp and args.only in (None, "format"):
+        formatter = require("clang-format", ESP_LLVM)
+        for path, spans in cpp.items():
+            diagnostics += format_cpp(path, spans, formatter, args.fix_format)
+    if cpp and args.only in (None, "tidy"):
+        tidy = require("clang-tidy", ESP_LLVM)
+        database = (
+            compilation_database(args.build_dir.resolve()) if any(map(is_hardware, cpp)) else {}
+        )
+        with ThreadPoolExecutor(max_workers=args.jobs) as pool:
+            for output in pool.map(lambda item: tidy_cpp(*item, tidy, database), cpp.items()):
+                diagnostics += output
+    print(f"Selected {len(cpp)} C/C++ and {len(python)} Python files.")
+    for message in diagnostics:
+        print(message.rstrip(), file=sys.stderr)
+    return int(bool(diagnostics))
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (OSError, RuntimeError, subprocess.CalledProcessError) as exc:
+        sys.exit(str(exc))

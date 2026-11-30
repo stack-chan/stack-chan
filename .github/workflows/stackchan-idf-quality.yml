@@ -1,0 +1,68 @@
+name: Stack-chan IDF quality
+
+on:
+  push:
+    paths:
+      - "stackchan-idf/**"
+      - ".github/workflows/stackchan-idf-quality.yml"
+  pull_request:
+    paths:
+      - "stackchan-idf/**"
+      - ".github/workflows/stackchan-idf-quality.yml"
+  workflow_dispatch:
+    inputs:
+      base:
+        description: "Optional Git revision to compare with the checked-out commit"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  quality:
+    runs-on: ubuntu-24.04
+    container: espressif/idf:v5.5.2
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Select comparison base
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PUSH_BASE: ${{ github.event.before }}
+          MANUAL_BASE: ${{ inputs.base }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          if [[ -n "$MANUAL_BASE" ]]; then
+            base=$(git rev-parse --verify --end-of-options "$MANUAL_BASE^{commit}")
+          elif [[ -n "$PR_BASE" ]]; then
+            base=$(git merge-base HEAD "$PR_BASE")
+          elif [[ -n "$PUSH_BASE" && ! "$PUSH_BASE" =~ ^0+$ ]]; then
+            base=$(git rev-parse --verify --end-of-options "$PUSH_BASE^{commit}")
+          else
+            base=$(git merge-base HEAD "origin/$DEFAULT_BRANCH")
+            if [[ "$base" == "$(git rev-parse HEAD)" ]]; then
+              base=$(git rev-parse --verify --quiet HEAD^ || git hash-object -w -t tree /dev/null)
+            fi
+          fi
+          echo "QUALITY_BASE=$base" >> "$GITHUB_ENV"
+
+      - name: Install the pinned tools and run the local gate
+        working-directory: stackchan-idf
+        run: |
+          python "$IDF_PATH/tools/idf_tools.py" install esp-clang
+          source "$IDF_PATH/export.sh"
+          python -m pip install -r tools/requirements-quality.txt
+          python tools/quality.py --check-config
+          python tools/tests/test_quality.py
+          python prepare.py
+          IDF_TOOLCHAIN=clang idf.py -B build/quality -DIDF_TOOLCHAIN=clang reconfigure
+          python tools/quality.py --base "$QUALITY_BASE"

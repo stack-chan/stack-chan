@@ -8,6 +8,7 @@
 #include "../sdk/include/stackchan/peer_abi.h"
 #include "../sdk/include/stackchan/rfid_abi.h"
 #include "../sdk/include/stackchan/units_abi.h"
+#include "../sdk/include/stackchan/websocket_abi.h"
 #include "../sdk/include/stackchan/wifi_setup_abi.h"
 #include "gaze_tracking.hpp"
 #include "main_event.hpp"
@@ -284,6 +285,12 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
         value=unsigned(ctx_.drawer->locale());
         std::memcpy(data,&value,sizeof(value));
         return SC_OK;
+    case SC_WS_OPEN:
+    case SC_WS_SNAPSHOT:
+    case SC_WS_CLOSE:
+        if (platform_.websocketCall)
+            return platform_.websocketCall(op, data, size);
+        return SC_UNAVAILABLE;
     case SC_BEACON_ADVERTISE:
     case SC_BEACON_SCAN:
     case SC_BEACON_NEXT:

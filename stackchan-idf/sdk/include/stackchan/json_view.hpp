@@ -107,6 +107,16 @@ public:
     bool valid() const { return begin_ != nullptr; }
     const char* data() const { return begin_; }
     size_t size() const { return begin_ ? size_t(end_ - begin_) : 0; }
+    bool equals(const char* literal) const {
+        if (!valid() || !literal)
+            return false;
+        auto p = begin_;
+        while (p != end_ && *literal && *p == *literal) {
+            ++p;
+            ++literal;
+        }
+        return p == end_ && !*literal;
+    }
     JsonView at(unsigned index) const {
         if (!begin_ || *begin_ != '[')
             return {};
@@ -136,7 +146,11 @@ public:
     }
 
   private:
-    static bool fieldMatches(const char* p, const char* end, const char* key, bool decodeIdentifier) {
+    static unsigned asciiLower(unsigned c) {
+        return c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : c;
+    }
+    static bool fieldMatches(const char* p, const char* end, const char* key, bool decodeIdentifier,
+                             bool ignoreCase = false) {
         while (p < end && *key) {
             unsigned c = static_cast<unsigned char>(*p++);
             if (decodeIdentifier && c == '\\') {
@@ -148,7 +162,8 @@ public:
                     c = c * 16 + (h <= '9' ? h - '0' : (h | 32U) - 'a' + 10);
                 }
             }
-            if (c != static_cast<unsigned char>(*key++))
+            const auto expected = static_cast<unsigned char>(*key++);
+            if (ignoreCase ? asciiLower(c) != asciiLower(expected) : c != expected)
                 return false;
         }
         return p == end && !*key;
@@ -182,6 +197,9 @@ public:
 
   public:
     JsonView field(const char* name) const { return lookupField(name, false); }
+    bool identifierEqualsIgnoreCase(const char* name) const {
+        return name && begin_ && *begin_ == '"' && fieldMatches(begin_ + 1, end_ - 1, name, true, true);
+    }
     JsonView uniqueAsciiIdentifier(const char* name) const { return lookupField(name, true); }
     bool integer(int& out) const {
         if (!begin_)

@@ -4,6 +4,7 @@
 #include "stackchan_peer.hpp"
 #include "stackchan_rfid.hpp"
 #include "stackchan_usb_dock.hpp"
+#include "stackchan_websocket.hpp"
 #include <driver/usb_serial_jtag.h>
 #include <esp_rom_sys.h>
 #include <freertos/FreeRTOS.h>
@@ -21,6 +22,7 @@ ModPlatform espIdfModPlatform() {
                 stackchan::rfid::close();
                 stackchan::dnssd::closeHost();
                 stackchan::ble::closeBeacon();
+                stackchan::websocket::closeHost();
                 stackchan::peer::hostClose();
                 stackchan_wifi_close();
             },
@@ -36,5 +38,6 @@ ModPlatform espIdfModPlatform() {
             [](ModServer& server, uint32_t op, uint8_t* data, uint32_t size) {
                 return server.call(op, data, size);
             },
-            [](ModServer& server) { server.close(); }};
+            [](ModServer& server) { server.close(); },
+            stackchan::websocket::hostCall};
 }

@@ -220,10 +220,13 @@ void drawFace(Surface s, Emotion emotion, float leftOpen, float rightOpen, float
 }
 
 bool drawDrawerIcon(Surface s, std::string_view name, Point topLeft, bool enabled) {
+    return drawDrawerIcon(s, name, topLeft, enabled, 0xffff);
+}
+bool drawDrawerIcon(Surface s, std::string_view name, Point topLeft, bool enabled, uint16_t ink) {
     constexpr auto rgb = [](unsigned value) -> uint16_t {
         return ((value >> 8) & 0xf800) | ((value >> 5) & 0x7e0) | ((value >> 3) & 31);
     };
-    uint16_t colors[]{enabled ? rgb(0xffffff) : rgb(0xb8c0c8),
+    uint16_t colors[]{enabled ? ink : rgb(0xb8c0c8),
                       rgb(0x101214),
                       rgb(0x42bde8),
                       rgb(0xef6262),

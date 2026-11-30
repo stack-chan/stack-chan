@@ -16,6 +16,13 @@ struct WidgetTree {
     std::array<sc_widget, SC_WIDGET_LIMIT> nodes{};
     uint16_t count{};
 };
+inline constexpr std::string_view miniAppIcon(uint8_t icon) {
+    constexpr std::string_view names[]{"play",    "play",  "apps",     "back",     "camera",     "check",
+                                       "close",   "clock", "language", "menu",     "microphone", "offline",
+                                       "palette", "retry", "scan",     "settings", "volume",     "wifi"};
+    static_assert(std::size(names) == SC_MINI_ICON_COUNT);
+    return icon < SC_MINI_ICON_COUNT ? names[icon] : names[0];
+}
 inline constexpr int drawerOpenX = 160;
 inline constexpr int drawerHiddenX = 321;
 struct DrawerSnapshot {
@@ -102,10 +109,12 @@ class DrawerModel {
     uint16_t activeMiniApp() const;
     void reset();
     DrawerSnapshot snapshot() const;
+    void snapshot(DrawerSnapshot& out) const;
     DrawerHit touchBegin(int x, int y);
     void touchMove(int x, int y);
     DrawerHit touchEnd(int x, int y);
 };
 void drawDrawerOverlay(Surface, const DrawerSnapshot&);
 void drawDrawer(Surface surface, const DrawerSnapshot &state);
+void drawDrawer(Surface surface, const DrawerSnapshot& state, uint16_t background);
 } // namespace stackchan::expression

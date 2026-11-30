@@ -27,7 +27,7 @@ class Console:
                 time.sleep(0.2)
                 continue
             if re.search(
-                r"Guru Meditation|abort\(\)|assert failed|MOD event .* failed|\[trap\]|mod-boot: (reject|recovery)|UI event queue full",
+                r"Guru Meditation|stack overflow in task|abort\(\)|assert failed|MOD event .* failed|\[trap\]|mod-boot: (reject|recovery)|UI event queue full",
                 line,
             ):
                 raise RuntimeError(line)

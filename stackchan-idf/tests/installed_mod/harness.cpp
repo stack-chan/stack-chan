@@ -134,6 +134,8 @@ int main(int argc, char** argv) {
     if (argc == 2 && std::strcmp(argv[1], "--widget-render") == 0) {
         extern void widgetRenderContract();
         widgetRenderContract();
+        extern void launcherRenderContract();
+        launcherRenderContract();
         return 0;
     }
 #endif

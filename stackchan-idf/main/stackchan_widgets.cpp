@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <new>
+#include <src/misc/cache/instance/lv_image_cache.h>
 namespace stackchan::widgets {
 namespace {
 lv_color_t color(uint16_t value) {
@@ -17,7 +18,9 @@ void plain(lv_obj_t* obj) {
     lv_obj_set_clickable(obj, false);
 }
 } // namespace
+#include "stackchan_launcher.inc"
 struct Display::Projection {
+    std::unique_ptr<Launcher> launcher;
     lv_display_t* display{};
     lv_obj_t* root{};
     std::array<lv_obj_t*, SC_WIDGET_LIMIT> objects{}, labels{};
@@ -35,6 +38,7 @@ struct Display::Projection {
     ~Projection() {
         if (display)
             lv_display_delete(display);
+        launcher.reset();
     }
     bool start(uint16_t* pixels, size_t bytes) {
         runtime.acquire();
@@ -181,7 +185,7 @@ bool Display::endScroll() {
     return consumed;
 }
 uint16_t Display::button(uint32_t owner, int x, int y) const {
-    if (!view_ || view_->session != owner || x < 0 || x >= 320 || y < 0 || y >= 196)
+    if (!owner || !view_ || view_->session != owner || x < 0 || x >= 320 || y < 0 || y >= 196)
         return 0;
     lv_point_t p{x, y};
     auto obj = lv_indev_search_obj(view_->root, &p);
@@ -228,20 +232,33 @@ uint32_t Display::slide(Drag phase, int x, int y, bool enabled) {
 }
 bool Display::draw(expression::DrawerModel& model, const expression::DrawerSnapshot& screen, uint16_t* pixels,
                    size_t bytes, bool invalidate, void* output, Flush flush) {
-    if (!screen.mainSession || !screen.widgetRevision || !flush)
+    const bool launcher = screen.screen == expression::ScreenKind::launcher;
+    if ((!launcher && (!screen.mainSession || !screen.widgetRevision)) || !flush)
         return false;
-    if (!view_ || view_->session != screen.mainSession) {
+    if (!view_ || bool(view_->launcher) != launcher || view_->session != screen.mainSession) {
         reset();
         view_.reset(new (std::nothrow) Projection);
         if (!view_ || !view_->start(pixels, bytes)) {
             reset();
             return false;
         }
+        if (launcher) {
+            view_->launcher.reset(new (std::nothrow) Launcher);
+            if (!view_->launcher || !view_->launcher->start(view_->root)) {
+                reset();
+                return false;
+            }
+        }
         view_->session = screen.mainSession;
         invalidate = true;
     }
     auto& v = *view_;
-    if (v.revision != screen.widgetRevision) {
+    if (launcher) {
+        if (!v.launcher->sync(screen)) {
+            reset();
+            return false;
+        }
+    } else if (v.revision != screen.widgetRevision) {
         if (!model.copyWidgets(screen.mainSession, screen.widgetRevision, v.tree))
             return false;
         if (!v.sync()) {

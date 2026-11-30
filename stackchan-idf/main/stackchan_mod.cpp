@@ -167,6 +167,7 @@ void renderTask(void* data) {
 #endif
     std::array<int32_t, (height + rows - 1) / rows> solidBands;
     solidBands.fill(-1);
+    static expression::DrawerSnapshot menu;
     widgets::Display widgetDisplay;
     animation::Renderer timelineRenderer;
     uint16_t pressedWidget = 0;
@@ -234,10 +235,10 @@ void renderTask(void* data) {
                             marked = count;
                         rows[count++] = offset;
                     }
-                    const auto state = drawer.snapshot();
+                    drawer.snapshot(menu);
                     ESP_LOGI("ui-zone", "utc=%lld offset=%d clock=%d,%d rows=%s,%s,%s mark=%d",
                              (long long)(testUtc ? testUtc : std::time(nullptr)), stackchan_clock_offset(),
-                             state.hour, state.minute, rows[0], rows[1], rows[2], marked);
+                             menu.hour, menu.minute, rows[0], rows[1], rows[2], marked);
                 } else if (command.phase == TouchCommand::edge) {
                     edgeMode = command.x;
                     edgeY = command.y;
@@ -340,7 +341,7 @@ void renderTask(void* data) {
 #endif
         pressed = down;
         auto frame = scene.snapshot();
-        auto menu = drawer.snapshot();
+        drawer.snapshot(menu);
         balloon.snapshot(balloonRevision, balloonFrame);
         auto ms = ExpressionState::nowMs();
         const auto playback = voice::coreS3Audio().playbackStats();
@@ -362,7 +363,7 @@ void renderTask(void* data) {
             frame.rightEye*eyelid, mouth, avatarPalette, motion, ms-frame.avatarStart);
         display.startWrite();
         bool widgetFrame = false;
-        if (menu.mainSession && menu.widgetRevision) {
+        if ((menu.mainSession && menu.widgetRevision) || menu.screen == expression::ScreenKind::launcher) {
             bool force = false;
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
             force = refreshEdge || proofRequested || (lastPixel < 0 && watchY >= 44);
@@ -382,7 +383,7 @@ void renderTask(void* data) {
             };
             widgetFrame =
                 widgetDisplay.draw(drawer, menu, pixels.data(), sizeof(pixels), force, flushWidgets);
-        } else if (widgetDisplay.session())
+        } else if (widgetDisplay.active())
             widgetDisplay.reset();
         if (widgetFrame)
             solidBands.fill(-1);
@@ -400,7 +401,7 @@ void renderTask(void* data) {
             expression::drawEmoticon(surface,frame.effect.key(),ms-frame.effect.startMs,frame.primary);
             if (menu.screen == expression::ScreenKind::face)
                 expression::drawBalloon(surface, balloonFrame, palette);
-            expression::drawDrawer(surface,menu);
+            expression::drawDrawer(surface, menu, frame.secondary);
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
             captureEdge(surface);
             if (proofRequested && y + stripHeight > 44) {

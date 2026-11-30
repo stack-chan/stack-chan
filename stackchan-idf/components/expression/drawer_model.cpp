@@ -131,7 +131,7 @@ void contentText(Surface s, std::string_view text) {
     }
 }
 
-void drawFaceBar(Surface s, const DrawerSnapshot &state) {
+void drawFaceBar(Surface s, const DrawerSnapshot& state, uint16_t background) {
     if (s.originY >= 44 || s.originY + s.height <= 0) return;
     if (state.batteryPercent >= 0) {
         rect(s,8,10,40,4,0xffff);
@@ -162,19 +162,26 @@ void drawFaceBar(Surface s, const DrawerSnapshot &state) {
         }
         x += glyph[2]*2;
     }
-    if (state.appCount) drawDrawerIcon(s,"apps",{238,6});
-    drawDrawerIcon(s,"menu",{282,6});
+    const int red = (background >> 11) * 255 / 31;
+    const int green = ((background >> 5) & 63) * 255 / 63;
+    const int blue = (background & 31) * 255 / 31;
+    const uint16_t ink = 299 * red + 587 * green + 114 * blue >= 128000 ? 0x1082 : 0xffff;
+    if (state.appCount)
+        drawDrawerIcon(s, "apps", {238, 6}, true, ink);
+    drawDrawerIcon(s, "menu", {282, 6}, true, ink);
 }
 
-void drawScreen(Surface s, const DrawerSnapshot &state) {
+void drawScreen(Surface s, const DrawerSnapshot& state, uint16_t faceBackground) {
     if (state.screen == ScreenKind::main) {
         if (state.canvas.visible()) state.canvas.draw(s);
         else { rect(s,0,44,right,height-44,0x1082); contentText(s,state.view.text); }
-        if (state.appBarVisible) drawFaceBar(s,state);
+        if (state.appBarVisible)
+            drawFaceBar(s, state, faceBackground);
         return;
     }
     if (state.screen == ScreenKind::face) {
-        if (state.appBarVisible) drawFaceBar(s,state);
+        if (state.appBarVisible)
+            drawFaceBar(s, state, faceBackground);
         return;
     }
     constexpr uint16_t background = 0x1082, surface = 0x2125, pressed = 0x31a7, border = 0x4a8b;
@@ -204,7 +211,7 @@ void drawScreen(Surface s, const DrawerSnapshot &state) {
         if (y+rowHeight <= top || y >= bottom) continue;
         rect(s,0,y,right,rowHeight,int(i)==state.listPressed ? pressed : surface);
         rect(s,0,y+rowHeight-1,right,1,border);
-        drawDrawerIcon(s,"play",{6,int16_t(y+6)});
+        drawDrawerIcon(s, miniAppIcon(state.apps[i].icon), {8, int16_t(y + 6)});
         label(s,44,y+15,state.apps[i].title);
     }
 }
@@ -349,8 +356,9 @@ bool DrawerModel::registerMiniApp(const void *data, size_t size) {
     sc_mini_app app{};
     if (!data || size != sizeof(app)) return false;
     std::memcpy(&app, data, size);
-    if (!app.handle || app.handle > 65535 || app.icon > 1 || app.reserved ||
-        !validString(app.id) || !validAppId(app.id) || !validString(app.title) || !normalizeTitle(app.title)) return false;
+    if (!app.handle || app.handle > 65535 || app.icon >= SC_MINI_ICON_COUNT || app.reserved ||
+        !validString(app.id) || !validAppId(app.id) || !validString(app.title) || !normalizeTitle(app.title))
+        return false;
     std::lock_guard guard(lock_);
     if (state_.appCount == state_.apps.size()) return false;
     for (unsigned i = 0; i < state_.appCount; ++i) {
@@ -577,6 +585,10 @@ void DrawerModel::reset() {
     clockStarted_ = false;
     returnToFace();
 }
+void DrawerModel::snapshot(DrawerSnapshot& out) const {
+    std::lock_guard guard(lock_);
+    out = state_;
+}
 DrawerSnapshot DrawerModel::snapshot() const {
     std::lock_guard guard(lock_);
     return state_;
@@ -703,8 +715,11 @@ DrawerHit DrawerModel::touchEnd(int x,int y) {
     state_.pressed = state_.listPressed = -1;
     return hit;
 }
-void drawDrawer(Surface s, const DrawerSnapshot &state) {
-    drawScreen(s,state);
+void drawDrawer(Surface s, const DrawerSnapshot& state) {
+    drawDrawer(s, state, 0);
+}
+void drawDrawer(Surface s, const DrawerSnapshot& state, uint16_t background) {
+    drawScreen(s, state, background);
     drawDrawerOverlay(s, state);
 }
 void drawDrawerOverlay(Surface s, const DrawerSnapshot& state) {

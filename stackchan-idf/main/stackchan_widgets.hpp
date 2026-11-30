@@ -10,6 +10,7 @@ class Display {
     ~Display();
     Display(const Display&) = delete;
     Display& operator=(const Display&) = delete;
+    bool active() const { return bool(view_); }
     void reset();
     bool draw(expression::DrawerModel&, const expression::DrawerSnapshot&, uint16_t* pixels, size_t bytes,
               bool invalidate, void* output, Flush flush);

@@ -46,7 +46,9 @@ enum sc_chat_encode_kind {
     SC_HUME_MIC,
     SC_HUME_TOOL,
     SC_ELEVEN_MIC,
-    SC_ELEVEN_TOOL
+    SC_ELEVEN_TOOL,
+    SC_HUME_CREATE,
+    SC_ELEVEN_CREATE
 };
 struct sc_chat_encode {
     uint32_t kind, first, second, sequence, written;
@@ -58,3 +60,8 @@ struct sc_chat_encode {
 
 #define SC_CHAT_HUME_PARSE 0x102u
 #define SC_CHAT_ELEVEN_PARSE 0x103u
+
+#define SC_CHAT_HUME_FIND 0x104u
+#define SC_CHAT_ELEVEN_FIND 0x105u
+#define SC_CHAT_HUME_ID 0x106u
+#define SC_CHAT_ELEVEN_ID 0x107u

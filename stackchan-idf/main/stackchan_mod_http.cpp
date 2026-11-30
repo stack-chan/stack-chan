@@ -46,9 +46,12 @@ int32_t ModHttpStream::open(uint8_t* data, uint32_t size) {
     std::memcpy(&request, data, sizeof(request));
     bool timed = (request.method & SC_HTTP_DEADLINE_45S) != 0;
     request.method &= ~uint32_t(SC_HTTP_DEADLINE_45S);
-    if (request.method > 1 || !request.url_size || request.url_size > 2048 ||
+    const auto credential=request.method & (SC_HTTP_AUTH_ELEVENLABS|SC_HTTP_AUTH_HUME);
+    if(credential==(SC_HTTP_AUTH_ELEVENLABS|SC_HTTP_AUTH_HUME) || (credential && !request.authorization_size)) return SC_INVALID;
+    request.method &= ~(SC_HTTP_AUTH_ELEVENLABS|SC_HTTP_AUTH_HUME);
+    if (request.method > 2 || !request.url_size || request.url_size > 2048 ||
         request.content_type_size > 128 || request.authorization_size > 2048 ||
-        request.body_size > 196 * 1024 || (!request.method && request.body_size))
+        request.body_size > 196 * 1024 || (request.method != 1 && request.body_size))
         return SC_INVALID;
     if (size != sizeof(request) + request.url_size + request.content_type_size +
                 request.authorization_size + request.body_size) return SC_INVALID;
@@ -65,7 +68,7 @@ int32_t ModHttpStream::open(uint8_t* data, uint32_t size) {
     if (!tls && (url.rfind("http://", 0) != 0 || !authorization.empty())) return SC_INVALID;
     esp_http_client_config_t cfg{};
     cfg.url = url.c_str();
-    cfg.method = request.method ? HTTP_METHOD_POST : HTTP_METHOD_GET;
+    cfg.method = request.method==2 ? HTTP_METHOD_DELETE : request.method ? HTTP_METHOD_POST : HTTP_METHOD_GET;
     // STT and language-model providers may finish inference before sending response headers.
     deadlineUs_ = timed ? esp_timer_get_time() + 45000000 : 0;
     cfg.timeout_ms = timed ? 45000 : request.method ? 30000 : 10000;
@@ -90,7 +93,8 @@ int32_t ModHttpStream::open(uint8_t* data, uint32_t size) {
     if (!client_) return SC_LIMIT;
     auto fail = [this]() { close(); return SC_IO; };
     if (!type.empty() && esp_http_client_set_header(client_, "Content-Type", type.c_str()) != ESP_OK) return fail();
-    if (!authorization.empty() && esp_http_client_set_header(client_, "Authorization", authorization.c_str()) != ESP_OK) return fail();
+    const char* header=credential==SC_HTTP_AUTH_ELEVENLABS ? "xi-api-key" : credential==SC_HTTP_AUTH_HUME ? "X-Hume-Api-Key" : "Authorization";
+    if (!authorization.empty() && esp_http_client_set_header(client_, header, authorization.c_str()) != ESP_OK) return fail();
     if (!refreshDeadline() || esp_http_client_open(client_, request.body_size) != ESP_OK)
         return fail();
     size_t pos = 0;

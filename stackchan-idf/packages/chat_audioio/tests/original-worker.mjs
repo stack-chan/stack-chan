@@ -52,5 +52,24 @@ if (process.argv[7]) {
     })
     model.configure({instructions,voiceID:'marin',functions:JSON.parse(JSON.stringify(pristineFunctions))})
     assert.deepEqual(JSON.parse(readFileSync(actualPath+'.hume','utf8')),JSON.parse(JSON.stringify(model.session)))
+    assert.deepEqual(JSON.parse(readFileSync(actualPath+'.hume-create','utf8')),JSON.parse(JSON.stringify(model.body)))
     console.log('Original Hume session agrees on linear PCM format, instructions and serialized tool definitions')
+}
+
+if(process.argv[8]){
+    const source=readFileSync(process.argv[8],'utf8').replace(/^import .*;?$/gm,'').replace('export default class ElevenLabsAgentModel','class ElevenLabsAgentModel')
+    const model=runInNewContext(source+';new ElevenLabsAgentModel({inputSampleRate:16000})',{
+        ChatWebSocketWorker:class {},Object:{freeze:x=>x},Uint8Array,ArrayBuffer:{fromString:s=>new TextEncoder().encode(s).buffer},config:{}
+    })
+    model.configure({instructions,voiceID:'marin',functions:JSON.parse(JSON.stringify(pristineFunctions))})
+    const actual=JSON.parse(readFileSync(actualPath+'.eleven-create','utf8'))
+    const expected=JSON.parse(JSON.stringify(model.body))
+    const tools=actual.conversation_config.agent.prompt.tools
+    assert.equal(new Set(tools.map(t=>t.id)).size,tools.length)
+    for(let i=0;i<tools.length;i++){
+        assert.match(tools[i].id,/^tool[1-9A-HJ-NP-Za-km-z]{17}$/)
+        expected.conversation_config.agent.prompt.tools[i].id=tools[i].id
+    }
+    assert.deepEqual(actual,expected)
+    console.log('Original ElevenLabs agent creation agrees on schema, audio formats, prompt, voice and tools')
 }

@@ -472,7 +472,8 @@ struct Audio : ConversationCapability { voice::Microphone microphone; voice::Spe
 struct Http {
     enum class Channel : uint8_t { primary, secondary };
     Channel channel = Channel::primary;
-    enum class Method : uint8_t { get, post };
+    enum class Method : uint8_t { get, post, remove };
+    enum class Credential : uint16_t { authorization, elevenLabsKey = SC_HTTP_AUTH_ELEVENLABS, humeKey = SC_HTTP_AUTH_HUME };
     enum class Timeout : uint16_t { perOperation, total45Seconds = SC_HTTP_DEADLINE_45S };
     template<size_t N> struct Request { sc_http_open header; uint8_t data[N]; };
     template<size_t N> struct Chunk { sc_http_read header; uint8_t data[N]; };
@@ -480,10 +481,10 @@ struct Http {
     template <size_t N>
     Result<int32_t> open(Request<N>& request, Method method, Text url, Text contentType = {},
                          Text authorization = {}, Bytes body = {},
-                         Timeout timeout = Timeout::perOperation) const {
+                         Timeout timeout = Timeout::perOperation, Credential credential=Credential::authorization) const {
         uint64_t size = uint64_t(url.size) + contentType.size + authorization.size + body.size;
         if (size > N) return Result<int32_t>::err(SC_LIMIT);
-        request.header = {uint32_t(method) | uint32_t(timeout),
+        request.header = {uint32_t(method) | uint32_t(timeout) | uint32_t(credential),
                           url.size,
                           contentType.size,
                           authorization.size,

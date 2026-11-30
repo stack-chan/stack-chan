@@ -33,22 +33,29 @@ class ConversationWorker {
                                             : 0u;
     }
     bool objectArgs() const { return providerAgent() || service == Service::gemini; }
-    Status encoded(uint32_t kind, Text first, Text second = {}) {
+    Result<Bytes> encode(uint32_t kind, Text first, Text second = {}) {
         static struct {
             sc_chat_encode h;
             uint8_t bytes[8192];
         } packet;
         if (first.size + second.size > sizeof(packet.bytes))
-            return Status::err(SC_LIMIT);
+            return Result<Bytes>::err(SC_LIMIT);
         packet.h = {kind, first.size, second.size, ++eventId_, 0};
         detail::copy(packet.bytes, first.data, first.size);
         detail::copy(packet.bytes + first.size, second.data, second.size);
         auto r = detail::call(SC_CHAT_OPENAI_ENCODE, &packet, sizeof(packet));
         if (r.isErr())
-            return r;
+            return Result<Bytes>::err(r.error());
+        return Result<Bytes>::ok({packet.bytes, packet.h.written});
+    }
+    Status encoded(uint32_t kind, Text first, Text second = {}) {
+        auto payload = encode(kind, first, second);
+        if (payload.isErr())
+            return Status::err(payload.error());
+        auto bytes = payload.value();
         if (kind == SC_DEEPGRAM_MIC)
-            return websocket::sendBinary({packet.bytes, packet.h.written});
-        return websocket::send({reinterpret_cast<const char*>(packet.bytes), packet.h.written});
+            return websocket::sendBinary(bytes);
+        return websocket::send({reinterpret_cast<const char*>(bytes.data), bytes.size});
     }
     Status configure(Text instructions, Text voice) { return encoded(SC_CHAT_CONFIG, instructions, voice); }
     Status mic(const int16_t* samples, size_t n) {

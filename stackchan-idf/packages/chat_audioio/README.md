@@ -27,3 +27,11 @@ On December 1, 2026, an ESP-IDF 5.5.2 CoreS3 with servo output disabled connecte
 The fixture waited 220 ms below each threshold. For each protocol the board returned to capture, accepted a manual restart after a provider error, and closed its audio lease on a clean peer close. The PC received 1,600 A-law microphone samples on each connection. These checks count samples in the digital pipeline. They did not measure room sound or call a hosted provider. After both tests the operator verified the six original flash regions and the original conversation package at generation 47.
 
 To reproduce a row, pass `--threshold openai` or `--threshold deepgram` to both `build-fixture` and `run` in the commands above. Install the matching fixture package before each run. The extra WebSocket message reporting the speaker sample count belongs to the test package.
+
+## Hume and ElevenLabs configuration
+
+Set `chat.type` to `humeAIEVI` or `elevenLabsAgent`, and set `chat.apiKey` to the corresponding key. An explicit `chat.configID` (Hume) or `chat.agentID` (ElevenLabs) selects the existing remote resource. This path does not access either provider's management API.
+
+To reproduce the Moddable worker's remote provisioning, omit the explicit ID and set the Boolean preference `chat.replaceModdable` to true. **Each new chat session can delete an existing remote agent or configuration named Moddable and create a replacement.** An explicit ID always takes precedence. When both the ID and the opt-in are absent, the guest releases its audio lease and stops. The original worker performed replacement automatically.
+
+The wasm3 fixture uses synthetic data for the list, delete and create responses. It checks that an unrelated resource survives, that a missing match skips deletion, and that cancellation or a denied request closes borrowed HTTP and audio resources. The original model scripts supply the expected creation payloads. The tests use no hosted provider credentials.

@@ -1,3 +1,4 @@
+#include "agent_management.hpp"
 #include "openai.hpp"
 #include "presentation.hpp"
 #include "stackchan/drawer.hpp"
@@ -8,6 +9,7 @@ using namespace chat_audioio;
 enum class Phase : uint8_t { offline, connecting, microphone, speaker };
 Phase phase = Phase::offline;
 ConversationWorker worker;
+AgentManagement management;
 Presentation screen;
 websocket::WorkerEvent<SC_WS_MESSAGE_LIMIT> event;
 PreferenceBuffer<4096> instructions;
@@ -53,6 +55,7 @@ Status shutdownChat(StackchanContext& ctx) {
     pcmStart = pcmBytes = callBytes = callIndex = silenceFrames = 0;
     waiting = false;
     delayedCall.clear();
+    management.close(ctx.connectivity.http);
     if (socketOwned) {
         websocket::close();
         socketOwned = false;
@@ -75,6 +78,54 @@ bool urlValue(Text text) {
             return false;
     }
     return true;
+}
+Status openSocket(Text id) {
+#ifdef STACKCHAN_CHAT_AUDIOIO_FIXTURE
+    return websocket::openWorker(STACKCHAN_CHAT_AUDIOIO_FIXTURE, {}, worker.flags());
+#else
+    static PreferenceBuffer<1536> token;
+    auto secret = pref("apiKey", token);
+    auto modelName = pref("modelID", model, "gpt-realtime-mini");
+    web::Buffer<256> url;
+    if (worker.service == Service::gemini) {
+        url.append("wss://generativelanguage.googleapis.com/ws/"
+                   "google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=");
+        if (!urlValue(secret)) {
+            return Status::err(SC_INVALID);
+        }
+        url.append(secret);
+    } else if (worker.providerAgent()) {
+        bool hume = worker.service == Service::hume;
+        if (!urlValue(id) || (hume && !urlValue(secret))) {
+            return Status::err(SC_INVALID);
+        }
+        if (hume) {
+            url.append("wss://api.hume.ai/v0/evi/chat?api_key=");
+            url.append(secret);
+            url.append("&config_id=");
+        } else
+            url.append("wss://api.elevenlabs.io/v1/convai/conversation?agent_id=");
+        url.append(id);
+    } else if (worker.service == Service::deepgram)
+        url.append("wss://agent.deepgram.com/v1/agent/converse");
+    else {
+        url.append("wss://api.openai.com/v1/realtime?model=");
+        url.append(modelName);
+    }
+    static web::Buffer<SC_WS_WORKER_HEADER_LIMIT> headers;
+    headers.clear();
+    headers.append(worker.service == Service::elevenLabs   ? Text{"xi-api-key: "}
+                   : worker.service == Service::hume       ? Text{"X-Hume-Api-Key: "}
+                   : (worker.service == Service::deepgram) ? Text{"Authorization: Token "}
+                                                           : Text{"Authorization: Bearer "});
+    headers.append(secret);
+    headers.append("\r\n");
+    return secret.size && headers.good() && url.good()
+               ? websocket::openWorker(url.text(),
+                                       (worker.service == Service::gemini) ? Text{} : headers.text(),
+                                       worker.flags())
+               : Status::err(SC_INVALID);
+#endif
 }
 Status begin(StackchanContext& ctx) {
     static PreferenceBuffer<256> specifier;
@@ -102,59 +153,25 @@ Status begin(StackchanContext& ctx) {
     if (status.isOk())
         status = audio.setInputEnabled(false);
     if (status.isOk()) {
-#ifdef STACKCHAN_CHAT_AUDIOIO_FIXTURE
-        status = websocket::openWorker(STACKCHAN_CHAT_AUDIOIO_FIXTURE, {}, worker.flags());
-#else
-        static PreferenceBuffer<1536> token;
-        auto secret = pref("apiKey", token);
-        auto modelName = pref("modelID", model, "gpt-realtime-mini");
-        web::Buffer<256> url;
-        if ((worker.service == Service::gemini)) {
-            url.append("wss://generativelanguage.googleapis.com/ws/"
-                       "google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=");
-            if (!urlValue(secret)) {
-                shutdownChat(ctx);
-                return Status::err(SC_INVALID);
+        static PreferenceBuffer<128> selected;
+        Text id{};
+        if (worker.providerAgent()) {
+            id = worker.service == Service::hume ? pref("configID", selected) : pref("agentID", selected);
+            if (!id.size) {
+                PreferenceBuffer<1> permission;
+                auto fetched = Preference::get("chat", "replaceModdable", permission);
+                if (fetched.isOk() && permission.header.kind == SC_PREF_BOOL && permission.header.number == 1)
+                    management.start(worker.service == Service::hume);
+                else
+                    status = Status::err(SC_INVALID);
             }
-            url.append(secret);
-        } else if (worker.providerAgent()) {
-            static PreferenceBuffer<128> selected;
-            bool hume = worker.service == Service::hume;
-            auto id = hume ? pref("configID", selected) : pref("agentID", selected);
-            if (!urlValue(id) || (hume && !urlValue(secret))) {
-                shutdownChat(ctx);
-                return Status::err(SC_INVALID);
-            }
-            if (hume) {
-                url.append("wss://api.hume.ai/v0/evi/chat?api_key=");
-                url.append(secret);
-                url.append("&config_id=");
-            } else
-                url.append("wss://api.elevenlabs.io/v1/convai/conversation?agent_id=");
-            url.append(id);
-        } else if ((worker.service == Service::deepgram))
-            url.append("wss://agent.deepgram.com/v1/agent/converse");
-        else {
-            url.append("wss://api.openai.com/v1/realtime?model=");
-            url.append(modelName);
         }
-        static web::Buffer<SC_WS_WORKER_HEADER_LIMIT> headers;
-        headers.clear();
-        headers.append(worker.service == Service::elevenLabs   ? Text{"xi-api-key: "}
-                       : worker.service == Service::hume       ? Text{"X-Hume-Api-Key: "}
-                       : (worker.service == Service::deepgram) ? Text{"Authorization: Token "}
-                                                               : Text{"Authorization: Bearer "});
-        headers.append(secret);
-        headers.append("\r\n");
-        status = secret.size && headers.good() && url.good()
-                     ? websocket::openWorker(url.text(),
-                                             (worker.service == Service::gemini) ? Text{} : headers.text(),
-                                             worker.flags())
-                     : Status::err(SC_INVALID);
-#endif
+        if (status.isOk() && !management.active()) {
+            status = openSocket(id);
+            socketOwned = status.isOk();
+        }
     }
     if (status.isOk()) {
-        socketOwned = true;
         uint32_t t = now(ctx);
         deadline = t + 30000;
         phase = Phase::connecting;
@@ -246,9 +263,9 @@ Status handle(StackchanContext& ctx) {
         event.header.kind = SC_CHAT_HUME_PARSE;
     else if (worker.service == Service::elevenLabs)
         event.header.kind = SC_CHAT_ELEVEN_PARSE;
-    else if ((worker.service == Service::gemini))
+    else if (worker.service == Service::gemini)
         event.header.kind = SC_CHAT_GEMINI_PARSE;
-    else if ((worker.service == Service::deepgram))
+    else if (worker.service == Service::deepgram)
         event.header.kind = SC_CHAT_DEEPGRAM_PARSE;
     auto code = detail::call(SC_CHAT_OPENAI_EVENT, &event, sizeof(event.header) + event.header.length);
     if (code.isErr())
@@ -269,7 +286,7 @@ Status actionData(StackchanContext& ctx, uint32_t kind, unsigned offset, unsigne
     case SC_CHAT_CONFIGURE:
         if (worker.service == Service::hume)
             return worker.encoded(SC_HUME_CONFIG, pref("instructions", instructions, defaultInstructions));
-        if ((worker.service == Service::deepgram)) {
+        if (worker.service == Service::deepgram) {
             static PreferenceBuffer<256> provider, endpoint;
             auto providerName = pref("endpoint", endpoint, pref("providerID", provider, "anthropic"));
             static web::Buffer<512> choices;
@@ -333,6 +350,29 @@ Status advance(StackchanContext& ctx, uint32_t t) {
     }
     if (phase == Phase::connecting && due(t, deadline))
         return Status::err(SC_IO);
+    if (management.active()) {
+        static PreferenceBuffer<1536> token;
+        static PreferenceBuffer<256> provider, endpoint;
+        bool hume = worker.service == Service::hume;
+        static web::Buffer<768> options;
+        options.clear();
+        options.append(pref("voiceID", voice, "marin"));
+        options.byte(0);
+        options.append(pref("endpoint", endpoint, pref("providerID", provider, "ANTHROPIC")));
+        options.byte(0);
+        options.append(hume ? pref("modelID", model, "claude-haiku-4-5-20251001")
+                            : pref("modelID", model, "claude-haiku-4-5"));
+        if (!options.good())
+            return Status::err(SC_LIMIT);
+        auto status =
+            management.advance(worker, ctx.connectivity.http, pref("apiKey", token),
+                               pref("instructions", instructions, defaultInstructions), options.text());
+        if (status.isErr() || management.active())
+            return status;
+        status = openSocket(management.id());
+        socketOwned = status.isOk();
+        return status;
+    }
     if (delayedCall.text().size && due(t, toneDue)) {
         auto status = worker.function(delayedCall.text(), "playTone finished", true);
         delayedCall.clear();

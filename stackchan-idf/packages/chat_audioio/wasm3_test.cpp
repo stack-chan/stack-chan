@@ -24,7 +24,11 @@ struct Host {
     uint64_t ms{};
     bool audio{}, mic{}, ready = true, failOpen{};
     bool deepgram{}, gemini{}, hume{}, eleven{}, provideId{};
-    std::string binary, balloon;
+    std::string binary, balloon, restBody, created;
+    std::vector<unsigned> methods;
+    std::vector<std::string> urls;
+    bool restOpen{}, manage{}, withoutMatch{};
+    int failRequest{};
     void frame(std::string data) {
         assert(inbox);
         inbox->fragment(1, true, 0, data.size(), data.data(), data.size());
@@ -41,6 +45,12 @@ struct Host {
             sc_preference pref;
             std::memcpy(&pref, p, sizeof(pref));
             std::string key(pref.key);
+            if (key == "replaceModdable" && h.manage) {
+                pref.kind = SC_PREF_BOOL;
+                pref.number = 1;
+                std::memcpy(p, &pref, sizeof(pref));
+                break;
+            }
             std::string value = key == "type" && h.ready                                 ? "openAIRealtime"
                                 : key == "specifier" && h.hume                           ? "humeAIEVI"
                                 : key == "specifier" && h.eleven                         ? "elevenLabsAgent"
@@ -75,6 +85,61 @@ struct Host {
             std::memcpy(p, &t, sizeof(t));
             break;
         }
+        case SC_HTTP_OPEN: {
+            assert(!h.restOpen && h.manage && !h.provideId);
+            sc_http_open q;
+            std::memcpy(&q, p, sizeof(q));
+            const char* url = reinterpret_cast<const char*>(p + sizeof(q));
+            std::string target(url, q.url_size);
+            assert(std::string_view(url + q.url_size + q.content_type_size, q.authorization_size) ==
+                   "test-local-only");
+            unsigned credential = h.hume ? SC_HTTP_AUTH_HUME : SC_HTTP_AUTH_ELEVENLABS;
+            assert((q.method & credential) != 0);
+            unsigned method = q.method & ~credential;
+            h.methods.push_back(method);
+            h.urls.push_back(target);
+            h.restOpen = true;
+            q.status = 200;
+            std::string origin =
+                h.hume ? "https://api.hume.ai/v0/evi/configs" : "https://api.elevenlabs.io/v1/convai/agents";
+            if (method == 0) {
+                assert(target == origin + (h.hume ? "?name=Moddable" : ""));
+                h.restBody = h.hume ? R"({"configs_page":[{"name":"Unrelated","id":"keep"}]})"
+                                    : R"({"agents":[{"name":"Unrelated","agent_id":"keep"}]})";
+                if (!h.withoutMatch) {
+                    h.restBody.resize(h.restBody.size() - 2);
+                    h.restBody += h.hume ? R"(,{"name":"Moddable","id":"old-id"}]})"
+                                         : R"(,{"name":"Moddable","agent_id":"old-id"}]})";
+                }
+            } else if (method == 2) {
+                assert(target == origin + "/old-id" && !q.body_size);
+                q.status = 204;
+                h.restBody.clear();
+            } else {
+                assert(method == 1 && target == origin + (h.hume ? "" : "/create"));
+                h.created.assign(url + q.url_size + q.content_type_size + q.authorization_size, q.body_size);
+                assert(JsonView::parse(h.created.data(), h.created.size())
+                           .field("name")
+                           .identifierEquals("Moddable"));
+                h.restBody = h.hume ? R"({"id":"local-id"})" : R"({"agent_id":"local-id"})";
+            }
+            if (h.failRequest && unsigned(h.failRequest) == h.methods.size())
+                q.status = 403;
+            std::memcpy(p, &q, sizeof(q));
+            break;
+        }
+        case SC_HTTP_READ: {
+            assert(h.restOpen);
+            sc_http_read q{uint32_t(std::min<size_t>(13, h.restBody.size()))};
+            std::memcpy(p, &q, sizeof(q));
+            std::memcpy(p + sizeof(q), h.restBody.data(), q.count);
+            h.restBody.erase(0, q.count);
+            break;
+        }
+        case SC_HTTP_CLOSE:
+            assert(h.restOpen);
+            h.restOpen = false;
+            break;
         case SC_WS_WORKER_OPEN: {
             if (h.failOpen)
                 return SC_IO;
@@ -389,5 +454,37 @@ int main(int argc, char** argv) {
         tick();
         assert(!h.audio && !h.inbox);
         event(SC_CLOSE);
+
+        h.provideId = false;
+        h.manage = true;
+        for (bool absent : {true, false}) {
+            h.withoutMatch = absent;
+            h.methods.clear();
+            event(SC_CONTEXT_CREATED);
+            chat();
+            tick(40);
+            assert(h.inbox && !h.restOpen);
+            assert(h.methods == (absent ? std::vector<unsigned>{0, 1} : std::vector<unsigned>{0, 2, 1}));
+            if (argc == 3)
+                std::ofstream(std::string(argv[2]) + (hume ? ".hume-create" : ".eleven-create")) << h.created;
+            event(SC_CLOSE);
+            assert(!h.audio && !h.inbox && !h.restOpen);
+        }
+        h.methods.clear();
+        h.failRequest = 1;
+        event(SC_CONTEXT_CREATED);
+        chat();
+        tick(2);
+        assert(!h.restOpen && !h.inbox && !h.audio && h.methods == std::vector<unsigned>{0});
+        event(SC_CLOSE);
+        h.failRequest = 0;
+        h.methods.clear();
+        event(SC_CONTEXT_CREATED);
+        chat();
+        tick();
+        assert(h.restOpen);
+        event(SC_CLOSE);
+        assert(!h.restOpen && !h.audio && h.methods == std::vector<unsigned>{0});
+        h.manage = false;
     }
 }

@@ -231,6 +231,38 @@ inline int32_t openAIEvent(uint8_t* data, uint32_t size) {
     auto type = object.field("type");
     sc_chat_event request{}, out{};
     std::memcpy(&request, data, sizeof(request));
+    if (request.kind >= SC_CHAT_HUME_FIND && request.kind <= SC_CHAT_ELEVEN_ID) {
+        bool hume = request.kind == SC_CHAT_HUME_FIND || request.kind == SC_CHAT_HUME_ID;
+        const char* field = hume ? "id" : "agent_id";
+        auto id = object.field(field);
+        if (request.kind == SC_CHAT_HUME_FIND || request.kind == SC_CHAT_ELEVEN_FIND) {
+            auto matches = object.field(hume ? "configs_page" : "agents");
+            if (!responses::array(matches))
+                return SC_INVALID;
+            id = {};
+            for (unsigned i = 0;; ++i) {
+                auto item = matches.at(i);
+                if (!item.valid())
+                    break;
+                if (item.field("name").identifierEquals("Moddable")) {
+                    id = item.field(field);
+                    if (!responses::string(id))
+                        return SC_INVALID;
+                    break;
+                }
+            }
+        } else if (!responses::string(id))
+            return SC_INVALID;
+        std::string decoded;
+        if (id.valid() && !responses::decode(responses::raw(id), decoded))
+            return SC_INVALID;
+        if (decoded.size() > 128)
+            return SC_LIMIT;
+        out.length = decoded.size();
+        std::memcpy(buffer, decoded.data(), out.length);
+        std::memcpy(data, &out, sizeof(out));
+        return SC_OK;
+    }
     if (request.kind == SC_CHAT_HUME_PARSE || request.kind == SC_CHAT_ELEVEN_PARSE)
         return agentEvent(object, request.kind == SC_CHAT_HUME_PARSE, data, size - sizeof(request));
     if (request.kind == SC_CHAT_GEMINI_PARSE)
@@ -326,6 +358,66 @@ inline int32_t openAIEncode(uint8_t* packet, uint32_t n) {
         out += R"(}]},"tools":{"functionDeclarations":)";
         out += declarations;
         out += R"(},"inputAudioTranscription":{},"outputAudioTranscription":{}}})";
+    } else if (h.kind == SC_HUME_CREATE || h.kind == SC_ELEVEN_CREATE) {
+        std::string_view options(payload + h.first, h.second);
+        auto split = options.find(char(0));
+        if (split == options.npos)
+            return SC_INVALID;
+        auto voice = options.substr(0, split);
+        options.remove_prefix(split + 1);
+        split = options.find(char(0));
+        if (split == options.npos)
+            return SC_INVALID;
+        auto provider = options.substr(0, split), model = options.substr(split + 1);
+        if (h.kind == SC_HUME_CREATE) {
+            out = R"({"evi_version":"4-mini","name":"Moddable","language_model":{"model_provider":)";
+            responses::quote(out, provider);
+            out += R"(,"model_resource":)";
+            responses::quote(out, model);
+            out += '}';
+            if (!voice.empty()) {
+                out += R"(,"voice":{"provider":"HUME_AI","id":)";
+                responses::quote(out, voice);
+                out += '}';
+            }
+            out += '}';
+        } else {
+            out =
+                R"({"conversation_config":{"asr":{"user_input_audio_format":"pcm_16000"},"tts":{"agent_output_audio_format":"pcm_16000")";
+            if (!voice.empty()) {
+                out += R"(,"voice_id":)";
+                responses::quote(out, voice);
+            }
+            out +=
+                R"(},"conversation":{"client_events":["audio","interruption","user_transcript","agent_response","client_tool_call"]},"agent":{"prompt":{"prompt":)";
+            responses::quote(out, {payload, h.first});
+            out += R"(,"llm":)";
+            responses::quote(out, model);
+            out += R"(,"tools":[)";
+            auto descriptors = responses::parse(declarations);
+            unsigned seed = h.sequence;
+            for (unsigned i = 0;; ++i) {
+                auto tool = descriptors.at(i);
+                if (!tool.valid())
+                    break;
+                if (i)
+                    out += ',';
+                out += R"({"type":"client","name":)";
+                out += responses::raw(tool.field("name"));
+                out += R"(,"description":)";
+                out += responses::raw(tool.field("description"));
+                out += R"(,"parameters":)";
+                out += responses::raw(tool.field("parameters"));
+                out += R"(,"id":"tool)";
+                constexpr char chars[] = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+                for (unsigned j = 0; j < 17; ++j) {
+                    seed = 1664525u * seed + 1013904223u;
+                    out += chars[(seed >> 8) % 58];
+                }
+                out += R"("})";
+            }
+            out += R"(]}}},"name":"Moddable"})";
+        }
     } else if (h.kind == SC_HUME_CONFIG) {
         out =
             R"({"type":"session_settings","audio":{"channels":1,"encoding":"linear16","sample_rate":8000},"system_prompt":)";

@@ -1,0 +1,17 @@
+import assert from 'node:assert/strict';
+import {guest} from '../../tests/miniapp_guest.mjs';
+const app=await guest(process.argv[2]),id='sample.ui-playground';
+const tap=(x,y)=>{app.begin(x,y);app.end(x,y);};
+const marked=()=>app.draws.find(d=>d.kind===0 && d.w===12 && d.h===12)?.y;
+app.open(id);assert.equal(marked(),77);assert.ok(app.words().includes('Chooseathemecolor'));
+tap(70,108);assert.equal(marked(),107);assert.ok(app.words().includes('Forestselected'));assert.equal(app.timer,1400);
+tap(70,139);assert.equal(marked(),137);assert.ok(app.words().includes('Sunsetselected'));assert.equal(app.timer,1400);
+app.tick();assert.ok(!app.words().includes('selected'));
+tap(50,180);assert.ok(app.words().includes('Choices,overlay,andtoast.') && app.words().includes('Close'));
+tap(145,178);assert.ok(!app.closed && app.words().includes('Close'));
+tap(75,108);assert.equal(marked(),137);
+tap(205,131);assert.ok(!app.words().includes('Close'));
+app.begin(50,180);app.end(140,180);assert.ok(!app.closed && !app.words().includes('Close'));
+tap(144,180);assert.ok(app.closed);app.leave();
+app.open(id);assert.equal(marked(),77);assert.ok(!app.words().includes('selected'));
+console.log('PASS choice, renewed toast, timeout, modal isolation, close, exit and reopen');

@@ -42,7 +42,7 @@ PC 欄の「ゲスト」はビルドした WebAssembly の実行、「描画」�
 | media_player | media_player | 日本語・英語の Podcast、エピソード一覧、ラジオ、放送局一覧を XS と LVGL で照合し、アプリ領域の全501,760画素が一致。実ゲストの改ページ、選択、音量変更、5秒ごとの見回し要求を確認 | COM12 で日英8画面の描画、改ページと戻る、再生中の RSS 取得、選局、音声の切替と停止を確認。首の実移動は未確認。[測定値](#com12-での-media_player-検証)・[実機試験](media_suite_cores3.py) |
 | mini_app_sample | stackchan_jump | ゲームロジック、2ゲームのゲストから JUMP 起動・タッチ | COM6・COM12 で離陸・着地・戻る・再起動。元の名称は「ｽﾀｯｸﾁｬﾝ JUMP」 |
 | mini_app_ui_sample | mini_app_ui_sample | ゲストで選択、About、トースト、Exit | 実機で Forest 選択と About 開閉、顔に戻る操作 |
-| minimal_voice | minimal_voice | ゲストで履歴を含む2発話・ドレイン失敗 | 元例の直接 OpenAI ではなく LAN 上の会話サービスに接続。このゲスト固有の実機試験は未確認 |
+| minimal_voice | minimal_voice | 実wasm3で2ターン・履歴・失敗時の解放。CoreS3でResponses/Speechを2往復 | [実機記録と再現手順](../packages/minimal_voice/README.md)。外部OpenAIへの接続は未測定 |
 | monologue | monologue | ゲストで日本語台詞、PCM、二重入力と終了 | StackchanVoice の実機試験あり。30台詞をこのゲストから実機再生した記録は未確認 |
 | openai_live_webrtc | openai_live_webrtc | 原版JS 30件、signaling・実Wasm 3件、PC間のTLS/DTLS-SRTP・双方向Opus・ordered SCTP 2件が合格 | COM12でローカル対向との双方向Opus、口パク、ミュート・解除、終了を確認。実サービス未接続。Decisions による表情変更と終了時の復帰を確認。WakeNetの合言葉で実機の会話開始を確認 |
 | podcast | podcast | ローカル HTTP と wasm3 で RSS、エピソード選択、再生 | COM12 で RSS 取得、顔に戻った後の再生、途中停止、回線切断、再生再開、自然終了を確認。4回の再生ともアンダーラン0回。外部番組の到達性・アートワーク・自動リダイレクトは未確認 |
@@ -53,7 +53,7 @@ PC 欄の「ゲスト」はビルドした WebAssembly の実行、「描画」�
 | rfid | rfid | 実ゲストで Drawer の周期選択・対象確認・明示的な書き込みと読み戻し。模擬チップでタグ着脱、書込み失敗後の再試行、読み取り専用の拒否 | COM6 の ST25R3916 を Drawer から起動・停止。250 ms設定で5.47秒間に20回、1000 ms設定で5.49秒間に5回ポーリングに成功。実物タグの検出・読み書きは未確認 |
 | web_radio | web_radio | ローカル HTTP と wasm3 で選局・再生 | COM12 で約128 kbpsの試験配信を受信。Drawer から選局・停止し、切断後に同じ局へ再接続した。3回の再生でアンダーランは0回。外部配信元の継続受信は未確認 |
 
-ビルド手順は [SDK のパッケージツール](../tools/mod.py)にある。`media_player` はパッケージ付属の `build.py` で URL を指定し、`minimal_voice` と `voice_path_check` は [サービス接続先を定めるビルダー](../packages/https_pcm/build.py)を使う。`podcast` は `packages/podcast/xml/yxml.c` もリンクする。ビルド成果物とシリアルポートのポート名だけでは操作成功を判定していない。
+ビルド手順は [SDK のパッケージツール](../tools/mod.py)にある。`media_player` はパッケージ付属の `build.py` で URL を指定し、`voice_path_check` は [サービス接続先を定めるビルダー](../packages/https_pcm/build.py)を使う。`podcast` は `packages/podcast/xml/yxml.c` もリンクする。ビルド成果物とシリアルポートのポート名だけでは操作成功を判定していない。
 
 
 

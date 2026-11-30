@@ -439,6 +439,14 @@ endif()
 
 add_subdirectory("${root}/packages/chat_audioio" chat_audioio)
 add_subdirectory("${root}/tests/ai_stackchan" ai_stackchan)
+if(TARGET ai_stackchan_replay)
+    add_test(NAME package-minimal-voice COMMAND "${Python3_EXECUTABLE}" "${root}/tools/mod.py" build
+        "${root}/packages/minimal_voice/mod.cpp" -o "${CMAKE_CURRENT_BINARY_DIR}/minimal-voice.scmod")
+    set_tests_properties(package-minimal-voice PROPERTIES FIXTURES_SETUP minimal_voice_guest)
+    add_test(NAME minimal-voice-wasm3 COMMAND "${AI_STACKCHAN_NODE}" "${root}/packages/minimal_voice/test.mjs"
+        "${CMAKE_CURRENT_BINARY_DIR}/minimal-voice.scmod" $<TARGET_FILE:ai_stackchan_replay>)
+    set_tests_properties(minimal-voice-wasm3 PROPERTIES FIXTURES_REQUIRED minimal_voice_guest)
+endif()
 
 set(neck_probe "${root}/tests/mimic_pair_hil/registers")
 set(scs_component "${root}/.upstream/components/scs_servo")

@@ -1,121 +1,200 @@
-#include "../lan_dialogue/providers.hpp"
-#include "stackchan/windows_tts.hpp"
-#ifdef __wasm__
-inline void *operator new(size_t, void *address) noexcept { return address; }
-#else
-#include <new>
-#endif
+#include "stackchan/cascaded_conversation.hpp"
+#include "stackchan/openai_speech_tts.hpp"
+#include "stackchan/preferences.hpp"
+#include "stackchan/responses_model.hpp"
+#include "stackchan/tool_agent.hpp"
+#include "stackchan/whisper_stt.hpp"
 
 namespace {
-using namespace dialogue;
-class MutedStt final : public STT {
-public:
-    ProviderResult<Transcription*> open(const Options&) override {
-        return ProviderResult<Transcription*>::err({Failure::Code::unsupportedCapability,"Microphone muted"});
+using namespace stackchan;
+using namespace stackchan::voice;
+constexpr Text questions[]{"Hello.", "What did I just say?"};
+struct NoTools final : ToolSet {
+    View<FunctionDefinition> definitions() const override { return {}; }
+    ProviderResult<FunctionOutput> execute(const FunctionCall&, const ToolContext&) override {
+        return ProviderResult<FunctionOutput>::err({Failure::Code::toolFailed, "Unknown tool"});
     }
 };
-constexpr Text questions[]{"Hello.", "What did I just say?"};
-Transport transport;
-MutedStt stt;
-LanAgent agent(transport);
-WindowsTts tts(STACKCHAN_PCM_ORIGIN "/synthesize");
-CascadedConversation conversation(stt,agent,tts);
-using Pipeline = ConversationPipeline<CascadedConversation>;
-alignas(Pipeline) uint8_t storage[sizeof(Pipeline)];
-Pipeline* pipeline{};
-ConversationSubmission pending{};
-MonoPcm<1024> pcm;
-Buffer<1536> firstAnswer;
-InputContent firstQuestion{InputContent::Type::text,questions[0]};
-OutputContent previousOutput{};
-InputItem history[]{InputMessage{Role::user,{&firstQuestion,1}},OutputMessage{}};
-unsigned index{};
-enum class Step { submit, modelRead, play };
-Step step{};
+class ScheduledAgent final : public Agent {
+  public:
+    ToolAgent<> turns;
+    ScheduledAgent(LLM& model, ToolSet& tools) : turns(model, tools, "Reply in one short sentence.", 1) {}
+    AgentResult run(const AgentRequest&, const AgentOptions&) override { return turns.result(); }
+};
+template <size_t N> Text setting(Text name, PreferenceBuffer<N>& storage, Text fallback = {}) {
+    if (Preference::get("ai", name, storage).isOk() && storage.header.kind == SC_PREF_TEXT &&
+        storage.header.length)
+        return storage.text();
+    return fallback;
+}
+#ifndef STACKCHAN_MINIMAL_FIXTURE_ORIGIN
+constexpr Text modelUrl = "https://api.openai.com/v1/responses",
+               speechUrl = "https://api.openai.com/v1/audio/speech";
+#else
+constexpr Text modelUrl = STACKCHAN_MINIMAL_FIXTURE_ORIGIN "/v1/responses",
+               speechUrl = STACKCHAN_MINIMAL_FIXTURE_ORIGIN "/v1/audio/speech";
+#endif
+class App {
+    using Pipeline = ConversationPipeline<CascadedConversation>;
+    enum class Step : uint8_t { submit, begin, model, answer, synthesize, play, drain };
+    ResponsesModel::Workspace ws_;
+    ResponsesModel model_;
+    NoTools tools_;
+    ScheduledAgent agent_;
+    WhisperSTT<320> stt_;
+    OpenAISpeechTTS tts_;
+    CascadedConversation conversation_;
+    Pipeline pipeline_;
+    Step step_ = Step::submit;
+    unsigned turn_{};
+    ConversationSubmission pending_{};
+    InputContent message_[2]{{InputContent::Type::text, questions[0]},
+                             {InputContent::Type::text, questions[1]}};
+    web::Buffer<32768> saved_{web::ReserveBuffer{}};
+    InputItem history_[2]{InputMessage{}, InputMessage{}};
+    MonoPcm<960> pcm_{24000, {}};
+    bool finished_{};
+    Status saveHistory() {
+        auto result = agent_.turns.result();
+        saved_.clear();
+        for (uint32_t i = 0; i < result.appended.size; ++i) {
+            if (i)
+                saved_.byte(',');
+            if (!voice::responses::item(saved_, result.appended.data[i], model_.identity()) || !saved_.good())
+                return Status::err(SC_LIMIT);
+        }
+        history_[0] = InputMessage{Role::user, {message_, 1}};
+        history_[1] = ProviderItem{{}, model_.identity(), saved_.text(), true};
+        return conversation_.setHistory({history_, saved_.text().size ? 2u : 1u});
+    }
 
-Status close(StackchanContext&) {
-    agent.closeResponse();
-    if (pipeline) {
-        auto result = pipeline->close();
-        pipeline->~Pipeline();
-        pipeline = nullptr;
-        if (result.isErr()) return Status::err(result.error());
+  public:
+    App(StackchanContext& ctx, Text key, Text model)
+        : model_(key, model, ws_, modelUrl), agent_(model_, tools_), stt_(key), tts_(key, "tts-1", speechUrl),
+          conversation_(stt_, agent_, tts_),
+          pipeline_(Pipeline::create(
+              {ctx.audio.microphone, ctx.audio.speaker, conversation_, {250, 24000}, true})) {}
+    Status start() {
+        if (pipeline_.capabilities().submitCompletion != Capabilities::SubmitCompletion::playback)
+            return Status::err(SC_UNAVAILABLE);
+        auto muted = pipeline_.setMicrophoneMuted(true);
+        return muted.isErr() ? muted : pipeline_.start();
     }
-    return Status::ok({});
-}
-Status start(StackchanContext& ctx) {
-    if (pipeline) return Status::err(SC_BUSY);
-    auto network = ctx.connectivity.wait(20000);
-    if (network.isErr() || network.value() != NetworkState::connected)
-        return ctx.face.setEmotion(Emotion::sad);
-    index = 0;
-    step = Step::submit;
-    pcm.sampleRate = 16000;
-    pipeline = new(storage) Pipeline(Pipeline::create({ctx.audio.microphone,ctx.audio.speaker,
-                                                       conversation,{250,8192},true}));
-    auto started = pipeline->start();
-    if (started.isOk()) started = ctx.lifecycle.schedule(1);
-    if (started.isErr()) close(ctx);
-    return started;
-}
-Status advance(StackchanContext& ctx) {
-    if (!pipeline) return Status::ok({});
-    switch (step) {
-    case Step::submit: {
-        InputContent content{InputContent::Type::text,questions[index]};
-        auto accepted = pipeline->submit({Role::user,{&content,1}});
-        if (accepted.isErr()) return Status::err(accepted.error());
-        pending = accepted.value();
-        auto request = agent.encode(conversation.prepareAgent());
-        if (request.isOk()) request = agent.startRequest();
-        if (request.isErr()) return request;
-        step = Step::modelRead;
-        break;
+    Status stop(CloseOptions options = {}) {
+        auto result = pipeline_.close(options);
+        finished_ = true;
+        return result.isOk() ? Status::ok({}) : Status::err(result.error());
     }
-    case Step::modelRead: {
-        auto received = agent.pollResponse();
-        if (received.isErr()) return Status::err(received.error());
-        if (!received.value()) break;
-        auto result = conversation.collectAgent(pending.id);
-        if (result.isOk()) result = conversation.openReply("default",{16000,1});
-        if (result.isOk()) result = conversation.writeReply();
-        if (result.isOk()) result = conversation.sealReply();
-        if (result.isErr()) return result;
-        step = Step::play;
-        break;
-    }
-    case Step::play: {
-        auto frames = conversation.readReply(pcm.samples,1024);
-        if (frames.isErr()) return Status::err(frames.error());
-        if (frames.value()) {
-            auto written = ctx.audio.speaker.write(pcm,frames.value());
-            if (written.isErr()) return written;
+    bool finished() const { return finished_; }
+    Status next(StackchanContext& ctx) {
+        switch (step_) {
+        case Step::submit: {
+            auto submission = pipeline_.submit({Role::user, {message_ + turn_, 1}});
+            if (submission.isErr())
+                return Status::err(submission.error());
+            pending_ = submission.value();
+            if (pending_.completion != ConversationSubmission::Completion::playback)
+                return Status::err(SC_UNAVAILABLE);
+            step_ = Step::begin;
             break;
         }
-        auto drained = conversation.drainTurn(pending.id);
-        if (drained.isErr()) return drained;
-        if (pending.done().isErr()) return Status::err(SC_IO);
-        if (++index == 2) {
-            auto stopped = pipeline->close({CloseOptions::Mode::drain,5000});
-            if (stopped.isErr()) return Status::err(stopped.error());
-            return close(ctx);
+        case Step::begin:
+            agent_.turns.begin(conversation_.prepareAgent(), {});
+            step_ = Step::model;
+            break;
+        case Step::model:
+            if (agent_.turns.advance())
+                step_ = Step::answer;
+            break;
+        case Step::answer: {
+            auto status = conversation_.collectAgent(pending_.id);
+            if (status.isErr())
+                return status;
+            step_ = Step::synthesize;
+            break;
         }
-        if (!firstAnswer.assign(conversation.reply())) return Status::err(SC_LIMIT);
-        previousOutput = {OutputContent::Type::outputText,firstAnswer.view()};
-        history[1] = InputItem(OutputMessage{{},Phase::finalAnswer,{&previousOutput,1}});
-        auto saved = conversation.setHistory({history,2});
-        if (saved.isErr()) return saved;
-        step = Step::submit;
-        break;
+        case Step::synthesize: {
+            auto status = conversation_.openReply("alloy", {24000, 1});
+            if (status.isOk())
+                status = conversation_.writeReply();
+            if (status.isOk())
+                status = conversation_.sealReply();
+            if (status.isErr())
+                return status;
+            step_ = Step::play;
+            break;
+        }
+        case Step::play: {
+            auto read = conversation_.readReply(pcm_.samples, 960);
+            if (read.isErr())
+                return Status::err(read.error());
+            if (read.value())
+                return ctx.audio.speaker.write(pcm_, read.value());
+            step_ = Step::drain;
+            break;
+        }
+        case Step::drain: {
+            auto drained = conversation_.drainTurn(pending_.id);
+            if (drained.isErr())
+                return drained;
+            auto done = pending_.done();
+            if (done.isErr() || done.value().status != TurnStatus::completed)
+                return Status::err(SC_IO);
+            if (++turn_ == 2)
+                return stop({CloseOptions::Mode::drain, 5000});
+            auto saved = saveHistory();
+            if (saved.isErr())
+                return saved;
+            step_ = Step::submit;
+            break;
+        }
+        }
+        return Status::ok({});
     }
-    }
-    return ctx.lifecycle.schedule(1);
+};
+alignas(App) uint8_t storage[sizeof(App)];
+App* app{};
+PreferenceBuffer<1024> keyStorage;
+PreferenceBuffer<128> modelStorage;
+Status close(StackchanContext&) {
+    if (!app)
+        return Status::ok({});
+    auto status = app->stop();
+    app->~App();
+    app = nullptr;
+    return status;
 }
-Status tick(StackchanContext& ctx) {
-    auto result = advance(ctx);
-    if (result.isErr()) close(ctx);
+Status create(StackchanContext& ctx) {
+    if (app)
+        return Status::err(SC_BUSY);
+#ifdef STACKCHAN_MINIMAL_FIXTURE_ORIGIN
+    Text key = "fixture", model = "fixture-model";
+#else
+    auto key = setting("token", keyStorage), model = setting("model", modelStorage, "gpt-4o-mini");
+#endif
+    if (!key.size)
+        return Status::err(SC_INVALID);
+    auto network = ctx.connectivity.wait(20000);
+    if (network.isErr() || network.value() != NetworkState::connected)
+        return Status::err(SC_UNAVAILABLE);
+    app = new (ResponsesPlacement{storage}) App(ctx, key, model);
+    auto result = app->start();
+    if (result.isOk())
+        result = ctx.lifecycle.schedule(1);
+    if (result.isErr())
+        close(ctx);
     return result;
 }
-constexpr Mod mod{nullptr,start,nullptr,close,nullptr,tick};
+Status tick(StackchanContext& ctx) {
+    if (!app)
+        return Status::ok({});
+    auto result = app->next(ctx);
+    if (result.isOk() && !app->finished())
+        result = ctx.lifecycle.schedule(1);
+    if (result.isErr() || app->finished())
+        close(ctx);
+    return result;
 }
+constexpr Mod mod{.onContextCreated = create, .onClose = close, .onTimer = tick};
+} // namespace
 STACKCHAN_MOD(mod)

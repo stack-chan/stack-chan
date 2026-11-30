@@ -4,6 +4,7 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <string>
 #include <vector>
 #ifdef _WIN32
 #include <fcntl.h>
@@ -52,7 +53,14 @@ int main(int argc, char** argv) {
     uint32_t marker{}, event{}, number = 0;
     while (word(marker)) {
         ++number;
-        if (marker != UINT32_MAX || !word(event) || !guest.event(event)) {
+        uint32_t expected = 0;
+        if ((marker != UINT32_MAX && marker != UINT32_MAX - 1) || !word(event) ||
+            (marker == UINT32_MAX - 1 && !word(expected)))
+            return 1;
+        const bool ok = guest.event(event);
+        const std::string error =
+            "MOD event " + std::to_string(event) + " returned " + std::to_string(int32_t(expected));
+        if (ok != (expected == 0) || (!ok && error != guest.error())) {
             std::cerr << "Event " << number << " kind " << event << ", last host call " << last
                       << " failed: " << guest.error() << '\n';
             return 1;

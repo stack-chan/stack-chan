@@ -38,6 +38,9 @@ int esp_partition_erase_range(const esp_partition_t* p, size_t offset, size_t si
     std::fill(flash[p - slots.data()].begin(), flash[p - slots.data()].end(), 255);
     return ESP_OK;
 }
+#if TEST_SD_MENU
+void testSdMenu(const std::vector<uint8_t>&);
+#endif
 void testSlots(std::vector<uint8_t> hand, std::vector<uint8_t> voice,
                stackchan::mod_loader::Dispatch call, void* ctx) {
     using namespace stackchan::mod_loader;
@@ -58,26 +61,36 @@ void testSlots(std::vector<uint8_t> hand, std::vector<uint8_t> voice,
     const auto before = flash;
     auto rejected = voice;
     rejected.back() ^= 1;
-    if (!installArchive(0, 1, rejected.data(), rejected.size()) ||
-        !installArchive(0, 2, voice.data(), voice.size()) || flash != before)
+    if (installArchive(0, 1, rejected.data(), rejected.size()) != InstallResult::rejected ||
+        installArchive(0, 2, voice.data(), voice.size()) != InstallResult::rejected || flash != before)
         throw std::runtime_error("Invalid input touched flash");
     store(1, voice, UINT32_MAX);
     const auto saturated = flash;
-    if (!installArchive(0, 1, voice.data(), voice.size()) || flash != saturated)
+    if (installArchive(0, 1, voice.data(), voice.size()) != InstallResult::rejected || flash != saturated)
         throw std::runtime_error("Exhausted generation counter changed a slot");
     flash = before;
     corruptWriteAt = 20;
-    if (!installArchive(0, 1, voice.data(), voice.size()) || flash[0] != before[0] || flash[1][0] != 255)
+    if (installArchive(0, 1, voice.data(), voice.size()) != InstallResult::io || flash[0] != before[0] || flash[1][0] != 255)
         throw std::runtime_error("Damaged payload was published");
     expect(Installed::loaded);
     corruptWriteAt = 0;
-    if (!installArchive(0, 1, voice.data(), voice.size()) || flash[0] != before[0])
+    if (installArchive(0, 1, voice.data(), voice.size()) != InstallResult::io || flash[0] != before[0])
         throw std::runtime_error("Damaged commit header was accepted");
     expect(Installed::loaded);
     corruptWriteAt = capacity;
-    if (installArchive(0, 1, voice.data(), voice.size()) || flash[0] != before[0] || flash[1][12] != 2)
+#if TEST_SD_MENU
+    testSdMenu(voice);
+#else
+    if (installArchive(0, 1, voice.data(), voice.size()) != InstallResult::installed)
+        throw std::runtime_error("Install did not complete");
+#endif
+    if (flash[0] != before[0] || flash[1][12] != 2)
         throw std::runtime_error("Install did not preserve active slot");
-    expect(Installed::loaded);
+    auto requireNewSlot = [](void*, const char* slot, uint32_t generation) -> const char* {
+        return !std::strcmp(slot, "mod_b") && generation == 2 ? nullptr : "expected new MOD";
+    };
+    if (openInstalled(module, call, ctx, requireNewSlot) != Installed::loaded)
+        throw std::runtime_error("Freshly installed MOD did not boot from slot B");
     store(1, voice, 2);
     expect(Installed::loaded);
     flash[1][25] ^= 1;

@@ -14,6 +14,7 @@
 #include "../sdk/include/stackchan/peer_abi.h"
 #include "../sdk/include/stackchan/remote_session_abi.h"
 #include "../sdk/include/stackchan/rfid_abi.h"
+#include "../sdk/include/stackchan/sd_mods_abi.h"
 #include "../sdk/include/stackchan/stk_ble_abi.h"
 #include "../sdk/include/stackchan/preference_ble_abi.h"
 #include "../sdk/include/stackchan/temporary_motion_abi.h"
@@ -364,6 +365,12 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
     case SC_PREF_BLE_POLL:
     case SC_PREF_BLE_CLOSE:
         return platform_.preferenceBleCall ? platform_.preferenceBleCall(op, data, size) : SC_UNAVAILABLE;
+    case SC_SD_MOD_COUNT:
+    case SC_SD_MOD_NAME:
+    case SC_SD_MOD_INSTALL:
+    case SC_SD_MOD_CLOSE:
+        return active_ && platform_.sdModsCall
+            ? platform_.sdModsCall(op, data, size, activeSlot_, bootGeneration_) : SC_UNAVAILABLE;
     case SC_STK_BLE_OPEN:
     case SC_STK_BLE_READ:
     case SC_STK_BLE_CLOSE:

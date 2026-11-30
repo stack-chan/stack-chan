@@ -1,4 +1,5 @@
 #include "mod_platform.hpp"
+#include "sd_mod_manager.hpp"
 #include "stackchan/live_host.hpp"
 #include "stackchan_artwork.hpp"
 #include "stackchan_beacon.hpp"
@@ -25,6 +26,7 @@ ModPlatform espIdfModPlatform() {
             [] {
                 stackchan::live::releaseHost();
                 stackchan::usb::closeDock();
+                stackchan::sd_mods::close();
                 stackchan::thumbnail::close();
                 stackchan::rfid::close();
                 stackchan::dnssd::closeHost();
@@ -54,5 +56,5 @@ ModPlatform espIdfModPlatform() {
             stackchan::live::hostCall,
             [](uint32_t op, const uint8_t* data, uint32_t size) -> int32_t {
                 return stackchan_wake_call(op, data, size);
-            }, stackchan::ble::preferenceCall};
+            }, stackchan::ble::preferenceCall, stackchan::sd_mods::call};
 }

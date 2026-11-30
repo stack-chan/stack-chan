@@ -44,5 +44,7 @@ private:
 };
 Installed openInstalled(Module&, Dispatch, void*, StartCandidate start = nullptr,
                         BootReport* report = nullptr);
-const char* installArchive(unsigned active, uint32_t generation, const uint8_t* archive, size_t size);
+enum class InstallResult { installed, rejected, io };
+InstallResult installArchive(unsigned active, uint32_t generation, const uint8_t* archive, size_t size);
+size_t inactiveSlotSize(unsigned active);
 }

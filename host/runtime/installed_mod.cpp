@@ -5,6 +5,7 @@
 #include "stackchan_camera.hpp"
 #include "stackchan_inputs.hpp"
 #include <cstdio>
+#include <string_view>
 
 using namespace stackchan;
 namespace {
@@ -52,6 +53,8 @@ mod_loader::Installed InstalledMod::start() {
             return why;
         }
         mod.active_ = true;
+        mod.activeSlot_ = std::string_view(slot) == "mod_b" ? 1U : 0U;
+        mod.bootGeneration_ = generation;
         bootRecord(mod.platform_, "mod-boot: ready slot=%s generation=%lu\n", slot,
                    static_cast<unsigned long>(generation));
         return nullptr;
@@ -102,6 +105,7 @@ void InstalledMod::release(bool discardPlayback) {
     guestMiniApp_ = 0;
     disposeRequested_ = false;
     active_ = available_ = closeRequested_ = false;
+    bootGeneration_ = 0;
     timer_.reset();
     http_.close();
     secondaryHttp_.close();

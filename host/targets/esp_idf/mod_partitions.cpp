@@ -22,7 +22,10 @@ Installed openInstalled(Module& module, Dispatch dispatch, void* context, StartC
                      [](const uint8_t* data, size_t length) { return esp_rom_crc32_le(0, data, length); });
 }
 
-const char* installArchive(unsigned active, uint32_t generation, const uint8_t* archive, size_t size) {
+size_t inactiveSlotSize(unsigned active) {
+    return active == 0 ? findSlot("mod_b", 0x41).size : active == 1 ? findSlot("mod_a", 0x40).size : 0;
+}
+InstallResult installArchive(unsigned active, uint32_t generation, const uint8_t* archive, size_t size) {
     struct Flash {
         SlotReader slots[2];
         size_t capacity(unsigned i) const { return slots[i].size; }

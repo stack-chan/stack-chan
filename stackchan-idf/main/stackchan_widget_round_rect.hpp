@@ -1,25 +1,10 @@
 #pragma once
+#include "stackchan/round_rect.hpp"
 #include "stackchan_lvgl.hpp"
 #include <algorithm>
 #include <cstdint>
 
 namespace stackchan::widgets::round_rect {
-// One quadrant of Piu RoundRect's radius-6 outline, measured as RGB565 coverage (0..31).
-inline constexpr uint8_t coverage[6][6] = {
-    {0, 0, 0, 12, 22, 28},    {0, 3, 23, 31, 31, 31},   {0, 23, 31, 31, 31, 31},
-    {12, 31, 31, 31, 31, 31}, {22, 31, 31, 31, 31, 31}, {28, 31, 31, 31, 31, 31},
-};
-
-inline uint16_t blend(uint16_t background, uint16_t foreground, unsigned weight) {
-    constexpr uint32_t mask = 0x07e0f81fu;
-    const uint32_t dst = (uint32_t(background) << 16 | background) & mask;
-    const uint32_t src = (uint32_t(foreground) << 16 | foreground) & mask;
-    uint32_t mixed = weight * (src - dst) + 31 * dst + 0x02008010u;
-    mixed += (mixed >> 5) & mask;
-    mixed = (mixed >> 5) & mask;
-    return uint16_t(mixed | (mixed >> 16));
-}
-
 inline void paint(lv_event_t* event) {
     auto* obj = static_cast<lv_obj_t*>(lv_event_get_target(event));
     auto* layer = lv_event_get_layer(event);
@@ -40,19 +25,8 @@ inline void paint(lv_event_t* event) {
     for (int y = clip.y1; y <= clip.y2; ++y) {
         auto* row = static_cast<uint16_t*>(
             lv_draw_buf_goto_xy(layer->draw_buf, clip.x1 - layer->buf_area.x1, y - layer->buf_area.y1));
-        const int dy = std::min(y - bounds.y1, bounds.y2 - y);
-        if (dy >= 6) {
-            std::fill_n(row, lv_area_get_width(&clip), fill);
-            continue;
-        }
-        for (int x = clip.x1; x <= clip.x2; ++x, ++row) {
-            const int dx = std::min(x - bounds.x1, bounds.x2 - x);
-            const unsigned weight = dx < 6 ? coverage[dy][dx] : 31;
-            if (weight == 31)
-                *row = fill;
-            else if (weight)
-                *row = blend(*row, fill, weight);
-        }
+        graphics::paintRoundRectSpan(row, clip.x1 - bounds.x1, y - bounds.y1, lv_area_get_width(&bounds),
+                                     lv_area_get_height(&bounds), lv_area_get_width(&clip), fill);
     }
 }
 

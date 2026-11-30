@@ -1,5 +1,6 @@
-#include "drawer_glyph.hpp"
 #include "stackchan/drawer_model.hpp"
+#include "drawer_glyph.hpp"
+#include "stackchan/round_rect.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -140,8 +141,19 @@ void contentText(Surface s, std::string_view text) {
     }
 }
 
-void drawFaceBar(Surface s, const DrawerSnapshot& state, uint16_t background) {
+void drawFaceBar(Surface s, const DrawerSnapshot& state) {
     if (s.originY >= 44 || s.originY + s.height <= 0) return;
+    rect(s, 0, 0, 320, 44, 0x2125);
+    if (state.pressedBarButton != FaceBarButton::none) {
+        const int left = state.pressedBarButton == FaceBarButton::menu ? 276 : 232;
+        const int x = std::max(left, s.originX), end = std::min(left + 44, s.originX + s.width);
+        if (end > x) {
+            for (int y = std::max(0, s.originY); y < std::min(44, s.originY + s.height); ++y) {
+                auto* row = s.pixels + (y - s.originY) * s.stride + x - s.originX;
+                graphics::paintRoundRectSpan(row, x - left, y, 44, 44, end - x, 0x31a7);
+            }
+        }
+    }
     if (state.batteryPercent >= 0) {
         rect(s,8,10,40,4,0xffff);
         rect(s,8,30,40,4,0xffff);
@@ -160,28 +172,31 @@ void drawFaceBar(Surface s, const DrawerSnapshot& state, uint16_t background) {
     for (const char c : std::string_view(clock)) {
         width += font::drawerGlyph(c).width();
     }
-    int x = (right - width) / 2;
-    const int red = (background >> 11) * 255 / 31;
-    const int green = ((background >> 5) & 63) * 255 / 63;
-    const int blue = (background & 31) * 255 / 31;
-    const uint16_t ink = 299 * red + 587 * green + 114 * blue >= 128000 ? 0x1082 : 0xffff;
-    label(s, x, 16, clock, ink);
+    int x = right / 2 - width;
+    for (const char c : std::string_view(clock)) {
+        const auto glyph = font::drawerGlyph(c);
+        for (unsigned y = 0; y < glyph.height; ++y)
+            for (unsigned col = 0; col < glyph.width(); ++col)
+                if (glyph.ink(col, y))
+                    rect(s, x + int(col * 2), 10 + int(y * 2), 2, 2, 0xffff);
+        x += int(glyph.width() * 2);
+    }
     if (state.appCount)
-        drawDrawerIcon(s, "apps", {238, 6}, true, ink);
-    drawDrawerIcon(s, "menu", {282, 6}, true, ink);
+        drawDrawerIcon(s, "apps", {238, 6});
+    drawDrawerIcon(s, "menu", {282, 6});
 }
 
-void drawScreen(Surface s, const DrawerSnapshot& state, uint16_t faceBackground) {
+void drawScreen(Surface s, const DrawerSnapshot& state) {
     if (state.screen == ScreenKind::main) {
         if (state.canvas.visible()) state.canvas.draw(s);
         else { rect(s,0,44,right,height-44,0x1082); contentText(s,state.view.text); }
         if (state.appBarVisible)
-            drawFaceBar(s, state, faceBackground);
+            drawFaceBar(s, state);
         return;
     }
     if (state.screen == ScreenKind::face) {
         if (state.appBarVisible)
-            drawFaceBar(s, state, faceBackground);
+            drawFaceBar(s, state);
         return;
     }
     constexpr uint16_t background = 0x1082, surface = 0x2125, pressed = 0x31a7, border = 0x4a8b;
@@ -812,6 +827,9 @@ DrawerHit DrawerModel::touchBegin(int x,int y) {
     std::lock_guard guard(lock_);
     touching_ = true;
     downTarget_ = target(x,y);
+    state_.pressedBarButton = downTarget_ == Target::apps   ? FaceBarButton::apps
+                              : downTarget_ == Target::menu ? FaceBarButton::menu
+                                                            : FaceBarButton::none;
     dragged_ = false;
     downX_ = x;
     downY_ = y;
@@ -835,8 +853,10 @@ DrawerHit DrawerModel::touchBegin(int x,int y) {
 }
 void DrawerModel::moved(int x,int y) {
     if (!touching_) return;
-    if (std::abs(y-downY_) > 6 || std::abs(x-downX_) > 6) {
+    const int tolerance = downTarget_ == Target::apps || downTarget_ == Target::menu ? 8 : 6;
+    if (std::abs(y - downY_) > tolerance || std::abs(x - downX_) > tolerance) {
         dragged_ = true;
+        state_.pressedBarButton = FaceBarButton::none;
         state_.pressed = state_.listPressed = -1;
     }
     if (std::abs(y-downY_) < 8) return;
@@ -873,8 +893,11 @@ DrawerHit DrawerModel::touchEnd(int x,int y) {
     if (!touching_) return {true,0};
     moved(x,y);
     touching_ = false;
+    state_.pressedBarButton = FaceBarButton::none;
     DrawerHit hit{downTarget_ != Target::face,0};
-    if (!dragged_ && downTarget_ == target(x,y)) {
+    const bool capturedBarButton =
+        (downTarget_ == Target::apps || downTarget_ == Target::menu) && downTarget_ == target(downX_, downY_);
+    if (!dragged_ && (capturedBarButton || downTarget_ == target(x, y))) {
         switch (downTarget_) {
         case Target::face: reveal(); break;
         case Target::menu:
@@ -931,8 +954,8 @@ DrawerHit DrawerModel::touchEnd(int x,int y) {
 void drawDrawer(Surface s, const DrawerSnapshot& state) {
     drawDrawer(s, state, 0);
 }
-void drawDrawer(Surface s, const DrawerSnapshot& state, uint16_t background) {
-    drawScreen(s, state, background);
+void drawDrawer(Surface s, const DrawerSnapshot& state, uint16_t) {
+    drawScreen(s, state);
     drawDrawerOverlay(s, state);
 }
 void drawDrawerOverlay(Surface s, const DrawerSnapshot& state) {

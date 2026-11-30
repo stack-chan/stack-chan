@@ -14,9 +14,20 @@ def verify(port):
     c.wait(r"screen=0 bar=0 drawer=0 apps=6", 12)
     c.send("tap 100 120")
     c.wait(r"screen=0 bar=1 drawer=0 apps=6")
-    c.pixel(248, 16, 0x1082)
-    c.pixel(236, 16, 0xFFFF)
-    c.send("tap 254 22")
+    c.pixel(248, 16, 0xFFFF)
+    c.pixel(236, 16, 0x2125)
+    for x, sample_x in ((254, 236), (298, 280)):
+        c.send(f"down {x} 22")
+        c.pixel(sample_x, 16, 0x31A7)
+        c.send(f"move {x + 8} 22")
+        c.pixel(sample_x, 16, 0x31A7)
+        c.send(f"move {x + 9} 22")
+        c.pixel(sample_x, 16, 0x2125)
+        c.send(f"up {x} 22")
+        c.wait(rf"ui-touch: release x={x} y=22 event=0\b")
+    c.send("down 274 22")
+    c.send("move 280 22")
+    c.send("up 280 22")
     c.wait(r"screen=1 bar=1 drawer=0 apps=6")
     c.pixel(1, 51, 0x1082)
     c.pixel(1, 52, 0x2125)
@@ -42,14 +53,14 @@ def verify(port):
     c.wait(r"x=64 y=206 rgb565=6312")
     c.send("tap 22 22")
     c.wait(r"screen=0 bar=1 drawer=0 apps=6 active=0")
-    c.pixel(248, 16, 0x1082)
+    c.pixel(248, 16, 0xFFFF)
     c.send("tap 254 22")
     c.wait(r"screen=1 bar=1 drawer=0 apps=6")
     c.pixel(14, 73, 0xFFFF)
     c.send("tap 22 22")
     c.wait(r"screen=0 bar=1 drawer=0 apps=6 active=0")
     print(
-        "PASS white face AppBar, camera icon, list clipping/scroll, JUMP airborne/landed, Back, reopen"
+        "PASS AppBar press/cancel, camera icon, list clipping/scroll, JUMP airborne/landed, Back, reopen"
     )
 
 

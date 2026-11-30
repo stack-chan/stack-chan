@@ -13,6 +13,7 @@
 
 namespace stackchan::expression {
 enum class ScreenKind { face, launcher, app, main };
+enum class FaceBarButton : uint8_t { none, apps, menu };
 struct WidgetTree {
     std::array<sc_widget, SC_WIDGET_LIMIT> nodes{};
     uint16_t count{};
@@ -46,6 +47,7 @@ struct DrawerSnapshot {
     int hour = -1, minute = -1, batteryPercent = -1;
     bool opened = false;
     bool appBarVisible = true;
+    FaceBarButton pressedBarButton{};
     bool fullScreen = false;
 };
 unsigned drawerRowCount(const DrawerSnapshot& state);

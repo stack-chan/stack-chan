@@ -1,4 +1,5 @@
 #include "drawer_kinds_pixels.hpp"
+#include "face_bar_pixels.hpp"
 #include "stackchan/drawer_model.hpp"
 #include <algorithm>
 #include <array>
@@ -138,6 +139,7 @@ static void testDrawerTransition() {
     assert(edge() == 320);
 }
 int main() {
+    test::faceBarPixels();
     DrawerModel kinds;
     kinds.tick(0);
     kinds.openDrawer();

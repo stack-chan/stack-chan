@@ -287,6 +287,14 @@ set_tests_properties(package-light PROPERTIES FIXTURES_SETUP light_package)
 add_test(NAME light-guest COMMAND light_guest_test "${light_package}")
 set_tests_properties(light-guest PROPERTIES FIXTURES_REQUIRED light_package)
 
+set(hand_props_package "${CMAKE_CURRENT_BINARY_DIR}/hand-props.scmod")
+add_test(NAME package-hand-props COMMAND "${Python3_EXECUTABLE}" "${root}/tools/mod.py"
+    build "${root}/packages/hand_props/mod.cpp" -o "${hand_props_package}")
+set_tests_properties(package-hand-props PROPERTIES FIXTURES_SETUP hand_props_package)
+add_test(NAME hand-props-guest COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/run.py"
+    $<TARGET_FILE:installed_mod_test> --hand-props "${hand_props_package}")
+set_tests_properties(hand-props-guest PROPERTIES FIXTURES_REQUIRED hand_props_package)
+
 add_executable(package_policy "${root}/../core/mod/package.cpp" "${root}/../core/mod/tests/package.cpp")
 target_compile_features(package_policy PRIVATE cxx_std_17)
 if(MSVC)

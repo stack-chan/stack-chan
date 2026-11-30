@@ -1,5 +1,6 @@
 #include "esp_partition.h"
 #include "esp_rom_crc.h"
+#include "hand_props.hpp"
 #include "stackchan/balloon_model.hpp"
 #include "stackchan/drawer_model.hpp"
 #include "stackchan_mod_installed.hpp"
@@ -158,6 +159,41 @@ int main(int argc, char** argv) {
     context.drawer = &drawer;
     static unsigned targetReleases;
     InstalledMod mod(context, {nullptr, [] { ++targetReleases; }});
+    if (argc == 3 && std::strcmp(argv[1], "--hand-props") == 0) {
+        select(argv[2]);
+        hand_props_test::XsFrames xs(std::getenv("STACKCHAN_HAND_PROP_XS_FRAMES"));
+        constexpr std::array<std::string_view, 14> original{
+            "sing",           "read-book",     "play-guitar",     "drink-mug",    "play-bongos",
+            "scratch-record", "type-keyboard", "pilot-joysticks", "turn-wheel",   "take-photo",
+            "whisk-bowl",     "paint-brush",   "water-plant",     "use-magnifier"};
+        auto tap = [&] {
+            auto before = scene.snapshot();
+            assert(!drawer.touchBegin(20, 205).event);
+            assert(scene.snapshot().prop.key() == before.prop.key());
+            const auto up = drawer.touchEnd(20, 205);
+            assert(!up.consumed && !up.event && !up.actionId);
+            mod.touchEnded(SC_TOUCH_ENDED);
+            assert(drawer.snapshot().appBarVisible);
+        };
+        for (unsigned load = 0; load < 2; ++load) {
+            assert(mod.start() == mod_loader::Installed::loaded);
+            for (auto expected : original) {
+                auto frame = scene.snapshot();
+                assert(frame.prop.key() == expected);
+                if (load == 0)
+                    xs.verify(frame.prop.key());
+                tap();
+            }
+            assert(scene.snapshot().prop.key() == original.front());
+            tap();
+            assert(scene.snapshot().prop.key() == original[1]);
+            mod.close();
+            assert(scene.snapshot().prop.key().empty());
+            mod.touchEnded(SC_TOUCH_ENDED);
+            assert(scene.snapshot().prop.key().empty());
+        }
+        return 0;
+    }
     if (argc == 3 && std::strcmp(argv[1], "--drawer-choices") == 0) {
         select(argv[2]);
         assert(mod.start() == mod_loader::Installed::loaded);

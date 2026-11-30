@@ -30,7 +30,7 @@ PC 欄の「ゲスト」はビルドした WebAssembly の実行、「描画」�
 | drawer_screen | drawer_screen | wasm3 で Ready／Hello!、戻る、タイマー破棄、再表示 | COM12 で LCD CRC と旧イベント破棄 |
 | face | face | 個別ゲストの PC 試験は未確認 | COM12 で原版の表情、吹き出し、位置付きエモーティコンを画素照合 |
 | face_tracker | face_tracker | ゲストで UnitV2 応答と視線更新 | COM12 と LAN の UnitV2 互換 fixture。実物 UnitV2 は未確認 |
-| hand_props | hand_props | 原版14種との個別ゲスト操作は未確認 | COM12 への導入記録あり。14種の個別画素比較は別の expression_gallery MOD で実施 |
+| hand_props | hand_props | 通常ゲストを wasm3 に読み込み、原版と同じ顔タップで全14種の選択・周回・解除・再起動を照合。原版 XS の全64コマと各アニメーションの周回後の先頭コマが、320×240 の全画素で一致した。[再現手順](#hand_props-の-pc-試験) | COM12 への導入記録あり。14種の個別画素比較は別の expression_gallery MOD で実施 |
 | hello_balloon | hello_balloon | 描画・文字境界の参照試験 | COM12 で表示、折返し、置換、消去 |
 | image_avatar_lite | image_avatar_lite | 元 PNG を合成した参照画素 | COM12 で4表情、口とまぶたの転送画素を照合 |
 | light | light | wasm3 で物理 A/B/C、Drawer、両者混在、失敗時の片付け | COM6・COM12 で Drawer と頭部 LED 12個への更新 ACK。COM12 は赤・緑・消灯・虹・青・赤の順で照合。発光の目視と物理 A/B/C は未確認 |
@@ -64,6 +64,12 @@ PC 欄の「ゲスト」はビルドした WebAssembly の実行、「描画」�
 ドロワーからミュートと解除を1回ずつ行い、対応するイベントIDのACKを確認した。終了時はordered SCTPの `session.close` / `session.closed` でアイドルに戻った。6領域のハッシュと元の会話MOD `mod_b` 世代47の起動を復元確認した。再現手順は [Live WebRTC on CoreS3](../extensions/live_peer/README.md) を参照。
 
 `provider-dialogues` の manifest が登録するのは `example-text-turn`。起動フックは持たず、`chatgpt` と `ai_stackchan_api` の経路で検証する。
+
+### hand_props の PC 試験
+
+`ctest --test-dir "$NATIVE_BUILD" -R hand-props --output-on-failure` は配布用の `.scmod` をビルドし、実ホストの MOD ローダーで起動する。顔の (20, 205) をタップし、押下時は表示を維持し、指を離すたびに次の小道具へ進むことを確認する。2周にわたり、一周後のマイク、次の本、終了後の表示解除、終了後に届くタップ、再起動時の初期表示を照合する。
+
+画素比較を加える場合は、移植元 `c8fc50f1` の `firmware/` で `npm run test:hand-prop-render` を実行し、生成された `firmware/dist/hand-prop-render` の絶対パスを環境変数 `STACKCHAN_HAND_PROP_XS_FRAMES` に指定して同じ CTest を実行する。比較には原版の背景と各コマの表示時間を使う。部分描画と全画面再描画の両方で、全14種の計78状態が RGB565 で一致した。
 
 ### COM12 での ai_stackchan 検証
 

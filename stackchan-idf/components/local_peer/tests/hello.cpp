@@ -1,6 +1,6 @@
 #include "../../../sdk/include/stackchan/balloon_abi.h"
+#include "../../../sdk/include/stackchan/drawer_abi.h"
 #include "../../../sdk/include/stackchan/mod_abi.h"
-#include "../../../sdk/include/stackchan/widget_abi.h"
 #include "local_peer/peer.hpp"
 #include "stackchan/mod_loader.hpp"
 #include <cassert>
@@ -17,10 +17,9 @@ struct Endpoint : Radio {
     Endpoint* other{};
     Session session{*this};
     std::string balloon;
-    bool open{}, timeoutArmed{};
-    uint32_t screen{}, serial{};
-    uint16_t nodes{};
-    std::vector<uint16_t> buttons;
+    bool open{};
+    sc_drawer_item roleItem{};
+    sc_drawer_option roles[3]{};
     stackchan::mod_loader::Module mod;
     explicit Endpoint(uint8_t id) : self{0, 0, 0, 0, 0, id} {}
     bool add(Address) override { return true; }
@@ -33,30 +32,22 @@ struct Endpoint : Radio {
     static int32_t call(void* p, uint32_t op, uint8_t* bytes, uint32_t size) {
         auto& e = *static_cast<Endpoint*>(p);
         switch (op) {
-        case SC_MAIN_OPEN: {
-            assert(size == sizeof(sc_mini_app_view));
-            e.screen = ++e.serial;
-            e.nodes = 0;
-            e.buttons.clear();
-            std::memcpy(bytes, &e.screen, 4);
+        case SC_DRAWER_ITEM_ADD: {
+            assert(size == sizeof(e.roleItem) + sizeof(e.roles));
+            std::memcpy(&e.roleItem, bytes, sizeof(e.roleItem));
+            std::memcpy(e.roles, bytes + sizeof(e.roleItem), sizeof(e.roles));
+            assert(e.roleItem.kind == SC_DRAWER_CHOICE && e.roleItem.count == 3);
+            assert(!std::strcmp(e.roleItem.value, "stopped"));
             return SC_OK;
         }
-        case SC_MAIN_CURRENT:
-            std::memcpy(bytes, &e.screen, 4);
-            return SC_OK;
-        case SC_MAIN_CLOSE:
-            e.screen = 0;
-            e.timeoutArmed = false;
-            return SC_OK;
-        case SC_WIDGET_CREATE: {
-            sc_widget node{};
-            assert(size == sizeof(node));
-            std::memcpy(&node, bytes, size);
-            assert(node.session == e.screen);
-            node.id = ++e.nodes;
-            if (node.kind == SC_WIDGET_BUTTON)
-                e.buttons.push_back(node.id);
-            std::memcpy(bytes, &node, size);
+        case SC_DRAWER_SELECTION_READ: {
+            sc_drawer_selection selection{};
+            assert(size == sizeof(selection));
+            std::memcpy(&selection, bytes, size);
+            assert(selection.token >= 1 && selection.token <= e.roleItem.count);
+            selection.action_id = e.roleItem.button.action_id;
+            std::memcpy(selection.value, e.roles[selection.token - 1].value, sizeof(selection.value));
+            std::memcpy(bytes, &selection, size);
             return SC_OK;
         }
         case SC_PEER_OPEN: {
@@ -94,17 +85,7 @@ struct Endpoint : Radio {
             e.balloon.assign(reinterpret_cast<char*>(bytes + sizeof(sc_balloon_header)),
                              size - sizeof(sc_balloon_header));
             return SC_OK;
-        case SC_WIDGET_SCHEDULE: {
-            sc_widget_delay delay{};
-            assert(size == sizeof(delay));
-            std::memcpy(&delay, bytes, size);
-            assert(e.screen && delay.session == e.screen);
-            e.timeoutArmed = delay.ms != 0;
-            return SC_OK;
-        }
         case SC_SCHEDULE:
-        case SC_DRAWER_ADD:
-        case SC_DRAWER_CLOSE:
             return SC_OK;
         default:
             std::fprintf(stderr, "Unexpected SDK operation %u\n", op);
@@ -117,15 +98,14 @@ struct Endpoint : Radio {
             std::abort();
         }
     }
-    void choose(unsigned index) {
-        event(SC_DRAWER_ACTION_BASE + 1);
-        if (timeoutArmed) {
-            timeoutArmed = false;
-            event(SC_WIDGET_TIMEOUT);
+    void choose(const char* value) {
+        for (unsigned i = 0; i < roleItem.count; ++i) {
+            if (!std::strcmp(roles[i].value, value)) {
+                event(SC_DRAWER_SELECTION_BASE + i + 1);
+                return;
+            }
         }
-        assert(screen && buttons.size() == 3);
-        event(SC_WIDGET_TAP_BASE + buttons[index]);
-        assert(!screen);
+        assert(false && "Requested P2P role is absent from the public Drawer");
     }
 };
 int main(int argc, char** argv) {
@@ -140,8 +120,8 @@ int main(int argc, char** argv) {
         assert(guest->mod.open(image.data() + 20, image.size() - 20, Endpoint::call, guest));
         guest->event(SC_CONTEXT_CREATED);
     }
-    receiver.choose(2);
-    sender.choose(1);
+    receiver.choose("receiver");
+    sender.choose("sender");
     assert(sender.open && receiver.open);
     for (unsigned i = 1; i <= 2; ++i) {
         sender.event(SC_TIMER);
@@ -159,7 +139,13 @@ int main(int argc, char** argv) {
         receiver.event(SC_PEER_READY);
         assert(receiver.balloon == "quote \" and あ");
     }
-    receiver.choose(0);
+    receiver.choose("stopped");
+    sender.choose("receiver");
+    receiver.choose("sender");
+    receiver.event(SC_TIMER);
+    sender.event(SC_PEER_READY);
+    assert(sender.balloon == "hello world 1");
+    receiver.choose("stopped");
     sender.event(SC_CLOSE);
     assert(!sender.open && !receiver.open && !receiver.session.ready());
     std::puts(

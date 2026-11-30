@@ -8,7 +8,9 @@ unsigned role{}, sequence{};
 sc_peer_list peers{};
 sc_peer_message outgoing{};
 sc_peer_open options{"tech.stackchan.examples.hello", "", "", 0};
-WidgetHandle choices[3]{};
+constexpr DrawerChoices<3> roles{
+    {{1, "localPeerRole", "P2P", ""}, SC_DRAWER_CHOICE, 0, 3, "stopped"},
+    {{"stopped", "停止", 0, 0}, {"sender", "送信", 0, 0}, {"receiver", "受信", 0, 0}}};
 void received(const sc_peer_message& m, void*) {
     static char display[257];
     unsigned length = 0;
@@ -20,7 +22,7 @@ void received(const sc_peer_message& m, void*) {
 }
 Status start(StackchanContext& ctx) {
     robot = &ctx;
-    auto item = ctx.ui.addDrawerButton({1, "localPeerRole", "P2P", ""});
+    auto item = ctx.ui.addDrawerItem(roles);
     return item.isErr() ? item : ctx.ui.showBalloon("P2P: 停止");
 }
 [[gnu::noinline]] bool openRole(StackchanContext& ctx, uint16_t id) {
@@ -55,42 +57,16 @@ Status setRole(StackchanContext& ctx, uint16_t id) {
     }
     return receiveRole(ctx);
 }
-void showChoices(void*, MainScreenHandle screen) {
-    constexpr Text labels[]{"停止", "送信", "受信"};
-    for (unsigned i = 0; i < 3; ++i) {
-        auto row = screen.button({}, {8, int16_t(8 + 48 * i), 304, 44},
-                                 role == i + 1 || (!role && !i) ? 0xbdf9 : 0xdefb);
-        if (row.isErr()) {
-            screen.close();
-            return;
-        }
-        choices[i] = row.value();
-        if (screen.label(choices[i], {0, 0, 304, 44}, labels[i]).isErr()) {
-            screen.close();
-            return;
-        }
-    }
-}
-void selectRole(void*, MainScreenHandle screen, WidgetHandle tapped) {
-    for (unsigned i = 0; i < 3; ++i)
-        if (choices[i].session == tapped.session && choices[i].id == tapped.id) {
-            if (screen.close().isOk())
-                setRole(*robot, i + 1);
-            return;
-        }
-}
-Status action(StackchanContext& ctx, uint16_t id) {
+Status selectRole(StackchanContext& ctx, uint16_t id, Text value) {
     if (id != 1)
         return Status::err(SC_INVALID);
-    ctx.ui.closeDrawer();
-    MainScreen hooks{};
-    hooks.text = "P2P";
-    hooks.onTimeout = showChoices;
-    hooks.onTap = selectRole;
-    auto screen = ctx.ui.setMain(hooks);
-    if (screen.isErr())
-        return Status::err(screen.error());
-    return screen.value().schedule(1);
+    for (unsigned i = 0; i < 3; ++i) {
+        const auto& option = roles.options[i];
+        if (value.size < sizeof(option.value) && !option.value[value.size] &&
+            !__builtin_memcmp(value.data, option.value, value.size))
+            return setRole(ctx, i + 1);
+    }
+    return Status::err(SC_INVALID);
 }
 Status tick(StackchanContext& ctx) {
     if (role != 2)
@@ -137,6 +113,7 @@ Status close(StackchanContext&) {
     session.close();
     return Status::ok({});
 }
-constexpr Mod mod{nullptr, start, nullptr, close, action, tick};
+constexpr Mod mod{
+    .onContextCreated = start, .onClose = close, .onTimer = tick, .onDrawerSelection = selectRole};
 } // namespace
 STACKCHAN_MOD(mod)

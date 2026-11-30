@@ -19,7 +19,7 @@ PC 欄の「ゲスト」はビルドした WebAssembly の実行、「描画」�
 | image_avatar_lite | image_avatar_lite | 元 PNG を合成した参照画素 | COM12 で4表情、口とまぶたの転送画素を照合 |
 | light | light | wasm3 で物理 A/B/C、Drawer、両者混在、失敗時の片付け | COM6・COM12 で Drawer と頭部 LED 12個への更新 ACK。COM12 は赤・緑・消灯・虹・青・赤の順で照合。発光の目視と物理 A/B/C は未確認 |
 | lip_sync | lip_sync | ゲストでマイク入力と口の応答 | COM12 で静音・検査音・停止時の口の開き |
-| local_peer_hello | local_peer_hello | 2つの wasm3 ゲストで探索、ACK、吹き出し、停止 | COM6・COM12 の ESP-NOW で役割を交代し、両方向各3通の連番を LCD 転送画素で照合。受信停止後7秒間の表示維持と無線解放を確認 |
+| local_peer_hello | local_peer_hello | 2つの wasm3 ゲストで探索、ACK、吹き出し、停止 | COM6・COM12 の ESP-NOW で役割を交代し、両方向各3通の連番を LCD 転送画素で照合。受信停止後7秒間の表示維持と無線解放を確認。原版と同じ Drawer の「停止・送信・受信」に移した後も、両機の送受信表示と停止を[2台試験](local_peer_hello_cores3.py)で再確認 |
 | localized_drawer | localized_drawer | 個別ゲストの PC 試験は未確認 | COM12 で3言語の Drawer ラベルと数値入り本文 |
 | look_around | look_around | ゲストで向きの変更・停止 | このゲストによる実角度測定は未確認 |
 | m5stackchan_smoke | m5stackchan_smoke | wasm3 で7段階の中断、姿勢・タイマー・LED の失敗、旧イベント | 専用ゲストと実サーボ・LED を組み合わせた一連の結果は未確認 |

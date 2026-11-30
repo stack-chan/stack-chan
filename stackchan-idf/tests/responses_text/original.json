@@ -1,0 +1,240 @@
+[
+  {
+    "name": "fragmented-commentary-refusal",
+    "ok": true,
+    "answerHash": "4a03e7cd4647bf4d3ebc3a27c0a2add507a46e87455418e037362ca5d12294be",
+    "requestHash": "2ec894fe46262bad57a72c6d6440c01c213a3e0bc45b469d75c23bf30fa4e110",
+    "items": 1
+  },
+  {
+    "name": "http-error",
+    "ok": false,
+    "answerHash": "12ae32cb1ec02d01eda3581b127c1fee3b0dc53572ed6baf239721a03d82e126",
+    "requestHash": "14388aca091401b7e97f0c542fbdec3ec025e3e1dea89a86f8030704f8769c22",
+    "items": 5
+  },
+  {
+    "name": "stream-failed",
+    "ok": false,
+    "answerHash": "12ae32cb1ec02d01eda3581b127c1fee3b0dc53572ed6baf239721a03d82e126",
+    "requestHash": "e99ad7e035c6c9402ecaff205f10784fbd96f99ebbfd24395c47585f5c6672c4",
+    "items": 6
+  },
+  {
+    "name": "truncated",
+    "ok": false,
+    "answerHash": "12ae32cb1ec02d01eda3581b127c1fee3b0dc53572ed6baf239721a03d82e126",
+    "requestHash": "a92f00dfe5ffa92d53b2dfe13dbdb58eca13d4f3c5898907bc464313b44aa226",
+    "items": 7
+  },
+  {
+    "name": "incomplete",
+    "ok": false,
+    "answerHash": "12ae32cb1ec02d01eda3581b127c1fee3b0dc53572ed6baf239721a03d82e126",
+    "requestHash": "254c9663a2801a929466884b87944126f8010d6a4b798bc6eb8f0adeaa43c323",
+    "items": 8
+  },
+  {
+    "name": "invalid-output",
+    "ok": false,
+    "answerHash": "12ae32cb1ec02d01eda3581b127c1fee3b0dc53572ed6baf239721a03d82e126",
+    "requestHash": "e114a53ab8932240ccfd1d5d2949a5a1d8e39b85c85705036b21b392716bdf53",
+    "items": 10
+  },
+  {
+    "name": "zero-tool-rounds",
+    "ok": false,
+    "answerHash": "12ae32cb1ec02d01eda3581b127c1fee3b0dc53572ed6baf239721a03d82e126",
+    "requestHash": "9bcff773f4ca0eddafb9cb58b7837fb1e164f61b5114666b956ef16d2101453c",
+    "items": 11
+  },
+  {
+    "name": "recovery",
+    "ok": true,
+    "answerHash": "b1a5661e34e9b31ebd9c28eee8125b1b7b0924fbcb83bba28db040af100c77aa",
+    "requestHash": "32aa18556928efbedd491b46dd6cd5e2ad9d40c35c3ee9cbf21059e215fa4bb7",
+    "items": 14
+  },
+  {
+    "name": "keep-eight-0",
+    "ok": true,
+    "answerHash": "b1a5661e34e9b31ebd9c28eee8125b1b7b0924fbcb83bba28db040af100c77aa",
+    "requestHash": "968e98fc080a1da07f7b70f40a7a129ba79d2ca6fef7f8cbe318dd53825d0c05",
+    "items": 16
+  },
+  {
+    "name": "keep-eight-1",
+    "ok": true,
+    "answerHash": "b1a5661e34e9b31ebd9c28eee8125b1b7b0924fbcb83bba28db040af100c77aa",
+    "requestHash": "61e96af2b944a1f49cb462d521703f6ae80a6dd0968fdf63aea3a9cd14d3c5c7",
+    "items": 14
+  },
+  {
+    "name": "keep-eight-2",
+    "ok": true,
+    "answerHash": "b1a5661e34e9b31ebd9c28eee8125b1b7b0924fbcb83bba28db040af100c77aa",
+    "requestHash": "b973380974da16bb1893515188f5edfdaeae31da4cad2f21295273d5e9d1f341",
+    "items": 15
+  },
+  {
+    "name": "keep-eight-3",
+    "ok": true,
+    "answerHash": "b1a5661e34e9b31ebd9c28eee8125b1b7b0924fbcb83bba28db040af100c77aa",
+    "requestHash": "54880ea2574a1be5333da241ce06bf6a40829e7832b3c007a35b348a6246fcaa",
+    "items": 16
+  },
+  {
+    "name": "keep-eight-4",
+    "ok": true,
+    "answerHash": "b1a5661e34e9b31ebd9c28eee8125b1b7b0924fbcb83bba28db040af100c77aa",
+    "requestHash": "6d575e00197e53086ff83184d49ef138b3a9dd85088b7a969f4d22436ee7d545",
+    "items": 17
+  },
+  {
+    "name": "keep-eight-5",
+    "ok": true,
+    "answerHash": "b1a5661e34e9b31ebd9c28eee8125b1b7b0924fbcb83bba28db040af100c77aa",
+    "requestHash": "01c62efe456f54bac98d3886deedfb8a05e68b5de4682d8b0ce7d686854c5259",
+    "items": 17
+  },
+  {
+    "name": "keep-eight-6",
+    "ok": true,
+    "answerHash": "b1a5661e34e9b31ebd9c28eee8125b1b7b0924fbcb83bba28db040af100c77aa",
+    "requestHash": "080f5952db4cb6a6f6c165311ff8f204f3c8d77c0d8c168cd96d4d2e3ebc3748",
+    "items": 18
+  },
+  {
+    "name": "keep-eight-7",
+    "ok": true,
+    "answerHash": "b1a5661e34e9b31ebd9c28eee8125b1b7b0924fbcb83bba28db040af100c77aa",
+    "requestHash": "04a4964593091c623faf3d28ad48349c980c3cd4679ce31f26cf9d2edcb3e4a7",
+    "items": 17
+  },
+  {
+    "name": "keep-eight-8",
+    "ok": true,
+    "answerHash": "b1a5661e34e9b31ebd9c28eee8125b1b7b0924fbcb83bba28db040af100c77aa",
+    "requestHash": "46a81ecc68ec0f3a2cbf10eec9ba672b42909c28f6ced0980ca5c0ee76d49c71",
+    "items": 17
+  },
+  {
+    "name": "keep-eight-9",
+    "ok": true,
+    "answerHash": "b1a5661e34e9b31ebd9c28eee8125b1b7b0924fbcb83bba28db040af100c77aa",
+    "requestHash": "345902dd5f0fdaf994e91467e81b95d4876571cef3b34a1238047007cd71c7ee",
+    "items": 17
+  },
+  {
+    "name": "keep-eight-10",
+    "ok": true,
+    "answerHash": "b1a5661e34e9b31ebd9c28eee8125b1b7b0924fbcb83bba28db040af100c77aa",
+    "requestHash": "f72a8fdfc0382d559f42bbf5e9f369d51bf447de05a523232819d85bfbdd8cd0",
+    "items": 17
+  },
+  {
+    "name": "unicode-json-budget-0",
+    "ok": true,
+    "answerHash": "b1a5661e34e9b31ebd9c28eee8125b1b7b0924fbcb83bba28db040af100c77aa",
+    "requestHash": "5a1c8ba744804d2b6eeae45998af1f8211bbfcfb1c35f16b63f8107322554d4b",
+    "items": 17
+  },
+  {
+    "name": "unicode-json-budget-1",
+    "ok": true,
+    "answerHash": "b1a5661e34e9b31ebd9c28eee8125b1b7b0924fbcb83bba28db040af100c77aa",
+    "requestHash": "a739976ef774ac076d3031de56eddbe9aee5b58f0605e42edb14c760e05a28fa",
+    "items": 17
+  },
+  {
+    "name": "unicode-json-budget-2",
+    "ok": true,
+    "answerHash": "b1a5661e34e9b31ebd9c28eee8125b1b7b0924fbcb83bba28db040af100c77aa",
+    "requestHash": "b7bbbd20e77907b13a0bd11ea645e62ec7f5cbe5a69183db00dca8e0199c5a35",
+    "items": 17
+  },
+  {
+    "name": "unicode-json-budget-3",
+    "ok": true,
+    "answerHash": "b1a5661e34e9b31ebd9c28eee8125b1b7b0924fbcb83bba28db040af100c77aa",
+    "requestHash": "bf0859536f16adba5c923fb06cbcfa04dbc0da3695fb0205daac31a27ab68740",
+    "items": 17
+  },
+  {
+    "name": "unicode-json-budget-4",
+    "ok": true,
+    "answerHash": "b1a5661e34e9b31ebd9c28eee8125b1b7b0924fbcb83bba28db040af100c77aa",
+    "requestHash": "e27f8a387902fc4412bf7e9062530840aa02cdb8f81a5010a45dedca99837a2a",
+    "items": 13
+  },
+  {
+    "name": "unicode-json-budget-5",
+    "ok": true,
+    "answerHash": "b1a5661e34e9b31ebd9c28eee8125b1b7b0924fbcb83bba28db040af100c77aa",
+    "requestHash": "194798f8ca6b051c520a7d8c8b92b671c5b0c62f963acee1a18bacd6504e0133",
+    "items": 9
+  },
+  {
+    "name": "oversize-single-turn",
+    "ok": true,
+    "answerHash": "7a2881000f9f082e095bc3b60ea70f711866b5fed9a87efb8c36389cb47efa30",
+    "requestHash": "c44c80697ce27fb07b2f1585443b2f4d8dddd5b5f85e1b1ca310523e3c7e6469",
+    "items": 9
+  },
+  {
+    "name": "after-oversize",
+    "ok": true,
+    "answerHash": "b1a5661e34e9b31ebd9c28eee8125b1b7b0924fbcb83bba28db040af100c77aa",
+    "requestHash": "ca28671e0c278cebfa0690db54b96a363ac3a64ebcd3f3924b4c509442836b94",
+    "items": 1
+  },
+  {
+    "name": "invalid-long-input",
+    "ok": false,
+    "answerHash": "12ae32cb1ec02d01eda3581b127c1fee3b0dc53572ed6baf239721a03d82e126",
+    "requestHash": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+    "items": 0
+  },
+  {
+    "name": "after-invalid",
+    "ok": true,
+    "answerHash": "b1a5661e34e9b31ebd9c28eee8125b1b7b0924fbcb83bba28db040af100c77aa",
+    "requestHash": "b842662aaa58748e8575fd135a304669e36af66cb7915523359b2c44cc44ec4a",
+    "items": 3
+  },
+  {
+    "name": "long-sse-event",
+    "ok": false,
+    "answerHash": "12ae32cb1ec02d01eda3581b127c1fee3b0dc53572ed6baf239721a03d82e126",
+    "requestHash": "a6f9a96fb107fff746856a1267be74650d1de46350bf9cd725d3d5af576b751c",
+    "items": 5
+  },
+  {
+    "name": "malformed-delta",
+    "ok": false,
+    "answerHash": "12ae32cb1ec02d01eda3581b127c1fee3b0dc53572ed6baf239721a03d82e126",
+    "requestHash": "dcd640bfb65ffe499f8df8e8eb7b9a2ec8c9046ad05bf1fc4b166b87352fedc0",
+    "items": 6
+  },
+  {
+    "name": "phase-limit",
+    "ok": false,
+    "answerHash": "12ae32cb1ec02d01eda3581b127c1fee3b0dc53572ed6baf239721a03d82e126",
+    "requestHash": "13e8d4a927111275015e5b178207551dff4072be48f7a7d4b9b700d8248db6fe",
+    "items": 7
+  },
+  {
+    "name": "released-phase",
+    "ok": true,
+    "answerHash": "b1a5661e34e9b31ebd9c28eee8125b1b7b0924fbcb83bba28db040af100c77aa",
+    "requestHash": "ab849d53e2a80f4e1a5bf78c557fc7d8da300abc03169bc7b7fc7c0ff7df804a",
+    "items": 8
+  },
+  {
+    "name": "recover-again",
+    "ok": true,
+    "answerHash": "b1a5661e34e9b31ebd9c28eee8125b1b7b0924fbcb83bba28db040af100c77aa",
+    "requestHash": "94920a88b0882adfd2dac37ea5ef0a0852add17f8303aa00433aa40e5e66ae14",
+    "items": 10
+  }
+]

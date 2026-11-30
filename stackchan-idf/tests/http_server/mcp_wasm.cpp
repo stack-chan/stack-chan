@@ -1,3 +1,8 @@
+#include "../../../host/runtime/responses_text.hpp"
+#ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
+#endif
 #include "../../main/mod_server_json.hpp"
 #include "../../main/stackchan_koe.hpp"
 #include "../../main/stackchan_mod_server.hpp"
@@ -29,6 +34,12 @@ struct Host {
     std::vector<std::string> turns;
     static int32_t call(void* self, uint32_t op, uint8_t* data, uint32_t n) {
         auto& h = *static_cast<Host*>(self);
+        if (op == SC_TEXT_RECEIVE)
+            return stackchan::responses::receive(data, n, [&](uint8_t* buffer, uint32_t cap) {
+                return call(self, SC_HTTP_READ, buffer, cap);
+            });
+        if (op >= SC_TEXT_PREPARE && op <= SC_TEXT_FINISH)
+            return stackchan::responses::transform(op, data, n);
         if (op == SC_SERVER_JSON_SELECT)
             return modServerJson(data, n);
         if ((op >= SC_SERVER_OPEN && op <= SC_SERVER_ADDRESS) || op == SC_SERVER_ROUTE_RESERVE)
@@ -60,12 +71,13 @@ struct Host {
                 return SC_IO;
             r->status = 200;
             h.provider =
-                R"({"id":"reply1","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"こんにちは"}]}]})";
+                R"(data: {"type":"response.completed","response":{"id":"reply1","status":"completed","output":[{"id":"m1","type":"message","role":"assistant","content":[{"type":"output_text","text":"こんにちは"}]}]}})"
+                "\r\n\r\n";
             return SC_OK;
         }
         if (op == SC_HTTP_READ) {
             auto* r = reinterpret_cast<sc_http_read*>(data);
-            r->count = std::min<size_t>(h.provider.size(), n - sizeof(*r));
+            r->count = std::min<size_t>(h.provider.size(), std::min<size_t>(7, n - sizeof(*r)));
             std::memcpy(data + sizeof(*r), h.provider.data(), r->count);
             h.provider.erase(0, r->count);
             return SC_OK;
@@ -115,6 +127,36 @@ struct Host {
     }
 };
 int main(int argc, char** argv) {
+    if (argc == 3 && std::string(argv[1]) == "--transform") {
+#ifdef _WIN32
+        _setmode(_fileno(stdin), _O_BINARY);
+        _setmode(_fileno(stdout), _O_BINARY);
+#endif
+        std::vector<uint8_t> data(sizeof(sc_text_parts) + SC_TEXT_PACKET_BYTES);
+        auto count = std::fread(data.data(), 1, data.size(), stdin);
+        if (std::stoul(argv[2]) == SC_TEXT_RECEIVE) {
+            size_t at = 0;
+            uint8_t result[SC_TEXT_EVENT_BYTES];
+            int32_t n =
+                stackchan::responses::receive(result, sizeof(result), [&](uint8_t* buffer, uint32_t cap) {
+                    auto* header = reinterpret_cast<sc_http_read*>(buffer);
+                    header->count = std::min({size_t(11), count - at, cap - sizeof(*header)});
+                    std::memcpy(buffer + sizeof(*header), data.data() + at, header->count);
+                    at += header->count;
+                    return SC_OK;
+                });
+            std::fwrite(&n, 1, sizeof(n), stdout);
+            if (n > 0)
+                std::fwrite(result, 1, n, stdout);
+            return 0;
+        }
+        if (stackchan::responses::transform(std::stoul(argv[2]), data.data(), count) != SC_OK)
+            return 1;
+        sc_text_parts h;
+        std::memcpy(&h, data.data(), sizeof(h));
+        std::fwrite(data.data(), 1, sizeof(h) + h.sizes[0] + h.sizes[1], stdout);
+        return 0;
+    }
     assert(argc == 3);
     std::ifstream file(argv[1], std::ios::binary);
     std::vector<uint8_t> contents{std::istreambuf_iterator<char>(file), {}};
@@ -192,7 +234,10 @@ int main(int argc, char** argv) {
     assert(rpc("expression=1", 200, "", "/face") == "OK" && host.emotion == 3);
     assert(rpc("text=hello", 200, "", "/chat") == "こんにちは");
     assert(rpc("text=again", 200, "", "/chat") == "こんにちは" && host.turns.size() == 2);
-    assert(host.turns[1].find("previous_response_id") != std::string::npos);
+    assert(host.turns[1].find("previous_response_id") == std::string::npos);
+    assert(host.turns[1].find("\"store\":false") != std::string::npos &&
+           host.turns[1].find("\"stream\":true") != std::string::npos);
+    assert(host.turns[1].find("\"id\":\"m1\"") != std::string::npos);
     for (unsigned failure : {0u, 1u, 2u}) {
         host.failProvider = failure == 1;
         host.failSpeech = failure == 2;

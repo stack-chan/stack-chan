@@ -1,3 +1,4 @@
+import {spawnSync} from 'node:child_process';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -47,6 +48,15 @@ async function launch(file, options={}) {
             const text=(start,len)=>decoder.decode(bytes.slice(start,start+len));
             const cstring=(start,len)=>text(start,len).split('\0')[0];
             switch(op) {
+            case 461: {
+                const read=spawnSync(process.argv[4],['--transform','461'],{input:provider});
+                assert.equal(read.status,0);const n=read.stdout.readInt32LE(0);
+                if(n>0)bytes.set(read.stdout.subarray(4));return n;
+            }
+            case 460: case 462: {
+                const result=spawnSync(process.argv[4],['--transform',String(op)],{input:bytes,maxBuffer:512*1024});
+                assert.equal(result.status,0,String(result.stderr));bytes.set(result.stdout);return 0;
+            }
             case 220: if(options.openError) return -3;assert.equal(live,false);live=true;assert.equal(get(0),8080);max=get(4);set(8,123);return 0;
             case 221:
                 assert.equal(get(0),123);bytes.fill(0); if(!pending) return 0;
@@ -87,7 +97,8 @@ async function launch(file, options={}) {
                 assert.equal(url,'https://api.openai.com/v1/responses');
                 assert.equal(text(24+get(4)+get(8),get(12)),'Bearer fixture-key');
                 outgoing.push(JSON.parse(text(24+get(4)+get(8)+get(12),get(16))));
-                provider=encoder.encode(JSON.stringify({id:"response-"+outgoing.length,output:[{type:'reasoning'},{content:[{type:'output_text',text:'こんにちは🌟'}]}]}));
+                const response={id:"response-"+outgoing.length,status:"completed",output:[{type:'reasoning',id:'r'},{type:'message',id:'m',role:'assistant',content:[{type:'output_text',text:'こんにちは🌟'}]}]};
+                provider=encoder.encode('data: '+JSON.stringify({type:'response.completed',response})+'\r\n\r\n');
                 providerOffset=0;set(20,200);return 0;
             }
             case 22: {const value=provider.slice(providerOffset,providerOffset+11);providerOffset+=value.length;set(0,value.length);bytes.set(value,4);return 0;}
@@ -165,7 +176,12 @@ try {
     assert.equal(await(await post('/chat',{text:'hello'})).text(),'問題が発生しました');
     ai.prefs.set('ai.token','fixture-key');
     for(const text of ['一言目','二言目']) assert.equal(await(await post('/chat',{text})).text(),'こんにちは🌟');
-    assert.deepEqual(ai.outgoing[1].input.map(m=>m.content),['二言目']);assert.equal(ai.outgoing[1].previous_response_id,'response-1');assert.equal(ai.outgoing[1].store,true);
+    const defaults=JSON.parse(fs.readFileSync(new URL("./responses_text/original-model.json",import.meta.url)));
+    assert.equal(ai.outgoing[1].model,defaults.model);assert.equal(ai.outgoing[1].instructions,defaults.instructions);
+    assert.equal(ai.outgoing[1].store,false);assert.equal(ai.outgoing[1].stream,true);
+    assert.equal('previous_response_id' in ai.outgoing[1],false);
+    assert.deepEqual(ai.outgoing[1].input.filter(x=>x.role==='user').map(x=>x.content[0].text),['hello','一言目','二言目']);
+    assert.deepEqual(ai.outgoing[1].input.find(x=>x.type==='reasoning'),{type:'reasoning',id:'r'});
     assert.equal((await ai.request('/speech',{method:'POST',body:'x'.repeat(16385)})).status,413);
     assert.equal((await ai.request('/unknown')).status,404);
 } finally {await ai.close();}

@@ -1,5 +1,6 @@
 #include "stackchan_mod_installed.hpp"
 #include "../../host/runtime/dynamixel.hpp"
+#include "../../host/runtime/responses_text.hpp"
 #include "../../host/runtime/rs30x_pan.hpp"
 #include "../sdk/include/stackchan/beacon_abi.h"
 #include "../sdk/include/stackchan/dnssd_abi.h"
@@ -650,6 +651,12 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
         std::memcpy(data, &request, sizeof(request));
         return SC_OK;
     }
+    case SC_TEXT_RECEIVE:
+        return stackchan::responses::receive(
+            data, size, [this](uint8_t* buffer, uint32_t n) { return http_.read(buffer, n); });
+    case SC_TEXT_PREPARE:
+    case SC_TEXT_FINISH:
+        return stackchan::responses::transform(op, data, size);
     case SC_SERVER_JSON_SELECT:
         return modServerJson(data, size);
     case SC_SERVER_ROUTE_RESERVE:

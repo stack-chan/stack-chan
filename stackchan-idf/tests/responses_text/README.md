@@ -1,0 +1,5 @@
+# Responses text oracle
+
+The recorded values in `original.json` come from the original Responses transport, agent and text-turn helper in revision `c8fc50f1`. The oracle runs these modules against the same local input and streamed provider events as the installed Wasm guest. A SHA-256 digest covers each full parsed request, including every message and provider item. A separate digest covers the final text. Failed turns compare the request and failure outcome. No external model call is made.
+
+Run CTest with `-R responses-text-oracle` in the native installed MOD build. To regenerate the reference with Node 24, use `node --experimental-transform-types oracle.mjs --original /absolute/path/to/the/git/repository` from this directory. The generator resolves the original project aliases and supplies the Moddable string/ArrayBuffer conversions. The inputs cover UTF-8 split after every byte, CRLF, multiple data lines, commentary, refusals, incomplete output, a failed HTTP request, a truncated stream, function calls with zero allowed rounds, successful later requests and the two history limits.

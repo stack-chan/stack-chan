@@ -129,7 +129,7 @@ add_test(NAME wifi-setup COMMAND wifi_setup_test)
 
 add_executable(mcp_wasm_test "${root}/tests/http_server/mcp_wasm.cpp" "${root}/main/stackchan_mod_server.cpp"
     "${components}/mod_loader/mod_loader.cpp")
-target_compile_features(mcp_wasm_test PRIVATE cxx_std_17)
+target_compile_features(mcp_wasm_test PRIVATE cxx_std_20)
 target_include_directories(mcp_wasm_test PRIVATE "${root}/tests/http_server/ports" "${root}/sdk/include"
     "${components}/mod_loader/include" "${root}/.wasm3/source")
 set(web_voice "${root}/../firmware/vendor/stackchan-voice")
@@ -153,7 +153,7 @@ set_tests_properties(mcp-wasm3 PROPERTIES FIXTURES_REQUIRED "mcp_package;ai_stac
 find_program(HTTP_SERVICE_NODE node)
 if(HTTP_SERVICE_NODE)
     add_test(NAME http-services-loopback COMMAND "${HTTP_SERVICE_NODE}" "${root}/tests/http_services_loopback.mjs"
-        "${CMAKE_CURRENT_BINARY_DIR}/mcp.scmod" "${CMAKE_CURRENT_BINARY_DIR}/ai_stackchan_api.scmod")
+        "${CMAKE_CURRENT_BINARY_DIR}/mcp.scmod" "${CMAKE_CURRENT_BINARY_DIR}/ai_stackchan_api.scmod" $<TARGET_FILE:mcp_wasm_test>)
     set_tests_properties(http-services-loopback PROPERTIES FIXTURES_REQUIRED "mcp_package;ai_stackchan_api_package")
 endif()
 
@@ -272,3 +272,21 @@ set_tests_properties(package-dynamixel-baud PROPERTIES FIXTURES_SETUP dxl_baud_p
 add_test(NAME dynamixel-baud-uart COMMAND dynamixel_uart_test "${CMAKE_CURRENT_BINARY_DIR}/test-dynamixel-baud.scmod"
     "${root}/packages/dynamixel/original_baud_uart.txt")
 set_tests_properties(dynamixel-baud-uart PROPERTIES FIXTURES_REQUIRED dxl_baud_package)
+
+if(HTTP_SERVICE_NODE)
+    add_executable(responses_text_runner "${root}/tests/responses_text/runner.cpp" "${components}/mod_loader/mod_loader.cpp")
+    target_compile_features(responses_text_runner PRIVATE cxx_std_20)
+    target_include_directories(responses_text_runner PRIVATE "${components}/mod_loader/include" "${root}/.wasm3/source" "${root}/sdk/include")
+    target_link_libraries(responses_text_runner PRIVATE m3)
+    if(MSVC)
+        target_compile_options(responses_text_runner PRIVATE /UNDEBUG)
+    else()
+        target_compile_options(responses_text_runner PRIVATE -UNDEBUG)
+    endif()
+    add_test(NAME package-responses-oracle COMMAND "${Python3_EXECUTABLE}" "${root}/tools/mod.py" build
+        "${root}/tests/responses_text/guest.cpp" -o "${CMAKE_CURRENT_BINARY_DIR}/responses-oracle.scmod")
+    set_tests_properties(package-responses-oracle PROPERTIES FIXTURES_SETUP responses_oracle)
+    add_test(NAME responses-text-oracle COMMAND "${HTTP_SERVICE_NODE}" "${root}/tests/responses_text/oracle.mjs"
+        $<TARGET_FILE:responses_text_runner> "${CMAKE_CURRENT_BINARY_DIR}/responses-oracle.scmod")
+    set_tests_properties(responses-text-oracle PROPERTIES FIXTURES_REQUIRED responses_oracle)
+endif()

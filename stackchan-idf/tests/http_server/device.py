@@ -131,16 +131,32 @@ def concurrent(board, bind):
             if not 0 < count <= 16384:
                 self.send_error(400)
                 return
-            hits.append(json.loads(self.rfile.read(count))["input"][-1]["content"])
+            hits.append(json.loads(self.rfile.read(count))["input"][-1]["content"][0]["text"])
             entered.set()
             if not release.wait(10) or failure:
                 self.send_error(503)
                 return
-            data = json.dumps(
-                dict(id="local", output=[dict(content=[dict(type="output_text", text=PHRASE)])])
+            response = {
+                "id": "local",
+                "status": "completed",
+                "output": [
+                    {
+                        "id": "message",
+                        "type": "message",
+                        "role": "assistant",
+                        "content": [{"type": "output_text", "text": PHRASE}],
+                    }
+                ],
+            }
+            data = (
+                "data: "
+                + json.dumps(
+                    {"type": "response.completed", "response": response}, ensure_ascii=False
+                )
+                + "\r\n\r\n"
             ).encode()
             self.send_response(200)
-            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Type", "text/event-stream")
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
             self.wfile.write(data)

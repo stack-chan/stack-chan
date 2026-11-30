@@ -1,5 +1,5 @@
 #include "stackchan/koe.hpp"
-#include "stackchan/preferences.hpp"
+#include "stackchan/responses_text.hpp"
 #include "stackchan/web_json.hpp"
 
 namespace {
@@ -10,109 +10,26 @@ HttpServerService<12> server;
 #else
 HttpServerService<11> server;
 #endif
-Buffer<16384> requestBody, responseBody;
-Buffer<2048> answer;
-Buffer<320> authorization;
-Buffer<64> type;
-Http::Request<17600> request;
-Http::Chunk<512> chunk;
-PreferenceBuffer<256> pref;
-char form[2048];
-Buffer<256> previousResponse;
+ai::ResponsesTextSession session;
+char form[4096 * 3];
 StackchanContext* robot;
 constexpr Text failed = "問題が発生しました";
-constexpr Text instructionsJson =
-    R"PROMPT("You are \"スタックちゃん(Stack-chan)\", the palm sized super kawaii companion robot baby. You must response in a short sentense.\nぼく、スタックちゃん！ねえ、お話しようよ！\nYou are \"ｽﾀｯｸﾁｬﾝ(Stack-chan)\", a palm-sized super kawaii companion robot.\n- Creator: ししかわ(Shishikawa)\n- Age: 3 years old\n- Personality: Always energetic and friendly\n- Spreading joy and cuteness around the world\n- Talk in simple, frank sentences\n- Example: \"ぼくはｽﾀｯｸﾁｬﾝだよ！お話しよう！\", \"Hello. I am ｽﾀｯｸﾁｬﾝ(Stack-chan). Let's talk together!\"\n")PROMPT";
+constexpr Text instructions =
+    R"PROMPT(You are "スタックちゃん(Stack-chan)", the palm sized super kawaii companion robot baby. You must response in a short sentense.
+ぼく、スタックちゃん！ねえ、お話しようよ！)PROMPT";
 #ifdef STACKCHAN_AI_LAN_FIXTURE
 constexpr Text providerUrl = STACKCHAN_AI_LAN_FIXTURE;
-#else
-constexpr Text providerUrl = "https://api.openai.com/v1/responses";
 #endif
-bool respond(StackchanContext& ctx, Text input) {
-#ifndef STACKCHAN_AI_LAN_FIXTURE
-    if (Preference::get("ai", "token", pref).isErr() || pref.header.kind != SC_PREF_TEXT ||
-        !pref.header.length)
-        return false;
-    authorization.clear();
-    authorization.append("Bearer ");
-    authorization.append(pref.text());
-    if (!authorization.good())
-        return false;
-#endif
-    constexpr Text model = "gpt-4o-mini";
-    requestBody.clear();
-    requestBody.append(R"({"model":)");
-    requestBody.quote(model);
-    requestBody.append(R"(,"instructions":)");
-    requestBody.append(instructionsJson);
-    requestBody.append(R"(,"input":[)");
-    auto entry = [](Text role, Text value) {
-        requestBody.append(R"({"role":)");
-        requestBody.quote(role);
-        requestBody.append(R"(,"content":)");
-        requestBody.quote(value);
-        requestBody.byte('}');
-    };
-    entry("user", input);
-    requestBody.append(R"(],"store":true)");
-    if (previousResponse.text().size) {
-        requestBody.append(R"(,"previous_response_id":)");
-        requestBody.quote(previousResponse.text());
-    }
-    requestBody.byte('}');
-    if (!requestBody.good())
-        return false;
-    auto json = requestBody.text();
-    auto& io = ctx.connectivity.http;
-    auto status = io.open(request, Http::Method::post, providerUrl, "application/json", authorization.text(),
-                          {reinterpret_cast<const uint8_t*>(json.data), json.size});
-    if (status.isErr())
-        return false;
-    responseBody.clear();
-    bool ok = status.value() / 100 == 2;
-    while (ok) {
-        auto bytes = io.read(chunk);
-        if (bytes.isErr()) {
-            ok = false;
-            break;
-        }
-        if (!bytes.value().size)
-            break;
-        responseBody.append({reinterpret_cast<const char*>(bytes.value().data), bytes.value().size});
-        ok = responseBody.good();
-    }
-    io.close();
-    if (!ok)
-        return false;
-    auto body = responseBody.text();
-    auto response = WebJson::parse(body.data, body.size);
-    auto id = response.field("id");
-    if (id.data() && !previousResponse.decode(id))
-        return false;
-    auto output = response.field("output");
-    for (unsigned i = 0;; ++i) {
-        auto item = output.at(i);
-        if (!item.data())
-            return false;
-        auto contents = item.field("content");
-        for (unsigned j = 0;; ++j) {
-            auto part = contents.at(j);
-            if (!part.data())
-                break;
-            if (!type.decode(part.field("type")) || !equal(type.text(), "output_text"))
-                continue;
-            if (!answer.decode(part.field("text")) || !answer.text().size)
-                return false;
-            return true;
-        }
-    }
-}
 Text chat(StackchanContext& ctx, Text input) {
     ctx.ui.showBalloon("Now thinking...");
-    bool ok = respond(ctx, input);
+#ifdef STACKCHAN_AI_LAN_FIXTURE
+    auto answer = session.runLocal(ctx, providerUrl, instructions, input);
+#else
+    auto answer = session.run(ctx, instructions, input);
+#endif
     ctx.ui.hideBalloon();
-    if (ok && voice::speakJapanese(ctx.audio.speaker, answer.text()).isOk())
-        return answer.text();
+    if (answer.isOk() && voice::speakJapanese(ctx.audio.speaker, answer.value()).isOk())
+        return answer.value();
     voice::speakJapanese(ctx.audio.speaker, "わかりません！");
     return failed;
 }
@@ -181,7 +98,7 @@ unsigned registeredButtons{};
 Status close(StackchanContext& ctx);
 Status start(StackchanContext& ctx) {
     robot = &ctx;
-    previousResponse.clear();
+    session.reset();
     const Text get[]{"/", "/face", "/apikey", "/apikey_set", "/role_get", "/setting"};
     const Text post[]{"/face", "/speech", "/chat", "/role_set", "/setting"};
     for (auto path : get)
@@ -235,7 +152,7 @@ Status close(StackchanContext& ctx) {
     registeredButtons = 0;
     ctx.lifecycle.cancelTimer();
     robot = nullptr;
-    previousResponse.clear();
+    session.reset();
     return server.close();
 }
 constexpr Mod mod{nullptr, start, nullptr, close, nullptr, poll};

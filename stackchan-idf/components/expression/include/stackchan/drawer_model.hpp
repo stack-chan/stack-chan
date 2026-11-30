@@ -6,6 +6,7 @@
 #include "stackchan/expression.hpp"
 #include "stackchan/localization.hpp"
 #include "stackchan/mini_canvas.hpp"
+#include "stackchan/thumbnail_image.hpp"
 #include <array>
 #include <cstddef>
 #include <memory>
@@ -17,6 +18,8 @@ enum class FaceBarButton : uint8_t { none, apps, menu };
 struct WidgetTree {
     std::array<sc_widget, SC_WIDGET_LIMIT> nodes{};
     uint16_t count{};
+    uint16_t imageNode{};
+    uint32_t imageRevision{};
 };
 inline constexpr std::string_view miniAppIcon(uint8_t icon) {
     constexpr std::string_view names[]{"play",    "play",  "apps",     "back",     "camera",     "check",
@@ -61,6 +64,7 @@ class DrawerModel {
     mutable std::mutex lock_;
     DrawerSnapshot state_;
     std::unique_ptr<WidgetTree> widgets_;
+    std::unique_ptr<thumbnail::Image> thumbnail_;
     struct Password {
         char bytes[65]{};
         uint16_t node{};
@@ -102,6 +106,8 @@ class DrawerModel {
     bool setButtonColor(const sc_widget_button_color& change);
     bool setScrollChildTop(const sc_widget_child_top& change);
     bool copyWidgets(uint32_t session, uint32_t revision, WidgetTree& out) const;
+    bool setThumbnail(uint32_t session, uint16_t id, const thumbnail::Image&);
+    bool copyThumbnail(uint32_t session, uint32_t revision, thumbnail::Image&) const;
     bool setWidgetSlider(const sc_widget& node);
     bool trackingMain(uint32_t session) const;
     bool widgetSlider(uint32_t session, uint16_t id) const;

@@ -2,7 +2,7 @@
 
 Build the two-player MOD from `stackchan-idf` with `python packages/media_player/build.py -o build/media-player.scmod`. Open Podcast or WebRadio from the app list and select Play. Returning to the face keeps the stream running. Starting the other player releases the previous stream. The volume Drawer offers four presets and shows the saved percentage. Look Around starts when its Drawer toggle is enabled.
 
-Podcast uses the existing C++ RSS reader and episode controls. WebRadio uses the eight stations from the standalone radio MOD. The combined MOD requires the secondary HTTP response channel for RSS. Artwork download and image display are pending.
+Podcast uses the RSS reader and episode controls. It tries the selected episode's JPEG artwork first, then the feed's artwork, and renders a 64 × 64 RGB565 thumbnail. Changing the selection cancels the previous lookup. The secondary HTTP channel lets RSS load during radio playback. Media GETs follow up to five redirects and reject redirects from HTTPS to HTTP. WebRadio uses the eight stations from the standalone radio MOD.
 
 The Podcast and WebRadio players, episode list and station list use SDK widgets rendered by LVGL. To compare the English and Japanese layouts with the original XS frames, build `installed_mod_test` with `STACKCHAN_LVGL_SOURCE` and build the tests in `packages/podcast/tests`. Run the Podcast test suite with `STACKCHAN_MEDIA_RENDERER` set to the absolute path of that `installed_mod_test` executable. The comparison covers every pixel in the 320 × 196 application area beneath the AppBar.
 

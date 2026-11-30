@@ -2,7 +2,9 @@
 #include <cstring>
 #include <esp_crt_bundle.h>
 #include <esp_http_client.h>
+#include <new>
 #include <string>
+#include <strings.h>
 #if CONFIG_STACKCHAN_TRACE_PLAYBACK_RENDER
 #include <atomic>
 namespace {
@@ -56,6 +58,20 @@ int32_t ModHttpStream::open(uint8_t* data, uint32_t size) {
     cfg.timeout_ms = request.method ? 30000 : 10000;
     cfg.buffer_size = 8192;
     cfg.disable_auto_redirect = true;
+    if (!request.method && authorization.empty()) {
+        cfg.user_data = this;
+        cfg.event_handler = [](esp_http_client_event_t* event) {
+            auto& stream = *static_cast<ModHttpStream*>(event->user_data);
+            if (stream.openingUrl_ && event->event_id == HTTP_EVENT_ON_HEADER && event->header_key &&
+                event->header_value && !strcasecmp(event->header_key, "Location")) {
+                stream.redirect_.reset(new (std::nothrow) stackchan::media::Url);
+                if (stream.redirect_ &&
+                    !stream.redirect_->resolve(event->header_value, stream.openingUrl_, true))
+                    stream.redirect_.reset();
+            }
+            return ESP_OK;
+        };
+    }
     cfg.crt_bundle_attach = esp_crt_bundle_attach;
     client_ = esp_http_client_init(&cfg);
     if (!client_) return SC_LIMIT;
@@ -69,9 +85,21 @@ int32_t ModHttpStream::open(uint8_t* data, uint32_t size) {
         if (n <= 0) return fail();
         pos += n;
     }
-    if (esp_http_client_fetch_headers(client_) < 0) return fail();
+    openingUrl_ = url.c_str();
+    const auto headers = esp_http_client_fetch_headers(client_);
+    openingUrl_ = nullptr;
+    if (headers < 0)
+        return fail();
     request.status = esp_http_client_get_status_code(client_);
     std::memcpy(data, &request, sizeof(request));
+    return SC_OK;
+}
+int32_t ModHttpStream::redirectTarget(uint8_t* data, uint32_t size) const {
+    if (!client_ || !redirect_ || !stackchan::media::isRedirect(esp_http_client_get_status_code(client_)))
+        return SC_IO;
+    if (size <= redirect_->size)
+        return SC_LIMIT;
+    std::memcpy(data, redirect_->bytes, redirect_->size + 1);
     return SC_OK;
 }
 
@@ -91,6 +119,8 @@ int32_t ModHttpStream::read(uint8_t* data, uint32_t size) {
 }
 
 void ModHttpStream::close() {
+    openingUrl_ = nullptr;
+    redirect_.reset();
     noteReceiving(false);
     if (client_) {
         esp_http_client_cleanup(client_);

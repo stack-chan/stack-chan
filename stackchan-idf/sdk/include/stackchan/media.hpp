@@ -1,6 +1,7 @@
 #pragma once
-#include "mod.hpp"
 #include "media_abi.h"
+#include "media_get.hpp"
+#include "mod.hpp"
 
 namespace stackchan::media {
 enum class Mode { live, finite };
@@ -21,6 +22,7 @@ struct LivePrebuffer {
 using Prebuffer = LivePrebuffer;
 class MediaPlayer {
     Http http_;
+    Get get_;
     voice::Speaker speaker_;
     Http::Request<2048> request_{};
     Http::Chunk<SC_MEDIA_CHUNK> input_{};
@@ -40,6 +42,7 @@ class MediaPlayer {
         return code == SC_OK ? Status::ok({}) : Status::err(static_cast<sc_status>(code));
     }
     Status release() {
+        get_.reset();
         if (httpOpen_) http_.close();
         if (decoder_) command(SC_MP3_CLOSE);
         httpOpen_ = decoder_ = false;
@@ -80,11 +83,16 @@ class MediaPlayer {
         filled_ = consumed_ = 0;
         priming_ = !seekTo_ && mode_ == bufferedMode_ && prebuffer_;
         inputEnded_ = false;
-        auto started = command(SC_MP3_OPEN);
-        if (started.isErr()) return started;
-        decoder_ = true;
-        auto opened = http_.open(request_, Http::Method::get, {url_, length_});
+        if (!decoder_) {
+            auto started = command(SC_MP3_OPEN);
+            if (started.isErr())
+                return started;
+            decoder_ = true;
+        }
+        auto opened = get_.openHop(http_, request_, {url_, length_});
         if (opened.isErr()) return Status::err(opened.error());
+        if (!opened.value())
+            return Status::ok({});
         httpOpen_ = true;
         if (opened.value() != 200) return Status::err(SC_IO);
         return acquireSpeaker();
@@ -165,7 +173,7 @@ public:
         if (state_ == State::connecting || state_ == State::retrying) {
             auto opened = connect();
             if (opened.isErr()) return fail(opened.error());
-            state_ = State::buffering;
+            state_ = httpOpen_ ? State::buffering : State::connecting;
             return Next::ok(1);
         }
         if (state_ != State::buffering && state_ != State::playing) return Next::ok(0);

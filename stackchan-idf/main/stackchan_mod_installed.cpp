@@ -745,7 +745,16 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
         if (!platform_.rfidCall)
             return SC_UNAVAILABLE;
         return platform_.rfidCall(op, data, size);
+    case SC_ARTWORK_START:
+    case SC_ARTWORK_POLL:
+    case SC_ARTWORK_ATTACH:
+    case SC_ARTWORK_CANCEL:
+        return platform_.artworkCall ? platform_.artworkCall(op, data, size, ctx_.drawer) : SC_UNAVAILABLE;
     case SC_HTTP_OPEN: return http_.open(data,size);
+    case SC_HTTP_REDIRECT_TARGET:
+        return http_.redirectTarget(data, size);
+    case SC_HTTP_SECONDARY_REDIRECT_TARGET:
+        return secondaryHttp_.redirectTarget(data, size);
     case SC_HTTP_SECONDARY_OPEN:
         return secondaryHttp_.open(data, size);
     case SC_HTTP_SECONDARY_READ:

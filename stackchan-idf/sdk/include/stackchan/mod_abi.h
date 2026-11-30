@@ -1,7 +1,8 @@
 #pragma once
-#include <stdint.h>
+#include "artwork_abi.h"
 #include "camera_abi.h"
 #include "input_abi.h"
+#include <stdint.h>
 
 // ABI v1 uses wasm32 little-endian integers and IEEE binary32. Strings are
 // length-delimited UTF-8. The call borrows its buffer until it returns.
@@ -10,6 +11,8 @@ enum sc_operation {
     SC_HTTP_SECONDARY_READ,
     SC_HTTP_SECONDARY_CLOSE,
     SC_MINI_APP_OPEN_WIDGETS,
+    SC_HTTP_REDIRECT_TARGET,
+    SC_HTTP_SECONDARY_REDIRECT_TARGET,
     SC_DNS_CLAIM = 200,
     SC_DNS_ADVERTISE,
     SC_DNS_UPDATE,

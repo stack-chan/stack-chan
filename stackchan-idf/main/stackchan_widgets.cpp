@@ -78,6 +78,9 @@ struct Display::Projection {
     std::array<lv_obj_t*, SC_WIDGET_LIMIT> objects{}, labels{};
     std::array<std::unique_ptr<LauncherIcon>, SC_MINI_ICON_COUNT> icons{};
     expression::WidgetTree tree{};
+    std::unique_ptr<thumbnail::Image> thumbnail;
+    lv_image_dsc_t imageDescriptor{};
+    uint32_t thumbnailRevision{};
     expression::DrawerModel* model{};
     lv_obj_t *field{}, *keyboard{};
     PasswordKeys passwordKeys;
@@ -106,6 +109,8 @@ struct Display::Projection {
             lv_textarea_set_text(field, "");
         if (display)
             lv_display_delete(display);
+        if (thumbnail)
+            lv_image_cache_drop(&imageDescriptor);
         for (auto& icon : icons)
             if (icon)
                 lv_image_cache_drop(&icon->image);
@@ -214,6 +219,11 @@ struct Display::Projection {
                     lv_obj_add_event_cb(obj, drawLevel, LV_EVENT_DRAW_MAIN, nullptr);
                     updateLevel(obj, label, n);
                 }
+            } else if (n.kind == SC_WIDGET_IMAGE64) {
+                auto* image = lv_image_create(obj);
+                if (!image)
+                    return false;
+                lv_obj_set_clickable(image, false);
             } else if (n.kind == SC_WIDGET_ICON) {
                 if (!addIcon(obj, n))
                     return false;
@@ -310,6 +320,21 @@ struct Display::Projection {
                 }
             }
             ++used;
+        }
+        if (tree.imageNode && tree.imageRevision != thumbnailRevision) {
+            if (!thumbnail)
+                thumbnail.reset(new (std::nothrow) thumbnail::Image);
+            if (!thumbnail || !model->copyThumbnail(session, tree.imageRevision, *thumbnail))
+                return false;
+            imageDescriptor.header.magic = LV_IMAGE_HEADER_MAGIC;
+            imageDescriptor.header.cf = LV_COLOR_FORMAT_RGB565;
+            imageDescriptor.header.w = imageDescriptor.header.h = 64;
+            imageDescriptor.header.stride = 128;
+            imageDescriptor.data_size = sizeof(thumbnail->pixels);
+            imageDescriptor.data = reinterpret_cast<const uint8_t*>(thumbnail->pixels);
+            lv_image_cache_drop(&imageDescriptor);
+            lv_image_set_src(lv_obj_get_child(objects[tree.imageNode - 1], 0), &imageDescriptor);
+            thumbnailRevision = tree.imageRevision;
         }
         lv_obj_update_layout(root);
         return true;

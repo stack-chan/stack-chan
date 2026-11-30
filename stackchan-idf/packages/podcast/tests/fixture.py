@@ -1,4 +1,5 @@
 """Serve local MP3 and RSS fixtures or run both MODs in the metered Wasm3 host."""
+
 import argparse
 import http.server
 import json
@@ -12,6 +13,17 @@ from functools import partial
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
+
+
+class MediaFiles(http.server.SimpleHTTPRequestHandler):
+    def do_GET(self):
+        if self.path == "/shows/current":
+            self.send_response(302)
+            self.send_header("Location", "../feed.xml#ignored")
+            self.end_headers()
+            return
+        super().do_GET()
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -51,20 +63,37 @@ def main():
             ],
             check=True,
         )
-        server = http.server.ThreadingHTTPServer((args.bind, args.port),
-            partial(http.server.SimpleHTTPRequestHandler, directory=str(folder)))
+        server = http.server.ThreadingHTTPServer(
+            (args.bind, args.port), partial(MediaFiles, directory=str(folder))
+        )
         base = f"http://{args.bind}:{server.server_port}/"
         entries = []
         for n in range(1, 7):
             name = f"episode{n}.mp3"
             os.link(audio, folder / name)
-            item = (f'<item><title>Episode {n} &amp; Guests</title><guid>#{n}</guid>'
-                    f'<enclosure type="audio/mpeg" url="{base}{name}"/><itunes:duration>00:03</itunes:duration></item>')
+            item = (
+                f"<item><title>Episode {n} &amp; Guests</title><guid>#{n}</guid>"
+                f'<enclosure type="audio/mpeg" url="{base}{name}"/><itunes:duration>00:03</itunes:duration></item>'
+            )
             entries.extend([item, item])
-        entries.insert(3, '<item><title>Ignored video</title><enclosure type="video/mp4" url="v.mp4"/></item>')
-        (folder / "feed.xml").write_text('<rss version="2.0" xmlns:itunes="urn:itunes"><channel>' +
-                                        "".join(entries) + '</channel></rss>', encoding="utf8")
-        for station in ("groovesalad", "dronezone", "deepspaceone", "spacestation", "secretagent", "beatblender", "indiepop"):
+        entries.insert(
+            3, '<item><title>Ignored video</title><enclosure type="video/mp4" url="v.mp4"/></item>'
+        )
+        (folder / "feed.xml").write_text(
+            '<rss version="2.0" xmlns:itunes="urn:itunes"><channel>'
+            + "".join(entries)
+            + "</channel></rss>",
+            encoding="utf8",
+        )
+        for station in (
+            "groovesalad",
+            "dronezone",
+            "deepspaceone",
+            "spacestation",
+            "secretagent",
+            "beatblender",
+            "indiepop",
+        ):
             os.link(audio, folder / f"{station}-128-mp3")
         os.link(audio, folder / "mp3-128")
         for package, define, url in (
@@ -75,7 +104,7 @@ def main():
             directory = ROOT / "packages" / package
             configured = folder / f"{package}.cpp"
             extra = (
-                f"#define STACKCHAN_PODCAST_FEED {json.dumps(base + 'feed.xml')}\n"
+                f"#define STACKCHAN_PODCAST_FEED {json.dumps(base + 'shows/current')}\n"
                 if package == "media_player"
                 else ""
             )
@@ -87,7 +116,9 @@ def main():
             if package != "web_radio":
                 sources.append(ROOT / "packages/podcast/xml/yxml.c")
             output = args.output / f"{package}.scmod"
-            subprocess.run([sys.executable, ROOT/"tools/mod.py","build", *sources, "-o",output],check=True)
+            subprocess.run(
+                [sys.executable, ROOT / "tools/mod.py", "build", *sources, "-o", output], check=True
+            )
         if not args.host:
             print(f"Serving {base} for packages in {args.output}", flush=True)
             server.serve_forever()
@@ -97,7 +128,7 @@ def main():
         try:
             for package in ("podcast", "web_radio", "media_player"):
                 wasm = folder / f"{package}.wasm"
-                wasm.write_bytes((args.output/f"{package}.scmod").read_bytes()[20:])
+                wasm.write_bytes((args.output / f"{package}.scmod").read_bytes()[20:])
                 for locale in ("en", "ja") if package == "media_player" else ("en",):
                     env = os.environ.copy()
                     env["STACKCHAN_MEDIA_LOCALE"] = locale
@@ -111,10 +142,23 @@ def main():
                     )
                     if package == "media_player" and args.renderer:
                         compare_frames(args.renderer, folder, locale)
+            rss = folder / "feed.xml"
+            rss.write_text(
+                rss.read_text()
+                .replace("<channel>", "<channel><itunes:image href='cover.jpg'/>")
+                .replace("<guid>#1</guid>", "<guid>#1</guid><itunes:image href='first.jpg'/>")
+                .replace("<guid>#2</guid>", "<guid>#2</guid><media:thumbnail url='second.jpg'/>")
+            )
+            subprocess.run(
+                [args.host, folder / "media_player.wasm", str(server.server_port), "media_artwork"],
+                check=True,
+                timeout=60,
+            )
         finally:
             server.shutdown()
             server.server_close()
             worker.join()
+
 
 def compare_frames(renderer, folder, locale):
     # Piu createPodcastView / createRadioView, original application content area of 320 x 196.

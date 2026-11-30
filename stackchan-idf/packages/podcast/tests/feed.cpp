@@ -21,4 +21,23 @@ int main() {
     assert(!parse(feed,start+item));
     assert(!parse(feed,start+"<item></channel></rss>"));
     assert(!parse(feed,start+"</channel><channel/></rss>"));
+    feed.reset();
+    assert(feed.base("https://feed.example/shows/2026/rss.xml"));
+    const auto xml =
+        start +
+        "<image><url>../default.jpg</url></image><media:thumbnail url='thumb.jpg'/>"
+        "<itunes:image href='/channel.jpg'/><item><guid>1</guid><enclosure type='audio/mpeg' url='../a.mp3'/>"
+        "<media:content url='wrong' type='audio/mpeg'/><media:content url='../picture.jpg' "
+        "type='image/jpeg'/>"
+        "</item><item><guid>2</guid><enclosure type='audio/mpeg' url='b.mp3'/><itunes:image "
+        "href='/channel.jpg'/></item>" +
+        end;
+    for (char byte : xml)
+        assert(feed.push(reinterpret_cast<const uint8_t*>(&byte), 1));
+    assert(feed.finish() && feed.count == 2);
+    assert(std::string(feed.items[0].url.bytes) == "https://feed.example/shows/a.mp3");
+    assert(std::string(feed.artwork(feed.items[0].artwork)) == "https://feed.example/shows/picture.jpg");
+    assert(std::string(feed.artwork(feed.channelArtwork)) == "https://feed.example/channel.jpg");
+    assert(feed.items[1].artwork == feed.channelArtwork);
+    assert(parse(feed, start + item + end) && !feed.channelArtwork && !feed.items[0].artwork);
 }

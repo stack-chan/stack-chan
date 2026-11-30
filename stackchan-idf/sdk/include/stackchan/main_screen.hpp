@@ -62,6 +62,9 @@ struct MainScreenHandle {
     Result<WidgetHandle> icon(WidgetHandle parent, WidgetRect bounds, Text name) const {
         return createNode(parent, bounds, SC_WIDGET_ICON, 0xffff, name);
     }
+    Result<WidgetHandle> image64(WidgetHandle parent, int16_t x, int16_t y) const {
+        return createNode(parent, {x, y, 64, 64}, SC_WIDGET_IMAGE64, 0, {});
+    }
     Result<WidgetHandle> paragraph(WidgetHandle parent, WidgetRect bounds, Text text, uint16_t ink) const {
         return createNode(parent, bounds, SC_WIDGET_PARAGRAPH, ink, text);
     }

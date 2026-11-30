@@ -2,6 +2,7 @@
 #include "stackchan/drawer_abi.h"
 #include "stackchan/localization.hpp"
 #include "stackchan/localization_abi.h"
+#include "stackchan/media_url.hpp"
 #include "stackchan/mod_loader.hpp"
 #include "stackchan/preference_abi.h"
 #include "stackchan/widget_abi.h"
@@ -19,6 +20,9 @@
 
 namespace {
 struct Host {
+    std::vector<std::string> images;
+    unsigned nextImage{}, image{}, imageState{}, attached{}, cancelled{};
+    uint32_t operation{};
     uint32_t locale{SC_EN};
     Host* secondary{};
     std::vector<std::string> apps;
@@ -82,7 +86,8 @@ struct Host {
     std::string view;
     size_t cursor{},samples{};
     bool http{},leased{},timer{},registered{};
-    bool get(const std::string& url) {
+    std::string redirectTarget;
+    int get(const std::string& url) {
         const auto base = "http://127.0.0.1:" + std::to_string(port);
         assert(url.rfind(base + "/",0)==0);
         auto path=url.substr(base.size());
@@ -98,12 +103,58 @@ struct Host {
         auto split=received.find("\r\n\r\n");
         assert(split!=received.npos && n==0);
         body.assign(received.begin()+split+4,received.end());cursor=0;
-        return received.substr(9,3)=="200";
+        const auto status = std::stoi(received.substr(9, 3));
+        redirectTarget.clear();
+        if (stackchan::media::isRedirect(status)) {
+            const std::string key = "\r\nLocation: ";
+            auto location = received.find(key);
+            if (location != std::string::npos && location < split) {
+                location += key.size();
+                stackchan::media::Url resolved;
+                auto relative = received.substr(location, received.find("\r\n", location) - location);
+                if (resolved.resolve(relative.c_str(), url.c_str(), true))
+                    redirectTarget = resolved.bytes;
+            }
+        }
+        return status;
     }
 };
 int32_t call(void* state,uint32_t op,uint8_t* bytes,uint32_t size) {
     auto& h=*static_cast<Host*>(state);
+    h.operation = op;
     switch (op) {
+    case SC_ARTWORK_START: {
+        assert(!h.image && size > 4);
+        h.images.emplace_back(reinterpret_cast<char*>(bytes + 4), size - 4);
+        h.image = ++h.nextImage;
+        h.imageState = SC_ARTWORK_LOADING;
+        memcpy(bytes, &h.image, 4);
+        return SC_OK;
+    }
+    case SC_ARTWORK_POLL: {
+        sc_artwork_state s;
+        memcpy(&s, bytes, sizeof(s));
+        assert(s.id == h.image);
+        s.state = h.imageState;
+        memcpy(bytes, &s, sizeof(s));
+        return SC_OK;
+    }
+    case SC_ARTWORK_CANCEL: {
+        uint32_t id;
+        memcpy(&id, bytes, 4);
+        assert(id && id == h.image);
+        h.image = 0;
+        ++h.cancelled;
+        return SC_OK;
+    }
+    case SC_ARTWORK_ATTACH: {
+        sc_artwork_attach a;
+        memcpy(&a, bytes, sizeof(a));
+        assert(a.id && a.id == h.image && a.session == h.mainSession && a.node && a.node <= h.widgets.size());
+        assert(h.widgets[a.node - 1].kind == SC_WIDGET_IMAGE64 && h.imageState == SC_ARTWORK_READY);
+        h.attached = a.id;
+        return SC_OK;
+    }
     case SC_MINI_APP_OPEN_WIDGETS: {
         sc_mini_app_view v;
         memcpy(&v, bytes, sizeof(v));
@@ -158,6 +209,13 @@ int32_t call(void* state,uint32_t op,uint8_t* bytes,uint32_t size) {
     }
     case SC_HTTP_SECONDARY_OPEN:
         return call(h.secondary, SC_HTTP_OPEN, bytes, size);
+    case SC_HTTP_SECONDARY_REDIRECT_TARGET:
+        return call(h.secondary, SC_HTTP_REDIRECT_TARGET, bytes, size);
+    case SC_HTTP_REDIRECT_TARGET:
+        if (!h.http || h.redirectTarget.empty() || h.redirectTarget.size() >= size)
+            return SC_IO;
+        std::memcpy(bytes, h.redirectTarget.c_str(), h.redirectTarget.size() + 1);
+        return SC_OK;
     case SC_HTTP_SECONDARY_READ:
         return call(h.secondary, SC_HTTP_READ, bytes, size);
     case SC_HTTP_SECONDARY_CLOSE:
@@ -248,7 +306,7 @@ int32_t call(void* state,uint32_t op,uint8_t* bytes,uint32_t size) {
     case SC_AUDIO_VOLUME: return SC_OK;
     case SC_HTTP_OPEN: {
         assert(!h.http);sc_http_open r;std::memcpy(&r,bytes,sizeof(r));
-        r.status=h.get({reinterpret_cast<char*>(bytes+sizeof(r)),r.url_size})?200:404;
+        r.status = h.get({reinterpret_cast<char*>(bytes + sizeof(r)), r.url_size});
         if (h.shortResponse) {
             // Keep the complete ID3v2 tag and the first complete MPEG frame.
             const auto& bytes = h.body;
@@ -305,12 +363,19 @@ int main(int argc,char** argv) {
     host.port = std::stoi(argv[2]);
     Host secondary{};
     secondary.port = host.port;
-    bool suite = std::string(argv[3]) == "media_player";
+    bool art = std::string(argv[3]) == "media_artwork";
+    bool suite = art || std::string(argv[3]) == "media_player";
     if (suite)
         host.secondary = &secondary;
     stackchan::mod_loader::Module mod;
     assert(mod.open(wasm.data(),wasm.size(),call,&host));
-    auto event=[&](uint32_t kind){if(!mod.event(kind)){fprintf(stderr,"event %u: %s\n",kind,mod.error());abort();}};
+    auto event = [&](uint32_t kind) {
+        if (!mod.event(kind)) {
+            fprintf(stderr, "event %u after op %u bytes %zu PCM %zu paths %zu: %s\n", kind, host.operation,
+                    host.cursor, host.samples, host.paths.size(), mod.error());
+            abort();
+        }
+    };
     auto tick = [&] {
         assert(host.timer);
         host.timer = false;
@@ -351,6 +416,29 @@ int main(int argc,char** argv) {
         assert(false && "tap did not hit an enabled LVGL control");
     };
     event(SC_LAUNCH);event(SC_CONTEXT_CREATED);
+    if (art) {
+        const auto origin = "http://127.0.0.1:" + std::to_string(host.port);
+        event(SC_MINI_APP_CREATE_BASE + 1);
+        while (!host.image)
+            tick();
+        assert(host.images.back() == origin + "/first.jpg");
+        host.imageState = SC_ARTWORK_FAILED;
+        while (host.images.size() < 2)
+            tick();
+        assert(host.images.back() == origin + "/cover.jpg" && host.cancelled == 1);
+        tap(110, 55);
+        tap(40, 85);
+        while (host.images.size() < 3)
+            tick();
+        assert(host.images.back() == origin + "/second.jpg" && host.cancelled == 2 && !host.attached);
+        host.imageState = SC_ARTWORK_READY;
+        tick();
+        finishFrame();
+        assert(host.attached == host.image);
+        event(SC_CLOSE);
+        assert(!host.image && host.cancelled == 3);
+        return 0;
+    }
     if (suite) {
         assert((host.apps == std::vector<std::string>{"podcast", "web-radio"}));
         assert(host.paths.empty() && secondary.paths.empty() && !host.leased && !host.torques && !host.saved);
@@ -386,8 +474,9 @@ int main(int argc,char** argv) {
         event(SC_MINI_APP_CREATE_BASE + 1);
         do {
             tick();
-        } while (secondary.http);
-        assert(secondary.paths.back() == "/feed.xml" && host.leased && host.paths.size() == 1);
+        } while (secondary.http || secondary.paths.size() < 2);
+        assert((secondary.paths == std::vector<std::string>{"/shows/current", "/feed.xml"}));
+        assert(host.leased && host.paths.size() == 1);
         capture("podcast");
         tap(100, 55);
         capture("episodes");

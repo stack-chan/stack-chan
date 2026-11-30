@@ -412,6 +412,7 @@ void DrawerModel::returnToFace() {
     state_.widgetRevision = 0;
     password_.reset();
     widgets_.reset();
+    thumbnail_.reset();
     state_.screen = ScreenKind::face;
     if (state_.opened)
         moveDrawer(false);
@@ -605,6 +606,9 @@ int32_t DrawerModel::createWidget(sc_widget& n) {
     if (background && state_.activeHandle)
         return SC_INVALID;
     const bool icon = n.kind == SC_WIDGET_ICON;
+    const bool image = n.kind == SC_WIDGET_IMAGE64;
+    if (image && (n.bounds.width != thumbnail::width || n.bounds.height != thumbnail::width))
+        return SC_INVALID;
     const bool stencil = n.kind == SC_WIDGET_STENCIL;
     const bool seek = n.kind == SC_WIDGET_SEEK || n.kind == SC_WIDGET_SEEK_DISABLED;
     if (seek && (n.color > 100 || n.bounds.width <= 16 || n.bounds.height < 22))
@@ -629,7 +633,7 @@ int32_t DrawerModel::createWidget(sc_widget& n) {
         return SC_INVALID;
     if (!n.session || n.session != state_.mainSession || n.id || n.kind < SC_WIDGET_CONTAINER ||
         (n.kind > SC_WIDGET_PASSWORD && !sc_widget_is_button(n.kind) && !background && !label && !icon &&
-         !stencil && !seek) ||
+         !image && !stencil && !seek) ||
         (n.kind == SC_WIDGET_SLIDER && (n.color > 100 || n.bounds.width <= 24)) || n.bounds.width <= 0 ||
         n.bounds.height <= 0 || n.bounds.width > 320 ||
         n.bounds.height > (background || state_.fullScreen ? 240 : 196) ||
@@ -692,6 +696,28 @@ bool DrawerModel::copyWidgets(uint32_t session, uint32_t revision, WidgetTree& o
     if (!widgets_ || session != state_.mainSession || revision != state_.widgetRevision)
         return false;
     out = *widgets_;
+    return true;
+}
+bool DrawerModel::setThumbnail(uint32_t session, uint16_t id, const thumbnail::Image& image) {
+    std::lock_guard guard(lock_);
+    if (!widgets_ || session != state_.mainSession || !id || id > widgets_->count ||
+        widgets_->nodes[id - 1].kind != SC_WIDGET_IMAGE64 ||
+        (widgets_->imageNode && widgets_->imageNode != id))
+        return false;
+    if (!thumbnail_)
+        thumbnail_.reset(new (std::nothrow) thumbnail::Image);
+    if (!thumbnail_)
+        return false;
+    *thumbnail_ = image;
+    widgets_->imageNode = id;
+    widgets_->imageRevision = ++state_.widgetRevision;
+    return true;
+}
+bool DrawerModel::copyThumbnail(uint32_t session, uint32_t revision, thumbnail::Image& out) const {
+    std::lock_guard guard(lock_);
+    if (!thumbnail_ || !widgets_ || session != state_.mainSession || revision != widgets_->imageRevision)
+        return false;
+    out = *thumbnail_;
     return true;
 }
 bool DrawerModel::setWidgetSlider(const sc_widget& n) {

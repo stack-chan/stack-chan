@@ -22,6 +22,7 @@ podcast::Feed feed;
 media::Prebuffer prebuffer;
 media::MediaPlayer player(prebuffer, media::Mode::finite);
 Http http;
+media::Get feedGet;
 Http::Request<2048> request{};
 Http::Chunk<32> chunk{};
 unsigned show{}, episode{}, page{}, lastSecond = ~0u;
@@ -144,6 +145,7 @@ void stopFeed() {
 }
 Status load(StackchanContext& ctx) {
     stopFeed();
+    feedGet.reset();
     player.stop();
     feed.reset();
     episode = page = 0;
@@ -169,9 +171,13 @@ Status close(StackchanContext& ctx) {
 }
 uint32_t advance(StackchanContext& ctx) {
     if (fetch == Fetch::start) {
-        auto status = http.open(request, Http::Method::get, shows[show].url);
+        auto status = feedGet.openHop(http, request, shows[show].url);
+        if (status.isOk() && !status.value())
+            return 1;
         fetching = status.isOk();
         fetch = fetching && status.value() == 200 ? Fetch::loading : Fetch::failed;
+        if (fetch == Fetch::loading && !feed.base(feedGet.current(shows[show].url).data))
+            fetch = Fetch::failed;
     }
     if (fetch == Fetch::loading) {
         auto bytes = http.read(chunk);

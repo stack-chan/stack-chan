@@ -12,6 +12,7 @@
 struct ModPlatform {
     void (*writeBoot)(const char*, size_t){};
     void (*release)(){};
+    int32_t (*artworkCall)(uint32_t, uint8_t*, uint32_t, stackchan::expression::DrawerModel*){};
     int32_t (*peerCall)(uint32_t, uint8_t*, uint32_t){};
     int (*peerDelayMs)(){};
     int32_t (*dnsCall)(uint32_t, uint8_t*, uint32_t){};

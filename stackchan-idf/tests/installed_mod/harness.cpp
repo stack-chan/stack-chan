@@ -120,6 +120,9 @@ int32_t sampleTemperature(void*, uint32_t) {
 
 int32_t ModHttpStream::open(uint8_t*, uint32_t) { assert(false && "unexpected network access"); return SC_UNAVAILABLE; }
 int32_t ModHttpStream::read(uint8_t*, uint32_t) { assert(false && "unexpected network read"); return SC_UNAVAILABLE; }
+int32_t ModHttpStream::redirectTarget(uint8_t*, uint32_t) const {
+    return SC_UNAVAILABLE;
+}
 void ModHttpStream::close() {}
 
 void lightingContracts(InstalledMod&, stackchan::StackchanContext&);

@@ -138,6 +138,32 @@ static void fullScreenButtonContract() {
 }
 
 void widgetRenderContract() {
+    {
+        expression::DrawerModel model;
+        sc_mini_app_view screen{};
+        assert(model.setMain(screen));
+        sc_widget node{screen.handle, 0, 0, SC_WIDGET_IMAGE64, 0, {8, 4, 64, 64}, {}};
+        assert(model.createWidget(node) == SC_OK);
+        thumbnail::Image picture;
+        std::fill_n(picture.pixels, 64 * 32, 0xf800);
+        std::fill_n(picture.pixels + 64 * 32, 64 * 32, 0x001f);
+        assert(model.setThumbnail(screen.handle, node.id, picture));
+        widgets::Display display;
+        std::array<uint16_t, 320 * 8> scratch{};
+        std::array<uint16_t, 320 * 240> lcd{};
+        auto flush = [&](expression::Surface band) {
+            for (int y = 0; y < band.height; ++y)
+                std::copy_n(band.pixels + y * band.stride, band.width,
+                            lcd.data() + (y + band.originY) * 320 + band.originX);
+        };
+        assert(display.draw(model, model.snapshot(), scratch.data(), sizeof(scratch), true, flush));
+        auto first = (display.originY() + 4) * 320 + 8;
+        assert(lcd[first] == 0xf800 && lcd[first + 32 * 320] == 0x001f);
+        model.closeMain(screen.handle);
+        auto retired = screen.handle;
+        assert(model.setMain(screen) && screen.handle != retired);
+        assert(!model.setThumbnail(retired, node.id, picture));
+    }
     fullScreenButtonContract();
     expression::DrawerModel drawer;
     constexpr int64_t utc = 1704139200; // 2024-01-01 20:00 UTC

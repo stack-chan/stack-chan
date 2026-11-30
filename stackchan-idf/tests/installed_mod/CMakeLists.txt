@@ -382,3 +382,4 @@ if(HTTP_SERVICE_NODE)
 endif()
 
 add_subdirectory("${root}/packages/chat_audioio" chat_audioio)
+add_subdirectory("${root}/tests/ai_stackchan" ai_stackchan)

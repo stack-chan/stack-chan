@@ -1,0 +1,137 @@
+#pragma once
+#include "json_view.hpp"
+#include "openai_http.hpp"
+
+namespace stackchan::voice::responses {
+inline bool same(Text a, Text b) {
+    return a.size == b.size && (!a.size || !__builtin_memcmp(a.data,b.data,a.size));
+}
+template<class W> void number(W& out, uint32_t value) {
+    char digits[10];
+    unsigned pos = sizeof(digits);
+    do {
+        digits[--pos] = char('0' + value % 10);
+        value /= 10;
+    } while (value);
+    out.append({digits + pos, uint32_t(sizeof(digits)) - pos});
+}
+template<class W> void base64(W& out, Bytes bytes) {
+    constexpr char digits[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    for (uint32_t i = 0; i < bytes.size; i += 3) {
+        const auto n = bytes.size - i;
+        uint32_t bits = uint32_t(bytes.data[i]) << 16;
+        if (n > 1) bits |= uint32_t(bytes.data[i+1]) << 8;
+        if (n > 2) bits |= bytes.data[i+2];
+        char four[]{digits[bits >> 18],digits[bits >> 12 & 63],n > 1 ? digits[bits >> 6 & 63] : '=',n > 2 ? digits[bits & 63] : '='};
+        out.append({four,4});
+    }
+}
+template<class W> bool inputPart(W& out, const InputContent& p) {
+    if (p.type == InputContent::Type::text) {
+        out.append(R"({"type":"input_text","text":)");
+        out.quote(p.text);
+    } else {
+        out.append(R"({"type":"input_image","image_url":)");
+        if (p.type == InputContent::Type::imageUrl) out.quote(p.text);
+        else {
+            if (p.type != InputContent::Type::jpeg && p.type != InputContent::Type::png) return false;
+            if (!p.image.data || !p.image.size) return false;
+            out.append(p.type == InputContent::Type::jpeg ? Text("\"data:image/jpeg;base64,") : Text("\"data:image/png;base64,"));
+            base64(out,p.image);
+            out.byte('"');
+        }
+        if (p.detail != ImageDetail::automatic) {
+            out.append(R"(,"detail":)");
+            out.quote(p.detail == ImageDetail::high ? Text("high") : Text("low"));
+        }
+    }
+    out.byte('}');
+    return true;
+}
+template<class W> bool item(W& out, const InputItem& i, Text provider) {
+    switch (i.type) {
+    case InputItem::Type::inputMessage: {
+        const auto& m = i.input;
+        out.append(R"({"type":"message","role":)");
+        out.quote(m.role == Role::user ? Text("user") : m.role == Role::system ? Text("system") : Text("developer"));
+        out.append(R"(,"content":[)");
+        for (uint32_t j = 0; j < m.content.size; ++j) {
+            if (j) out.byte(',');
+            if (!inputPart(out,m.content.data[j])) return false;
+        }
+        out.append("]}");
+        return true;
+    }
+    case InputItem::Type::outputMessage: {
+        const auto& m = i.output;
+        out.append(R"({"type":"message","role":"assistant")");
+        if (m.id.size) { out.append(R"(,"id":)"); out.quote(m.id); }
+        if (m.phase != Phase::unspecified) {
+            out.append(R"(,"phase":)");
+            out.quote(m.phase == Phase::commentary ? Text("commentary") : Text("final_answer"));
+        }
+        out.append(R"(,"content":[)");
+        for (uint32_t j = 0; j < m.content.size; ++j) {
+            if (j) out.byte(',');
+            const auto& part = m.content.data[j];
+            out.append(part.type == OutputContent::Type::refusal ? Text(R"({"type":"refusal","refusal":)") : Text(R"({"type":"output_text","text":)"));
+            out.quote(part.text);
+            out.byte('}');
+        }
+        out.append("]}");
+        return true;
+    }
+    case InputItem::Type::functionCall:
+        out.append(R"({"type":"function_call","id":)"); out.quote(i.call.id);
+        out.append(R"(,"call_id":)"); out.quote(i.call.callId);
+        out.append(R"(,"name":)"); out.quote(i.call.name);
+        out.append(R"(,"arguments":)"); out.quote(i.call.arguments);
+        break;
+    case InputItem::Type::functionOutput:
+        out.append(R"({"type":"function_call_output","call_id":)"); out.quote(i.functionOutput.callId);
+        out.append(R"(,"output":)"); out.quote(i.functionOutput.output);
+        break;
+    case InputItem::Type::providerItem:
+        if (!same(i.provider.provider,provider) || !JsonView::parse(i.provider.valueJson.data,i.provider.valueJson.size).valid()) return false;
+        out.append(i.provider.valueJson);
+        return true;
+    }
+    out.byte('}');
+    return true;
+}
+template<class W> bool prepare(W& out, const ResponseRequest& request, Text model, Text provider) {
+    out.clear();
+    out.append(R"({"model":)"); out.quote(model);
+    out.append(R"(,"stream":true,"store":false,"max_output_tokens":)");
+    number(out,request.maxOutputTokens ? request.maxOutputTokens : 1024);
+    if (request.instructions.size) {
+        out.append(R"(,"instructions":)"); out.quote(request.instructions);
+    }
+    if (request.tools.size) {
+        out.append(R"(,"tools":[)");
+        for (uint32_t j = 0; j < request.tools.size; ++j) {
+            const auto& def = request.tools.data[j];
+            if (!JsonView::parse(def.parametersJson.data,def.parametersJson.size).valid()) return false;
+            if (j) out.byte(',');
+            out.append(R"({"type":"function","name":)"); out.quote(def.name);
+            out.append(R"(,"description":)"); out.quote(def.description);
+            out.append(R"(,"parameters":)"); out.append(def.parametersJson);
+            if (def.strict != FunctionDefinition::Strict::unspecified)
+                out.append(def.strict == FunctionDefinition::Strict::yes ? Text(R"(,"strict":true)") : Text(R"(,"strict":false)"));
+            out.byte('}');
+        }
+        out.byte(']');
+    }
+    if (request.toolChoice != ResponseRequest::ToolChoice::automatic) {
+        out.append(R"(,"tool_choice":)");
+        out.quote(request.toolChoice == ResponseRequest::ToolChoice::none ? Text("none") : Text("required"));
+    }
+    out.append(R"(,"input":[)");
+    for (uint32_t j = 0; j < request.input.size; ++j) {
+        if (j) out.byte(',');
+        if (!item(out,request.input.data[j],provider)) return false;
+    }
+    out.append("]}");
+    return out.good();
+}
+}

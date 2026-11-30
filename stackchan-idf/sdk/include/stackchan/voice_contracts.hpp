@@ -53,6 +53,7 @@ struct InputItem {
 struct OutputItem {
     enum class Type { message, functionCall, providerItem } type;
     union { OutputMessage message; FunctionCall call; ProviderItem provider; };
+    constexpr OutputItem() : type(Type::message), message{} {}
     constexpr OutputItem(OutputMessage v) : type(Type::message), message(v) {}
     constexpr OutputItem(FunctionCall v) : type(Type::functionCall), call(v) {}
     constexpr OutputItem(ProviderItem v) : type(Type::providerItem), provider(v) {}

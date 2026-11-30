@@ -55,6 +55,9 @@ struct MainScreenHandle {
             return Status::err(SC_INVALID);
         return detail::write(SC_WIDGET_SCROLL_CHILD_TOP, sc_widget_child_top{session, node.id, top});
     }
+    Result<WidgetHandle> brandLabel(WidgetHandle parent, WidgetRect bounds, Text text) const {
+        return createNode(parent, bounds, SC_WIDGET_BRAND_TEXT, 0xffff, text);
+    }
     Result<WidgetHandle> leftLabel(WidgetHandle parent, WidgetRect bounds, Text text,
                                    uint16_t foreground = 0xffff) const {
         return createNode(parent, bounds, SC_WIDGET_LEFT_TEXT, foreground, text);

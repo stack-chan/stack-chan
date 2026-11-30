@@ -26,6 +26,7 @@ enum {
     SC_WIDGET_FLAT_BUTTON = 17,
     SC_WIDGET_PARAGRAPH = 18,
     SC_WIDGET_IMAGE64 = 19,
+    SC_WIDGET_BRAND_TEXT = 20,
     SC_WIDGET_SCREEN_BACKGROUND = 10,
     SC_WIDGET_LIMIT = 16,
     SC_WIDGET_TAP_BASE = 0x73000000,
@@ -44,7 +45,7 @@ static inline int sc_widget_is_slider(uint16_t kind) {
     return kind == SC_WIDGET_SLIDER || kind == SC_WIDGET_SEEK;
 }
 static inline int sc_widget_is_label(uint16_t kind) {
-    return kind == SC_WIDGET_TEXT || kind == SC_WIDGET_LEFT_TEXT || kind == SC_WIDGET_PARAGRAPH;
+    return kind == SC_WIDGET_TEXT || kind == SC_WIDGET_LEFT_TEXT || kind == SC_WIDGET_PARAGRAPH || kind == SC_WIDGET_BRAND_TEXT;
 }
 struct sc_widget_rect {
     int16_t x, y, width, height;

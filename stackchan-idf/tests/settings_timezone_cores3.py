@@ -74,7 +74,8 @@ def screen(c):
 def reboot(c):
     HardReset(c.port, uses_usb=True)()
     c.wait(r"mod-boot: ready slot=", 45)
-    tap(c, 160, 100)
+    c.pixel(170, 205, 0x2125)
+    tap(c, 238, 206)
     s = screen(c)
     if s.utc < 1577836800:
         print("RTC unset; testing the AppBar with UTC 2024-01-01 20:00", flush=True)

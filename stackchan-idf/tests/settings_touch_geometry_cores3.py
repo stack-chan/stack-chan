@@ -61,7 +61,9 @@ def run(c, connected=False):
 
     def menu():
         reset()
-        c.send("tap 160 100")
+        c.pixel(170, 205, SURFACE)
+        c.send("tap 238 206")
+        c.wait(r"ui-touch: release x=238 y=206")
         c.pixel(318, 82, SURFACE)
         c.pixel(318, 83, PRESSED)
 

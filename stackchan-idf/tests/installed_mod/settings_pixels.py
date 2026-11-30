@@ -49,6 +49,14 @@ K8_FULL = {
 }
 
 
+# The Japanese splash and card-error also match the original Piu framebuffer.
+STARTUP = {
+    "ja": {"splash": "156b2a39", "card-error": "2fc10311", "card-empty": "ea5b4706"},
+    "en": {"splash": "bc1fe201", "card-error": "6b78523e", "card-empty": "069099d9"},
+    "zh-CN": {"splash": "828c42ba", "card-error": "b178faea", "card-empty": "a1d47ef9"},
+}
+
+
 def layout_crc(frame, locale, page):
     if len(frame) != 320 * 240 * 2:
         raise ValueError("Expected a 320x240 RGB565 frame")
@@ -77,16 +85,21 @@ def check(guest, renderer, package):
     with tempfile.TemporaryDirectory() as temp:
         for locale, screens in XS_LAYOUT.items():
             subprocess.run([guest, package, temp, locale], check=True)
-            for page, expected in screens.items():
+            for page, expected in (screens | STARTUP[locale]).items():
                 path = Path(temp) / "frame.565"
                 subprocess.run(
                     [renderer, "--settings-frame", Path(temp) / page, locale, path], check=True
                 )
                 frame = path.read_bytes()
+                full = f"{zlib.crc32(frame):08x}"
+                if page in STARTUP[locale]:
+                    if full != expected:
+                        raise AssertionError(f"{locale} {page}: {full} != {expected}")
+                    print(f"{locale} {page}: full RGB565 frame {full}")
+                    continue
                 actual = layout_crc(frame, locale, page)
                 if actual != expected:
                     raise AssertionError(f"{locale} {page}: {actual} != XS {expected}")
-                full = f"{zlib.crc32(frame):08x}"
                 if full != K8_FULL[locale][page]:
                     raise AssertionError(
                         f"{locale} {page}: {full} != k8x12 {K8_FULL[locale][page]}"

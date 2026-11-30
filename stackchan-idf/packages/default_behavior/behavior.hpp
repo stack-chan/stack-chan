@@ -1,11 +1,12 @@
 #pragma once
-#include "stackchan/mod.hpp"
 #include "audio_test.hpp"
 #include "choices.hpp"
 #include "motion.hpp"
 #include "settings.hpp"
-#include "stackchan/preferences.hpp"
+#include "stackchan/mod.hpp"
 #include "stackchan/preference_ble.hpp"
+#include "stackchan/preferences.hpp"
+#include "startup_menu.hpp"
 #include "volume_settings.hpp"
 #include "wifi_settings.hpp"
 #include "zone_settings.hpp"
@@ -32,7 +33,7 @@ enum Action : uint16_t {
 };
 // An 8-bit tag changes the guest instructions without shrinking the deployed package.
 // NOLINTNEXTLINE(performance-enum-size)
-enum class Screen : int32_t { none, splash, preview, settings, languages, volume, timezones, wifi };
+enum class Screen : int32_t { none, splash, mods, preview, settings, languages, volume, timezones, wifi };
 constexpr DrawerButton buttons[3][12]{
     {
         {face, "toggleFace", "顔", ""},
@@ -102,7 +103,8 @@ AudioTest audio;
 Reactions motion;
 uint32_t now{}, hideAt{}, previewAt{};
 unsigned faceIndex{}, emotionIndex{}, handIndex{}, colorIndex{};
-bool openSettings{}, restoreSplash{};
+bool openSettings{}, restoreSplash{}, openMods{};
+StartupMenu startup;
 bool speechVisible, lighting, booted, closing, switching;
 void setPair(unsigned mode) {
     colorIndex = mode;
@@ -190,7 +192,11 @@ void closed(void*) {
     if (closing || switching || !robot)
         return;
 
-    if (previous == Screen::wifi) {
+    if (previous == Screen::mods) {
+        SdMods::close();
+        restoreSplash = !booted;
+        schedule(booted ? 20 : 1);
+    } else if (previous == Screen::wifi) {
         if (wifiSettings.back() == WifiSettings::Action::remount)
             reopenWifi = true;
         else
@@ -207,6 +213,23 @@ void closed(void*) {
 }
 void touchScreen(void*, MainScreenHandle handle, uint16_t, uint16_t y);
 void settingsTap(void*, MainScreenHandle, WidgetHandle);
+void startupTap(void*, MainScreenHandle, WidgetHandle);
+Status managerPage();
+void drawStartup(void*, MainScreenHandle view) {
+    if (view.session != mounted.session)
+        return;
+    auto result = screen == Screen::splash ? startup.splash(view) : startup.manager(view);
+    if (result.isOk())
+        return;
+    if (screen == Screen::mods && startup.page == StartupMenu::Page::installing) {
+        startup.reset(result.error() == SC_IO ? StartupMenu::Page::writeFailed : StartupMenu::Page::rejected);
+        managerPage();
+    } else if (screen == Screen::mods && startup.page == StartupMenu::Page::list) {
+        startup.reset(StartupMenu::Page::cardError);
+        managerPage();
+    } else
+        view.close();
+}
 void drawSettings(void*, MainScreenHandle view) {
     if (view.session != mounted.session)
         return;
@@ -233,6 +256,15 @@ Status show(Screen next, Text text) {
     if (next == Screen::settings || next == Screen::languages || next == Screen::volume) {
         hooks.onTap = settingsTap;
         hooks.onTimeout = drawSettings;
+    }
+    if (next == Screen::splash || next == Screen::mods) {
+        hooks.onTap = startupTap;
+        hooks.onTimeout = drawStartup;
+        if (next == Screen::mods)
+            hooks.onPixelScroll = [](void*, MainScreenHandle view, int pixels) {
+                if (view.session == mounted.session)
+                    startup.scroll(view, pixels);
+            };
     }
     if (next == Screen::wifi) {
         hooks.onTap = settingsTap;
@@ -359,10 +391,69 @@ void settingsTap(void*, MainScreenHandle view, WidgetHandle tapped) {
     }
 }
 Status splash() {
-    constexpr Text titles[]{"ｽﾀｯｸﾁｬﾝ\n\n設定\n\n起動", "Stack-chan\n\nSettings\n\nStart",
-                            "Stack-chan\n\n设置\n\n启动"};
-    auto result = show(Screen::splash, titles[language]);
+    startup.reset(StartupMenu::Page::splash);
+    auto result = show(Screen::splash, {});
+    if (result.isOk())
+        result = mounted.schedule(1);
     return result.isErr() ? result : schedule(3000);
+}
+Status managerPage() {
+    auto result = show(Screen::mods, {});
+    return result.isErr() ? result : mounted.schedule(1);
+}
+Status enterManager() {
+    if (!booted)
+        robot->lifecycle.cancelTimer();
+    startup.refresh();
+    auto result = managerPage();
+    return booted && result.isOk() ? schedule(20) : result;
+}
+void startupTap(void*, MainScreenHandle view, WidgetHandle target) {
+    if (view.session != mounted.session || !target.id)
+        return;
+    using Page = StartupMenu::Page;
+    if (screen == Screen::splash) {
+        if (target.id == startup.left.id)
+            enterManager();
+        if (target.id == startup.right.id) {
+            openSettings = true;
+            schedule(1);
+        }
+        return;
+    }
+    if (screen != Screen::mods || startup.page == Page::installing)
+        return;
+    if (target.id == startup.back.id) {
+        if (startup.page == Page::confirm || startup.page == Page::rejected ||
+            startup.page == Page::writeFailed) {
+            startup.refresh();
+            managerPage();
+        } else
+            view.close();
+        return;
+    }
+    if (startup.page == Page::list) {
+        auto row = startup.selectedRow(target);
+        if (row >= 0) {
+            if (startup.select(unsigned(row)).isErr())
+                startup.reset(Page::cardError);
+            managerPage();
+        }
+    } else if (startup.page == Page::confirm) {
+        if (target.id == startup.left.id)
+            startup.refresh();
+        else if (target.id == startup.right.id)
+            startup.reset(Page::installing);
+        else
+            return;
+        managerPage();
+    } else if (target.id == startup.right.id) {
+        if (startup.page == Page::rejected)
+            startup.reset(Page::confirm);
+        else
+            startup.refresh();
+        managerPage();
+    }
 }
 MainCanvas<15> previewCanvas{0,
                              {{1, 15, 0, 0},
@@ -485,6 +576,8 @@ void input(const InputEvent& e) {
         motion.imu(*robot, e.code, now);
     else if (e.kind == SC_TOUCH_PANEL && panelWrite - panelRead < 4)
         panelEvents[(panelWrite++) % 4] = e;
+    else if (e.kind == SC_BUTTON && e.pressed && e.code == SC_BUTTON_POWER && screen == Screen::none)
+        openMods = true;
     else if (e.kind == SC_BUTTON && e.pressed && e.code <= SC_BUTTON_C)
         buttonBits |= (1u << e.code);
 }
@@ -532,21 +625,15 @@ Status initialize() {
         break;
     case 7:
         inputs.button.c.onEvent(input);
+        inputs.button.power.onEvent(input);
         initStep = 0;
         break;
     }
     return schedule(initStep ? 1 : 20);
 }
-void touchScreen(void*, MainScreenHandle, uint16_t, uint16_t y) {
+void touchScreen(void*, MainScreenHandle, uint16_t, uint16_t) {
     if (screen == Screen::preview)
         dismiss();
-    else if (screen == Screen::splash) {
-        if (y >= 42 && y < 76) {
-            openSettings = true;
-            schedule(1);
-        } else if (y >= 80 && y < 120)
-            schedule(1);
-    }
 }
 Status context(StackchanContext& ctx) {
     robot = &ctx;
@@ -599,6 +686,12 @@ constexpr Task tasks[]{processPanel,  processButtons, processMessages,
                        processCamera, processMotion,  processAudio};
 
 Status tick(StackchanContext& ctx) {
+    if (openMods) {
+        openMods = false;
+        return enterManager();
+    }
+    if (screen == Screen::mods && !booted)
+        return Status::ok({});
     if (reopenWifi) {
         reopenWifi = false;
         auto page = wifiPage();

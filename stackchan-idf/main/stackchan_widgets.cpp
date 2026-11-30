@@ -210,7 +210,7 @@ struct Display::Projection {
                 if (!label)
                     return false;
                 labels[i] = label;
-                auto* font = n.kind == SC_WIDGET_TEXT ? widgetFont() : settingsFont();
+                auto* font = n.kind == SC_WIDGET_BRAND_TEXT ? brandFont() : n.kind == SC_WIDGET_TEXT ? widgetFont() : settingsFont();
                 lv_obj_set_style_text_font(label, font, LV_PART_MAIN);
                 lv_label_set_text(label, tree.text(i));
                 lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_CLIP);

@@ -7,8 +7,8 @@ import serial
 from drawer_screen_cores3 import Console
 from esptool.reset import HardReset
 
-ROW_Y = (104, 152, 200)
-SELECTED = 0xBDF7
+ROW_Y = (62, 106, 150)
+SELECTED = 0x31A7
 
 
 def tap(c, x, y):
@@ -19,12 +19,13 @@ def tap(c, x, y):
 def enter(c):
     HardReset(c.port, uses_usb=True)()
     c.wait(r"mod-boot: ready slot=", 45)
-    tap(c, 160, 100)
-    c.pixel(5, 220, 0xEF7D)
+    c.pixel(170, 205, 0x2125)
+    tap(c, 238, 206)
+    c.pixel(5, 194, 0x2125)
     time.sleep(3.2)
-    c.pixel(5, 220, 0xEF7D)
-    tap(c, 160, 220)
-    c.pixel(5, 62, 0xDEFB)
+    c.pixel(5, 194, 0x2125)
+    tap(c, 160, 194)
+    c.stable(lambda crc: crc in {0x0AE4CAB2, 0xEF2DA7C8, 0x0C08F33C}, 1500)
     selected = []
     for index, y in enumerate(ROW_Y):
         c.send(f"watch 5 {y}")
@@ -54,14 +55,14 @@ def run(c):
     finally:
         enter(c)
         choose(c, original)
-    tap(c, 22, 62)
-    c.pixel(5, 220, 0xEF7D)
-    tap(c, 22, 62)
+    tap(c, 20, 20)
+    c.pixel(5, 194, 0x2125)
+    tap(c, 20, 20)
     c.wait(r"ui-lcd: presented screen=0", 5)
     assert enter(c) == original
-    tap(c, 22, 62)
-    c.pixel(5, 220, 0xEF7D)
-    tap(c, 22, 62)
+    tap(c, 20, 20)
+    c.pixel(5, 194, 0x2125)
+    tap(c, 20, 20)
     c.wait(r"ui-lcd: presented screen=0", 5)
 
 

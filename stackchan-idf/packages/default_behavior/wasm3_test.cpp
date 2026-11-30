@@ -1,3 +1,4 @@
+#include "../../../host/runtime/sd_mod_menu.hpp"
 #include "../../sdk/include/stackchan/balloon_abi.h"
 #include "../../sdk/include/stackchan/camera_abi.h"
 #include "../../sdk/include/stackchan/drawer_abi.h"
@@ -8,6 +9,7 @@
 #include "../../sdk/include/stackchan/widget_abi.h"
 #include "stackchan/localization.hpp"
 #include "stackchan/mod_loader.hpp"
+#include "stackchan/preference_ble_abi.h"
 #include "stackchan/volume.hpp"
 #include "stackchan/wifi_setup_abi.h"
 #include <cassert>
@@ -17,6 +19,7 @@
 #include <fstream>
 #include <iterator>
 #include <map>
+#include <memory>
 #include <set>
 #include <string>
 #include <vector>
@@ -27,6 +30,11 @@ struct Host {
         cameraClosed{}, motion{};
     uint32_t pendingScreen{};
     unsigned locale = SC_EN;
+    std::shared_ptr<stackchan::SdModMenu> sd = std::make_shared<stackchan::SdModMenu>();
+    std::vector<std::string> files{};
+    std::string installed;
+    int listStatus = SC_OK, writeStatus = SC_OK;
+    unsigned listCalls{}, writesToSd{}, sdCloses{};
     sc_wifi_status wifi{};
     unsigned joins{};
     std::string savedLanguage, savedVolume, savedZone, savedFace;
@@ -88,6 +96,34 @@ struct Host {
             assert(get() == wifi.handle);
             wifi.handle = 0;
             break;
+        case SC_SD_MOD_COUNT: {
+            ++listCalls;
+            uint32_t count{};
+            const auto status = sd->refresh(
+                [&](void* ctx, auto fn) {
+                    for (const auto& name : files)
+                        if (!fn(ctx, name.c_str()))
+                            break;
+                    return listStatus;
+                },
+                count);
+            number(count);
+            return status;
+        }
+        case SC_SD_MOD_NAME:
+            return sd->row(*reinterpret_cast<sc_sd_mod_name*>(data));
+        case SC_SD_MOD_CLOSE:
+            ++sdCloses;
+            sd->close();
+            break;
+        case SC_SD_MOD_INSTALL: {
+            auto selected = sd->selected(data, n);
+            assert(selected && installed.empty());
+            ++writesToSd;
+            if (writeStatus == SC_OK)
+                installed = selected;
+            return writeStatus;
+        }
         case SC_MAIN_OPEN: {
             auto& view = *reinterpret_cast<sc_mini_app_view*>(data);
             session = view.handle = ++serial;
@@ -121,8 +157,9 @@ struct Host {
             break;
         case SC_WIDGET_SCHEDULE: {
             const auto& timer = *reinterpret_cast<const sc_widget_delay*>(data);
-            assert(timer.session == session && (timer.ms == 1 || timer.ms == 120 || timer.ms == 200));
-            if (timer.ms == 1)
+            assert(timer.session == session &&
+                   (timer.ms == 1 || timer.ms == 40 || timer.ms == 120 || timer.ms == 200));
+            if (timer.ms == 1 || timer.ms == 40)
                 pendingScreen = session;
             break;
         }
@@ -252,10 +289,12 @@ struct Host {
             break;
         }
         case SC_INPUT_CAPS: {
-            sc_input_caps caps{7, 7};
+            sc_input_caps caps{7, 15};
             std::memcpy(data, &caps, sizeof(caps));
             break;
         }
+        case SC_PREF_BLE_OPEN:
+            return SC_UNAVAILABLE;
         case SC_INPUT_LISTEN:
         case SC_INPUT_RUN:
         case SC_DRAWER_CLOSE:
@@ -428,7 +467,6 @@ int main(int argc, char** argv) {
         run(SC_DRAWER_SELECTION_BASE + token);
         assert(!h.selection.token && !h.session);
     };
-    auto tap = [&](unsigned y) { run(SC_MAIN_TOUCH_BASE + (30 << 8) + y); };
     auto ticks = [&](unsigned n) {
         while (n--)
             run(SC_TIMER);
@@ -436,8 +474,7 @@ int main(int argc, char** argv) {
     run(SC_LAUNCH);
     run(SC_CONTEXT_CREATED);
     assert(h.delay == 3000 && h.session);
-    tap(52);
-    ticks(1);
+
     auto find = [&](const char* name) {
         for (const auto& n : h.nodes)
             if ((sc_widget_is_label(n.kind) || n.kind == SC_WIDGET_LEVEL_ROW) && std::string(n.text) == name)
@@ -462,6 +499,52 @@ int main(int argc, char** argv) {
         assert(n.parent && sc_widget_is_button(h.nodes.at(n.parent - 1).kind));
         run(SC_WIDGET_TAP_BASE + n.parent);
     };
+    auto splashSettings = [&] {
+        const char* titles[] = {"設定", "Settings", "设置"};
+        auto settings = find(titles[h.locale]);
+        assert(settings.parent && h.nodes.at(settings.parent - 1).bounds.x == 164);
+        auto brand = find("Stack-chan[・＿・]");
+        assert(brand.kind == SC_WIDGET_BRAND_TEXT && brand.bounds.y == 66 && brand.bounds.height == 42);
+        button(titles[h.locale]);
+        ticks(1);
+    };
+    if (argc == 2) {
+        auto list = [&] { button("MODs"); };
+        run(SC_WIDGET_TIMEOUT);
+        list();
+        run(SC_WIDGET_TIMEOUT);
+        find("No SCMOD files in /mods");
+        assert(h.actions.empty() && !h.writesToSd);
+        ticks(1);
+        find("No SCMOD files in /mods");
+        h.listStatus = SC_IO;
+        button("Retry");
+        find("Cannot read the SD card");
+        h.listStatus = SC_OK;
+        h.files = {"h.scmod", "g.scmod", "c.scmod", "f.scmod", "e.scmod", "d.scmod", "b.scmod", "a.scmod"};
+        button("Retry");
+        run(SC_WIDGET_TIMEOUT);
+        assert(find("a.scmod").parent < find("b.scmod").parent);
+        button("b.scmod");
+        find("Install b.scmod?");
+        button("Cancel");
+        find("a.scmod");
+        run(SC_WIDGET_PIXEL_SCROLL_ZERO + 175);
+        button("h.scmod");
+        find("Install h.scmod?");
+        h.writeStatus = SC_INVALID;
+        button("Install");
+        find("This SCMOD cannot be used");
+        button("Retry");
+        find("Install h.scmod?");
+        h.writeStatus = SC_IO;
+        button("Install");
+        find("Write verification failed");
+        button("Retry");
+        button("<");
+        ticks(1);
+        assert(h.sdCloses == 1 && h.delay == 3000 && h.writesToSd == 2);
+    }
     if (argc == 4) {
         const std::filesystem::path output(argv[2]);
         auto save = [&](const char* name) {
@@ -478,6 +561,16 @@ int main(int argc, char** argv) {
             }
             assert(false);
         };
+        save("splash");
+        h.listStatus = SC_IO;
+        select("apps");
+        save("card-error");
+        h.listStatus = SC_OK;
+        select("retry");
+        save("card-empty");
+        select("back");
+        ticks(1);
+        splashSettings();
         save("menu");
         select("clock");
         save("timezone");
@@ -491,6 +584,7 @@ int main(int argc, char** argv) {
         save("language");
         return 0;
     }
+    splashSettings();
     find("Settings");
     find("Wi-Fi Settings");
     find("Volume");
@@ -636,7 +730,8 @@ int main(int argc, char** argv) {
     h.session = 0;
     run(SC_MAIN_CHANGED);
     ticks(1);
-    assert(h.delay == 3000 && h.session && h.screen.find("Settings") != std::string::npos);
+    assert(h.delay == 3000 && h.session);
+    find("Settings");
     ticks(8);
     assert(!h.session && h.actions.size() == 12 && h.delay == 20);
     assert(h.items.at("toggleFace").kind == SC_DRAWER_CHOICE);
@@ -717,8 +812,7 @@ int main(int argc, char** argv) {
     run(SC_LAUNCH);
     assert(!h.session && !h.delay);
     run(SC_CONTEXT_CREATED);
-    tap(52);
-    ticks(1);
+    splashSettings();
     button("Time Zone");
     run(SC_WIDGET_PIXEL_SCROLL_ZERO + 220);
     run(SC_WIDGET_PIXEL_SCROLL_ZERO + 220);
@@ -727,10 +821,18 @@ int main(int argc, char** argv) {
     ticks(1);
     button("<");
     ticks(1);
-    tap(92);
     ticks(8);
     assert(h.actions.size() == 10 && !h.actions.count("toggleLED") && !h.actions.count("cameraPreview"));
     assert(h.face == "jitome" && std::string(h.items.at("toggleFace").value) == "jitome");
+    h.input = {SC_BUTTON, SC_BUTTON_POWER, 0, 0, 0, 1};
+    const std::string filename = std::string(64, 'a') + ".scmod";
+    h.files = {filename};
+    run(SC_INPUT_CHANGED);
+    ticks(1);
+    button((std::string(60, 'a') + "...").c_str());
+    button("Install");
+    run(SC_WIDGET_TIMEOUT);
+    assert(h.installed == filename && h.writesToSd == 1);
     run(SC_CLOSE);
     std::puts("PASS 17 timezones, bounded scroll, cancellation, Delhi UTC+05:30, save and restart");
     std::puts("PASS ordinary default behavior SCMOD: launch, menu, expression, inputs, camera, servo, 880Hz "

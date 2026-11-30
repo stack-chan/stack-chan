@@ -22,9 +22,10 @@ def tap(c, x, y):
 def enter(c):
     HardReset(c.port, uses_usb=True)()
     c.wait(r"mod-boot: ready slot=", 45)
-    tap(c, 160, 100)
-    c.pixel(5, 140, 0xEF7D)
-    tap(c, 160, 140)
+    c.pixel(170, 205, 0x2125)
+    tap(c, 238, 206)
+    c.pixel(5, 106, 0x2125)
+    tap(c, 160, 106)
     return int(c.wait(r"ui-slider: mounted value=(\d+)")[1])
 
 
@@ -33,16 +34,16 @@ def run(c):
     old_crc = c.stable(lambda _: True)[1]
     percent = 25 if initial != 25 else 75
     x = 24 + 272 * percent // 100
-    c.send("down 160 158")
-    c.send(f"move {x} 158")
+    c.send("down 160 124")
+    c.send(f"move {x} 124")
     draft_crc = c.stable(lambda crc: crc != old_crc)[1]
     # Power-cycle before release to distinguish the draft from a committed value.
     assert enter(c) == initial
     assert c.stable(lambda _: True)[1] == old_crc
-    c.send("down 160 158")
-    c.send(f"move {x} 158")
+    c.send("down 160 124")
+    c.send(f"move {x} 124")
     c.stable(lambda crc: crc == draft_crc)
-    c.send(f"up {x} 158")
+    c.send(f"up {x} 124")
     audio = c.wait(
         r"ui-audio: gain=(\d+) volume=(\d+) submitted=(\d+) output=(\d+) underruns=(\d+) discarded=(\d+)"
     )

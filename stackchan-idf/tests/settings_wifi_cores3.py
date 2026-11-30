@@ -30,7 +30,8 @@ def tap(c, x, y):
 def enter(c):
     HardReset(c.port, uses_usb=True)()
     c.wait("mod-boot: ready slot=", 45)
-    tap(c, 160, 100)
+    c.pixel(170, 205, 0x2125)
+    tap(c, 238, 206)
     c.pixel(318, 82, 0x2125)
     tap(c, 160, 62)
     result = c.wait(r"ui-wifi: state=\d+ count=0 online=(\d)")

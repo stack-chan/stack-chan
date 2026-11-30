@@ -3,6 +3,7 @@
 import argparse
 import importlib.util
 import json
+import re
 import struct
 import sys
 import time
@@ -48,6 +49,9 @@ def exercise(port):
 
         first = request("start")
         before = time.monotonic()
+        task = b'{"schema":"stackchan.event.v1","type":"task.status","state":"running"}'
+        peer.write(wire.frame(6, 1, 21, 0, data=task[:32]))
+        peer.write(wire.frame(6, 2, 21, 1, data=task[32:]))
         assert request("start") == first
         retry = time.monotonic() - before
         assert 1.5 < retry < 3.5, retry
@@ -63,6 +67,17 @@ def exercise(port):
         assert final not in (first, stop, second)
         assert request("stop") == final
         result(final, True, "standby")
+        deadline = time.monotonic() + 8
+        proof = None
+        captured = bytearray()
+        while time.monotonic() < deadline and not proof:
+            peer.write(b"proof 0 0\n")
+            time.sleep(0.25)
+            captured.extend(peer.serial.read(peer.serial.in_waiting))
+            proof = re.search(rb"usb-task: frame=(-?\d+) crcs=([a-f0-9,]+)", captured)
+        assert proof, "No USB task LCD evidence after the dock released the console"
+        assert proof.groups() == (b"-1", b"ffe7d4e1,e791df9f,20903da5,a8a109f9"), proof.groups()
+        print(f"{port}: {proof.group().decode()}", flush=True)
         print(
             f"{port}: EVENT, fragmented results, stale response, retry {retry:.3f}s, failure recovery and detached stop retry passed",
             flush=True,
@@ -99,7 +114,7 @@ def main():
             preserve.install(dev, snap, bundle, "test", firmware, mod)
             dev.detach()
             assert tuple(mod.boot_selection(args.port) or ()) == tuple(snap["trial"])
-            time.sleep(0.8)
+            time.sleep(4)
             exercise(args.port)
         finally:
             preserve.restore(dev, args.backup, firmware, mod)

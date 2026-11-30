@@ -41,17 +41,27 @@ class RemoteControl final : public EventPort {
     conversation::Request outbound_{};
     uint32_t token_;
     uint16_t frameId_{};
+    bool taskRunning_{};
     void key(char (&buffer)[40], uint32_t sequence) const {
         std::snprintf(buffer, sizeof(buffer), "conversation-%08lx-%lu", static_cast<unsigned long>(token_),
                       static_cast<unsigned long>(sequence));
     }
     void handle(const Message& message) {
         auto json = JsonView::parse(reinterpret_cast<const char*>(message.data), message.size);
+        if (!json.field("schema").identifierEquals("stackchan.event.v1"))
+            return;
+        const auto type = json.field("type");
+        if (type.identifierEquals("task.status")) {
+            auto state = json.field("state");
+            if (state.identifierEquals("running"))
+                taskRunning_ = true;
+            else if (state.identifierEquals("idle"))
+                taskRunning_ = false;
+            return;
+        }
         char expected[40];
         key(expected, session_.lastRequest());
-        if (!json.field("schema").identifierEquals("stackchan.event.v1") ||
-            !json.field("type").identifierEquals("conversation.result") ||
-            !json.field("requestId").identifierEquals(expected))
+        if (!type.identifierEquals("conversation.result") || !json.field("requestId").identifierEquals(expected))
             return;
         auto success = json.field("success");
         if (!success.equals("true") && !success.equals("false"))
@@ -77,6 +87,7 @@ class RemoteControl final : public EventPort {
     explicit RemoteControl(uint32_t token) : token_(token) {}
     RemoteControl(const RemoteControl&) = delete;
     const conversation::RemoteSession& session() const { return session_; }
+    bool taskRunning() const { return taskRunning_; }
     void requestId(char (&id)[40]) const { key(id, session_.lastRequest()); }
     void request(Operation operation, uint64_t nowMs) {
         auto previous = session_.lastRequest();
@@ -85,6 +96,8 @@ class RemoteControl final : public EventPort {
             outbound_ = send;
     }
     void connection(bool connected, bool supportsEvents) override {
+        if (!connected || !supportsEvents)
+            taskRunning_ = false;
         for (auto& slot : slots_)
             slot.id = 0;
         auto transport = !connected       ? Transport::disconnected

@@ -27,8 +27,9 @@
 #include <freertos/queue.h>
 #include <freertos/task.h>
 #include <nvs.h>
-#if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
 #include "stackchan_usb_dock.hpp"
+#include "stackchan_task_badge.hpp"
+#if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
 #include "touch_console.hpp"
 #include <esp_heap_caps.h>
 #include <esp_rom_crc.h>
@@ -176,6 +177,10 @@ void renderTask(void* data) {
     static expression::DrawerSnapshot menu;
     widgets::Display widgetDisplay;
     widgets::FaceButtonDisplay faceButtonDisplay;
+    usb::TaskBadge taskBadge;
+#if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
+    std::array<uint32_t, 4> taskBadgeCrcs{};
+#endif
     animation::Renderer timelineRenderer;
     BlinkMotion blink;
     expression::Saccade saccade(esp_random(), ExpressionState::nowMs());
@@ -404,6 +409,11 @@ void renderTask(void* data) {
         faceButtonDisplay.update(menu);
         balloon.snapshot(balloonRevision, balloonFrame);
         auto ms = ExpressionState::nowMs();
+        taskBadge.update(usb::taskRunning(), ms);
+#if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
+        uint32_t taskBadgeCrc{};
+        const int badgeFrame = taskBadge.frame(ms);
+#endif
         const auto playback = voice::coreS3Audio().playbackStats();
         const bool animateEyes = frame.faceMotionEnabled && !frame.customMotion && frame.design != expression::FaceDesign::relaxed;
         const float eyelid = animateEyes ? blink.sample(ms) : 1.f;
@@ -464,8 +474,13 @@ void renderTask(void* data) {
             if (menu.screen == expression::ScreenKind::face)
                 expression::drawBalloon(surface, balloonFrame, palette);
             faceButtonDisplay.compose(surface, menu.faceButton);
+            taskBadge.draw(surface, ms);
             expression::drawDrawer(surface, menu, frame.secondary);
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
+            if (badgeFrame >= 0)
+                for (int row = std::max(y, 8); row < std::min(y + stripHeight, 36); ++row)
+                    taskBadgeCrc = esp_rom_crc32_le(taskBadgeCrc,
+                        reinterpret_cast<const uint8_t*>(pixels.data() + (row - y) * width + 252), 28 * 2);
             captureEdge(surface);
             if (proofRequested && menu.screen == expression::ScreenKind::face && menu.faceButton.token) {
                 const auto& box = menu.faceButton;
@@ -508,6 +523,10 @@ void renderTask(void* data) {
             previous = solid ? int32_t(frame.secondary) : -1;
         }
         display.endWrite();
+#if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
+        if (badgeFrame >= 0 && endY >= 36)
+            taskBadgeCrcs[badgeFrame] = taskBadgeCrc;
+#endif
         if (const auto event = widgetDisplay.completedPasswordSubmit()) {
             InputEvent input{event, widgetDisplay.session()};
             if (xQueueSend(inputs, &input, 0) == pdTRUE)
@@ -523,6 +542,9 @@ void renderTask(void* data) {
                      int(menu.opened), (unsigned long long)menu.drawerStartedMs, menu.drawerFrom);
         }
         if (proofRequested) {
+            ESP_LOGI("usb-task", "frame=%d crcs=%08lx,%08lx,%08lx,%08lx", badgeFrame,
+                     (unsigned long)taskBadgeCrcs[0], (unsigned long)taskBadgeCrcs[1],
+                     (unsigned long)taskBadgeCrcs[2], (unsigned long)taskBadgeCrcs[3]);
             if (overlayPixels)
                 ESP_LOGI("ui-button", "crc=%08x pixels=%u pressed=%d", unsigned(overlayCrc),
                          unsigned(overlayPixels), int(menu.faceButtonPressed));

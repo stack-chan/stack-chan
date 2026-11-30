@@ -14,6 +14,7 @@
 #include <hal/usb_serial_jtag_ll.h>
 #endif
 #include <algorithm>
+#include <atomic>
 #include <mutex>
 #include <new>
 #include <unistd.h>
@@ -57,6 +58,7 @@ struct Active {
     int64_t stalledSince{};
 };
 Active *active;
+std::atomic<bool> runningTask{};
 uint32_t retirementGeneration{};
 std::mutex consoleLock;
 int quiet(const char *, va_list) { return 0; }
@@ -75,6 +77,7 @@ int readTouchConsole(char *data, unsigned size) {
 #endif
 }
 static void destroyDock() {
+    runningTask.store(false);
     active->dock.reset();
     if (active->installed) {
         usb_serial_jtag_wait_tx_done(pdMS_TO_TICKS(100));
@@ -183,8 +186,13 @@ static int32_t poll() {
 }
 int32_t pollDock() {
     std::lock_guard lock(consoleLock);
-    return active && !active->retiring ? poll() : SC_UNAVAILABLE;
+    if (!active || active->retiring)
+        return SC_UNAVAILABLE;
+    auto result = poll();
+    runningTask.store(active->control.taskRunning());
+    return result;
 }
+bool taskRunning() { return runningTask.load(); }
 static void finishStop(void*) {
     uint32_t generation{};
     xTaskNotifyWait(0, UINT32_MAX, &generation, portMAX_DELAY);
@@ -206,6 +214,7 @@ void closeDock(bool finishRequest) {
     std::lock_guard lock(consoleLock);
     if (!active || active->retiring)
         return;
+    runningTask.store(false);
     if (finishRequest && active->remoteEnabled && active->control.session().lastRequest()) {
         active->audio.disable();
         active->dock.abortAudio();

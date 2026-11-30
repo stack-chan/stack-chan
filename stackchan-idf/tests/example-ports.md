@@ -2,15 +2,16 @@
 
 移植元は `feat/mod-hand-prop-gestures` の `c8fc50f1`。43ディレクトリのうち、42件に実行用の入口があり、`provider-dialogues` は他の MOD が使うモジュール集である。
 
-2026年12月1日時点で、元の42件中36件を独立した `.scmod` にビルドできた。各 MOD の対応機能と実機試験の範囲を以下に示す。調べたローカルの初回・更新用 ZIP の同梱 MOD はどちらも `default-behavior.scmod` で、各 example をまとめた配布物は確認できていない。
+2026年12月1日時点で、元の42件中38件を独立した `.scmod` にビルドできた。各 MOD の対応機能と実機試験の範囲を以下に示す。調べたローカルの初回・更新用 ZIP の同梱 MOD はどちらも `default-behavior.scmod` で、各 example をまとめた配布物は確認できていない。
 
-## ビルドできた36件
+## ビルドできた38件
 
 PC 欄の「ゲスト」はビルドした WebAssembly の実行、「描画」はレンダラや画素の参照試験を表す。空欄相当の「未確認」は、この MOD を対象にした成功記録を確認できなかった範囲。実機の個別条件は[移植検証記録](port-status.md)にある。
 
 | 元 example | C++ パッケージ | PC で確認した範囲 | 実機で確認した範囲・残件 |
 |---|---|---|---|
 | chatgpt | chatgpt | 実ゲストと模擬 WebSocket ピアで、文字起こしの入力、返答の文分割・送信順、実辞書による音声合成、失敗後の再受付、A/B/C ボタンと視線を確認 | COM12 の実ピア・外部プロバイダとの通話は未確認 |
+| cheerup_ble_lite | cheerup_ble_lite | 実ゲストで原版 WAV の PCM と接続・切断・後片付け | COM6 の実 BLE 書込で表情が切り替わり、3回の歓声すべてで音声アンダーラン0。サーボは無効。[測定結果](../packages/mediapipe_ble/README.md) |
 | cheerup_ws | cheerup_ws | ローカルの WebSocket と実ゲストで姿勢の補間、表情、歓声 PCM、正常・異常切断後の再接続と解放を確認。サーボが利用できない場合も表情と歓声を確認 | 実サーボの角度と実スピーカーでの歓声は未確認。[ビルド・検証手順](../packages/cheerup_ws/README.md) |
 | ai_stackchan_api | ai_stackchan_api | ローカルのプロバイダを使い、2ターン目の履歴継続、並行するチャットへの「お話中です」、プロバイダ・発話が失敗した後の再受付を確認 | COM12 で表情・発話と空トークン時のエラーを確認。辞書音声版では、LAN の先行チャットが200・503を返す2条件で、2件目が60 ms・201 msで「お話中です」を受信。プロバイダへの要求は各1件で、503直後の新規チャットも成功。応答音声は両条件ともアンダーラン0。外部プロバイダ・マイクは未使用。[実測](http_server/README.md) |
 | mcp | mcp | HTTP クライアントと実ゲストで認証、ツール列挙、表情、発話要求、終了時の解放を確認 | COM12 でヘルスチェック、認証、初期化、列挙、表情変更が成功。辞書付きの通常 MOD で「今日は晴れです。テストします。」の発話完了応答を確認。[実機試験](http_server/device.py) |
@@ -19,6 +20,7 @@ PC 欄の「ゲスト」はビルドした WebAssembly の実行、「描画」�
 | beacon_scanner | beacon_scanner | 実ゲストの受信と発話要求 | COM12 が4回の操作を各1回受信。同一広告を2秒間繰り返しても再通知は0回。逆方向の通信と音声の聴取は未確認。[2台の試験記録](../packages/beacon_advertiser/README.md) |
 | calibration | calibration | 起動、A/B押下時のオフセット保存、1秒ごとの読み取り、C押下の500 ms後のトルク解除。元例と模擬サーボへのレジスタ操作20件が一致 | 実サーボの EEPROM 保存は未確認 |
 | setup_rs30x | setup_rs30x | A押下でパン軸に −10° と +10° を交互に指定。元ドライバーと UART の全バイトが一致。解放・別ボタン・他ドライバーでは送信なし | RS30X を接続した動作は未確認 |
+| mediapipe_ble | mediapipe_ble | 実ゲストで v1～v4 の顔・手、元 Web 実装と SLB1 の相互運用 | COM6 の実 Nordic UART で固定追跡値を受信。笑顔・開口・手の表示と1秒後の復帰を LCD 出力で確認。カメラによる追跡は未確認。[実機試験](ble_pose_cores3.py) |
 | mimic_main | mimic_main | 実ゲストと mDNS マルチキャストで名前の取得、姿勢の公開、重複名処理 | COM12 の実エンコーダー値を読み取り、トルクを解除したまま COM6 へ送信 |
 | mimic_follow | mimic_follow | 実ゲストが姿勢 TXT を解釈して100 msの目標を生成 | COM6 で姿勢の受信と目標生成を確認。位置合わせの追従誤差で両軸を停止し、元 MOD の100 ms指令による実移動は未検証。[実測記録](mimic_pair_hil/RESULTS.md) |
 | avatar-dsl | avatar_dsl | XS と Linux の共通エンジンでクリップ・描画を画素照合 | COM12 で3顔と再登録を照合。任意のユーザー定義の網羅は対象外 |
@@ -49,7 +51,7 @@ PC 欄の「ゲスト」はビルドした WebAssembly の実行、「描画」�
 
 ビルド手順は [SDK のパッケージツール](../tools/mod.py)にある。`media_player` はパッケージ付属の `build.py` で URL を指定し、`minimal_voice` と `voice_path_check` は [サービス接続先を定めるビルダー](../packages/https_pcm/build.py)を使う。`podcast` は `packages/podcast/xml/yxml.c` もリンクする。ビルド成果物とシリアルポートのポート名だけでは操作成功を判定していない。
 
-## 通常ゲストが未統合の6件
+## 通常ゲストが未統合の4件
 
 各行とも配布用ゲストの PC・実機完了は未確認。試作や下位機能で確認できる範囲を併記する。
 
@@ -57,9 +59,7 @@ PC 欄の「ゲスト」はビルドした WebAssembly の実行、「描画」�
 |---|---|
 | ai_stackchan | PTT と会話履歴を扱う元 MOD が未統合。LAN 会話は別 MOD |
 | chat_audioio | 顔と画面表示の試作あり。ChatAudioIO の worker、音声入出力と接続状態を含む通常 MOD は未統合 |
-| cheerup_ble_lite | BLE 受信・姿勢と発話の試作あり。対応端末との実機試験が残る |
 | codex_voice | 専用の接続・返答・中断処理を含む通常 MOD が未統合 |
-| mediapipe_ble | BLE の検出値を顔に反映する試作あり。入力を送る実機との照合が残る |
 | openai_live_webrtc | シグナリング・音声トランスポートの試作あり。実サービス・実音声を含む通常 MOD は未統合 |
 
 `provider-dialogues` の manifest が登録するのは `example-text-turn`。起動フックは持たず、`chatgpt` と `ai_stackchan_api` の経路で検証する。

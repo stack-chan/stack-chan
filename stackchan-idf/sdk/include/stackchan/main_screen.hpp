@@ -1,4 +1,5 @@
 #pragma once
+#include "timeline.hpp"
 
 namespace stackchan {
 template<size_t N> struct MainCanvas {
@@ -10,12 +11,11 @@ template<size_t W,size_t H> struct MainSprite {
     MiniAppSprite<W,H> sprite;
 };
 using WidgetRect = sc_widget_rect;
-struct WidgetHandle {
-    uint32_t session{};
-    uint16_t id{};
-};
 struct MainScreenHandle {
     uint32_t session{};
+    Result<TimelineHandle> createTimeline(int32_t initial) const {
+        return session ? detail::createTimeline(initial, session) : Result<TimelineHandle>::err(SC_INVALID);
+    }
     Result<WidgetHandle> container(WidgetHandle parent, WidgetRect bounds,
                                    uint16_t background = 0xffff) const {
         return createNode(parent, bounds, SC_WIDGET_CONTAINER, background, {});

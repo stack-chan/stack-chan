@@ -126,6 +126,11 @@ void lightingContracts(InstalledMod&, stackchan::StackchanContext&);
 
 int main(int argc, char** argv) {
 #if STACKCHAN_TEST_WIDGET_RENDER
+    if (argc == 2 && std::strcmp(argv[1], "--timeline-render") == 0) {
+        extern void timelineRenderContract();
+        timelineRenderContract();
+        return 0;
+    }
     if (argc == 2 && std::strcmp(argv[1], "--widget-render") == 0) {
         extern void widgetRenderContract();
         widgetRenderContract();
@@ -142,6 +147,15 @@ int main(int argc, char** argv) {
     context.motion = &interrupt;
     context.drawer = &drawer;
     InstalledMod mod(context);
+#if STACKCHAN_TEST_WIDGET_RENDER
+    if (argc == 3 && std::strcmp(argv[1], "--timeline-session") == 0) {
+        select(argv[2]);
+        assert(mod.start() == mod_loader::Installed::loaded);
+        extern void timelineGuestContract(InstalledMod&, expression::DrawerModel&);
+        timelineGuestContract(mod, drawer);
+        return 0;
+    }
+#endif
     if (argc == 3 && std::strcmp(argv[1], "--widget-sessions") == 0) {
         select(argv[2]);
         assert(mod.start() == mod_loader::Installed::loaded);

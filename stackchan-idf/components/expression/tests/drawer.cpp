@@ -98,14 +98,55 @@ static void testCanvas() {
     }
 }
 
+static void projectDrawer(DrawerModel& menu, int value, int target, unsigned now) {
+    stackchan::animation::Command command;
+    unsigned slot = 0;
+    while (slot < menu.timelines.capacity &&
+           (!menu.timelines.snapshot(slot, command) || command.owner != stackchan::animation::Owner::host))
+        ++slot;
+    assert(slot < menu.timelines.capacity && command.count == 1);
+    auto step = command.steps[0];
+    assert(step.target == target && step.duration_ms == 180 && step.curve == SC_TIMELINE_QUAD_OUT);
+    auto values = command.values;
+    values[0] = value;
+    assert(menu.timelines.publish(slot, command, values, value != target));
+    menu.tick(now);
+}
+static void testDrawerTransition() {
+    DrawerModel menu;
+    auto edge = [&] {
+        std::array<uint16_t, 320> line{};
+        drawDrawerOverlay({line.data(), 320, 1, 320, 0, 230}, menu.snapshot());
+        return int(std::find(line.begin(), line.end(), uint16_t(0x2125)) - line.begin());
+    };
+    menu.tick(1000);
+    menu.openDrawer();
+    assert(edge() == 320);
+    projectDrawer(menu, 200, 160, 1090);
+    assert(edge() == 200);
+    menu.closeDrawer();
+    assert(menu.snapshot().drawerFrom == 200 && edge() == 200);
+    projectDrawer(menu, 253, 321, 1135);
+    assert(edge() == 253);
+    menu.openDrawer();
+    assert(menu.snapshot().drawerFrom == 253 && edge() == 253);
+    projectDrawer(menu, 160, 160, 1315);
+    assert(edge() == 160);
+    menu.closeDrawer();
+    projectDrawer(menu, 321, 321, 1495);
+    assert(edge() == 320);
+}
 int main() {
+    testDrawerTransition();
     testCanvas();
     DrawerModel menu;
     sc_drawer_button one{10, "one", "Volume", "volume"}, two{20, "two", "戻る", "back"};
     assert(menu.addDrawerButton(&one, sizeof(one)));
     menu.touchBegin(200, 24);
     assert(!menu.touchEnd(200, 24).consumed);
+    menu.tick(0);
     menu.openDrawer();
+    projectDrawer(menu, 160, 160, 180);
     assert(menu.addDrawerButton(&two, sizeof(two)));
     menu.touchBegin(180, 54);
     auto hit = menu.touchEnd(180, 54);
@@ -142,6 +183,7 @@ int main() {
     assert(menu.addDrawerButton(&one, sizeof(one)) && menu.snapshot().count == 2);
     assert(menu.removeDrawerButton("two"));
     menu.openDrawer();
+    projectDrawer(menu, 160, 160, 360);
     menu.touchBegin(180, 20);
     assert(menu.touchEnd(180, 20).actionId == 30);
     assert(menu.setDrawerButtons(nullptr, 0));

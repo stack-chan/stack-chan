@@ -228,6 +228,8 @@ void InstalledMod::close() {
     release(closeFailed);
 }
 void InstalledMod::release(bool discardPlayback) {
+    if (ctx_.drawer)
+        ctx_.drawer->timelines.disposeOwner(animation::Owner::mod);
 #ifdef ESP_PLATFORM
     stackchan::usb::closeDock();
 #endif
@@ -731,6 +733,56 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
         if (request.delay_ms) frameTimer_ = std::chrono::steady_clock::now() + std::chrono::milliseconds(request.delay_ms);
         else frameTimer_.reset();
         return SC_OK;
+    }
+    case SC_TIMELINE_CREATE: {
+        sc_timeline_create r;
+        if (!ctx_.drawer || !read(data, size, r))
+            return SC_INVALID;
+        if (r.scope && ctx_.drawer->currentMain() != r.scope)
+            return SC_INVALID;
+        r.handle = ctx_.drawer->createModTimeline(r.initial, r.scope);
+        if (!r.handle)
+            return SC_LIMIT;
+        std::memcpy(data, &r, sizeof(r));
+        return SC_OK;
+    }
+    case SC_TIMELINE_PLAY: {
+        sc_timeline_plan r{};
+        constexpr unsigned header = offsetof(sc_timeline_plan, steps);
+        if (!ctx_.drawer || size < header)
+            return SC_INVALID;
+        std::memcpy(&r, data, header);
+        if (!r.count || r.count > SC_TIMELINE_STEPS)
+            return SC_INVALID;
+        const unsigned bytes = header + r.count * sizeof(sc_timeline_step);
+        sc_timeline_starts starts{};
+        if (size == bytes + sizeof(starts))
+            std::memcpy(&starts, data + bytes, sizeof(starts));
+        else if (size != bytes)
+            return SC_INVALID;
+        std::memcpy(r.steps, data + header, bytes - header);
+        return ctx_.drawer->timelines.play(animation::Owner::mod, r.handle, r.steps, r.count, starts)
+                   ? SC_OK
+                   : SC_INVALID;
+    }
+    case SC_TIMELINE_SAMPLE: {
+        sc_timeline_read r;
+        if (!ctx_.drawer || !read(data, size, r) ||
+            !ctx_.drawer->timelines.read(animation::Owner::mod, r.handle, r.lane, r.sample))
+            return SC_INVALID;
+        std::memcpy(data, &r, sizeof(r));
+        return SC_OK;
+    }
+    case SC_TIMELINE_CLOSE: {
+        uint32_t handle;
+        return ctx_.drawer && read(data, size, handle) &&
+                       ctx_.drawer->timelines.dispose(animation::Owner::mod, handle)
+                   ? SC_OK
+                   : SC_INVALID;
+    }
+    case SC_TIMELINE_BIND: {
+        sc_timeline_binding b;
+        return ctx_.drawer && read(data, size, b) && ctx_.drawer->bindAnimation(b) ? SC_OK : SC_INVALID;
     }
     case SC_WIDGET_CREATE:
     case SC_WIDGET_LABEL: {

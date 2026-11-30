@@ -50,6 +50,11 @@ python tools/mod.py install build/packages/voice_echo.scmod --port PORT
 
 `hand_props` は画面から指を離すたびに小物を切り替える。`voice_echo` は MOD 自身が会話プロバイダを実装し、タッチをきっかけに録音と再生を行う。音声データはデバイス内で扱う。
 
+## MOD の画面とアニメーション
+
+[drawer_screen](packages/drawer_screen/mod.cpp) は Drawer にボタンを登録し、`ctx.ui.setMain` で画面を開く。画面ハンドルからコンテナ、ラベル、ボタンを作成し、親ハンドルで階層を指定する。タップは画面の `onTap` に届く。`screen.schedule` で登録したタイマーと子ウィジェットはその画面の寿命に従い、画面を閉じると `onClose` が呼ばれる。
+
+[timeline_motion](packages/timeline_motion/mod.cpp) は `screen.createTimeline(20)` で Timeline を作り、`bindX` で矩形と結び付け、`to(252, 180, TimelineCurve::quadEaseOut)` で滑らかに移動する。再生中の `to` は表示中の値から開始する。複数区間を組み合わせる場合は `play` に [TimelineStep](sdk/include/stackchan/timeline.hpp) の配列を渡す。各区間でレーン、開始オフセットと所要時間（ms）、イージング、終了値を指定し、必要に応じて開始値を設定する。画面を閉じると、その画面から作った Timeline のハンドルも失効する。
 ## 実装と互換性
 
 | 領域 | 移植内容 |

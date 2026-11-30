@@ -49,6 +49,7 @@ class Console:
         self.send("tap 120 150")
         self.send("tap 300 22")
         self.wait(r"ui-lcd: presented screen=0 bar=1 drawer=1")
+        self.pixel(180, 230, 0x2125)
         self.send("tap 235 22")
         self.wait(r"ui-lcd: presented screen=3 bar=\d drawer=0")
         if not check_pixels:

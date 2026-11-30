@@ -1,6 +1,7 @@
 #pragma once
 #include "../../../../sdk/include/stackchan/mod_abi.h"
 #include "../../../../sdk/include/stackchan/widget_abi.h"
+#include "stackchan/animation_timelines.hpp"
 #include "stackchan/expression.hpp"
 #include "stackchan/localization.hpp"
 #include "stackchan/mini_canvas.hpp"
@@ -15,7 +16,12 @@ struct WidgetTree {
     std::array<sc_widget, SC_WIDGET_LIMIT> nodes{};
     uint16_t count{};
 };
+inline constexpr int drawerOpenX = 160;
+inline constexpr int drawerHiddenX = 321;
 struct DrawerSnapshot {
+    int drawerEdge = drawerHiddenX;
+    int drawerFrom = drawerHiddenX;
+    uint64_t drawerStartedMs{};
     std::array<sc_drawer_button, 16> buttons{};
     std::array<sc_mini_app, 8> apps{};
     sc_mini_app_view view{};
@@ -49,11 +55,17 @@ class DrawerModel {
     uint64_t now_ = 0, hideAt_ = 0;
     Target target(int x, int y) const;
     int launcherRow(int x,int y) const;
+    uint32_t drawerTimeline_{};
+    void moveDrawer(bool open);
     void reveal();
     void returnToFace();
     void moved(int x, int y);
 
   public:
+    animation::Timelines timelines;
+    uint32_t createModTimeline(int32_t initial, uint32_t scope);
+    bool bindAnimation(const sc_timeline_binding& target);
+    void applyAnimation(const sc_timeline_binding& target, int32_t value);
     int32_t createWidget(sc_widget& node);
     bool setWidgetLabel(const sc_widget& node);
     bool copyWidgets(uint32_t session, uint32_t revision, WidgetTree& out) const;

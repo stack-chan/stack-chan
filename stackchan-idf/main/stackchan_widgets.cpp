@@ -1,6 +1,6 @@
 #include "stackchan_widgets.hpp"
+#include "stackchan_lvgl.hpp"
 #include <cstring>
-#include <lvgl.h>
 #include <new>
 namespace stackchan::widgets {
 namespace {
@@ -21,19 +21,16 @@ struct Display::Projection {
     expression::WidgetTree tree{};
     unsigned used{};
     uint32_t session{}, revision{};
-    bool initialized{}, overlay{};
+    graphics::LvglLease runtime;
+    int drawerEdge = expression::drawerHiddenX;
     void* output{};
     Flush flush{};
     ~Projection() {
         if (display)
             lv_display_delete(display);
-        if (initialized)
-            lv_deinit();
     }
     bool start(uint16_t* pixels, size_t bytes) {
-        initialized = !lv_is_initialized();
-        if (initialized)
-            lv_init();
+        runtime.acquire();
         display = lv_display_create(320, 196);
         if (!display)
             return false;
@@ -64,6 +61,7 @@ struct Display::Projection {
         for (unsigned i = 0; i < tree.count; i++) {
             const auto& n = tree.nodes[i];
             if (i < used) {
+                lv_obj_set_pos(objects[i], n.bounds.x, n.bounds.y);
                 if (labels[i] && std::strcmp(lv_label_get_text(labels[i]), n.text))
                     lv_label_set_text(labels[i], n.text);
                 continue;
@@ -141,9 +139,9 @@ bool Display::draw(expression::DrawerModel& model, const expression::DrawerSnaps
         }
         v.revision = screen.widgetRevision;
     }
-    if (invalidate || v.overlay || screen.opened)
+    if (invalidate || v.drawerEdge != screen.drawerEdge)
         lv_obj_invalidate(v.root);
-    v.overlay = screen.opened;
+    v.drawerEdge = screen.drawerEdge;
     v.output = output;
     v.flush = flush;
     lv_refr_now(v.display);

@@ -6,7 +6,7 @@
 
 namespace stackchan::expression {
 namespace {
-constexpr int left = 160, right = 320, height = 240, rowHeight = 44;
+constexpr int right = 320, height = 240, rowHeight = 44;
 int maxScroll(unsigned n) { return std::max(0, int(n) * rowHeight - height); }
 
 uint32_t nextCodepoint(std::string_view &text) {
@@ -276,11 +276,13 @@ void DrawerModel::reveal() {
     hideAt_ = now_ + 4000;
 }
 void DrawerModel::returnToFace() {
+    timelines.invalidateScreen(state_.mainSession);
     state_.mainSession = 0;
     state_.widgetRevision = 0;
     widgets_.reset();
     state_.screen = ScreenKind::face;
-    state_.opened = false;
+    if (state_.opened)
+        moveDrawer(false);
     state_.activeHandle = 0;
     state_.view = {};
     state_.canvas = {};
@@ -290,6 +292,15 @@ void DrawerModel::returnToFace() {
 void DrawerModel::tick(uint64_t ms) {
     std::lock_guard guard(lock_);
     now_ = ms;
+    if (drawerTimeline_) {
+        sc_timeline_sample sample{};
+        if (timelines.read(animation::Owner::host, drawerTimeline_, 0, sample)) {
+            state_.drawerEdge = sample.value;
+        } else {
+            drawerTimeline_ = 0;
+            state_.drawerEdge = state_.opened ? drawerOpenX : drawerHiddenX;
+        }
+    }
     if (!clockStarted_) {
         clockStarted_ = true;
         reveal();
@@ -307,13 +318,30 @@ void DrawerModel::setStatus(int hour, int minute, int batteryPercent) {
     state_.minute = minute >= 0 && minute < 60 ? minute : -1;
     state_.batteryPercent = batteryPercent >= 0 && batteryPercent <= 100 ? batteryPercent : -1;
 }
+void DrawerModel::moveDrawer(bool open) {
+    const auto owner = animation::Owner::host;
+    sc_timeline_sample current{};
+    const bool live = drawerTimeline_ && timelines.read(owner, drawerTimeline_, 0, current);
+    if (state_.opened == open && (!live || !current.running))
+        return;
+    if (live)
+        state_.drawerEdge = current.value;
+    state_.opened = open;
+    state_.drawerFrom = state_.drawerEdge;
+    state_.drawerStartedMs = now_;
+    const int target = open ? drawerOpenX : drawerHiddenX;
+    if (!live)
+        drawerTimeline_ = timelines.create(owner, state_.drawerEdge);
+    if (!drawerTimeline_ || !timelines.to(owner, drawerTimeline_, target, 180, SC_TIMELINE_QUAD_OUT))
+        state_.drawerEdge = target;
+}
 void DrawerModel::openDrawer() {
     std::lock_guard guard(lock_);
-    state_.opened = true;
+    moveDrawer(true);
 }
 void DrawerModel::closeDrawer() {
     std::lock_guard guard(lock_);
-    state_.opened = false;
+    moveDrawer(false);
     state_.pressed = -1;
     reveal();
 }
@@ -408,6 +436,30 @@ void DrawerModel::closeMain(uint32_t session) {
     std::lock_guard guard(lock_);
     if (session && session==state_.mainSession) returnToFace();
 }
+uint32_t DrawerModel::createModTimeline(int32_t initial, uint32_t scope) {
+    std::lock_guard guard(lock_);
+    if (scope && scope != state_.mainSession)
+        return 0;
+    return timelines.create(animation::Owner::mod, initial, scope);
+}
+bool DrawerModel::bindAnimation(const sc_timeline_binding& target) {
+    std::lock_guard guard(lock_);
+    return widgets_ && state_.mainSession == target.session && target.node &&
+           target.node <= widgets_->count && timelines.bind(animation::Owner::mod, target);
+}
+void DrawerModel::applyAnimation(const sc_timeline_binding& target, int32_t value) {
+    std::lock_guard guard(lock_);
+    if (!widgets_ || state_.mainSession != target.session || !target.node || target.node > widgets_->count ||
+        !timelines.bound(target, value))
+        return;
+    auto& rect = widgets_->nodes[target.node - 1].bounds;
+    auto& coordinate = target.axis == SC_TIMELINE_X ? rect.x : rect.y;
+    auto next = int16_t(std::clamp<int32_t>(value, -32768, 32767));
+    if (coordinate != next) {
+        coordinate = next;
+        ++state_.widgetRevision;
+    }
+}
 int32_t DrawerModel::createWidget(sc_widget& n) {
     std::lock_guard guard(lock_);
     if (!n.session || n.session != state_.mainSession || n.id || n.kind < SC_WIDGET_CONTAINER ||
@@ -492,6 +544,12 @@ void DrawerModel::reset() {
     state_.pressed = -1;
     state_.scroll = state_.listScroll = 0;
     touching_ = false;
+    if (drawerTimeline_)
+        timelines.dispose(animation::Owner::host, drawerTimeline_);
+    drawerTimeline_ = 0;
+    state_.opened = false;
+    state_.drawerEdge = state_.drawerFrom = drawerHiddenX;
+    clockStarted_ = false;
     returnToFace();
 }
 DrawerSnapshot DrawerModel::snapshot() const {
@@ -499,7 +557,8 @@ DrawerSnapshot DrawerModel::snapshot() const {
     return state_;
 }
 DrawerModel::Target DrawerModel::target(int x,int y) const {
-    if (state_.opened) return Target::drawer;
+    if (state_.opened || x >= state_.drawerEdge)
+        return Target::drawer;
     if (state_.appBarVisible && y >= 0 && y < 44 && x >= 0 && x < right) {
         if (state_.screen == ScreenKind::face || state_.screen == ScreenKind::main) {
             if (x >= right-44) return Target::menu;
@@ -534,8 +593,10 @@ DrawerHit DrawerModel::touchBegin(int x,int y) {
         if (state_.listPressed >= 0) downId_ = state_.apps[state_.listPressed].handle;
     }
     const int row = (y + state_.scroll) / rowHeight;
-    state_.pressed = downTarget_ == Target::drawer && x >= left && x < right && y >= 0 && y < height &&
-                     row < int(state_.count) ? row : -1;
+    state_.pressed = downTarget_ == Target::drawer && state_.opened && x >= state_.drawerEdge && x < right &&
+                             y >= 0 && y < height && row < int(state_.count)
+                         ? row
+                         : -1;
     if (state_.pressed >= 0) downId_ = state_.buttons[state_.pressed].action_id;
     DrawerHit hit{downTarget_!=Target::face,0};
     if (downTarget_==Target::content && !state_.mainSession && state_.canvas.visible() && x>=0 && x<right && y>=44 && y<height)
@@ -549,7 +610,7 @@ void DrawerModel::moved(int x,int y) {
         state_.pressed = state_.listPressed = -1;
     }
     if (std::abs(y-downY_) < 8) return;
-    if (downTarget_ == Target::drawer && state_.opened && downX_ >= left)
+    if (downTarget_ == Target::drawer && state_.opened && downX_ >= state_.drawerEdge)
         state_.scroll = std::clamp(scrollStart_+downY_-y,0,maxScroll(state_.count));
     if (downTarget_ == Target::launcher && downY_ >= 52 && state_.screen == ScreenKind::launcher)
         state_.listScroll = std::clamp(scrollStart_+downY_-y,0,std::max(0,int(state_.appCount)*rowHeight-180));
@@ -567,13 +628,15 @@ DrawerHit DrawerModel::touchEnd(int x,int y) {
     if (!dragged_ && downTarget_ == target(x,y)) {
         switch (downTarget_) {
         case Target::face: reveal(); break;
-        case Target::menu: state_.opened = true; break;
+        case Target::menu:
+            moveDrawer(true);
+            break;
         case Target::drawer:
-            if (downX_ < left && x < left) {
-                state_.opened = false;
+            if (downId_ == 0 && x < state_.drawerEdge) {
+                moveDrawer(false);
                 reveal();
-            } else if (state_.pressed >= 0 && x >= left && x < right && y >= 0 && y < height &&
-                       state_.pressed == (y+state_.scroll)/rowHeight &&
+            } else if (state_.pressed >= 0 && x >= state_.drawerEdge && x < right && y >= 0 && y < height &&
+                       state_.pressed == (y + state_.scroll) / rowHeight &&
                        state_.buttons[state_.pressed].action_id == downId_)
                 hit.actionId = uint16_t(downId_);
             break;
@@ -620,7 +683,8 @@ void drawDrawer(Surface s, const DrawerSnapshot &state) {
     drawDrawerOverlay(s, state);
 }
 void drawDrawerOverlay(Surface s, const DrawerSnapshot& state) {
-    if (!state.opened)
+    const int left = state.drawerEdge;
+    if (left >= right)
         return;
     constexpr uint16_t background = 0x2125, pressed = 0x31a7, border = 0x4a8b;
     rect(s, left, 0, right - left, height, background);
@@ -633,7 +697,7 @@ void drawDrawerOverlay(Surface s, const DrawerSnapshot& state) {
         rect(s, left, y + rowHeight - 1, right - left, 1, border);
         const auto &b = state.buttons[i];
         if (b.icon[0])
-            drawDrawerIcon(s, b.icon, {left + 4, int16_t(y + 6)});
+            drawDrawerIcon(s, b.icon, {int16_t(left + 4), int16_t(y + 6)});
         label(s, left + (b.icon[0] ? 36 : 12), y + 15, b.label);
     }
 }

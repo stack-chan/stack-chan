@@ -240,6 +240,9 @@ inline Status runFaceMotions() {
 }
 }
 struct UI {
+    Result<TimelineHandle> createTimeline(int32_t initial) const {
+        return detail::createTimeline(initial, 0);
+    }
     Result<MainScreenHandle> setMain(MainScreen screen) const { return detail::openMain(screen); }
     Status showFace() const {
         if (detail::closingMain) return MainScreenHandle{detail::closingMain}.close();

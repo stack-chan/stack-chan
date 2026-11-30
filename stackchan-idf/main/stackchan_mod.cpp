@@ -9,6 +9,7 @@
 #include "stackchan_camera.hpp"
 #include "stackchan_inputs.hpp"
 #include "stackchan_mod_installed.hpp"
+#include "stackchan_timelines.hpp"
 #include "stackchan_units.hpp"
 #include "stackchan_widgets.hpp"
 #include <M5Unified.h>
@@ -148,12 +149,21 @@ void renderTask(void* data) {
     InputEvent deferredTap{};
     int testX = 0, testY = 0;
     int watchX = -1, watchY = -1, lastPixel = -1;
+    int edgeMode = 2, edgeY = 0;
+    static std::array<uint16_t, width> edgeRow{};
+    auto captureEdge = [&](expression::Surface band) {
+        if (edgeMode == 2 || edgeY < band.originY || edgeY >= band.originY + band.height)
+            return;
+        const auto* row = band.pixels + (edgeY - band.originY) * band.stride;
+        std::copy_n(row, band.width, edgeRow.begin() + band.originX);
+    };
     uint16_t watchedPixel{};
     int lastScreen = -1, lastAppCount = -1, lastHandle = -1;
     bool lastAppBar = false, lastDrawer = false;
     std::array<char, 41> lastTitle{};
 #endif
     widgets::Display widgetDisplay;
+    animation::Renderer timelineRenderer;
     uint16_t pressedWidget = 0;
     BlinkMotion blink;
     expression::Saccade saccade(esp_random(), ExpressionState::nowMs());
@@ -166,6 +176,7 @@ void renderTask(void* data) {
         std::unique_lock bus(camera::boardBus());
         int x = lastX, y = lastY;
         const int64_t nowMs = esp_timer_get_time() / 1000;
+        timelineRenderer.tick(drawer, uint32_t(nowMs));
         drawer.tick(nowMs);
         if (nowMs >= nextClockMs) {
             if ((hasAxp || hasBattery) && nowMs >= nextBatteryMs) {
@@ -186,7 +197,7 @@ void renderTask(void* data) {
         }
         bool down = display.getTouch(&x, &y) != 0;
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
-        bool proofRequested = false;
+        bool proofRequested = false, refreshEdge = false;
         uint32_t proofCrc = 0;
         if (!down && testCoordinates) {
             TouchCommand command;
@@ -195,6 +206,10 @@ void renderTask(void* data) {
             } else if (xQueueReceive(testCoordinates, &command, 0) == pdTRUE) {
                 if (command.phase == TouchCommand::proof) {
                     proofRequested = true;
+                } else if (command.phase == TouchCommand::edge) {
+                    edgeMode = command.x;
+                    edgeY = command.y;
+                    refreshEdge = edgeMode != 2;
                 } else if (command.phase == TouchCommand::again) {
                     if (deferredTap.mainSession && xQueueSend(inputs, &deferredTap, 0) == pdTRUE) {
                         ESP_LOGI("ui-replay", "queued session=%lu", (unsigned long)deferredTap.mainSession);
@@ -293,11 +308,12 @@ void renderTask(void* data) {
         if (menu.mainSession && menu.widgetRevision) {
             bool force = false;
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
-            force = proofRequested || (lastPixel < 0 && watchY >= 44);
+            force = refreshEdge || proofRequested || (lastPixel < 0 && watchY >= 44);
 #endif
             auto flushWidgets = [&](expression::Surface band) {
                 expression::drawDrawerOverlay(band, menu);
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
+                captureEdge(band);
                 if (proofRequested)
                     proofCrc = esp_rom_crc32_le(proofCrc, reinterpret_cast<const uint8_t*>(band.pixels),
                                                 band.width * band.height * 2);
@@ -327,6 +343,7 @@ void renderTask(void* data) {
                 expression::drawBalloon(surface, balloonFrame, palette);
             expression::drawDrawer(surface,menu);
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
+            captureEdge(surface);
             if (proofRequested && y + stripHeight > 44) {
                 const int offset = std::max(0, 44 - y) * width;
                 proofCrc =
@@ -341,6 +358,13 @@ void renderTask(void* data) {
         display.endWrite();
         bus.unlock();
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
+        if (edgeMode != 2) {
+            const uint16_t probe = edgeMode == 0 ? 0x2125 : 0x07ff;
+            const int edge = int(std::find(edgeRow.begin(), edgeRow.end(), probe) - edgeRow.begin());
+            ESP_LOGI("ui-edge", "mode=%d x=%d sample=%llu shown=%llu target=%d start=%llu from=%d", edgeMode,
+                     edge, (unsigned long long)nowMs, (unsigned long long)esp_timer_get_time(),
+                     int(menu.opened), (unsigned long long)menu.drawerStartedMs, menu.drawerFrom);
+        }
         if (proofRequested) {
             constexpr auto caps = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
             ESP_LOGI("ui-heap", "free=%u largest=%u", unsigned(heap_caps_get_free_size(caps)),
@@ -362,20 +386,22 @@ void renderTask(void* data) {
             const auto c = static_cast<unsigned char>(menu.view.text[i]);
             title[i] = c < 32 || c == 127 ? '?' : static_cast<char>(c);
         }
+        const bool drawerPresented =
+            menu.drawerEdge == expression::drawerOpenX || (menu.drawerEdge < width && lastDrawer);
         if (int(menu.screen) != lastScreen || int(menu.appCount) != lastAppCount ||
             menu.activeHandle != lastHandle || menu.appBarVisible != lastAppBar ||
-            menu.opened != lastDrawer || title != lastTitle) {
+            drawerPresented != lastDrawer || title != lastTitle) {
             const char* activeId = "";
             for (unsigned i = 0; i < menu.appCount; ++i)
                 if (menu.apps[i].handle == menu.activeHandle) activeId = menu.apps[i].id;
-            ESP_LOGI("ui-lcd","presented screen=%d bar=%d drawer=%d apps=%u active=%u id=%.64s view=%.40s",
-                     int(menu.screen), int(menu.appBarVisible), int(menu.opened), unsigned(menu.appCount),
+            ESP_LOGI("ui-lcd", "presented screen=%d bar=%d drawer=%d apps=%u active=%u id=%.64s view=%.40s",
+                     int(menu.screen), int(menu.appBarVisible), int(drawerPresented), unsigned(menu.appCount),
                      unsigned(menu.activeHandle), activeId, title.data());
             lastScreen = int(menu.screen);
             lastAppCount = int(menu.appCount);
             lastHandle = menu.activeHandle;
             lastAppBar = menu.appBarVisible;
-            lastDrawer = menu.opened;
+            lastDrawer = drawerPresented;
             lastTitle = title;
         }
 #endif

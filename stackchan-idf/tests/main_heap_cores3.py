@@ -67,6 +67,8 @@ def trial(port, count):
             tap(300, 22)
             screen, _, drawer = state(lambda screen, bar, drawer: screen == 3 or drawer)
         if drawer:
+            port.write(b"watch 180 230\n")
+            until(port, lambda line: "ui-pixel: presented x=180 y=230 rgb565=2125" in line)
             tap(235, 22)
         if screen != 3:
             state(lambda screen, bar, drawer: screen == 3)

@@ -15,7 +15,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 REPO = ROOT.parent
-CORE_AVDS = REPO / "core/expression/avds"
+CORE = REPO / "core"
+CORE_AVDS = CORE / "expression/avds"
 CPP = {".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx"}
 HEADERS = {".h", ".hh", ".hpp", ".hxx"}
 # yxml is a vendored parser with an upstream license and retained source formatting.
@@ -35,7 +36,7 @@ def paths(output):
 
 def selection(base, whole):
     prefix = ROOT.name + "/"
-    roots = (prefix, CORE_AVDS.relative_to(REPO))
+    roots = (prefix, CORE.relative_to(REPO))
     files = paths(git("ls-files", "-z", "--", *roots))
     untracked = set(paths(git("ls-files", "--others", "--exclude-standard", "-z", "--", *roots)))
     files.extend(untracked)
@@ -170,7 +171,7 @@ def format_cpp(path, spans, binary, fix):
 
 
 def is_guest(path):
-    if path.is_relative_to(CORE_AVDS):
+    if path.is_relative_to(CORE):
         return False
     relative = path.relative_to(ROOT)
     if relative.parts[0] == "tests":
@@ -190,7 +191,7 @@ def is_guest(path):
 
 
 def is_hardware(path):
-    if path.is_relative_to(CORE_AVDS):
+    if path.is_relative_to(CORE):
         return False
     rel = path.relative_to(ROOT)
     return path.is_relative_to(SOFTAP_FIXTURE) or (
@@ -324,12 +325,11 @@ def portable_command(path):
 
 
 def tidy_cpp(path, spans, tidy, database, native):
-    if path.is_relative_to(CORE_AVDS):
+    if path.is_relative_to(CORE):
         language, standard = ("c", "c11") if path.suffix in {".c", ".h"} else ("c++", "c++17")
-        cwd, flags = (
-            CORE_AVDS,
-            ["-std=" + standard, "-x", language, "-I" + str(CORE_AVDS), *host_target_flags()],
-        )
+        cwd, flags = CORE, ["-std=" + standard, "-x", language, *host_target_flags()]
+        if path.is_relative_to(CORE_AVDS):
+            flags.append("-I" + str(CORE_AVDS))
     elif is_hardware(path):
         cwd, flags = hardware_command(path, database)
     elif path in native and not is_guest(path):
@@ -454,7 +454,7 @@ def main():
             database.update(compilation_database(args.build_dir.resolve() / "softap"))
         needs_native = any(
             path.suffix not in HEADERS
-            and not path.is_relative_to(CORE_AVDS)
+            and not path.is_relative_to(CORE)
             and not is_guest(path)
             and not is_hardware(path)
             for path in cpp

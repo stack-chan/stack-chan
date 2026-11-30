@@ -1,0 +1,6 @@
+{
+  "modules": {
+    "stackchan/internal/turn-state": "./turn-state",
+    "*": "../../../../../core/conversation/turn"
+  }
+}

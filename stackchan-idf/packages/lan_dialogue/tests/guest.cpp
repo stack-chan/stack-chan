@@ -1,5 +1,6 @@
 #include "stackchan/mod_loader.hpp"
 #include "stackchan/mod_abi.h"
+#include "wasm3.h"
 #include <algorithm>
 #include <cassert>
 #include <cstring>
@@ -8,6 +9,13 @@
 #include <iterator>
 #include <string>
 #include <vector>
+
+namespace {
+uint32_t operandLimit{};
+}
+extern "C" IM3Runtime dialogueTestNewRuntime(IM3Environment env, uint32_t bytes, void* user) {
+    return m3_NewRuntime(env, operandLimit ? std::min(bytes, operandLimit) : bytes, user);
+}
 
 struct Device {
     std::string timeoutPath;
@@ -18,6 +26,7 @@ struct Device {
     uint64_t lastRelease{};
     uint64_t time = 10000000, lastInput{}, firstOutput{};
     bool gameTrial{}, resumeTalk{};
+    unsigned spokenTurns = 2;
     unsigned registeredApps{}, gameFrames{};
     bool overlay{}, rightDigitHasTopLeft{};
     int playerY{};
@@ -85,9 +94,10 @@ int32_t dispatch(void *state, uint32_t op, uint8_t *data, uint32_t size) {
             d.awaitingMic = false;
         }
         bool speech = d.turns == 0 ? (d.capture == 1 || d.capture == 4 || (d.capture >= 13 && d.capture < 39))
-                                   : d.turns == 1 && d.capture <= 2;
+                                   : d.turns < d.spokenTurns && d.capture <= 2;
         if (d.gameTrial) speech = (d.acquires == 2 && d.capture <= 3) ||
                                   (d.resumeTalk && !d.turns && d.capture >= 7 && d.capture < 17);
+        if (!d.spokenTurns) speech = false;
         for (uint32_t i = 0; i < n; ++i)
             put(data + 4 + 2 * i, int16_t(speech ? (((i / 16) % 2) ? 4800 : -4800) : 0));
         return SC_OK;
@@ -168,8 +178,7 @@ int32_t dispatch(void *state, uint32_t op, uint8_t *data, uint32_t size) {
         } else if (path == "/respond") {
             ++d.responses;
             assert(body.find(d.transcript) != std::string::npos);
-            if (d.turns)
-                assert(body.find("sunny") != std::string::npos);
+            assert((body.find("sunny") != std::string::npos) == (d.turns >= 1 && d.turns <= 3));
             d.response = d.turns ? "cloudy" : "sunny";
             d.response += std::string(1220, 'z');
             d.synthesized = d.response;
@@ -218,9 +227,27 @@ int32_t dispatch(void *state, uint32_t op, uint8_t *data, uint32_t size) {
         return SC_UNAVAILABLE;
     }
 }
+static bool verifySilentTimeout(const std::vector<uint8_t>& data) {
+    Device idle;
+    idle.spokenTurns = 0;
+    stackchan::mod_loader::Module mod;
+    operandLimit = 1664;
+    const bool opened = mod.open(data.data() + 20, data.size() - 20, dispatch, &idle);
+    operandLimit = 0;
+    assert(opened && mod.event(SC_CONTEXT_CREATED));
+    unsigned ticks = 0;
+    while ((!idle.acquires || idle.lease) && ++ticks < 410) {
+        if (!mod.event(SC_TIMER)) {
+            std::cerr << mod.error() << " at silent event " << ticks;
+            return false;
+        }
+    }
+    return idle.acquires == 1 && !idle.lease && !idle.turns && idle.capture >= 375 && mod.event(SC_CLOSE);
+}
 int main(int argc, char **argv) {
     std::ifstream f(argv[1], std::ios::binary);
     std::vector<uint8_t> data{std::istreambuf_iterator<char>(f), {}};
+    assert(data.size() > 20 && verifySilentTimeout(data));
     Device d;
     stackchan::mod_loader::Module m;
     assert(data.size() > 20 && m.open(data.data() + 20, data.size() - 20, dispatch, &d));
@@ -233,6 +260,14 @@ int main(int argc, char **argv) {
         }
     assert(d.reports == 2 && d.turns == 2 && d.responses == 2 && d.resets == 1 && d.acquires == 3 &&
            !d.lease && m.event(SC_CLOSE));
+    Device rotation;
+    rotation.spokenTurns = 6;
+    stackchan::mod_loader::Module rotated;
+    assert(rotated.open(data.data() + 20, data.size() - 20, dispatch, &rotation));
+    assert(rotated.event(SC_CONTEXT_CREATED));
+    for (unsigned i = 0; i < 2200 && rotation.reports < 6; ++i)
+        assert(rotated.event(SC_TIMER));
+    assert(rotation.turns == 6 && rotation.reports == 6 && rotated.event(SC_CLOSE));
     for (const std::string fault : {"empty", "disconnect", "/respond", "/synthesize"}) {
         Device interrupted;
         interrupted.breakResponse = fault == "disconnect";
@@ -292,7 +327,6 @@ int main(int argc, char **argv) {
     assert(game.event(SC_TOUCH_ENDED));
     for (unsigned i=0; i<150 && !mixed.turns; ++i) assert(game.event(SC_TIMER));
     assert(mixed.recognitionAttempts==1 && mixed.turns==1 && game.event(SC_CLOSE));
-    std::cout << "Two microphone/VAD/STT/LLM/TTS turns; history, audio bytes, measurements, limits and "
-                 "release verified in "
-              << count << " ticks\n";
+    std::cout << "Two conversation turns completed in " << count
+              << " ticks. Six-turn history rotation and silent microphone release passed.\n";
 }

@@ -68,6 +68,18 @@ template<class T> using ProviderResult = Result<T, Failure>;
 using ProviderStatus = ProviderResult<Unit>;
 struct PcmFormat { uint32_t sampleRate; uint8_t channels = 1; };
 struct Transcript { Text utteranceId, text; bool final; };
+template <> struct Callback<Transcript> {
+    void* user{};
+    void (*deliver)(void*, const Transcript&){};
+    uint32_t owner{};
+    void (*deliverOwned)(void*, uint32_t, const Transcript&){};
+    void operator()(const Transcript& event) const {
+        if (deliverOwned)
+            deliverOwned(user, owner, event);
+        else if (deliver)
+            deliver(user, event);
+    }
+};
 struct PlaybackCursor {
     enum class Basis { unknown, deviceClock, estimate } basis{};
     uint64_t renderedFrames{};

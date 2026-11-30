@@ -219,7 +219,8 @@ Status capture(StackchanContext &ctx) {
             auto muted = pipeline->setMicrophoneMuted(true);
             if (muted.isErr())
                 return muted;
-            return flushThen(ctx, Step::upload);
+            auto finished = backend.finishInput();
+            return finished.isErr() ? finished : flushThen(ctx, Step::upload);
         }
     } else if ((idleSamples += frames) >= rate * 30) {
         teardown(CloseOptions::Mode::abort);
@@ -364,7 +365,7 @@ Status run(StackchanContext &ctx) {
         return next(ctx, done.value() ? Step::modelResult : Step::modelRead);
     }
     case Step::modelResult: {
-        auto status = backend.collectAgent();
+        auto status = backend.collectAgent(pending.id);
         agentEnded = now(ctx);
         return status.isErr() ? status : next(ctx, Step::ttsOpen);
     }
@@ -407,7 +408,7 @@ Status run(StackchanContext &ctx) {
         auto drained = teardown(CloseOptions::Mode::drain);
         if (drained.isErr())
             return drained;
-        backend.confirmPlayback();
+        backend.confirmPlayback(pending.id);
         if (pending.done().isErr())
             return Status::err(SC_IO);
         auto frame = ctx.ui.endFrameWindow();

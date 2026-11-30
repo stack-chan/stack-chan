@@ -48,6 +48,8 @@ cmake --build build/dialogue-tests
 build/dialogue-tests/dialogue_guest build/packages/lan-dialogue.scmod
 ```
 
+6 往復の試験では 3 往復分の履歴を使い切り、古い発話が順に外れることを確認する。全無音の試験では wasm3 のオペランドスタックを 1,664 バイトに制限し、30 秒の無音後にマイクのリースを解放できることを確認する。通常の会話試験と実機は 16 KiB の設定で動作する。
+
 
 
 

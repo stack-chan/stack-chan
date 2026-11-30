@@ -5,6 +5,7 @@ import shutil
 import struct
 import subprocess
 import tempfile
+import zipfile
 import zlib
 from pathlib import Path
 
@@ -51,11 +52,31 @@ def build(args):
     with tempfile.TemporaryDirectory() as tmp:
         wasm = Path(tmp) / "mod.wasm"
         linker = [f"-fuse-ld={args.linker}"] if args.linker else []
-        subprocess.run([compiler, *linker, "--target=wasm32", "-mcpu=mvp", "-std=c++17", "-Oz", "-nostdlib",
-                        "-ffreestanding", "-fno-builtin", "-fno-exceptions", "-fno-rtti",
-                        "-Wl,--no-entry,--export=stackchan_abi_version,--export=stackchan_event",
-                        "-Wl,--export-memory,--max-memory=524288,--strip-all", "-I", ROOT / "sdk/include",
-                        ROOT / "sdk/src/memory.cpp", *args.source, "-o", wasm], check=True)
+        subprocess.run(
+            [
+                compiler,
+                *linker,
+                "--target=wasm32",
+                "-mcpu=mvp",
+                "-std=c++17",
+                "-Oz",
+                "-nostdlib",
+                "-ffreestanding",
+                "-fno-builtin",
+                "-fno-exceptions",
+                "-fno-rtti",
+                "-Wl,--no-entry,--export=stackchan_abi_version,--export=stackchan_event",
+                "-Wl,--export-memory,--max-memory=524288,--strip-all",
+                "-I",
+                ROOT / "sdk/include",
+                ROOT / "sdk/src/memory.cpp",
+                ROOT.parent / "core/conversation/turn.cpp",
+                *args.source,
+                "-o",
+                wasm,
+            ],
+            check=True,
+        )
         data = package(wasm.read_bytes(), 0)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_bytes(data)
@@ -178,9 +199,29 @@ def install(args):
         install_on_device(device, wasm)
 
 
+def export_sdk(args):
+    core = ROOT.parent / "core/conversation"
+    files = [core / "turn.h", core / "turn.cpp", ROOT / "tools/mod.py", ROOT / "tools/firmware.py"]
+    files.extend((ROOT / "sdk/include").rglob("*.h"))
+    files.extend((ROOT / "sdk/include").rglob("*.hpp"))
+    files.append(ROOT / "sdk/src/memory.cpp")
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=args.output.parent) as work:
+        archive = Path(work) / "sdk.zip"
+        with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as bundle:
+            for path in sorted(files):
+                bundle.write(path, path.relative_to(ROOT.parent))
+        archive.replace(args.output)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     actions = parser.add_subparsers(required=True)
+    sdk = actions.add_parser(
+        "export-sdk", help="Package the standalone MOD build and install tools"
+    )
+    sdk.add_argument("-o", "--output", required=True, type=Path)
+    sdk.set_defaults(run=export_sdk)
     compile_mod = actions.add_parser("build")
     compile_mod.add_argument("source", type=Path, nargs="+")
     compile_mod.add_argument("-o", "--output", required=True, type=Path)

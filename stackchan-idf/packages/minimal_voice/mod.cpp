@@ -76,7 +76,7 @@ Status advance(StackchanContext& ctx) {
         auto received = agent.pollResponse();
         if (received.isErr()) return Status::err(received.error());
         if (!received.value()) break;
-        auto result = conversation.collectAgent();
+        auto result = conversation.collectAgent(pending.id);
         if (result.isOk()) result = conversation.openReply("default",{16000,1});
         if (result.isOk()) result = conversation.writeReply();
         if (result.isOk()) result = conversation.sealReply();
@@ -92,7 +92,7 @@ Status advance(StackchanContext& ctx) {
             if (written.isErr()) return written;
             break;
         }
-        auto drained = conversation.drainTurn();
+        auto drained = conversation.drainTurn(pending.id);
         if (drained.isErr()) return drained;
         if (pending.done().isErr()) return Status::err(SC_IO);
         if (++index == 2) {

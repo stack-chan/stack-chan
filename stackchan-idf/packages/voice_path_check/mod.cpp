@@ -57,11 +57,10 @@ void notify(StackchanContext& ctx, Text text) {
 Status stop(StackchanContext& ctx) {
     if (stage == Stage::idle)
         return Status::ok({});
-    const bool wasPlaying = stage == Stage::play;
     stage = Stage::idle;
     notify(ctx, "Audio test: closing");
     agent.closeResponse();
-    bool uncertain = wasPlaying && ctx.audio.speaker.runtime.abortPlayback().isErr();
+    bool uncertain = false;
     if (pipeline) {
         auto closed = pipeline->close({CloseOptions::Mode::abort});
         uncertain |=
@@ -94,6 +93,9 @@ Status toggle(StackchanContext& ctx) {
         notify(ctx, "Audio test: recording");
     } else if (stage == Stage::record) {
         auto status = pipeline->setMicrophoneMuted(true);
+        if (status.isErr())
+            return status;
+        status = conversation.finishInput();
         if (status.isErr())
             return status;
         stage = Stage::upload;
@@ -194,7 +196,7 @@ Status advance(StackchanContext& ctx) {
         break;
     }
     case Stage::voice: {
-        auto status = conversation.collectAgent();
+        auto status = conversation.collectAgent(submission.id);
         if (status.isOk())
             status = conversation.openReply("default", {16000, 1});
         if (status.isOk())
@@ -210,7 +212,7 @@ Status advance(StackchanContext& ctx) {
             return Status::err(frames.error());
         if (frames.value())
             return ctx.audio.speaker.write(pcm, frames.value());
-        auto status = conversation.drainTurn();
+        auto status = conversation.drainTurn(submission.id);
         if (status.isErr() || submission.done().isErr())
             return Status::err(SC_IO);
         if (!previousQuestion.assign(user.text) || !previousAnswer.assign(conversation.reply()))

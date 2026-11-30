@@ -41,6 +41,8 @@ else()
 endif()
 
 enable_testing()
+add_subdirectory("${root}/../core/conversation/tests" conversation-core)
+add_test(NAME standalone-sdk COMMAND "${Python3_EXECUTABLE}" "${root}/sdk/tests/standalone.py")
 add_executable(wifi_store_test wifi_store/store_test.cpp)
 target_include_directories(wifi_store_test PRIVATE "wifi_store" "${root}/main")
 target_compile_features(wifi_store_test PRIVATE cxx_std_17)

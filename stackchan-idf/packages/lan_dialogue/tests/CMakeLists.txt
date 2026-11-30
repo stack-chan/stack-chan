@@ -7,6 +7,8 @@ set(root "${CMAKE_CURRENT_LIST_DIR}/../../..")
 add_subdirectory("${root}/.wasm3/source" wasm3 EXCLUDE_FROM_ALL)
 target_compile_definitions(m3 PRIVATE d_m3HasGasMetering=1 d_m3MaxLinearMemoryPages=8 d_m3MaxNativeStack=16384)
 add_executable(dialogue_guest guest.cpp "${root}/components/mod_loader/mod_loader.cpp")
+set_source_files_properties("${root}/components/mod_loader/mod_loader.cpp" PROPERTIES
+    COMPILE_DEFINITIONS "m3_NewRuntime=dialogueTestNewRuntime")
 target_compile_features(dialogue_guest PRIVATE cxx_std_17)
 target_include_directories(dialogue_guest PRIVATE "${root}/sdk/include" "${root}/components/mod_loader/include")
 target_link_libraries(dialogue_guest PRIVATE m3)

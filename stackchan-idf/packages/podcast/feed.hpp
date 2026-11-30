@@ -29,7 +29,7 @@ struct Episode {
     uint16_t artwork{};
 };
 class Feed {
-    enum class Tag {
+    enum class Tag : uint8_t {
         other,
         rss,
         channel,
@@ -44,7 +44,7 @@ class Feed {
         image,
         imageUrl
     };
-    enum class Attr { none, version, type, url, imageSource, imageType };
+    enum class Attr : uint8_t { none, version, type, url, imageSource, imageType };
     yxml_t xml_{};
     char stack_[2048]{};
     Tag tags_[32]{};

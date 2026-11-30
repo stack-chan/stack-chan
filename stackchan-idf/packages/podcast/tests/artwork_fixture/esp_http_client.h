@@ -1,6 +1,7 @@
 #pragma once
 #include <cstdint>
-enum { ESP_OK = 0, HTTP_EVENT_ON_HEADER = 1 };
+constexpr int ESP_OK = 0;
+constexpr int HTTP_EVENT_ON_HEADER = 1;
 using esp_err_t = int;
 struct esp_http_client_event_t {
     int event_id;

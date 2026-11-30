@@ -1,2 +1,3 @@
 #pragma once
-enum { tskIDLE_PRIORITY = 0, pdPASS = 1 };
+constexpr int tskIDLE_PRIORITY = 0;
+constexpr int pdPASS = 1;

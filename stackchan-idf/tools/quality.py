@@ -25,6 +25,7 @@ VENDORED = (ROOT / "packages/podcast/xml", CORE_AVDS / "vendor/freetype")
 RUFF = "0.17.6"
 ESP_LLVM = "19.1.2"
 SOFTAP_FIXTURE = ROOT / "tests/fixtures/wifi_softap"
+PODCAST_TESTS = ROOT / "packages/podcast/tests"
 
 
 def git(*args):
@@ -349,16 +350,27 @@ def tidy_cpp(path, spans, tidy, database, native):
             flags.append("-I" + str(CORE_AVDS))
     elif is_hardware(path):
         cwd, flags = hardware_command(path, database)
+    elif path.is_relative_to(PODCAST_TESTS / "artwork_fixture"):
+        consumer = PODCAST_TESTS / "artwork_service.cpp"
+        if consumer not in native:
+            raise RuntimeError(
+                "missing artwork-service target; configure the Podcast tests as in quality.md"
+            )
+        cwd, args = native[consumer]
+        flags = compile_flags(cwd, args, consumer) + host_target_flags()
     elif path in native and not is_guest(path):
         cwd, args = native[path]
         flags = compile_flags(cwd, args, path) + host_target_flags()
     elif (
-        path.relative_to(ROOT).parts[:2] == ("tests", "installed_mod")
+        (
+            path.relative_to(ROOT).parts[:2] == ("tests", "installed_mod")
+            or path.is_relative_to(PODCAST_TESTS)
+        )
         and path.suffix not in HEADERS
         and not is_guest(path)
     ):
         raise RuntimeError(
-            f"{path.name} is missing from the native test build; reconfigure with LVGL as in quality.md"
+            f"{path.name} is missing from the native test build; reconfigure as in quality.md"
         )
     else:
         cwd, flags = portable_command(path)
@@ -481,6 +493,11 @@ def main():
             if needs_native and (ROOT / "tests/installed_mod/CMakeLists.txt").exists()
             else {}
         )
+        if any(path.is_relative_to(PODCAST_TESTS) for path in cpp):
+            podcast = compilation_database(args.build_dir.resolve() / "podcast")
+            native.update(
+                {path: row for path, row in podcast.items() if path.is_relative_to(PODCAST_TESTS)}
+            )
         with ThreadPoolExecutor(max_workers=args.jobs) as pool:
             for output in pool.map(
                 lambda item: tidy_cpp(*item, tidy, database, native), cpp.items()

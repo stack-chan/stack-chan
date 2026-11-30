@@ -99,6 +99,32 @@ class QualityGateTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("missing from the native test build", result.stderr)
 
+    def test_podcast_fixture_header_uses_artwork_target(self):
+        tests = self.root / "packages/podcast/tests"
+        fixture = tests / "artwork_fixture"
+        fixture.mkdir(parents=True)
+        (fixture / "probe.hpp").write_text(
+            "#ifndef ARTWORK_HTTP_STUB\n#error missing artwork target\n#endif\n"
+        )
+        database = self.root / "build/quality/podcast/compile_commands.json"
+        database.parent.mkdir(parents=True)
+        consumer = tests / "artwork_service.cpp"
+        database.write_text(
+            json.dumps(
+                [
+                    {
+                        "file": str(consumer),
+                        "directory": str(self.root),
+                        "arguments": ["c++", "-DARTWORK_HTTP_STUB", "-c", str(consumer)],
+                    }
+                ]
+            )
+        )
+        result = self.gate("--only", "tidy")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        database.write_text("[]")
+        self.assertIn("missing artwork-service target", self.gate("--only", "tidy").stderr)
+
     def test_portable_core_keeps_changed_line_checks_after_a_move(self):
         core = self.repo / "core/expression/avds/probe.c"
         core.parent.mkdir(parents=True)

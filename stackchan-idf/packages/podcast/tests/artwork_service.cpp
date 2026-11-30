@@ -44,11 +44,13 @@ struct Client {
     size_t cursor{};
 };
 Client* esp_http_client_init(const esp_http_client_config_t* config) {
-    assert(++clients == 1 && config->disable_auto_redirect && config->crt_bundle_attach);
+    ++clients;
+    assert(clients == 1 && config->disable_auto_redirect && config->crt_bundle_attach);
     return new Client{*config, config->url};
 }
 void esp_http_client_cleanup(Client* c) {
-    assert(clients-- == 1);
+    assert(clients == 1);
+    --clients;
     delete c;
 }
 int esp_http_client_set_header(Client*, const char*, const char*) {

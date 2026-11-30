@@ -261,6 +261,26 @@ class Station final : public Port {
         peerRadio_ = true;
         return true;
     }
+    bool savePreferences(const char* ssid, const char* password) {
+        std::lock_guard guard(lock_);
+        Credentials value{};
+        bool saved = Store::load(value) == ESP_OK;
+        if (saved && ssid)
+            saved = std::strlen(ssid) < sizeof(value.name);
+        if (saved && password)
+            saved = std::strlen(password) < sizeof(value.password);
+        if (saved) {
+            if (ssid)
+                std::strcpy(value.name, ssid);
+            if (password)
+                std::strcpy(value.password, password);
+            saved = Store::save(value);
+            if (saved)
+                setup_.boot(value);
+        }
+        wipe(&value, sizeof(value));
+        return saved;
+    }
     esp_err_t boot(std::atomic<NetworkState>& network) {
         std::lock_guard guard(lock_);
         network_ = &network;
@@ -379,6 +399,9 @@ class Station final : public Port {
 Station station;
 } // namespace
 bool stackchan_peer_radio(bool acquire) { return station.peerRadio(acquire); }
+bool stackchan_wifi_save_preferences(const char* ssid, const char* password) {
+    return station.savePreferences(ssid, password);
+}
 esp_err_t stackchan_start_network(std::atomic<stackchan::NetworkState>& network) {
     return station.boot(network);
 }

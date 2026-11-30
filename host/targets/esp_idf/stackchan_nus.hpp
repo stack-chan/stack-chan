@@ -10,5 +10,5 @@ class Listener {
 bool openNus(Listener&);
 bool openStk(Listener&);
 void closeNus(Listener&);
-bool notifyNus(uint32_t epoch, const uint8_t*, uint16_t);
+bool notifyNus(uint32_t epoch, const uint8_t*, uint16_t, bool requireAuthenticated = false);
 } // namespace stackchan::ble

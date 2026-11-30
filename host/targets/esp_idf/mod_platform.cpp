@@ -4,6 +4,7 @@
 #include "stackchan_beacon.hpp"
 #include "stackchan_dnssd.hpp"
 #include "stackchan_peer.hpp"
+#include "stackchan_preference_ble.hpp"
 #include "stackchan_rfid.hpp"
 #include "stackchan_stk_ble.hpp"
 #include "stackchan_usb_dock.hpp"
@@ -29,6 +30,7 @@ ModPlatform espIdfModPlatform() {
                 stackchan::dnssd::closeHost();
                 stackchan::ble::closeBeacon();
                 stackchan::ble::closeStk();
+                stackchan::ble::closePreferences();
                 stackchan::websocket::closeHost();
                 stackchan::peer::hostClose();
                 stackchan_wifi_close();
@@ -52,5 +54,5 @@ ModPlatform espIdfModPlatform() {
             stackchan::live::hostCall,
             [](uint32_t op, const uint8_t* data, uint32_t size) -> int32_t {
                 return stackchan_wake_call(op, data, size);
-            }};
+            }, stackchan::ble::preferenceCall};
 }

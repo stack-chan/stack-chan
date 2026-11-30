@@ -112,7 +112,7 @@ def install(dev, record, bundle, role, firmware, mod):
     dev.write_many([(parts["factory"].offset, host), (parts[slot].offset, data)])
 
 
-def restore(dev, folder, firmware, mod):
+def restore(dev, folder, firmware, mod, *, settings_changed=False):
     record = json.loads((folder / "record.json").read_text())
     parts = layout(dev, record, firmware)
     changes = []
@@ -139,7 +139,8 @@ def restore(dev, folder, firmware, mod):
     print(
         f"{dev.port} restored {','.join(repaired) or 'no regions'}, verified {len(REGIONS)} partition hashes and original ready"
     )
-    if unexpected := set(repaired) & {"voice_dict", "phy_init", "nvs"}:
+    protected = {"voice_dict", "phy_init"} if settings_changed else {"voice_dict", "phy_init", "nvs"}
+    if unexpected := set(repaired) & protected:
         raise RuntimeError(
             f"Protected content changed during the trial and was restored: {sorted(unexpected)}"
         )

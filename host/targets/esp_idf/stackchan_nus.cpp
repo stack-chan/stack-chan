@@ -183,7 +183,7 @@ void closeNus(Listener& listener) {
         stop(*previous);
     }
 }
-bool notifyNus(uint32_t epoch, const uint8_t* data, uint16_t len) {
+bool notifyNus(uint32_t epoch, const uint8_t* data, uint16_t len, bool requireAuthenticated) {
     std::lock_guard handle(handleLock);
     if (!server)
         return false;
@@ -191,6 +191,11 @@ bool notifyNus(uint32_t epoch, const uint8_t* data, uint16_t len) {
     if (!server->open || !server->subscribed || epoch != server->generation ||
         len > ble_att_mtu(server->connection) - 3)
         return false;
+    if (requireAuthenticated) {
+        ble_gap_conn_desc desc{};
+        if (ble_gap_conn_find(server->connection, &desc) || !desc.sec_state.encrypted || !desc.sec_state.authenticated)
+            return false;
+    }
     auto* packet = ble_hs_mbuf_from_flat(data, len);
     return packet && !ble_gatts_notify_custom(server->connection, server->txHandle_, packet);
 }
@@ -205,7 +210,7 @@ bool openStk(Listener&) {
 }
 void closeNus(Listener&) {
 }
-bool notifyNus(uint32_t, const uint8_t*, uint16_t) {
+bool notifyNus(uint32_t, const uint8_t*, uint16_t, bool) {
     return false;
 }
 } // namespace stackchan::ble

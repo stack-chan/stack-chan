@@ -56,13 +56,15 @@ template <size_t Capacity> class Storage {
         }
         auto& header = record_.header;
         char formatted[5]{};
+        int integer{};
         if (std::string_view(key.property) == "tts.volume") {
             const int percent = volume::percent(text.data(), text.size(), -1);
             if (percent < 0)
                 return SC_INVALID;
             text = {formatted, volume::format(percent, formatted)};
-        } else if (token.front() != '"' && value.integer(header.number)) {
+        } else if (token.front() != '"' && value.integer(integer)) {
             header.kind = SC_PREF_INT;
+            header.number = integer;
             return call(SC_PREF_SET, reinterpret_cast<uint8_t*>(&record_), sizeof(header));
         }
         if (text.size() >= Capacity)

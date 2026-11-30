@@ -15,6 +15,7 @@
 #include "../sdk/include/stackchan/remote_session_abi.h"
 #include "../sdk/include/stackchan/rfid_abi.h"
 #include "../sdk/include/stackchan/stk_ble_abi.h"
+#include "../sdk/include/stackchan/preference_ble_abi.h"
 #include "../sdk/include/stackchan/temporary_motion_abi.h"
 #include "../sdk/include/stackchan/units_abi.h"
 #include "../sdk/include/stackchan/wakeword_abi.h"
@@ -359,6 +360,10 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
     case SC_LIVE_MUTE:
     case SC_LIVE_CLOSE:
         return platform_.liveCall ? platform_.liveCall(op, data, size) : int32_t(SC_UNAVAILABLE);
+    case SC_PREF_BLE_OPEN:
+    case SC_PREF_BLE_POLL:
+    case SC_PREF_BLE_CLOSE:
+        return platform_.preferenceBleCall ? platform_.preferenceBleCall(op, data, size) : SC_UNAVAILABLE;
     case SC_STK_BLE_OPEN:
     case SC_STK_BLE_READ:
     case SC_STK_BLE_CLOSE:

@@ -11,6 +11,7 @@ let reads = 0;
 const imports = { stackchan: { call(op, ptr, size) {
     const memory = instance.exports.memory.buffer;
     switch (op) {
+    case 100:
     case 103:
         text.push(new TextDecoder().decode(new Uint8Array(memory,ptr+4,size-4)));
         reads = 0;

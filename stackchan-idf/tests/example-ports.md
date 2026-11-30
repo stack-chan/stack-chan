@@ -43,7 +43,7 @@ PC 欄の「ゲスト」はビルドした WebAssembly の実行、「描画」�
 | mini_app_sample | stackchan_jump | ゲームロジック、2ゲームのゲストから JUMP 起動・タッチ | COM6・COM12 で離陸・着地・戻る・再起動。元の名称は「ｽﾀｯｸﾁｬﾝ JUMP」 |
 | mini_app_ui_sample | mini_app_ui_sample | ゲストで選択、About、トースト、Exit | 実機で Forest 選択と About 開閉、顔に戻る操作 |
 | minimal_voice | minimal_voice | 実wasm3で2ターン・履歴・失敗時の解放。CoreS3でResponses/Speechを2往復 | [実機記録と再現手順](../packages/minimal_voice/README.md)。外部OpenAIへの接続は未測定 |
-| monologue | monologue | ゲストで日本語台詞、PCM、二重入力と終了 | StackchanVoice の実機試験あり。30台詞をこのゲストから実機再生した記録は未確認 |
+| monologue | monologue | 通常ゲストの無作為選択で原版30台詞、順送りの検査用ゲストで同じ30台詞を照合。実辞書によるネイティブ合成を基準に使用 | COM12 で同じ MOD の選択順を固定し、30件の出力長が個別に基準と一致。24 kHz で計1,610,970サンプル、48 kHz で3,221,940出力フレーム。ピーク156～619、アンダーラン0回。[台詞別の実測](../packages/monologue/cores3-results.tsv) |
 | openai_live_webrtc | openai_live_webrtc | 原版JS 30件、signaling・実Wasm 3件、PC間のTLS/DTLS-SRTP・双方向Opus・ordered SCTP 2件が合格 | COM12でローカル対向との双方向Opus、口パク、ミュート・解除、終了を確認。実サービス未接続。Decisions による表情変更と終了時の復帰を確認。WakeNetの合言葉で実機の会話開始を確認 |
 | podcast | podcast | ローカル HTTP と wasm3 で RSS、エピソード選択、再生 | COM12 で RSS 取得、顔に戻った後の再生、途中停止、回線切断、再生再開、自然終了を確認。4回の再生ともアンダーラン0回。外部番組の到達性・アートワーク・自動リダイレクトは未確認 |
 | stackchan_catch | stackchan_catch | wasm3 で操作・得点・失敗・再開 | COM12 で一覧から起動、位置を転送画素で照合、顔に復帰 |

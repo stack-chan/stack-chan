@@ -450,6 +450,26 @@ if(TARGET ai_stackchan_replay)
     set_tests_properties(minimal-voice-wasm3 PROPERTIES FIXTURES_REQUIRED minimal_voice_guest)
 endif()
 
+if(TARGET ai_stackchan_replay)
+    set(monologue_dir "${root}/packages/monologue")
+    foreach(selection IN ITEMS mod ordered)
+        add_test(NAME package-monologue-${selection} COMMAND "${Python3_EXECUTABLE}" "${root}/tools/mod.py"
+            build "${monologue_dir}/${selection}.cpp" -o "${CMAKE_CURRENT_BINARY_DIR}/monologue-${selection}.scmod")
+        set_tests_properties(package-monologue-${selection} PROPERTIES FIXTURES_SETUP "monologue_${selection}")
+    endforeach()
+    add_test(NAME monologue-all-lines-wasm3 COMMAND "${AI_STACKCHAN_NODE}" "${monologue_dir}/acceptance.mjs"
+        "${CMAKE_CURRENT_BINARY_DIR}/monologue-mod.scmod" "${CMAKE_CURRENT_BINARY_DIR}/monologue-ordered.scmod"
+        $<TARGET_FILE:ai_stackchan_replay>)
+    set_tests_properties(monologue-all-lines-wasm3 PROPERTIES FIXTURES_REQUIRED "monologue_mod;monologue_ordered")
+endif()
+set(monologue_voice "${root}/../firmware/vendor/stackchan-voice")
+add_executable(monologue_reference "${root}/packages/monologue/reference.cpp"
+    "${root}/main/stackchan_dictionary.cpp" "${monologue_voice}/src/aqk2r_compat.c" "${monologue_voice}/src/aq_synth.c")
+target_compile_features(monologue_reference PRIVATE cxx_std_17)
+target_include_directories(monologue_reference PRIVATE "${root}/main" "${monologue_voice}/include")
+target_compile_definitions(monologue_reference PRIVATE STACKCHAN_TEST_DICTIONARY="${monologue_voice}/data/stackchan-ja.aqd")
+add_test(NAME monologue-reference COMMAND monologue_reference "${CMAKE_CURRENT_BINARY_DIR}/monologue-reference.tsv")
+
 set(neck_probe "${root}/tests/mimic_pair_hil/registers")
 set(scs_component "${root}/.upstream/components/scs_servo")
 set(scs_stub "${scs_component}/test/host/idf_stub")

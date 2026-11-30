@@ -1,13 +1,18 @@
 #include "stackchan/stackchan_voice_tts.hpp"
 namespace {
 using namespace stackchan;
-constexpr Text lines[]{
+struct Line { Text text; Text koe{}; };
+constexpr Line lines[]{
 #include "lines.inc"
 };
 voice::StackchanVoiceTTS provider;
 voice::Synthesis* speech{};
 bool leased{};
+#ifdef STACKCHAN_MONOLOGUE_ORDERED
+unsigned nextLine{};
+#else
 uint32_t randomState{};
+#endif
 StackchanContext* context{};
 Status stop(StackchanContext& ctx) {
     if(speech) speech->close();
@@ -18,17 +23,24 @@ Status stop(StackchanContext& ctx) {
 }
 Status speak(StackchanContext& ctx) {
     if(leased) return Status::ok({});
+#ifdef STACKCHAN_MONOLOGUE_ORDERED
+    if(nextLine==sizeof(lines)/sizeof(lines[0]))return Status::ok({});
+    const unsigned selected=nextLine++;
+#else
     if(!randomState) {
         auto frames=ctx.ui.renderedFrames();
         randomState=1+(frames.isOk() ? frames.value():0);
     }
     randomState^=randomState<<13;randomState^=randomState>>17;randomState^=randomState<<5;
+    const unsigned selected=randomState%(sizeof(lines)/sizeof(lines[0]));
+#endif
     auto result=ctx.audio.speaker.runtime.acquire({100,2048});
     if(result.isErr()) return result;
     leased=true;
-    auto opened=provider.open({"cute",{24000,1}});
+    const auto& line=lines[selected];
+    auto opened=line.koe.size ? provider.openKoe({"cute",{24000,1}}) : provider.open({"cute",{24000,1}});
     if(opened.isOk()) speech=opened.value();
-    if(!speech || speech->write(lines[randomState%30]).isErr() || speech->endInput().isErr())
+    if(!speech || speech->write(line.koe.size ? line.koe : line.text).isErr() || speech->endInput().isErr())
         result=Status::err(SC_IO);
     else result=ctx.lifecycle.schedule(1);
     if(result.isErr()) stop(ctx);

@@ -181,6 +181,7 @@ void renderTask(void* data) {
     usb::TaskBadge taskBadge;
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
     std::array<uint32_t, 4> taskBadgeCrcs{};
+    uint32_t approvalProofSession{}, firstApprovalCrc{};
 #endif
     animation::Renderer timelineRenderer;
     BlinkMotion blink;
@@ -434,15 +435,26 @@ void renderTask(void* data) {
             frame.rightEye*eyelid, mouth, avatarPalette, motion, ms-frame.avatarStart);
         display.startWrite();
         bool widgetFrame = false;
+#if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
+        const bool captureApproval = !approvalProofSession &&
+            usb::isApprovalFrame(menu.mainSession, menu.widgetRevision);
+        uint32_t approvalCrc{}, approvalPixels{};
+#endif
         if ((menu.mainSession && menu.widgetRevision) || menu.screen == expression::ScreenKind::launcher) {
             bool force = false;
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
-            force = refreshEdge || proofRequested || (lastPixel < 0 && watchY >= (menu.fullScreen ? 0 : 44));
+            force = captureApproval || refreshEdge || proofRequested || (lastPixel < 0 && watchY >= (menu.fullScreen ? 0 : 44));
 #endif
             auto flushWidgets = [&](expression::Surface band) {
                 expression::drawDrawerOverlay(band, menu);
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
                 captureEdge(band);
+                if (captureApproval && band.originX == 0 && band.width == width &&
+                    approvalPixels == static_cast<uint32_t>(width * band.originY)) {
+                    approvalCrc = esp_rom_crc32_le(approvalCrc, reinterpret_cast<const uint8_t*>(band.pixels),
+                                                   band.height * width * sizeof(uint16_t));
+                    approvalPixels += band.height * width;
+                }
                 if (proofRequested)
                     proofCrc = esp_rom_crc32_le(proofCrc, reinterpret_cast<const uint8_t*>(band.pixels),
                                                 band.width * band.height * 2);
@@ -524,9 +536,15 @@ void renderTask(void* data) {
             previous = solid ? int32_t(frame.secondary) : -1;
         }
         display.endWrite();
+        if (widgetFrame)
+            stackchan::usb::approvalFrame(menu.mainSession, menu.widgetRevision);
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
         if (badgeFrame >= 0 && endY >= 36)
             taskBadgeCrcs[badgeFrame] = taskBadgeCrc;
+        if (widgetFrame && captureApproval && approvalPixels == width * height) {
+            approvalProofSession = menu.mainSession;
+            firstApprovalCrc = approvalCrc;
+        }
 #endif
         if (const auto event = widgetDisplay.completedPasswordSubmit()) {
             InputEvent input{event, widgetDisplay.session()};
@@ -543,6 +561,7 @@ void renderTask(void* data) {
                      int(menu.opened), (unsigned long long)menu.drawerStartedMs, menu.drawerFrom);
         }
         if (proofRequested) {
+            ESP_LOGI("usb-approval", "first-frame=%08lx", (unsigned long)firstApprovalCrc);
             ESP_LOGI("usb-task", "frame=%d crcs=%08lx,%08lx,%08lx,%08lx", badgeFrame,
                      (unsigned long)taskBadgeCrcs[0], (unsigned long)taskBadgeCrcs[1],
                      (unsigned long)taskBadgeCrcs[2], (unsigned long)taskBadgeCrcs[3]);

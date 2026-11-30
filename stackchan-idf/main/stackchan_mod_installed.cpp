@@ -75,6 +75,10 @@ bool read(const uint8_t* data, uint32_t size, T& value) {
 
 void InstalledMod::touchEnded(uint32_t event,uint32_t mainSession) {
     if (!active_) return;
+#ifdef ESP_PLATFORM
+    if (stackchan::usb::approvalTap(mainSession, event))
+        return;
+#endif
     if (event > SC_FACE_BUTTON_EVENT && event <= SC_FACE_BUTTON_EVENT + 2 * SC_FACE_BUTTON_TOKEN_LIMIT + 1 &&
         (!ctx_.drawer || !ctx_.drawer->ownsFaceButton((event - SC_FACE_BUTTON_EVENT) >> 1)))
         return;
@@ -420,7 +424,7 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
     case SC_REMOTE_STATUS:
         if (op == SC_REMOTE_ACTIVATE && audioOwned_)
             return SC_BUSY;
-        return stackchan::usb::remoteCall(audio, op, data, size);
+        return stackchan::usb::remoteCall(audio, ctx_.drawer, op, data, size);
     case SC_USB_DOCK_START:
         if (size) return SC_INVALID;
         if (audioOwned_) return SC_BUSY;

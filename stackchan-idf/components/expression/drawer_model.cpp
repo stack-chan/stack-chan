@@ -623,6 +623,19 @@ void DrawerModel::closeMain(uint32_t session) {
     std::lock_guard guard(lock_);
     if (session && session==state_.mainSession) returnToFace();
 }
+uint32_t DrawerModel::widgetRevision(uint32_t session) const {
+    std::lock_guard guard(lock_);
+    return session == state_.mainSession ? state_.widgetRevision : 0;
+}
+bool DrawerModel::disableButton(uint32_t session, uint16_t id) {
+    std::lock_guard guard(lock_);
+    if (!widgets_ || session != state_.mainSession || !id || id > widgets_->count ||
+        !sc_widget_is_button(widgets_->nodes[id - 1].kind))
+        return false;
+    widgets_->disabledButtons |= uint16_t(1u << (id - 1));
+    ++state_.widgetRevision;
+    return true;
+}
 uint32_t DrawerModel::createModTimeline(int32_t initial, uint32_t scope) {
     std::lock_guard guard(lock_);
     if (scope && scope != state_.mainSession)
@@ -727,15 +740,25 @@ bool DrawerModel::setWidgetLabel(const sc_widget& n) {
     if (levelRow ? n.kind != SC_WIDGET_LEVEL_ROW || n.color > 4
                  : !sc_widget_is_label(label.kind) || n.kind == SC_WIDGET_LEVEL_ROW)
         return false;
-    if (std::strcmp(label.text, n.text) ||
+    if (widgets_->extendedText[n.id - 1] || std::strcmp(label.text, n.text) ||
         (levelRow && (label.color != n.color || label.bounds.y != n.bounds.y))) {
         if (levelRow) {
             label.color = n.color;
             label.bounds.y = n.bounds.y;
         }
         std::memcpy(label.text, n.text, sizeof(n.text));
+        widgets_->extendedText[n.id - 1].reset();
         ++state_.widgetRevision;
     }
+    return true;
+}
+bool DrawerModel::setWidgetText(uint32_t session, uint16_t id, std::string text) {
+    std::lock_guard guard(lock_);
+    if (!widgets_ || session != state_.mainSession || !id || id > widgets_->count ||
+        !sc_widget_is_label(widgets_->nodes[id - 1].kind))
+        return false;
+    widgets_->extendedText[id - 1] = std::make_shared<const std::string>(std::move(text));
+    ++state_.widgetRevision;
     return true;
 }
 bool DrawerModel::copyWidgets(uint32_t session, uint32_t revision, WidgetTree& out) const {

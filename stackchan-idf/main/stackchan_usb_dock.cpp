@@ -1,4 +1,5 @@
 #include "stackchan_usb_dock.hpp"
+#include "stackchan_approval_view.hpp"
 #include "../../host/runtime/remote_conversation.hpp"
 #include "../sdk/include/stackchan/remote_session_abi.h"
 #include "stackchan/usb_audio_wire.hpp"
@@ -45,13 +46,14 @@ class BoardAudio final : public Audio {
     void disable() { enabled_ = false; }
 };
 struct Active {
-    Active(voice::AudioRuntime& runtime, bool remote)
+    Active(voice::AudioRuntime& runtime, bool remote, expression::DrawerModel* drawer)
         : audio(runtime), control(esp_random()), dock(audio, remote ? &control : nullptr),
-          remoteEnabled(remote) {}
+          remoteEnabled(remote), approval(drawer) {}
     BoardAudio audio;
     RemoteControl control;
     Dock dock;
     bool remoteEnabled;
+    ApprovalView approval;
     uint32_t retiring{};
     bool installed{}, connected{};
     vprintf_like_t previousLog{};
@@ -59,6 +61,7 @@ struct Active {
 };
 Active *active;
 std::atomic<bool> runningTask{};
+std::atomic<uint32_t> approvalSession{}, approvalWidgets{}, presentedSession{};
 uint32_t retirementGeneration{};
 std::mutex consoleLock;
 int quiet(const char *, va_list) { return 0; }
@@ -78,6 +81,8 @@ int readTouchConsole(char *data, unsigned size) {
 }
 static void destroyDock() {
     runningTask.store(false);
+    approvalSession.store(0);
+    active->approval.close();
     active->dock.reset();
     if (active->installed) {
         usb_serial_jtag_wait_tx_done(pdMS_TO_TICKS(100));
@@ -88,7 +93,7 @@ static void destroyDock() {
     heap_caps_free(active);
     active = nullptr;
 }
-static int32_t start(voice::AudioRuntime& audio, bool remote) {
+static int32_t start(voice::AudioRuntime& audio, bool remote, expression::DrawerModel* drawer = nullptr) {
     std::lock_guard lock(consoleLock);
     if (active && active->retiring)
         destroyDock();
@@ -97,7 +102,7 @@ static int32_t start(voice::AudioRuntime& audio, bool remote) {
     void *storage = heap_caps_malloc(sizeof(Active), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (!storage)
         return SC_LIMIT;
-    auto* state = new (storage) Active(audio, remote);
+    auto* state = new (storage) Active(audio, remote, drawer);
     state->installed = !usb_serial_jtag_is_driver_installed();
     if (state->installed) {
         usb_serial_jtag_driver_config_t cfg{};
@@ -116,9 +121,9 @@ static int32_t start(voice::AudioRuntime& audio, bool remote) {
 int32_t startDock(voice::AudioRuntime& audio) {
     return start(audio, false);
 }
-int32_t remoteCall(voice::AudioRuntime& audio, uint32_t op, uint8_t* data, uint32_t size) {
+int32_t remoteCall(voice::AudioRuntime& audio, expression::DrawerModel* drawer, uint32_t op, uint8_t* data, uint32_t size) {
     if (op == SC_REMOTE_ACTIVATE)
-        return size ? SC_INVALID : start(audio, true);
+        return size ? SC_INVALID : start(audio, true, drawer);
     std::lock_guard lock(consoleLock);
     if (!active || active->retiring || !active->remoteEnabled)
         return SC_UNAVAILABLE;
@@ -189,8 +194,31 @@ int32_t pollDock() {
     if (!active || active->retiring)
         return SC_UNAVAILABLE;
     auto result = poll();
+    auto& view = active->approval;
+    auto& queue = active->control.approvals();
+    view.update(queue);
+    if (view.session() != approvalSession.load()) {
+        presentedSession.store(0);
+        approvalWidgets.store(view.widgets());
+        approvalSession.store(view.session());
+    }
+    if (view.session() && presentedSession.load() == view.session())
+        queue.displayed(view.revision());
     runningTask.store(active->control.taskRunning());
     return result;
+}
+bool isApprovalFrame(uint32_t session, uint32_t revision) {
+    return session && approvalSession.load() == session && approvalWidgets.load() == revision;
+}
+void approvalFrame(uint32_t session, uint32_t revision) {
+    if (isApprovalFrame(session, revision))
+        presentedSession.store(session);
+}
+bool approvalTap(uint32_t session, uint32_t event) {
+    if (!session || approvalSession.load() != session)
+        return false;
+    std::lock_guard lock(consoleLock);
+    return active && active->approval.tap(active->control.approvals(), session, event);
 }
 bool taskRunning() { return runningTask.load(); }
 static void finishStop(void*) {
@@ -216,6 +244,8 @@ void closeDock(bool finishRequest) {
         return;
     runningTask.store(false);
     active->control.closeApprovals();
+    approvalSession.store(0);
+    active->approval.close();
     if (finishRequest && active->remoteEnabled && active->control.session().lastRequest()) {
         active->audio.disable();
         active->dock.abortAudio();

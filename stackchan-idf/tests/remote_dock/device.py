@@ -55,6 +55,29 @@ def exercise(port):
         assert request("start") == first
         retry = time.monotonic() - before
         assert 1.5 < retry < 3.5, retry
+        peer.write(wire.frame(6, 3, 21, 0, data=task.replace(b'"running"', b'"idle"')))
+        time.sleep(0.1)
+
+        def approval(operation, key, **fields):
+            data = json.dumps(
+                dict(schema="stackchan.event.v1", type="approval." + operation, requestId=key, **fields)
+            ).encode()
+            peer.write(wire.frame(6, 3, 22, 0, data=data))
+
+        def presented(key):
+            event = json.loads(peer.receive(6, 3, deadline=4)[3])
+            assert event == dict(schema="stackchan.event.v1", type="approval.presented", requestId=key), event
+
+        fields = dict(kind="fileChange", title="確認", summary="要約本文", detail="詳細", truncated=False)
+        approval("request", "screen-a", **fields)
+        approval("request", "screen-b", **fields)
+        presented("screen-a")
+        approval("suspended", "screen-a")
+        approval("request", "screen-a", **fields)
+        presented("screen-a")
+        approval("resolved", "screen-a")
+        presented("screen-b")
+        approval("resolved", "screen-b")
         result(first, True, "listening")
         stop = request("stop")
         assert stop != first
@@ -77,6 +100,7 @@ def exercise(port):
             proof = re.search(rb"usb-task: frame=(-?\d+) crcs=([a-f0-9,]+)", captured)
         assert proof, "No USB task LCD evidence after the dock released the console"
         assert proof.groups() == (b"-1", b"ffe7d4e1,e791df9f,20903da5,a8a109f9"), proof.groups()
+        assert b"usb-approval: first-frame=ff4e1f52" in captured, captured[-1500:]
         print(f"{port}: {proof.group().decode()}", flush=True)
         print(
             f"{port}: EVENT, fragmented results, stale response, retry {retry:.3f}s, failure recovery and detached stop retry passed",

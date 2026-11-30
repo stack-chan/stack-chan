@@ -20,6 +20,15 @@ void plain(lv_obj_t* obj) {
     lv_obj_set_scrollable(obj, false);
     lv_obj_set_clickable(obj, false);
 }
+void disableAction(lv_obj_t* obj, const sc_widget& node) {
+    lv_obj_set_clickable(obj, false);
+    lv_obj_remove_state(obj, LV_STATE_PRESSED);
+    if (node.text[0]) {
+        auto* icon = lv_obj_get_child(obj, 0);
+        lv_obj_set_style_image_recolor(icon, color(0xbe19), LV_PART_MAIN);
+        lv_obj_set_style_image_recolor_opa(icon, LV_OPA_COVER, LV_PART_MAIN);
+    }
+}
 void drawLevel(lv_event_t* event) {
     auto* obj = static_cast<lv_obj_t*>(lv_event_get_target(event));
     const auto* row = static_cast<const sc_widget*>(lv_obj_get_user_data(obj));
@@ -169,10 +178,12 @@ struct Display::Projection {
             const auto& n = tree.nodes[i];
             if (i < used) {
                 lv_obj_set_pos(objects[i], n.bounds.x, n.bounds.y);
+                if ((tree.disabledButtons & (1u << i)) && lv_obj_has_flag(objects[i], LV_OBJ_FLAG_CLICKABLE))
+                    disableAction(objects[i], n);
                 if ((sc_widget_is_slider(n.kind) || n.kind == SC_WIDGET_SEEK_DISABLED) && dragged != n.id)
                     slider::set(lv_obj_get_child(objects[i], 0), n.color);
-                if (labels[i] && std::strcmp(lv_label_get_text(labels[i]), n.text))
-                    lv_label_set_text(labels[i], n.text);
+                if (labels[i] && std::strcmp(lv_label_get_text(labels[i]), tree.text(i)))
+                    lv_label_set_text(labels[i], tree.text(i));
                 if (n.kind == SC_WIDGET_LEVEL_ROW)
                     updateLevel(objects[i], labels[i], n);
                 if (n.kind == SC_WIDGET_BUTTON || n.kind == SC_WIDGET_ACTION_BUTTON ||
@@ -199,7 +210,7 @@ struct Display::Projection {
                 labels[i] = label;
                 auto* font = n.kind == SC_WIDGET_TEXT ? widgetFont() : settingsFont();
                 lv_obj_set_style_text_font(label, font, LV_PART_MAIN);
-                lv_label_set_text(label, n.text);
+                lv_label_set_text(label, tree.text(i));
                 lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_CLIP);
                 lv_obj_set_width(label, n.bounds.width);
                 lv_obj_set_style_text_color(label, color(n.color), LV_PART_MAIN);
@@ -300,6 +311,8 @@ struct Display::Projection {
                     if (n.text[0] && !addIcon(obj, n))
                         return false;
                     lv_obj_set_clickable(obj, true);
+                    if (tree.disabledButtons & (1u << i))
+                        disableAction(obj, n);
                     lv_obj_set_user_data(obj, &tree.nodes[i]);
                     if (n.kind == SC_WIDGET_FLAT_BUTTON)
                         lv_obj_set_style_bg_color(obj, color(n.color == 0x231d ? 0x1a7b : 0xcebc),

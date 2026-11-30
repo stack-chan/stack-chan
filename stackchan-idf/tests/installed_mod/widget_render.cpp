@@ -1,5 +1,6 @@
 #include "../../sdk/include/stackchan/timezone.hpp"
 #include "stackchan_face_button.hpp"
+#include "stackchan_approval_view.hpp"
 #include "stackchan_password_keys.hpp"
 #include "stackchan_widgets.hpp"
 #include "ui_font_samples.hpp"
@@ -62,7 +63,65 @@ void settingsFrame(const char* path, const char* locale, const char* output) {
     assert(file.good());
 }
 
+static void approvalScreenContract() {
+    expression::DrawerModel model;
+    widgets::Display display;
+    usb::ApprovalView view(&model);
+    conversation::ApprovalQueue queue;
+    const std::string body(340, 'x');
+    assert(queue.request({"one", "確認", "要約本文", body, true}));
+    assert(queue.request({"two", "次の要求", "二件目", "詳細本文"}));
+    std::array<uint16_t, 320 * 30> scratch{};
+    std::array<uint16_t, 320 * 240> lcd{};
+    auto flush = [&](expression::Surface band) {
+        for (int y = 0; y < band.height; ++y)
+            std::copy_n(band.pixels + y * band.stride, band.width,
+                        lcd.begin() + (band.originY + y) * 320 + band.originX);
+    };
+    auto draw = [&] {
+        view.update(queue);
+        assert(display.draw(model, model.snapshot(), scratch.data(), sizeof(scratch), true, flush));
+        queue.displayed(view.revision());
+    };
+    draw();
+    assert(crc32(0, reinterpret_cast<const Bytef*>(lcd.data()), sizeof(lcd)) == 0xff4e1f52);
+    const auto first = view.session();
+    const auto accept = display.button(first, 232, 202);
+    const auto detail = display.button(first, 130, 202);
+    assert(accept && detail && accept != detail);
+    assert(lcd[192 * 320 + 220] == 0x1082 && lcd[200 * 320 + 224] == 0x464f);
+    using Drag = widgets::Display::Drag;
+    display.buttonPointer(Drag::begin, 232, 202, true);
+    draw();
+    assert(lcd[200 * 320 + 224] == 0x31a7);
+    display.buttonPointer(Drag::move, 241, 202, true);
+    assert(!display.buttonPointer(Drag::end, 232, 202, true));
+    assert(view.tap(queue, first, SC_WIDGET_TAP_BASE + detail));
+    draw();
+    expression::WidgetTree tree;
+    assert(model.copyWidgets(view.session(), view.widgets(), tree));
+    assert(std::strlen(tree.text(3)) > 64 && std::string(tree.text(4)) == "詳細 1/2");
+    assert(!view.tap(queue, first, SC_WIDGET_TAP_BASE + accept));
+    assert(view.tap(queue, view.session(), SC_WIDGET_TAP_BASE + display.button(view.session(), 130, 202)));
+    draw();
+    assert(model.copyWidgets(view.session(), view.widgets(), tree) && std::string(tree.text(4)) == "詳細 2/2");
+    assert(view.tap(queue, view.session(), SC_WIDGET_TAP_BASE + display.button(view.session(), 232, 202)));
+    draw();
+    assert(queue.active()->decision == conversation::ApprovalDecision::approve);
+    assert(display.button(view.session(), 232, 202) == 0);
+    queue.resolve("one");
+    draw();
+    assert(model.copyWidgets(view.session(), view.widgets(), tree) && std::string(tree.text(3)) == "二件目");
+    queue.suspend("two");
+    draw();
+    assert(!display.button(view.session(), 130, 202));
+    queue.resolve("two");
+    view.update(queue);
+    assert(!model.currentMain());
+}
+
 static void fullScreenButtonContract() {
+    approvalScreenContract();
     expression::DrawerModel drawer;
     widgets::Display display;
     sc_mini_app_view screen{};

@@ -11,13 +11,19 @@
 #include <cstddef>
 #include <memory>
 #include <mutex>
+#include <string>
 
 namespace stackchan::expression {
 enum class ScreenKind { face, launcher, app, main };
 enum class FaceBarButton : uint8_t { none, apps, menu };
 struct WidgetTree {
     std::array<sc_widget, SC_WIDGET_LIMIT> nodes{};
+    std::array<std::shared_ptr<const std::string>, SC_WIDGET_LIMIT> extendedText{};
+    const char* text(unsigned index) const {
+        return extendedText[index] ? extendedText[index]->c_str() : nodes[index].text;
+    }
     uint16_t count{};
+    uint16_t disabledButtons{};
     uint16_t imageNode{};
     uint32_t imageRevision{};
 };
@@ -107,6 +113,7 @@ class DrawerModel {
     bool bindAnimation(const sc_timeline_binding& target);
     void applyAnimation(const sc_timeline_binding& target, int32_t value);
     int32_t createWidget(sc_widget& node);
+    bool setWidgetText(uint32_t session, uint16_t id, std::string text);
     bool setWidgetLabel(const sc_widget& node);
     bool setButtonColor(const sc_widget_button_color& change);
     int32_t addFaceButton(sc_face_button&);
@@ -151,6 +158,8 @@ class DrawerModel {
     bool setMainText(const sc_mini_app_view& view);
     void closeMain(uint32_t session);
     uint32_t currentMain() const;
+    uint32_t widgetRevision(uint32_t session) const;
+    bool disableButton(uint32_t session, uint16_t id);
     bool setMainCanvas(uint32_t session, bool sprite, const void* data, size_t size);
     uint16_t exitMiniApp();
     uint16_t activeMiniApp() const;

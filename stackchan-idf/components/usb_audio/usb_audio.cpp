@@ -8,6 +8,7 @@ constexpr uint16_t hello = 1, helloAck = 2, failure = 3, micStart = 16, micStart
                    micStopped = 19, speakerStart = 32, speakerCredit = 33, speakerEnd = 34, speakerDone = 35,
                    speakerAbort = 36;
 constexpr uint32_t capabilities = 0x3f | (1 << 9); // PCM, credit, 8/16/24 kHz, stream IDs.
+constexpr uint32_t eventCapability = 1u << 10;
 uint16_t u16(const uint8_t *p) { return uint16_t(p[0]) | (uint16_t(p[1]) << 8); }
 uint32_t u32(const uint8_t *p) { return uint32_t(u16(p)) | (uint32_t(u16(p + 2)) << 16); }
 void put16(uint8_t *p, uint16_t n) {
@@ -37,6 +38,9 @@ bool Dock::stop(bool abort) {
 }
 void Dock::reset() {
     stop(true);
+    if (events_ && limit_)
+        events_->connection(false, false);
+    eventsReady_ = false;
     filled_ = sent_ = length_ = limit_ = lastMic_ = 0;
     ctlSequence_ = micSequence_ = rxSequence_ = 0;
 }
@@ -71,6 +75,13 @@ void Dock::frame(uint8_t type, uint16_t flags, uint16_t id, uint32_t seq, uint32
 void Dock::control(uint16_t cmd, uint16_t id, uint32_t rate, const void *data, unsigned size) {
     frame(0, cmd, id, ctlSequence_++, rate, data, size);
 }
+bool Dock::sendEventChunk(uint16_t id, uint32_t sequence, uint16_t flags, const uint8_t* bytes, unsigned size) {
+    if (!eventsReady_ || pending() || !id || (flags & ~3u) || (sequence == 0) != bool(flags & 1u) ||
+        size > micBytes || size > limit_ || (size && !bytes))
+        return false;
+    frame(6, flags, id, sequence, 0, bytes, size);
+    return true;
+}
 void Dock::error(uint32_t code, uint16_t id) {
     uint8_t p[4];
     put32(p, code);
@@ -98,12 +109,20 @@ void Dock::handle(const uint8_t *p) {
         limit_ = std::min(u32(p), uint32_t(maxPayload));
         uint8_t payload[8];
         put32(payload, limit_);
-        put32(payload + 4, capabilities);
+        put32(payload + 4, capabilities | (events_ ? eventCapability : 0u));
         control(helloAck, 0, 0, payload, 8);
+        eventsReady_ = events_ && (u32(p + 4) & eventCapability);
+        if (events_)
+            events_->connection(true, eventsReady_);
         return;
     }
     if (!limit_)
         return;
+    if (type == 6) {
+        if (eventsReady_ && id && n <= limit_)
+            events_->receive(id, seq, cmd, p, n);
+        return;
+    }
     if (type == 2) {
         if (direction_ != Direction::speaker || id != id_)
             return;

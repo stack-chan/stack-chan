@@ -40,9 +40,21 @@ struct Audio final : stackchan::usb::Audio {
         return true;
     }
 };
-int main() {
+struct Events final : stackchan::usb::EventPort {
+    stackchan::usb::Dock* dock{};
+    bool ready{};
+    void connection(bool connected, bool supportsEvents) override { ready = connected && supportsEvents; }
+    void receive(uint16_t id, uint32_t seq, uint16_t flags, const uint8_t* bytes, unsigned count) override {
+        assert(ready && dock->sendEventChunk(id, seq, flags, bytes, count));
+        assert(!dock->sendEventChunk(id, seq, flags, bytes, count));
+    }
+};
+int main(int argc, char** argv) {
     Audio audio;
-    stackchan::usb::Dock dock(audio);
+    const bool withEvents = argc == 2 && std::string(argv[1]) == "events";
+    Events events;
+    stackchan::usb::Dock dock(audio, withEvents ? &events : nullptr);
+    events.dock = &dock;
     std::string line;
     for (; std::getline(std::cin, line);) {
         std::vector<uint8_t> out;
@@ -54,7 +66,7 @@ int main() {
             }
         };
         if (line == "exit") {
-            assert(!audio.acquired && audio.samples >= 800 && audio.drains >= 3 && audio.aborts >= 1);
+            assert(!audio.acquired && (withEvents || (audio.samples >= 800 && audio.drains >= 3 && audio.aborts >= 1)));
             return 0;
         }
         if (line == "capture") {

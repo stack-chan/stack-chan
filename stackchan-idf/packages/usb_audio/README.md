@@ -17,6 +17,7 @@ The same exchange runs against the portable host component from the stackchan-id
 ```sh
 g++ -std=c++17 -O2 -Wall -Wextra -Werror -Icomponents/usb_audio/include components/usb_audio/tests/peer.cpp components/usb_audio/usb_audio.cpp -o /tmp/sc-usb-peer
 python3 packages/usb_audio/verify.py --peer /tmp/sc-usb-peer
+node --experimental-transform-types components/usb_audio/tests/events.mjs /tmp/sc-usb-peer
 ```
 
 ## USB touch console on COM6

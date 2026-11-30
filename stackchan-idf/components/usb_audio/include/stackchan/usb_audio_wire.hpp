@@ -12,10 +12,18 @@ struct Audio {
   protected:
     ~Audio() = default;
 };
+struct EventPort {
+    virtual void connection(bool connected, bool supportsEvents) = 0;
+    virtual void receive(uint16_t id, uint32_t sequence, uint16_t flags, const uint8_t* bytes,
+                         unsigned count) = 0;
+
+  protected:
+    ~EventPort() = default;
+};
 class Dock {
   public:
     static constexpr unsigned maxPayload = 4096, header = 20, micBytes = 640;
-    explicit Dock(Audio &audio) : audio_(audio) {}
+    explicit Dock(Audio &audio, EventPort* events = nullptr) : audio_(audio), events_(events) {}
     ~Dock() { reset(); }
     Dock(const Dock &) = delete;
     // Incoming transport fragments may be smaller or larger than a protocol frame.
@@ -27,10 +35,13 @@ class Dock {
     unsigned space() const { return sizeof(rx_) - filled_; }
     void consume(unsigned n);
     void reset();
+    bool sendEventChunk(uint16_t id, uint32_t sequence, uint16_t flags, const uint8_t* bytes, unsigned size);
 
   private:
     enum class Direction { none, mic, speaker };
     Audio &audio_;
+    EventPort* events_;
+    bool eventsReady_{};
     alignas(4) uint8_t rx_[header + maxPayload + 4]{};
     uint8_t tx_[header + micBytes + 4]{};
     int16_t pcm_[maxPayload / 2]{};

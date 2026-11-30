@@ -13,6 +13,8 @@ import threading
 import time
 from pathlib import Path
 
+from agent_fixtures import measure_agent
+
 peer_queue = queue.Queue()
 lines = []
 errors = []
@@ -78,7 +80,9 @@ def handler(conn):
     if (
         conn.remote_address[0] != board_ip
         or conn.request.path != "/realtime-fixture"
-        or "Authorization" in conn.request.headers
+        or any(
+            key in conn.request.headers for key in ("Authorization", "X-Hume-Api-Key", "xi-api-key")
+        )
     ):
         conn.close(1008)
         return
@@ -227,6 +231,13 @@ def run(args):
                     tap(280, 22)
                     for trial in range(2):
                         peer = peer_queue.get(timeout=15)
+                        if args.threshold in ("gemini", "hume", "eleven"):
+                            measure_agent(peer, args.threshold, args.signal_ms, send, wait)
+                            print(
+                                "PASS speaker boundary, returned microphone and tool result",
+                                flush=True,
+                            )
+                            break
                         if args.threshold:
                             measure_threshold(peer, trial, args)
                             if not trial:
@@ -324,6 +335,8 @@ def run(args):
                             unexpected.close()
                             raise AssertionError("unsolicited reconnect")
                         tap(280, 22)
+                    if args.threshold in ("gemini", "hume", "eleven"):
+                        return
                     print(
                         "PASS CoreS3 drawer, microphone capture, playback, manual restart and peer close",
                         flush=True,
@@ -346,7 +359,18 @@ def private_ip(value):
 
 
 def build(args):
-    provider = "deepgramAgent" if args.threshold == "deepgram" else "openAIRealtime"
+    provider = {
+        None: "openAIRealtime",
+        "openai": "openAIRealtime",
+        "deepgram": "deepgramAgent",
+        "gemini": "googleGeminiLive",
+        "hume": "humeAIEVI",
+        "eleven": "elevenLabsAgent",
+    }[args.threshold]
+    id_key = {"hume": "configID", "eleven": "agentID"}.get(args.threshold)
+    explicit_id = (
+        f'Preference::setText("chat","{id_key}","local-id",v).isErr() || ' if id_key else ""
+    )
     ack = (
         "auto rc=stackchan::dispatch(def,e);static bool notified{};if(!socketOwned||phase!=Phase::speaker)notified=false;"
         "if(e==SC_TIMER&&rc==SC_OK&&!notified&&phase==Phase::speaker){auto stats=stackchan::voice::AudioRuntime{}.playbackStats();"
@@ -363,7 +387,9 @@ def build(args):
             "#undef STACKCHAN_MOD\n"
             '#define STACKCHAN_MOD(def) extern "C" __attribute__((export_name("stackchan_abi_version"))) int32_t stackchan_abi_version(){return 1;} '
             'extern "C" __attribute__((export_name("stackchan_event"))) int32_t stackchan_event(uint32_t e){if(e==SC_CONTEXT_CREATED){using namespace stackchan;static PreferenceBuffer<2048> v;'
-            'if(Preference::setText("chat","type","'
+            "if("
+            + explicit_id
+            + 'Preference::setText("chat","type","'
             + provider
             + '",v).isErr() || Preference::setText("chat","specifier","'
             + provider
@@ -389,18 +415,25 @@ def build(args):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(
-        description="Run the original OpenAI Realtime worker against a local WebSocket fixture"
+        description="Run a ChatAudioIO worker against a local WebSocket fixture"
     )
     modes = parser.add_subparsers(dest="mode", required=True)
     for name in ("build-fixture", "run"):
         mode = modes.add_parser(name)
         mode.add_argument(
             "--threshold",
-            choices=["openai", "deepgram"],
+            choices=["openai", "deepgram", "gemini", "hume", "eleven"],
             help="Measure the first PCM submission and the 250 ms tail",
         )
         mode.add_argument("--bind", required=True, type=private_ip)
         if name == "run":
+            mode.add_argument(
+                "--signal-ms",
+                type=int,
+                choices=[120, 800],
+                default=800,
+                help="Gemini, Hume and ElevenLabs signal duration",
+            )
             mode.add_argument("--port", required=True)
         else:
             mode.add_argument("-o", "--output", type=Path, required=True)

@@ -35,3 +35,17 @@ Set `chat.type` to `humeAIEVI` or `elevenLabsAgent`, and set `chat.apiKey` to th
 To reproduce the Moddable worker's remote provisioning, omit the explicit ID and set the Boolean preference `chat.replaceModdable` to true. **Each new chat session can delete an existing remote agent or configuration named Moddable and create a replacement.** An explicit ID always takes precedence. When both the ID and the opt-in are absent, the guest releases its audio lease and stops. The original worker performed replacement automatically.
 
 The wasm3 fixture uses synthetic data for the list, delete and create responses. It checks that an unrelated resource survives, that a missing match skips deletion, and that cancellation or a denied request closes borrowed HTTP and audio resources. The original model scripts supply the expected creation payloads. The tests use no hosted provider credentials.
+
+## Gemini, Hume and ElevenLabs on CoreS3
+
+The board connected to separate private LAN fixtures with the normal Gemini Live, Hume EVI and ElevenLabs workers. In each trial the fixture received five 320-sample microphone blocks, returned the provider's audio and text messages, checked the result of the happy-expression tool call, and waited for the microphone to resume. The ElevenLabs fixture also verified the pong before the resumed audio.
+
+| Worker | Source rate | 120 ms tone + 250 ms tail, source frames | 800 ms tone + 250 ms tail, source frames | 48 kHz output, short / long | Underruns, short / long |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Gemini Live | 24 kHz | 2,880 + 6,000 | 19,200 + 6,000 | 17,760 / 50,400 | 0 / 0 |
+| Hume EVI | 48 kHz | 5,760 + 12,000 | 38,400 + 12,000 | 17,760 / 50,400 | 0 / 1 |
+| ElevenLabs | 16 kHz | 1,920 + 4,000 | 12,800 + 4,000 | 17,760 / 50,400 | 0 / 0 |
+
+All six runs on December 1, 2026 used the same 440 Hz signal, 48 kHz hardware mixer and disabled servo driver. The mixer peak was 295 Q15 in each run. The long trial held the Base64 scalar below the 250 ms threshold for 220 ms. After adding a quartet that crossed the threshold, the fixture waited for the guest to submit samples before sending the rest of the WebSocket message. Hume included a 44-byte WAV header. The single Hume underrun occurred with a 960-frame write limit. These measurements cover the microphone and digital playback paths. They do not measure acoustic intelligibility or public-provider behavior.
+
+Use the same build and run commands as above with either `--threshold gemini`, `--threshold hume`, or `--threshold eleven` on both commands. Add `--signal-ms 120` to the run command for the shorter signal. The default is 800 ms. Hume and ElevenLabs fixture packages also set `chat.configID` or `chat.agentID` to a local placeholder. Retain and restore the previous NVS when testing a configured board. The fixture accepts connections from the board's reported private address and rejects authentication headers.

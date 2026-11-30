@@ -17,6 +17,7 @@ namespace stackchan::robot_io {
 namespace {
 using scs_servo::ScsBus;
 using scs_servo::ScsServo;
+constexpr unsigned servoPowerSettleMs = 1500;
 
 #if CONFIG_STACKCHAN_TEST_NECK_TRACE
 const char* servoError(scs_servo::ScsError error) {
@@ -82,7 +83,13 @@ class BaseMotion final : public Motion {
         if (!power(true))
             return false;
         powered_ = true;
-        vTaskDelay(pdMS_TO_TICKS(100));
+#if CONFIG_STACKCHAN_TEST_NECK_TRACE
+        const auto rise = esp_timer_get_time();
+#endif
+        vTaskDelay(pdMS_TO_TICKS(servoPowerSettleMs) + 1);
+#if CONFIG_STACKCHAN_TEST_NECK_TRACE
+        ESP_LOGI("neck-hil", "rail_settled_us=%lld", esp_timer_get_time() - rise);
+#endif
         return true;
     }
 
@@ -306,9 +313,9 @@ Capabilities open(board::Board &board) {
 #if CONFIG_STACKCHAN_TEST_NECK_TRACE
                 ESP_LOGI("neck-hil",
                          "source=BaseMotion.read_present_position uart=%d tx=%d rx=%d baud=%u echo=%d "
-                         "timeout_ms=%d power_wait_ms=100",
+                         "timeout_ms=%d power_wait_ms=%u",
                          int(cfg.uart), int(cfg.tx), int(cfg.rx), unsigned(cfg.baud), cfg.echo_cancel,
-                         timeoutMs);
+                         timeoutMs, servoPowerSettleMs);
 #endif
             }
         } else {

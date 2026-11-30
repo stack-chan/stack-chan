@@ -5,11 +5,11 @@ namespace stackchan::voice {
 template <uint32_t MaxAudioBytes = 192000>
 class WhisperSTT final : public STT, private Transcription, private AudioSink {
     static_assert(MaxAudioBytes && MaxAudioBytes <= 192000 + 2560);
-    static constexpr Text url = "https://api.openai.com/v1/audio/transcriptions";
+    Text url;
     static constexpr Text boundary = "StackchanWhisperForm7a54d9fa";
     Text key_, model_, language_;
     Options options_{};
-    Http::Request<MaxAudioBytes + 4096> packet_{};
+    Http::Request<MaxAudioBytes + 4096> packet_;
     Http http_;
     Http::Chunk<2048> chunk_{};
     web::Buffer<8192> json_, transcript_;
@@ -129,15 +129,17 @@ class WhisperSTT final : public STT, private Transcription, private AudioSink {
     }
 
   public:
-    constexpr explicit WhisperSTT(Text token, Text model = "whisper-1", Text language = "ja")
-        : key_(token), model_(model), language_(language) {}
+    constexpr explicit WhisperSTT(Text token, Text model = "whisper-1", Text language = "ja",
+                                  Text endpoint = "https://api.openai.com/v1/audio/transcriptions")
+        : url(endpoint), key_(token), model_(model), language_(language) {}
     ProviderResult<Transcription*> open(const Options& options) override {
         using Open = ProviderResult<Transcription*>;
         if (session_)
             return Open::err({Failure::Code::deviceBusy, "Transcription busy"});
         if (options.scope.cancelled())
             return Open::err({Failure::Code::cancelled, "Transcription cancelled"});
-        if (!apiKeyValid(key_) || !safeField(model_) || !safeField(language_))
+        if (!url.data || !url.size || url.size > 512 || !apiKeyValid(key_) || !safeField(model_) ||
+            !safeField(language_))
             return Open::err(failed("Invalid Whisper settings"));
         if (!options.format.channels || options.format.channels > 2 || options.format.sampleRate < 8000 ||
             options.format.sampleRate > 48000)

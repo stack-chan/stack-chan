@@ -108,5 +108,12 @@ template <class Ui> class Presentation {
         pending_ = turn_ = 0;
         idle();
     }
+    void supersede() {
+        if (!++generation_)
+            ++generation_;
+        stopLip();
+        recording_ = awaiting_ = false;
+        pending_ = turn_ = 0;
+    }
 };
 } // namespace ai_stackchan

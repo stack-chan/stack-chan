@@ -33,7 +33,7 @@ struct OutputMessage { Text id; Phase phase; View<OutputContent> content; };
 struct FunctionCall { Text id, callId, name, arguments; };
 struct FunctionOutput { Text callId, output; };
 // JSON payloads preserve the provider's schema and are borrowed by the callee.
-struct ProviderItem { Text id, provider, valueJson; };
+struct ProviderItem { Text id, provider, valueJson; bool sequence{}; };
 struct InputItem {
     enum class Type { inputMessage, outputMessage, functionCall, functionOutput, providerItem } type;
     union {

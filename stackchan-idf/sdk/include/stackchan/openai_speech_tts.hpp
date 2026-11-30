@@ -4,7 +4,7 @@
 
 namespace stackchan::voice {
 class OpenAISpeechTTS final : public TTS, private Synthesis, private AudioSource {
-    Text key_, model_, voice_{};
+    Text key_, model_, endpoint_, voice_{};
     Http http_;
     HttpPcmBody body_;
     web::Buffer<12288> text_;
@@ -41,7 +41,7 @@ class OpenAISpeechTTS final : public TTS, private Synthesis, private AudioSource
         if (!json_.good())
             return ProviderStatus::err({Failure::Code::resourceExhausted, "Speech request too large"});
         const auto json = json_.text();
-        auto opened = openAiPost(request_, "https://api.openai.com/v1/audio/speech", key_, "application/json",
+        auto opened = openAiPost(request_, endpoint_, key_, "application/json",
                                  {reinterpret_cast<const uint8_t*>(json.data), json.size});
         if (opened.isErr() || opened.value() != 200) {
             if (opened.isOk())
@@ -109,7 +109,9 @@ class OpenAISpeechTTS final : public TTS, private Synthesis, private AudioSource
     }
 
   public:
-    constexpr OpenAISpeechTTS(Text apiKey, Text model = "tts-1") : key_(apiKey), model_(model), request_{} {}
+    constexpr OpenAISpeechTTS(Text apiKey, Text model = "tts-1",
+                              Text endpoint = "https://api.openai.com/v1/audio/speech")
+        : key_(apiKey), model_(model), endpoint_(endpoint), request_{} {}
     Capabilities capabilities() const override {
         return {Capabilities::Input::segmented, Capabilities::Output::streaming};
     }

@@ -1,10 +1,11 @@
 #pragma once
 #include "json_view.hpp"
+#include "model_writer.hpp"
 #include "openai_http.hpp"
 
 namespace stackchan::voice::responses {
 inline bool same(Text a, Text b) {
-    return a.size == b.size && (!a.size || !__builtin_memcmp(a.data, b.data, a.size));
+    return a.size == b.size && (!a.size || a.data == b.data || !__builtin_memcmp(a.data, b.data, a.size));
 }
 template <class W> void number(W& out, uint32_t value) {
     char digits[10];
@@ -28,6 +29,18 @@ template <class W> void base64(W& out, Bytes bytes) {
                     n > 2 ? digits[bits & 63] : '='};
         out.append({four, 4});
     }
+}
+template <unsigned N> void base64(ModelWriter<N>& out, Bytes bytes) {
+    out.image(bytes);
+}
+template <class W> bool rawJson(W& out, Text text) {
+    if (!JsonView::parse(text.data, text.size).valid())
+        return false;
+    out.append(text);
+    return true;
+}
+template <unsigned N> bool rawJson(ModelWriter<N>& out, Text text) {
+    return out.json(text);
 }
 template <class W> bool inputPart(W& out, const InputContent& p) {
     if (p.type == InputContent::Type::text) {
@@ -55,7 +68,7 @@ template <class W> bool inputPart(W& out, const InputContent& p) {
     out.byte('}');
     return true;
 }
-template <class W> bool item(W& out, const InputItem& i, Text provider) {
+template <class W> bool genericItem(W& out, const InputItem& i, Text provider) {
     switch (i.type) {
     case InputItem::Type::inputMessage: {
         const auto& m = i.input;
@@ -114,14 +127,43 @@ template <class W> bool item(W& out, const InputItem& i, Text provider) {
         out.quote(i.functionOutput.output);
         break;
     case InputItem::Type::providerItem:
-        if (!same(i.provider.provider, provider) ||
-            !JsonView::parse(i.provider.valueJson.data, i.provider.valueJson.size).valid())
-            return false;
-        out.append(i.provider.valueJson);
-        return true;
+        return !i.provider.sequence && same(i.provider.provider, provider) &&
+               rawJson(out, i.provider.valueJson);
     }
     out.byte('}');
     return true;
+}
+template <class W> bool item(W& out, const InputItem& i, Text provider) {
+    return genericItem(out, i, provider);
+}
+template <unsigned N> bool item(ModelWriter<N>& out, const InputItem& i, Text provider) {
+    if (i.type == InputItem::Type::providerItem && i.provider.sequence)
+        return same(i.provider.provider, provider) && out.sequence(i.provider.valueJson);
+    if (i.type == InputItem::Type::functionCall)
+        return out.fields(SC_MODEL_FUNCTION_CALL, {i.call.id, i.call.callId, i.call.name, i.call.arguments});
+    if (i.type == InputItem::Type::functionOutput)
+        return out.fields(SC_MODEL_FUNCTION_OUTPUT, {i.functionOutput.callId, i.functionOutput.output});
+    return genericItem(out, i, provider);
+}
+template <class W> bool definition(W& out, const FunctionDefinition& def) {
+    out.append(R"({"type":"function","name":)");
+    out.quote(def.name);
+    out.append(R"(,"description":)");
+    out.quote(def.description);
+    out.append(R"(,"parameters":)");
+    if (!rawJson(out, def.parametersJson))
+        return false;
+    if (def.strict != FunctionDefinition::Strict::unspecified)
+        out.append(def.strict == FunctionDefinition::Strict::yes ? Text(R"(,"strict":true)")
+                                                                 : Text(R"(,"strict":false)"));
+    out.byte('}');
+    return true;
+}
+template <unsigned N> bool definition(ModelWriter<N>& out, const FunctionDefinition& def) {
+    Text strict = def.strict == FunctionDefinition::Strict::yes  ? Text("true")
+                  : def.strict == FunctionDefinition::Strict::no ? Text("false")
+                                                                 : Text{};
+    return out.fields(SC_MODEL_TOOL, {def.name, def.description, def.parametersJson, strict});
 }
 template <class W> bool prepare(W& out, const ResponseRequest& request, Text model, Text provider) {
     out.clear();
@@ -137,20 +179,10 @@ template <class W> bool prepare(W& out, const ResponseRequest& request, Text mod
         out.append(R"(,"tools":[)");
         for (uint32_t j = 0; j < request.tools.size; ++j) {
             const auto& def = request.tools.data[j];
-            if (!JsonView::parse(def.parametersJson.data, def.parametersJson.size).valid())
-                return false;
             if (j)
                 out.byte(',');
-            out.append(R"({"type":"function","name":)");
-            out.quote(def.name);
-            out.append(R"(,"description":)");
-            out.quote(def.description);
-            out.append(R"(,"parameters":)");
-            out.append(def.parametersJson);
-            if (def.strict != FunctionDefinition::Strict::unspecified)
-                out.append(def.strict == FunctionDefinition::Strict::yes ? Text(R"(,"strict":true)")
-                                                                         : Text(R"(,"strict":false)"));
-            out.byte('}');
+            if (!definition(out, def))
+                return false;
         }
         out.byte(']');
     }

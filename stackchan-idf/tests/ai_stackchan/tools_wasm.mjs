@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
+import {decodeModel,encodeModel} from './model_fixture.mjs';
 
 const mod = await WebAssembly.compile((await readFile(process.argv[2])).subarray(20));
 for (const camera of [true,false]) {
-    let guest, reply, frame = false, requests = 0, effects = 0, closed = 0, balloon;
+    let guest, reply, frame = false, requests = 0, effects = 0, closed = 0, cameraStops = 0, balloon;
     const encode = new TextEncoder(), decode = new TextDecoder();
     const captureTime = 1796059000123n;
     const message = (id,text) => ({type:'message',id,role:'assistant',phase:'final_answer',content:[{type:'output_text',text}]});
@@ -11,6 +12,8 @@ for (const camera of [true,false]) {
     guest = await WebAssembly.instantiate(mod,{stackchan:{call(op,p,n) {
         const bytes = new Uint8Array(guest.exports.memory.buffer,p,n);
         const data = new DataView(bytes.buffer,p,n);
+        if (op === 474) return encodeModel(bytes);
+        if (op === 475) return decodeModel(bytes);
         if (op === 80) data.setUint32(0,Number(camera),true);
         else if (op === 82) {
             assert.ok(camera && !frame); frame=true;
@@ -21,6 +24,8 @@ for (const camera of [true,false]) {
             data.setUint32(8,4,true); bytes.set([255,216,255,217],12);
         } else if (op === 84) {
             assert.ok(frame); frame=false;
+        } else if (op === 85) {
+            assert.ok(camera && !frame); ++cameraStops;
         } else if (op === 473) data.setBigUint64(0,captureTime,true);
         else if (op === 4) { assert.equal(data.getUint32(0,true),3); effects++; }
         else if (op === 21) {
@@ -63,4 +68,5 @@ for (const camera of [true,false]) {
     assert.equal(guest.exports.stackchan_event(3),0);
     assert.equal(requests,camera ? 3 : 2);
     assert.equal(closed,requests); assert.equal(effects,1); assert.ok(balloon && !frame);
+    assert.equal(cameraStops,Number(camera));
 }

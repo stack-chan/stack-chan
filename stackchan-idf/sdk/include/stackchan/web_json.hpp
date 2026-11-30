@@ -44,13 +44,32 @@ class WebJson {
 inline Text raw(WebJson view) {
     return view.raw();
 }
+struct ReserveBuffer {};
 template <unsigned N> class Buffer {
-    char data_[N]{};
+    char data_[N];
     uint32_t n_{};
     bool ok_ = true;
 
   public:
+    constexpr Buffer() : data_{} {}
+    explicit Buffer(ReserveBuffer) {}
     bool good() const { return ok_; }
+    void truncate(uint32_t at) {
+        if (at <= n_) {
+            n_ = at;
+            ok_ = true;
+        }
+    }
+#if defined(__wasm__)
+    __attribute__((target("bulk-memory")))
+#endif
+    void
+    discardPrefix(uint32_t count) {
+        if (count <= n_) {
+            n_ -= count;
+            __builtin_memmove(data_, data_ + count, n_);
+        }
+    }
     void clear() {
         n_ = 0;
         ok_ = true;

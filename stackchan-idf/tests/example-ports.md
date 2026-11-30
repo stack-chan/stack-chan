@@ -2,14 +2,15 @@
 
 移植元は `feat/mod-hand-prop-gestures` の `c8fc50f1`。43ディレクトリのうち、42件に実行用の入口があり、`provider-dialogues` は他の MOD が使うモジュール集である。
 
-2026年12月1日時点で、元の42件中41件を独立した `.scmod` にビルドできた。各 MOD の対応機能と実機試験の範囲を以下に示す。調べたローカルの初回・更新用 ZIP の同梱 MOD はどちらも `default-behavior.scmod` で、各 example をまとめた配布物は確認できていない。
+2026年12月1日時点で、元の42件すべてを独立した `.scmod` にビルドできた。各 MOD の対応機能と実機試験の範囲を以下に示す。調べたローカルの初回・更新用 ZIP の同梱 MOD はどちらも `default-behavior.scmod` で、各 example をまとめた配布物は確認できていない。
 
-## ビルドできた41件
+## ビルドできた42件
 
 PC 欄の「ゲスト」はビルドした WebAssembly の実行、「描画」はレンダラや画素の参照試験を表す。空欄相当の「未確認」は、この MOD を対象にした成功記録を確認できなかった範囲。実機の個別条件は[移植検証記録](port-status.md)にある。
 
 | 元 example | C++ パッケージ | PC で確認した範囲 | 実機で確認した範囲・残件 |
 |---|---|---|---|
+| ai_stackchan | ai_stackchan | 通常ゲストを wasm3 で実行。タッチと物理 A ボタンの各入口で14往復し、直近12ターンの履歴、押し直しによる中断、日本語のカメラツール結果を照合 | COM12 と LAN の HTTPS 試験サーバーで PTT を2往復。マイク、表情、実画像を使うツール、音声出力と Drawer の終了操作を確認。外部プロバイダーと聴感は未確認。[操作と試験条件](../packages/ai_stackchan/README.md) |
 | chat_audioio | chat_audioio | OpenAI Realtime、Deepgram、Gemini Live、Hume、ElevenLabs の5形式を実 WASM で検証。指定 ID の利用、管理処理の明示的な有効化、失敗時の音声解放を確認 | COM12 と LAN の試験用プロバイダーで5形式を確認。Gemini・Hume・ElevenLabs は各1,600サンプルを入力し、合成音の出力は各17,760フレーム（48 kHz）、アンダーラン0回。外部サービス接続・室内音声の明瞭度は未確認。[音声 I/O 実機試験](../packages/chat_audioio/README.md) |
 | codex_voice | codex_voice | USB EVENT 対向、通常ゲスト、Drawer と頭部スワイプからの開始・停止、要求 ID を保つ再試行、古い応答の棄却を確認 | COM6・COM12 と PC の USB 接続で開始要求の 2.000 秒後の再送、分割応答、失敗後の再開、セッション終了時の停止要求の再送を確認。両機でタスク表示の4フレームが原版と一致。Android Dock との音声・承認操作は未確認。[実機試験](remote_dock/README.md) |
 | chatgpt | chatgpt | 実ゲストと模擬 WebSocket ピアで、文字起こしの入力、返答の文分割・送信順、実辞書による音声合成、失敗後の再受付、A/B/C ボタンと視線を確認 | COM12 の実 WebSocket で text／binary の3入力を受信。ローカル Responses の503後に次ターンが成功し、失敗行を含む履歴と4文の辞書音声を照合。全4文でアンダーラン0。外部プロバイダは未確認。[試験方法と実測](chatgpt_hil/README.md) |
@@ -62,13 +63,13 @@ PC 欄の「ゲスト」はビルドした WebAssembly の実行、「描画」�
 
 ドロワーからミュートと解除を1回ずつ行い、対応するイベントIDのACKを確認した。終了時はordered SCTPの `session.close` / `session.closed` でアイドルに戻った。6領域のハッシュと元の会話MOD `mod_b` 世代47の起動を復元確認した。再現手順は [Live WebRTC on CoreS3](../extensions/live_peer/README.md) を参照。
 
-## 通常ゲストが未統合の1件
-
-| 元 example | 現在の境界・残件 |
-|---|---|
-| ai_stackchan | 顔の PTT ボタンは COM12 で確認済み。会話履歴を含む元 MOD の統合は進行中 |
-
 `provider-dialogues` の manifest が登録するのは `example-text-turn`。起動フックは持たず、`chatgpt` と `ai_stackchan_api` の経路で検証する。
+
+### COM12 での ai_stackchan 検証
+
+CoreS3 の実マイクから 16 kHz モノラルの音声を11,520、10,240サンプル取り込んだ。1往復目は `set_emotion` と `observe` を実行し、GC0308 の 176×144 JPEG（1,161バイト）を HTTPS 経由で検査した。2往復目は1往復目の質問と返答を受信側で照合した。Whisper・Responses・Speech の応答には LAN 上で決まった文と音を返す試験サーバーを使い、サーボは無効にした。
+
+各返答は24 kHz・1秒の検査音で、2回合わせて48,000サンプルを渡し、I²S の48 kHz出力96,000フレームを計測した。アンダーランは0回。USBから顔画面の状態を照会しながら、再生と重なった描画は1往復目が8フレーム、12.53 FPS、最長102.744 ms、2往復目が9フレーム、13.94 FPS、最長102.498 msだった。口の開度は両回とも5回変化した。この MOD は原版に従って返答中の顔の自動モーションを休止する。Drawer の「会話を終了」後、端末の6領域と元の会話 MOD の起動を照合した。
 
 ### COM12 での media_player 検証
 

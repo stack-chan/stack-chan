@@ -19,16 +19,27 @@ class RobotTools final : public ToolSet {
     StackchanContext& ctx_;
     LLM& model_;
     bool camera_{};
-    Vision<> vision_;
-    web::Buffer<4096> argument_;
-    web::Buffer<8192> output_;
+    bool cameraOwned_{};
+    Vision<0> vision_;
+    uint8_t (&image_)[32768];
+    web::Buffer<4096> argument_{web::ReserveBuffer{}};
+    responses::ModelWriter<8192> output_;
     using Reply = ProviderResult<FunctionOutput>;
     static Reply invalid() { return Reply::err({Failure::Code::toolFailed, "Invalid tool arguments"}); }
 
   public:
-    RobotTools(StackchanContext& ctx, LLM& model, bool camera) : ctx_(ctx), model_(model), camera_(camera) {}
+    RobotTools(StackchanContext& ctx, LLM& model, bool camera, uint8_t (&image)[32768])
+        : ctx_(ctx), model_(model), camera_(camera), image_(image) {}
     View<FunctionDefinition> definitions() const override { return {definitions_, camera_ ? 2u : 1u}; }
-    Status close() { return vision_.close(); }
+    Status close() {
+        auto released = vision_.close();
+        if (released.isErr() || !cameraOwned_)
+            return released;
+        auto stopped = ctx_.camera.stop();
+        if (stopped.isOk())
+            cameraOwned_ = false;
+        return stopped;
+    }
     Reply execute(const FunctionCall& call, const ToolContext& context) override {
         if (context.scope.cancelled())
             return Reply::err({Failure::Code::cancelled, "Tool cancelled"});
@@ -51,12 +62,20 @@ class RobotTools final : public ToolSet {
             output_.append(R"({"emotion":)");
             output_.quote(emotions_[i]);
         } else {
+            if (close().isErr())
+                return Reply::err({Failure::Code::deviceBusy, "Camera still in use"});
             bool clock = false;
-            auto answer = vision_.observe(ctx_.camera, model_, argument_.text(), context.scope, [&] {
-                auto t = ctx_.lifecycle.epochMilliseconds();
-                clock = t.isOk();
-                return clock ? t.value() : uint64_t{};
-            });
+            auto answer = vision_.observe(
+                ctx_.camera, model_, argument_.text(), context.scope,
+                [&] {
+                    cameraOwned_ = true;
+                    auto t = ctx_.lifecycle.epochMilliseconds();
+                    clock = t.isOk();
+                    return clock ? t.value() : uint64_t{};
+                },
+                image_, sizeof(image_));
+            if (close().isErr())
+                return Reply::err({Failure::Code::deviceBusy, "Camera stop failed"});
             if (answer.isErr())
                 return Reply::err(answer.error());
             if (!clock)
@@ -64,19 +83,13 @@ class RobotTools final : public ToolSet {
             output_.append(R"({"text":)");
             output_.quote(answer.value().text);
             output_.append(R"(,"capturedAtMs":)");
-            char digits[20];
-            unsigned pos = sizeof(digits);
-            auto ms = answer.value().capturedAtMs;
-            do {
-                digits[--pos] = char('0' + ms % 10);
-                ms /= 10;
-            } while (ms);
-            output_.append({digits + pos, uint32_t(sizeof(digits)) - pos});
+            output_.number(answer.value().capturedAtMs);
         }
         output_.byte('}');
-        if (!output_.good())
+        const auto encoded = output_.finish();
+        if (!encoded.size)
             return Reply::err({Failure::Code::resourceExhausted, "Tool output size"});
-        return Reply::ok({call.callId, output_.text()});
+        return Reply::ok({call.callId, encoded});
     }
 };
 } // namespace ai_stackchan

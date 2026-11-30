@@ -32,8 +32,11 @@ class Reactions {
     unsigned step_{}, preparePet_{};
     Text feedback_{};
     sc_pose original_{}, up_{}, left_{}, right_{};
+    bool (*faceOverride_)(){};
     void setMood(StackchanContext& ctx, Emotion mood) {
         current_ = mood;
+        if (faceOverride_ && faceOverride_())
+            return;
         ctx.face.setEmotion(mood);
         auto key = effect(mood);
         if (key.size)
@@ -48,6 +51,7 @@ class Reactions {
     }
 
   public:
+    void setFaceOverride(bool (*active)()) { faceOverride_ = active; }
     void select(StackchanContext& ctx, Emotion mood) {
         selected_ = mood;
         imuAt_ = petAt_ = 0;

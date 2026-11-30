@@ -1,3 +1,4 @@
+#include "../../../host/runtime/responses_model.hpp"
 #include "stackchan/responses_model.hpp"
 #include <cassert>
 #include <cstring>
@@ -8,6 +9,10 @@ using namespace stackchan::voice;
 static std::string request, event;
 static unsigned opens, closes;
 extern "C" int32_t stackchan_call(uint32_t op, void* data, uint32_t size) {
+    if (op == SC_MODEL_ENCODE)
+        return stackchan::responses::encodeModel(static_cast<uint8_t*>(data), size);
+    if (op == SC_MODEL_DECODE)
+        return stackchan::responses::decodeModel(static_cast<uint8_t*>(data), size);
     if (op == SC_HTTP_OPEN) {
         auto& p = *static_cast<sc_http_open*>(data);
         auto start = reinterpret_cast<const char*>(&p + 1);
@@ -28,6 +33,19 @@ extern "C" int32_t stackchan_call(uint32_t op, void* data, uint32_t size) {
     return SC_OK;
 }
 int main() {
+    stackchan::voice::responses::ModelWriter<64> values;
+    for (uint64_t input : {uint64_t{0}, UINT64_MAX}) {
+        values.clear();
+        values.number(input);
+        auto encoded = values.finish();
+        assert(encoded.size && std::string(encoded.data, encoded.size) == std::to_string(input));
+    }
+    struct {
+        uint32_t length;
+        sc_model_chunk chunk;
+        uint8_t payload[4];
+    } shortNumber{12, {SC_MODEL_UINT64, 4}, {}};
+    assert(stackchan_call(SC_MODEL_ENCODE, &shortNumber, sizeof(shortNumber)) == SC_INVALID);
     ResponsesModel::Workspace workspace;
     ResponsesModel model("fixture", "example-model", workspace);
     FunctionDefinition tool{"observe", "look", "{\"type\":\"object\"}"};

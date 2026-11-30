@@ -3,6 +3,7 @@
 #include "../../host/runtime/dynamixel.hpp"
 #include "../../host/runtime/responses_text.hpp"
 #include "../../host/runtime/rs30x_pan.hpp"
+#include "../../host/runtime/responses_model.hpp"
 #include "../sdk/include/stackchan/beacon_abi.h"
 #include "../sdk/include/stackchan/dnssd_abi.h"
 #include "../sdk/include/stackchan/effect_abi.h"
@@ -740,6 +741,10 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
     case SC_TEXT_RECEIVE:
         return stackchan::responses::receive(
             data, size, [this](uint8_t* buffer, uint32_t n) { return http_.read(buffer, n); });
+    case SC_MODEL_ENCODE:
+        return stackchan::responses::encodeModel(data,size);
+    case SC_MODEL_DECODE:
+        return stackchan::responses::decodeModel(data,size);
     case SC_TEXT_PREPARE:
     case SC_TEXT_FINISH:
         return stackchan::responses::transform(op, data, size);

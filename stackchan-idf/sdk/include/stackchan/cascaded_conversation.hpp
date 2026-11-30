@@ -15,8 +15,8 @@ class CascadedConversation {
     Text transcript_{}, reply_{};
     InputContent queued_[8]{};
     InputMessage message_{};
-    char transcriptStorage_[1536]{};
-    char replyStorage_[4096]{};
+    char transcriptStorage_[1536];
+    char replyStorage_[4096];
     char* externalReply_{};
     uint32_t externalCapacity_{};
     InputItem items_[9] = {InputMessage{}, InputMessage{}, InputMessage{}, InputMessage{}, InputMessage{},
@@ -59,9 +59,16 @@ class CascadedConversation {
     }
 
   public:
-    constexpr CascadedConversation(STT &stt, Agent &agent, TTS &tts) : stt_(stt), agent_(agent), tts_(tts) {}
+    constexpr CascadedConversation(STT &stt, Agent &agent, TTS &tts)
+        : stt_(stt), agent_(agent), tts_(tts), transcriptStorage_{}, replyStorage_{} {}
     template <size_t N>
     constexpr CascadedConversation(STT& stt, Agent& agent, TTS& tts, char (&storage)[N])
+        : stt_(stt), agent_(agent), tts_(tts), transcriptStorage_{}, replyStorage_{}, externalReply_(storage), externalCapacity_(N) {
+        static_assert(N <= UINT32_MAX);
+    }
+    struct RuntimeStorage {};
+    template<size_t N>
+    CascadedConversation(STT& stt, Agent& agent, TTS& tts, char (&storage)[N], RuntimeStorage)
         : stt_(stt), agent_(agent), tts_(tts), externalReply_(storage), externalCapacity_(N) {
         static_assert(N <= UINT32_MAX);
     }

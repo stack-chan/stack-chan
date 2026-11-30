@@ -13,15 +13,17 @@ inline void* operator new(size_t, stackchan::voice::ResponsesPlacement where) no
 namespace stackchan::voice {
 class ResponsesModel final : public LLM {
     Text key_, model_;
-    static constexpr Text endpoint = "https://api.openai.com/v1/responses";
+    Text endpoint;
     web::Buffer<160> provider_;
     struct Encoding {
-        web::Buffer<65536> body;
+        responses::ModelWriter<65536> body;
         Http::Request<67840> packet;
     };
     struct Decoding {
-        char terminal[SC_TEXT_EVENT_BYTES];
-        web::Buffer<SC_TEXT_EVENT_BYTES> field, strings;
+        struct {
+            uint32_t size;
+            char data[SC_TEXT_EVENT_BYTES];
+        } packet;
         OutputItem items[32];
         OutputContent parts[64];
         ModelResponse::Usage usage;
@@ -36,68 +38,83 @@ class ResponsesModel final : public LLM {
 
   private:
     Workspace& ws_;
-    unsigned count_{}, parts_{};
-    bool valid_{};
     using Reply = ProviderResult<ModelResponse>;
     static Reply failed(Text reason) { return Reply::err({Failure::Code::providerFailed, reason}); }
-    Text field(JsonView view) {
-        auto& d = ws_.read;
-        if (!valid_ || !view.valid() || !d.field.decode({view.data(), uint32_t(view.size())})) {
-            valid_ = false;
-            return {};
+    struct Reader {
+        const char* data;
+        uint32_t size;
+        bool valid = true;
+        uint32_t word() {
+            if (size < 4) {
+                valid = false;
+                return 0;
+            }
+            uint32_t value{};
+            detail::copy(&value, data, 4);
+            data += 4;
+            size -= 4;
+            return value;
         }
-        auto old = d.strings.text().size;
-        d.strings.append(d.field.text());
-        valid_ = d.strings.good();
-        return valid_ ? Text{d.strings.text().data + old, d.field.text().size} : Text{};
-    }
-    bool item(JsonView value) {
-        if (count_ == 32)
-            return false;
-        auto& d = ws_.read;
-        auto type = value.field("type");
-        auto id = field(value.field("id"));
-        if (!valid_ || !type.valid() || !type.size() || *type.data() != '"')
-            return false;
-        if (type.equals("\"function_call\"")) {
-            d.items[count_++] = FunctionCall{id, field(value.field("call_id")), field(value.field("name")),
-                                             field(value.field("arguments"))};
-        } else if (type.equals("\"message\"")) {
-            if (!value.field("role").equals("\"assistant\""))
-                return false;
-            auto phase = value.field("phase");
-            Phase p = phase.equals("\"commentary\"")     ? Phase::commentary
-                      : phase.equals("\"final_answer\"") ? Phase::finalAnswer
-                                                         : Phase::unspecified;
-            unsigned start = parts_;
-            bool ok = value.field("content").elements([&](JsonView part) {
-                if (parts_ == 64)
-                    return false;
-                auto kind = part.field("type");
-                if (kind.equals("\"output_text\""))
-                    d.parts[parts_++] = {OutputContent::Type::outputText, field(part.field("text"))};
-                else if (kind.equals("\"refusal\""))
-                    d.parts[parts_++] = {OutputContent::Type::refusal, field(part.field("refusal"))};
-                else
-                    return false;
-                return valid_;
-            });
-            if (!ok)
-                return false;
-            d.items[count_++] = OutputMessage{id, p, {d.parts + start, parts_ - start}};
-        } else {
-            d.items[count_++] = ProviderItem{id, provider_.text(), {value.data(), uint32_t(value.size())}};
+        Text text() {
+            auto n = word();
+            if (n > size) {
+                valid = false;
+                return {};
+            }
+            Text s{data, n};
+            data += n;
+            size -= n;
+            return s;
         }
-        return valid_;
+    };
+    Reply unpack(Decoding& d, uint32_t n) {
+        Reader r{d.packet.data, n};
+        const auto complete = r.word(), metered = r.word();
+        d.usage = {r.word(), r.word()};
+        auto id = r.text();
+        const auto count = r.word();
+        if (count > 32)
+            return failed("Response item limit");
+        unsigned parts = 0;
+        for (unsigned i = 0; i < count; ++i) {
+            auto kind = r.word();
+            auto itemId = r.text();
+            if (kind == 1)
+                d.items[i] = FunctionCall{itemId, r.text(), r.text(), r.text()};
+            else if (kind == 2)
+                d.items[i] = ProviderItem{itemId, provider_.text(), r.text()};
+            else if (kind == 0) {
+                auto phase = r.word(), amount = r.word(), start = parts;
+                if (phase > 2 || amount > 64 - parts)
+                    return failed("Invalid message parts");
+                for (unsigned j = 0; j < amount; ++j) {
+                    auto type = r.word();
+                    if (type > 1)
+                        return failed("Invalid message content");
+                    d.parts[parts++] = {static_cast<OutputContent::Type>(type), r.text()};
+                }
+                d.items[i] = OutputMessage{itemId, static_cast<Phase>(phase), {d.parts + start, amount}};
+            } else
+                return failed("Invalid response item");
+        }
+        if (!r.valid || r.size)
+            return failed("Invalid response fields");
+        return Reply::ok({id,
+                          complete ? ModelResponse::Status::completed : ModelResponse::Status::incomplete,
+                          {d.items, count},
+                          metered ? &d.usage : nullptr});
     }
 
   public:
-    ResponsesModel(Text key, Text model, Workspace& workspace) : key_(key), model_(model), ws_(workspace) {
+    ResponsesModel(Text key, Text model, Workspace& workspace,
+                   Text url = "https://api.openai.com/v1/responses")
+        : key_(key), model_(model), endpoint(url), ws_(workspace) {
         provider_.append(endpoint);
         provider_.byte('#');
         provider_.append(model);
     }
     Capabilities capabilities() const override { return {true, true}; }
+    Text identity() const { return provider_.text(); }
     Reply createResponse(const ResponseRequest& req, const AgentOptions& opts) override {
         constexpr Failure cancelled{Failure::Code::cancelled, "Response cancelled"};
         if (opts.scope.cancelled())
@@ -107,37 +124,27 @@ class ResponsesModel final : public LLM {
         auto* s = new (ResponsesPlacement{&ws_.send}) Encoding;
         if (!responses::prepare(s->body, req, model_, provider_.text()))
             return Reply::err({Failure::Code::resourceExhausted, "Unsupported or oversized request"});
-        auto body = s->body.text();
+        auto body = s->body.finish();
+        if (!body.size)
+            return failed("Invalid model request");
         auto status = openAiPost(s->packet, endpoint, key_, "application/json",
                                  {reinterpret_cast<const uint8_t*>(body.data), body.size});
         if (status.isErr())
             return failed("Responses request failed");
         auto& d = *new (ResponsesPlacement{&ws_.read}) Decoding;
-        int32_t n =
-            status.value() == 200 ? stackchan_call(SC_TEXT_RECEIVE, d.terminal, sizeof(d.terminal)) : SC_IO;
+        int32_t n = status.value() == 200
+                        ? stackchan_call(SC_TEXT_RECEIVE, d.packet.data, sizeof(d.packet.data))
+                        : SC_IO;
         Http{}.close();
         if (opts.scope.cancelled())
             return Reply::err(cancelled);
-        if (n <= 0 || uint32_t(n) > sizeof(d.terminal))
+        if (n <= 0 || uint32_t(n) > sizeof(d.packet.data))
             return failed("Responses stream failed");
-        count_ = parts_ = 0;
-        valid_ = true;
-        auto response = JsonView::parse(d.terminal, n).field("response");
-        auto id = field(response.field("id"));
-        auto state = response.field("status");
-        bool complete = state.equals("\"completed\"");
-        if (!valid_ || (!complete && !state.equals("\"incomplete\"")) ||
-            !response.field("output").elements([&](JsonView value) { return item(value); }))
+        d.packet.size = uint32_t(n);
+        n = stackchan_call(SC_MODEL_DECODE, &d.packet, sizeof(d.packet));
+        if (n <= 0 || uint32_t(n) > sizeof(d.packet.data))
             return failed("Invalid response output");
-        auto usage = response.field("usage");
-        int input{}, output{};
-        const bool metered = usage.field("input_tokens").integer(input) &&
-                             usage.field("output_tokens").integer(output) && input >= 0 && output >= 0;
-        d.usage = {unsigned(input), unsigned(output)};
-        return Reply::ok({id,
-                          complete ? ModelResponse::Status::completed : ModelResponse::Status::incomplete,
-                          {d.items, count_},
-                          metered ? &d.usage : nullptr});
+        return unpack(d, uint32_t(n));
     }
 };
 } // namespace stackchan::voice

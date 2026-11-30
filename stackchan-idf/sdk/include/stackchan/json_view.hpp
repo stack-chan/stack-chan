@@ -148,6 +148,30 @@ public:
         } while (take(p, end_, ','));
         return p != end_ && *p == ']';
     }
+    template <class F> bool members(F visit) const {
+        if (!begin_ || *begin_ != '{')
+            return false;
+        auto p = begin_ + 1;
+        space(p, end_);
+        if (take(p, end_, '}'))
+            return true;
+        do {
+            space(p, end_);
+            auto key = p;
+            if (!string(p, end_))
+                return false;
+            JsonView name(key, p);
+            space(p, end_);
+            if (!take(p, end_, ':'))
+                return false;
+            space(p, end_);
+            auto start = p;
+            if (!value(p, end_, 0) || !visit(name, JsonView(start, p)))
+                return false;
+            space(p, end_);
+        } while (take(p, end_, ','));
+        return take(p, end_, '}');
+    }
     template <class Visitor> static bool visitObject(const char* data, size_t size, Visitor& visitor) {
         if (!data || !size)
             return false;

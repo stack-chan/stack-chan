@@ -28,9 +28,19 @@ class ConversationWorker {
         return service == Service::gemini ? 24000 : service == Service::elevenLabs ? 16000 : 8000;
     }
     uint32_t flags() const {
-        return service == Service::deepgram ? SC_WS_DEEPGRAM_PCM
-               : service == Service::openAI ? SC_WS_OPENAI_PCM
-                                            : 0u;
+        switch (service) {
+        case Service::openAI:
+            return SC_WS_OPENAI_PCM;
+        case Service::deepgram:
+            return SC_WS_DEEPGRAM_PCM;
+        case Service::gemini:
+            return SC_WS_GEMINI_PCM;
+        case Service::hume:
+            return SC_WS_HUME_PCM;
+        case Service::elevenLabs:
+            return SC_WS_ELEVEN_PCM;
+        }
+        return 0;
     }
     bool objectArgs() const { return providerAgent() || service == Service::gemini; }
     Result<Bytes> encode(uint32_t kind, Text first, Text second = {}) {

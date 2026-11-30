@@ -6,13 +6,9 @@
 #include <string_view>
 
 namespace stackchan::websocket {
-struct ProcessedText {
-    uint32_t kind{};
-    std::string_view bytes{};
-};
 class WorkerInbox {
-    using Processor = ProcessedText (*)(void*, std::string_view, bool, bool);
-    Processor processor_{}, binaryProcessor_{};
+    using Fragments = bool (*)(void*, WorkerInbox&, unsigned, std::string_view, bool, bool);
+    Fragments fragments_{};
     void* context_{};
     uint8_t* ring_;
     uint8_t* incoming_;
@@ -49,10 +45,15 @@ class WorkerInbox {
   public:
     WorkerInbox(uint8_t* ring, size_t capacity, uint8_t* incoming, size_t limit)
         : ring_(ring), incoming_(incoming), capacity_(capacity), limit_(limit) {}
-    void processText(Processor processor, void* context, Processor binary = nullptr) {
-        processor_ = processor;
+    void stream(Fragments processor, void* context) {
+        fragments_ = processor;
         context_ = context;
-        binaryProcessor_ = binary;
+    }
+    bool emit(uint32_t kind, std::string_view data) {
+        if (!connected_ || data.size() > limit_)
+            return false;
+        queue(kind, const_cast<char*>(data.data()), data.size());
+        return connected_;
     }
     void connected() {
         if (!terminal_ && !connected_) {
@@ -81,41 +82,23 @@ class WorkerInbox {
             }
         }
         if (!opcode_ || offset != offset_ || offset > frameSize || n > frameSize - offset ||
-            frameSize - offset > limit_ - used_ || (n && !data)) {
+            (!fragments_ && frameSize - offset > limit_ - used_) || (n && !data)) {
             finish(false);
+            return;
+        }
+        if (fragments_) {
+            offset_ += n;
+            const bool complete = fin && offset_ == frameSize;
+            if (!fragments_(context_, *this, opcode_, {n ? data : "", n}, complete, opcode && !offset))
+                finish(false);
+            if (complete)
+                opcode_ = 0;
             return;
         }
         if (n)
             std::memcpy(incoming_ + used_, data, n);
         used_ += n;
         offset_ += n;
-        auto processor = opcode_ == 1 ? processor_ : binaryProcessor_;
-        if (processor) {
-            const bool final = fin && offset_ == frameSize;
-            const auto part = processor(context_, {reinterpret_cast<const char*>(incoming_), used_}, final,
-                                        opcode != 0 && !offset);
-            if (part.kind == SC_WS_FAILED) {
-                finish(false);
-                return;
-            }
-            if (part.kind == SC_WS_PCM || !part.bytes.empty()) {
-                auto bytes = part.bytes;
-                while (connected_ && !bytes.empty()) {
-                    auto count = std::min(bytes.size(), limit_ & ~size_t(1));
-                    if (!count) {
-                        finish(false);
-                        return;
-                    }
-                    queue(SC_WS_PCM, const_cast<char*>(bytes.data()), count);
-                    bytes.remove_prefix(count);
-                }
-                if (part.kind == SC_WS_PCM) {
-                    if (final)
-                        opcode_ = 0;
-                    return;
-                }
-            }
-        }
         if (fin && offset_ == frameSize) {
             queue(opcode_ == 1 ? SC_WS_TEXT : SC_WS_BINARY, incoming_, used_);
             opcode_ = 0;

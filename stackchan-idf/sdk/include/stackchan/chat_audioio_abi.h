@@ -65,3 +65,5 @@ struct sc_chat_encode {
 #define SC_CHAT_ELEVEN_FIND 0x105u
 #define SC_CHAT_HUME_ID 0x106u
 #define SC_CHAT_ELEVEN_ID 0x107u
+
+#define SC_CHAT_STRIPPED_AUDIO 0x10000u

@@ -33,7 +33,8 @@ enum sc_ws_event_kind {
     SC_WS_BINARY,
     SC_WS_CLOSED,
     SC_WS_FAILED,
-    SC_WS_PCM
+    SC_WS_PCM,
+    SC_WS_AUDIO_METADATA
 };
 struct sc_ws_worker_open {
     uint32_t url_size, headers_size;
@@ -44,3 +45,8 @@ struct sc_ws_worker_event {
 
 #define SC_WS_OPENAI_PCM 0x80000000u
 #define SC_WS_DEEPGRAM_PCM 0x40000000u
+
+#define SC_WS_GEMINI_PCM 0x10000000u
+#define SC_WS_HUME_PCM 0x20000000u
+#define SC_WS_ELEVEN_PCM 0x30000000u
+#define SC_WS_CODEC_MASK 0xf0000000u

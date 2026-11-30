@@ -234,6 +234,11 @@ Status handle(StackchanContext& ctx) {
         ((worker.service == Service::deepgram) && event.header.kind == SC_WS_BINARY)) {
         if (event.header.length % 2)
             return Status::err(SC_INVALID);
+        if (worker.objectArgs() && phase != Phase::speaker) {
+            auto status = actionData(ctx, SC_CHAT_LISTEN, 0, 0);
+            if (status.isErr())
+                return status;
+        }
         pcmStart = 0;
         pcmBytes = event.header.length;
         return Status::ok({});
@@ -256,7 +261,8 @@ Status handle(StackchanContext& ctx) {
         return worker.encoded(SC_GEMINI_CONFIG, pref("instructions", instructions, defaultInstructions),
                               options.text());
     }
-    if (event.header.kind != SC_WS_TEXT)
+    bool stripped = event.header.kind == SC_WS_AUDIO_METADATA;
+    if (!stripped && event.header.kind != SC_WS_TEXT)
         return Status::ok({});
     static_assert(sizeof(sc_ws_worker_event) == sizeof(sc_chat_event));
     if (worker.service == Service::hume)
@@ -267,6 +273,8 @@ Status handle(StackchanContext& ctx) {
         event.header.kind = SC_CHAT_GEMINI_PARSE;
     else if (worker.service == Service::deepgram)
         event.header.kind = SC_CHAT_DEEPGRAM_PARSE;
+    if (stripped)
+        event.header.kind |= SC_CHAT_STRIPPED_AUDIO;
     auto code = detail::call(SC_CHAT_OPENAI_EVENT, &event, sizeof(event.header) + event.header.length);
     if (code.isErr())
         return code;

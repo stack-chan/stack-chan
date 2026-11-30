@@ -1,4 +1,4 @@
-#include "../../../host/runtime/chat_audioio_stream.hpp"
+#include "../../../host/runtime/chat_audioio_fragments.hpp"
 #include "../../../host/runtime/chat_audioio_wire.hpp"
 #include "../../../host/runtime/websocket_fifo.hpp"
 #include "../../sdk/include/stackchan/balloon_abi.h"
@@ -17,8 +17,7 @@ struct Host {
     std::array<uint8_t, 128 * 1024> ring;
     std::array<uint8_t, 32768> message;
     std::optional<websocket::WorkerInbox> inbox;
-    chat_audioio::OpenAiPcmStream openAiPcm;
-    chat_audioio::DeepgramPcmStream deepgramPcm;
+    std::optional<chat_audioio::AudioFragments> fragments;
     std::vector<std::string> sent;
     unsigned drawers{}, reads{}, closes{}, output{}, lastEmotion{}, captureChanges{};
     uint64_t ms{};
@@ -145,10 +144,12 @@ struct Host {
                 return SC_IO;
             sc_ws_worker_open req;
             std::memcpy(&req, p, sizeof(req));
-            auto flags = req.url_size & (SC_WS_OPENAI_PCM | SC_WS_DEEPGRAM_PCM);
-            assert(flags == (h.hume || h.eleven || h.gemini ? 0u
-                             : h.deepgram                   ? SC_WS_DEEPGRAM_PCM
-                                                            : SC_WS_OPENAI_PCM));
+            auto flags = req.url_size & SC_WS_CODEC_MASK;
+            assert(flags == (h.hume       ? SC_WS_HUME_PCM
+                             : h.eleven   ? SC_WS_ELEVEN_PCM
+                             : h.gemini   ? SC_WS_GEMINI_PCM
+                             : h.deepgram ? SC_WS_DEEPGRAM_PCM
+                                          : SC_WS_OPENAI_PCM));
             req.url_size &= ~flags;
             const char* payload = reinterpret_cast<const char*>(p + sizeof(req));
             assert(std::string_view(payload, req.url_size) ==
@@ -167,13 +168,8 @@ struct Host {
                                  : "Authorization: Bearer test-local-only\r\n"));
             assert(!h.inbox);
             h.inbox.emplace(h.ring.data(), h.ring.size(), h.message.data(), h.message.size());
-            h.openAiPcm = {};
-            h.deepgramPcm = {};
-            if (h.deepgram)
-                h.inbox->processText(chat_audioio::DeepgramPcmStream::text, &h.deepgramPcm,
-                                     chat_audioio::DeepgramPcmStream::binary);
-            else if (!h.gemini && !h.hume && !h.eleven)
-                h.inbox->processText(chat_audioio::OpenAiPcmStream::visit, &h.openAiPcm);
+            h.fragments.emplace(flags);
+            h.inbox->stream(chat_audioio::AudioFragments::ingest, &*h.fragments);
             h.inbox->connected();
             break;
         }

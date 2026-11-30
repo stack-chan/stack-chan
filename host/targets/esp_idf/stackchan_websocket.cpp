@@ -1,6 +1,6 @@
 #include "stackchan_websocket.hpp"
 #include "../../../stackchan-idf/sdk/include/stackchan/mod_abi.h"
-#include "../../runtime/chat_audioio_stream.hpp"
+#include "../../runtime/chat_audioio_fragments.hpp"
 #include "../../runtime/websocket_fifo.hpp"
 #include "../../runtime/websocket_messages.hpp"
 #include <esp_crt_bundle.h>
@@ -19,8 +19,7 @@ class Client {
     Messages messages_;
     char* storage_{};
     std::unique_ptr<WorkerInbox> worker_;
-    std::unique_ptr<chat_audioio::OpenAiPcmStream> pcm_;
-    std::unique_ptr<chat_audioio::DeepgramPcmStream> binary_;
+    std::unique_ptr<chat_audioio::AudioFragments> fragments_;
     std::unique_ptr<char[]> headers_;
     char url_[SC_WS_URL_LIMIT + 1]{};
     static void event(void* context, esp_event_base_t, int32_t id, void* payload) {
@@ -70,18 +69,11 @@ class Client {
                               WorkerInbox(bytes, queueSize, bytes + queueSize, SC_WS_MESSAGE_LIMIT));
             if (!worker_)
                 return false;
-            if (pcm == SC_WS_DEEPGRAM_PCM) {
-                binary_.reset(new (std::nothrow) chat_audioio::DeepgramPcmStream);
-                if (!binary_)
+            if (pcm) {
+                fragments_.reset(new (std::nothrow) chat_audioio::AudioFragments(pcm));
+                if (!fragments_)
                     return false;
-                worker_->processText(chat_audioio::DeepgramPcmStream::text, binary_.get(),
-                                     chat_audioio::DeepgramPcmStream::binary);
-            }
-            if (pcm == SC_WS_OPENAI_PCM) {
-                pcm_.reset(new (std::nothrow) chat_audioio::OpenAiPcmStream);
-                if (!pcm_)
-                    return false;
-                worker_->processText(chat_audioio::OpenAiPcmStream::visit, pcm_.get());
+                worker_->stream(chat_audioio::AudioFragments::ingest, fragments_.get());
             }
             if (!headers.empty()) {
                 headers_.reset(new (std::nothrow) char[headers.size() + 1]);
@@ -169,10 +161,11 @@ int32_t hostCall(uint32_t op, uint8_t* data, uint32_t size) {
         if (size < sizeof(request))
             return SC_INVALID;
         std::memcpy(&request, data, sizeof(request));
-        auto pcm = request.url_size & (SC_WS_OPENAI_PCM | SC_WS_DEEPGRAM_PCM);
-        if (pcm == (SC_WS_OPENAI_PCM | SC_WS_DEEPGRAM_PCM))
+        auto pcm = request.url_size & SC_WS_CODEC_MASK;
+        if (pcm && pcm != SC_WS_OPENAI_PCM && pcm != SC_WS_DEEPGRAM_PCM && pcm != SC_WS_GEMINI_PCM &&
+            pcm != SC_WS_HUME_PCM && pcm != SC_WS_ELEVEN_PCM)
             return SC_INVALID;
-        request.url_size &= ~(SC_WS_OPENAI_PCM | SC_WS_DEEPGRAM_PCM);
+        request.url_size &= ~SC_WS_CODEC_MASK;
         if (!request.url_size || request.url_size > SC_WS_URL_LIMIT ||
             request.headers_size > SC_WS_WORKER_HEADER_LIMIT ||
             size != sizeof(request) + request.url_size + request.headers_size)

@@ -138,7 +138,7 @@ inline int32_t geminiEvent(JsonView root, uint8_t* packet, uint32_t capacity) {
     }
     return actions.write(packet, capacity);
 }
-inline int32_t agentEvent(JsonView root, bool hume, uint8_t* packet, uint32_t capacity) {
+inline int32_t agentEvent(JsonView root, bool hume, bool stripped, uint8_t* packet, uint32_t capacity) {
     WorkerActions actions;
     const auto type = root.field("type");
     if (type.identifierEquals("error"))
@@ -157,7 +157,7 @@ inline int32_t agentEvent(JsonView root, bool hume, uint8_t* packet, uint32_t ca
         uint32_t n = 0;
         if (!pcm(encoded, reinterpret_cast<uint8_t*>(samples.data()), n))
             return SC_INVALID;
-        unsigned prefix = hume ? 44 : 0;
+        unsigned prefix = hume && !(stripped && encoded.empty()) ? 44 : 0;
         if (n < prefix)
             return SC_INVALID;
         actions.push(SC_CHAT_LISTEN);
@@ -231,6 +231,8 @@ inline int32_t openAIEvent(uint8_t* data, uint32_t size) {
     auto type = object.field("type");
     sc_chat_event request{}, out{};
     std::memcpy(&request, data, sizeof(request));
+    bool stripped = (request.kind & SC_CHAT_STRIPPED_AUDIO) != 0;
+    request.kind &= ~SC_CHAT_STRIPPED_AUDIO;
     if (request.kind >= SC_CHAT_HUME_FIND && request.kind <= SC_CHAT_ELEVEN_ID) {
         bool hume = request.kind == SC_CHAT_HUME_FIND || request.kind == SC_CHAT_HUME_ID;
         const char* field = hume ? "id" : "agent_id";
@@ -264,7 +266,7 @@ inline int32_t openAIEvent(uint8_t* data, uint32_t size) {
         return SC_OK;
     }
     if (request.kind == SC_CHAT_HUME_PARSE || request.kind == SC_CHAT_ELEVEN_PARSE)
-        return agentEvent(object, request.kind == SC_CHAT_HUME_PARSE, data, size - sizeof(request));
+        return agentEvent(object, request.kind == SC_CHAT_HUME_PARSE, stripped, data, size - sizeof(request));
     if (request.kind == SC_CHAT_GEMINI_PARSE)
         return geminiEvent(object, data, size - sizeof(request));
     if (request.kind == SC_CHAT_DEEPGRAM_PARSE) {

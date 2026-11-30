@@ -5,6 +5,7 @@
 #include "stackchan/live_duplex.hpp"
 #include "stackchan/live_opus.hpp"
 #include "stackchan/live_subscription.hpp"
+#include "xiaozhi_codec.hpp"
 #include <algorithm>
 #include <atomic>
 #include <cJSON.h>
@@ -303,6 +304,8 @@ void task(void* arg) {
 }
 } // namespace
 int32_t hostCall(uint32_t op, uint8_t* data, uint32_t size) {
+    if (op >= SC_OPUS_OPEN && op <= SC_OPUS_CLOSE)
+        return xiaozhiCodec(op, data, size, mediaReady);
     if (op == SC_LIVE_CONFIGURED && size == sizeof(uint32_t) && data) {
 #ifdef STACKCHAN_LIVE_FIXTURE_URL
         const uint32_t configured = 1;
@@ -385,6 +388,7 @@ int32_t hostCall(uint32_t op, uint8_t* data, uint32_t size) {
     return SC_INVALID;
 }
 void releaseHost() {
+    releaseXiaozhiCodec();
     stop = true;
     while (running.load())
         vTaskDelay(1);

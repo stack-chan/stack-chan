@@ -438,6 +438,7 @@ if(HTTP_SERVICE_NODE)
 endif()
 
 add_subdirectory("${root}/packages/chat_audioio" chat_audioio)
+add_subdirectory("${root}/tests/xiaozhi" xiaozhi)
 add_subdirectory("${root}/tests/ai_stackchan" ai_stackchan)
 if(TARGET ai_stackchan_replay)
     add_test(NAME package-minimal-voice COMMAND "${Python3_EXECUTABLE}" "${root}/tools/mod.py" build

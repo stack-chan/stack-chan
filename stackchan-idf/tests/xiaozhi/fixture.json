@@ -1,0 +1,1 @@
+{"route":"xiaozhi","xiaozhi":{"endpoint":"ws://192.168.4.30:18560/xiaozhi/v1/","deviceId":"test-device","clientId":"test-client","accessToken":"fixture","features":{"mcp":true},"helloExtension":{"platform":"stack-chan"}}}

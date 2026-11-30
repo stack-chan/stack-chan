@@ -163,21 +163,22 @@ int32_t hostCall(uint32_t op, uint8_t* data, uint32_t size) {
         std::memcpy(&request, data, sizeof(request));
         auto pcm = request.url_size & SC_WS_CODEC_MASK;
         if (pcm && pcm != SC_WS_OPENAI_PCM && pcm != SC_WS_DEEPGRAM_PCM && pcm != SC_WS_GEMINI_PCM &&
-            pcm != SC_WS_HUME_PCM && pcm != SC_WS_ELEVEN_PCM)
+            pcm != SC_WS_HUME_PCM && pcm != SC_WS_ELEVEN_PCM && pcm != SC_WS_XIAOZHI_V1)
             return SC_INVALID;
         request.url_size &= ~SC_WS_CODEC_MASK;
         if (!request.url_size || request.url_size > SC_WS_URL_LIMIT ||
-            request.headers_size > SC_WS_WORKER_HEADER_LIMIT ||
+            request.headers_size >
+                (pcm == SC_WS_XIAOZHI_V1 ? SC_WS_XIAOZHI_HEADER_LIMIT : SC_WS_WORKER_HEADER_LIMIT) ||
             size != sizeof(request) + request.url_size + request.headers_size)
             return SC_INVALID;
         const auto* text = reinterpret_cast<const char*>(data + sizeof(request));
         std::string_view url(text, request.url_size), headers(text + request.url_size, request.headers_size);
-        if (!validWorkerHeaders(url, headers))
+        if (!(pcm == SC_WS_XIAOZHI_V1 ? validXiaozhiHeaders(url, headers) : validWorkerHeaders(url, headers)))
             return SC_INVALID;
         if (active)
             return SC_BUSY;
         auto client = std::unique_ptr<Client>(new (std::nothrow) Client);
-        if (!client || !client->start(url, false, true, headers, pcm))
+        if (!client || !client->start(url, false, true, headers, pcm == SC_WS_XIAOZHI_V1 ? 0 : pcm))
             return SC_IO;
         active = std::move(client);
         return SC_OK;

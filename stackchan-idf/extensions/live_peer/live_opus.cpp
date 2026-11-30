@@ -5,6 +5,15 @@
 #include <freertos/idf_additions.h>
 namespace stackchan::live {
 int Opus::open() {
+    return configure(48000, 0);
+}
+int Opus::openXiaozhi(unsigned rate, unsigned frameMs) {
+    if ((rate != 8000 && rate != 12000 && rate != 16000 && rate != 24000 && rate != 48000) ||
+        (frameMs != 10 && frameMs != 20 && frameMs != 40 && frameMs != 60))
+        return ESP_AUDIO_ERR_INVALID_PARAMETER;
+    return configure(rate, frameMs);
+}
+int Opus::configure(unsigned rate, unsigned frameMs) {
     if (encoder_)
         return ESP_AUDIO_ERR_INVALID_PARAMETER;
     esp_opus_enc_config_t enc = ESP_OPUS_ENC_CONFIG_DEFAULT();
@@ -13,14 +22,40 @@ int Opus::open() {
     enc.bitrate = 24000;
     enc.complexity = 2;
     enc.enable_vbr = true;
+    if (frameMs) {
+        enc.frame_duration = ESP_OPUS_ENC_FRAME_DURATION_60_MS;
+        enc.application_mode = ESP_OPUS_ENC_APPLICATION_AUDIO;
+        enc.bitrate = ESP_OPUS_BITRATE_AUTO;
+        enc.complexity = 0;
+        enc.enable_fec = false;
+        enc.enable_dtx = true;
+    }
     int status = esp_opus_enc_open(&enc, sizeof(enc), &encoder_);
     int bytes = 0;
     if (!status)
         status = esp_opus_enc_get_frame_size(encoder_, &bytes, &outputBytes_);
-    if (!status && bytes != 640)
+    inputBytes_ = frameMs ? 1920 : 640;
+    if (!status && (bytes != inputBytes_ || (frameMs && (outputBytes_ <= 0 || outputBytes_ > 1275))))
         status = ESP_AUDIO_ERR_NOT_SUPPORT;
     esp_opus_dec_cfg_t dec = ESP_OPUS_DEC_CONFIG_DEFAULT();
-    dec.sample_rate = 48000;
+    dec.sample_rate = rate;
+    if (frameMs) {
+        switch (frameMs) {
+        case 10:
+            dec.frame_duration = ESP_OPUS_DEC_FRAME_DURATION_10_MS;
+            break;
+        case 20:
+            dec.frame_duration = ESP_OPUS_DEC_FRAME_DURATION_20_MS;
+            break;
+        case 40:
+            dec.frame_duration = ESP_OPUS_DEC_FRAME_DURATION_40_MS;
+            break;
+        default:
+            dec.frame_duration = ESP_OPUS_DEC_FRAME_DURATION_60_MS;
+            break;
+        }
+        dec.self_delimited = false;
+    }
     dec.channel = 1;
     if (!status)
         status = esp_opus_dec_open(&dec, sizeof(dec), &decoder_);
@@ -35,6 +70,10 @@ int Opus::open() {
     return status;
 }
 int Opus::encode(const int16_t (&pcm)[320], uint8_t* packet, unsigned cap, unsigned& n) {
+    Job job{reinterpret_cast<const uint8_t*>(pcm), sizeof(pcm), packet, cap};
+    return submit(job, n);
+}
+int Opus::encodeXiaozhi(const int16_t (&pcm)[960], uint8_t* packet, unsigned cap, unsigned& n) {
     Job job{reinterpret_cast<const uint8_t*>(pcm), sizeof(pcm), packet, cap};
     return submit(job, n);
 }
@@ -66,7 +105,7 @@ void Opus::work(void* arg) {
     }
 }
 int Opus::encodeFrame(Job& job) {
-    if (!encoder_ || !job.output)
+    if (!encoder_ || !job.output || int(job.inputBytes) != inputBytes_)
         return ESP_AUDIO_ERR_INVALID_PARAMETER;
     if (job.capacity < unsigned(outputBytes_))
         return ESP_AUDIO_ERR_BUFF_NOT_ENOUGH;

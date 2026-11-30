@@ -12,13 +12,16 @@ class Opus {
     Opus& operator=(const Opus&) = delete;
     ~Opus() { close(); }
     int open();
+    int openXiaozhi(unsigned rate, unsigned frameMs);
     void close();
     // Capture exactly 20 ms of mono PCM16 at 16 kHz per packet.
     int encode(const int16_t (&pcm)[320], uint8_t* packet, unsigned capacity, unsigned& length);
+    int encodeXiaozhi(const int16_t (&pcm)[960], uint8_t* packet, unsigned capacity, unsigned& length);
     // Render mono PCM16 at 48 kHz. A 120 ms packet can produce 5760 samples.
     int decode(const uint8_t* packet, unsigned length, int16_t* pcm, unsigned capacity, unsigned& samples);
 
   private:
+    int configure(unsigned rate, unsigned frameMs);
     struct Job {
         const uint8_t* input;
         unsigned inputBytes;
@@ -37,6 +40,6 @@ class Opus {
     QueueHandle_t jobs_{};
     void* encoder_{};
     void* decoder_{};
-    int outputBytes_{};
+    int outputBytes_{}, inputBytes_{};
 };
 } // namespace stackchan::live

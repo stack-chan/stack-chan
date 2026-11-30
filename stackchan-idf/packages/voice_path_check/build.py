@@ -20,11 +20,9 @@ def main():
     settings = json.loads(args.config.read_text(encoding="utf8"))
     settings = settings.get("config", settings).get("voicePathCheck", settings)
     route = settings.get("route")
-    if route != "lan":
-        parser.error("expected route lan")
     origin = settings.get("origin", "").rstrip("/")
     url = urlsplit(origin)
-    if (
+    if route == "lan" and (
         url.scheme != "https"
         or not url.hostname
         or url.path
@@ -36,6 +34,24 @@ def main():
         or any(ord(c) < 33 or ord(c) > 126 or c in '\\"' for c in origin)
     ):
         parser.error("expected an HTTPS origin")
+    extra = ""
+    if route == "lan":
+        source = "mod.cpp"
+        defines = {"STACKCHAN_PCM_ORIGIN": origin}
+    elif route == "xiaozhi":
+        source = route + "/mod.cpp"
+        config = settings.get("xiaozhi", {})
+        if not isinstance(config, dict):
+            parser.error("expected a route settings object")
+        compact = json.dumps(config, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+        extra = (
+            "namespace voice_path { inline constexpr char routeConfig[] = "
+            + json.dumps(compact)
+            + "; }\n"
+        )
+        defines = {}
+    else:
+        parser.error("expected route lan or xiaozhi")
     limit = settings.get("maxMs", 90000)
     if type(limit) not in (int, float) or not math.isfinite(limit):
         limit = 90000
@@ -47,8 +63,9 @@ def main():
         unit.write_text(
             f"#define STACKCHAN_PATH_MAX_MS {int(max(1000, min(limit, 300000)))}\n"
             f"#define STACKCHAN_PATH_VOLUME {volume!r}\n"
-            f"#define STACKCHAN_PCM_ORIGIN {json.dumps(origin)}\n"
-            f"#include {json.dumps((HERE / 'mod.cpp').as_posix())}\n",
+            + "".join(f"#define {name} {json.dumps(value)}\n" for name, value in defines.items())
+            + extra
+            + f"#include {json.dumps((HERE / source).as_posix())}\n",
             encoding="utf8",
         )
         subprocess.run(

@@ -10,6 +10,7 @@
 #include "../sdk/include/stackchan/hand_pose_abi.h"
 #include "../sdk/include/stackchan/live_abi.h"
 #include "../sdk/include/stackchan/localization_abi.h"
+#include "../sdk/include/stackchan/opus_abi.h"
 #include "../sdk/include/stackchan/peer_abi.h"
 #include "../sdk/include/stackchan/remote_session_abi.h"
 #include "../sdk/include/stackchan/rfid_abi.h"
@@ -344,6 +345,10 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
             ownsWakeDetector_ = false;
         return result;
     }
+    case SC_OPUS_OPEN:
+    case SC_OPUS_ENCODE:
+    case SC_OPUS_DECODE:
+    case SC_OPUS_CLOSE:
     case SC_LIVE_OPEN:
     case SC_LIVE_OPEN_SUBSCRIBED:
     case SC_LIVE_CONFIGURED:

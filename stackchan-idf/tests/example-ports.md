@@ -1,0 +1,65 @@
+# 元の examples と C++ MOD の対応
+
+移植元は `feat/mod-hand-prop-gestures` の `c8fc50f1`。43ディレクトリのうち、42件に実行用の入口があり、`provider-dialogues` は他の MOD が使うモジュール集である。
+
+2026年12月1日時点で、対応する22件を `b76475d4` のソースから独立した `.scmod` にビルドできた。今回の `light` を加えると23件。残る19件は、この一覧を作成した作業ツリーに通常のゲストパッケージがない。パッケージ数には元のプロバイダや全画面を実装していない行も含む。調べたローカルの初回・更新用 ZIP の同梱 MOD はどちらも `default-behavior.scmod` で、各 example をまとめた配布物は確認できていない。
+
+## ビルドできた23件
+
+PC 欄の「ゲスト」はビルドした WebAssembly の実行、「描画」はレンダラや画素の参照試験を表す。空欄相当の「未確認」は、この MOD を対象にした成功記録を確認できなかった範囲。実機の個別条件は[移植検証記録](port-status.md)にある。
+
+| 元 example | C++ パッケージ | PC で確認した範囲 | 実機で確認した範囲・残件 |
+|---|---|---|---|
+| avatar-dsl | avatar_dsl | XS と Linux の共通エンジンでクリップ・描画を画素照合 | COM12 で3顔と再登録を照合。任意のユーザー定義の網羅は対象外 |
+| drawer_screen | drawer_screen | wasm3 で Ready／Hello!、戻る、タイマー破棄、再表示 | COM12 で LCD CRC と旧イベント破棄 |
+| face | face | 個別ゲストの PC 試験は未確認 | COM12 で原版の表情、吹き出し、位置付きエモーティコンを画素照合 |
+| face_tracker | face_tracker | ゲストで UnitV2 応答と視線更新 | COM12 と LAN の UnitV2 互換 fixture。実物 UnitV2 は未確認 |
+| hand_props | hand_props | 原版14種との個別ゲスト操作は未確認 | COM12 への導入記録あり。14種の個別画素比較は別の expression_gallery MOD で実施 |
+| hello_balloon | hello_balloon | 描画・文字境界の参照試験 | COM12 で表示、折返し、置換、消去 |
+| image_avatar_lite | image_avatar_lite | 元 PNG を合成した参照画素 | COM12 で4表情、口とまぶたの転送画素を照合 |
+| light | light | wasm3 で物理 A/B/C、Drawer、両者混在、失敗時の片付け | COM6 の Drawer と頭部 LED 12個への更新 ACK。LED の光と物理 A/B/C は未確認 |
+| lip_sync | lip_sync | ゲストでマイク入力と口の応答 | COM12 で静音・検査音・停止時の口の開き |
+| localized_drawer | localized_drawer | 個別ゲストの PC 試験は未確認 | COM12 で3言語の Drawer ラベルと数値入り本文 |
+| look_around | look_around | ゲストで向きの変更・停止 | このゲストによる実角度測定は未確認 |
+| m5stackchan_smoke | m5stackchan_smoke | wasm3 で7段階の中断、姿勢・タイマー・LED の失敗、旧イベント | 専用ゲストと実サーボ・LED を組み合わせた一連の結果は未確認 |
+| media_player | media_player | 有限長 MP3 の受信・再生を共通サービスで試験 | COM12 で有限長 MP3 を2回再生。現ゲストは URL 指定・タップ操作で、元の複数プレイヤー登録、音量 UI、見回しは残る |
+| mini_app_sample | stackchan_jump | ゲームロジック、2ゲームのゲストから JUMP 起動・タッチ | COM6・COM12 で離陸・着地・戻る・再起動。元の名称は「ｽﾀｯｸﾁｬﾝ JUMP」 |
+| mini_app_ui_sample | mini_app_ui_sample | ゲストで選択、About、トースト、Exit | 実機で Forest 選択と About 開閉、顔に戻る操作 |
+| minimal_voice | minimal_voice | ゲストで履歴を含む2発話・ドレイン失敗 | 元例の直接 OpenAI ではなく LAN 上の会話サービスに接続。このゲスト固有の実機試験は未確認 |
+| monologue | monologue | ゲストで日本語台詞、PCM、二重入力と終了 | StackchanVoice の実機試験あり。30台詞をこのゲストから実機再生した記録は未確認 |
+| podcast | podcast | ローカル HTTP と wasm3 で RSS、エピソード選択、再生 | この棚卸し時点は PC まで。外部番組の到達性・アートワーク・自動リダイレクトは未確認 |
+| stackchan_catch | stackchan_catch | wasm3 で操作・得点・失敗・再開 | COM12 で一覧から起動、位置を転送画素で照合、顔に復帰 |
+| stackchan_minigames | stackchan_minigames | ゲストから JUMP/CATCH の2件を選択、終了・再入場 | CoreS3 で2ゲームの一覧・起動・入力・戻る |
+| unit_temperature | unit_temperature | ゲストで SHT3x の値、CRC の部分的失敗、未接続 | 実物の温湿度ユニットとの照合は未確認 |
+| voice_path_check | voice_path_check | ゲストで PTT 2ターン、各段階の中断・再開・失敗 | LAN 版。直接プロバイダ、WebRTC、WebSocket worker、XiaoZhi は残る。lan_dialogue の実機結果は別 |
+| web_radio | web_radio | ローカル HTTP と wasm3 で選局・再生 | 棚卸し時点は PC まで。外部配信元の継続受信は未確認 |
+
+ビルド手順は [SDK のパッケージツール](../tools/mod.py)にある。`media_player` はパッケージ付属の `build.py` で URL を指定し、`minimal_voice` と `voice_path_check` は [サービス接続先を定めるビルダー](../packages/https_pcm/build.py)を使う。`podcast` は `packages/podcast/xml/yxml.c` もリンクする。ビルド成果物とシリアルポートのポート名だけでは操作成功を判定していない。
+
+## 通常ゲストが未統合の19件
+
+各行とも配布用ゲストの PC・実機完了は未確認。試作や下位機能で確認できる範囲を併記する。
+
+| 元 example | 現在の境界・残件 |
+|---|---|
+| ai_stackchan | PTT と会話履歴を扱う元 MOD が未統合。LAN 会話は別 MOD |
+| ai_stackchan_api | HTTP サーバーと API MOD の試作あり。通常ホストへ統合しクライアントからルートを確認する必要がある |
+| beacon_advertiser | 広告ゲストとパケット試験の試作あり。NimBLE を他の BLE 機能と共存させて実機検証 |
+| beacon_scanner | スキャンゲストと試作あり。広告進入・退出を実際の相手で検証 |
+| calibration | 元例は SCServo のオフセット操作と保存を含む。ホストの校正値や可動域の試験は別機能 |
+| chat_audioio | 顔と画面表示の試作あり。ChatAudioIO の worker、音声入出力と接続状態を含む通常 MOD は未統合 |
+| chatgpt | WebSocket の文字起こし入力、履歴、返答の文分割・送信・読み上げが未統合 |
+| cheerup_ble_lite | BLE 受信・姿勢と発話の試作あり。対応端末との実機試験が残る |
+| cheerup_ws | 元の WebSocket 姿勢データ、接続・切断、発話を扱う通常 MOD が未統合 |
+| codex_voice | 専用の接続・返答・中断処理を含む通常 MOD が未統合 |
+| dynamixel | 低レベルの通信ドライバと元例の起動時シーケンス、ボタン操作、個体設定は別。通常 MOD は未統合 |
+| local_peer_hello | 発見・通信の試作あり。通常ホストと2台を組み合わせた起動・交換・終了の確認が残る |
+| mcp | HTTP/MCP サーバー試作あり。配布用通常ゲストとホストの統合、クライアントでの確認が残る |
+| mediapipe_ble | BLE の検出値を顔に反映する試作あり。入力を送る実機との照合が残る |
+| mimic_follow | ピア発見と追従ゲストの試作あり。通常ホストと相手側の兼ね合いを検証 |
+| mimic_main | ピア発見と送信ゲストの試作あり。通常ホストと追従側での検証が残る |
+| openai_live_webrtc | シグナリング・音声トランスポートの試作あり。実サービス・実音声を含む通常 MOD は未統合 |
+| rfid | ST25R3916 と Type 2 タグ処理・ゲストの試作あり。実物タグの確認が残る |
+| setup_rs30x | 元コードはボタン A のコールバックを再代入するため、最終的にパン角を交互に変える。前の ID 書込みハンドラは実行されない。通常 MOD は未統合 |
+
+`provider-dialogues` の manifest が登録するのは `example-text-turn`。起動フックは持たず、`chatgpt` と `ai_stackchan_api` の経路で検証する。

@@ -114,6 +114,22 @@ set_tests_properties(package-drawer-screen PROPERTIES FIXTURES_SETUP drawer_pack
 add_test(NAME drawer-screen COMMAND drawer_screen_test "${drawer_package}")
 set_tests_properties(drawer-screen PROPERTIES FIXTURES_REQUIRED drawer_package)
 
+add_executable(light_guest_test "${root}/packages/light/wasm3_test.cpp" "${components}/mod_loader/mod_loader.cpp")
+target_compile_features(light_guest_test PRIVATE cxx_std_17)
+target_include_directories(light_guest_test PRIVATE "${components}/mod_loader/include" "${root}/.wasm3/source" "${root}/sdk/include")
+target_link_libraries(light_guest_test PRIVATE m3)
+if(MSVC)
+    target_compile_options(light_guest_test PRIVATE /UNDEBUG)
+else()
+    target_compile_options(light_guest_test PRIVATE -UNDEBUG)
+endif()
+set(light_package "${CMAKE_CURRENT_BINARY_DIR}/light.scmod")
+add_test(NAME package-light COMMAND "${Python3_EXECUTABLE}" "${root}/tools/mod.py"
+    build "${root}/packages/light/mod.cpp" -o "${light_package}")
+set_tests_properties(package-light PROPERTIES FIXTURES_SETUP light_package)
+add_test(NAME light-guest COMMAND light_guest_test "${light_package}")
+set_tests_properties(light-guest PROPERTIES FIXTURES_REQUIRED light_package)
+
 add_executable(package_policy "${root}/../core/mod/package.cpp" "${root}/../core/mod/tests/package.cpp")
 target_compile_features(package_policy PRIVATE cxx_std_17)
 if(MSVC)

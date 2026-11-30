@@ -193,6 +193,8 @@ int32_t InstalledMod::dispatch(void* self, uint32_t op, uint8_t* data, uint32_t 
 #endif
     const auto status = mod.call(op, data, size);
 #if CONFIG_STACKCHAN_TRACE_PLAYBACK_RENDER
+    if (status != SC_OK && (op == SC_AUDIO_WRITE || op == SC_AUDIO_READ || op == SC_HTTP_READ || op == SC_HTTP_OPEN))
+        ESP_LOGW("mod-calls", "media op=%u failed status=%d bytes=%u", unsigned(op), int(status), unsigned(size));
     if (traced) {
         int32_t detail = 0;
         if (status == SC_OK && op == SC_HTTP_OPEN && size >= sizeof(sc_http_open)) {

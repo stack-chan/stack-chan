@@ -51,6 +51,15 @@ Driver selectDriver(std::string_view configured, std::optional<std::string_view>
         return m5Base ? Driver::board : Driver::none;
     return driverFor(configured == "preferences" ? *preference : configured);
 }
+bool SerialMotion::setAngleInTime(float degrees, float centiseconds) {
+    if (!rs30xPan() || !std::isfinite(degrees) || !std::isfinite(centiseconds) || centiseconds < 0 ||
+        centiseconds > 65535)
+        return false;
+    uint8_t data[4];
+    word(data, int(std::clamp(degrees, -150.f, 150.f) * 10), true);
+    word(data + 2, int(centiseconds), true);
+    return registers_.write(axes_[0].id, 30, data, sizeof(data));
+}
 bool SerialMotion::setTorqueBit(const Axis &axis, bool enabled) {
     const uint8_t reg = driver_ == Driver::dynamixel ? 64 : driver_ == Driver::rs30x ? 36 : 40;
     const uint8_t value = enabled;

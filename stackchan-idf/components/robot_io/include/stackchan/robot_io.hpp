@@ -15,11 +15,20 @@ struct Pose {
     Rotation rotation;
 };
 
+class Rs30xPan {
+  public:
+    virtual bool setAngleInTime(float degrees, float centiseconds) = 0;
+
+  protected:
+    ~Rs30xPan() = default;
+};
+
 class Motion {
   public:
     virtual bool setTorque(bool enabled) = 0;
     virtual bool setPose(Pose pose, double seconds = .5) = 0;
     virtual std::optional<Pose> getPose() = 0;
+    virtual Rs30xPan* rs30xPan() { return nullptr; }
     virtual void detach() { setTorque(false); }
     virtual ~Motion() = default;
 };

@@ -171,3 +171,23 @@ else()
     target_compile_options(package_policy PRIVATE -UNDEBUG)
 endif()
 add_test(NAME package-policy COMMAND package_policy)
+
+set(rs30x "${root}/packages/setup_rs30x")
+add_executable(rs30x_uart_test "${rs30x}/uart_test.cpp" "${components}/mod_loader/mod_loader.cpp"
+    "${components}/robot_io/servo_drivers.cpp" "${components}/robot_io/servo_packets.cpp"
+    "${root}/../core/motion/neck_trajectory.cpp")
+target_include_directories(rs30x_uart_test PRIVATE "${components}/robot_io/include"
+    "${components}/mod_loader/include" "${root}/.wasm3/source")
+target_compile_features(rs30x_uart_test PRIVATE cxx_std_20)
+target_link_libraries(rs30x_uart_test PRIVATE m3)
+if(MSVC)
+    target_compile_options(rs30x_uart_test PRIVATE /UNDEBUG)
+else()
+    target_compile_options(rs30x_uart_test PRIVATE -UNDEBUG)
+endif()
+add_test(NAME package-setup-rs30x COMMAND "${Python3_EXECUTABLE}" "${root}/tools/mod.py" build
+    "${rs30x}/mod.cpp" -o "${CMAKE_CURRENT_BINARY_DIR}/setup_rs30x.scmod")
+set_tests_properties(package-setup-rs30x PROPERTIES FIXTURES_SETUP rs30x_package)
+add_test(NAME setup-rs30x-uart COMMAND rs30x_uart_test "${CMAKE_CURRENT_BINARY_DIR}/setup_rs30x.scmod"
+    "${rs30x}/original_uart.txt")
+set_tests_properties(setup-rs30x-uart PROPERTIES FIXTURES_REQUIRED rs30x_package)

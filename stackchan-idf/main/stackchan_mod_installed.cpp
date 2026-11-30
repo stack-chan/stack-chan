@@ -1,3 +1,4 @@
+#include "../../host/runtime/rs30x_pan.hpp"
 #include "stackchan_mod_installed.hpp"
 #include "../sdk/include/stackchan/effect_abi.h"
 #include "../sdk/include/stackchan/localization_abi.h"
@@ -573,6 +574,9 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
         if (!ctx_.gaze) return SC_UNAVAILABLE;
         ctx_.gaze->lookAway();
         return SC_OK;
+    case SC_RS30X_PAN_PRESENT:
+    case SC_RS30X_PAN_TIMED_ANGLE:
+        return robot_io::rs30xPanCall(ctx_.motion, op, data, size);
     case SC_TORQUE:
         if (!read(data,size,value) || value > 1) return SC_INVALID;
         if (!ctx_.motion) return SC_UNAVAILABLE;

@@ -60,7 +60,7 @@ public:
     bool setPose(Pose, double) override { return true; }
     std::optional<Pose> getPose() override { return Pose{}; }
 };
-class ExternalMotion final : public Motion {
+class ExternalMotion final : public Motion, private Rs30xPan {
     Config config_;
     std::optional<scs_servo::ScsBus> bus_;
     UartWire wire_;
@@ -134,6 +134,11 @@ class ExternalMotion final : public Motion {
     }
 
 public:
+  Rs30xPan* rs30xPan() override { return config_.driver == Driver::rs30x ? this : nullptr; }
+  bool setAngleInTime(float degrees, float centiseconds) override {
+      std::lock_guard lock(lock_);
+      return serial_.setAngleInTime(degrees, centiseconds);
+  }
     explicit ExternalMotion(Config cfg)
         : config_(cfg), wire_(config_), scs_(bus_), packets_(cfg.driver, wire_),
           serial_(cfg.driver, cfg.driver == Driver::scservo ? static_cast<Registers &>(scs_) : packets_,

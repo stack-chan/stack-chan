@@ -45,7 +45,7 @@ public:
     }
 };
 
-class SerialMotion final : public Motion {
+class SerialMotion final : public Motion, private Rs30xPan {
     struct Axis {
         uint8_t id;
         int64_t goal{2048}, last{}, offset{};
@@ -62,6 +62,8 @@ public:
     SerialMotion(Driver driver, Registers &regs, uint8_t yaw, uint8_t pitch)
         : driver_(driver), registers_(regs), axes_{Axis{yaw}, Axis{pitch}} {}
     bool setTorque(bool) override;
+    Rs30xPan* rs30xPan() override { return driver_ == Driver::rs30x ? this : nullptr; }
+    bool setAngleInTime(float degrees, float centiseconds) override;
     bool setPose(Pose pose, double seconds) override;
     std::optional<Pose> getPose() override;
     bool tick();

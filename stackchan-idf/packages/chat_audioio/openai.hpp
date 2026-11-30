@@ -9,6 +9,7 @@ class OpenAiWorker {
     uint32_t eventId_{};
 
   public:
+    bool deepgram{};
     Status encoded(uint32_t kind, Text first, Text second = {}) {
         static struct {
             sc_chat_encode h;
@@ -22,12 +23,18 @@ class OpenAiWorker {
         auto r = detail::call(SC_CHAT_OPENAI_ENCODE, &packet, sizeof(packet));
         if (r.isErr())
             return r;
+        if (kind == SC_DEEPGRAM_MIC)
+            return websocket::sendBinary({packet.bytes, packet.h.written});
         return websocket::send({reinterpret_cast<const char*>(packet.bytes), packet.h.written});
     }
     Status configure(Text instructions, Text voice) { return encoded(SC_CHAT_CONFIG, instructions, voice); }
     Status mic(const int16_t* samples, size_t n) {
-        return encoded(SC_CHAT_MIC, {reinterpret_cast<const char*>(samples), uint32_t(n * 2)});
+        return encoded(deepgram ? SC_DEEPGRAM_MIC : SC_CHAT_MIC,
+                       {reinterpret_cast<const char*>(samples), uint32_t(n * 2)});
     }
-    Status function(Text call, Text output) { return encoded(SC_CHAT_TOOL, call, output); }
+    Status function(Text call, Text output, bool tone = false) {
+        return encoded(deepgram ? (tone ? SC_DEEPGRAM_TONE : SC_DEEPGRAM_EMOTION) : SC_CHAT_TOOL, call,
+                       output);
+    }
 };
 } // namespace chat_audioio

@@ -20,7 +20,8 @@ struct Host {
     unsigned drawers{}, reads{}, closes{}, output{}, lastEmotion{}, captureChanges{};
     uint64_t ms{};
     bool audio{}, mic{}, ready = true, failOpen{};
-    std::string balloon;
+    bool deepgram{};
+    std::string binary, balloon;
     void frame(std::string data) {
         assert(inbox);
         inbox->fragment(1, true, 0, data.size(), data.data(), data.size());
@@ -37,7 +38,7 @@ struct Host {
             sc_preference pref;
             std::memcpy(&pref, p, sizeof(pref));
             std::string key(pref.key);
-            std::string value = key == "type" && h.ready ? "openAIRealtime"
+            std::string value = key == "type" && h.ready ? (h.deepgram ? "deepgramAgent" : "openAIRealtime")
                                 : key == "apiKey"        ? "test-local-only"
                                                          : "";
             if (value.empty())
@@ -73,9 +74,11 @@ struct Host {
             std::memcpy(&req, p, sizeof(req));
             const char* payload = reinterpret_cast<const char*>(p + sizeof(req));
             assert(std::string_view(payload, req.url_size) ==
-                   "wss://api.openai.com/v1/realtime?model=gpt-realtime-mini");
+                   (h.deepgram ? "wss://agent.deepgram.com/v1/agent/converse"
+                               : "wss://api.openai.com/v1/realtime?model=gpt-realtime-mini"));
             assert(std::string_view(payload + req.url_size, req.headers_size) ==
-                   "Authorization: Bearer test-local-only\r\n");
+                   (h.deepgram ? "Authorization: Token test-local-only\r\n"
+                               : "Authorization: Bearer test-local-only\r\n"));
             assert(!h.inbox);
             h.inbox.emplace(h.ring.data(), h.ring.size(), h.message.data(), h.message.size());
             h.inbox->connected();
@@ -92,6 +95,9 @@ struct Host {
             assert(h.inbox);
             h.inbox.reset();
             ++h.closes;
+            break;
+        case SC_WS_SEND_BINARY:
+            h.binary.assign(reinterpret_cast<char*>(p), n);
             break;
         case SC_WS_SEND_TEXT:
             h.sent.emplace_back(reinterpret_cast<char*>(p), n);
@@ -129,7 +135,7 @@ struct Host {
             break;
         }
         case SC_AUDIO_WRITE:
-            assert(h.audio && !h.mic && u32() == 24000);
+            assert(h.audio && !h.mic && u32() == (h.deepgram ? 16000 : 24000));
             h.output += (n - 4) / 2;
             break;
         case SC_BALLOON_SHOW:
@@ -186,7 +192,8 @@ int main(int argc, char** argv) {
     h.frame(R"({"type":"session.updated"})");
     tick(4);
     assert(h.reads == 1 && h.sent.size() == 2);
-    if (argc == 3) std::ofstream(argv[2]) << h.sent[0];
+    if (argc == 3)
+        std::ofstream(argv[2]) << h.sent[0];
     auto session = JsonView::parse(h.sent[0].data(), h.sent[0].size());
     assert(session.field("session").field("audio").field("output").field("voice").identifierEquals("marin"));
     auto input = JsonView::parse(h.sent[1].data(), h.sent[1].size()).field("audio");
@@ -225,4 +232,53 @@ int main(int argc, char** argv) {
     chat();
     event(SC_CLOSE);
     assert(!h.inbox && !h.audio && h.drawers == 0);
+    h.deepgram = true;
+    event(SC_CONTEXT_CREATED);
+    chat();
+    tick();
+    h.frame(R"({"type":"Welcome"})");
+    tick();
+    auto setup = h.sent.back();
+    auto dg = JsonView::parse(setup.data(), setup.size());
+    assert(dg.field("type").identifierEquals("Settings"));
+    assert(dg.field("agent")
+               .field("think")
+               .field("provider")
+               .field("model")
+               .identifierEquals("claude-3-5-haiku-latest"));
+    if (argc == 3)
+        std::ofstream(std::string(argv[2]) + ".deepgram") << setup;
+    h.frame(R"({"type":"SettingsApplied"})");
+    tick(2);
+    assert(h.mic && h.binary.size() == 320 && uint8_t(h.binary[0]) == 0xaa && uint8_t(h.binary[1]) == 0x2a);
+    h.frame(R"({"type":"AgentStartedSpeaking"})");
+    tick();
+    assert(!h.mic);
+    h.inbox->fragment(2, true, 0, 6, "abcabc", 6);
+    auto count = h.output;
+    tick(2);
+    assert(h.output == count + 3);
+    h.frame(R"({"type":"ConversationText","role":"assistant","content":"晴れです"})");
+    tick();
+    assert(h.balloon == "晴れです");
+    h.ms += 5000;
+    tick();
+    assert(h.sent.back() == R"({"type":"KeepAlive"})");
+    h.frame(
+        R"({"type":"FunctionCallRequest","functions":[{"id":"s","name":"set_emotion","arguments":"{\"emotion\":\"sad\"}"},{"id":"t","name":"playTone","arguments":"{}"}]})");
+    tick(4);
+    assert(h.lastEmotion == 2);
+    assert(h.sent.back() ==
+           R"({"type":"FunctionCallResponse","id":"s","name":"set_emotion","content":"Emotion set to SAD"})");
+    h.ms += 3000;
+    tick();
+    assert(h.sent.back() ==
+           R"({"type":"FunctionCallResponse","id":"t","name":"playTone","content":"playTone finished"})");
+    h.frame(R"({"type":"AgentAudioDone"})");
+    tick();
+    assert(h.mic);
+    h.frame(R"({"type":"Error","description":"fixture"})");
+    tick();
+    assert(!h.audio && !h.inbox);
+    event(SC_CLOSE);
 }

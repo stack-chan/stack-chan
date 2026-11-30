@@ -17,8 +17,8 @@ web::Buffer<128> delayedCall;
 web::Buffer<512> argJson, callName, callId, result;
 voice::MonoPcm<320> capture{8000, {}};
 constexpr unsigned outputChunkBytes = 1920;
-unsigned pcmStart{}, pcmBytes{}, registered{};
-uint32_t deadline{}, toneDue{}, nextLook{}, randomState = 7;
+unsigned pcmStart{}, pcmBytes{}, registered{}, callIndex{}, callBytes{};
+uint32_t deadline{}, toneDue{}, nextLook{}, keepAliveAt{}, randomState = 7;
 bool following{}, socketOwned{}, audioOwned{};
 template <size_t N>
 Text pref(const char* key, unsigned length, PreferenceBuffer<N>& out, Text fallback = {}) {
@@ -46,7 +46,7 @@ bool due(uint32_t t, uint32_t goal) {
 Status shutdownChat(StackchanContext& ctx) {
     auto& audio = ctx.audio.speaker.runtime;
     phase = Phase::offline;
-    pcmStart = pcmBytes = 0;
+    pcmStart = pcmBytes = callBytes = callIndex = 0;
     delayedCall.clear();
     if (socketOwned) {
         websocket::close();
@@ -61,7 +61,8 @@ Status shutdownChat(StackchanContext& ctx) {
     return registered ? ctx.ui.setDrawerButtonState("toggleChat", false) : Status::ok({});
 }
 Status begin(StackchanContext& ctx) {
-    if (!eq(type.text(), "openAIRealtime"))
+    worker.deepgram = eq(type.text(), "deepgramAgent");
+    if (!worker.deepgram && !eq(type.text(), "openAIRealtime"))
         return Status::err(SC_UNAVAILABLE);
     auto& audio = ctx.audio.speaker.runtime;
     auto status = audio.acquire({2000, 24000});
@@ -81,11 +82,15 @@ Status begin(StackchanContext& ctx) {
         auto secret = pref("apiKey", token);
         auto modelName = pref("modelID", model, "gpt-realtime-mini");
         web::Buffer<256> url;
-        url.append("wss://api.openai.com/v1/realtime?model=");
-        url.append(modelName);
+        if (worker.deepgram)
+            url.append("wss://agent.deepgram.com/v1/agent/converse");
+        else {
+            url.append("wss://api.openai.com/v1/realtime?model=");
+            url.append(modelName);
+        }
         static web::Buffer<SC_WS_WORKER_HEADER_LIMIT> headers;
         headers.clear();
-        headers.append("Authorization: Bearer ");
+        headers.append(worker.deepgram ? Text{"Authorization: Token "} : Text{"Authorization: Bearer "});
         headers.append(secret);
         headers.append("\r\n");
         status = secret.size && headers.good() && url.good()
@@ -112,7 +117,8 @@ Status tool(StackchanContext& ctx, Text message) {
         auto field = item.field(key);
         return dst.decode(Text{field.data(), uint32_t(field.size())});
     };
-    if (!decoded("call_id", callId) || !decoded("name", callName) || !decoded("arguments", argJson))
+    if (!decoded(worker.deepgram ? "id" : "call_id", callId) || !decoded("name", callName) ||
+        !decoded("arguments", argJson))
         return Status::err(SC_INVALID);
     if (eq(callName.text(), "playTone")) {
         if (delayedCall.text().size)
@@ -151,15 +157,39 @@ Status handle(StackchanContext& ctx) {
     auto& audio = ctx.audio.speaker.runtime;
     if (event.header.kind == SC_WS_CLOSED || event.header.kind == SC_WS_FAILED)
         return Status::err(SC_IO);
+    if (worker.deepgram && event.header.kind == SC_WS_BINARY) {
+        if (event.header.length % 2)
+            return Status::err(SC_INVALID);
+        pcmStart = 0;
+        pcmBytes = event.header.length;
+        return Status::ok({});
+    }
     if (event.header.kind != SC_WS_TEXT)
         return Status::ok({});
     static_assert(sizeof(sc_ws_worker_event) == sizeof(sc_chat_event));
+    if (worker.deepgram)
+        event.header.kind = SC_CHAT_DEEPGRAM_PARSE;
     auto code = detail::call(SC_CHAT_OPENAI_EVENT, &event, sizeof(event.header) + event.header.length);
     if (code.isErr())
         return code;
     Text payload{reinterpret_cast<const char*>(event.bytes), event.header.length};
     switch (event.header.kind) {
     case SC_CHAT_CONFIGURE:
+        if (worker.deepgram) {
+            static PreferenceBuffer<256> provider, endpoint;
+            auto providerName = pref("endpoint", endpoint, pref("providerID", provider, "anthropic"));
+            static web::Buffer<512> choices;
+            choices.clear();
+            choices.append(pref("voiceID", voice, "marin"));
+            choices.byte(0);
+            choices.append(providerName);
+            choices.byte(0);
+            choices.append(pref("modelID", model, "claude-3-5-haiku-latest"));
+            if (!choices.good())
+                return Status::err(SC_LIMIT);
+            return worker.encoded(SC_DEEPGRAM_CONFIG, pref("instructions", instructions, defaultInstructions),
+                                  choices.text());
+        }
         return worker.configure(pref("instructions", instructions, defaultInstructions),
                                 pref("voiceID", voice, "marin"));
     case SC_CHAT_READY:
@@ -168,12 +198,13 @@ Status handle(StackchanContext& ctx) {
         return audio.setInputEnabled(true);
     case SC_CHAT_LISTEN:
         phase = Phase::speaker;
+        keepAliveAt = now(ctx) + 5000;
         screen.transcript(ctx, {}, true);
         return audio.setInputEnabled(false);
     case SC_CHAT_TEXT:
         return screen.transcript(ctx, payload, true);
     case SC_CHAT_TEXT_FINAL:
-        return screen.transcript(ctx, {}, false);
+        return screen.transcript(ctx, payload, false);
     case SC_CHAT_PCM:
         pcmStart = 0;
         pcmBytes = payload.size;
@@ -187,6 +218,10 @@ Status handle(StackchanContext& ctx) {
         phase = Phase::microphone;
         return audio.setInputEnabled(true);
     }
+    case SC_CHAT_CALL_LIST:
+        callIndex = 0;
+        callBytes = payload.size;
+        return Status::ok({});
     case SC_CHAT_CALL:
         return tool(ctx, payload);
     case SC_CHAT_FAILED:
@@ -196,13 +231,28 @@ Status handle(StackchanContext& ctx) {
     }
 }
 Status advance(StackchanContext& ctx, uint32_t t) {
+    if (worker.deepgram && phase == Phase::speaker && due(t, keepAliveAt)) {
+        keepAliveAt = t + 5000;
+        auto status = websocket::send(R"({"type":"KeepAlive"})");
+        if (status.isErr())
+            return status;
+    }
     if (phase == Phase::connecting && due(t, deadline))
         return Status::err(SC_IO);
     if (delayedCall.text().size && due(t, toneDue)) {
-        auto status = worker.function(delayedCall.text(), "playTone finished");
+        auto status = worker.function(delayedCall.text(), "playTone finished", true);
         delayedCall.clear();
         if (status.isErr())
             return status;
+    }
+    if (callBytes) {
+        auto array = JsonView::parse(reinterpret_cast<const char*>(event.bytes), callBytes);
+        auto item = array.at(callIndex++);
+        if (!item.valid()) {
+            callBytes = 0;
+            return Status::ok({});
+        }
+        return tool(ctx, {item.data(), uint32_t(item.size())});
     }
     if (!pcmBytes) {
         auto status = event.next();
@@ -214,7 +264,8 @@ Status advance(StackchanContext& ctx, uint32_t t) {
     if (pcmBytes) {
         unsigned n = pcmBytes > outputChunkBytes ? outputChunkBytes : pcmBytes;
         auto* packed = reinterpret_cast<uint8_t*>(&event) + sizeof(event.header) + pcmStart - sizeof(sc_pcm);
-        auto status = ctx.audio.speaker.writePacked(24000, packed, n + sizeof(sc_pcm));
+        auto status =
+            ctx.audio.speaker.writePacked(worker.deepgram ? 16000 : 24000, packed, n + sizeof(sc_pcm));
         if (status.isOk()) {
             pcmStart += n;
             pcmBytes -= n;

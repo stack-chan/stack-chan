@@ -21,8 +21,16 @@ assert.throws(()=>onToggle(),/schema captured/)
 const model = runInNewContext(modelSource+';new OpenAIRealTimeModel({inputSampleRate:8000})',{
     Object:{freeze:x=>x},ChatWebSocketWorker:class {},ArrayBuffer:{fromString:s=>new TextEncoder().encode(s).buffer},config:{}, Uint8Array,
 })
+const pristineFunctions=JSON.parse(JSON.stringify(functions))
 model.configure({instructions,voiceID:'marin',functions})
 assert.deepEqual(guest.session,JSON.parse(JSON.stringify(model.session)))
 assert.equal(guest.type,'session.update')
 assert.match(guest.event_id,/^event_[1-9A-HJ-NP-Za-km-z]{15}$/)
 console.log('Original configured worker agrees on complete realtime session, instructions and both tool descriptions')
+if(process.argv[5]){
+    const source=readFileSync(process.argv[5],'utf8').replace(/^import .*;?$/gm,'').replace('export default class DeepgramVoiceAgentModel','class DeepgramVoiceAgentModel')
+    const model=runInNewContext(source+';new DeepgramVoiceAgentModel({inputSampleRate:8000})',{ChatWebSocketWorker:class {},config:{}})
+    model.configure({instructions,voiceID:'marin',functions:pristineFunctions})
+    assert.deepEqual(JSON.parse(readFileSync(actualPath+'.deepgram','utf8')),JSON.parse(JSON.stringify(model.setup)))
+    console.log('Original Deepgram setup agrees on both formats, model, prompt and function declarations')
+}

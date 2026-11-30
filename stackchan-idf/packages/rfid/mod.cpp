@@ -37,8 +37,7 @@ Status readCard(StackchanContext& ctx, bool announce) {
 Status poll(StackchanContext& ctx) {
     if (!period)
         return Status::ok({});
-    auto result = readCard(ctx, true);
-    return result.isErr() ? result : ctx.lifecycle.schedule(period);
+    return ctx.lifecycle.schedule(period).andThen([&](Unit) { return readCard(ctx, true); });
 }
 Status stop(StackchanContext& ctx) {
     period = 0;

@@ -1,10 +1,10 @@
-#include "stackchan_scs_calibration.hpp"
 #include "stackchan_mod_installed.hpp"
 #include "../../host/runtime/rs30x_pan.hpp"
 #include "../sdk/include/stackchan/dnssd_abi.h"
 #include "../sdk/include/stackchan/effect_abi.h"
 #include "../sdk/include/stackchan/localization_abi.h"
 #include "../sdk/include/stackchan/peer_abi.h"
+#include "../sdk/include/stackchan/rfid_abi.h"
 #include "../sdk/include/stackchan/units_abi.h"
 #include "../sdk/include/stackchan/wifi_setup_abi.h"
 #include "gaze_tracking.hpp"
@@ -13,6 +13,7 @@
 #include "stackchan/drawer_model.hpp"
 #include "stackchan_camera.hpp"
 #include "stackchan_inputs.hpp"
+#include "stackchan_scs_calibration.hpp"
 #include "stackchan_units.hpp"
 #include <chrono>
 #include <cstdio>
@@ -606,17 +607,24 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
         return robot_io::rs30xPanCall(ctx_.motion, op, data, size);
     case SC_SCS_CALIBRATION: {
         sc_scs_request request{};
-        if (!read(data, size, request)) return SC_INVALID;
-        if (!ctx_.motion) return SC_UNAVAILABLE;
+        if (!read(data, size, request))
+            return SC_INVALID;
+        if (!ctx_.motion)
+            return SC_UNAVAILABLE;
         double values[4]{};
         const auto result = scsCalibration(*ctx_.motion, request, values);
         if (result != SC_OK) {
-            if (result == SC_IO) ESP_LOGW("scs-cal", "axis %u operation %u failed", unsigned(request.axis), unsigned(request.action));
+            if (result == SC_IO)
+                ESP_LOGW("scs-cal", "axis %u operation %u failed", unsigned(request.axis),
+                         unsigned(request.action));
             return result;
         }
         if (request.action == SC_SCS_POLL)
-            ESP_LOGI("scs-cal", "pan/tilt %.2f %.2f, offsets %.0f %.0f", values[0], values[1], values[2], values[3]);
-        request.now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+            ESP_LOGI("scs-cal", "pan/tilt %.2f %.2f, offsets %.0f %.0f", values[0], values[1], values[2],
+                     values[3]);
+        request.now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                             std::chrono::steady_clock::now().time_since_epoch())
+                             .count();
         std::memcpy(data, &request, sizeof(request));
         return SC_OK;
     }
@@ -695,6 +703,15 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
         return code;
     }
     case SC_SHT3X_SAMPLE: return unit::sampleTemperature(data,size);
+    case SC_RFID_AVAILABLE:
+    case SC_RFID_OPEN:
+    case SC_RFID_CLOSE:
+    case SC_RFID_CARD:
+    case SC_RFID_READ_NDEF:
+    case SC_RFID_WRITE_TEST_URI:
+        if (!platform_.rfidCall)
+            return SC_UNAVAILABLE;
+        return platform_.rfidCall(op, data, size);
     case SC_HTTP_OPEN: return http_.open(data,size);
     case SC_HTTP_READ: {
 #if CONFIG_STACKCHAN_TRACE_PLAYBACK_RENDER

@@ -29,6 +29,9 @@ public:
     }
 } grove;
 }
+bool coreS3Base() {
+    return enabled;
+}
 void configure(bool coreS3Base) {enabled=coreS3Base;}
 int32_t sampleTemperature(void* data,uint32_t size) {
     if(size!=sizeof(sc_sht3x_sample)) return SC_INVALID;

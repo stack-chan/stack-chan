@@ -129,6 +129,9 @@ int main() {
     reader.halt();
     b.tag = false;
     assert(reader.activate(card) && !card.length);
-    reader.close();
+    b.present = false;
+    assert(!reader.close());
+    b.present = true;
+    assert(reader.close());
     assert(!(b.regs[2] & 0x48));
 }

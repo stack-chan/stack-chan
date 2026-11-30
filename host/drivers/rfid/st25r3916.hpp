@@ -109,10 +109,10 @@ class ST25R3916 {
             close();
         return ok;
     }
-    void close() {
+    bool close() {
         ioError_ = false;
         send(0xc2);
-        bits(2, 0xb7, 0);
+        return bits(2, 0xb7, 0);
     }
     bool activate(sc_rfid_card& out) {
         ioError_ = false;

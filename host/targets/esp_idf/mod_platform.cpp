@@ -1,6 +1,7 @@
 #include "mod_platform.hpp"
 #include "stackchan_dnssd.hpp"
 #include "stackchan_peer.hpp"
+#include "stackchan_rfid.hpp"
 #include "stackchan_usb_dock.hpp"
 #include <driver/usb_serial_jtag.h>
 #include <esp_rom_sys.h>
@@ -16,6 +17,7 @@ ModPlatform espIdfModPlatform() {
             },
             [] {
                 stackchan::usb::closeDock();
+                stackchan::rfid::close();
                 stackchan::dnssd::closeHost();
                 stackchan::peer::hostClose();
                 stackchan_wifi_close();
@@ -26,5 +28,6 @@ ModPlatform espIdfModPlatform() {
                                                        : 25; },
             stackchan::dnssd::hostCall,
             stackchan::dnssd::active,
-            stackchan::dnssd::poll};
+            stackchan::dnssd::poll,
+            stackchan::rfid::operation};
 }

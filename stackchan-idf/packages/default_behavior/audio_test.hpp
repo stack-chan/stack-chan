@@ -3,7 +3,9 @@
 namespace default_behavior {
 using namespace stackchan;
 class AudioTest {
-    enum Mode { idle, tone, capture, playback } mode_ = idle;
+    // Narrowing leaves sizeof(AudioTest) unchanged because the PCM fields need alignment.
+    // NOLINTNEXTLINE(performance-enum-size)
+    enum Mode : uint32_t { idle, tone, capture, playback } mode_ = idle;
     static constexpr unsigned block = 320, blocks = 100;
     int16_t recorded_[block * blocks]{};
     voice::MonoPcm<block> pcm_{16000, {}};

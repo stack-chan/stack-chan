@@ -20,9 +20,9 @@ struct I18n {
     size_t count{};
     template<size_t N> void useCatalog(const Translation (&entries)[N]) { catalog=entries; count=N; }
     Result<Locale> locale() const {
-        return detail::read<uint32_t>(static_cast<sc_operation>(SC_LOCALE_GET)).map([](uint32_t n){return Locale(n);});
+        return detail::read<uint32_t>(SC_LOCALE_GET).map([](uint32_t n) { return Locale(n); });
     }
-    Status setLocalizationLanguage(Text code) const { return detail::text(static_cast<sc_operation>(SC_LOCALE_SET),code); }
+    Status setLocalizationLanguage(Text code) const { return detail::text(SC_LOCALE_SET, code); }
 
     template<size_t N> Result<Text> localize(Text key, MessageBuffer<N>& buffer,
                                            const LocalizationValue* values=nullptr,size_t valueCount=0) const {
@@ -58,7 +58,7 @@ struct I18n {
                 !append(a.numeric ? static_cast<const void*>(&a.number):a.text.data,arg.value_size))
                 return Result<Text>::err(SC_LIMIT);
         }
-        auto s=detail::call(static_cast<sc_operation>(SC_LOCALIZE),buffer.data,N);
+        auto s = detail::call(SC_LOCALIZE, buffer.data, N);
         if (s.isErr()) return Result<Text>::err(s.error());
         uint32_t bytes{};
         detail::copy(&bytes,buffer.data,sizeof(bytes));

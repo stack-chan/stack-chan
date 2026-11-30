@@ -35,7 +35,8 @@ private:
   struct Binding {
       Dispatch dispatch{};
       void* context{};
-      bool active{}; } binding_;
+      bool active{};
+  } binding_;
     std::array<char, 160> error_{};
     uint8_t* ownedBytes_{};
 };

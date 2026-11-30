@@ -1,3 +1,8 @@
+#pragma once
+#include "stackchan/mod.hpp"
+
+namespace default_behavior {
+using stackchan::Text;
 constexpr Text faceList[3][5]{
     {
         "[*] シンプル\n[ ] いぬ\n[ ] 画像\n[ ] ジト目\n[ ] Deal with it",
@@ -81,3 +86,4 @@ constexpr Text colorList[3][2]{
         "[ ] 白色\n[*] 黑色",
     },
 };
+} // namespace default_behavior

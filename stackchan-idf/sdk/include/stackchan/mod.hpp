@@ -76,16 +76,16 @@ __attribute__((target("bulk-memory")))
 inline void copy(void* destination, const void* source, uint32_t count) {
     if (count) __builtin_memcpy(destination, source, count);
 }
-inline Status call(sc_operation op, void* data = nullptr, uint32_t size = 0) {
+inline Status call(uint32_t op, void* data = nullptr, uint32_t size = 0) {
     auto code = static_cast<sc_status>(stackchan_call(op, data, size));
     return code == SC_OK ? Status::ok({}) : Status::err(code);
 }
 template<class T> Status write(sc_operation op, T value) { return call(op, &value, sizeof(T)); }
-template<class T> Result<T> read(sc_operation op) {
+template <class T> Result<T> read(uint32_t op) {
     T value{};
     return call(op, &value, sizeof(T)).map([&](Unit) { return value; });
 }
-inline Status text(sc_operation op, Text value) {
+inline Status text(uint32_t op, Text value) {
     return call(op, const_cast<char*>(value.data), value.size);
 }
 }

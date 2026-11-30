@@ -1,11 +1,14 @@
 #include "stackchan/mod.hpp"
 #include "audio_test.hpp"
+#include "choices.hpp"
 #include "motion.hpp"
 #include "stackchan/preferences.hpp"
 
 namespace {
 using namespace stackchan;
 using namespace default_behavior;
+// The Drawer sends 16-bit IDs; narrowing adds a mask in wasm32.
+// NOLINTNEXTLINE(performance-enum-size)
 enum Action : uint16_t {
     face = 1,
     emotion,
@@ -20,7 +23,9 @@ enum Action : uint16_t {
     record,
     color
 };
-enum class Screen { none, splash, choice, preview, settings };
+// An 8-bit tag changes the guest instructions without shrinking the deployed package.
+// NOLINTNEXTLINE(performance-enum-size)
+enum class Screen : int32_t { none, splash, choice, preview, settings };
 constexpr DrawerButton buttons[3][12]{
     {
         {face, "toggleFace", "顔", ""},
@@ -108,7 +113,6 @@ void apply(Action action, unsigned i) {
         break;
     }
 }
-#include "choices.hpp"
 struct Options {
     Text title;
     unsigned count;

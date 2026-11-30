@@ -752,12 +752,13 @@ bool DrawerModel::setWidgetLabel(const sc_widget& n) {
     }
     return true;
 }
-bool DrawerModel::setWidgetText(uint32_t session, uint16_t id, std::string text) {
+bool DrawerModel::setWidgetText(uint32_t session, uint16_t id, std::string text, uint8_t lineHeight) {
     std::lock_guard guard(lock_);
     if (!widgets_ || session != state_.mainSession || !id || id > widgets_->count ||
         !sc_widget_is_label(widgets_->nodes[id - 1].kind))
         return false;
     widgets_->extendedText[id - 1] = std::make_shared<const std::string>(std::move(text));
+    widgets_->lineHeights[id - 1] = lineHeight;
     ++state_.widgetRevision;
     return true;
 }

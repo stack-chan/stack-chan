@@ -19,6 +19,7 @@ enum class FaceBarButton : uint8_t { none, apps, menu };
 struct WidgetTree {
     std::array<sc_widget, SC_WIDGET_LIMIT> nodes{};
     std::array<std::shared_ptr<const std::string>, SC_WIDGET_LIMIT> extendedText{};
+    std::array<uint8_t, SC_WIDGET_LIMIT> lineHeights{};
     const char* text(unsigned index) const {
         return extendedText[index] ? extendedText[index]->c_str() : nodes[index].text;
     }
@@ -113,7 +114,7 @@ class DrawerModel {
     bool bindAnimation(const sc_timeline_binding& target);
     void applyAnimation(const sc_timeline_binding& target, int32_t value);
     int32_t createWidget(sc_widget& node);
-    bool setWidgetText(uint32_t session, uint16_t id, std::string text);
+    bool setWidgetText(uint32_t session, uint16_t id, std::string text, uint8_t lineHeight = 0);
     bool setWidgetLabel(const sc_widget& node);
     bool setButtonColor(const sc_widget_button_color& change);
     int32_t addFaceButton(sc_face_button&);

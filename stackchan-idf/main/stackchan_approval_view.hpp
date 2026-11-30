@@ -27,7 +27,7 @@ class ApprovalView {
     bool label(uint16_t kind, sc_widget_rect bounds, const std::string& text, uint16_t color = 0xffff,
                uint16_t parent = 0) {
         auto id = node(kind, bounds, color, parent);
-        return id && drawer_->setWidgetText(session_, id, text);
+        return id && drawer_->setWidgetText(session_, id, text, kind == SC_WIDGET_PARAGRAPH ? 12 : 0);
     }
     uint16_t button(int16_t x, int16_t width, uint16_t color, const char* icon, const char* caption,
                     bool enabled) {

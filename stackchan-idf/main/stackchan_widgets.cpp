@@ -184,6 +184,8 @@ struct Display::Projection {
                     slider::set(lv_obj_get_child(objects[i], 0), n.color);
                 if (labels[i] && std::strcmp(lv_label_get_text(labels[i]), tree.text(i)))
                     lv_label_set_text(labels[i], tree.text(i));
+                if (n.kind == SC_WIDGET_PARAGRAPH && tree.lineHeights[i])
+                    lv_obj_set_style_text_line_space(labels[i], int(tree.lineHeights[i]) - settingsFont()->line_height, LV_PART_MAIN);
                 if (n.kind == SC_WIDGET_LEVEL_ROW)
                     updateLevel(objects[i], labels[i], n);
                 if (n.kind == SC_WIDGET_BUTTON || n.kind == SC_WIDGET_ACTION_BUTTON ||
@@ -219,6 +221,8 @@ struct Display::Projection {
                     LV_PART_MAIN);
                 lv_obj_center(label);
                 if (n.kind == SC_WIDGET_PARAGRAPH) {
+                    if (tree.lineHeights[i])
+                        lv_obj_set_style_text_line_space(label, int(tree.lineHeights[i]) - font->line_height, LV_PART_MAIN);
                     lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_WRAP);
                     lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_LEFT, LV_PART_MAIN);
                     lv_obj_align(label, LV_ALIGN_TOP_LEFT, 0, -1);

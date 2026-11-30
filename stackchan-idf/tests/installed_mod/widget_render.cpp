@@ -83,8 +83,14 @@ static void approvalScreenContract() {
         assert(display.draw(model, model.snapshot(), scratch.data(), sizeof(scratch), true, flush));
         queue.displayed(view.revision());
     };
+    auto compare = [&](uint32_t expected) {
+        auto actual = crc32(0, reinterpret_cast<const Bytef*>(lcd.data()), sizeof(lcd));
+        if (actual != expected)
+            std::fprintf(stderr, "Approval frame %08lx expected %08x\n", actual, expected);
+        assert(actual == expected);
+    };
     draw();
-    assert(crc32(0, reinterpret_cast<const Bytef*>(lcd.data()), sizeof(lcd)) == 0xff4e1f52);
+    compare(0xff4e1f52);
     const auto first = view.session();
     const auto accept = display.button(first, 232, 202);
     const auto detail = display.button(first, 130, 202);
@@ -98,22 +104,27 @@ static void approvalScreenContract() {
     assert(!display.buttonPointer(Drag::end, 232, 202, true));
     assert(view.tap(queue, first, SC_WIDGET_TAP_BASE + detail));
     draw();
+    compare(0x6cc3cbd6);
     expression::WidgetTree tree;
     assert(model.copyWidgets(view.session(), view.widgets(), tree));
     assert(std::strlen(tree.text(3)) > 64 && std::string(tree.text(4)) == "詳細 1/2");
     assert(!view.tap(queue, first, SC_WIDGET_TAP_BASE + accept));
     assert(view.tap(queue, view.session(), SC_WIDGET_TAP_BASE + display.button(view.session(), 130, 202)));
     draw();
+    compare(0xd8cb3c86);
     assert(model.copyWidgets(view.session(), view.widgets(), tree) && std::string(tree.text(4)) == "詳細 2/2");
     assert(view.tap(queue, view.session(), SC_WIDGET_TAP_BASE + display.button(view.session(), 232, 202)));
     draw();
+    compare(0xd76778b9);
     assert(queue.active()->decision == conversation::ApprovalDecision::approve);
     assert(display.button(view.session(), 232, 202) == 0);
     queue.resolve("one");
     draw();
+    compare(0xc7c0825c);
     assert(model.copyWidgets(view.session(), view.widgets(), tree) && std::string(tree.text(3)) == "二件目");
     queue.suspend("two");
     draw();
+    compare(0xfb4f0f5a);
     assert(!display.button(view.session(), 130, 202));
     queue.resolve("two");
     view.update(queue);

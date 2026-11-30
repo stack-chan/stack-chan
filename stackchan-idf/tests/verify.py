@@ -1,10 +1,11 @@
 """Run the C++ port's device-independent contracts with a native C++17 compiler."""
-from pathlib import Path
+
 import os
 import shlex
 import subprocess
 import sys
 import tempfile
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 COMPONENTS = ROOT / "components"
@@ -24,6 +25,13 @@ CASES = {
         "../core/motion/neck_trajectory.cpp",
     ],
     "robot-geometry": ["components/robot_io/tests/conversions.cpp"],
+    "base-servo-calibration": [
+        "-Isdk/include",
+        "-Icomponents/robot_io/tests/nvs_stub",
+        "components/robot_io/base_servo_settings.cpp",
+        "components/robot_io/base_servo_nvs.cpp",
+        "components/robot_io/tests/calibration.cpp",
+    ],
     "mod-lifecycle": ["components/mod_host/tests/lifecycle.cpp"],
     "render-during-mod": ["components/mod_host/tests/render_during_mod.cpp"],
     "pcm-streaming": ["components/voice/tests/playback.cpp"],

@@ -1,7 +1,8 @@
 #include "stackchan/robot_io.hpp"
-#include "stackchan/board_bus.hpp"
-#include "geometry.hpp"
+#include "base_servo_settings.hpp"
 #include "external_servos.hpp"
+#include "geometry.hpp"
+#include "stackchan/board_bus.hpp"
 #include <M5Unified.h>
 #include <board/board.hpp>
 #include <board/io_expander_py32.hpp>
@@ -57,6 +58,7 @@ class BaseMotion final : public Motion {
     board::Board &board_;
     ScsBus bus_;
     ScsServo yaw_, pitch_;
+    BaseAxes axes_;
     std::mutex lock_;
     bool powered_ = false;
 
@@ -94,9 +96,9 @@ class BaseMotion final : public Motion {
     }
 
   public:
-    BaseMotion(board::Board &board, ScsBus &&bus)
+    BaseMotion(board::Board& board, ScsBus&& bus, BaseAxes axes)
         : board_(board), bus_(std::move(bus)), yaw_(bus_, scs_servo::kYawId),
-          pitch_(bus_, scs_servo::kPitchId) {}
+          pitch_(bus_, scs_servo::kPitchId), axes_(axes) {}
     bool setTorque(bool enabled) override {
         std::lock_guard guard(lock_);
         if (enabled) {
@@ -121,7 +123,7 @@ class BaseMotion final : public Motion {
         return !enabled && released;
     }
     bool setPose(Pose pose, double seconds) override {
-        auto goal = goalFor(pose, seconds);
+        auto goal = goalFor(pose, seconds, axes_);
         if (!goal)
             return false;
         std::lock_guard guard(lock_);
@@ -157,7 +159,7 @@ class BaseMotion final : public Motion {
         ESP_LOGI("neck-hil", "read t=%lld,%lld,%lld raw=%u,%u", begin, between, esp_timer_get_time(),
                  unsigned(*y), unsigned(*p));
 #endif
-        return Pose{{radiansFromRaw(*y, yawAxis), -radiansFromRaw(*p, pitchAxis), 0}};
+        return measuredPose(*y, *p, axes_);
     }
 };
 
@@ -299,7 +301,9 @@ Capabilities open(board::Board &board) {
     static Capabilities caps = [&] {
         Capabilities result;
         const auto config = servo::configuration(board);
-        if (config.driver == servo::Driver::board && board.kind() == board::BoardKind::M5Base) {
+        const bool base = config.driver == servo::Driver::board && board.kind() == board::BoardKind::M5Base;
+        const auto settings = servo::loadBaseSettings(base);
+        if (base && settings.enabled) {
             auto cfg = board.servo_bus_config();
 #if CONFIG_STACKCHAN_TEST_NECK_TRACE
             constexpr int timeoutMs = 120;
@@ -308,7 +312,7 @@ Capabilities open(board::Board &board) {
 #endif
             auto bus = ScsBus::create({cfg.uart, cfg.tx, cfg.rx, cfg.baud, timeoutMs, cfg.echo_cancel});
             if (bus) {
-                static BaseMotion motion(board, std::move(*bus));
+                static BaseMotion motion(board, std::move(*bus), settings.axes);
                 result.motion = &motion;
 #if CONFIG_STACKCHAN_TEST_NECK_TRACE
                 ESP_LOGI("neck-hil",
@@ -318,7 +322,7 @@ Capabilities open(board::Board &board) {
                          timeoutMs, servoPowerSettleMs);
 #endif
             }
-        } else {
+        } else if (settings.enabled) {
             result.motion = servo::openExternal(config);
         }
         if (!result.motion) ESP_LOGW("stackchan", "Selected servo driver unavailable");

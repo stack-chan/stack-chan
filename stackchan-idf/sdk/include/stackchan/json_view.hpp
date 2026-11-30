@@ -1,4 +1,5 @@
 #pragma once
+#include <limits.h>
 #include <stddef.h>
 
 namespace stackchan {
@@ -116,7 +117,26 @@ public:
         space(p, end);
         return p == end ? result : JsonView{};
     }
-    JsonView field(const char *name) const {
+
+  private:
+    static bool fieldMatches(const char* p, const char* end, const char* key, bool decodeIdentifier) {
+        while (p < end && *key) {
+            unsigned c = static_cast<unsigned char>(*p++);
+            if (decodeIdentifier && c == '\\') {
+                if (*p++ != 'u')
+                    return false;
+                c = 0;
+                for (int i = 0; i < 4; ++i) {
+                    const unsigned h = *p++;
+                    c = c * 16 + (h <= '9' ? h - '0' : (h | 32U) - 'a' + 10);
+                }
+            }
+            if (c != static_cast<unsigned char>(*key++))
+                return false;
+        }
+        return p == end && !*key;
+    }
+    JsonView lookupField(const char* name, bool unique) const {
         if (!begin_ || *begin_ != '{')
             return {};
         JsonView result;
@@ -126,12 +146,7 @@ public:
             auto k = p + 1;
             if (!string(p, end_))
                 break;
-            auto key = name;
-            while (k < p - 1 && *key && *k == *key) {
-                ++k;
-                ++key;
-            }
-            bool match = k == p - 1 && !*key;
+            const bool match = fieldMatches(k, p - 1, name, unique);
             space(p, end_);
             if (!take(p, end_, ':'))
                 return {};
@@ -139,11 +154,40 @@ public:
             auto start = p;
             if (!value(p, end_, 0))
                 return {};
+            if (match && unique && result.valid())
+                return {};
             if (match)
                 result = JsonView(start, p);
             space(p, end_);
         } while (take(p, end_, ','));
         return result;
+    }
+
+  public:
+    JsonView field(const char* name) const { return lookupField(name, false); }
+    JsonView uniqueAsciiIdentifier(const char* name) const { return lookupField(name, true); }
+    bool integer(int& out) const {
+        if (!begin_)
+            return false;
+        auto p = begin_;
+        const bool negative = take(p, end_, '-');
+        if (p == end_)
+            return false;
+        const unsigned limit = negative ? unsigned(INT_MAX) + 1U : unsigned(INT_MAX);
+        unsigned value = 0;
+        while (p != end_) {
+            if (!digit(*p))
+                return false;
+            const unsigned digitValue = unsigned(*p++ - '0');
+            if (value > (limit - digitValue) / 10)
+                return false;
+            value = value * 10 + digitValue;
+        }
+        if (negative && value == limit)
+            out = INT_MIN;
+        else
+            out = negative ? -int(value) : int(value);
+        return true;
     }
     JsonView first() const {
         if (!begin_ || *begin_ != '[')

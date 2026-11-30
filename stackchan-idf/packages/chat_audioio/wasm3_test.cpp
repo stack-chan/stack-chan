@@ -23,7 +23,7 @@ struct Host {
     unsigned drawers{}, reads{}, closes{}, output{}, lastEmotion{}, captureChanges{};
     uint64_t ms{};
     bool audio{}, mic{}, ready = true, failOpen{};
-    bool deepgram{};
+    bool deepgram{}, gemini{};
     std::string binary, balloon;
     void frame(std::string data) {
         assert(inbox);
@@ -41,10 +41,11 @@ struct Host {
             sc_preference pref;
             std::memcpy(&pref, p, sizeof(pref));
             std::string key(pref.key);
-            std::string value = key == "type" && h.ready ? "openAIRealtime"
+            std::string value = key == "type" && h.ready           ? "openAIRealtime"
+                                : key == "specifier" && h.gemini   ? "googleGeminiLive"
                                 : key == "specifier" && h.deepgram ? "deepgramAgent"
-                                : key == "apiKey"        ? "test-local-only"
-                                                         : "";
+                                : key == "apiKey"                  ? "test-local-only"
+                                                                   : "";
             if (value.empty())
                 return SC_UNAVAILABLE;
             pref.kind = SC_PREF_TEXT;
@@ -77,15 +78,19 @@ struct Host {
             sc_ws_worker_open req;
             std::memcpy(&req, p, sizeof(req));
             auto flags = req.url_size & (SC_WS_OPENAI_PCM | SC_WS_DEEPGRAM_PCM);
-            assert(flags == (h.deepgram ? SC_WS_DEEPGRAM_PCM : SC_WS_OPENAI_PCM));
+            assert(flags == (h.gemini ? 0u : h.deepgram ? SC_WS_DEEPGRAM_PCM : SC_WS_OPENAI_PCM));
             req.url_size &= ~flags;
             const char* payload = reinterpret_cast<const char*>(p + sizeof(req));
             assert(std::string_view(payload, req.url_size) ==
-                   (h.deepgram ? "wss://agent.deepgram.com/v1/agent/converse"
-                               : "wss://api.openai.com/v1/realtime?model=gpt-realtime-mini"));
+                   (h.gemini     ? "wss://generativelanguage.googleapis.com/ws/"
+                                   "google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?"
+                                   "key=test-local-only"
+                    : h.deepgram ? "wss://agent.deepgram.com/v1/agent/converse"
+                                 : "wss://api.openai.com/v1/realtime?model=gpt-realtime-mini"));
             assert(std::string_view(payload + req.url_size, req.headers_size) ==
-                   (h.deepgram ? "Authorization: Token test-local-only\r\n"
-                               : "Authorization: Bearer test-local-only\r\n"));
+                   (h.gemini     ? ""
+                    : h.deepgram ? "Authorization: Token test-local-only\r\n"
+                                 : "Authorization: Bearer test-local-only\r\n"));
             assert(!h.inbox);
             h.inbox.emplace(h.ring.data(), h.ring.size(), h.message.data(), h.message.size());
             h.openAiPcm = {};
@@ -93,7 +98,7 @@ struct Host {
             if (h.deepgram)
                 h.inbox->processText(chat_audioio::DeepgramPcmStream::text, &h.deepgramPcm,
                                      chat_audioio::DeepgramPcmStream::binary);
-            else
+            else if (!h.gemini)
                 h.inbox->processText(chat_audioio::OpenAiPcmStream::visit, &h.openAiPcm);
             h.inbox->connected();
             break;
@@ -140,7 +145,7 @@ struct Host {
             h.mic = h.audio = false;
             break;
         case SC_AUDIO_READ: {
-            assert(h.audio && h.mic && u32() == 8000);
+            assert(h.audio && h.mic && u32() == (h.gemini ? 24000u : 8000u));
             for (unsigned i = 4; i < n; i += 2) {
                 const int16_t sample = i % 4 ? -32768 : 32767;
                 std::memcpy(p + i, &sample, 2);
@@ -293,6 +298,40 @@ int main(int argc, char** argv) {
     assert(h.mic && h.output == count + 3 + 4000);
     h.frame(R"({"type":"Error","description":"fixture"})");
     tick();
+    assert(!h.audio && !h.inbox);
+    event(SC_CLOSE);
+    h.deepgram = false;
+    h.gemini = true;
+    event(SC_CONTEXT_CREATED);
+    chat();
+    tick();
+    auto gemini = h.sent.back();
+    if (argc == 3)
+        std::ofstream(std::string(argv[2]) + ".gemini") << gemini;
+    auto setupMessage = JsonView::parse(gemini.data(), gemini.size()).field("setup");
+    assert(
+        setupMessage.field("model").identifierEquals("models/gemini-2.5-flash-native-audio-preview-12-2025"));
+    h.frame(R"({"setupComplete":{}})");
+    tick(3);
+    assert(h.mic && h.sent.back().find("mediaChunks") != std::string::npos);
+    auto beforeGemini = h.output;
+    h.frame(
+        R"({"serverContent":{"modelTurn":{"parts":[{"inlineData":{"mimeType":"audio/pcm;rate=24000","data":"AQACAAMA"}}]},"inputTranscription":{"text":"IGNORE"},"outputTranscription":{"text":"こんばんは"}}})");
+    tick(9);
+    assert(!h.mic && h.output == beforeGemini + 3);
+    h.ms += 300;
+    tick();
+    assert(h.balloon == "こんばんは");
+    h.frame(R"({"toolCall":{"functionCalls":[{"id":"g","name":"set_emotion","args":{"emotion":"happy"}}]}})");
+    tick(4);
+    assert(
+        h.sent.back() ==
+        R"({"toolResponse":{"functionResponses":[{"id":"g","response":{"output":"Emotion set to HAPPY"}}]}})");
+    h.frame(R"({"serverContent":{"turnComplete":true}})");
+    tick(12);
+    assert(h.mic && h.output == beforeGemini + 6003);
+    h.frame(R"({"error":{"message":"local failure"}})");
+    tick(2);
     assert(!h.audio && !h.inbox);
     event(SC_CLOSE);
 }

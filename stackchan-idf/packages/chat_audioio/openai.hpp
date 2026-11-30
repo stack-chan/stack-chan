@@ -9,7 +9,7 @@ class OpenAiWorker {
     uint32_t eventId_{};
 
   public:
-    bool deepgram{};
+    bool deepgram{}, gemini{}, oldGemini{};
     Status encoded(uint32_t kind, Text first, Text second = {}) {
         static struct {
             sc_chat_encode h;
@@ -29,12 +29,16 @@ class OpenAiWorker {
     }
     Status configure(Text instructions, Text voice) { return encoded(SC_CHAT_CONFIG, instructions, voice); }
     Status mic(const int16_t* samples, size_t n) {
-        return encoded(deepgram ? SC_DEEPGRAM_MIC : SC_CHAT_MIC,
+        return encoded(gemini     ? (oldGemini ? SC_GEMINI_MIC_OLD : SC_GEMINI_MIC)
+                       : deepgram ? SC_DEEPGRAM_MIC
+                                  : SC_CHAT_MIC,
                        {reinterpret_cast<const char*>(samples), uint32_t(n * 2)});
     }
     Status function(Text call, Text output, bool tone = false) {
-        return encoded(deepgram ? (tone ? SC_DEEPGRAM_TONE : SC_DEEPGRAM_EMOTION) : SC_CHAT_TOOL, call,
-                       output);
+        return encoded(gemini     ? SC_GEMINI_TOOL
+                       : deepgram ? (tone ? SC_DEEPGRAM_TONE : SC_DEEPGRAM_EMOTION)
+                                  : SC_CHAT_TOOL,
+                       call, output);
     }
 };
 } // namespace chat_audioio

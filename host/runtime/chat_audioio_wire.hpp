@@ -64,6 +64,80 @@ inline bool deepgramEvent(JsonView object, uint8_t* buffer, sc_chat_event& out) 
     }
     return true;
 }
+class WorkerActions {
+    std::string bytes_;
+
+  public:
+    bool push(uint8_t action, std::string_view content = {}) {
+        if (content.size() > 65535 || bytes_.size() + content.size() + 3 > SC_WS_MESSAGE_LIMIT)
+            return false;
+        bytes_ += char(action);
+        bytes_ += char(content.size() & 255);
+        bytes_ += char(content.size() >> 8);
+        bytes_.append(content);
+        return true;
+    }
+    bool transcription(JsonView data) {
+        if (!data.valid())
+            return true;
+        std::string text;
+        return responses::decode(responses::raw(data.field("text")), text) && push(SC_CHAT_TEXT, text);
+    }
+    int32_t write(uint8_t* data, uint32_t capacity) const {
+        if (bytes_.size() > capacity)
+            return SC_LIMIT;
+        sc_chat_event h{SC_CHAT_BATCH, uint32_t(bytes_.size())};
+        std::memcpy(data, &h, sizeof(h));
+        std::memcpy(data + sizeof(h), bytes_.data(), bytes_.size());
+        return SC_OK;
+    }
+};
+inline int32_t geminiEvent(JsonView root, uint8_t* packet, uint32_t capacity) {
+    WorkerActions actions;
+    if (root.field("setupComplete").valid())
+        actions.push(SC_CHAT_READY);
+    else if (root.field("error").valid())
+        actions.push(SC_CHAT_FAILED);
+    else if (auto content = root.field("serverContent"); content.valid()) {
+        auto parts = content.field("modelTurn").field("parts");
+        bool audio = false;
+        for (unsigned i = 0;; ++i) {
+            auto part = parts.at(i);
+            if (!part.valid())
+                break;
+            auto in = part.field("inlineData");
+            if (!in.field("mimeType").identifierEquals("audio/pcm;rate=24000"))
+                continue;
+            std::string encoded;
+            if (!responses::decode(responses::raw(in.field("data")), encoded))
+                return SC_INVALID;
+            std::string samples(encoded.size(), 0);
+            uint32_t n = 0;
+            if (!pcm(encoded, reinterpret_cast<uint8_t*>(samples.data()), n))
+                return SC_INVALID;
+            if (!audio && !actions.push(SC_CHAT_LISTEN))
+                return SC_LIMIT;
+            if (!actions.push(SC_CHAT_PCM, std::string_view(samples.data(), n)))
+                return SC_LIMIT;
+            audio = true;
+        }
+        if (content.field("turnComplete").equals("true") && !actions.push(SC_CHAT_SPEAK))
+            return SC_LIMIT;
+        if (!actions.transcription(content.field("outputTranscription")))
+            return SC_INVALID;
+    } else if (auto list = root.field("toolCall").field("functionCalls"); list.valid()) {
+        if (!actions.push(SC_CHAT_LISTEN))
+            return SC_LIMIT;
+        for (unsigned i = 0;; ++i) {
+            auto item = list.at(i);
+            if (!item.valid())
+                break;
+            if (!actions.push(SC_CHAT_CALL, responses::raw(item)))
+                return SC_LIMIT;
+        }
+    }
+    return actions.write(packet, capacity);
+}
 inline int32_t openAIEvent(uint8_t* data, uint32_t size) {
     if (size < sizeof(sc_chat_event) || size > sizeof(sc_chat_event) + SC_WS_MESSAGE_LIMIT)
         return SC_INVALID;
@@ -74,6 +148,8 @@ inline int32_t openAIEvent(uint8_t* data, uint32_t size) {
     auto type = object.field("type");
     sc_chat_event request{}, out{};
     std::memcpy(&request, data, sizeof(request));
+    if (request.kind == SC_CHAT_GEMINI_PARSE)
+        return geminiEvent(object, data, size - sizeof(request));
     if (request.kind == SC_CHAT_DEEPGRAM_PARSE) {
         if (!deepgramEvent(object, buffer, out))
             return SC_INVALID;
@@ -121,6 +197,8 @@ inline int32_t openAIEvent(uint8_t* data, uint32_t size) {
     std::memcpy(data, &out, sizeof(out));
     return SC_OK;
 }
+inline constexpr std::string_view declarations =
+    R"TOOLS([{"type":"function","name":"set_emotion","description":"Set the robot's emotion","parameters":{"type":"object","properties":{"emotion":{"type":"string","description":"Emotion to set for the robot. One of: NEUTRAL, ANGRY, SAD, HAPPY, SLEEPY, DOUBTFUL, COLD, HOT"}},"required":["emotion"]}},{"type":"function","name":"playTone","description":"Play a sequence of tones. Each token can be note or frequency with optional duration: C4:220, F#4:180, 440:200, R:120.","parameters":{"type":"object","properties":{"tones":{"type":"array","description":"Ordered tone tokens to play","items":{"type":"string"}}},"required":["tones"]}}])TOOLS";
 inline uint8_t alaw(int16_t sample) {
     unsigned magnitude = sample < 0 ? unsigned(-int(sample) - 1) : unsigned(sample);
     unsigned segment = 0;
@@ -148,6 +226,47 @@ inline int32_t openAIEncode(uint8_t* packet, uint32_t n) {
         responses::quote(out, {payload, h.first});
         out +=
             R"__S__(,"tools":[{"type":"function","name":"set_emotion","description":"Set the robot's emotion","parameters":{"type":"object","properties":{"emotion":{"type":"string","description":"Emotion to set for the robot. One of: NEUTRAL, ANGRY, SAD, HAPPY, SLEEPY, DOUBTFUL, COLD, HOT"}},"required":["emotion"],"additionalProperties":false}},{"type":"function","name":"playTone","description":"Play a sequence of tones. Each token can be note or frequency with optional duration: C4:220, F#4:180, 440:200, R:120.","parameters":{"type":"object","properties":{"tones":{"type":"array","description":"Ordered tone tokens to play","items":{"type":"string"}}},"required":["tones"],"additionalProperties":false}}],"tool_choice":"auto"},"event_id":")__S__";
+    } else if (h.kind == SC_GEMINI_CONFIG) {
+        std::string_view options(payload + h.first, h.second);
+        auto split = options.find(char(0));
+        if (split == options.npos)
+            return SC_INVALID;
+        out = R"({"setup":{"model":)";
+        responses::quote(out, std::string("models/") + std::string(options.substr(split + 1)));
+        out +=
+            R"(,"generationConfig":{"responseModalities":"audio","speechConfig":{"voiceConfig":{"prebuiltVoiceConfig":{"voiceName":)";
+        responses::quote(out, options.substr(0, split));
+        out += R"(}}}},"systemInstruction":{"parts":[{"text":)";
+        responses::quote(out, {payload, h.first});
+        out += R"(}]},"tools":{"functionDeclarations":)";
+        out += declarations;
+        out += R"(},"inputAudioTranscription":{},"outputAudioTranscription":{}}})";
+    } else if (h.kind == SC_GEMINI_TOOL) {
+        out = R"({"toolResponse":{"functionResponses":[{"id":)";
+        responses::quote(out, {payload, h.first});
+        out += R"(,"response":{"output":)";
+        responses::quote(out, {payload + h.first, h.second});
+        out += "}}]}}";
+    } else if (h.kind == SC_GEMINI_MIC || h.kind == SC_GEMINI_MIC_OLD) {
+        if (h.second || h.first % 2)
+            return SC_INVALID;
+        out = h.kind == SC_GEMINI_MIC
+                  ? R"({"realtimeInput":{"audio":{"mimeType":"audio/pcm;rate=24000","data":")"
+                  : R"({"realtimeInput":{"mediaChunks":[{"mimeType":"audio/pcm;rate=24000","data":")";
+        constexpr char alphabet[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        const auto* input = reinterpret_cast<const uint8_t*>(payload);
+        for (uint32_t i = 0; i < h.first; i += 3) {
+            unsigned bits = unsigned(input[i]) << 16;
+            if (i + 1 < h.first)
+                bits |= unsigned(input[i + 1]) << 8;
+            if (i + 2 < h.first)
+                bits |= input[i + 2];
+            out += alphabet[bits >> 18];
+            out += alphabet[(bits >> 12) & 63];
+            out += i + 1 < h.first ? alphabet[(bits >> 6) & 63] : '=';
+            out += i + 2 < h.first ? alphabet[bits & 63] : '=';
+        }
+        out += h.kind == SC_GEMINI_MIC ? R"("}}})" : R"("}]}})";
     } else if (h.kind == SC_DEEPGRAM_CONFIG) {
         std::string_view options(payload + h.first, h.second);
         auto field = [&] {
@@ -168,8 +287,9 @@ inline int32_t openAIEncode(uint8_t* packet, uint32_t n) {
         responses::quote(out, model);
         out += R"(},"prompt":)";
         responses::quote(out, {payload, h.first});
-        out +=
-            R"__S__(,"functions":[{"type":"function","name":"set_emotion","description":"Set the robot's emotion","parameters":{"type":"object","properties":{"emotion":{"type":"string","description":"Emotion to set for the robot. One of: NEUTRAL, ANGRY, SAD, HAPPY, SLEEPY, DOUBTFUL, COLD, HOT"}},"required":["emotion"]}},{"type":"function","name":"playTone","description":"Play a sequence of tones. Each token can be note or frequency with optional duration: C4:220, F#4:180, 440:200, R:120.","parameters":{"type":"object","properties":{"tones":{"type":"array","description":"Ordered tone tokens to play","items":{"type":"string"}}},"required":["tones"]}}]},"speak":{"provider":{"type":"deepgram","model":)__S__";
+        out += R"__S__(,"functions":)__S__";
+        out += declarations;
+        out += R"__S__(},"speak":{"provider":{"type":"deepgram","model":)__S__";
         responses::quote(out, voice);
         out += "}}}}";
     } else if (h.kind == SC_DEEPGRAM_MIC) {

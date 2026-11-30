@@ -17,6 +17,7 @@ web::Buffer<128> delayedCall;
 web::Buffer<512> argJson, callName, callId, result;
 voice::MonoPcm<320> capture{8000, {}};
 constexpr unsigned outputChunkBytes = 1920;
+unsigned batchOffset{}, batchSize{};
 unsigned pcmStart{}, pcmBytes{}, registered{}, callIndex{}, callBytes{}, silenceFrames{};
 voice::MonoPcm<960> silence{24000, {}};
 bool waiting{};
@@ -48,6 +49,7 @@ bool due(uint32_t t, uint32_t goal) {
 Status shutdownChat(StackchanContext& ctx) {
     auto& audio = ctx.audio.speaker.runtime;
     phase = Phase::offline;
+    batchOffset = batchSize = 0;
     pcmStart = pcmBytes = callBytes = callIndex = silenceFrames = 0;
     waiting = false;
     delayedCall.clear();
@@ -67,7 +69,8 @@ Status begin(StackchanContext& ctx) {
     static PreferenceBuffer<256> specifier;
     auto name = pref("specifier", specifier, type.text());
     worker.deepgram = eq(name, "deepgramAgent");
-    if (!worker.deepgram && !eq(name, "openAIRealtime"))
+    worker.gemini = eq(name, "googleGeminiLive");
+    if (!worker.gemini && !worker.deepgram && !eq(name, "openAIRealtime"))
         return Status::err(SC_UNAVAILABLE);
     auto& audio = ctx.audio.speaker.runtime;
     auto status = audio.acquire({2000, 24000});
@@ -82,13 +85,27 @@ Status begin(StackchanContext& ctx) {
     if (status.isOk()) {
 #ifdef STACKCHAN_CHAT_AUDIOIO_FIXTURE
         status = websocket::openWorker(STACKCHAN_CHAT_AUDIOIO_FIXTURE, {},
-                                       worker.deepgram ? SC_WS_DEEPGRAM_PCM : SC_WS_OPENAI_PCM);
+                                       worker.gemini     ? 0u
+                                       : worker.deepgram ? SC_WS_DEEPGRAM_PCM
+                                                         : SC_WS_OPENAI_PCM);
 #else
         static PreferenceBuffer<1536> token;
         auto secret = pref("apiKey", token);
         auto modelName = pref("modelID", model, "gpt-realtime-mini");
         web::Buffer<256> url;
-        if (worker.deepgram)
+        if (worker.gemini) {
+            url.append("wss://generativelanguage.googleapis.com/ws/"
+                       "google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=");
+            for (uint32_t i = 0; i < secret.size; ++i) {
+                char c = secret.data[i];
+                if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+                      c == '-' || c == '_')) {
+                    shutdownChat(ctx);
+                    return Status::err(SC_INVALID);
+                }
+            }
+            url.append(secret);
+        } else if (worker.deepgram)
             url.append("wss://agent.deepgram.com/v1/agent/converse");
         else {
             url.append("wss://api.openai.com/v1/realtime?model=");
@@ -100,8 +117,10 @@ Status begin(StackchanContext& ctx) {
         headers.append(secret);
         headers.append("\r\n");
         status = secret.size && headers.good() && url.good()
-                     ? websocket::openWorker(url.text(), headers.text(),
-                                             worker.deepgram ? SC_WS_DEEPGRAM_PCM : SC_WS_OPENAI_PCM)
+                     ? websocket::openWorker(url.text(), worker.gemini ? Text{} : headers.text(),
+                                             worker.gemini     ? 0u
+                                             : worker.deepgram ? SC_WS_DEEPGRAM_PCM
+                                                               : SC_WS_OPENAI_PCM)
                      : Status::err(SC_INVALID);
 #endif
     }
@@ -124,8 +143,8 @@ Status tool(StackchanContext& ctx, Text message) {
         auto field = item.field(key);
         return dst.decode(Text{field.data(), uint32_t(field.size())});
     };
-    if (!decoded(worker.deepgram ? "id" : "call_id", callId) || !decoded("name", callName) ||
-        !decoded("arguments", argJson))
+    if (!decoded((worker.deepgram || worker.gemini) ? "id" : "call_id", callId) ||
+        !decoded("name", callName) || (!worker.gemini && !decoded("arguments", argJson)))
         return Status::err(SC_INVALID);
     if (eq(callName.text(), "playTone")) {
         if (delayedCall.text().size)
@@ -138,7 +157,8 @@ Status tool(StackchanContext& ctx, Text message) {
     if (!eq(callName.text(), "set_emotion"))
         return Status::err(SC_UNAVAILABLE);
     auto args = argJson.text();
-    auto emotion = JsonView::parse(args.data, args.size).field("emotion");
+    auto emotion =
+        (worker.gemini ? item.field("args") : JsonView::parse(args.data, args.size)).field("emotion");
     constexpr const char* names[]{"neutral", "angry", "sad", "happy", "sleepy", "doubtful", "cold", "hot"};
     constexpr const char* upper[]{"NEUTRAL", "ANGRY", "SAD", "HAPPY", "SLEEPY", "DOUBTFUL", "COLD", "HOT"};
     result.clear();
@@ -160,8 +180,8 @@ Status tool(StackchanContext& ctx, Text message) {
         result.append("undefined");
     return worker.function(callId.text(), result.text());
 }
+Status actionData(StackchanContext&, uint32_t, unsigned, unsigned);
 Status handle(StackchanContext& ctx) {
-    auto& audio = ctx.audio.speaker.runtime;
     if (event.header.kind == SC_WS_CLOSED || event.header.kind == SC_WS_FAILED)
         return Status::err(SC_IO);
     if (event.header.kind == SC_WS_PCM || (worker.deepgram && event.header.kind == SC_WS_BINARY)) {
@@ -171,16 +191,45 @@ Status handle(StackchanContext& ctx) {
         pcmBytes = event.header.length;
         return Status::ok({});
     }
+    if (event.header.kind == SC_WS_CONNECTED && worker.gemini) {
+        static web::Buffer<512> options;
+        options.clear();
+        options.append(pref("voiceID", voice, "marin"));
+        options.byte(0);
+        auto selection = pref("modelID", model, "gemini-2.5-flash-native-audio-preview-12-2025");
+        worker.oldGemini = false;
+        for (unsigned i = 0; i + 8 <= selection.size; ++i)
+            if (eq({selection.data + i, 8}, "gemini-2")) {
+                worker.oldGemini = true;
+                break;
+            }
+        options.append(selection);
+        if (!options.good())
+            return Status::err(SC_LIMIT);
+        return worker.encoded(SC_GEMINI_CONFIG, pref("instructions", instructions, defaultInstructions),
+                              options.text());
+    }
     if (event.header.kind != SC_WS_TEXT)
         return Status::ok({});
     static_assert(sizeof(sc_ws_worker_event) == sizeof(sc_chat_event));
-    if (worker.deepgram)
+    if (worker.gemini)
+        event.header.kind = SC_CHAT_GEMINI_PARSE;
+    else if (worker.deepgram)
         event.header.kind = SC_CHAT_DEEPGRAM_PARSE;
     auto code = detail::call(SC_CHAT_OPENAI_EVENT, &event, sizeof(event.header) + event.header.length);
     if (code.isErr())
         return code;
-    Text payload{reinterpret_cast<const char*>(event.bytes), event.header.length};
-    switch (event.header.kind) {
+    if (event.header.kind == SC_CHAT_BATCH) {
+        batchOffset = 0;
+        batchSize = event.header.length;
+        return Status::ok({});
+    }
+    return actionData(ctx, event.header.kind, 0, event.header.length);
+}
+Status actionData(StackchanContext& ctx, uint32_t kind, unsigned offset, unsigned length) {
+    auto& audio = ctx.audio.speaker.runtime;
+    Text payload{reinterpret_cast<const char*>(event.bytes) + offset, length};
+    switch (kind) {
     case SC_CHAT_CONFIGURE:
         if (worker.deepgram) {
             static PreferenceBuffer<256> provider, endpoint;
@@ -204,6 +253,8 @@ Status handle(StackchanContext& ctx) {
         screen.transcript(ctx, {}, true);
         return audio.setInputEnabled(true);
     case SC_CHAT_LISTEN:
+        if (phase == Phase::speaker)
+            return Status::ok({});
         phase = Phase::speaker;
         keepAliveAt = now(ctx) + 5000;
         screen.transcript(ctx, {}, true);
@@ -213,7 +264,7 @@ Status handle(StackchanContext& ctx) {
     case SC_CHAT_TEXT_FINAL:
         return screen.transcript(ctx, payload, false);
     case SC_CHAT_PCM:
-        pcmStart = 0;
+        pcmStart = offset;
         pcmBytes = payload.size;
         return Status::ok({});
     case SC_CHAT_SPEAK:
@@ -275,6 +326,17 @@ Status advance(StackchanContext& ctx, uint32_t t) {
         }
         return tool(ctx, {item.data(), uint32_t(item.size())});
     }
+    if (!pcmBytes && batchOffset < batchSize) {
+        if (batchSize - batchOffset < 3)
+            return Status::err(SC_INVALID);
+        const auto* record = event.bytes + batchOffset;
+        unsigned length = record[1] | (unsigned(record[2]) << 8);
+        unsigned offset = batchOffset + 3;
+        if (length > batchSize - offset)
+            return Status::err(SC_INVALID);
+        batchOffset = offset + length;
+        return actionData(ctx, record[0], offset, length);
+    }
     if (!pcmBytes) {
         auto status = event.next();
         if (status.isErr())
@@ -297,6 +359,7 @@ Status advance(StackchanContext& ctx, uint32_t t) {
         return status;
     }
     if (phase == Phase::microphone) {
+        capture.sampleRate = worker.gemini ? 24000 : 8000;
         auto status = ctx.audio.microphone.read(capture);
         return status.isOk() ? worker.mic(capture.samples, 320) : status;
     }

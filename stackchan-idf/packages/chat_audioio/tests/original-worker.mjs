@@ -34,3 +34,13 @@ if(process.argv[5]){
     assert.deepEqual(JSON.parse(readFileSync(actualPath+'.deepgram','utf8')),JSON.parse(JSON.stringify(model.setup)))
     console.log('Original Deepgram setup agrees on both formats, model, prompt and function declarations')
 }
+if (process.argv[6]) {
+    const source = readFileSync(process.argv[6], 'utf8').replace(/^import .*;?$/gm, '').replace('export default class GoogleGeminiLiveModel', 'class GoogleGeminiLiveModel')
+    const model = runInNewContext(source + ';new GoogleGeminiLiveModel({inputSampleRate:24000})', {
+        ChatWebSocketWorker: class {}, Object: {freeze:x=>x}, Uint8Array,
+        ArrayBuffer: {fromString:s=>new TextEncoder().encode(s).buffer}, config: {}
+    })
+    model.configure({instructions,voiceID:'marin',functions:pristineFunctions})
+    assert.deepEqual(JSON.parse(readFileSync(actualPath+'.gemini','utf8')), JSON.parse(JSON.stringify({setup:model.setup})))
+    console.log('Original Gemini Live setup agrees on model, voice, prompt, transcriptions and function declarations')
+}

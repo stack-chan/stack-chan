@@ -450,15 +450,22 @@ struct Http {
     enum class Channel : uint8_t { primary, secondary };
     Channel channel = Channel::primary;
     enum class Method : uint32_t { get, post };
+    enum class Timeout : uint32_t { perOperation, total45Seconds = SC_HTTP_DEADLINE_45S };
     template<size_t N> struct Request { sc_http_open header; uint8_t data[N]; };
     template<size_t N> struct Chunk { sc_http_read header; uint8_t data[N]; };
 
-    template<size_t N>
-    Result<int32_t> open(Request<N>& request, Method method, Text url,
-                         Text contentType = {}, Text authorization = {}, Bytes body = {}) const {
+    template <size_t N>
+    Result<int32_t> open(Request<N>& request, Method method, Text url, Text contentType = {},
+                         Text authorization = {}, Bytes body = {},
+                         Timeout timeout = Timeout::perOperation) const {
         uint64_t size = uint64_t(url.size) + contentType.size + authorization.size + body.size;
         if (size > N) return Result<int32_t>::err(SC_LIMIT);
-        request.header = {uint32_t(method), url.size, contentType.size, authorization.size, body.size, 0};
+        request.header = {uint32_t(method) | uint32_t(timeout),
+                          url.size,
+                          contentType.size,
+                          authorization.size,
+                          body.size,
+                          0};
         uint32_t offset = 0;
         auto append = [&](const void* data, uint32_t count) {
             detail::copy(request.data + offset, data, count);

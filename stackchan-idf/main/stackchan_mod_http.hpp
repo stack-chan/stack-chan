@@ -10,6 +10,8 @@ class ModHttpStream {
     bool receiving_{};
     std::unique_ptr<stackchan::media::Url> redirect_;
     const char* openingUrl_{};
+    int64_t deadlineUs_{};
+    bool refreshDeadline();
     void noteReceiving(bool active);
 
   public:

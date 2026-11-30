@@ -1,4 +1,5 @@
 #include "../../../host/runtime/responses_text.hpp"
+#include "../../main/http_deadline.hpp"
 #include "stackchan/mod_loader.hpp"
 #include "stackchan/preference_abi.h"
 #include <cassert>
@@ -53,6 +54,7 @@ struct Trial {
         if (op == SC_HTTP_OPEN) {
             sc_http_open h;
             std::memcpy(&h, data, sizeof(h));
+            assert(h.method == (1u | SC_HTTP_DEADLINE_45S));
             auto* p = reinterpret_cast<const char*>(data + sizeof(h));
             assert(std::string_view(p, h.url_size) == "https://api.openai.com/v1/responses");
             assert(std::string_view(p + h.url_size + h.content_type_size, h.authorization_size) ==
@@ -72,6 +74,23 @@ int main(int argc, char** argv) {
     _setmode(_fileno(stdin), _O_BINARY);
     _setmode(_fileno(stdout), _O_BINARY);
 #endif
+    const int64_t end = 45000000;
+    assert(http::remainingMs(end, 0) == 45000);
+    assert(http::remainingMs(end, 44999001) == 1);
+    assert(http::remainingMs(end, end) == 0 && http::remainingMs(end, end + 1) == 0);
+    unsigned reads = 0;
+    uint8_t terminal[SC_TEXT_EVENT_BYTES];
+    auto timed = responses::receive(terminal, sizeof(terminal), [&](uint8_t* buffer, uint32_t) {
+        int64_t now = int64_t(++reads) * 9000000;
+        if (!http::remainingMs(end, now))
+            return SC_IO;
+        constexpr char heartbeat[] = ": ping\n\n";
+        sc_http_read h{sizeof(heartbeat) - 1};
+        std::memcpy(buffer, &h, sizeof(h));
+        std::memcpy(buffer + sizeof(h), heartbeat, h.count);
+        return SC_OK;
+    });
+    assert(timed == SC_IO && reads == 5);
     assert(argc == 2);
     std::ifstream f(argv[1], std::ios::binary);
     std::vector<uint8_t> contents{std::istreambuf_iterator<char>(f), {}};

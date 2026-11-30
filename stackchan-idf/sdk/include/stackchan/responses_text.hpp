@@ -116,7 +116,8 @@ class ResponsesTextSession {
                 const auto& io = ctx.connectivity.http;
                 auto opened =
                     io.open(w.request, Http::Method::post, url, "application/json", auth,
-                            {reinterpret_cast<const uint8_t*>(w.packet.bytes), w.packet.header.sizes[0]});
+                            {reinterpret_cast<const uint8_t*>(w.packet.bytes), w.packet.header.sizes[0]},
+                            Http::Timeout::total45Seconds);
                 if (opened.isErr())
                     status = opened.error();
                 else {

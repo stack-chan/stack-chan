@@ -142,6 +142,7 @@ struct sc_pose { float yaw, pitch, roll, seconds; };
 struct sc_light { uint8_t r, g, b, reserved; uint32_t duration_ms; int32_t index, count; };
 // URL, content type, Authorization header value, then request body follow the header.
 // method: 0 GET, 1 POST. On success status contains the HTTP response code.
+enum { SC_HTTP_DEADLINE_45S = 0x100 };
 struct sc_http_open {
     uint32_t method, url_size, content_type_size, authorization_size, body_size;
     int32_t status;

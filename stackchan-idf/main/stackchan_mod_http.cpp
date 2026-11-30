@@ -1,8 +1,10 @@
 #include "stackchan_mod_http.hpp"
+#include "http_deadline.hpp"
 #include <cstring>
 #include <esp_crt_bundle.h>
 #include <esp_http_client.h>
 #include <new>
+#include <esp_timer.h>
 #include <string>
 #include <strings.h>
 #if CONFIG_STACKCHAN_TRACE_PLAYBACK_RENDER
@@ -30,11 +32,20 @@ void ModHttpStream::noteReceiving(bool) {
 }
 #endif
 
+bool ModHttpStream::refreshDeadline() {
+    if (!deadlineUs_)
+        return true;
+    const int remaining = stackchan::http::remainingMs(deadlineUs_, esp_timer_get_time());
+    return remaining > 0 && esp_http_client_set_timeout_ms(client_, remaining) == ESP_OK;
+}
+
 int32_t ModHttpStream::open(uint8_t* data, uint32_t size) {
     if (client_) return SC_BUSY;
     sc_http_open request{};
     if (size < sizeof(request)) return SC_INVALID;
     std::memcpy(&request, data, sizeof(request));
+    bool timed = (request.method & SC_HTTP_DEADLINE_45S) != 0;
+    request.method &= ~uint32_t(SC_HTTP_DEADLINE_45S);
     if (request.method > 1 || !request.url_size || request.url_size > 2048 ||
         request.content_type_size > 128 || request.authorization_size > 2048 ||
         request.body_size > 65536 || (!request.method && request.body_size)) return SC_INVALID;
@@ -55,7 +66,8 @@ int32_t ModHttpStream::open(uint8_t* data, uint32_t size) {
     cfg.url = url.c_str();
     cfg.method = request.method ? HTTP_METHOD_POST : HTTP_METHOD_GET;
     // STT and language-model providers may finish inference before sending response headers.
-    cfg.timeout_ms = request.method ? 30000 : 10000;
+    deadlineUs_ = timed ? esp_timer_get_time() + 45000000 : 0;
+    cfg.timeout_ms = timed ? 45000 : request.method ? 30000 : 10000;
     cfg.buffer_size = 8192;
     cfg.disable_auto_redirect = true;
     if (!request.method && authorization.empty()) {
@@ -78,17 +90,22 @@ int32_t ModHttpStream::open(uint8_t* data, uint32_t size) {
     auto fail = [this]() { close(); return SC_IO; };
     if (!type.empty() && esp_http_client_set_header(client_, "Content-Type", type.c_str()) != ESP_OK) return fail();
     if (!authorization.empty() && esp_http_client_set_header(client_, "Authorization", authorization.c_str()) != ESP_OK) return fail();
-    if (esp_http_client_open(client_, request.body_size) != ESP_OK) return fail();
+    if (!refreshDeadline() || esp_http_client_open(client_, request.body_size) != ESP_OK)
+        return fail();
     size_t pos = 0;
     while (pos < request.body_size) {
+        if (!refreshDeadline())
+            return fail();
         int n = esp_http_client_write(client_, text + pos, request.body_size - pos);
         if (n <= 0) return fail();
         pos += n;
     }
+    if (!refreshDeadline())
+        return fail();
     openingUrl_ = url.c_str();
     const auto headers = esp_http_client_fetch_headers(client_);
     openingUrl_ = nullptr;
-    if (headers < 0)
+    if (headers < 0 || !refreshDeadline())
         return fail();
     request.status = esp_http_client_get_status_code(client_);
     std::memcpy(data, &request, sizeof(request));
@@ -107,8 +124,12 @@ int32_t ModHttpStream::read(uint8_t* data, uint32_t size) {
     if (!client_) return SC_UNAVAILABLE;
     if (size <= sizeof(sc_http_read) || size > 8192 + sizeof(sc_http_read)) return SC_INVALID;
     auto* buffer = reinterpret_cast<char*>(data + sizeof(sc_http_read));
+    if (!refreshDeadline()) {
+        close();
+        return SC_IO;
+    }
     int n = esp_http_client_read(client_, buffer, size - sizeof(sc_http_read));
-    if (n < 0 || (!n && !esp_http_client_is_complete_data_received(client_))) {
+    if (!refreshDeadline() || n < 0 || (!n && !esp_http_client_is_complete_data_received(client_))) {
         close();
         return SC_IO;
     }
@@ -121,6 +142,7 @@ int32_t ModHttpStream::read(uint8_t* data, uint32_t size) {
 void ModHttpStream::close() {
     openingUrl_ = nullptr;
     redirect_.reset();
+    deadlineUs_ = 0;
     noteReceiving(false);
     if (client_) {
         esp_http_client_cleanup(client_);

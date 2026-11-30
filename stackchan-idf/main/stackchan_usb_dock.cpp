@@ -47,7 +47,20 @@ int quiet(const char *, va_list) { return 0; }
 } // namespace
 int readTouchConsole(char *data, unsigned size) {
     std::lock_guard lock(consoleLock);
-    return active ? 0 : ::read(STDIN_FILENO, data, size);
+    if (active)
+        return 0;
+#if CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG
+    if (!usb_serial_jtag_is_driver_installed()) {
+        usb_serial_jtag_driver_config_t cfg{};
+        cfg.tx_buffer_size = 2048;
+        cfg.rx_buffer_size = 8192;
+        if (usb_serial_jtag_driver_install(&cfg) != ESP_OK)
+            return 0;
+    }
+    return usb_serial_jtag_read_bytes(data, size, 0);
+#else
+    return ::read(STDIN_FILENO, data, size);
+#endif
 }
 int32_t startDock(voice::AudioRuntime &audio) {
     std::lock_guard lock(consoleLock);

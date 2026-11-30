@@ -1,3 +1,5 @@
+#include "stackchan_units.hpp"
+#include "../sdk/include/stackchan/units_abi.h"
 #include "stackchan_mod_installed.hpp"
 #include "stackchan_camera.hpp"
 #include "stackchan_inputs.hpp"
@@ -599,6 +601,7 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
         if (code == SC_OK) std::memcpy(data, &frame, sizeof(frame));
         return code;
     }
+    case SC_SHT3X_SAMPLE: return unit::sampleTemperature(data,size);
     case SC_HTTP_OPEN: return http_.open(data,size);
     case SC_HTTP_READ: {
 #if CONFIG_STACKCHAN_TRACE_PLAYBACK_RENDER

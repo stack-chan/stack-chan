@@ -1,3 +1,4 @@
+#include "stackchan_units.hpp"
 #include "stackchan/context.hpp"
 #include "stackchan/expression.hpp"
 #include "stackchan/saccade.hpp"
@@ -327,6 +328,7 @@ void renderTask(void* data) {
 }
 
 void stackchan_mod_start(board::Board& board) {
+    stackchan::unit::configure(board.kind()==board::BoardKind::M5Base);
     inputs = xQueueCreate(16, sizeof(InputEvent));
     if (!inputs) { ESP_LOGE("stackchan", "Input queue allocation failed"); return; }
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE

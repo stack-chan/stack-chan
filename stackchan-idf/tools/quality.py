@@ -17,6 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 REPO = ROOT.parent
 CORE = REPO / "core"
 CORE_AVDS = CORE / "expression/avds"
+HOST = REPO / "host"
 CPP = {".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx"}
 HEADERS = {".h", ".hh", ".hpp", ".hxx"}
 # yxml is a vendored parser with an upstream license and retained source formatting.
@@ -36,7 +37,7 @@ def paths(output):
 
 def selection(base, whole):
     prefix = ROOT.name + "/"
-    roots = (prefix, CORE.relative_to(REPO))
+    roots = (prefix, CORE.relative_to(REPO), HOST.relative_to(REPO))
     files = paths(git("ls-files", "-z", "--", *roots))
     untracked = set(paths(git("ls-files", "--others", "--exclude-standard", "-z", "--", *roots)))
     files.extend(untracked)
@@ -171,7 +172,7 @@ def format_cpp(path, spans, binary, fix):
 
 
 def is_guest(path):
-    if path.is_relative_to(CORE):
+    if not path.is_relative_to(ROOT):
         return False
     relative = path.relative_to(ROOT)
     if relative.parts[0] == "tests":
@@ -191,6 +192,10 @@ def is_guest(path):
 
 
 def is_hardware(path):
+    if path.is_relative_to(HOST):
+        return path.is_relative_to(HOST / "runtime") or path.is_relative_to(
+            HOST / "targets/esp_idf"
+        )
     if path.is_relative_to(CORE):
         return False
     rel = path.relative_to(ROOT)
@@ -233,7 +238,13 @@ def compile_flags(cwd, args, source):
 
 def hardware_command(path, database):
     source = path
+    if path.is_relative_to(HOST) and path.suffix in HEADERS:
+        source = path.with_suffix(".cpp")
     if source not in database:
+        if path.is_relative_to(HOST):
+            raise RuntimeError(
+                f"{source} has no ESP-IDF compile command; reconfigure the host build"
+            )
         rel = path.relative_to(ROOT)
         group = (
             ROOT.joinpath(*rel.parts[:2])

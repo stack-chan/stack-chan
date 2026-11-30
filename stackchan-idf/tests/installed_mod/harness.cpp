@@ -148,7 +148,8 @@ int main(int argc, char** argv) {
     BackDuringCallback interrupt(drawer);
     context.motion = &interrupt;
     context.drawer = &drawer;
-    InstalledMod mod(context);
+    static unsigned targetReleases;
+    InstalledMod mod(context, {nullptr, [] { ++targetReleases; }});
 #if STACKCHAN_TEST_WIDGET_RENDER
     if (argc == 3 && std::strcmp(argv[1], "--timeline-session") == 0) {
         select(argv[2]);
@@ -186,6 +187,15 @@ int main(int argc, char** argv) {
         std::this_thread::sleep_for(std::chrono::milliseconds(60));
         mod.fireTimer();
         assert(currentLabel() == "Elapsed" && !mod.timerDelayMs());
+        mod.touchEnded(SC_WIDGET_TAP_BASE + 2, second);
+        assert(mod.timerDelayMs());
+        assert(mod.start() == mod_loader::Installed::loaded);
+        assert(drawer.currentMain() != second && !mod.timerDelayMs());
+        mod.touchEnded(SC_WIDGET_TAP_BASE + 2, second);
+        mod.touchEnded(SC_WIDGET_TIMEOUT, second);
+        std::this_thread::sleep_for(std::chrono::milliseconds(60));
+        mod.fireTimer();
+        assert(currentLabel() == "Ready");
         mod.close();
         return 0;
     }
@@ -202,11 +212,14 @@ int main(int argc, char** argv) {
         };
         auto recovering = [&] { return message().find("USB recovery") != std::string::npos; };
         assert(mod.start() == mod_loader::Installed::empty && recovering());
+        mod.close();
+        assert(recovering() && targetReleases == 0);
         assert(message().find("A: empty") != std::string::npos &&
                message().find("B: empty") != std::string::npos);
         select(argv[2], 0, 2);
         select(argv[3], 1, 5);
         assert(mod.start() == mod_loader::Installed::loaded && !recovering());
+        assert(targetReleases == 1);
         assert(!audio.leases && audio.released == 1 && !mod.timerDelayMs());
         assert(scene.snapshot().prop.key() == "sing");
         mod.touchEnded();

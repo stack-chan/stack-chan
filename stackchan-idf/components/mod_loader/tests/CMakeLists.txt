@@ -5,7 +5,9 @@ set(root "${loader}/../..")
 set(m3 "${root}/.wasm3/source")
 add_subdirectory("${m3}" wasm3)
 find_package(ZLIB REQUIRED)
-add_executable(test_loader test_loader.cpp slots.cpp "${loader}/installed.cpp" "${loader}/mod_loader.cpp")
+add_executable(test_loader test_loader.cpp slots.cpp "${loader}/mod_loader.cpp"
+    "${root}/../core/mod/package.cpp" "${root}/../host/runtime/mod_slots.cpp"
+    "${root}/../host/targets/esp_idf/mod_partitions.cpp")
 target_compile_features(test_loader PRIVATE cxx_std_17)
 target_include_directories(test_loader PRIVATE esp "${loader}/include" "${root}/sdk/include")
 target_link_libraries(test_loader PRIVATE m3 m ZLIB::ZLIB)

@@ -4,11 +4,13 @@ on:
   push:
     paths:
       - "core/**"
+      - "host/**"
       - "stackchan-idf/**"
       - ".github/workflows/stackchan-idf-quality.yml"
   pull_request:
     paths:
       - "core/**"
+      - "host/**"
       - "stackchan-idf/**"
       - ".github/workflows/stackchan-idf-quality.yml"
   workflow_dispatch:

@@ -31,7 +31,9 @@ target_compile_definitions(m3 PRIVATE d_m3HasGasMetering=1 d_m3MaxLinearMemoryPa
 if(CMAKE_C_COMPILER_ID MATCHES "^(GNU|Clang|AppleClang)$")
     target_compile_options(m3 PRIVATE -O2 -foptimize-sibling-calls)
 endif()
-target_sources(installed_mod_test PRIVATE "${components}/mod_loader/installed.cpp")
+target_sources(installed_mod_test PRIVATE "${root}/../core/mod/package.cpp"
+    "${root}/../host/runtime/mod_slots.cpp" "${root}/../host/runtime/installed_mod.cpp"
+    "${root}/../host/targets/esp_idf/mod_partitions.cpp")
 target_include_directories(installed_mod_test PRIVATE "${components}/mod_loader/tests/esp")
 target_link_libraries(installed_mod_test PRIVATE jtts m3 ZLIB::ZLIB)
 if(MSVC)
@@ -111,3 +113,12 @@ add_test(NAME package-drawer-screen COMMAND "${Python3_EXECUTABLE}" "${root}/too
 set_tests_properties(package-drawer-screen PROPERTIES FIXTURES_SETUP drawer_package)
 add_test(NAME drawer-screen COMMAND drawer_screen_test "${drawer_package}")
 set_tests_properties(drawer-screen PROPERTIES FIXTURES_REQUIRED drawer_package)
+
+add_executable(package_policy "${root}/../core/mod/package.cpp" "${root}/../core/mod/tests/package.cpp")
+target_compile_features(package_policy PRIVATE cxx_std_17)
+if(MSVC)
+    target_compile_options(package_policy PRIVATE /UNDEBUG)
+else()
+    target_compile_options(package_policy PRIVATE -UNDEBUG)
+endif()
+add_test(NAME package-policy COMMAND package_policy)

@@ -1,3 +1,4 @@
+#include "../../host/targets/esp_idf/mod_platform.hpp"
 #include "../.upstream/main/battery.hpp"
 #include "../sdk/include/stackchan/timezone.hpp"
 #include "gaze_tracking.hpp"
@@ -568,7 +569,7 @@ void stackchan_mod_start(board::Board& board) {
     else ESP_LOGE("stackchan", "Input task allocation failed");
     context.balloon = &balloon;
     context.camera = &camera::device(board::profile_for(board.kind()).has_camera);
-    static InstalledMod installed(context);
+    static InstalledMod installed(context, espIdfModPlatform());
     modReady.store(installed.start() == mod_loader::Installed::loaded);
     for (;;) {
         InputEvent event{};

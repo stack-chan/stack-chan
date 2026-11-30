@@ -14,6 +14,7 @@ struct BootReport {
     std::array<std::array<char, 72>, 2> reason{};
 };
 enum class Installed { empty, loaded, invalid };
+struct SlotReader;
 class Module {
 public:
     Module() = default;
@@ -27,7 +28,8 @@ public:
     const char* error() const { return error_.data(); }
 
 private:
-  friend Installed openInstalled(Module&, Dispatch, void*, StartCandidate, BootReport*);
+  friend Installed loadSlots(Module&, Dispatch, void*, StartCandidate, BootReport*, const SlotReader (&)[2],
+                             uint32_t (*)(const uint8_t*, size_t));
   bool fail(const char* reason);
   M3Environment* env_{};
   M3Runtime* runtime_{};

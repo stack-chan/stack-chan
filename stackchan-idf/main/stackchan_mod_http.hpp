@@ -1,14 +1,13 @@
 #pragma once
 #include "../sdk/include/stackchan/mod_abi.h"
-#include <esp_http_client.h>
 #include <cstdint>
 
+struct esp_http_client;
 class ModHttpStream {
-    esp_http_client_handle_t client_{};
-public:
-#if CONFIG_STACKCHAN_TRACE_PLAYBACK_RENDER
+    esp_http_client* client_{};
+
+  public:
     static bool receivingBody();
-#endif
     int32_t open(uint8_t* data, uint32_t size);
     int32_t read(uint8_t* data, uint32_t size);
     void close();

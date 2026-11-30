@@ -3,7 +3,9 @@ set(sources m3_bind m3_code m3_compile m3_core m3_deterministic m3_env m3_exec
     m3_function m3_info m3_module m3_parse m3_snapshot m3_validate m3_xxh64)
 list(TRANSFORM sources PREPEND "${m3}/")
 list(TRANSFORM sources APPEND ".c")
-idf_component_register(SRCS "mod_loader.cpp" "installed.cpp" ${sources}
+set(common "${CMAKE_CURRENT_LIST_DIR}/../../..")
+idf_component_register(SRCS "mod_loader.cpp" "${common}/core/mod/package.cpp"
+    "${common}/host/runtime/mod_slots.cpp" "${common}/host/targets/esp_idf/mod_partitions.cpp" ${sources}
     INCLUDE_DIRS "include" PRIV_INCLUDE_DIRS "${m3}" PRIV_REQUIRES esp_partition)
 target_compile_definitions(${COMPONENT_LIB} PRIVATE ESP32=1 M3_IN_IRAM=1
     d_m3HasGasMetering=1 d_m3MaxLinearMemoryPages=8 d_m3MaxNativeStack=16384)

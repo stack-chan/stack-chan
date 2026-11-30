@@ -1,0 +1,19 @@
+#include "mod_platform.hpp"
+#include "stackchan_usb_dock.hpp"
+#include <driver/usb_serial_jtag.h>
+#include <esp_rom_sys.h>
+#include <freertos/FreeRTOS.h>
+
+void stackchan_wifi_close();
+ModPlatform espIdfModPlatform() {
+    return {[](const char* line, size_t length) {
+                if (usb_serial_jtag_is_driver_installed() && usb_serial_jtag_is_connected() &&
+                    usb_serial_jtag_write_bytes(line, length, pdMS_TO_TICKS(100)) == int(length))
+                    return;
+                esp_rom_printf("%s", line);
+            },
+            [] {
+                stackchan::usb::closeDock();
+                stackchan_wifi_close();
+            }};
+}

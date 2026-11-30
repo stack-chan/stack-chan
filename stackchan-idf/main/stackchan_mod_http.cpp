@@ -1,11 +1,14 @@
 #include "stackchan_mod_http.hpp"
-#include <esp_crt_bundle.h>
 #include <cstring>
+#include <esp_crt_bundle.h>
+#include <esp_http_client.h>
 #include <string>
 #if CONFIG_STACKCHAN_TRACE_PLAYBACK_RENDER
 #include <atomic>
 namespace { std::atomic_bool receiving{}; }
 bool ModHttpStream::receivingBody() { return receiving.load(); }
+#else
+bool ModHttpStream::receivingBody() { return false; }
 #endif
 
 int32_t ModHttpStream::open(uint8_t* data, uint32_t size) {

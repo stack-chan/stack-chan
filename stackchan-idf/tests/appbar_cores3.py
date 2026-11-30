@@ -15,7 +15,7 @@ def wait_for(port, pattern, seconds=15):
             raise RuntimeError(line)
         if ("ui-lcd:" in line or "ui-pixel:" in line) and re.search(pattern, line):
             print(line, flush=True)
-            return
+            return line
     raise TimeoutError(f"No completed LCD frame matched {pattern}")
 
 

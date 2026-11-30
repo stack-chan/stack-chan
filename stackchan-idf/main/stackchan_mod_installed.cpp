@@ -8,6 +8,8 @@
 #include <chrono>
 #include <thread>
 #ifdef ESP_PLATFORM
+#include "../sdk/include/stackchan/preference_abi.h"
+int32_t stackchan_preference_call(uint32_t op, uint8_t *data, uint32_t size);
 #include <esp_rom_crc.h>
 #include <esp_timer.h>
 #include <freertos/FreeRTOS.h>
@@ -202,6 +204,10 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
     float gain{};
     auto& audio = ctx_.audio.speaker.runtime;
     switch (op) {
+#ifdef ESP_PLATFORM
+    case SC_PREF_GET: case SC_PREF_SET: case SC_PREF_DELETE: case SC_PREF_KEYS:
+        return stackchan_preference_call(op, data, size);
+#endif
     case SC_HAND: return ctx_.ui.setHandAnimation(text) ? SC_OK : SC_INVALID;
     case SC_PROP: return ctx_.ui.playHandProp(text) ? SC_OK : SC_INVALID;
     case SC_EFFECT: return ctx_.ui.addEffect(text) ? SC_OK : SC_INVALID;

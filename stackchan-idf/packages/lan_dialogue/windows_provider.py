@@ -191,6 +191,7 @@ class State:
 
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
+    timeout = 20
 
     def reply(self, code, text=""):
         body = text.encode("utf8")
@@ -380,7 +381,7 @@ def main():
     tls.load_cert_chain(args.tls/"server.pem",args.tls/"server-key.pem")
     with Service((args.bind,args.port),Handler) as service:
         service.state = State(args)
-        service.socket = tls.wrap_socket(service.socket,server_side=True)
+        service.socket = tls.wrap_socket(service.socket,server_side=True,do_handshake_on_connect=False)
         service.state.emit("listening",bind=args.bind,port=args.port,model=args.model,
                            stt="ReazonSpeech k2-v2" if args.reazonspeech else args.stt)
         if args.keep_model_loaded:

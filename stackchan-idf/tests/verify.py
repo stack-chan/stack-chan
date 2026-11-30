@@ -28,6 +28,15 @@ CASES = {
         "components/robot_io/servo_drivers.cpp",
         "../core/motion/neck_trajectory.cpp",
     ],
+    "http-server-listeners": [
+        "-Wno-attributes",
+        "-Wno-missing-field-initializers",
+        "-Isdk/include",
+        "-Itests/http_server/ports",
+        "tests/http_server/service.cpp",
+        "main/stackchan_mod_server.cpp",
+    ],
+    "http-server-mailbox": ["tests/server_mailbox.cpp"],
     "external-servos": [
         "components/robot_io/servo_packets.cpp",
         "components/robot_io/servo_drivers.cpp",

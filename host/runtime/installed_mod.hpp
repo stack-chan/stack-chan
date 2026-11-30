@@ -4,6 +4,7 @@
 #include "stackchan/mod_loader.hpp"
 #include "stackchan_koe.hpp"
 #include "stackchan_mod_http.hpp"
+#include "stackchan_mod_server.hpp"
 #include "stackchan_mp3.hpp"
 #include <chrono>
 #include <memory>
@@ -18,6 +19,8 @@ struct ModPlatform {
     void (*dnsPoll)(){};
     int32_t (*beaconCall)(uint32_t, uint8_t*, uint32_t){};
     int32_t (*rfidCall)(uint32_t, uint8_t*, uint32_t){};
+    int32_t (*serverCall)(ModServer&, uint32_t, uint8_t*, uint32_t){};
+    void (*closeServer)(ModServer&){};
 };
 class InstalledMod {
   public:
@@ -47,6 +50,7 @@ class InstalledMod {
     std::array<RegisteredAvatar, 4> avatars_{};
     ModHttpStream http_;
     ModHttpStream secondaryHttp_;
+    ModServer server_;
     std::unique_ptr<int16_t[]> pcmScratch_;
     size_t pcmCapacity_{};
     KoeSynth koe_;

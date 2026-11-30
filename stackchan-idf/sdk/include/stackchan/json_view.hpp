@@ -105,6 +105,23 @@ class JsonView {
 public:
     JsonView() = default;
     bool valid() const { return begin_ != nullptr; }
+    const char* data() const { return begin_; }
+    size_t size() const { return begin_ ? size_t(end_ - begin_) : 0; }
+    JsonView at(unsigned index) const {
+        if (!begin_ || *begin_ != '[')
+            return {};
+        auto p = begin_ + 1;
+        do {
+            space(p, end_);
+            auto b = p;
+            if (!value(p, end_, 0))
+                return {};
+            if (!index--)
+                return JsonView(b, p);
+            space(p, end_);
+        } while (take(p, end_, ','));
+        return {};
+    }
     static JsonView parse(const char *b, size_t n) {
         if (!b || !n)
             return {};

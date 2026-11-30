@@ -32,5 +32,9 @@ ModPlatform espIdfModPlatform() {
             stackchan::dnssd::active,
             stackchan::dnssd::poll,
             stackchan::ble::beaconCall,
-            stackchan::rfid::operation};
+            stackchan::rfid::operation,
+            [](ModServer& server, uint32_t op, uint8_t* data, uint32_t size) {
+                return server.call(op, data, size);
+            },
+            [](ModServer& server) { server.close(); }};
 }

@@ -11,6 +11,7 @@
 #include "../sdk/include/stackchan/wifi_setup_abi.h"
 #include "gaze_tracking.hpp"
 #include "main_event.hpp"
+#include "mod_server_json.hpp"
 #include "stackchan/balloon_model.hpp"
 #include "stackchan/drawer_model.hpp"
 #include "stackchan_camera.hpp"
@@ -639,6 +640,15 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
         std::memcpy(data, &request, sizeof(request));
         return SC_OK;
     }
+    case SC_SERVER_JSON_SELECT:
+        return modServerJson(data, size);
+    case SC_SERVER_ROUTE_RESERVE:
+    case SC_SERVER_OPEN:
+    case SC_SERVER_NEXT:
+    case SC_SERVER_REPLY:
+    case SC_SERVER_CLOSE:
+    case SC_SERVER_ADDRESS:
+        return platform_.serverCall ? platform_.serverCall(server_, op, data, size) : SC_UNAVAILABLE;
     case SC_TORQUE:
         if (!read(data,size,value) || value > 1) return SC_INVALID;
         if (!ctx_.motion) return SC_UNAVAILABLE;

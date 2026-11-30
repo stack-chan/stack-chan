@@ -127,6 +127,32 @@ else()
 endif()
 add_test(NAME wifi-setup COMMAND wifi_setup_test)
 
+add_executable(mcp_wasm_test "${root}/tests/http_server/mcp_wasm.cpp" "${root}/main/stackchan_mod_server.cpp"
+    "${components}/mod_loader/mod_loader.cpp")
+target_compile_features(mcp_wasm_test PRIVATE cxx_std_17)
+target_include_directories(mcp_wasm_test PRIVATE "${root}/tests/http_server/ports" "${root}/sdk/include"
+    "${components}/mod_loader/include" "${root}/.wasm3/source")
+target_link_libraries(mcp_wasm_test PRIVATE m3)
+if(MSVC)
+    target_compile_options(mcp_wasm_test PRIVATE /UNDEBUG)
+else()
+    target_compile_options(mcp_wasm_test PRIVATE -UNDEBUG)
+endif()
+foreach(package IN ITEMS mcp ai_stackchan_api)
+    add_test(NAME package-${package} COMMAND "${Python3_EXECUTABLE}" "${root}/tools/mod.py" build
+        "${root}/packages/${package}/mod.cpp" -o "${CMAKE_CURRENT_BINARY_DIR}/${package}.scmod")
+    set_tests_properties(package-${package} PROPERTIES FIXTURES_SETUP ${package}_package)
+endforeach()
+add_test(NAME mcp-wasm3 COMMAND mcp_wasm_test "${CMAKE_CURRENT_BINARY_DIR}/mcp.scmod" "${CMAKE_CURRENT_BINARY_DIR}/ai_stackchan_api.scmod")
+set_tests_properties(mcp-wasm3 PROPERTIES FIXTURES_REQUIRED "mcp_package;ai_stackchan_api_package")
+find_program(HTTP_SERVICE_NODE node)
+if(HTTP_SERVICE_NODE)
+    add_test(NAME http-services-loopback COMMAND "${HTTP_SERVICE_NODE}" "${root}/tests/http_services_loopback.mjs"
+        "${CMAKE_CURRENT_BINARY_DIR}/mcp.scmod" "${CMAKE_CURRENT_BINARY_DIR}/ai_stackchan_api.scmod")
+    set_tests_properties(http-services-loopback PROPERTIES FIXTURES_REQUIRED "mcp_package;ai_stackchan_api_package")
+endif()
+
+
 add_test(NAME installed-mod-boot-slots COMMAND "${Python3_EXECUTABLE}"
     "${CMAKE_CURRENT_LIST_DIR}/boot_slots.py" "$<TARGET_FILE:installed_mod_test>")
 

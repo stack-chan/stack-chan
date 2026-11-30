@@ -16,7 +16,11 @@ Status launch() {
 constexpr Mod mod{launch, nullptr, nullptr, nullptr};
 #else
 Status setup(StackchanContext& ctx) {
-    auto acquired = ctx.audio.speaker.runtime.acquire({100, 4096});
+    auto& audio = ctx.audio.speaker.runtime;
+    const auto tooLarge = audio.acquire({500, SC_AUDIO_MAX_BUFFER_BYTES + 1});
+    if (tooLarge.isOk() || tooLarge.error() != SC_LIMIT)
+        return Status::err(SC_INVALID);
+    auto acquired = audio.acquire({500, SC_AUDIO_MAX_BUFFER_BYTES});
     if (acquired.isErr())
         return acquired;
     ctx.face.setEmotion(Emotion::angry);

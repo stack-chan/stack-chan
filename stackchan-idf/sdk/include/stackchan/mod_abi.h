@@ -126,6 +126,7 @@ struct sc_face_motion_pose {
 struct sc_face_motion_tick { uint32_t interval_ms; struct sc_face_motion_pose pose; };
 struct sc_gaze { uint32_t eye; float x, y; };
 struct sc_color { uint8_t theme, r, g, b; };
+#define SC_AUDIO_MAX_BUFFER_BYTES 48000u
 struct sc_budget { uint32_t milliseconds, bytes; };
 // SC_AUDIO_READ / WRITE append mono int16_t samples after this header.
 struct sc_pcm { uint32_t sample_rate; };

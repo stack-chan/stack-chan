@@ -157,7 +157,8 @@ Status begin(StackchanContext& ctx) {
     else
         return Status::err(SC_UNAVAILABLE);
     auto& audio = ctx.audio.speaker.runtime;
-    auto status = audio.acquire({2000, 24000});
+    const uint32_t bufferBytes = worker.rateOut() > 24000u ? worker.rateOut() : 24000u;
+    auto status = audio.acquire({2000, bufferBytes});
     if (status.isErr()) {
         ctx.ui.showBalloon("マイクを利用できません");
         return status;

@@ -139,10 +139,14 @@ def measure_agent(peer, variant, signal_ms, send, wait):
         send(peer, "assistant_end")
     else:
         send(peer, "ping", ping_event={"event_id": 37})
+    measured_gaps = None
     heard_pong = False
     until = time.monotonic() + 12
     while time.monotonic() < until:
         data = peer.recv(timeout=10)
+        if isinstance(data, bytes):
+            measured_gaps = struct.unpack("<II", data)
+            continue
         if json.loads(data).get("type") == "pong":
             heard_pong = True
         if mic(data):
@@ -162,4 +166,8 @@ def measure_agent(peer, variant, signal_ms, send, wait):
         f"RESULT {variant} source={frames} tail={rate // 4} submitted={submitted} mixer={mixer} peak={peak} underruns={underruns}",
         flush=True,
     )
+    if measured_gaps is not None:
+        count, longest = measured_gaps
+        assert count == underruns
+        print(f"mixer_underruns={count} longest_gap_us={longest}", flush=True)
     assert submitted == expected and abs(mixer - round(expected * 48000 / rate)) <= 2 and peak > 0

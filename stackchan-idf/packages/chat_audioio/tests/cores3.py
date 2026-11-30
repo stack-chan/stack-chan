@@ -378,6 +378,16 @@ def build(args):
         if args.threshold
         else "return stackchan::dispatch(def,e);"
     )
+    if args.threshold in ("gemini", "hume", "eleven"):
+        ack = (
+            "const bool wasPlaying=phase==Phase::speaker;"
+            + ack.removesuffix("return rc;")
+            + (
+                "if(wasPlaying&&phase==Phase::microphone&&rc==SC_OK){auto s=stackchan::voice::AudioRuntime{}.playbackStats();"
+                "if(s.isOk()){const uint32_t m[]={s.value().underruns,s.value().longest_gap_us};"
+                "stackchan::websocket::sendBinary({reinterpret_cast<const uint8_t*>(m),sizeof(m)});}}return rc;"
+            )
+        )
     root = Path(__file__).resolve().parents[3]
     with tempfile.TemporaryDirectory() as directory:
         source = Path(directory) / "fixture.cpp"

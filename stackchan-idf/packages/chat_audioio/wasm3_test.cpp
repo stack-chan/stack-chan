@@ -202,10 +202,16 @@ struct Host {
         case SC_WS_SEND_TEXT:
             h.sent.emplace_back(reinterpret_cast<char*>(p), n);
             break;
-        case SC_AUDIO_ACQUIRE:
+        case SC_AUDIO_ACQUIRE: {
+            sc_budget budget{};
+            assert(n == sizeof(budget));
+            std::memcpy(&budget, p, n);
+            const unsigned rate = h.hume ? 48000u : h.deepgram || h.eleven ? 16000u : 24000u;
+            assert(budget.bytes >= rate && budget.milliseconds >= 500);
             assert(!h.audio);
             h.audio = true;
             break;
+        }
         case SC_AUDIO_INPUT:
             assert(h.audio);
             h.mic = u32();

@@ -651,7 +651,7 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
         if (audioOwned_) return SC_BUSY;
         sc_budget budget;
         if (!read(data,size,budget) || !budget.bytes || !budget.milliseconds) return SC_INVALID;
-        if (budget.bytes > 24000) return SC_LIMIT;
+        if (budget.bytes > SC_AUDIO_MAX_BUFFER_BYTES) return SC_LIMIT;
         auto code = status(audio.acquire({budget.milliseconds,budget.bytes}));
         audioOwned_ = code == SC_OK;
 #if CONFIG_STACKCHAN_TRACE_PLAYBACK_RENDER

@@ -74,7 +74,8 @@ async function launch(file, options={}) {
             case 4: emotions.push(get(0));return 0;
             case 415: effects.push(cstring(8,40));return 0;
             case 3: effects.push(text(0,size));return 0;
-            case 10: spoken.push(text(0,size));return 0;
+            case 103: spoken.push(text(4,size-4));return 0;
+            case 11: case 16: case 104: case 102: return 0;
             case 120: bytes.fill(0);return 0;
             case 90: {
                 const val=prefs.get(cstring(0,16)+'.'+cstring(16,16));

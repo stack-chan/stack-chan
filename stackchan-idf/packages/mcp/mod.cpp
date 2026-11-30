@@ -1,3 +1,4 @@
+#include "stackchan/koe.hpp"
 #include "stackchan/mcp_server.hpp"
 namespace {
 using namespace stackchan;
@@ -40,7 +41,7 @@ void setEmotion(StackchanContext& ctx, WebJson args, Buffer<2048>& message) {
 void speak(StackchanContext& ctx, WebJson args, Buffer<2048>& message) {
     if (!argument.decode(args.field("message")) || !argument.text().size)
         message.append("Error: Message is required and must be a string");
-    else if (ctx.audio.say(argument.text()).isErr())
+    else if (voice::speakJapanese(ctx.audio.speaker, argument.text()).isErr())
         message.append("Error speaking message");
     else {
         message.append("Robot said: \"");

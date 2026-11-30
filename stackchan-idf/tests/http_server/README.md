@@ -1,0 +1,9 @@
+# Test the HTTP MODs on a CoreS3
+
+Install one MOD at a time on a CoreS3 with Wi-Fi, the Stack-chan voice dictionary and the HTTP-enabled C++ host. Run the following commands from `stackchan-idf`. Replace BOARD and PC with their private LAN IPv4 addresses. The speaker will play Japanese text. The tests use expressions, the speaker and Wi-Fi. The tests leave the microphone and servo idle.
+
+* Install the ordinary MCP MOD and configure its `mcp.token` string preference. Supply the same token to the test process using the `STACKCHAN_MCP_TOKEN` environment variable. Run `python tests/http_server/device.py mcp --board BOARD`. This checks health, authentication, initialization, tool discovery, facial expression and speech.
+* Install the ordinary AI MOD and run `python tests/http_server/device.py ai --board BOARD`. This checks the root, face, speech and reserved administration routes. This mode sends no chat request.
+* To exercise chat, build the credential-free LAN variant with `python tests/http_server/device.py build-fixture --bind PC -o ai-local.scmod`. Install that package and run `python tests/http_server/device.py concurrent --board BOARD --bind PC`. The board needs access to TCP port 8517 on the PC. The test checks the board's fixture endpoint before sending chat. The PC holds a Responses-compatible reply while sending a duplicate chat to the board. Both the normal and HTTP 503 trials must return one busy reply and call the provider once. A third independent chat must succeed.
+
+The Japanese test sentence is 「今日は晴れです。テストします。」. The native wasm3 test runs the actual dictionary, synthesizer and guest, then checks for nonzero PCM and release of the speaker lease. The device HTTP test checks the reply after on-device playback. Neither test measures sound acoustically. The PC provider returns a fixed sentence. This validates response decoding and playback independently of an external account, model and TLS service.

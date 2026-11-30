@@ -132,6 +132,11 @@ add_executable(mcp_wasm_test "${root}/tests/http_server/mcp_wasm.cpp" "${root}/m
 target_compile_features(mcp_wasm_test PRIVATE cxx_std_17)
 target_include_directories(mcp_wasm_test PRIVATE "${root}/tests/http_server/ports" "${root}/sdk/include"
     "${components}/mod_loader/include" "${root}/.wasm3/source")
+set(web_voice "${root}/../firmware/vendor/stackchan-voice")
+target_sources(mcp_wasm_test PRIVATE "${root}/main/stackchan_dictionary.cpp"
+    "${web_voice}/src/aqk2r_compat.c" "${web_voice}/src/aq_synth.c")
+target_include_directories(mcp_wasm_test PRIVATE "${web_voice}/include")
+target_compile_definitions(mcp_wasm_test PRIVATE STACKCHAN_TEST_DICTIONARY="${web_voice}/data/stackchan-ja.aqd")
 target_link_libraries(mcp_wasm_test PRIVATE m3)
 if(MSVC)
     target_compile_options(mcp_wasm_test PRIVATE /UNDEBUG)

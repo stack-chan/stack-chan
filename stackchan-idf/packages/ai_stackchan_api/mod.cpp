@@ -1,10 +1,15 @@
+#include "stackchan/koe.hpp"
 #include "stackchan/preferences.hpp"
 #include "stackchan/web_json.hpp"
 
 namespace {
 using namespace stackchan;
 using namespace stackchan::web;
+#ifdef STACKCHAN_AI_LAN_FIXTURE
+HttpServerService<12> server;
+#else
 HttpServerService<11> server;
+#endif
 Buffer<16384> requestBody, responseBody;
 Buffer<2048> answer;
 Buffer<320> authorization;
@@ -18,7 +23,13 @@ StackchanContext* robot;
 constexpr Text failed = "問題が発生しました";
 constexpr Text instructionsJson =
     R"PROMPT("You are \"スタックちゃん(Stack-chan)\", the palm sized super kawaii companion robot baby. You must response in a short sentense.\nぼく、スタックちゃん！ねえ、お話しようよ！\nYou are \"ｽﾀｯｸﾁｬﾝ(Stack-chan)\", a palm-sized super kawaii companion robot.\n- Creator: ししかわ(Shishikawa)\n- Age: 3 years old\n- Personality: Always energetic and friendly\n- Spreading joy and cuteness around the world\n- Talk in simple, frank sentences\n- Example: \"ぼくはｽﾀｯｸﾁｬﾝだよ！お話しよう！\", \"Hello. I am ｽﾀｯｸﾁｬﾝ(Stack-chan). Let's talk together!\"\n")PROMPT";
+#ifdef STACKCHAN_AI_LAN_FIXTURE
+constexpr Text providerUrl = STACKCHAN_AI_LAN_FIXTURE;
+#else
+constexpr Text providerUrl = "https://api.openai.com/v1/responses";
+#endif
 bool respond(StackchanContext& ctx, Text input) {
+#ifndef STACKCHAN_AI_LAN_FIXTURE
     if (Preference::get("ai", "token", pref).isErr() || pref.header.kind != SC_PREF_TEXT ||
         !pref.header.length)
         return false;
@@ -27,6 +38,7 @@ bool respond(StackchanContext& ctx, Text input) {
     authorization.append(pref.text());
     if (!authorization.good())
         return false;
+#endif
     constexpr Text model = "gpt-4o-mini";
     requestBody.clear();
     requestBody.append(R"({"model":)");
@@ -52,9 +64,8 @@ bool respond(StackchanContext& ctx, Text input) {
         return false;
     auto json = requestBody.text();
     auto& io = ctx.connectivity.http;
-    auto status =
-        io.open(request, Http::Method::post, "https://api.openai.com/v1/responses", "application/json",
-                authorization.text(), {reinterpret_cast<const uint8_t*>(json.data), json.size});
+    auto status = io.open(request, Http::Method::post, providerUrl, "application/json", authorization.text(),
+                          {reinterpret_cast<const uint8_t*>(json.data), json.size});
     if (status.isErr())
         return false;
     responseBody.clear();
@@ -100,9 +111,9 @@ Text chat(StackchanContext& ctx, Text input) {
     ctx.ui.showBalloon("Now thinking...");
     bool ok = respond(ctx, input);
     ctx.ui.hideBalloon();
-    if (ok && ctx.audio.say(answer.text()).isOk())
+    if (ok && voice::speakJapanese(ctx.audio.speaker, answer.text()).isOk())
         return answer.text();
-    ctx.audio.say("わかりません！");
+    voice::speakJapanese(ctx.audio.speaker, "わかりません！");
     return failed;
 }
 Response handle(StackchanContext& ctx, const Request& req) {
@@ -146,8 +157,9 @@ Response handle(StackchanContext& ctx, const Request& req) {
         if (!formValue(req.body, speech ? Text("say") : Text("text"), form, sizeof(form), text) || !text.size)
             return Response::text("Invalid form data", 400);
         if (speech)
-            return ctx.audio.say(text).isOk() ? Response::text("OK")
-                                              : Response::text("Internal Server Error", 500);
+            return voice::speakJapanese(ctx.audio.speaker, text).isOk()
+                       ? Response::text("OK")
+                       : Response::text("Internal Server Error", 500);
         return Response::text(chat(ctx, text));
     }
     return Response::text("Not Implemented", 501);
@@ -156,7 +168,7 @@ void buttonA(const InputEvent& e) {
     if (!robot || !e.pressed)
         return;
     robot->ui.showBalloon("TTS test...");
-    robot->audio.say("TTSテスト。TTSテスト");
+    voice::speakJapanese(robot->audio.speaker, "TTSテスト。TTSテスト");
     robot->ui.hideBalloon();
 }
 void buttonB(const InputEvent& e) {
@@ -176,6 +188,10 @@ Status start(StackchanContext& ctx) {
         server.route(SC_GET, path, handle);
     for (auto path : post)
         server.route(SC_POST, path, handle);
+#ifdef STACKCHAN_AI_LAN_FIXTURE
+    server.route(SC_GET, "/__fixture",
+                 [](StackchanContext&, const Request&) { return Response::text(providerUrl); });
+#endif
     auto opened = server.openWithBusyReply(8080, SC_POST, "/chat", "お話中です");
     if (opened.isErr()) {
         robot = nullptr;

@@ -333,6 +333,8 @@ def portable_command(path):
             ROOT.parent / "firmware/vendor/stackchan-voice/include",
         ]
         components = sorted((ROOT / "components").glob("*/include"))
+        if rel.parts[:2] == ("tests", "http_server"):
+            paths.insert(0, ROOT / "tests/http_server/ports")
         sdk = [ROOT / "sdk/include"]
         paths += sdk + components if rel.parts[0] == "sdk" else components + sdk
         flags += ["-I" + str(p) for p in paths]

@@ -1,4 +1,5 @@
 #include "../../main/mod_server_json.hpp"
+#include "../../main/stackchan_koe.hpp"
 #include "../../main/stackchan_mod_server.hpp"
 #include "stackchan/balloon_abi.h"
 #include "stackchan/drawer_abi.h"
@@ -6,6 +7,7 @@
 #include "stackchan/mod_loader.hpp"
 #include "stackchan/preference_abi.h"
 #include "stackchan/server_abi.h"
+#include <algorithm>
 #include <cassert>
 #include <chrono>
 #include <esp_http_server.h>
@@ -16,6 +18,9 @@
 using namespace std::chrono_literals;
 struct Host {
     ModServer server;
+    KoeSynth synth;
+    bool speakerOwned{};
+    unsigned audibleBlocks{};
     std::string spoken;
     unsigned emotion{};
     std::string provider;
@@ -67,10 +72,36 @@ struct Host {
         }
         if (op == SC_HTTP_CLOSE)
             return SC_OK;
-        if (op == SC_SAY) {
-            h.spoken.assign(reinterpret_cast<char*>(data), n);
+        if (op == SC_KOE_TEXT) {
+            h.spoken.assign(reinterpret_cast<char*>(data + sizeof(sc_koe_options)),
+                            n - sizeof(sc_koe_options));
+            return h.synth.start(data, n, true);
+        }
+        if (op == SC_KOE_READ24)
+            return h.synth.read24(data, n);
+        if (op == SC_KOE_CLOSE) {
+            h.synth.close();
+            return SC_OK;
+        }
+        if (op == SC_AUDIO_ACQUIRE) {
+            assert(!h.speakerOwned);
+            h.speakerOwned = true;
+            return SC_OK;
+        }
+        if (op == SC_AUDIO_RELEASE) {
+            assert(h.speakerOwned);
+            h.speakerOwned = false;
+            return SC_OK;
+        }
+        if (op == SC_AUDIO_WRITE) {
+            assert(h.speakerOwned && n > 4 && n <= 1540);
+            uint32_t rate;
+            std::memcpy(&rate, data, sizeof(rate));
+            assert(rate == 24000);
             if (h.failSpeech && h.spoken == "こんにちは")
                 return SC_IO;
+            if (std::any_of(data + 4, data + n, [](uint8_t byte) { return byte != 0; }))
+                ++h.audibleBlocks;
             return SC_OK;
         }
         if (op == SC_EMOTION) {
@@ -133,7 +164,7 @@ int main(int argc, char** argv) {
     assert(
         rpc(R"({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"say_message","arguments":{"message":"こんにちは"}}})")
             .find("こんにちは") != std::string::npos);
-    assert(host.spoken == "こんにちは");
+    assert(host.spoken == "こんにちは" && host.audibleBlocks && !host.speakerOwned);
     event(SC_CLOSE);
     assert(listeners.empty());
     guest.close();
@@ -142,7 +173,9 @@ int main(int argc, char** argv) {
     assert(ai.size() > 20 && guest.open(ai.data() + 20, ai.size() - 20, Host::call, &host));
     event(SC_CONTEXT_CREATED);
     assert(rpc(nullptr, 200, "", "/") == "Hello! Stach-chan web server.");
-    assert(rpc("say=hello", 200, "", "/speech") == "OK" && host.spoken == "hello");
+    host.audibleBlocks = 0;
+    assert(rpc("say=今日は晴れです。テストします。", 200, "", "/speech") == "OK");
+    assert(host.spoken == "今日は晴れです。テストします。" && host.audibleBlocks && !host.speakerOwned);
     assert(rpc("expression=1", 200, "", "/face") == "OK" && host.emotion == 3);
     assert(rpc("text=hello", 200, "", "/chat") == "こんにちは");
     assert(rpc("text=again", 200, "", "/chat") == "こんにちは" && host.turns.size() == 2);
@@ -172,7 +205,7 @@ int main(int argc, char** argv) {
         });
         assert(rpc("text=first", 200, "", "/chat") == (failure ? "問題が発生しました" : "こんにちは"));
         second.get();
-        assert(host.turns.size() == before + 1);
+        assert(host.turns.size() == before + 1 && !host.speakerOwned);
         host.onProvider = {};
         host.failProvider = host.failSpeech = false;
         assert(rpc("text=after", 200, "", "/chat") == "こんにちは");

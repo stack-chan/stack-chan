@@ -648,7 +648,9 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
     case SC_SERVER_REPLY:
     case SC_SERVER_CLOSE:
     case SC_SERVER_ADDRESS:
-        return platform_.serverCall ? platform_.serverCall(server_, op, data, size) : SC_UNAVAILABLE;
+        if (platform_.serverCall)
+            return platform_.serverCall(server_, op, data, size);
+        return SC_UNAVAILABLE;
     case SC_TORQUE:
         if (!read(data,size,value) || value > 1) return SC_INVALID;
         if (!ctx_.motion) return SC_UNAVAILABLE;

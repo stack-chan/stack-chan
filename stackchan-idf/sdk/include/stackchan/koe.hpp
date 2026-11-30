@@ -33,4 +33,28 @@ public:
     }
     void close() const { stackchan_call(SC_KOE_CLOSE, nullptr, 0); }
 };
+inline Status speakJapanese(Speaker speaker, Text text) {
+    StackchanVoice voice;
+    auto result = speaker.runtime.acquire({100, 2048});
+    if (result.isErr())
+        return result;
+    result = voice.say(text);
+    if (result.isOk()) {
+        MonoPcm<3 * SC_KOE_FRAME> block;
+        block.sampleRate = 24000;
+        while (result.isOk()) {
+            auto count = voice.read24(block.samples, 3 * SC_KOE_FRAME);
+            if (count.isErr()) {
+                result = Status::err(count.error());
+                break;
+            }
+            if (!count.value())
+                break;
+            result = speaker.write(block, count.value());
+        }
+        voice.close();
+    }
+    auto released = speaker.runtime.release();
+    return result.isErr() ? result : released;
+}
 }

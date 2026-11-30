@@ -8,7 +8,7 @@
 #include <string>
 #include <vector>
 
-enum httpd_method_t { HTTP_GET, HTTP_POST, HTTP_PUT, HTTP_PATCH, HTTP_DELETE };
+enum httpd_method_t : uint8_t { HTTP_GET, HTTP_POST, HTTP_PUT, HTTP_PATCH, HTTP_DELETE };
 using esp_err_t = int;
 constexpr auto ESP_OK = 0, ESP_FAIL = -1;
 struct httpd_req_t {

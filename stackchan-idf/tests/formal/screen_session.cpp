@@ -9,7 +9,7 @@ struct Display {
     uint32_t current{}, next{1}, text{};
     uint32_t currentMain() const { return current; }
     bool widgetButton(uint32_t id, uint16_t node) const { return id && id == current && node == 1; }
-    bool widgetSlider(uint32_t, uint16_t) const { return false; }
+    bool widgetSlider(uint32_t id, uint16_t node) const { return id && id == current && node == 2; }
 } display;
 bool failOpen{}, failCurrent{}, failWrite{};
 unsigned callbacks{}, closes{};
@@ -28,6 +28,14 @@ void tap(void*, MainScreenHandle handle, WidgetHandle) {
 }
 void timeout(void*, MainScreenHandle handle) {
     draw(handle, "t");
+}
+void pixelScroll(void*, MainScreenHandle handle, int delta) {
+    assert(delta == -239 || delta == 239);
+    draw(handle, "p");
+}
+void slide(void*, MainScreenHandle handle, WidgetHandle node, unsigned value, bool released) {
+    assert(node.session == handle.session && node.id == 2 && value <= 100);
+    draw(handle, released ? "r" : "d");
 }
 } // namespace
 extern "C" int32_t stackchan_call(uint32_t op, void* bytes, uint32_t) {
@@ -70,6 +78,8 @@ int main() {
     screen.onTouch = touch;
     screen.onTap = tap;
     screen.onTimeout = timeout;
+    screen.onSlide = slide;
+    screen.onPixelScroll = pixelScroll;
     const auto first = ctx.ui.setMain(screen);
     assert(first.isOk());
     const auto obsolete = first.value().session;
@@ -86,10 +96,13 @@ int main() {
     assert(current && current != obsolete && closes == 1);
     for (unsigned i = 0; i < 3; ++i) {
         const bool stale = nondet_uint() == 0;
-        const auto kind = nondet_uint() % 3;
+        const auto kind = nondet_uint() % 6;
+        const auto slider = SC_WIDGET_SLIDE_BASE + (2u << 8) + (kind == 5 ? 128u : 0u) + nondet_uint() % 101;
         const auto event = kind == 0   ? uint32_t(SC_MAIN_TOUCH_BASE)
                            : kind == 1 ? uint32_t(SC_WIDGET_TIMEOUT)
-                                       : uint32_t(SC_WIDGET_TAP_BASE + 1);
+                           : kind == 2 ? uint32_t(SC_WIDGET_TAP_BASE + 1)
+                           : kind == 3 ? uint32_t(SC_WIDGET_PIXEL_SCROLL_ZERO + (nondet_uint() % 2 ? -239 : 239))
+                                       : slider;
         failCurrent = nondet_uint() == 0;
         failWrite = nondet_uint() == 0;
         const auto before = display.text, delivered = callbacks;
@@ -101,11 +114,17 @@ int main() {
                 assert(unchanged && "Stale touch reached replacement");
             else if (kind == 1)
                 assert(unchanged && "Stale timer reached replacement");
-            else
+            else if (kind == 2)
                 assert(unchanged && "Stale button reached replacement");
+            else if (kind == 3)
+                assert(unchanged && "Stale pixel scroll reached replacement");
+            else if (kind == 4)
+                assert(unchanged && "Stale slider move reached replacement");
+            else
+                assert(unchanged && "Stale slider release reached replacement");
         } else {
             assert(callbacks == delivered + 1);
-            assert(display.text == (failWrite ? before : uint32_t(kind == 0 ? 'x' : kind == 1 ? 't' : 'b')));
+            assert(display.text == (failWrite ? before : uint32_t("xtbpdr"[kind])));
         }
         assert(display.current == current && closes == 1);
     }

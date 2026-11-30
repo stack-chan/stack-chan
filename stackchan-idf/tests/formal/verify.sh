@@ -96,21 +96,26 @@ PY
         expect_violation audio-control 'Conversation can still record' audio_preview.cpp 330
         expect_violation camera-control 'Failed close must retain' camera_frame.cpp 4
         expect_violation rollback-control '!second.live' scope.cpp 4
-        for event in touch timer; do
+        for event in touch timer 'pixel scroll' 'slider release'; do
             python3 - "$clean/main/main_event.hpp" "$project/main/main_event.hpp" "$event" <<'PY'
 from pathlib import Path
 import sys
 source, target = map(Path, sys.argv[1:3])
 text = source.read_text()
-old = "owner != drawer->currentMain()"
+event = sys.argv[3]
+old = "owner != drawer->currentMain()" if event != "slider release" else "drawer->widgetSlider(owner, id)"
 if text.count(old) != 1:
     sys.exit("Review source-session check in main_event.hpp")
-guard = "!touch" if sys.argv[3] == "touch" else "event != SC_WIDGET_TIMEOUT"
-target.write_text(text.replace(old, f"({old} && {guard})"))
+if event == "slider release":
+    changed = "drawer->widgetSlider((event & 128) ? drawer->currentMain() : owner, id)"
+else:
+    guard = {"touch": "!touch", "timer": "event != SC_WIDGET_TIMEOUT", "pixel scroll": "!scroll"}[event]
+    changed = f"({old} && {guard})"
+target.write_text(text.replace(old, changed))
 PY
             expect_violation "screen-$event-control" "Stale $event reached replacement" screen_session.cpp 4
         done
-        echo 'Detected all five injected defects.'
+        echo 'Detected all seven injected defects.'
         ;;
     *) echo "Usage: $0 [check|controls]" >&2; exit 2 ;;
 esac

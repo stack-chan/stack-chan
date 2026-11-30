@@ -170,7 +170,7 @@ int main(int argc, char** argv) {
         auto currentLabel = [&] {
             const auto screen = drawer.snapshot();
             expression::WidgetTree tree{};
-            assert(drawer.copyWidgets(screen.mainSession, screen.widgetRevision, tree) && tree.count == 2);
+            assert(drawer.copyWidgets(screen.mainSession, screen.widgetRevision, tree) && tree.count == 4);
             return std::string(tree.nodes[0].text);
         };
         auto first = drawer.currentMain();
@@ -178,15 +178,31 @@ int main(int argc, char** argv) {
         assert(currentLabel() == "Ready");
         mod.touchEnded(SC_WIDGET_TAP_BASE + 2, first);
         assert(currentLabel() == "Hello!" && mod.timerDelayMs());
+        constexpr auto draft = SC_WIDGET_SLIDE_BASE + (3u << 8) + 75;
+        constexpr auto release = draft + 128;
+        constexpr auto scroll = SC_WIDGET_PIXEL_SCROLL_ZERO - 9;
+        mod.touchEnded(draft, first);
+        assert(currentLabel() == "Draft");
         mod.touchEnded();
         const auto second = drawer.currentMain();
         assert(second != first && currentLabel() == "Ready" && !mod.timerDelayMs());
+        auto discardDrag = [&](uint32_t stale) {
+            for (auto event : {uint32_t(scroll), draft, release}) {
+                mod.touchEnded(event, stale);
+                assert(currentLabel() == "Ready");
+            }
+        };
+        discardDrag(first);
         mod.touchEnded(SC_WIDGET_TAP_BASE + 2, first);
         mod.touchEnded(SC_WIDGET_TIMEOUT, first);
         assert(currentLabel() == "Ready");
         std::this_thread::sleep_for(std::chrono::milliseconds(60));
         mod.fireTimer();
         assert(currentLabel() == "Ready");
+        mod.touchEnded(scroll, second);
+        assert(currentLabel() == "Scroll");
+        mod.touchEnded(release, second);
+        assert(currentLabel() == "Released");
         mod.touchEnded(SC_WIDGET_TAP_BASE + 2, second);
         assert(currentLabel() == "Hello!");
         std::this_thread::sleep_for(std::chrono::milliseconds(60));
@@ -196,6 +212,7 @@ int main(int argc, char** argv) {
         assert(mod.timerDelayMs());
         assert(mod.start() == mod_loader::Installed::loaded);
         assert(drawer.currentMain() != second && !mod.timerDelayMs());
+        discardDrag(second);
         mod.touchEnded(SC_WIDGET_TAP_BASE + 2, second);
         mod.touchEnded(SC_WIDGET_TIMEOUT, second);
         std::this_thread::sleep_for(std::chrono::milliseconds(60));

@@ -1,4 +1,5 @@
 #include "stackchan/drawer_model.hpp"
+#include "../../sdk/include/stackchan/chat_audioio_abi.h"
 #include "drawer_glyph.hpp"
 #include "stackchan/round_rect.hpp"
 #include <algorithm>
@@ -141,6 +142,35 @@ void contentText(Surface s, std::string_view text) {
     }
 }
 
+extern "C" const uint8_t _binary_task_indicator_bin_start[];
+void drawChatIndicator(Surface surface, const DrawerSnapshot& state) {
+    if (state.chatState != SC_CHAT_UI_CONNECTING || !state.appBarVisible)
+        return;
+    for (int y = 0; y < 16; ++y)
+        for (int x = 0; x < 16; ++x) {
+            unsigned a = _binary_task_indicator_bin_start[y * 64 + state.chatSpinner * 16 + x] >> 4;
+            if (!a)
+                continue;
+            unsigned blend = (a << 1) | (a >> 3);
+            auto mix = [blend](unsigned bg, unsigned fg) {
+                return (bg * (31 - blend) + fg * blend + 15) / 31;
+            };
+            rect(surface, 60 + x, 14 + y, 1, 1,
+                 uint16_t((mix(4, 31) << 11) | (mix(9, 63) << 5) | mix(5, 31)));
+        }
+}
+void drawChatMeter(Surface surface, const DrawerSnapshot& state) {
+    if (state.chatState != SC_CHAT_UI_SPEAKING || state.appBarVisible)
+        return;
+    constexpr uint16_t mic[]{0x0000, 0x03c0, 0x07e0, 0x07e0, 0x07e0, 0x07e0, 0x17e8, 0x17e8,
+                             0x17e8, 0x17e8, 0x13c8, 0x0810, 0x07e0, 0x0180, 0x07e0, 0x0000};
+    for (int y = 0; y < 16; ++y)
+        for (int x = 0; x < 16; ++x)
+            if (mic[y] & (1u << x))
+                rect(surface, 8 + x, 14 + y, 1, 1, 0xffff);
+    rect(surface, 28, 14, 4, 16, 0x2965);
+    rect(surface, 28, 30 - state.chatMeter, 4, state.chatMeter, 0x4d6a);
+}
 void drawFaceBar(Surface s, const DrawerSnapshot& state) {
     if (s.originY >= 44 || s.originY + s.height <= 0) return;
     rect(s, 0, 0, 320, 44, 0x2125);
@@ -181,6 +211,7 @@ void drawFaceBar(Surface s, const DrawerSnapshot& state) {
                     rect(s, x + int(col * 2), 10 + int(y * 2), 2, 2, 0xffff);
         x += int(glyph.width() * 2);
     }
+    drawChatIndicator(s, state);
     if (state.appCount)
         drawDrawerIcon(s, "apps", {238, 6});
     drawDrawerIcon(s, "menu", {282, 6});
@@ -195,6 +226,7 @@ void drawScreen(Surface s, const DrawerSnapshot& state) {
         return;
     }
     if (state.screen == ScreenKind::face) {
+        drawChatMeter(s, state);
         if (state.appBarVisible)
             drawFaceBar(s, state);
         return;
@@ -400,6 +432,10 @@ bool DrawerModel::removeDrawerButton(std::string_view key) {
     return true;
 }
 void DrawerModel::reveal() {
+    if (!state_.appBarVisible && state_.chatState == SC_CHAT_UI_CONNECTING) {
+        chatConnectAt_ = now_;
+        state_.chatSpinner = 0;
+    }
     if (state_.fullScreen)
         return;
     state_.appBarVisible = true;
@@ -425,6 +461,8 @@ void DrawerModel::returnToFace() {
 void DrawerModel::tick(uint64_t ms) {
     std::lock_guard guard(lock_);
     now_ = ms;
+    if (state_.chatState == SC_CHAT_UI_CONNECTING)
+        state_.chatSpinner = uint8_t(((ms - chatConnectAt_) / 250) % 4);
     if (drawerTimeline_) {
         sc_timeline_sample sample{};
         if (timelines.read(animation::Owner::host, drawerTimeline_, 0, sample)) {
@@ -444,6 +482,15 @@ void DrawerModel::tick(uint64_t ms) {
 int DrawerModel::batteryPercent() const {
     std::lock_guard guard(lock_);
     return state_.batteryPercent;
+}
+void DrawerModel::setChatStatus(uint32_t state, uint32_t level) {
+    std::lock_guard guard(lock_);
+    if (state == SC_CHAT_UI_CONNECTING && state_.chatState != SC_CHAT_UI_CONNECTING) {
+        chatConnectAt_ = now_;
+        state_.chatSpinner = 0;
+    }
+    state_.chatState = uint8_t(state);
+    state_.chatMeter = uint8_t((std::min(level, 2000u) * 16 + 1000) / 2000);
 }
 void DrawerModel::setStatus(int hour, int minute, int batteryPercent) {
     std::lock_guard guard(lock_);
@@ -857,6 +904,7 @@ bool DrawerModel::ownsFaceButton(uint32_t token) const {
 }
 void DrawerModel::reset() {
     std::lock_guard guard(lock_);
+    state_.chatState = state_.chatMeter = state_.chatSpinner = 0;
     state_.count = state_.appCount = 0;
     state_.items = {};
     state_.drawerPage = -1;

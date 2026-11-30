@@ -48,6 +48,7 @@ struct DrawerSnapshot {
     ScreenKind screen = ScreenKind::face;
     int scroll = 0, pressed = -1, listScroll = 0, listPressed = -1;
     int hour = -1, minute = -1, batteryPercent = -1;
+    uint8_t chatState{}, chatMeter{}, chatSpinner{};
     bool opened = false;
     bool appBarVisible = true;
     FaceBarButton pressedBarButton{};
@@ -90,6 +91,7 @@ class DrawerModel {
     void replaceDrawerButton(unsigned row, const sc_drawer_button& button);
     void activateDrawerRow(unsigned row, DrawerHit& hit);
     bool touching_ = false, dragged_ = false, clockStarted_ = false;
+    uint64_t chatConnectAt_{};
     uint64_t now_ = 0, hideAt_ = 0;
     Target target(int x, int y) const;
     int launcherRow(int x,int y) const;
@@ -131,6 +133,7 @@ class DrawerModel {
     void tick(uint64_t monotonicMs);
     Locale locale() const { std::lock_guard guard(lock_); return state_.locale; }
     void setLocale(Locale locale) { std::lock_guard guard(lock_); state_.locale=locale; }
+    void setChatStatus(uint32_t state, uint32_t inputLevel);
     void setStatus(int hour, int minute, int batteryPercent);
     int batteryPercent() const;
     bool registerMiniApp(const void *data, size_t size);

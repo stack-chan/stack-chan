@@ -293,6 +293,16 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
         value=unsigned(ctx_.drawer->locale());
         std::memcpy(data,&value,sizeof(value));
         return SC_OK;
+    case SC_CHAT_UI: {
+        sc_chat_ui state{};
+        if (!ctx_.drawer || size != sizeof(state))
+            return SC_INVALID;
+        std::memcpy(&state, data, sizeof(state));
+        if (state.state > SC_CHAT_UI_WAITING || state.input_level > 32768)
+            return SC_INVALID;
+        ctx_.drawer->setChatStatus(state.state, state.input_level);
+        return SC_OK;
+    }
     case SC_CHAT_OPENAI_ENCODE:
         return stackchan::chat_audioio::openAIEncode(data, size);
     case SC_CHAT_OPENAI_EVENT:

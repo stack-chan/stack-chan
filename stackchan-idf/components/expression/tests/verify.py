@@ -16,6 +16,8 @@ with tempfile.TemporaryDirectory() as temporary:
     asm.write_text('.section .rodata\n.global _binary_sprites_bin_start\n_binary_sprites_bin_start:\n'
                    f'.incbin "{(root/"sprites.bin").as_posix()}"\n')
     with asm.open("a") as f:
+        f.write('.global _binary_task_indicator_bin_start\n_binary_task_indicator_bin_start:\n'
+                f'.incbin "{(root/"task_indicator.bin").as_posix()}"\n')
         f.write(
             ".global _binary_balloon_bin_start\n_binary_balloon_bin_start:\n"
             f'.incbin "{(root / "balloon.bin").as_posix()}"\n'

@@ -9,7 +9,7 @@ find_package(Python3 REQUIRED COMPONENTS Interpreter)
 set(expression "${components}/expression")
 set(avds "${root}/../core/expression/avds")
 set(assets "${expression}/sprites.bin" "${expression}/face_masks.bin" "${expression}/drawer_font.bin")
-list(APPEND assets "${expression}/balloon.bin")
+list(APPEND assets "${expression}/balloon.bin" "${expression}/task_indicator.bin")
 list(APPEND assets "${expression}/settings_font.bin")
 set(embedded "${CMAKE_CURRENT_BINARY_DIR}/embedded_assets.c")
 add_custom_command(OUTPUT "${embedded}"

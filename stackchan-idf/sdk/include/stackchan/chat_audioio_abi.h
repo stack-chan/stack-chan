@@ -67,3 +67,22 @@ struct sc_chat_encode {
 #define SC_CHAT_ELEVEN_ID 0x107u
 
 #define SC_CHAT_STRIPPED_AUDIO 0x10000u
+
+#define SC_CHAT_UI 434u
+enum sc_chat_ui_state
+#ifdef __cplusplus
+    : uint8_t
+#endif
+{
+    SC_CHAT_UI_FAILED,
+    SC_CHAT_UI_DISCONNECTED,
+    SC_CHAT_UI_DISCONNECTING,
+    SC_CHAT_UI_CONNECTING,
+    SC_CHAT_UI_CONNECTED,
+    SC_CHAT_UI_SPEAKING,
+    SC_CHAT_UI_LISTENING,
+    SC_CHAT_UI_WAITING
+};
+struct sc_chat_ui {
+    uint32_t state, input_level;
+};

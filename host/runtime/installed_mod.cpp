@@ -80,8 +80,10 @@ void InstalledMod::release(bool discardPlayback) {
         return;
     ownsRuntime_ = false;
     ctx_.ui.setHandPose({});
-    if (ctx_.drawer)
+    if (ctx_.drawer) {
+        ctx_.drawer->setChatStatus(0, 0);
         ctx_.drawer->timelines.disposeOwner(animation::Owner::mod);
+    }
     if (platform_.release)
         platform_.release();
     widgetTimer_.reset();

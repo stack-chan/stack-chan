@@ -48,9 +48,17 @@ uint32_t now(StackchanContext& ctx) {
 bool due(uint32_t t, uint32_t goal) {
     return int32_t(t - goal) >= 0;
 }
+sc_chat_ui postedChatState{SC_CHAT_UI_DISCONNECTED, 0};
+void onChatState(sc_chat_ui_state state, uint32_t inputLevel = 0) {
+    if (postedChatState.state == uint32_t(state) && postedChatState.input_level == inputLevel)
+        return;
+    postedChatState = {uint32_t(state), inputLevel};
+    detail::write(SC_CHAT_UI, postedChatState);
+}
 Status shutdownChat(StackchanContext& ctx) {
     auto& audio = ctx.audio.speaker.runtime;
     phase = Phase::offline;
+    onChatState(SC_CHAT_UI_DISCONNECTED);
     batchOffset = batchSize = 0;
     pcmStart = pcmBytes = callBytes = callIndex = silenceFrames = 0;
     waiting = false;
@@ -175,6 +183,7 @@ Status begin(StackchanContext& ctx) {
         uint32_t t = now(ctx);
         deadline = t + 30000;
         phase = Phase::connecting;
+        onChatState(SC_CHAT_UI_CONNECTING);
         status = screen.start(ctx, t);
         if (status.isOk())
             status = ctx.ui.setDrawerButtonState("toggleChat", true);
@@ -313,12 +322,14 @@ Status actionData(StackchanContext& ctx, uint32_t kind, unsigned offset, unsigne
                                 pref("voiceID", voice, "marin"));
     case SC_CHAT_READY:
         phase = Phase::microphone;
+        onChatState(SC_CHAT_UI_SPEAKING);
         screen.transcript(ctx, {}, true);
         return audio.setInputEnabled(true);
     case SC_CHAT_LISTEN:
         if (phase == Phase::speaker)
             return Status::ok({});
         phase = Phase::speaker;
+        onChatState(SC_CHAT_UI_LISTENING);
         keepAliveAt = now(ctx) + 5000;
         screen.transcript(ctx, {}, true);
         return audio.setInputEnabled(false);
@@ -401,6 +412,7 @@ Status advance(StackchanContext& ctx, uint32_t t) {
         waiting = false;
         screen.transcript(ctx, {}, true);
         phase = Phase::microphone;
+        onChatState(SC_CHAT_UI_SPEAKING);
         return audio.setInputEnabled(true);
     }
     if (callBytes) {
@@ -446,7 +458,13 @@ Status advance(StackchanContext& ctx, uint32_t t) {
     if (phase == Phase::microphone) {
         capture.sampleRate = worker.rateIn();
         auto status = ctx.audio.microphone.read(capture);
-        return status.isOk() ? worker.mic(capture.samples, 320) : status;
+        if (status.isErr())
+            return status;
+        unsigned sum = 0;
+        for (int sample : capture.samples)
+            sum += unsigned(sample < 0 ? -sample : sample);
+        onChatState(SC_CHAT_UI_SPEAKING, (sum + 160) / 320);
+        return worker.mic(capture.samples, 320);
     }
     return Status::ok({});
 }

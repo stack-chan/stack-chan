@@ -14,6 +14,7 @@
 #include <vector>
 using namespace stackchan;
 struct Host {
+    sc_chat_ui chatState{SC_CHAT_UI_DISCONNECTED, 0};
     std::array<uint8_t, 128 * 1024> ring;
     std::array<uint8_t, 32768> message;
     std::optional<websocket::WorkerInbox> inbox;
@@ -176,6 +177,10 @@ struct Host {
         case SC_WS_WORKER_NEXT:
             assert(h.inbox);
             return h.inbox->next(p, n) ? SC_OK : SC_LIMIT;
+        case SC_CHAT_UI:
+            assert(n == sizeof(h.chatState));
+            std::memcpy(&h.chatState, p, n);
+            break;
         case SC_CHAT_OPENAI_ENCODE:
             return chat_audioio::openAIEncode(p, n);
         case SC_CHAT_OPENAI_EVENT:
@@ -277,10 +282,12 @@ int main(int argc, char** argv) {
     h.failOpen = false;
     chat();
     assert(h.audio && !h.mic);
+    assert(h.chatState.state == SC_CHAT_UI_CONNECTING);
     h.frame(R"({"type":"session.created"})");
     h.frame(R"({"type":"session.updated"})");
     tick(4);
     assert(h.reads == 1 && h.sent.size() == 2);
+    assert(h.chatState.state == SC_CHAT_UI_SPEAKING && h.chatState.input_level == 32768);
     if (argc == 3)
         std::ofstream(argv[2]) << h.sent[0];
     auto session = JsonView::parse(h.sent[0].data(), h.sent[0].size());
@@ -314,6 +321,7 @@ int main(int argc, char** argv) {
     h.inbox->finish(false);
     tick();
     assert(!h.inbox && !h.audio && h.closes == 1);
+    assert(h.chatState.state == SC_CHAT_UI_DISCONNECTED && !h.chatState.input_level);
     chat();
     h.ms += 30001;
     tick();
@@ -343,6 +351,7 @@ int main(int argc, char** argv) {
     h.frame(R"({"type":"AgentStartedSpeaking"})");
     tick();
     assert(!h.mic);
+    assert(h.chatState.state == SC_CHAT_UI_LISTENING && !h.chatState.input_level);
     h.inbox->fragment(2, true, 0, 6, "abcabc", 6);
     auto count = h.output;
     tick(2);

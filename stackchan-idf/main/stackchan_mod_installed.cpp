@@ -1,3 +1,4 @@
+#include "stackchan_scs_calibration.hpp"
 #include "stackchan_mod_installed.hpp"
 #include "../../host/runtime/rs30x_pan.hpp"
 #include "../sdk/include/stackchan/dnssd_abi.h"
@@ -603,6 +604,22 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
     case SC_RS30X_PAN_PRESENT:
     case SC_RS30X_PAN_TIMED_ANGLE:
         return robot_io::rs30xPanCall(ctx_.motion, op, data, size);
+    case SC_SCS_CALIBRATION: {
+        sc_scs_request request{};
+        if (!read(data, size, request)) return SC_INVALID;
+        if (!ctx_.motion) return SC_UNAVAILABLE;
+        double values[4]{};
+        const auto result = scsCalibration(*ctx_.motion, request, values);
+        if (result != SC_OK) {
+            if (result == SC_IO) ESP_LOGW("scs-cal", "axis %u operation %u failed", unsigned(request.axis), unsigned(request.action));
+            return result;
+        }
+        if (request.action == SC_SCS_POLL)
+            ESP_LOGI("scs-cal", "pan/tilt %.2f %.2f, offsets %.0f %.0f", values[0], values[1], values[2], values[3]);
+        request.now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+        std::memcpy(data, &request, sizeof(request));
+        return SC_OK;
+    }
     case SC_TORQUE:
         if (!read(data,size,value) || value > 1) return SC_INVALID;
         if (!ctx_.motion) return SC_UNAVAILABLE;

@@ -19,6 +19,11 @@ CASES = {
     "unitv2-gaze": ["-Isdk/include", "packages/face_tracker/tracking_test.cpp"],
     "camera-pixels": ["packages/camera_check/pixels_test.cpp"],
     "input-gestures": ["packages/input_check/gestures_test.cpp"],
+    "scservo-calibration-example": [
+        "-Wno-attributes", "-Wno-missing-field-initializers", "-Isdk/include",
+        "packages/calibration/test.cpp", "packages/calibration/mod.cpp",
+        "components/robot_io/servo_drivers.cpp", "../core/motion/neck_trajectory.cpp",
+    ],
     "external-servos": [
         "components/robot_io/servo_packets.cpp",
         "components/robot_io/servo_drivers.cpp",

@@ -87,6 +87,46 @@ bool SerialMotion::readPosition(const Axis &axis, int64_t &value) {
     }
     return true;
 }
+std::optional<bool> SerialMotion::scsCalibrate(ScsAction action, unsigned index, double &angle) {
+    if (driver_ != Driver::scservo || index >= axes_.size()) return {};
+    const auto &axis = axes_[index];
+    auto &offset = scsOffsets_[index];
+    uint8_t bytes[2]{};
+    const auto writeWord = [&](uint8_t reg, int value) {
+        word(bytes, value, false);
+        return registers_.write(axis.id, reg, bytes, 2);
+    };
+    switch (action) {
+    case ScsAction::zero:
+        if (!writeWord(31, 0)) return false;
+        offset = 0;
+        return true;
+    case ScsAction::angle:
+    case ScsAction::capture: {
+        int64_t raw;
+        if (!readPosition(axis, raw)) return false;
+        angle = raw * 200. / 1024 - offset;
+        if (action == ScsAction::angle) return true;
+        const double next = angle - 90;
+        const int encoded = (next < 0 ? 0x8000 : 0) | (int(std::abs(next)) & 0x7fff);
+        if (!writeWord(31, encoded)) return false;
+        offset = next;
+        if (!writeLittle(registers_, axis.id, 48, 0, 1)) return false;
+        const bool saved = writeWord(31, encoded);
+        const bool locked = writeLittle(registers_, axis.id, 48, 1, 1);
+        return saved && locked;
+    }
+    case ScsAction::offset:
+        if (!registers_.read(axis.id, 31, bytes, 2)) return false;
+        angle = ((bytes[0] & 127) * 256 + bytes[1]) * (bytes[0] & 128 ? -1 : 1);
+        return true;
+    case ScsAction::center:
+        return writeWord(42, int(std::clamp(std::floor((100 + offset) * 1024 / 200), 0., 1023.)));
+    case ScsAction::release:
+        return setTorqueBit(axis, false);
+    }
+    return {};
+}
 bool SerialMotion::initDynamixel() {
     for (auto &axis : axes_) {
         int64_t position;
@@ -139,7 +179,7 @@ bool SerialMotion::setPose(Pose pose, double seconds) {
             raw = int((i ? std::clamp(-pitch, -25., 10.) : std::clamp(-yaw, -150., 150.)) * 10);
         else {
             const double angle = 100 - (i ? std::clamp(pitch, -25., 10.) : yaw);
-            raw = int(std::clamp(std::floor(angle * 1024 / 200), 0., 1023.));
+            raw = int(std::clamp(std::floor((angle + scsOffsets_[i]) * 1024 / 200), 0., 1023.));
         }
         uint8_t data[4];
         word(data, raw, rs);
@@ -160,7 +200,7 @@ std::optional<Pose> SerialMotion::getPose() {
         else if (driver_ == Driver::rs30x)
             degrees[i] = -raw / 10.;
         else
-            degrees[i] = 90. - raw * 200. / 1024;
+            degrees[i] = 90. - raw * 200. / 1024 + scsOffsets_[i];
     }
     return Pose{{degrees[0] / toDegrees, degrees[1] / toDegrees, 0}};
 }

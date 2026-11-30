@@ -23,6 +23,8 @@ class Rs30xPan {
     ~Rs30xPan() = default;
 };
 
+enum class ScsAction { zero, capture, center, release, angle, offset };
+
 class Motion {
   public:
     virtual bool setTorque(bool enabled) = 0;
@@ -30,6 +32,7 @@ class Motion {
     virtual std::optional<Pose> getPose() = 0;
     virtual bool beginPoseSensing() { return false; }
     virtual Rs30xPan* rs30xPan() { return nullptr; }
+    virtual std::optional<bool> scsCalibrate(ScsAction, unsigned, double &) { return {}; }
     virtual void detach() { setTorque(false); }
     virtual ~Motion() = default;
 };

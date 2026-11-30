@@ -53,6 +53,7 @@ class SerialMotion final : public Motion, private Rs30xPan {
     Driver driver_;
     Registers &registers_;
     std::array<Axis, 2> axes_;
+    std::array<double, 2> scsOffsets_{};
     bool enabled_{}, initialized_{};
     bool setTorqueBit(const Axis &, bool);
     bool initDynamixel();
@@ -66,6 +67,7 @@ public:
     bool setAngleInTime(float degrees, float centiseconds) override;
     bool setPose(Pose pose, double seconds) override;
     std::optional<Pose> getPose() override;
+    std::optional<bool> scsCalibrate(ScsAction, unsigned, double &) override;
     bool tick();
 };
 

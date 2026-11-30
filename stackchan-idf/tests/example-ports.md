@@ -30,7 +30,7 @@ PC 欄の「ゲスト」はビルドした WebAssembly の実行、「描画」�
 | localized_drawer | localized_drawer | 個別ゲストの PC 試験は未確認 | COM12 で3言語の Drawer ラベルと数値入り本文 |
 | look_around | look_around | ゲストで向きの変更・停止 | このゲストによる実角度測定は未確認 |
 | m5stackchan_smoke | m5stackchan_smoke | wasm3 で7段階の中断、姿勢・タイマー・LED の失敗、旧イベント | 専用ゲストと実サーボ・LED を組み合わせた一連の結果は未確認 |
-| media_player | media_player | 有限長 MP3 の受信・再生を共通サービスで試験 | COM12 で有限長 MP3 を2回再生。現ゲストは URL 指定・タップ操作で、元の複数プレイヤー登録、音量 UI、見回しは残る |
+| media_player | media_player | Podcast と WebRadio の登録、起動時の無音、音量変更、5秒ごとの見回し要求を実ゲストで確認 | COM12 でラジオ再生中の RSS 取得、両方向のプレイヤー切替、選局、停止を確認。4回の再生ともアンダーラン0回。両画面の原版レイアウトとの照合と首の実移動は未確認。[実機試験](media_suite_cores3.py) |
 | mini_app_sample | stackchan_jump | ゲームロジック、2ゲームのゲストから JUMP 起動・タッチ | COM6・COM12 で離陸・着地・戻る・再起動。元の名称は「ｽﾀｯｸﾁｬﾝ JUMP」 |
 | mini_app_ui_sample | mini_app_ui_sample | ゲストで選択、About、トースト、Exit | 実機で Forest 選択と About 開閉、顔に戻る操作 |
 | minimal_voice | minimal_voice | ゲストで履歴を含む2発話・ドレイン失敗 | 元例の直接 OpenAI ではなく LAN 上の会話サービスに接続。このゲスト固有の実機試験は未確認 |

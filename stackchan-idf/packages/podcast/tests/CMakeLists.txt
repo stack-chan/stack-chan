@@ -8,6 +8,8 @@ target_compile_features(interaction PRIVATE cxx_std_17)
 target_compile_options(interaction PRIVATE -UNDEBUG)
 target_include_directories(interaction PRIVATE "${root}/main" "${root}/.dr_libs" "${root}/sdk/include" "${root}/components/mod_loader/include")
 target_link_libraries(interaction PRIVATE m3)
+target_sources(interaction PRIVATE "${root}/components/expression/localization.cpp")
+target_include_directories(interaction PRIVATE "${root}/components/expression/include")
 target_include_directories(interaction PRIVATE "${root}/components/voice")
 
 enable_testing()

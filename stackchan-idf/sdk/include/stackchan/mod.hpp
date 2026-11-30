@@ -444,6 +444,8 @@ struct Audio : ConversationCapability { voice::Microphone microphone; voice::Spe
 // Each caller supplies storage large enough for its request. The host owns one
 // active response until close; neither the request nor the read buffer escapes.
 struct Http {
+    enum class Channel : uint8_t { primary, secondary };
+    Channel channel = Channel::primary;
     enum class Method : uint32_t { get, post };
     template<size_t N> struct Request { sc_http_open header; uint8_t data[N]; };
     template<size_t N> struct Chunk { sc_http_read header; uint8_t data[N]; };
@@ -463,15 +465,18 @@ struct Http {
         append(contentType.data, contentType.size);
         append(authorization.data, authorization.size);
         append(body.data, body.size);
-        return detail::call(SC_HTTP_OPEN, &request, sizeof(request.header) + offset)
+        return detail::call(channel == Channel::primary ? SC_HTTP_OPEN : SC_HTTP_SECONDARY_OPEN, &request,
+                            sizeof(request.header) + offset)
             .map([&](Unit) { return request.header.status; });
     }
 
     template<size_t N> Result<Bytes> read(Chunk<N>& chunk) const {
         static_assert(N > 0 && N <= 8192);
-        return detail::call(SC_HTTP_READ, &chunk, sizeof(chunk.header) + N)
+        return detail::call(channel == Channel::primary ? SC_HTTP_READ : SC_HTTP_SECONDARY_READ, &chunk,
+                            sizeof(chunk.header) + N)
             .andThen([&](Unit) {
-                if (chunk.header.count > N) return Result<Bytes>::err(SC_IO);
+                if (chunk.header.count > N)
+                    return Result<Bytes>::err(SC_IO);
                 return Result<Bytes>::ok({chunk.data, chunk.header.count});
             });
     }
@@ -481,7 +486,9 @@ struct Http {
         return detail::call(SC_CRC32, &chunk, sizeof(chunk.header) + count)
             .map([&](Unit) { return chunk.header.count; });
     }
-    Status close() const { return detail::call(SC_HTTP_CLOSE); }
+    Status close() const {
+        return detail::call(channel == Channel::primary ? SC_HTTP_CLOSE : SC_HTTP_SECONDARY_CLOSE);
+    }
 };
 } // namespace stackchan
 #include "beacon.hpp"

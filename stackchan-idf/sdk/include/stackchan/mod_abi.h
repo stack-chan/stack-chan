@@ -6,6 +6,9 @@
 // ABI v1 uses wasm32 little-endian integers and IEEE binary32. Strings are
 // length-delimited UTF-8. The call borrows its buffer until it returns.
 enum sc_operation {
+    SC_HTTP_SECONDARY_OPEN = 440,
+    SC_HTTP_SECONDARY_READ,
+    SC_HTTP_SECONDARY_CLOSE,
     SC_DNS_CLAIM = 200,
     SC_DNS_ADVERTISE,
     SC_DNS_UPDATE,

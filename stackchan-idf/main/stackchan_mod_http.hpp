@@ -5,6 +5,8 @@
 struct esp_http_client;
 class ModHttpStream {
     esp_http_client* client_{};
+    bool receiving_{};
+    void noteReceiving(bool active);
 
   public:
     static bool receivingBody();

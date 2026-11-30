@@ -1,4 +1,10 @@
-# HTTP(S) MP3 playback
+# Podcast and WebRadio
+
+Build the two-player MOD from `stackchan-idf` with `python packages/media_player/build.py -o build/media-player.scmod`. Open Podcast or WebRadio from the app list and select Play. Returning to the face keeps the stream running. Starting the other player releases the previous stream. The volume Drawer offers four presets and shows the saved percentage. Look Around starts when its Drawer toggle is enabled.
+
+Podcast uses the existing C++ RSS reader and episode controls. WebRadio uses the eight stations from the standalone radio MOD. The combined MOD requires the secondary HTTP response channel for RSS. Artwork download and image display are pending.
+
+## Single-source player
 
 From `stackchan-idf`, run `python prepare.py` to fetch the pinned dr_mp3 decoder. Build and flash the host with ESP-IDF. Build an independently replaceable MOD for an HTTP(S) URL that serves MP3 bytes directly.
 

@@ -61,12 +61,25 @@ def main():
         for station in ("groovesalad", "dronezone", "deepspaceone", "spacestation", "secretagent", "beatblender", "indiepop"):
             os.link(audio, folder / f"{station}-128-mp3")
         os.link(audio, folder / "mp3-128")
-        for package, define, url in (("podcast", "STACKCHAN_PODCAST_FEED", base+"feed.xml"),
-                                     ("web_radio", "STACKCHAN_RADIO_FIXTURE", base)):
+        for package, define, url in (
+            ("podcast", "STACKCHAN_PODCAST_FEED", base + "feed.xml"),
+            ("web_radio", "STACKCHAN_RADIO_FIXTURE", base),
+            ("media_player", "STACKCHAN_RADIO_FIXTURE", base),
+        ):
             directory = ROOT / "packages" / package
             configured = folder / f"{package}.cpp"
-            configured.write_text(f'#define {define} {json.dumps(url)}\n#include "{(directory/"mod.cpp").as_posix()}"\n')
-            sources = [configured, directory / "xml/yxml.c"] if package == "podcast" else [configured]
+            extra = (
+                f"#define STACKCHAN_PODCAST_FEED {json.dumps(base + 'feed.xml')}\n"
+                if package == "media_player"
+                else ""
+            )
+            configured.write_text(
+                extra
+                + f'#define {define} {json.dumps(url)}\n#include "{(directory / "mod.cpp").as_posix()}"\n'
+            )
+            sources = [configured]
+            if package != "web_radio":
+                sources.append(ROOT / "packages/podcast/xml/yxml.c")
             output = args.output / f"{package}.scmod"
             subprocess.run([sys.executable, ROOT/"tools/mod.py","build", *sources, "-o",output],check=True)
         if not args.host:
@@ -76,7 +89,7 @@ def main():
         worker = threading.Thread(target=server.serve_forever, daemon=True)
         worker.start()
         try:
-            for package in ("podcast", "web_radio"):
+            for package in ("podcast", "web_radio", "media_player"):
                 wasm = folder / f"{package}.wasm"
                 wasm.write_bytes((args.output/f"{package}.scmod").read_bytes()[20:])
                 subprocess.run([args.host, wasm, str(server.server_port), package], check=True, timeout=60)

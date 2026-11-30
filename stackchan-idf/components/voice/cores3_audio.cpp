@@ -71,6 +71,7 @@ public:
         std::lock_guard<std::mutex> lock(mutex_);
         if (!leased_ || quarantined_) return Failure::cancelled;
         if (!(gain >= 0 && gain <= 1)) return Failure::unsupported_capability;
+        percent_ = savedVolumePercent();
         M5.Speaker.setVolume(volume::gain(static_cast<uint8_t>(255 * gain + 0.5f), percent_));
         return success();
     }

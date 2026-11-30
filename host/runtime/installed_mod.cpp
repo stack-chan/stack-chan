@@ -96,6 +96,7 @@ void InstalledMod::release(bool discardPlayback) {
     active_ = available_ = closeRequested_ = false;
     timer_.reset();
     http_.close();
+    secondaryHttp_.close();
     if (ctx_.gaze)
         ctx_.gaze->reset();
     if (ctx_.camera)

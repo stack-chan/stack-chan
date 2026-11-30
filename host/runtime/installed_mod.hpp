@@ -46,6 +46,7 @@ class InstalledMod {
     };
     std::array<RegisteredAvatar, 4> avatars_{};
     ModHttpStream http_;
+    ModHttpStream secondaryHttp_;
     std::unique_ptr<int16_t[]> pcmScratch_;
     size_t pcmCapacity_{};
     KoeSynth koe_;

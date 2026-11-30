@@ -5,11 +5,26 @@
 #include <string>
 #if CONFIG_STACKCHAN_TRACE_PLAYBACK_RENDER
 #include <atomic>
-namespace { std::atomic_bool receiving{}; }
-bool ModHttpStream::receivingBody() { return receiving.load(); }
+namespace {
+std::atomic_uint receivers{};
+}
+bool ModHttpStream::receivingBody() {
+    return receivers.load() != 0;
+}
+void ModHttpStream::noteReceiving(bool active) {
+    if (receiving_ == active)
+        return;
+    receiving_ = active;
+    if (active)
+        ++receivers;
+    else
+        --receivers;
+}
 #else
 bool ModHttpStream::receivingBody() {
     return false;
+}
+void ModHttpStream::noteReceiving(bool) {
 }
 #endif
 
@@ -70,17 +85,13 @@ int32_t ModHttpStream::read(uint8_t* data, uint32_t size) {
         return SC_IO;
     }
     sc_http_read result{static_cast<uint32_t>(n)};
-#if CONFIG_STACKCHAN_TRACE_PLAYBACK_RENDER
-    receiving.store(n > 0 && !esp_http_client_is_complete_data_received(client_));
-#endif
+    noteReceiving(n > 0 && !esp_http_client_is_complete_data_received(client_));
     std::memcpy(data, &result, sizeof(result));
     return SC_OK;
 }
 
 void ModHttpStream::close() {
-#if CONFIG_STACKCHAN_TRACE_PLAYBACK_RENDER
-    receiving.store(false);
-#endif
+    noteReceiving(false);
     if (client_) {
         esp_http_client_cleanup(client_);
         client_ = nullptr;

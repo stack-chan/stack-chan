@@ -9,10 +9,26 @@ from urllib.parse import urlsplit
 
 here = Path(__file__).resolve().parent
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument("--url", required=True)
+parser.add_argument("--url", help="Build the single-source tap-to-play MOD for this URL")
 parser.add_argument("--live", action="store_true")
 parser.add_argument("-o", "--output", required=True, type=Path)
 args = parser.parse_args()
+if not args.url:
+    if args.live:
+        parser.error("--live requires --url")
+    subprocess.run(
+        [
+            sys.executable,
+            here.parents[1] / "tools/mod.py",
+            "build",
+            here / "mod.cpp",
+            here.parent / "podcast/xml/yxml.c",
+            "-o",
+            args.output,
+        ],
+        check=True,
+    )
+    sys.exit(0)
 url = urlsplit(args.url)
 if (url.scheme not in {"http", "https"} or not url.hostname or url.username or url.password
         or len(args.url.encode()) > 2048 or any(ord(c) < 32 for c in args.url)):

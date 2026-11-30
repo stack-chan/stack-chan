@@ -1,5 +1,7 @@
 #include "../../../components/voice/playback_buffer.hpp"
 #include "stackchan/drawer_abi.h"
+#include "stackchan/localization.hpp"
+#include "stackchan/localization_abi.h"
 #include "stackchan/mod_loader.hpp"
 #include "stackchan/preference_abi.h"
 #include "stackchan_mp3.hpp"
@@ -16,6 +18,12 @@
 
 namespace {
 struct Host {
+    Host* secondary{};
+    std::vector<std::string> apps;
+    std::string volume{"0.35"}, volumeTitle;
+    unsigned saved{}, looks{}, torques{};
+    uint64_t clockUs{};
+    bool torque{};
     ModMp3 mp3;
     int port;
     std::vector<uint8_t> body;
@@ -90,15 +98,81 @@ struct Host {
 int32_t call(void* state,uint32_t op,uint8_t* bytes,uint32_t size) {
     auto& h=*static_cast<Host*>(state);
     switch (op) {
-    case SC_PREF_GET: return SC_UNAVAILABLE;
+    case SC_LOCALE_GET: {
+        uint32_t locale = SC_EN;
+        memcpy(bytes, &locale, 4);
+        return SC_OK;
+    }
+    case SC_LOCALIZE:
+        return stackchan::expression::localizedMessage(bytes, size);
+    case SC_PREF_GET: {
+        if (!h.secondary)
+            return SC_UNAVAILABLE;
+        sc_preference info;
+        memcpy(&info, bytes, sizeof(info));
+        info.kind = SC_PREF_TEXT;
+        info.length = h.volume.size();
+        memcpy(bytes, &info, sizeof(info));
+        memcpy(bytes + sizeof(info), h.volume.c_str(), h.volume.size() + 1);
+        return SC_OK;
+    }
+    case SC_PREF_SET: {
+        sc_preference info;
+        memcpy(&info, bytes, sizeof(info));
+        assert(!strcmp(info.domain, "tts") && !strcmp(info.key, "volume"));
+        h.volume.assign(reinterpret_cast<char*>(bytes + sizeof(info)), info.length);
+        ++h.saved;
+        return SC_OK;
+    }
+    case SC_HTTP_SECONDARY_OPEN:
+        return call(h.secondary, SC_HTTP_OPEN, bytes, size);
+    case SC_HTTP_SECONDARY_READ:
+        return call(h.secondary, SC_HTTP_READ, bytes, size);
+    case SC_HTTP_SECONDARY_CLOSE:
+        return call(h.secondary, SC_HTTP_CLOSE, bytes, size);
+    case SC_TORQUE: {
+        uint32_t v;
+        memcpy(&v, bytes, 4);
+        h.torque = v;
+        ++h.torques;
+        return SC_OK;
+    }
+    case SC_MOTION_LOOK_AT: {
+        sc_point point;
+        memcpy(&point, bytes, sizeof(point));
+        assert(h.torque && point.x >= .4f && point.x <= 1.f && point.y >= -.4f && point.y <= .4f &&
+               point.z >= -.02f && point.z <= .2f);
+        ++h.looks;
+        return SC_OK;
+    }
+    case SC_MOTION_LOOK_AWAY:
+    case SC_DRAWER_STATE:
+        return SC_OK;
+    case SC_VOICE_TIMING: {
+        sc_voice_timing r{};
+        r.now_us = h.clockUs;
+        memcpy(bytes, &r, sizeof(r));
+        return SC_OK;
+    }
     case SC_NETWORK: {uint32_t connected=1;std::memcpy(bytes,&connected,4);return SC_OK;}
-    case SC_MINI_APP_REGISTER: h.registered=true;return SC_OK;
+    case SC_MINI_APP_REGISTER: {
+        sc_mini_app app;
+        memcpy(&app, bytes, sizeof(app));
+        h.apps.emplace_back(app.id);
+        h.registered = true;
+        return SC_OK;
+    }
     case SC_MINI_APP_SET_VIEW: {
         sc_mini_app_view v;std::memcpy(&v,bytes,sizeof(v));h.view=v.text;return SC_OK;
     }
     case SC_DRAWER_ITEM_ADD: {
         sc_drawer_item item;
         std::memcpy(&item, bytes, sizeof(item));
+        if (h.secondary) {
+            if (item.kind == SC_DRAWER_CHOICE)
+                h.volumeTitle = item.button.label;
+            return SC_OK;
+        }
         assert(item.kind == SC_DRAWER_CHOICE && !strcmp(item.value, "groovesalad") &&
                !strcmp(item.button.key, "web-radio:station"));
         assert(size == sizeof(item) + item.count * sizeof(sc_drawer_option));
@@ -194,6 +268,11 @@ int main(int argc,char** argv) {
     std::vector<uint8_t> wasm{std::istreambuf_iterator<char>(input),{}};
     Host host{};
     host.port = std::stoi(argv[2]);
+    Host secondary{};
+    secondary.port = host.port;
+    bool suite = std::string(argv[3]) == "media_player";
+    if (suite)
+        host.secondary = &secondary;
     stackchan::mod_loader::Module mod;
     assert(mod.open(wasm.data(),wasm.size(),call,&host));
     auto event=[&](uint32_t kind){if(!mod.event(kind)){fprintf(stderr,"event %u: %s\n",kind,mod.error());abort();}};
@@ -206,7 +285,52 @@ int main(int argc,char** argv) {
     };
     auto tap=[&](unsigned x,unsigned y){event(SC_MINI_APP_TOUCH_BASE+(x<<8)+y);};
     event(SC_LAUNCH);event(SC_CONTEXT_CREATED);
-    if(std::string(argv[3])=="podcast") {
+    if (suite) {
+        assert((host.apps == std::vector<std::string>{"podcast", "web-radio"}));
+        assert(host.paths.empty() && secondary.paths.empty() && !host.leased && !host.torques && !host.saved);
+        assert(host.volumeTitle == "Volume: 35%");
+        event(SC_MINI_APP_CREATE_BASE + 2);
+        tap(40, 30);
+        tap(40, 76);
+        assert(host.paths.empty());
+        tap(40, 175);
+        while (!host.samples)
+            tick();
+        assert(host.paths.back() == "/dronezone-128-mp3");
+        host.selection.action_id = 1;
+        strcpy(host.selection.value, "1");
+        event(SC_DRAWER_SELECTION_BASE + 1);
+        assert(host.volume == "1" && host.volumeTitle == "Volume: 100%" && host.paths.size() == 1 &&
+               host.leased);
+        event(SC_DRAWER_ACTION_BASE + 2);
+        assert(host.torque && host.looks == 1);
+        host.clockUs = 4999999;
+        tick();
+        assert(host.looks == 1);
+        host.clockUs = 5000000;
+        tick();
+        assert(host.looks == 2);
+        event(SC_DRAWER_ACTION_BASE + 2);
+        assert(!host.torque);
+        event(SC_MINI_APP_DISPOSE_BASE + 2);
+        event(SC_MINI_APP_CREATE_BASE + 1);
+        do {
+            tick();
+        } while (secondary.http);
+        assert(secondary.paths.back() == "/feed.xml" && host.leased && host.paths.size() == 1);
+        tap(40, 94);
+        while (host.paths.size() == 1 || !host.leased)
+            tick();
+        assert(host.paths.back() == "/episode1.mp3");
+        event(SC_MINI_APP_DISPOSE_BASE + 1);
+        event(SC_MINI_APP_CREATE_BASE + 2);
+        tap(40, 175);
+        while (host.paths.size() == 2 || !host.leased)
+            tick();
+        assert(host.paths.back() == "/dronezone-128-mp3");
+        tap(240, 175);
+        assert(!host.leased && !host.http);
+    } else if (std::string(argv[3]) == "podcast") {
         assert(host.registered && host.paths.empty());
         event(SC_MINI_APP_CREATE_BASE+1);
         while(host.timer) tick();

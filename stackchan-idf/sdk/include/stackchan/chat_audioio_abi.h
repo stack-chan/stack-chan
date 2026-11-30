@@ -68,6 +68,7 @@ struct sc_chat_encode {
 
 #define SC_CHAT_STRIPPED_AUDIO 0x10000u
 
+#define SC_CHAT_PCM_LEVEL 435u
 #define SC_CHAT_UI 434u
 enum sc_chat_ui_state
 #ifdef __cplusplus

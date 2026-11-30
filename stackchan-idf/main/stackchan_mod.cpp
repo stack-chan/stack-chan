@@ -1,6 +1,7 @@
 #include "../../host/targets/esp_idf/mod_platform.hpp"
 #include "../.upstream/main/battery.hpp"
 #include "../sdk/include/stackchan/timezone.hpp"
+#include "../sdk/include/stackchan/chat_audioio_abi.h"
 #include "gaze_tracking.hpp"
 #include "stackchan/balloon_model.hpp"
 #include "stackchan/context.hpp"
@@ -417,7 +418,7 @@ void renderTask(void* data) {
         const auto playback = voice::coreS3Audio().playbackStats();
         const bool animateEyes = frame.faceMotionEnabled && !frame.customMotion && frame.design != expression::FaceDesign::relaxed;
         const float eyelid = animateEyes ? blink.sample(ms) : 1.f;
-        const float mouth = std::max(frame.mouth, playback.active ?
+        const float mouth = std::max(frame.mouth, playback.active && menu.chatState != SC_CHAT_UI_LISTENING ?
             std::min(1.f, playback.outputLevelQ15 / 4096.f) : 0.f);
         expression::FaceMotion motion{frame.leftGaze, frame.rightGaze};
         if (animateEyes) {

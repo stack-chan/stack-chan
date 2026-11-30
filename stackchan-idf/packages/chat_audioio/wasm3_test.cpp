@@ -22,6 +22,7 @@ struct Host {
     std::vector<std::string> sent;
     unsigned drawers{}, reads{}, closes{}, output{}, lastEmotion{}, captureChanges{};
     uint64_t ms{};
+    float mouth{};
     bool audio{}, mic{}, ready = true, failOpen{};
     bool deepgram{}, gemini{}, hume{}, eleven{}, provideId{};
     std::string binary, balloon, restBody, created;
@@ -75,10 +76,15 @@ struct Host {
             break;
         case SC_DRAWER_STATE:
         case SC_SCHEDULE:
-        case SC_MOUTH:
         case SC_MOTION_LOOK_AWAY:
         case SC_MOTION_LOOK_AT:
             break;
+        case SC_MOUTH:
+            assert(n == sizeof(h.mouth));
+            std::memcpy(&h.mouth, p, n);
+            break;
+        case SC_CHAT_PCM_LEVEL:
+            return chat_audioio::pcmLevel(p, n);
         case SC_VOICE_TIMING: {
             sc_voice_timing t{};
             t.now_us = h.ms * 1000;
@@ -300,13 +306,15 @@ int main(int argc, char** argv) {
     h.frame(R"({"type":"response.output_audio.delta","delta":"AQACAAMA"})");
     tick(5);
     assert(!h.mic && h.output == 3 && h.balloon == "今日は晴れ");
-    h.frame(std::string(R"({"type":"response.output_audio.delta","delta":")") + std::string(32000, 'A') +
-            R"("})");
+    std::string pcm;
+    for (unsigned i = 0; i < 4000; ++i)
+        pcm += "GPwAANAH";
+    h.frame(std::string(R"({"type":"response.output_audio.delta","delta":")") + pcm + R"("})");
     tick(14);
-    assert(h.output == 12003);
+    assert(h.output == 12003 && h.mouth == .5f);
     h.frame(R"({"type":"response.done"})");
     tick(9);
-    assert(h.mic && h.output == 18003);
+    assert(h.mic && h.output == 18003 && h.mouth == 0);
     h.frame(
         R"({"type":"response.output_item.done","item":{"type":"function_call","name":"set_emotion","call_id":"a","arguments":"{\"emotion\":\"happy\"}"}})");
     tick();

@@ -6,6 +6,17 @@
 #include <string_view>
 
 namespace stackchan::chat_audioio {
+inline int32_t pcmLevel(const uint8_t* bytes, uint32_t length) {
+    if ((length & 1) || length > 24000 || (!bytes && length))
+        return SC_INVALID;
+    uint32_t sum = 0;
+    for (unsigned i = 0; i < length; i += 2) {
+        const int sample = int(bytes[i]) + int(static_cast<int8_t>(bytes[i + 1])) * 256;
+        sum += sample < 0 ? -sample : sample;
+    }
+    const uint32_t frames = length / 2;
+    return frames ? int32_t((sum + frames / 2) / frames) : 0;
+}
 inline int digit(unsigned char c) {
     if (c >= 'A' && c <= 'Z')
         return c - 'A';

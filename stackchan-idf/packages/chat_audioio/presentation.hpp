@@ -84,6 +84,10 @@ class Presentation {
         }
         return more ? Status::ok({}) : flush(ctx);
     }
+    Status closeMouth(StackchanContext& ctx) {
+        mouth_ = 0;
+        return flushMouth(ctx);
+    }
     void outputLevel(unsigned level) {
         if (active_)
             mouth_ = level >= 1900 ? 10 : (level + 100) / 200;
@@ -106,8 +110,7 @@ class Presentation {
         if (!active_)
             return Status::ok({});
         active_ = dirty_ = false;
-        mouth_ = 0;
-        const auto mouth = flushMouth(ctx);
+        const auto mouth = closeMouth(ctx);
         const auto balloon = ctx.ui.hideBalloon();
         return mouth.isErr() ? mouth : balloon;
     }

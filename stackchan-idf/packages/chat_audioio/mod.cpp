@@ -333,6 +333,7 @@ Status actionData(StackchanContext& ctx, uint32_t kind, unsigned offset, unsigne
     case SC_CHAT_READY:
         phase = Phase::microphone;
         onChatState(SC_CHAT_UI_SPEAKING);
+        screen.closeMouth(ctx);
         screen.transcript(ctx, {}, true);
         return audio.setInputEnabled(true);
     case SC_CHAT_LISTEN:
@@ -425,6 +426,7 @@ Status advance(StackchanContext& ctx, uint32_t t) {
         screen.transcript(ctx, {}, true);
         phase = Phase::microphone;
         onChatState(SC_CHAT_UI_SPEAKING);
+        screen.closeMouth(ctx);
         return audio.setInputEnabled(true);
     }
     if (callBytes) {
@@ -462,9 +464,14 @@ Status advance(StackchanContext& ctx, uint32_t t) {
         if (status.isOk()) {
             pcmStart += n;
             pcmBytes -= n;
-            auto stats = ctx.audio.speaker.runtime.playbackStats();
-            if (stats.isOk())
-                screen.outputLevel(stats.value().output_level_q15);
+            const auto level = stackchan_call(SC_CHAT_PCM_LEVEL, packed + sizeof(sc_pcm), n);
+            if (level >= 0)
+                screen.outputLevel(static_cast<unsigned>(level));
+            else {
+                auto stats = ctx.audio.speaker.runtime.playbackStats();
+                if (stats.isOk())
+                    screen.outputLevel(stats.value().output_level_q15);
+            }
         }
         return status;
     }

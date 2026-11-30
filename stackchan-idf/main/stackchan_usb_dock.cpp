@@ -185,8 +185,9 @@ int32_t pollDock() {
     std::lock_guard lock(consoleLock);
     return active && !active->retiring ? poll() : SC_UNAVAILABLE;
 }
-static void finishStop(void* arg) {
-    const auto generation = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(arg));
+static void finishStop(void*) {
+    uint32_t generation{};
+    xTaskNotifyWait(0, UINT32_MAX, &generation, portMAX_DELAY);
     for (;;) {
         {
             std::lock_guard lock(consoleLock);
@@ -212,10 +213,12 @@ void closeDock(bool finishRequest) {
         if (!++retirementGeneration)
             ++retirementGeneration;
         active->retiring = retirementGeneration;
+        TaskHandle_t worker{};
         if (active->control.session().pending() &&
-            xTaskCreate(finishStop, "dock-stop", 6144, reinterpret_cast<void*>(uintptr_t(retirementGeneration)),
-                        3, nullptr) == pdPASS)
+            xTaskCreate(finishStop, "dock-stop", 6144, nullptr, 3, &worker) == pdPASS) {
+            xTaskNotify(worker, retirementGeneration, eSetValueWithOverwrite);
             return;
+        }
         poll();
     }
     destroyDock();

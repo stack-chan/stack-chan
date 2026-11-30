@@ -215,6 +215,7 @@ void closeDock(bool finishRequest) {
     if (!active || active->retiring)
         return;
     runningTask.store(false);
+    active->control.closeApprovals();
     if (finishRequest && active->remoteEnabled && active->control.session().lastRequest()) {
         active->audio.disable();
         active->dock.abortAudio();

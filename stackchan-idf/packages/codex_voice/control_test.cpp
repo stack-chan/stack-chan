@@ -116,7 +116,76 @@ struct Host {
         return msg;
     }
 };
+void approvalEvents() {
+    Host h;
+    h.input(0, 1, 0, 0, std::string_view("\0\x10\0\0\x3f\x06\0\0", 8));
+    h.take();
+    auto& queue = h.control.approvals();
+    auto request = [&](std::string id) {
+        std::string packet = R"({"schema":"stackchan.event.v1","type":"approval.request","requestId":)";
+        json::quote(packet, id);
+        packet += R"(,"kind":"fileChange","title":"変更","summary":"a","detail":"b","truncated":false})";
+        h.input(6, 3, 1, 0, packet);
+    };
+    request("a");
+    request("b");
+    auto first = queue.revision();
+    assert(queue.active()->request.title == "変更" && queue.active()->request.fileChange);
+    assert(!queue.decide(first, conversation::ApprovalDecision::approve));
+    h.control.pump(h.dock, 2);
+    assert(!h.dock.pending());
+    queue.displayed(first);
+    h.control.pump(h.dock, 3);
+    assert(h.take() == R"({"schema":"stackchan.event.v1","type":"approval.presented","requestId":"a"})");
+    assert(queue.decide(first, conversation::ApprovalDecision::decline));
+    h.control.pump(h.dock, 4);
+    auto decline = h.take();
+    assert(
+        decline ==
+        R"({"schema":"stackchan.event.v1","type":"approval.response","requestId":"a","decision":"decline"})");
+    h.control.pump(h.dock, 2003);
+    assert(!h.dock.pending());
+    h.control.pump(h.dock, 2004);
+    assert(h.take() == decline);
+    h.input(6, 3, 2, 0, R"({"schema":"stackchan.event.v1","type":"approval.suspended","requestId":"a"})");
+    h.control.pump(h.dock, 5000);
+    assert(!h.dock.pending() && queue.active()->suspended);
+    request("a");
+    queue.displayed(queue.revision());
+    h.control.pump(h.dock, 5001);
+    assert(h.take() == decline);
+    h.input(6, 3, 3, 0, R"({"schema":"stackchan.event.v1","type":"approval.resolved","requestId":"a"})");
+    auto second = queue.revision();
+    assert(queue.active()->request.id == "b" && second != first);
+    queue.displayed(second);
+    assert(!queue.decide(first, conversation::ApprovalDecision::approve));
+    assert(queue.decide(second, conversation::ApprovalDecision::approve));
+    h.control.pump(h.dock, 5002);
+    assert(
+        h.take() ==
+        R"({"schema":"stackchan.event.v1","type":"approval.response","requestId":"b","decision":"approve"})");
+    queue.request({"b", "changed", "new command", "new detail", false, false});
+    queue.displayed(queue.revision());
+    assert(queue.active()->decision == conversation::ApprovalDecision::undecided);
+    assert(!queue.decide(second, conversation::ApprovalDecision::approve));
+    queue.resolve("b");
+    const std::string longId = std::string(700, 'x') + "\"";
+    request(longId);
+    queue.displayed(queue.revision());
+    h.control.pump(h.dock, 5010);
+    auto firstChunk = h.take();
+    assert(firstChunk.size() == usb::Dock::micBytes);
+    h.control.pump(h.dock, 5011);
+    auto complete = firstChunk + h.take();
+    std::string decoded;
+    auto id = JsonView::parse(complete.data(), complete.size()).field("requestId");
+    assert(id.valid() && json::decode({id.data(), id.size()}, decoded) && decoded == longId);
+    h.control.closeApprovals();
+    request("late");
+    assert(queue.active() == nullptr);
+}
 int main(int argc, char** argv) {
+    approvalEvents();
     assert(argc == 2);
     std::ifstream file(argv[1], std::ios::binary);
     std::vector<uint8_t> bytes{std::istreambuf_iterator<char>(file), {}};
@@ -154,7 +223,8 @@ int main(int argc, char** argv) {
     assert(!h.control.taskRunning());
     h.input(6, 2, 23, 1, running.substr(32));
     assert(h.control.taskRunning());
-    h.input(6, 3, 24, 0, R"({"schema":"stackchan.event.v1","type":"task.status","requestId":"task-1","state":"unknown"})");
+    h.input(6, 3, 24, 0,
+            R"({"schema":"stackchan.event.v1","type":"task.status","requestId":"task-1","state":"unknown"})");
     assert(h.control.taskRunning());
     h.input(6, 2, 17, 1, result.substr(44));
     tick();
@@ -179,7 +249,8 @@ int main(int argc, char** argv) {
     assert(finalStop.find("conversation.stop") != std::string::npos);
     h.control.pump(h.dock, h.now + 2000);
     assert(h.take() == finalStop);
-    h.input(6, 3, 25, 0, R"({"schema":"stackchan.event.v1","type":"task.status","requestId":"task-1","state":"idle"})");
+    h.input(6, 3, 25, 0,
+            R"({"schema":"stackchan.event.v1","type":"task.status","requestId":"task-1","state":"idle"})");
     assert(!h.control.taskRunning());
     h.input(6, 3, 26, 0, running);
     h.dock.reset();

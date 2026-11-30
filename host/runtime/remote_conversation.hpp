@@ -1,4 +1,5 @@
 #pragma once
+#include "../../core/conversation/approval_queue.hpp"
 #include "../../core/conversation/remote_session.hpp"
 #include "../../stackchan-idf/components/usb_audio/include/stackchan/usb_audio_wire.hpp"
 #include "../../stackchan-idf/sdk/include/stackchan/json_view.hpp"
@@ -42,6 +43,74 @@ class RemoteControl final : public EventPort {
     uint32_t token_;
     uint16_t frameId_{};
     bool taskRunning_{};
+    bool acceptApprovals_{true};
+    conversation::ApprovalQueue approvals_;
+    std::string approvalReply_;
+    uint32_t replyRevision_{}, replySequence_{};
+    uint16_t replyFrame_{};
+    conversation::ApprovalDecision replyDecision_{};
+    bool pumpApproval(Dock& dock, uint64_t now) {
+        if (!approvals_.due(now) || session_.transport() != Transport::ready)
+            return false;
+        const auto& entry = *approvals_.active();
+        if (approvalReply_.empty() || replyRevision_ != approvals_.revision() ||
+            replyDecision_ != entry.decision) {
+            replyRevision_ = approvals_.revision();
+            replyDecision_ = entry.decision;
+            replySequence_ = 0;
+            replyFrame_ = frameId_ == UINT16_MAX ? 1 : frameId_ + 1;
+            frameId_ = replyFrame_;
+            using Decision = conversation::ApprovalDecision;
+            approvalReply_ = R"({"schema":"stackchan.event.v1","type":")";
+            approvalReply_ +=
+                entry.decision == Decision::undecided ? "approval.presented" : "approval.response";
+            approvalReply_ += R"(","requestId":)";
+            stackchan::json::quote(approvalReply_, entry.request.id);
+            if (entry.decision != Decision::undecided)
+                approvalReply_ += entry.decision == Decision::approve ? R"(,"decision":"approve")"
+                                                                      : R"(,"decision":"decline")";
+            approvalReply_ += '}';
+        }
+        const size_t offset = replySequence_ * Dock::micBytes;
+        const unsigned count = std::min<size_t>(approvalReply_.size() - offset, Dock::micBytes);
+        const bool last = count + offset == approvalReply_.size();
+        if (dock.sendEventChunk(replyFrame_, replySequence_, (!offset ? 1 : 0) | (last ? 2 : 0),
+                                reinterpret_cast<const uint8_t*>(approvalReply_.data() + offset), count)) {
+            ++replySequence_;
+            if (last) {
+                approvals_.sent(now);
+                approvalReply_.clear();
+            }
+        }
+        return true;
+    }
+    static bool stringField(JsonView json, const char* key, std::string& value) {
+        auto raw = json.field(key);
+        return raw.valid() && stackchan::json::decode({raw.data(), raw.size()}, value);
+    }
+    void approval(JsonView json, JsonView type) {
+        conversation::ApprovalRequest request;
+        if (!stringField(json, "requestId", request.id) || request.id.empty())
+            return;
+        if (type.identifierEquals("approval.suspended")) {
+            approvals_.suspend(request.id);
+        } else if (type.identifierEquals("approval.resolved")) {
+            auto message = json.field("message");
+            if (!message.valid() || message.data()[0] == '"')
+                approvals_.resolve(request.id);
+        } else {
+            auto kind = json.field("kind"), truncated = json.field("truncated");
+            request.fileChange = kind.identifierEquals("fileChange");
+            request.truncated = truncated.equals("true");
+            if ((!request.fileChange && !kind.identifierEquals("command")) ||
+                (!request.truncated && !truncated.equals("false")) ||
+                !stringField(json, "title", request.title) ||
+                !stringField(json, "summary", request.summary) ||
+                !stringField(json, "detail", request.detail))
+                return;
+            approvals_.request(std::move(request));
+        }
+    }
     void key(char (&buffer)[40], uint32_t sequence) const {
         std::snprintf(buffer, sizeof(buffer), "conversation-%08lx-%lu", static_cast<unsigned long>(token_),
                       static_cast<unsigned long>(sequence));
@@ -51,6 +120,12 @@ class RemoteControl final : public EventPort {
         if (!json.field("schema").identifierEquals("stackchan.event.v1"))
             return;
         const auto type = json.field("type");
+        if (type.identifierEquals("approval.request") || type.identifierEquals("approval.suspended") ||
+            type.identifierEquals("approval.resolved")) {
+            if (acceptApprovals_)
+                approval(json, type);
+            return;
+        }
         if (type.identifierEquals("task.status")) {
             const auto id = json.field("requestId");
             if (id.size() <= 2 || id.data()[0] != '"')
@@ -64,7 +139,8 @@ class RemoteControl final : public EventPort {
         }
         char expected[40];
         key(expected, session_.lastRequest());
-        if (!type.identifierEquals("conversation.result") || !json.field("requestId").identifierEquals(expected))
+        if (!type.identifierEquals("conversation.result") ||
+            !json.field("requestId").identifierEquals(expected))
             return;
         auto success = json.field("success");
         if (!success.equals("true") && !success.equals("false"))
@@ -91,6 +167,12 @@ class RemoteControl final : public EventPort {
     RemoteControl(const RemoteControl&) = delete;
     const conversation::RemoteSession& session() const { return session_; }
     bool taskRunning() const { return taskRunning_; }
+    conversation::ApprovalQueue& approvals() { return approvals_; }
+    void closeApprovals() {
+        approvals_ = {};
+        approvalReply_.clear();
+        acceptApprovals_ = false;
+    }
     void requestId(char (&id)[40]) const { key(id, session_.lastRequest()); }
     void request(Operation operation, uint64_t nowMs) {
         auto previous = session_.lastRequest();
@@ -99,6 +181,7 @@ class RemoteControl final : public EventPort {
             outbound_ = send;
     }
     void connection(bool connected, bool supportsEvents) override {
+        approvalReply_.clear();
         if (!connected || !supportsEvents)
             taskRunning_ = false;
         for (auto& slot : slots_)
@@ -140,7 +223,8 @@ class RemoteControl final : public EventPort {
         auto retry = session_.tick(nowMs);
         if (retry.operation != Operation::none)
             outbound_ = retry;
-        if (outbound_.operation == Operation::none || session_.state() == State::blocked || dock.pending())
+        if (dock.pending() || pumpApproval(dock, nowMs) || outbound_.operation == Operation::none ||
+            session_.state() == State::blocked)
             return;
         char id[40], message[180];
         key(id, outbound_.sequence);

@@ -1,9 +1,46 @@
 #pragma once
 #include <charconv>
+#include <cstdint>
 #include <string>
 #include <string_view>
 
 namespace stackchan::json {
+inline void quote(std::string& out, std::string_view value) {
+    constexpr char digits[] = "0123456789abcdef";
+    out += '"';
+    for (uint8_t c : value)
+        switch (c) {
+        case '"':
+            out += "\\\"";
+            break;
+        case '\\':
+            out += "\\\\";
+            break;
+        case '\n':
+            out += "\\n";
+            break;
+        case '\r':
+            out += "\\r";
+            break;
+        case '\t':
+            out += "\\t";
+            break;
+        case '\b':
+            out += "\\b";
+            break;
+        case '\f':
+            out += "\\f";
+            break;
+        default:
+            if (c < 32) {
+                out += "\\u00";
+                out += digits[c >> 4];
+                out += digits[c & 15];
+            } else
+                out += char(c);
+        }
+    out += '"';
+}
 inline void utf8(std::string& out, unsigned code) {
     if (code < 128) {
         out.push_back(char(code));

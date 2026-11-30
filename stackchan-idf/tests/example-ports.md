@@ -10,7 +10,7 @@ PC 欄の「ゲスト」はビルドした WebAssembly の実行、「描画」�
 
 | 元 example | C++ パッケージ | PC で確認した範囲 | 実機で確認した範囲・残件 |
 |---|---|---|---|
-| chatgpt | chatgpt | 実ゲストと模擬 WebSocket ピアで、文字起こしの入力、返答の文分割・送信順、実辞書による音声合成、失敗後の再受付、A/B/C ボタンと視線を確認 | COM12 の実ピア・外部プロバイダとの通話は未確認 |
+| chatgpt | chatgpt | 実ゲストと模擬 WebSocket ピアで、文字起こしの入力、返答の文分割・送信順、実辞書による音声合成、失敗後の再受付、A/B/C ボタンと視線を確認 | COM12 の実 WebSocket で text／binary の3入力を受信。ローカル Responses の503後に次ターンが成功し、失敗行を含む履歴と4文の辞書音声を照合。全4文でアンダーラン0。外部プロバイダは未確認。[試験方法と実測](chatgpt_hil/README.md) |
 | cheerup_ble_lite | cheerup_ble_lite | 実ゲストで原版 WAV の PCM と接続・切断・後片付け | COM6 の実 BLE 書込で表情が切り替わり、3回の歓声すべてで音声アンダーラン0。サーボは無効。[測定結果](../packages/mediapipe_ble/README.md) |
 | cheerup_ws | cheerup_ws | ローカルの WebSocket と実ゲストで姿勢の補間、表情、歓声 PCM、正常・異常切断後の再接続と解放を確認。サーボが利用できない場合も表情と歓声を確認 | COM12の実WebSocketで3回再生し、すべて音声アンダーラン0。LCDの表情と再接続を確認。サーボは無効。[ビルド・検証手順](../packages/cheerup_ws/README.md) |
 | ai_stackchan_api | ai_stackchan_api | ローカルのプロバイダを使い、2ターン目の履歴継続、並行するチャットへの「お話中です」、プロバイダ・発話が失敗した後の再受付を確認 | COM12 で表情・発話と空トークン時のエラーを確認。LAN上でSSE正常応答、HTTP 503、SSE失敗、次の会話への復帰を検証。4件ともstream=true・store=falseで端末の履歴を送信。並行要求は72/205/65 msで応答し、各プロバイダ呼び出しは1件。3件の応答音声はアンダーラン0。外部プロバイダ・マイクは未使用。[実測](http_server/README.md) |

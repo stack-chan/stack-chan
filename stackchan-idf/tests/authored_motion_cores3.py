@@ -40,7 +40,7 @@ if __name__=="__main__":
         port.rts=port.dtr=False
         port.open()
         HardReset(port,uses_usb=True)()
-        receive(port,"Starting installed MOD",40)
+        receive(port, "mod-boot: ready slot=", 40)
         for i,moving in enumerate((True,False,True)):
             if i:
                 port.write(b"tap 150 120\n")

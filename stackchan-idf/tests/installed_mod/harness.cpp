@@ -1,5 +1,8 @@
-#include "stackchan_mod_installed.hpp"
+#include "esp_partition.h"
+#include "esp_rom_crc.h"
+#include "stackchan/balloon_model.hpp"
 #include "stackchan/drawer_model.hpp"
+#include "stackchan_mod_installed.hpp"
 
 #include <cassert>
 #include <fstream>
@@ -11,15 +14,28 @@
 
 using namespace stackchan;
 namespace {
-std::vector<uint8_t> selected;
-void select(const char* name) {
+constexpr size_t slotBytes = 512 * 1024;
+esp_partition_t partitions[2]{{slotBytes}, {slotBytes}};
+std::array<std::vector<uint8_t>, 2> flash{std::vector<uint8_t>(slotBytes, 255),
+                                          std::vector<uint8_t>(slotBytes, 255)};
+void erase(unsigned slot) {
+    std::fill(flash[slot].begin(), flash[slot].end(), 255);
+}
+void select(const char* name, unsigned slot = 0, uint32_t generation = 1) {
     std::ifstream file(name, std::ios::binary);
     assert(file.good());
-    selected.assign(std::istreambuf_iterator<char>(file), {});
+    std::vector<uint8_t> wasm{std::istreambuf_iterator<char>(file), {}};
+    uint32_t header[]{0x314d4353, uint32_t(wasm.size()), esp_rom_crc32_le(0, wasm.data(), wasm.size()),
+                      generation, 0};
+    header[4] = esp_rom_crc32_le(0, reinterpret_cast<const uint8_t*>(header), 16);
+    assert(wasm.size() + sizeof(header) <= slotBytes);
+    erase(slot);
+    std::memcpy(flash[slot].data(), header, sizeof(header));
+    std::memcpy(flash[slot].data() + sizeof(header), wasm.data(), wasm.size());
 }
 
 struct AudioDevice final : voice::AudioRuntime {
-    size_t leases{}, released{}, reads{}, writes{};
+    size_t leases{}, released{}, reads{}, writes{}, volumes{}, aborted{};
     bool input{}, failRead{};
     size_t sampleBudget{};
     std::vector<int16_t> inputSamples, outputSamples;
@@ -34,7 +50,14 @@ struct AudioDevice final : voice::AudioRuntime {
         input = enabled;
         return voice::success();
     }
-    voice::Status setVolume(float) override { return voice::success(); }
+    voice::Status setVolume(float) override {
+        ++volumes;
+        return voice::success();
+    }
+    voice::Status abortPlayback() override {
+        ++aborted;
+        return release();
+    }
     voice::Status read(voice::PcmFormat format, int16_t* samples, size_t count) override {
         assert(leases == 1 && input && count <= sampleBudget && format.channels == 1 && format.sampleRate == 16000);
         if (failRead) return voice::Failure::provider_failed;
@@ -75,18 +98,25 @@ void expectDefault(const ExpressionState& scene) {
 }
 }
 
-namespace stackchan::mod_loader {
-// Flash partition access is the only loader operation replaced in this harness.
-Installed openInstalled(Module& mod, Dispatch dispatch, void* user) {
-    if (selected.empty()) return Installed::empty;
-    auto* contents = static_cast<uint8_t*>(std::malloc(selected.size()));
-    assert(contents);
-    std::memcpy(contents, selected.data(), selected.size());
-    const bool loaded = mod.open(contents, selected.size(), dispatch, user);
-    mod.ownedBytes_ = contents;
-    return loaded ? Installed::loaded : Installed::invalid;
+const esp_partition_t* esp_partition_find_first(int, uint8_t sub, const char* name) {
+    if (sub == 0x40 && !std::strcmp(name, "mod_a"))
+        return &partitions[0];
+    if (sub == 0x41 && !std::strcmp(name, "mod_b"))
+        return &partitions[1];
+    return nullptr;
 }
+int esp_partition_read(const esp_partition_t* part, size_t offset, void* data, size_t size) {
+    if (offset > slotBytes || size > slotBytes - offset)
+        return -1;
+    std::memcpy(data, flash[part - partitions].data() + offset, size);
+    return ESP_OK;
 }
+
+namespace stackchan::unit {
+int32_t sampleTemperature(void*, uint32_t) {
+    return SC_UNAVAILABLE;
+}
+} // namespace stackchan::unit
 
 int32_t ModHttpStream::open(uint8_t*, uint32_t) { assert(false && "unexpected network access"); return SC_UNAVAILABLE; }
 int32_t ModHttpStream::read(uint8_t*, uint32_t) { assert(false && "unexpected network read"); return SC_UNAVAILABLE; }
@@ -105,6 +135,60 @@ int main(int argc, char** argv) {
     context.motion = &interrupt;
     context.drawer = &drawer;
     InstalledMod mod(context);
+    if (argc == 8 && std::strcmp(argv[1], "--boot-slots") == 0) {
+        expression::BalloonModel balloon;
+        context.balloon = &balloon;
+        auto message = [&] {
+            uint64_t revision = 0;
+            expression::BalloonLayout layout;
+            balloon.snapshot(revision, layout);
+            return layout.width && layout.lineCount
+                       ? std::string(layout.text.data(), layout.lines[layout.lineCount - 1].end)
+                       : std::string{};
+        };
+        auto recovering = [&] { return message().find("USB recovery") != std::string::npos; };
+        assert(mod.start() == mod_loader::Installed::empty && recovering());
+        assert(message().find("A: empty") != std::string::npos &&
+               message().find("B: empty") != std::string::npos);
+        select(argv[2], 0, 2);
+        select(argv[3], 1, 5);
+        assert(mod.start() == mod_loader::Installed::loaded && !recovering());
+        assert(!audio.leases && audio.released == 1 && !mod.timerDelayMs());
+        assert(scene.snapshot().prop.key() == "sing");
+        mod.touchEnded();
+        assert(scene.snapshot().prop.key() == "read-book");
+        select(argv[4], 0, 7);
+        assert(mod.start() == mod_loader::Installed::invalid && recovering());
+        assert(!audio.leases && audio.released == 2 && !mod.timerDelayMs());
+        expectDefault(scene);
+        assert(audio.volumes == 0 && audio.aborted == 2);
+        assert(message().find("MOD event 0 returned") != std::string::npos &&
+               message().find("MOD event 3 returned") != std::string::npos);
+        select(argv[5], 1, 8);
+        assert(mod.start() == mod_loader::Installed::invalid && recovering());
+        assert(!audio.leases && audio.released == 3 && !mod.timerDelayMs());
+        assert(audio.volumes == 1 && audio.aborted == 3);
+        select(argv[6], 1, 9);
+        assert(mod.start() == mod_loader::Installed::loaded && audio.leases && mod.timerDelayMs());
+        mod.close();
+        assert(!audio.leases && !mod.timerDelayMs() && audio.volumes == 2 && audio.aborted == 4);
+        select(argv[7], 0, 10);
+        flash[1][20] ^= 1;
+        assert(mod.start() == mod_loader::Installed::invalid && recovering());
+        assert(message().find("A: unsupported MOD ABI") != std::string::npos &&
+               message().find("B: payload checksum") != std::string::npos);
+        flash[0][16] ^= 1;
+        flash[1][0] ^= 1;
+        assert(mod.start() == mod_loader::Installed::invalid && recovering());
+        assert(message().find("A: header checksum") != std::string::npos &&
+               message().find("B: invalid package header") != std::string::npos);
+        select(argv[2], 1, 11);
+        assert(mod.start() == mod_loader::Installed::loaded && !recovering());
+        assert(scene.snapshot().prop.key() == "sing");
+        mod.close();
+        context.balloon = nullptr;
+        return 0;
+    }
     if (argc == 3 && std::strcmp(argv[1], "--lighting-check") == 0) {
         select(argv[2]);
         lightingContracts(mod, context);
@@ -183,7 +267,7 @@ int main(int argc, char** argv) {
         select(argv[2]);
         assert(mod.start() == mod_loader::Installed::loaded);
         expectDefault(scene);
-        selected.clear();
+        erase(0);
         assert(mod.start() == mod_loader::Installed::empty);
         const size_t idle = audio.released;
         mod.touchEnded();

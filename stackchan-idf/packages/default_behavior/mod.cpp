@@ -1,0 +1,467 @@
+#include "stackchan/mod.hpp"
+#include "audio_test.hpp"
+#include "motion.hpp"
+#include "stackchan/preferences.hpp"
+
+namespace {
+using namespace stackchan;
+using namespace default_behavior;
+enum Action : uint16_t {
+    face = 1,
+    emotion,
+    balloon,
+    speak,
+    hand,
+    camera,
+    look,
+    servo,
+    led,
+    tone,
+    record,
+    color
+};
+enum class Screen { none, splash, choice, preview, settings };
+constexpr DrawerButton buttons[3][12]{
+    {
+        {face, "toggleFace", "顔", ""},
+        {emotion, "cycleEmotion", "表情", ""},
+        {balloon, "toggleSpeech", "吹き出し", ""},
+        {speak, "speakStackchan", "Speak", ""},
+        {hand, "handAnimation", "手", ""},
+        {camera, "cameraPreview", "カメラ", "camera"},
+        {look, "toggleLookAround", "見回す", ""},
+        {servo, "servoTest", "サーボ", ""},
+        {led, "toggleLED", "LED", ""},
+        {tone, "playTone", "音を再生", "play"},
+        {record, "recordPlayback", "録音と再生", "microphone"},
+        {color, "toggleColor", "配色", ""},
+    },
+    {
+        {face, "toggleFace", "Face", ""},
+        {emotion, "cycleEmotion", "Expression", ""},
+        {balloon, "toggleSpeech", "Speech Bubble", ""},
+        {speak, "speakStackchan", "Speak", ""},
+        {hand, "handAnimation", "Hands", ""},
+        {camera, "cameraPreview", "Camera", "camera"},
+        {look, "toggleLookAround", "Look Around", ""},
+        {servo, "servoTest", "Servo", ""},
+        {led, "toggleLED", "LED", ""},
+        {tone, "playTone", "Play Sound", "play"},
+        {record, "recordPlayback", "Record and Play", "microphone"},
+        {color, "toggleColor", "Color Scheme", ""},
+    },
+    {
+        {face, "toggleFace", "面部", ""},
+        {emotion, "cycleEmotion", "表情", ""},
+        {balloon, "toggleSpeech", "气泡", ""},
+        {speak, "speakStackchan", "Speak", ""},
+        {hand, "handAnimation", "手部", ""},
+        {camera, "cameraPreview", "摄像头", "camera"},
+        {look, "toggleLookAround", "环顾四周", ""},
+        {servo, "servoTest", "舵机", ""},
+        {led, "toggleLED", "LED", ""},
+        {tone, "playTone", "播放声音", "play"},
+        {record, "recordPlayback", "录音并播放", "microphone"},
+        {color, "toggleColor", "配色", ""},
+    },
+};
+constexpr Text faces[]{"simple", "dog", "image", "jitome", "deal-with-it"};
+constexpr Text hands[]{"none", "rock-paper-scissors", "clap", "thinking"};
+
+StackchanContext* robot;
+
+Screen screen;
+unsigned language;
+MainScreenHandle mounted;
+Action choosing;
+
+AudioTest audio;
+Reactions motion;
+uint32_t now{}, hideAt{}, previewAt{};
+unsigned faceIndex{}, emotionIndex = 5, handIndex{}, colorIndex{};
+bool openSettings{}, restoreSplash{};
+bool speechVisible, lighting, booted, closing, switching;
+void setPair(unsigned mode) {
+    colorIndex = mode;
+    uint8_t p = mode ? 0 : 255, q = 255 - p;
+    robot->face.setColor(Theme::primary, p, p, p);
+    robot->face.setColor(Theme::secondary, q, q, q);
+}
+void apply(Action action, unsigned i) {
+    switch (action) {
+    case face:
+        if (robot->ui.setFace(faces[i]).isOk())
+            faceIndex = i;
+        break;
+    case emotion:
+        emotionIndex = i;
+        motion.select(*robot, emotions[i]);
+        break;
+    case hand:
+        if (robot->ui.setHandAnimation(i ? hands[i] : Text{}).isOk())
+            handIndex = i;
+        break;
+    case color:
+        setPair(i);
+        break;
+    default:
+        break;
+    }
+}
+#include "choices.hpp"
+struct Options {
+    Text title;
+    unsigned count;
+};
+Options options(Action a) {
+    if (a == face)
+        return {faceList[language][faceIndex], 5};
+    if (a == emotion)
+        return {moodList[language][emotionIndex], 6};
+    if (a == hand)
+        return {handList[language][handIndex], 4};
+    return {colorList[language][colorIndex], 2};
+}
+Status beginBoot();
+Status splash();
+void closed(void*) {
+    auto previous = screen;
+    screen = Screen::none;
+    mounted = {};
+    previewAt = 0;
+    if (closing || switching)
+        return;
+
+    if (previous == Screen::settings) {
+        restoreSplash = true;
+        robot->lifecycle.schedule(1);
+    }
+}
+void touchScreen(void*, MainScreenHandle handle, uint16_t, uint16_t y);
+Status show(Screen next, Text text) {
+    switching = true;
+    auto h = robot->ui.setMain({text, nullptr, nullptr, nullptr, closed, touchScreen});
+    switching = false;
+    if (h.isErr())
+        return Status::err(h.error());
+    mounted = h.value();
+    screen = next;
+    return Status::ok({});
+}
+void dismiss() {
+    if (mounted.session) {
+        switching = true;
+        mounted.close();
+        switching = false;
+    }
+    screen = Screen::none;
+    mounted = {};
+    previewAt = 0;
+}
+Status choice(Action action) {
+    robot->ui.closeDrawer();
+    choosing = action;
+    return show(Screen::choice, options(action).title);
+}
+Status splash() {
+    constexpr Text titles[]{"ｽﾀｯｸﾁｬﾝ\n\n設定\n\n起動", "Stack-chan\n\nSettings\n\nStart",
+                            "Stack-chan\n\n设置\n\n启动"};
+    auto result = show(Screen::splash, titles[language]);
+    return result.isErr() ? result : robot->lifecycle.schedule(3000);
+}
+MainCanvas<15> previewCanvas{0,
+                             {{1, 15, 0, 0},
+                              {
+                                  {SC_MINI_RECT, 255, 60, 16, 48, 48, 0},
+                                  {SC_MINI_RECT, 255, 108, 16, 48, 48, 0},
+                                  {SC_MINI_RECT, 255, 156, 16, 48, 48, 0},
+                                  {SC_MINI_RECT, 255, 204, 16, 48, 48, 0},
+                                  {SC_MINI_RECT, 255, 252, 16, 8, 48, 0},
+                                  {SC_MINI_RECT, 255, 60, 64, 48, 48, 0},
+                                  {SC_MINI_RECT, 255, 108, 64, 48, 48, 0},
+                                  {SC_MINI_RECT, 255, 156, 64, 48, 48, 0},
+                                  {SC_MINI_RECT, 255, 204, 64, 48, 48, 0},
+                                  {SC_MINI_RECT, 255, 252, 64, 8, 48, 0},
+                                  {SC_MINI_RECT, 255, 60, 112, 48, 24, 0},
+                                  {SC_MINI_RECT, 255, 108, 112, 48, 24, 0},
+                                  {SC_MINI_RECT, 255, 156, 112, 48, 24, 0},
+                                  {SC_MINI_RECT, 255, 204, 112, 48, 24, 0},
+                                  {SC_MINI_RECT, 255, 252, 112, 8, 24, 0},
+                              }}};
+Camera::Frame previewFrame;
+unsigned previewCell;
+bool previewReady;
+void releasePreview() {
+    if (previewFrame.info.token) {
+        previewFrame.close();
+        robot->camera.stop();
+    }
+}
+Status cameraPreview() {
+    robot->ui.closeDrawer();
+    releasePreview();
+    auto image = robot->camera.capture({160, 120, SC_RGB565_LE});
+    if (image.isErr()) {
+        robot->camera.stop();
+        robot->ui.showBalloon("camera unavailable");
+        hideAt = now + 1200;
+    } else {
+        previewFrame = image.value();
+        previewCell = 0;
+    }
+    return Status::ok({});
+}
+void captureNext() {
+    if (previewReady) {
+        previewReady = false;
+        if (show(Screen::preview, {}).isOk() && mounted.present(previewCanvas).isOk())
+            previewAt = now + 5000;
+        else
+            dismiss();
+        return;
+    }
+    if (!previewFrame.info.token)
+        return;
+    if (previewCell == 15) {
+        releasePreview();
+        previewReady = true;
+        return;
+    }
+    auto& cell = previewCanvas.canvas.commands[previewCell];
+    const unsigned row = cell.y - 16 + cell.height / 2;
+    const unsigned col = ((cell.x - 60) * 2 + cell.width) * 160 / 400;
+    Camera::Frame::Chunk<2> sample{};
+    auto bytes = previewFrame.read(2 * (160 * row + col), sample);
+    if (bytes.isErr() || bytes.value().size != 2) {
+        releasePreview();
+        robot->ui.showBalloon("camera error");
+        hideAt = now + 1200;
+        return;
+    }
+    cell.color = sample.bytes[0] | (uint16_t(sample.bytes[1]) << 8);
+    ++previewCell;
+}
+Status action(StackchanContext& ctx, uint16_t id) {
+    if (!booted)
+        return Status::ok({});
+    switch (id) {
+    case face:
+    case emotion:
+    case color:
+    case hand:
+        return choice(Action(id));
+    case balloon:
+        speechVisible = !speechVisible;
+        hideAt = 0;
+        return speechVisible ? ctx.ui.showBalloon("Hello from Stack-chan") : ctx.ui.hideBalloon();
+    case speak:
+        ctx.ui.closeDrawer();
+        ctx.audio.say("こんにちわ。すたっくちゃんです。");
+        break;
+    case camera:
+        return cameraPreview();
+    case look:
+        motion.toggleFollow(ctx);
+        hideAt = now + 1000;
+        break;
+    case servo:
+        motion.servo(ctx, now);
+        break;
+    case led:
+        if (lighting ? ctx.lighting.lightOff().isOk() : ctx.lighting.lightRainbow().isOk())
+            lighting = !lighting;
+        break;
+    case tone:
+    case record:
+        audio.start(ctx, id == record);
+        hideAt = audio.busy() ? 0 : now + 1200;
+        break;
+    default:
+        return Status::err(SC_INVALID);
+    }
+    return Status::ok({});
+}
+unsigned buttonBits{};
+InputEvent panelEvents[4]{};
+unsigned panelRead{}, panelWrite{};
+void input(const InputEvent& e) {
+    if (!robot || !booted)
+        return;
+    if (e.kind == SC_IMU)
+        motion.imu(*robot, e.code, now);
+    else if (e.kind == SC_TOUCH_PANEL && panelWrite - panelRead < 4)
+        panelEvents[(panelWrite++) % 4] = e;
+    else if (e.kind == SC_BUTTON && e.pressed && e.code <= SC_BUTTON_C)
+        buttonBits |= (1u << e.code);
+}
+unsigned initStep;
+Status beginBoot() {
+    if (booted)
+        return Status::ok({});
+    dismiss();
+    booted = true;
+    auto cameraOK = robot->camera.available(), headOK = robot->lighting.led.head.available();
+    for (const auto& b : buttons[language]) {
+        if (b.action_id == camera && (cameraOK.isErr() || !cameraOK.value()))
+            continue;
+        if (b.action_id == led && (headOK.isErr() || !headOK.value()))
+            continue;
+        auto added = robot->ui.addDrawerButton(b);
+        if (added.isErr())
+            return added;
+    }
+    initStep = 1;
+    return robot->lifecycle.schedule(1);
+}
+Status initialize() {
+    auto& inputs = robot->input;
+    switch (initStep++) {
+    case 1: {
+        PreferenceBuffer<48> pref;
+        if (Preference::get("ui", "type", pref).isOk() && pref.header.kind == SC_PREF_TEXT)
+            for (unsigned i = 0; i < 5; ++i) {
+                auto v = pref.text();
+                if (v.size == faces[i].size && !__builtin_memcmp(v.data, faces[i].data, v.size))
+                    apply(face, i);
+            }
+        break;
+    }
+    case 2:
+        robot->ui.setHandAnimation({});
+        break;
+    case 3:
+        if (inputs.imu.start().isOk())
+            inputs.imu.onEvent(input);
+        break;
+    case 4:
+        inputs.touchPanel.subscribe(input);
+        break;
+    case 5:
+        inputs.button.a.onEvent(input);
+        break;
+    case 6:
+        inputs.button.b.onEvent(input);
+        break;
+    case 7:
+        inputs.button.c.onEvent(input);
+        initStep = 0;
+        break;
+    }
+    return robot->lifecycle.schedule(initStep ? 1 : 20);
+}
+void touchScreen(void*, MainScreenHandle, uint16_t, uint16_t y) {
+    if (screen == Screen::choice) {
+        if (y < 12)
+            return;
+        auto row = (y - 12) / 18;
+        if (row >= options(choosing).count)
+            return;
+        apply(choosing, row);
+        dismiss();
+    } else if (screen == Screen::preview)
+        dismiss();
+    else if (screen == Screen::splash) {
+        if (y >= 42 && y < 76) {
+            openSettings = true;
+            robot->lifecycle.schedule(1);
+        } else if (y >= 80 && y < 120)
+            robot->lifecycle.schedule(1);
+    } else if (screen == Screen::settings && mounted.session) {
+        mounted.close();
+    }
+}
+Status context(StackchanContext& ctx) {
+    robot = &ctx;
+    auto locale = robot->i18n.locale();
+    unsigned n = locale.isOk() ? unsigned(locale.value()) : 0;
+    language = n < 3 ? n : 0;
+    return splash();
+}
+
+void processPanel(StackchanContext& ctx) {
+    if (panelRead != panelWrite)
+        motion.panel(ctx, panelEvents[(panelRead++) % 4], now);
+}
+void processButtons(StackchanContext& ctx) {
+    if (buttonBits & 1) {
+        buttonBits &= ~1u;
+        action(ctx, look);
+    } else if (buttonBits & 2) {
+        buttonBits &= ~2u;
+        action(ctx, servo);
+    } else if (buttonBits & 4) {
+        buttonBits &= ~4u;
+        setPair(1 - colorIndex);
+    }
+}
+void processMessages(StackchanContext& ctx) {
+    if (hideAt && int32_t(now - hideAt) >= 0) {
+        hideAt = 0;
+        ctx.ui.hideBalloon();
+    }
+    if (previewAt && int32_t(now - previewAt) >= 0)
+        dismiss();
+    motion.feedback(ctx);
+    audio.feedback(ctx);
+}
+void processCamera(StackchanContext&) {
+    captureNext();
+}
+void processMotion(StackchanContext& ctx) {
+    if (!motion.preparePet(ctx, now))
+        motion.tick(ctx, now);
+}
+void processAudio(StackchanContext& ctx) {
+    if (audio.tick(ctx))
+        hideAt = now + 1200;
+}
+using Task = void (*)(StackchanContext&);
+constexpr Task tasks[]{processPanel,  processButtons, processMessages,
+                       processCamera, processMotion,  processAudio};
+
+Status tick(StackchanContext& ctx) {
+    if (openSettings) {
+        openSettings = false;
+        constexpr Text offline[]{"設定画面は準備中です。\nタップで起動画面へ戻ります。",
+                                 "Settings unavailable.\nTap to return to startup.",
+                                 "设置暂不可用。\n点击返回启动画面。"};
+        return show(Screen::settings, offline[language]);
+    }
+    if (restoreSplash) {
+        restoreSplash = false;
+        return splash();
+    }
+    if (!booted) {
+        if (screen != Screen::settings)
+            return beginBoot();
+        return Status::ok({});
+    }
+    if (initStep)
+        return initialize();
+    now += 20;
+    for (auto process : tasks)
+        process(ctx);
+    return ctx.lifecycle.schedule(20);
+}
+Status close(StackchanContext& ctx) {
+    closing = true;
+    releasePreview();
+    ctx.lifecycle.cancelTimer();
+    dismiss();
+    if (booted) {
+        ctx.input.touchPanel.unsubscribe(input);
+        ctx.input.imu.close();
+        audio.close(ctx);
+        motion.close(ctx);
+        if (lighting)
+            ctx.lighting.lightOff();
+        ctx.ui.hideBalloon();
+        ctx.ui.removeEffect();
+    }
+    robot = nullptr;
+    booted = false;
+    return Status::ok({});
+}
+constexpr Mod behavior{nullptr, context, nullptr, close, action, tick};
+} // namespace
+STACKCHAN_MOD(behavior)

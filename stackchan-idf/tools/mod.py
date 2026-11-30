@@ -1,13 +1,12 @@
 """Build or install an independent Stack-chan MOD package."""
 import argparse
-from pathlib import Path
 import os
 import shutil
 import struct
 import subprocess
-import sys
 import tempfile
 import zlib
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 HEADER = struct.Struct("<4sIIII")
@@ -62,53 +61,121 @@ def build(args):
     args.output.write_bytes(data)
 
 
+def inspect_slot(read, offset):
+    prefix = read(offset, SECTOR_SIZE)
+    try:
+        length, _, generation = header(prefix)
+        if not generation:
+            return 0
+        needed = HEADER.size + length - len(prefix)
+        if needed > 0:
+            sectors = (needed + SECTOR_SIZE - 1) // SECTOR_SIZE
+            prefix += read(offset + SECTOR_SIZE, sectors * SECTOR_SIZE)
+        unpack(prefix)
+        return generation
+    except ValueError:
+        return 0
+
+
+def boot_selection(port, timeout=60, rejected=None, attempts=3, recovery=None):
+    import re
+    import time
+
+    import serial
+    from esptool.reset import HardReset
+
+    def connect():
+        stream = serial.Serial(port=None, baudrate=115200, timeout=0.25)
+        stream.port = port
+        stream.dtr = stream.rts = False
+        stream.open()
+        return stream
+
+    last_error = None
+    for _ in range(attempts):
+        deadline = time.monotonic() + timeout
+        seen = []
+        tail = b""
+        stream = None
+        reset = False
+        try:
+            while time.monotonic() < deadline:
+                try:
+                    if stream is None:
+                        stream = connect()
+                        if not reset:
+                            stream.reset_input_buffer()
+                            HardReset(stream, uses_usb=True)()
+                            reset = True
+                    chunk = stream.read(stream.in_waiting or 1)
+                except (serial.SerialException, OSError) as error:
+                    last_error = error
+                    if stream:
+                        stream.close()
+                        stream = None
+                    time.sleep(0.1)
+                    continue
+                if not chunk:
+                    continue
+                lines = (tail + chunk).split(b"\n")
+                tail = lines.pop()[-4096:]
+                for line in lines:
+                    reject = re.search(rb"mod-boot: reject slot=(mod_[ab]) generation=(\d+)", line)
+                    if reject:
+                        seen.append((reject[1].decode(), int(reject[2])))
+                    ready = re.search(rb"mod-boot: ready slot=(mod_[ab]) generation=(\d+)", line)
+                    if ready or b"mod-boot: recovery" in line:
+                        if not ready and recovery is not None:
+                            clean = re.sub(rb"\x1b\[[0-9;]*m", b"", line).strip()
+                            reason = re.search(rb"mod-boot: recovery A=(.+?) B=(.+)$", clean)
+                            if reason:
+                                recovery.update(
+                                    mod_a=reason[1].decode(errors="replace"),
+                                    mod_b=reason[2].decode(errors="replace"),
+                                )
+                        if rejected is not None:
+                            rejected.extend(seen)
+                        return (ready[1].decode(), int(ready[2])) if ready else None
+        finally:
+            if stream is not None:
+                stream.close()
+    raise TimeoutError(
+        f"No MOD boot result after {attempts} resets on {port}; no active slot confirmed."
+    ) from last_error
+
+
+def update_slot(generations, active):
+    if active is not None:
+        name, generation = active
+        index = ("mod_a", "mod_b").index(name)
+        if not generation or generations[index] != generation:
+            raise ValueError("MOD slots changed after inspection")
+        destination = 1 - index
+    else:
+        destination = generations.index(min(generations))
+    generation = max(generations) + 1
+    if generation > 0xFFFFFFFF:
+        raise ValueError("MOD generation exhausted")
+    return destination, generation
+
+
+def install_on_device(device, wasm):
+    slots = device.slots()
+    generations = [inspect_slot(device.read, slot.offset) for slot in slots]
+    # Initialization can reject a newer guest whose stored package is checksum-valid.
+    active = boot_selection(device.port) if all(generations) else None
+    index, generation = update_slot(generations, active)
+    device.write(slots[index].offset, package(wasm, generation))
+    print(f"Installed {slots[index].name}, generation {generation}.")
+    return slots[index].name, generation
+
+
 def install(args):
+    from firmware import Device, device_lock
+
     wasm, _ = unpack(args.package.read_bytes())
-    sys.path.insert(0, str(Path(os.environ["IDF_PATH"]) / "components/partition_table"))
-    import parttool
-
-    target = parttool.ParttoolTarget(port=args.port)
-    names = [parttool.PartitionName(name) for name in ("mod_a", "mod_b")]
-    slots = [target.get_partition_info(name) for name in names]
-    for index, slot in enumerate(slots):
-        if (slot.type, slot.subtype, slot.size) != (1, 0x40 + index, SLOT_SIZE):
-            raise ValueError(f"unexpected {slot.name} partition layout")
-
-    with tempfile.TemporaryDirectory() as tmp:
-        path = Path(tmp) / "partition.bin"
-        def read(offset, length):
-            subprocess.run([sys.executable, "-m", "esptool", "--port", args.port, "read_flash",
-                            str(offset), str(length), str(path)], check=True)
-            data = path.read_bytes()
-            if len(data) != length:
-                raise OSError("short MOD flash read")
-            return data
-
-        generations = []
-        for slot in slots:
-            prefix = read(slot.offset, SECTOR_SIZE)
-            try:
-                length, _, generation = header(prefix)
-                if generation:
-                    needed = HEADER.size + length - len(prefix)
-                    if needed > 0:
-                        sectors = (needed + SECTOR_SIZE - 1) // SECTOR_SIZE
-                        prefix += read(slot.offset + SECTOR_SIZE, sectors * SECTOR_SIZE)
-                    unpack(prefix)
-            except ValueError:
-                generation = 0
-            generations.append(generation)
-        next_generation = max(generations) + 1
-        if next_generation > 0xffffffff:
-            raise ValueError("MOD generation exhausted")
-        index = generations.index(min(generations))
-        contents = package(wasm, next_generation)
-        path.write_bytes(contents)
-        target.write_partition(names[index], str(path))
-        sectors = (len(contents) + SECTOR_SIZE - 1) // SECTOR_SIZE
-        if read(slots[index].offset, sectors * SECTOR_SIZE)[:len(contents)] != contents:
-            raise ValueError("installed MOD did not match package on readback")
-        print(f"Installed {slots[index].name}, generation {next_generation}.")
+    with device_lock(args.port), Device(args.port) as device:
+        install_on_device(device, wasm)
 
 
 def main():

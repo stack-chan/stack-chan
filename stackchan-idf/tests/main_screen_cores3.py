@@ -13,7 +13,8 @@ if __name__=="__main__":
         port.rts=port.dtr=False
         port.open()
         HardReset(port,uses_usb=True)()
-        receive(port,"Starting installed MOD",40)
+        receive(port, "mod-boot: ready slot=", 40)
+
         def tap(x,y):
             port.write(f"tap {x} {y}\n".encode())
         def shown(kind,text=None):

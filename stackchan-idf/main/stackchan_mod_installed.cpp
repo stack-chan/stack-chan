@@ -1,21 +1,24 @@
-#include "stackchan_units.hpp"
-#include "../sdk/include/stackchan/units_abi.h"
 #include "stackchan_mod_installed.hpp"
+#include "../sdk/include/stackchan/localization_abi.h"
+#include "../sdk/include/stackchan/units_abi.h"
 #include "gaze_tracking.hpp"
+#include "stackchan/balloon_model.hpp"
+#include "stackchan/drawer_model.hpp"
 #include "stackchan_camera.hpp"
 #include "stackchan_inputs.hpp"
-#include "stackchan/drawer_model.hpp"
-#include "../sdk/include/stackchan/localization_abi.h"
-#include "stackchan/balloon_model.hpp"
-#include <esp_log.h>
+#include "stackchan_units.hpp"
+#include <chrono>
+#include <cstdio>
 #include <cstring>
+#include <esp_log.h>
 #include <memory>
 #include <new>
-#include <chrono>
 #include <thread>
 #ifdef ESP_PLATFORM
-#include "stackchan_usb_dock.hpp"
 #include "../sdk/include/stackchan/preference_abi.h"
+#include "stackchan_usb_dock.hpp"
+#include <driver/usb_serial_jtag.h>
+#include <esp_rom_sys.h>
 int32_t stackchan_preference_call(uint32_t op, uint8_t *data, uint32_t size);
 #include <esp_rom_crc.h>
 #include <esp_timer.h>
@@ -25,6 +28,24 @@ int32_t stackchan_preference_call(uint32_t op, uint8_t *data, uint32_t size);
 
 using namespace stackchan;
 namespace {
+// Ready, reject and recovery are installer records even when a MOD silences the ESP logger.
+template <class... Args> void bootRecord(const char* format, Args... args) {
+    char line[256];
+    const int length = std::snprintf(line, sizeof(line), format, args...);
+    if (length <= 0 || size_t(length) >= sizeof(line))
+        return;
+#ifdef ESP_PLATFORM
+    if (usb_serial_jtag_is_driver_installed() && usb_serial_jtag_is_connected()) {
+        const int sent = usb_serial_jtag_write_bytes(line, length, pdMS_TO_TICKS(100));
+        if (sent == length)
+            return;
+    }
+    esp_rom_printf("%s", line);
+#else
+    std::fputs(line, stdout);
+    std::fflush(stdout);
+#endif
+}
 #if CONFIG_STACKCHAN_TRACE_PLAYBACK_RENDER
 int64_t readUs{}, writeUs{}, transferStartUs{};
 struct MeasureCall {
@@ -53,19 +74,52 @@ bool read(const uint8_t* data, uint32_t size, T& value) {
 
 mod_loader::Installed InstalledMod::start() {
     if (available_ || active_) close();
-    auto installed = mod_loader::openInstalled(module_, dispatch, this);
-    if (installed == mod_loader::Installed::empty) return installed;
-    if (installed == mod_loader::Installed::loaded && module_.event(SC_LAUNCH)) {
-        available_ = true;
-        if (module_.event(SC_CONTEXT_CREATED)) {
-            active_ = true;
-            if (closeRequested_) close();
-            return installed;
+    if (ctx_.balloon)
+        ctx_.balloon->hide();
+    mod_loader::BootReport report;
+    auto startCandidate = [](void* opaque, const char* slot, uint32_t generation) -> const char* {
+        auto& mod = *static_cast<InstalledMod*>(opaque);
+        const char* why = nullptr;
+        if (!mod.module_.event(SC_LAUNCH))
+            why = mod.module_.error();
+        else {
+            mod.available_ = true;
+            if (!mod.module_.event(SC_CONTEXT_CREATED))
+                why = mod.module_.error();
+            else if (mod.closeRequested_) {
+                why = "closed during startup";
+                if (!mod.module_.event(SC_CLOSE))
+                    ESP_LOGE("mod-boot", "close failed: %s", mod.module_.error());
+            }
+        }
+        if (why) {
+            bootRecord("mod-boot: reject slot=%s generation=%lu: %s\n", slot,
+                       static_cast<unsigned long>(generation), why);
+            mod.release(true);
+            return why;
+        }
+        mod.active_ = true;
+        bootRecord("mod-boot: ready slot=%s generation=%lu\n", slot, static_cast<unsigned long>(generation));
+        return nullptr;
+    };
+    auto result = mod_loader::openInstalled(module_, dispatch, this, startCandidate, &report);
+    if (result != mod_loader::Installed::loaded) {
+        bootRecord("mod-boot: recovery A=%s B=%s\n", report.reason[0].data(), report.reason[1].data());
+        if (ctx_.balloon) {
+            struct {
+                sc_balloon_header header;
+                char text[192];
+            } packet{};
+            packet.header.options = {SC_BALLOON_AUTO, SC_BALLOON_AUTO, SC_BALLOON_AUTO,      SC_BALLOON_AUTO,
+                                     SC_BALLOON_AUTO, SC_BALLOON_AUTO, SC_BALLOON_AUTO_TAIL, 0};
+            const int length =
+                std::snprintf(packet.text, sizeof(packet.text), "USB recovery: install a MOD\nA: %s\nB: %s",
+                              report.reason[0].data(), report.reason[1].data());
+            if (length > 0 && unsigned(length) < sizeof(packet.text))
+                ctx_.balloon->show(&packet, sizeof(packet.header) + length);
         }
     }
-    ESP_LOGE("stackchan", "MOD load or initialization failed: %s", module_.error());
-    release();
-    return mod_loader::Installed::invalid;
+    return result;
 }
 void InstalledMod::touchEnded(uint32_t event,uint32_t mainSession) {
     if (!active_) return;
@@ -153,10 +207,12 @@ void InstalledMod::fireTimer() {
 
 void InstalledMod::close() {
     disposeMiniApp();
-    if (active_) module_.event(SC_CLOSE);
-    release();
+    const bool closeFailed = active_ && !module_.event(SC_CLOSE);
+    if (closeFailed)
+        ESP_LOGE("stackchan", "MOD close failed: %s", module_.error());
+    release(closeFailed);
 }
-void InstalledMod::release() {
+void InstalledMod::release(bool discardPlayback) {
 #ifdef ESP_PLATFORM
     stackchan::usb::closeDock();
 #endif
@@ -174,7 +230,13 @@ void InstalledMod::release() {
     if (ctx_.gaze) ctx_.gaze->reset();
     if (ctx_.camera) ctx_.camera->stop();
     if (ctx_.inputDevices) ctx_.inputDevices->reset();
-    if (audioOwned_) ctx_.audio.speaker.runtime.release();
+    if (audioOwned_) {
+        auto& audio = ctx_.audio.speaker.runtime;
+        if (discardPlayback)
+            audio.abortPlayback();
+        else
+            audio.release();
+    }
     if (torqueOwned_ || poseOwned_) ctx_.motion->detach();
     poseOwned_ = false;
     if (lightsOwned_) ctx_.lighting->lightOff("head");
@@ -321,6 +383,9 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
         return stackchan::usb::startDock(audio);
     case SC_USB_DOCK_POLL:
         if (size) return SC_INVALID;
+        // The peer starts receiving binary frames after the boot record.
+        if (!active_)
+            return SC_OK;
         return stackchan::usb::pollDock();
     case SC_USB_DOCK_CLOSE:
         if (size) return SC_INVALID;

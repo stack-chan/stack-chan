@@ -14,7 +14,7 @@ if __name__ == "__main__":
         port.dtr = port.rts = False
         port.open()
         HardReset(port, uses_usb=True)()
-        receive(port, "Starting installed MOD", 45)
+        receive(port, "mod-boot: ready slot=", 45)
         for _ in range(2):
             port.write(b"tap 150 120\n")
             receive(port, "ui-touch: release", 5)

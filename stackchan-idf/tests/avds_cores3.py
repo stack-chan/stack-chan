@@ -39,7 +39,7 @@ def verify_device(port_name, cases, crcs):
         port.dtr = port.rts = False
         port.open()
         HardReset(port, uses_usb=True)()
-        receive(port, "Starting installed MOD", 40)
+        receive(port, "mod-boot: ready slot=", 40)
         restored = None
         for i, want in enumerate(cases):
             if i:

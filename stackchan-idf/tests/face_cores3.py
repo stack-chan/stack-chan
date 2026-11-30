@@ -39,7 +39,7 @@ def main():
         port.dtr = port.rts = False
         port.open()
         HardReset(port, uses_usb=True)()
-        receive(port, "Starting installed MOD", 40)
+        receive(port, "mod-boot: ready slot=", 40)
         hashes = []
         for index, case in enumerate(cases):
             if index:

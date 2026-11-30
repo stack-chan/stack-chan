@@ -13,7 +13,7 @@ def check(port):
     deadline = time.monotonic() + 45
     while time.monotonic() < deadline:
         line = port.readline().decode(errors="replace")
-        for event in ("Wi-Fi address", "Starting installed MOD"):
+        for event in ("Wi-Fi address", "mod-boot: ready slot="):
             if event in line:
                 ready.add(event)
         if len(ready) == 2:

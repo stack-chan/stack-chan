@@ -39,7 +39,7 @@ def main():
         port.rts = port.dtr = False
         port.open()
         HardReset(port, uses_usb=True)()
-        receive(port, "Starting installed MOD", 45)
+        receive(port, "mod-boot: ready slot=", 45)
         before = levels(port, 2)
         winsound.PlaySound(str(tone), winsound.SND_FILENAME | winsound.SND_ASYNC)
         try:

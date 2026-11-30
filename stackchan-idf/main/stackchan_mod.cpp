@@ -1,27 +1,26 @@
-#include "stackchan_units.hpp"
+#include "../.upstream/main/battery.hpp"
+#include "gaze_tracking.hpp"
+#include "stackchan/balloon_model.hpp"
 #include "stackchan/context.hpp"
+#include "stackchan/cores3_audio.hpp"
+#include "stackchan/drawer_model.hpp"
 #include "stackchan/expression.hpp"
 #include "stackchan/saccade.hpp"
-#include "stackchan/cores3_audio.hpp"
-#include "stackchan/mod_host.hpp"
-#include "stackchan_mod_installed.hpp"
-#include "gaze_tracking.hpp"
 #include "stackchan_camera.hpp"
 #include "stackchan_inputs.hpp"
-#include "stackchan/drawer_model.hpp"
-#include "stackchan/balloon_model.hpp"
-#include <freertos/queue.h>
-#include <board/board.hpp>
-#include "../.upstream/main/battery.hpp"
+#include "stackchan_mod_installed.hpp"
+#include "stackchan_units.hpp"
 #include <M5Unified.h>
-#include <esp_log.h>
-#include <nvs.h>
-#include <esp_random.h>
-#include <esp_timer.h>
+#include <board/board.hpp>
 #include <cmath>
 #include <ctime>
+#include <esp_log.h>
+#include <esp_random.h>
+#include <esp_timer.h>
 #include <freertos/FreeRTOS.h>
+#include <freertos/queue.h>
 #include <freertos/task.h>
+#include <nvs.h>
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
 #include "touch_console.hpp"
 #include "stackchan_usb_dock.hpp"
@@ -32,7 +31,6 @@
 
 using namespace stackchan;
 esp_err_t stackchan_start_network(std::atomic<NetworkState>&);
-Mod<StackchanContext> stackchan_selected_mod();
 
 namespace {
 ExpressionState scene;
@@ -43,6 +41,7 @@ constexpr int width = 320, height = 240, rows = 30;
 std::array<uint16_t, width * rows> pixels;
 struct InputEvent { uint32_t code, mainSession; };
 QueueHandle_t inputs;
+std::atomic<bool> modReady{false};
 expression::DrawerModel drawer;
 expression::BalloonModel balloon;
 
@@ -60,7 +59,9 @@ void consoleTask(void*) {
     for (;;) {
         const auto n = stackchan::usb::readTouchConsole(bytes, sizeof(bytes));
         for (int i = 0; i < n; ++i)
-            if (parser.feed(bytes[i], command)) xQueueSend(testCoordinates, &command, portMAX_DELAY);
+            if (parser.feed(bytes[i], command) && (modReady.load() || command.phase == TouchCommand::proof ||
+                                                   command.phase == TouchCommand::watch))
+                xQueueSend(testCoordinates, &command, portMAX_DELAY);
         if (n <= 0) vTaskDelay(pdMS_TO_TICKS(20));
     }
 }
@@ -116,8 +117,8 @@ void inputTask(void* data) {
     auto& devices = *static_cast<input::Port*>(data);
     auto wake = xTaskGetTickCount();
     for (;;) {
-        if (devices.poll(uint32_t(esp_timer_get_time() / 1000))) {
-            const uint32_t event = SC_INPUT_CHANGED;
+        if (modReady.load() && devices.poll(uint32_t(esp_timer_get_time() / 1000))) {
+            const InputEvent event{SC_INPUT_CHANGED, 0};
             if (xQueueSend(inputs, &event, 0) != pdTRUE) devices.retryWake();
         }
         if (!xTaskDelayUntil(&wake, pdMS_TO_TICKS(10))) wake = xTaskGetTickCount();
@@ -137,7 +138,7 @@ void renderTask(void* data) {
     int64_t nextBatteryMs = 0, nextClockMs = 0;
     display.setSwapBytes(true);
     auto wake = xTaskGetTickCount();
-    bool pressed = false;
+    bool pressed = false, waitForRelease = false;
     int lastX = 0, lastY = 0;
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
     bool testPressed = false, releaseTap = false;
@@ -207,6 +208,12 @@ void renderTask(void* data) {
             if (testPressed) { down = true; x = testX; y = testY; }
         }
 #endif
+        if (!modReady.load())
+            waitForRelease = down;
+        if (!down)
+            waitForRelease = false;
+        if (waitForRelease)
+            down = false;
         if (down) {
             lastX = x;
             lastY = y;
@@ -368,21 +375,14 @@ void stackchan_mod_start(board::Board& board) {
     else ESP_LOGE("stackchan", "Input task allocation failed");
     context.balloon = &balloon;
     context.camera = &camera::device(board::profile_for(board.kind()).has_camera);
-    static ModHost<StackchanContext> host(context);
     static InstalledMod installed(context);
-    auto selected = installed.start();
-    ESP_LOGI("stackchan", "Starting %s MOD", selected == mod_loader::Installed::loaded ? "installed" : "built-in");
-    if (selected != mod_loader::Installed::loaded) {
-        auto result = host.launch(stackchan_selected_mod());
-        if (result.isErr()) ESP_LOGE("stackchan", "Built-in MOD failed (%d)", int(result.error()));
-    }
+    modReady.store(installed.start() == mod_loader::Installed::loaded);
     for (;;) {
         InputEvent event{};
         installed.fireTimer();
         const auto delay = installed.timerDelayMs();
         const TickType_t wait = delay ? std::max<TickType_t>(1, pdMS_TO_TICKS(*delay)) : portMAX_DELAY;
         if (xQueueReceive(inputs, &event, wait) != pdTRUE) continue;
-        if (selected == mod_loader::Installed::loaded) installed.touchEnded(event.code,event.mainSession);
-        else if (event.code == SC_TOUCH_ENDED && context.input.touch.onTouchEnded) context.input.touch.onTouchEnded();
+        installed.touchEnded(event.code, event.mainSession);
     }
 }

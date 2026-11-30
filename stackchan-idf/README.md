@@ -11,7 +11,28 @@ python prepare.py
 idf.py build
 ```
 
-初回の `prepare.py` は固定リビジョンのボードサポートと wasm3 を取得し、M5Unified にパッチを適用する。ホストの出力は `build/stack-chan-host.bin`。初回導入ではブートローダーとパーティション表も必要になる。`idf.py -p PORT flash` は既存のアプリケーションとパーティション表を書き換える。
+初回の `prepare.py` は固定リビジョンのボードサポートと wasm3 を取得し、M5Unified にパッチを適用する。ホストの出力は `build/stack-chan-host.bin`。
+
+## 初回セットアップとホスト更新
+
+配布 ZIP にブートローダー、パーティション表、ホスト、音声辞書、標準 MOD を同梱する。標準 MOD はほかの MOD と同じ SDK とビルドコマンドで作成する。
+
+```sh
+python tools/mod.py build packages/default_behavior/mod.cpp -o build/packages/default-behavior.scmod
+python tools/firmware.py package --build-dir build --default-mod build/packages/default-behavior.scmod -o build/stackchan-cores3.zip
+```
+
+初回は ESP-IDF の Python 環境で次を実行する。`setup` は空のスロット A に世代 1 の標準 MOD を書き込み、読み戻して照合する。
+
+```sh
+python tools/firmware.py setup build/stackchan-cores3.zip --port PORT
+```
+
+同じパーティション構成の機体に新しいホストを配るときは `update` を使う。書き込み先は `factory` のみで、利用者の MOD・Wi-Fi 設定・音声辞書を引き継ぐ。
+
+```sh
+python tools/firmware.py update build/stackchan-cores3.zip --port PORT
+```
 
 Wi-Fi は保存済みの `stackchan_cfg/wifi_ssid` と `wifi_pass`、次に Moddable 版の `wifi/ssid` と `password` を読む。初回設定には `idf.py menuconfig` の「Stack-chan Wi-Fi」も使える。この方法で設定した認証情報はホストのバイナリに含まれる。
 
@@ -25,7 +46,7 @@ python tools/mod.py build packages/voice_echo/mod.cpp -o build/packages/voice_ec
 python tools/mod.py install build/packages/voice_echo.scmod --port PORT
 ```
 
-インストーラは接続先のパーティション表から `mod_a` と `mod_b` を探し、古い方に書き込んで読み戻す。ホストは起動時に世代番号と CRC を検査し、読み込める最新の MOD を選ぶ。使用できるパッケージがなければ組み込みの手の小物デモを起動する。更新後の起動ログには `Starting installed MOD` または `Starting built-in MOD` が出る。
+インストーラは接続先のパーティション表から `mod_a` と `mod_b` を探す。両方に有効なパッケージがある場合は本体を再起動し、初期化が完了したスロットの反対側に書き込む。起動時は新しい世代から順に CRC・ABI・初期化を確認する。成功したスロットと世代は `mod-boot: ready`、両方が使えない場合は `mod-boot: recovery` と表示される。復旧には通常と同じ `tools/mod.py install` を使う。
 
 `hand_props` は画面から指を離すたびに小物を切り替える。`voice_echo` は MOD 自身が会話プロバイダを実装し、タッチをきっかけに録音と再生を行う。音声データはデバイス内で扱う。
 

@@ -41,7 +41,8 @@ struct Host {
             sc_preference pref;
             std::memcpy(&pref, p, sizeof(pref));
             std::string key(pref.key);
-            std::string value = key == "type" && h.ready ? (h.deepgram ? "deepgramAgent" : "openAIRealtime")
+            std::string value = key == "type" && h.ready ? "openAIRealtime"
+                                : key == "specifier" && h.deepgram ? "deepgramAgent"
                                 : key == "apiKey"        ? "test-local-only"
                                                          : "";
             if (value.empty())

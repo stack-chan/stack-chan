@@ -64,8 +64,10 @@ Status shutdownChat(StackchanContext& ctx) {
     return registered ? ctx.ui.setDrawerButtonState("toggleChat", false) : Status::ok({});
 }
 Status begin(StackchanContext& ctx) {
-    worker.deepgram = eq(type.text(), "deepgramAgent");
-    if (!worker.deepgram && !eq(type.text(), "openAIRealtime"))
+    static PreferenceBuffer<256> specifier;
+    auto name = pref("specifier", specifier, type.text());
+    worker.deepgram = eq(name, "deepgramAgent");
+    if (!worker.deepgram && !eq(name, "openAIRealtime"))
         return Status::err(SC_UNAVAILABLE);
     auto& audio = ctx.audio.speaker.runtime;
     auto status = audio.acquire({2000, 24000});

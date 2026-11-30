@@ -173,34 +173,23 @@ constexpr uint8_t art7[]{
     0xaa,0x40,0x01,0xaa,0x40,0x81,0xaa,0x42,0xa1,0x82,0x4a,0xa9,0x00,0x6a,0x29,0x00,
     0x68,0x55,0x55,0x55,
 };
-inline Status uploadAssets(StackchanContext& ctx) {
-    static constexpr auto sprite0=image<48,48>(art0,0,ink);
-    auto status=ctx.ui.miniApps.setSprite(sprite0);
-    if(status.isErr()) return status;
-    static constexpr auto sprite1=image<48,48>(art1,1,ink);
-    status=ctx.ui.miniApps.setSprite(sprite1);
-    if(status.isErr()) return status;
-    static constexpr auto sprite2=image<48,48>(art2,2,ink);
-    status=ctx.ui.miniApps.setSprite(sprite2);
-    if(status.isErr()) return status;
-    static constexpr auto sprite3=image<24,24>(art3,3,ink);
-    status=ctx.ui.miniApps.setSprite(sprite3);
-    if(status.isErr()) return status;
-    static constexpr auto sprite4=image<24,24>(art4,4,ink);
-    status=ctx.ui.miniApps.setSprite(sprite4);
-    if(status.isErr()) return status;
-    static constexpr auto sprite5=image<24,24>(art5,5,ink);
-    status=ctx.ui.miniApps.setSprite(sprite5);
-    if(status.isErr()) return status;
-    static constexpr auto sprite6=image<24,24>(art6,6,ink);
-    status=ctx.ui.miniApps.setSprite(sprite6);
-    if(status.isErr()) return status;
-    static constexpr auto sprite7=image<12,12>(art7,7,ink);
-    status=ctx.ui.miniApps.setSprite(sprite7);
-    if(status.isErr()) return status;
-    static constexpr auto sprite8=image<12,12>(art7,8,ghost);
-    status=ctx.ui.miniApps.setSprite(sprite8);
-    if(status.isErr()) return status;
-    return status;
+struct SpritePacket {const void* bytes;unsigned size;};
+template<class T> constexpr SpritePacket packet(const T& sprite){return {&sprite,sizeof(sprite)};}
+inline constexpr auto sprite0=image<48,48>(art0,0,ink);
+inline constexpr auto sprite1=image<48,48>(art1,1,ink);
+inline constexpr auto sprite2=image<48,48>(art2,2,ink);
+inline constexpr auto sprite3=image<24,24>(art3,3,ink);
+inline constexpr auto sprite4=image<24,24>(art4,4,ink);
+inline constexpr auto sprite5=image<24,24>(art5,5,ink);
+inline constexpr auto sprite6=image<24,24>(art6,6,ink);
+inline constexpr auto sprite7=image<12,12>(art7,7,ink);
+inline constexpr auto sprite8=image<12,12>(art7,8,ghost);
+inline constexpr SpritePacket sprites[]{packet(sprite0),packet(sprite1),packet(sprite2),packet(sprite3),packet(sprite4),packet(sprite5),packet(sprite6),packet(sprite7),packet(sprite8)};
+inline Status uploadAssets(StackchanContext&) {
+    for(const auto& sprite:sprites) {
+        auto result=detail::call(SC_MINI_APP_SPRITE,const_cast<void*>(sprite.bytes),sprite.size);
+        if(result.isErr()) return result;
+    }
+    return Status::ok({});
 }
 }

@@ -1,0 +1,100 @@
+#!/usr/bin/env bash
+set -eu
+here=$(cd "$(dirname "$0")" && pwd)
+project=$(cd "$here/../.." && pwd)
+evidence=$(mktemp -d "${TMPDIR:-/tmp}/stackchan-formal-XXXXXXXX")
+echo "Evidence: $evidence"
+tool=${ESBMC:-esbmc}
+version=$("$tool" --version)
+if [[ "$version" != "ESBMC version 8.8.0 "* ]]; then
+    echo "Expected ESBMC 8.8.0; found $version" >&2
+    exit 2
+fi
+printf '%s\n' "$version" > "$evidence/version.txt"
+if revision=$(git -C "$project" rev-parse HEAD 2>/dev/null); then
+    echo "$revision" >> "$evidence/version.txt"
+elif command -v git.exe >/dev/null; then
+    (cd "$project" && git.exe rev-parse HEAD) >> "$evidence/version.txt"
+fi
+
+# Preserve solver logs even when a property or tool fails.
+check() {
+    local id=$1 source=$2 unwind=$3
+    shift 3
+    local rc=0
+    "$tool" "$project/tests/formal/$source" -I "$project/sdk/include" --std c++17 \
+        --unwind "$unwind" --timeout 100s "$@" > "$evidence/$id.log" 2>&1 || rc=$?
+    if [[ $rc == 0 ]] && grep -qx 'VERIFICATION SUCCESSFUL' "$evidence/$id.log"; then
+        echo "PASS $id"
+        return 0
+    fi
+    if grep -qx 'VERIFICATION FAILED' "$evidence/$id.log"; then
+        echo "FAIL $id"
+        grep -A3 'Violated property:' "$evidence/$id.log"
+        return 1
+    fi
+    tail -10 "$evidence/$id.log" >&2
+    return 2
+}
+
+case "${1:-check}" in
+    check)
+        status=0
+        check audio audio_preview.cpp 330 || exit $?
+        check camera camera_frame.cpp 4 || exit $?
+        check rollback scope.cpp 4 || exit $?
+        check late-acquire scope.cpp 4 -DCHECK_LATE_ACQUIRE || status=$?
+        "${CXX:-c++}" -std=c++17 -Wno-attributes -I "$project/sdk/include" \
+            "$here/scope_native.cpp" -o "$evidence/scope-native"
+        native=0
+        "$evidence/scope-native" > "$evidence/native.log" 2>&1 || native=$?
+        cat "$evidence/native.log"
+        if [[ $native != "$status" ]]; then
+            echo "Native replay and bounded check disagree; inspect evidence" >&2
+            exit 2
+        fi
+        exit "$status"
+        ;;
+    controls)
+        clean=$project
+        scratch=$(mktemp -d)
+        trap 'rm -rf -- "$scratch"' EXIT
+        project=$scratch
+        mkdir -p "$project/packages/default_behavior" "$project/sdk" "$project/tests"
+        cp -R "$clean/sdk/include" "$project/sdk/"
+        cp -R "$here" "$project/tests/formal"
+        header=packages/default_behavior/volume_settings.hpp
+        cp "$clean/$header" "$project/$header"
+        # Mutate only private copies; reject a stale mutation anchor.
+        python3 - "$project" <<'PY'
+from pathlib import Path
+import sys
+root = Path(sys.argv[1])
+edits = [
+    ("packages/default_behavior/volume_settings.hpp", "if (playing_)\n            ctx.audio.speaker.runtime.abortPlayback();", "ctx.audio.speaker.runtime.abortPlayback();"),
+    ("sdk/include/stackchan/mod.hpp", "if (status.isOk()) info.token = 0;", "info.token = 0;"),
+    ("sdk/include/stackchan/mod.hpp", "            cleanup(opened.value());", "            /* rollback omitted */"),
+]
+for filename, old, new in edits:
+    path = root / filename
+    content = path.read_text()
+    if content.count(old) != 1:
+        sys.exit(f"Review mutation anchor in {filename}")
+    path.write_text(content.replace(old, new))
+PY
+        expect_violation() {
+            local id=$1 property=$2 rc=0
+            shift 2
+            check "$id" "$@" || rc=$?
+            if [[ $rc != 1 ]] || ! grep -A3 'Violated property:' "$evidence/$id.log" | grep -Fq "$property"; then
+                echo "Missing expected counterexample: $id" >&2
+                exit 2
+            fi
+        }
+        expect_violation audio-control 'Conversation can still record' audio_preview.cpp 330
+        expect_violation camera-control 'Failed close must retain' camera_frame.cpp 4
+        expect_violation rollback-control '!second.live' scope.cpp 4
+        echo 'Detected all three injected defects.'
+        ;;
+    *) echo "Usage: $0 [check|controls]" >&2; exit 2 ;;
+esac

@@ -162,6 +162,8 @@ void renderTask(void* data) {
     bool lastAppBar = false, lastDrawer = false;
     std::array<char, 41> lastTitle{};
 #endif
+    std::array<int32_t, (height + rows - 1) / rows> solidBands;
+    solidBands.fill(-1);
     widgets::Display widgetDisplay;
     animation::Renderer timelineRenderer;
     uint16_t pressedWidget = 0;
@@ -343,6 +345,8 @@ void renderTask(void* data) {
                 widgetDisplay.draw(drawer, menu, pixels.data(), sizeof(pixels), force, flushWidgets);
         } else if (widgetDisplay.session())
             widgetDisplay.reset();
+        if (widgetFrame)
+            solidBands.fill(-1);
         const int endY = widgetFrame ? 44 : height;
         for (int y = 0; y < endY; y += rows) {
             const int stripHeight = std::min(rows, endY - y);
@@ -369,7 +373,17 @@ void renderTask(void* data) {
             if (watchY >= y && watchY < y + stripHeight)
                 watchedPixel = pixels[(watchY - y) * width + watchX];
 #endif
-            display.pushImage(0, y, width, stripHeight, pixels.data());
+            bool forceTransfer = false;
+#if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
+            forceTransfer = proofRequested || edgeMode != 2 || (watchY >= y && watchY < y + stripHeight);
+#endif
+            auto& previous = solidBands[y / rows];
+            const bool solid = !widgetFrame &&
+                std::all_of(pixels.begin(), pixels.begin() + width * stripHeight,
+                            [&](uint16_t pixel) { return pixel == frame.secondary; });
+            if (forceTransfer || !solid || previous != frame.secondary)
+                display.pushImage(0, y, width, stripHeight, pixels.data());
+            previous = solid ? int32_t(frame.secondary) : -1;
         }
         display.endWrite();
         bus.unlock();

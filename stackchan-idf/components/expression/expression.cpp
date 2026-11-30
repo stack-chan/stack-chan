@@ -1,3 +1,4 @@
+#include "face_parts.hpp"
 #include "stackchan/expression.hpp"
 
 #include <algorithm>
@@ -150,64 +151,71 @@ float bounded(float value, float low, float high) {
     return std::isfinite(value) ? std::clamp(value, low, high) : low;
 }
 
-void drawEye(Surface s, int cx, int cy, bool left, Emotion emotion, float open, EyeGaze gaze,
+} // namespace
+
+void drawFaceEye(Surface s, int cx, int cy, int radius, bool left, Emotion emotion, float open, EyeGaze gaze,
              uint16_t color) {
-    // The 16 px iris moves within its fixed 24 px eyelid.
+    const int lidSize = radius == 4 ? 12 : 24;
     int irisX = cx + std::lround(2 * bounded(gaze.x, -1, 1));
     int irisY = cy + std::lround(2 * bounded(gaze.y, -1, 1));
-    float closed = 24 - 2 * std::lround(12 * bounded(open, 0, 1));
+    float closed = lidSize * (12 - std::lround(12 * bounded(open, 0, 1))) / 12.f;
     float h1 = closed, h2 = closed;
-    int lowerEdge = 24;
+    int lowerEdge = lidSize;
     switch (emotion) {
     case Emotion::sad:
     case Emotion::angry:
-        h1 = (24 + closed) / 2;
+        h1 = (lidSize + closed) / 2;
         if (left != (emotion == Emotion::sad))
             std::swap(h1, h2);
         break;
     case Emotion::sleepy:
-        h1 = h2 = 12 + closed / 2;
+        h1 = h2 = (lidSize + closed) / 2;
         break;
     case Emotion::happy:
         h1 = h2 = closed * .6f;
-        lowerEdge = 14;
+        lowerEdge = std::lround(lidSize * .6f);
         break;
     default:
         break;
     }
-    int x0 = std::max(s.originX, irisX - 8), x1 = std::min(s.originX + s.width, irisX + 8);
-    int y0 = std::max(s.originY, irisY - 8), y1 = std::min(s.originY + s.height, irisY + 8);
+    int x0 = std::max(s.originX, irisX - radius), x1 = std::min(s.originX + s.width, irisX + radius);
+    int y0 = std::max(s.originY, irisY - radius), y1 = std::min(s.originY + s.height, irisY + radius);
     for (int y = y0; y < y1; ++y) {
         float dy = y + 0.5f - irisY;
-        float row = y + 0.5f - (cy - 12);
+        float row = y + 0.5f - (cy - lidSize / 2);
         if (row >= lowerEdge)
             continue;
         for (int x = x0; x < x1; ++x) {
             float dx = x + 0.5f - irisX;
-            float lid = h1 + (h2 - h1) * (x + 0.5f - (cx - 12)) / 24;
-            if (row >= lid && dx * dx + dy * dy <= 64)
+            float lid = h1 + (h2 - h1) * (x + 0.5f - (cx - lidSize / 2)) / lidSize;
+            if (row >= lid && dx * dx + dy * dy <= radius * radius)
                 s.pixels[(y - s.originY) * s.stride + x - s.originX] = color;
         }
     }
 }
-} // namespace
-
-void drawFace(Surface s, Emotion emotion, float leftOpen, float rightOpen, float mouthOpen, Palette palette,
-              FaceMotion motion) {
-    int offset = motion.breathOffset;
-    drawEye(s, 90, 93 + offset, true, emotion, leftOpen, motion.left, palette.primary);
-    drawEye(s, 230, 96 + offset, false, emotion, rightOpen, motion.right, palette.primary);
+void drawRectMouth(Surface s, int cx, int cy, float mouthOpen, int minWidth, int maxWidth,
+                   int minHeight, int maxHeight, uint16_t color) {
     float open = bounded(mouthOpen, 0, 1);
-    float w = 90 - 40 * open, h = 8 + 50 * open;
-    int left = 115 + std::lround((90 - w) / 2), top = 119 + offset + std::lround((58 - h) / 2);
+    float w = maxWidth + (minWidth - maxWidth) * open;
+    float h = minHeight + (maxHeight - minHeight) * open;
+    int left = cx - maxWidth / 2 + std::lround((maxWidth - w) / 2);
+    int top = cy - maxHeight / 2 + std::lround((maxHeight - h) / 2);
     int x0 = std::max(left, s.originX), x1 = std::min(left + int(std::lround(w)), s.originX + s.width);
     if (x0 >= x1)
         return;
     int y1 = std::min(top + int(std::lround(h)), s.originY + s.height);
     for (int y = std::max(top, s.originY); y < y1; ++y) {
         auto *row = s.pixels + (y - s.originY) * s.stride;
-        std::fill(row + x0 - s.originX, row + x1 - s.originX, palette.primary);
+        std::fill(row + x0 - s.originX, row + x1 - s.originX, color);
     }
+}
+
+void drawFace(Surface s, Emotion emotion, float leftOpen, float rightOpen, float mouthOpen, Palette palette,
+              FaceMotion motion) {
+    int offset = motion.breathOffset;
+    drawFaceEye(s, 90, 93 + offset, 8, true, emotion, leftOpen, motion.left, palette.primary);
+    drawFaceEye(s, 230, 96 + offset, 8, false, emotion, rightOpen, motion.right, palette.primary);
+    drawRectMouth(s, 160, 148 + offset, mouthOpen, 50, 90, 8, 58, palette.primary);
 }
 
 bool drawDrawerIcon(Surface s, std::string_view name, Point topLeft, bool enabled) {

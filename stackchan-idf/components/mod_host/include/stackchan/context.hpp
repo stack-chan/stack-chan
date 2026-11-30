@@ -29,6 +29,9 @@ struct Frame {
     uint16_t primary = 0xffff, secondary = 0;
     float leftEye = 1, rightEye = 1, mouth = 0;
     Emotion emotion = Emotion::neutral;
+    expression::FaceDesign design = expression::FaceDesign::simple;
+    expression::EyeGaze leftGaze{}, rightGaze{};
+    bool faceMotionEnabled = true;
     Animation hand, prop, effect;
 };
 
@@ -94,6 +97,15 @@ public:
     bool addEffect(std::string_view key) { return select(&Frame::effect, key); }
     void removeEffect() { select(&Frame::effect, {}); }
     void setEmotion(Emotion emotion) { std::lock_guard guard(mutex_); frame_.emotion = emotion; }
+    void setFace(expression::FaceDesign design) { std::lock_guard guard(mutex_); frame_.design = design; }
+    void setFaceMotionEnabled(bool enabled) { std::lock_guard guard(mutex_); frame_.faceMotionEnabled = enabled; }
+    void setGaze(Eye eye, float x, float y) {
+        if (!std::isfinite(x) || !std::isfinite(y)) return;
+        std::lock_guard guard(mutex_);
+        auto& gaze = eye == Eye::left ? frame_.leftGaze : frame_.rightGaze;
+        gaze.x = std::clamp(x, -1.f, 1.f);
+        gaze.y = std::clamp(y, -1.f, 1.f);
+    }
     void setEyeOpen(Eye eye, float value) {
         if (!std::isfinite(value)) return;
         std::lock_guard guard(mutex_);

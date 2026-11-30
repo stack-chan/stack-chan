@@ -13,7 +13,8 @@ enum sc_operation {
     SC_DRAWER_SET, SC_DRAWER_ADD, SC_DRAWER_REMOVE, SC_DRAWER_OPEN, SC_DRAWER_CLOSE, SC_SCHEDULE, SC_FRAME_WINDOW,
     SC_AUDIO_STATS, SC_VOICE_TIMING, SC_MINI_APP_REGISTER, SC_MINI_APP_UNREGISTER,
     SC_MINI_APP_SET_VIEW, SC_MINI_APP_LAUNCHER, SC_MINI_APP_CLOSE,
-    SC_MINI_APP_SPRITE, SC_MINI_APP_CANVAS, SC_MINI_APP_SCHEDULE_FRAME
+    SC_MINI_APP_SPRITE, SC_MINI_APP_CANVAS, SC_MINI_APP_SCHEDULE_FRAME,
+    SC_FACE_DESIGN = 64, SC_FACE_GAZE, SC_FACE_MOTION
 };
 enum sc_status {
     SC_OK = 0, SC_INVALID = -1, SC_UNAVAILABLE = -2, SC_BUSY = -3,
@@ -21,6 +22,7 @@ enum sc_status {
 };
 enum sc_event { SC_LAUNCH = 0, SC_TOUCH_ENDED = 1, SC_CLOSE = 2, SC_CONTEXT_CREATED = 3, SC_TIMER = 4 };
 struct sc_eye { uint32_t eye; float open; };
+struct sc_gaze { uint32_t eye; float x, y; };
 struct sc_color { uint8_t theme, r, g, b; };
 struct sc_budget { uint32_t milliseconds, bytes; };
 // SC_AUDIO_READ / WRITE append mono int16_t samples after this header.

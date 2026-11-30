@@ -14,7 +14,8 @@ struct State {
     int breath;
     std::string hand, prop, effect;
     uint32_t handMs, propMs, effectMs;
-    EyeGaze gaze{};
+    int design{};
+    EyeGaze gaze{}, rightGaze{};
 };
 
 uint32_t checksum(const Image& image) {
@@ -39,11 +40,11 @@ int main() {
     Image image{}, base{}, layer{};
     while (std::cin >> f.emotion >> f.left >> f.right >> f.mouth >> f.breath
            >> f.hand >> f.handMs >> f.prop >> f.propMs >> f.effect >> f.effectMs
-           >> f.gaze.x >> f.gaze.y) {
+           >> f.design >> f.gaze.x >> f.gaze.y >> f.rightGaze.x >> f.rightGaze.y) {
         base.fill(0);
         const Surface face{base.data(), 320, 196, 320, 0, 44};
-        drawFace(face, static_cast<stackchan::Emotion>(f.emotion), f.left, f.right, f.mouth, {},
-                 {f.gaze, f.gaze, static_cast<int16_t>(f.breath)});
+        drawFaceDesign(face, static_cast<FaceDesign>(f.design), static_cast<stackchan::Emotion>(f.emotion), f.left, f.right, f.mouth, {},
+                 {f.gaze, f.rightGaze, static_cast<int16_t>(f.breath)});
         image = base;
         overlays({image.data(), 320, 196, 320, 0, 44}, f);
         layer.fill(0);

@@ -206,6 +206,8 @@ struct UI {
     Status openDrawer() const;
     Status closeDrawer() const;
     Status setHandAnimation(Text name) const { return detail::text(SC_HAND, name); }
+    Status setFace(Text design) const { return detail::text(SC_FACE_DESIGN, design); }
+    Status setFaceMotionEnabled(bool enabled) const { return detail::write(SC_FACE_MOTION, uint32_t(enabled)); }
     Status playHandProp(Text name) const { return detail::text(SC_PROP, name); }
     Status addEffect(Text name) const { return detail::text(SC_EFFECT, name); }
     Status removeEffect() const { return detail::text(SC_EFFECT, {}); }
@@ -218,6 +220,9 @@ struct UI {
     Result<uint32_t> renderedFrames() const { return detail::read<uint32_t>(SC_RENDERED_FRAMES); }
 };
 struct Face {
+    Status setGaze(Eye eye, float x, float y) const {
+        return detail::write(SC_FACE_GAZE, sc_gaze{static_cast<uint32_t>(eye), x, y});
+    }
     Status setEmotion(Emotion value) const { return detail::write(SC_EMOTION, static_cast<uint32_t>(value)); }
     Status setEyeOpen(Eye eye, float open) const { return detail::write(SC_EYE, sc_eye{static_cast<uint32_t>(eye), open}); }
     Status setMouthOpen(float open) const { return detail::write(SC_MOUTH, open); }

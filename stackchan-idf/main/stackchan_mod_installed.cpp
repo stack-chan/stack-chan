@@ -207,6 +207,23 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
         if (!read(data, size, value) || value > unsigned(Emotion::hot)) return SC_INVALID;
         ctx_.face.setEmotion(Emotion(value));
         return SC_OK;
+    case SC_FACE_DESIGN: {
+        const auto design = expression::faceDesign(text);
+        if (!design) return SC_INVALID;
+        ctx_.ui.setFace(*design);
+        return SC_OK;
+    }
+    case SC_FACE_GAZE: {
+        sc_gaze gaze;
+        if (!read(data, size, gaze) || gaze.eye > 1 || !std::isfinite(gaze.x) || !std::isfinite(gaze.y))
+            return SC_INVALID;
+        ctx_.face.setGaze(Eye(gaze.eye), gaze.x, gaze.y);
+        return SC_OK;
+    }
+    case SC_FACE_MOTION:
+        if (!read(data, size, value) || value > 1) return SC_INVALID;
+        ctx_.ui.setFaceMotionEnabled(value != 0);
+        return SC_OK;
     case SC_EYE: {
         sc_eye eye;
         if (!read(data,size,eye) || eye.eye > 1 || !std::isfinite(eye.open)) return SC_INVALID;

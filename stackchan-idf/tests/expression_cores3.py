@@ -29,10 +29,11 @@ def reference(compiler):
         asm = Path(tmp) / "sprites.S"
         executable = Path(tmp) / ("reference.exe" if os.name == "nt" else "reference")
         section = ".rdata" if os.name == "nt" else ".rodata"
-        asm.write_text(f'.section {section}\n.global _binary_sprites_bin_start\n'
-                       f'_binary_sprites_bin_start:\n.incbin "{(source/"sprites.bin").as_posix()}"\n')
+        asm.write_text(f'.section {section}\n' + "".join(
+            f'.global _binary_{name}_bin_start\n_binary_{name}_bin_start:\n.incbin "{(source/(name+".bin")).as_posix()}"\n'
+            for name in ("sprites", "face_masks")))
         subprocess.run([compiler, "-std=c++17", "-O2", "-ffp-contract=off",
-                        "-I", source / "include", source / "expression.cpp",
+                        "-I", source / "include", source / "expression.cpp", source / "face_design.cpp",
                         ROOT / "packages/expression_gallery/reference.cpp",
                         asm, "-o", executable], check=True)
         with subprocess.Popen([executable], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as proc:
@@ -69,7 +70,7 @@ def prove(port, ref, expected):
         inputs = [data[key] for key in (
             "emotion", "eyeL", "eyeR", "mouth", "breath", "hand", "handMs",
             "prop", "propMs", "effect", "effectMs")]
-        inputs.extend([data.get("gazeX", "0"), data.get("gazeY", "0")])
+        inputs.extend(data.get(key, "0") for key in ("design", "lx", "ly", "rx", "ry"))
         ref.stdin.write(" ".join(inputs) + "\n")
         ref.stdin.flush()
         crc, pose, changed = ref.stdout.readline().split()

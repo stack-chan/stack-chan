@@ -1,0 +1,11 @@
+constexpr int HeadNormal = 36592;
+constexpr int HandLeftNormal = 60592;
+constexpr int HandRightNormal = 62104;
+constexpr int HandLeftHappy = 63616;
+constexpr int HandRightHappy = 65128;
+constexpr int EyeLeftNormal = 66640;
+constexpr int EyeLeftHappy = 69776;
+constexpr int EyeLeftSad = 72912;
+constexpr int MouthNormal = 76048;
+constexpr int MouthSad = 86288;
+constexpr int MouthAngry = 96528;

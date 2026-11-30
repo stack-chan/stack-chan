@@ -41,6 +41,10 @@ struct FaceMotion {
 };
 void drawFace(Surface, Emotion, float leftOpen, float rightOpen, float mouthOpen, Palette = {},
               FaceMotion = {});
+enum class FaceDesign { simple, small, dog, image, jitome, sunglasses, relaxed, imageAvatar };
+std::optional<FaceDesign> faceDesign(std::string_view key);
+void drawFaceDesign(Surface, FaceDesign, Emotion, float leftOpen, float rightOpen, float mouthOpen,
+                    Palette = {}, FaceMotion = {});
 bool drawDrawerIcon(Surface, std::string_view name, Point topLeft, bool enabled = true);
 
 void drawHandPose(Surface, const HandPairState &, Palette = {});

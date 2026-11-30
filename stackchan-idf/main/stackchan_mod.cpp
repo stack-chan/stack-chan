@@ -1,5 +1,6 @@
 #include "stackchan/context.hpp"
 #include "stackchan/expression.hpp"
+#include "stackchan/saccade.hpp"
 #include "stackchan/cores3_audio.hpp"
 #include "stackchan/mod_host.hpp"
 #include "stackchan_mod_installed.hpp"
@@ -116,6 +117,7 @@ void renderTask(void* data) {
     std::array<char, 41> lastTitle{};
 #endif
     BlinkMotion blink;
+    expression::Saccade saccade(esp_random(), ExpressionState::nowMs());
 #if CONFIG_STACKCHAN_TRACE_PLAYBACK_RENDER
     PlaybackRenderTrace trace;
 #endif
@@ -191,17 +193,24 @@ void renderTask(void* data) {
         auto menu = drawer.snapshot();
         auto ms = ExpressionState::nowMs();
         const auto playback = voice::coreS3Audio().playbackStats();
-        const float eyelid = blink.sample(ms);
+        const bool animateEyes = frame.faceMotionEnabled && frame.design != expression::FaceDesign::relaxed;
+        const float eyelid = animateEyes ? blink.sample(ms) : 1.f;
         const float mouth = std::max(frame.mouth, playback.active ?
             std::min(1.f, playback.outputLevelQ15 / 4096.f) : 0.f);
-        expression::FaceMotion motion{};
-        motion.breathOffset = std::lround(6.f * std::sin(float(ms % 6000) * (6.2831853f / 6000.f)));
+        expression::FaceMotion motion{frame.leftGaze, frame.rightGaze};
+        if (animateEyes) {
+            const auto drift = saccade.sample(ms);
+            motion.left.x += drift.x; motion.left.y += drift.y;
+            motion.right.x += drift.x; motion.right.y += drift.y;
+        }
+        if (frame.faceMotionEnabled && frame.design != expression::FaceDesign::jitome)
+            motion.breathOffset = std::lround(6.f * std::sin(float(ms % 6000) * (6.2831853f / 6000.f)));
         display.startWrite();
         for (int y=0; y<height; y+=rows) {
             pixels.fill(frame.secondary);
             expression::Surface surface{pixels.data(),width,rows,width,0,y};
             expression::Palette palette{frame.primary,frame.secondary};
-            expression::drawFace(surface, frame.emotion, frame.leftEye * eyelid, frame.rightEye * eyelid,
+            expression::drawFaceDesign(surface, frame.design, frame.emotion, frame.leftEye * eyelid, frame.rightEye * eyelid,
                                  mouth, palette, motion);
             expression::drawHandAnimation(surface,frame.hand.key(),ms-frame.hand.startMs,palette);
             expression::drawHandProp(surface,frame.prop.key(),ms-frame.prop.startMs,palette);
@@ -221,12 +230,13 @@ void renderTask(void* data) {
         display.endWrite();
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
         if (proofRequested) {
-            ESP_LOGI("ui-proof", "crc=%08x emotion=%u eyeL=%.9g eyeR=%.9g mouth=%.9g breath=%d hand=%s handMs=%u prop=%s propMs=%u effect=%s effectMs=%u bar=%d",
+            ESP_LOGI("ui-proof", "crc=%08x emotion=%u eyeL=%.9g eyeR=%.9g mouth=%.9g breath=%d hand=%s handMs=%u prop=%s propMs=%u effect=%s effectMs=%u bar=%d design=%u lx=%.9g ly=%.9g rx=%.9g ry=%.9g",
                      unsigned(proofCrc), unsigned(frame.emotion), frame.leftEye * eyelid, frame.rightEye * eyelid,
                      mouth, int(motion.breathOffset), frame.hand.key().empty() ? "-" : frame.hand.name.data(),
                      unsigned(ms-frame.hand.startMs), frame.prop.key().empty() ? "-" : frame.prop.name.data(),
                      unsigned(ms-frame.prop.startMs), frame.effect.key().empty() ? "-" : frame.effect.name.data(),
-                     unsigned(ms-frame.effect.startMs), int(menu.appBarVisible));
+                     unsigned(ms-frame.effect.startMs), int(menu.appBarVisible), unsigned(frame.design),
+                     motion.left.x, motion.left.y, motion.right.x, motion.right.y);
         }
         if (watchX >= 0 && lastPixel != watchedPixel) {
             ESP_LOGI("ui-pixel", "presented x=%d y=%d rgb565=%04x", watchX, watchY, unsigned(watchedPixel));

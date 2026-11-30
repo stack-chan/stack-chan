@@ -19,6 +19,32 @@ with tempfile.TemporaryDirectory() as temporary:
         f.write('.global _binary_drawer_font_bin_start\n_binary_drawer_font_bin_start:\n'
                 f'.incbin "{(root/"drawer_font.bin").as_posix()}"\n'
                 '.global _binary_drawer_font_bin_end\n_binary_drawer_font_bin_end:\n')
+    with asm.open("a") as f:
+        f.write('.global _binary_face_masks_bin_start\n_binary_face_masks_bin_start:\n'
+                f'.incbin "{(root/"face_masks.bin").as_posix()}"\n')
+    faces = directory / "faces.exe"
+    subprocess.run(["g++", "-std=c++17", "-Wall", "-Wextra", "-Werror", "-I",root/"include",
+                    root/"expression.cpp", root/"face_design.cpp", root/"tests/faces.cpp", asm, "-o", faces], check=True)
+    avatar = directory / "avatar.rgb565"
+    subprocess.run([faces, avatar], check=True)
+    expected = array("H", [0]) * (320*240)
+    parts = [("head-normal", 60,60,200,120,0,0xffd97e), ("hand-left-happy",52,140,42,36,0,0xff8a2a),
+             ("hand-right-happy",226,140,42,36,0,0xff8a2a), ("eye-left-happy",104,96,28,28,0,0x24384c),
+             ("eye-left-happy",188,96,28,28,3,0x24384c), ("mouth-normal",120,130,80,32,3,0xdc506e)]
+    for name,x,y,w,h,variant,rgb in parts:
+        path = "firmware/host/modules/ui/assets/images/faces/image-avatar/stackchan-demo/stackchan-demo-"+name+".png"
+        png = Image.open(BytesIO(subprocess.check_output(["git", "show", revision+":"+path], cwd=root)))
+        alpha = png.convert("RGBA").getchannel("A").crop((variant*w,0,(variant+1)*w,h))
+        for j in range(h):
+            for i in range(w):
+                a = alpha.getpixel((i,j))
+                index = (y+j)*320+x+i
+                old = expected[index]
+                values = [(old>>11, rgb>>19), ((old>>5)&63, (rgb>>10)&63), (old&31,(rgb>>3)&31)]
+                r,g,b = ((src*a+dst*(255-a)+127)//255 for dst,src in values)
+                expected[index] = (r<<11) | (g<<5) | b
+    if expected.tobytes() != avatar.read_bytes():
+        raise AssertionError("Stackchan demo avatar differs from the authored happy pack")
     drawer = directory / "drawer.exe"
     subprocess.run(["g++", "-std=c++17", "-Wall", "-Wextra", "-Werror", "-I",root/"include",
                     root/"expression.cpp", root/"drawer_model.cpp", root/"mini_canvas.cpp", root/"tests/drawer.cpp", asm, "-o", drawer], check=True)

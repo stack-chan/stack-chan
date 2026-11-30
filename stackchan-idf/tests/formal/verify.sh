@@ -43,6 +43,7 @@ case "${1:-check}" in
         check audio audio_preview.cpp 330 || exit $?
         check camera camera_frame.cpp 4 || exit $?
         check rollback scope.cpp 4 || exit $?
+        check screen screen_session.cpp 4 || exit $?
         check late-acquire scope.cpp 4 -DCHECK_LATE_ACQUIRE || status=$?
         "${CXX:-c++}" -std=c++17 -Wno-attributes -I "$project/sdk/include" \
             "$here/scope_native.cpp" -o "$evidence/scope-native"
@@ -60,7 +61,8 @@ case "${1:-check}" in
         scratch=$(mktemp -d)
         trap 'rm -rf -- "$scratch"' EXIT
         project=$scratch
-        mkdir -p "$project/packages/default_behavior" "$project/sdk" "$project/tests"
+        mkdir -p "$project/packages/default_behavior" "$project/sdk" "$project/tests" "$project/main"
+        cp "$clean/main/main_event.hpp" "$project/main/"
         cp -R "$clean/sdk/include" "$project/sdk/"
         cp -R "$here" "$project/tests/formal"
         header=packages/default_behavior/volume_settings.hpp
@@ -94,7 +96,21 @@ PY
         expect_violation audio-control 'Conversation can still record' audio_preview.cpp 330
         expect_violation camera-control 'Failed close must retain' camera_frame.cpp 4
         expect_violation rollback-control '!second.live' scope.cpp 4
-        echo 'Detected all three injected defects.'
+        for event in touch timer; do
+            python3 - "$clean/main/main_event.hpp" "$project/main/main_event.hpp" "$event" <<'PY'
+from pathlib import Path
+import sys
+source, target = map(Path, sys.argv[1:3])
+text = source.read_text()
+old = "owner != drawer->currentMain()"
+if text.count(old) != 1:
+    sys.exit("Review source-session check in main_event.hpp")
+guard = "!touch" if sys.argv[3] == "touch" else "event != SC_WIDGET_TIMEOUT"
+target.write_text(text.replace(old, f"({old} && {guard})"))
+PY
+            expect_violation "screen-$event-control" "Stale $event reached replacement" screen_session.cpp 4
+        done
+        echo 'Detected all five injected defects.'
         ;;
     *) echo "Usage: $0 [check|controls]" >&2; exit 2 ;;
 esac

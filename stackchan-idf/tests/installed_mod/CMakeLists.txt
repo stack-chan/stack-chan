@@ -7,6 +7,7 @@ add_subdirectory("${components}/speech/tests" speech EXCLUDE_FROM_ALL)
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 set(expression "${components}/expression")
 set(assets "${expression}/sprites.bin" "${expression}/face_masks.bin" "${expression}/drawer_font.bin")
+list(APPEND assets "${expression}/balloon.bin")
 set(embedded "${CMAKE_CURRENT_BINARY_DIR}/embedded_assets.c")
 add_custom_command(OUTPUT "${embedded}"
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/embed.py" "${embedded}" ${assets}
@@ -15,6 +16,7 @@ add_executable(installed_mod_test "${embedded}" "${expression}/drawer_model.cpp"
     "${components}/mod_loader/mod_loader.cpp" "${components}/voice/voice.cpp"
     "${components}/speech/formant_tts.cpp")
 target_compile_features(installed_mod_test PRIVATE cxx_std_20)
+target_sources(installed_mod_test PRIVATE "${expression}/balloon.cpp")
 target_include_directories(installed_mod_test PRIVATE ports "${root}/main"
     "${components}/mod_loader/include" "${components}/mod_host/include" "${components}/voice/include"
     "${components}/speech/include" "${components}/expression/include" "${components}/robot_io/include"

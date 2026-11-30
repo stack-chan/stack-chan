@@ -29,3 +29,4 @@ with tempfile.TemporaryDirectory() as work:
         subprocess.run([*compiler, *FLAGS, *INCLUDES, *sources, "-o", exe], cwd=ROOT, check=True)
         subprocess.run([exe], check=True, timeout=30)
 subprocess.run([sys.executable, COMPONENTS / "expression/tests/verify.py"], check=True)
+subprocess.run([sys.executable, COMPONENTS / "expression/tests/verify_balloon.py"], check=True)

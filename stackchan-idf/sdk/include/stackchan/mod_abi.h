@@ -4,6 +4,7 @@
 // ABI v1 uses wasm32 little-endian integers and IEEE binary32. Strings are
 // length-delimited UTF-8. The call borrows its buffer until it returns.
 enum sc_operation {
+    SC_BALLOON_SHOW = 0x100, SC_BALLOON_HIDE,
     SC_HAND = 1, SC_PROP, SC_EFFECT, SC_EMOTION, SC_EYE, SC_MOUTH, SC_COLOR,
     SC_NETWORK, SC_RENDERED_FRAMES, SC_SAY,
     SC_AUDIO_ACQUIRE, SC_AUDIO_INPUT, SC_AUDIO_VOLUME, SC_AUDIO_READ,

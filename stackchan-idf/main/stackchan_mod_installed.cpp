@@ -1,5 +1,6 @@
 #include "stackchan_mod_installed.hpp"
 #include "stackchan/drawer_model.hpp"
+#include "stackchan/balloon_model.hpp"
 #include <esp_log.h>
 #include <cstring>
 #include <memory>
@@ -141,6 +142,7 @@ void InstalledMod::release() {
     audioOwned_ = torqueOwned_ = lightsOwned_ = false;
     ctx_.ui.reset();
     if (ctx_.drawer) ctx_.drawer->reset();
+    if (ctx_.balloon) ctx_.balloon->hide();
     module_.close();
 }
 int32_t InstalledMod::dispatch(void* self, uint32_t op, uint8_t* data, uint32_t size) {
@@ -414,6 +416,14 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
             else ctx_.drawer->exitMiniApp();
         }
         if (guestMiniApp_ && ctx_.drawer->activeMiniApp() != guestMiniApp_) disposeRequested_ = true;
+        return SC_OK;
+    case SC_BALLOON_SHOW:
+        if (!ctx_.balloon) return SC_UNAVAILABLE;
+        return ctx_.balloon->show(data, size) ? SC_OK : SC_INVALID;
+    case SC_BALLOON_HIDE:
+        if (size) return SC_INVALID;
+        if (!ctx_.balloon) return SC_UNAVAILABLE;
+        ctx_.balloon->hide();
         return SC_OK;
     case SC_DRAWER_SET:
     case SC_DRAWER_ADD:

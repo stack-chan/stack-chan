@@ -15,7 +15,7 @@
 #include <string_view>
 
 namespace stackchan {
-namespace expression { class DrawerModel; }
+namespace expression { class DrawerModel; class BalloonModel; }
 
 enum class Theme { primary, secondary };
 enum class Eye { left, right };
@@ -146,6 +146,7 @@ struct StackchanContext {
     robot_io::Lighting* lighting{};
     ConversationCapability conversation{audio.speaker};
     expression::DrawerModel* drawer{};
+    expression::BalloonModel* balloon{};
 };
 
 } // namespace stackchan

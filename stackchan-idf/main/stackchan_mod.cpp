@@ -5,6 +5,7 @@
 #include "stackchan/mod_host.hpp"
 #include "stackchan_mod_installed.hpp"
 #include "stackchan/drawer_model.hpp"
+#include "stackchan/balloon_model.hpp"
 #include <freertos/queue.h>
 #include <board/board.hpp>
 #include "../.upstream/main/battery.hpp"
@@ -34,6 +35,7 @@ constexpr int width = 320, height = 240, rows = 30;
 std::array<uint16_t, width * rows> pixels;
 QueueHandle_t inputs;
 expression::DrawerModel drawer;
+expression::BalloonModel balloon;
 
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
 QueueHandle_t testCoordinates;
@@ -118,6 +120,8 @@ void renderTask(void* data) {
 #endif
     BlinkMotion blink;
     expression::Saccade saccade(esp_random(), ExpressionState::nowMs());
+    static expression::BalloonLayout balloonFrame;
+    uint64_t balloonRevision = 0;
 #if CONFIG_STACKCHAN_TRACE_PLAYBACK_RENDER
     PlaybackRenderTrace trace;
 #endif
@@ -191,6 +195,7 @@ void renderTask(void* data) {
         pressed = down;
         auto frame = scene.snapshot();
         auto menu = drawer.snapshot();
+        balloon.snapshot(balloonRevision, balloonFrame);
         auto ms = ExpressionState::nowMs();
         const auto playback = voice::coreS3Audio().playbackStats();
         const bool animateEyes = frame.faceMotionEnabled && frame.design != expression::FaceDesign::relaxed;
@@ -215,6 +220,8 @@ void renderTask(void* data) {
             expression::drawHandAnimation(surface,frame.hand.key(),ms-frame.hand.startMs,palette);
             expression::drawHandProp(surface,frame.prop.key(),ms-frame.prop.startMs,palette);
             expression::drawEmoticon(surface,frame.effect.key(),ms-frame.effect.startMs);
+            if (menu.screen == expression::ScreenKind::face)
+                expression::drawBalloon(surface, balloonFrame, palette);
             expression::drawDrawer(surface,menu);
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
             if (proofRequested && y + rows > 44) {
@@ -302,6 +309,7 @@ void stackchan_mod_start(board::Board& board) {
     auto hardware = robot_io::open(board);
     static StackchanContext context{scene, scene, {{audio}, {audio}}, {network}, {}, hardware.motion, hardware.lighting};
     context.drawer = &drawer;
+    context.balloon = &balloon;
     static ModHost<StackchanContext> host(context);
     static InstalledMod installed(context);
     auto selected = installed.start();

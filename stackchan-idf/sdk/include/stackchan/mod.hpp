@@ -1,6 +1,7 @@
 #pragma once
 
 #include "mod_abi.h"
+#include "balloon_abi.h"
 #include <stddef.h>
 
 extern "C" __attribute__((import_module("stackchan"), import_name("call")))
@@ -195,7 +196,19 @@ struct MiniApps {
         return detail::write(SC_MINI_APP_SCHEDULE_FRAME, sc_mini_frame_timer{handle, delayMs});
     }
 };
+enum class BalloonTail : uint8_t { automatic, topLeft, topRight, bottomLeft, bottomRight };
+struct ShowBalloonOptions {
+    int16_t left = SC_BALLOON_AUTO, right = SC_BALLOON_AUTO, top = SC_BALLOON_AUTO, bottom = SC_BALLOON_AUTO;
+    int16_t width = SC_BALLOON_AUTO, height = SC_BALLOON_AUTO;
+    BalloonTail tail = BalloonTail::automatic;
+};
 struct UI {
+    Status showBalloon(Text text, ShowBalloonOptions options = {}) const;
+    Status showBalloonLines(const Text* lines, uint32_t count, ShowBalloonOptions options = {}) const;
+    template<size_t N> Status showBalloonLines(const Text (&lines)[N], ShowBalloonOptions options = {}) const {
+        return showBalloonLines(lines, N, options);
+    }
+    Status hideBalloon() const { return detail::call(SC_BALLOON_HIDE); }
     MiniApps miniApps;
     Status setDrawerButtons(const DrawerButton* buttons, uint32_t count) const;
     template<size_t N> Status setDrawerButtons(const DrawerButton (&buttons)[N]) const {
@@ -342,6 +355,8 @@ struct Lifecycle {
     Status close() const { return detail::call(SC_REQUEST_CLOSE); }
 };
 struct StackchanContext {
+    Status showBalloon(Text text, ShowBalloonOptions options = {}) const { return ui.showBalloon(text, options); }
+    Status hideBalloon() const { return ui.hideBalloon(); }
     UI ui;
     Face face;
     Audio audio;
@@ -401,3 +416,4 @@ inline sc_status dispatch(Mod mod, uint32_t event) {
     }
 
 #include "drawer.hpp"
+#include "balloon.hpp"

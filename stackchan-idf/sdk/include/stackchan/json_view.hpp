@@ -232,7 +232,7 @@ public:
         }
         return p == end && !*key;
     }
-    JsonView lookupField(const char* name, bool unique) const {
+    JsonView lookupField(const char* name, bool unique, bool sole = false) const {
         if (!begin_ || *begin_ != '{')
             return {};
         JsonView result;
@@ -243,6 +243,8 @@ public:
             if (!string(p, end_))
                 break;
             const bool match = fieldMatches(k, p - 1, name, true);
+            if (sole && !match)
+                return {};
             space(p, end_);
             if (!take(p, end_, ':'))
                 return {};
@@ -268,6 +270,7 @@ public:
         return name && begin_ && *begin_ == '"' && fieldMatches(begin_ + 1, end_ - 1, name, true, true);
     }
     JsonView uniqueAsciiIdentifier(const char* name) const { return lookupField(name, true); }
+    JsonView soleField(const char* name) const { return lookupField(name, true, true); }
     bool integer(int& out) const {
         if (!begin_)
             return false;

@@ -293,8 +293,10 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
         value=unsigned(ctx_.drawer->locale());
         std::memcpy(data,&value,sizeof(value));
         return SC_OK;
-    case SC_CHAT_OPENAI_ENCODE: return stackchan::chat_audioio::openAIEncode(data,size);
-    case SC_CHAT_OPENAI_EVENT: return stackchan::chat_audioio::openAIEvent(data, size);
+    case SC_CHAT_OPENAI_ENCODE:
+        return stackchan::chat_audioio::openAIEncode(data, size);
+    case SC_CHAT_OPENAI_EVENT:
+        return stackchan::chat_audioio::openAIEvent(data, size);
     case SC_WS_OPEN:
     case SC_WS_SNAPSHOT:
     case SC_WS_CLOSE:
@@ -397,7 +399,8 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
         return SC_OK;
 #ifdef ESP_PLATFORM
     case SC_REMOTE_DEACTIVATE:
-        if (size) return SC_INVALID;
+        if (size)
+            return SC_INVALID;
         stackchan::usb::closeDock(active_);
         return SC_OK;
     case SC_REMOTE_ACTIVATE:
@@ -534,6 +537,20 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
         auto axis=[](float n){ return std::clamp(n,-1.f,1.f); };
         ctx_.ui.applyMotion({ratio(p.left_open),ratio(p.right_open),ratio(p.mouth),axis(p.breath),
             {axis(p.left_x),axis(p.left_y)},{axis(p.right_x),axis(p.right_y)},Emotion(p.emotion),p.primary,p.secondary});
+        return SC_OK;
+    }
+    case SC_FACE_MOTION_ENABLED:
+        if (size != sizeof(value))
+            return SC_INVALID;
+        value = ctx_.ui.snapshot(false).faceMotionEnabled;
+        std::memcpy(data, &value, sizeof(value));
+        return SC_OK;
+    case SC_EPOCH_MILLISECONDS: {
+        if (size != sizeof(uint64_t))
+            return SC_INVALID;
+        const auto elapsed = std::chrono::system_clock::now().time_since_epoch();
+        const uint64_t ms = std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count();
+        std::memcpy(data, &ms, sizeof(ms));
         return SC_OK;
     }
     case SC_FACE_MOTION:

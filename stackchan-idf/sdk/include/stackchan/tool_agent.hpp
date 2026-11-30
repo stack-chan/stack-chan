@@ -2,7 +2,7 @@
 #include "voice_contracts.hpp"
 
 namespace stackchan::voice {
-template<unsigned MaxItems = 64, unsigned MaxParts = 64, unsigned TextBytes = 24576>
+template <unsigned MaxItems = 64, unsigned MaxParts = 64, unsigned TextBytes = 24576>
 class ToolAgent final : public Agent {
     LLM& model_;
     ToolSet& tools_;
@@ -25,8 +25,10 @@ class ToolAgent final : public Agent {
         return {start, src.size};
     }
     void add(InputItem item) {
-        if (count_ == MaxItems) overflow_ = true;
-        else items_[count_++] = item;
+        if (count_ == MaxItems)
+            overflow_ = true;
+        else
+            items_[count_++] = item;
     }
     void append(const OutputItem& item) {
         switch (item.type) {
@@ -60,7 +62,8 @@ class ToolAgent final : public Agent {
     static bool equal(Text l, Text r) {
         return l.size == r.size && (!l.size || !__builtin_memcmp(l.data, r.data, l.size));
     }
-public:
+
+  public:
     ToolAgent(LLM& model, ToolSet& tools, Text instructions, unsigned maxToolRounds)
         : model_(model), tools_(tools), instructions_(instructions), rounds_(maxToolRounds) {}
     AgentResult run(const AgentRequest& request, const AgentOptions& opts) override {
@@ -68,32 +71,40 @@ public:
         constexpr Failure cancelled{Failure::Code::cancelled, "Agent cancelled"};
         count_ = first_ = bytesUsed_ = partsUsed_ = 0;
         overflow_ = false;
-        if (request.input.size > MaxItems) return {limit, {}};
-        for (unsigned i = 0; i < request.input.size; ++i) add(request.input.data[i]);
+        if (request.input.size > MaxItems)
+            return {limit, {}};
+        for (unsigned i = 0; i < request.input.size; ++i)
+            add(request.input.data[i]);
         first_ = count_;
         auto definitions = tools_.definitions();
         if (definitions.size && !model_.capabilities().tools)
             return {{Failure::Code::unsupportedCapability, "Model does not accept tools"}, {}};
-        for (unsigned round = 0; ; ++round) {
-            if (opts.scope.cancelled()) return {cancelled, added()};
-            auto choice = definitions.size && round == rounds_
-                ? ResponseRequest::ToolChoice::none : ResponseRequest::ToolChoice::automatic;
+        for (unsigned round = 0;; ++round) {
+            if (opts.scope.cancelled())
+                return {cancelled, added()};
+            auto choice = definitions.size && round == rounds_ ? ResponseRequest::ToolChoice::none
+                                                               : ResponseRequest::ToolChoice::automatic;
             auto result = model_.createResponse({instructions_, {items_, count_}, definitions, choice}, opts);
-            if (opts.scope.cancelled()) return {cancelled, added()};
-            if (result.isErr()) return {result.error(), added()};
+            if (opts.scope.cancelled())
+                return {cancelled, added()};
+            if (result.isErr())
+                return {result.error(), added()};
             const auto& response = result.value();
             const bool incomplete = response.status == ModelResponse::Status::incomplete;
             const unsigned start = count_;
             for (unsigned i = 0; i < response.output.size; ++i) {
                 const auto& item = response.output.data[i];
-                if (!incomplete || item.type == OutputItem::Type::message) append(item);
-                if (overflow_) return {limit, {}};
+                if (!incomplete || item.type == OutputItem::Type::message)
+                    append(item);
+                if (overflow_)
+                    return {limit, {}};
             }
             bool hadCall = false, failed = false;
             Failure failure{};
             const unsigned end = count_;
             for (unsigned i = start; i < end; ++i) {
-                if (items_[i].type != InputItem::Type::functionCall) continue;
+                if (items_[i].type != InputItem::Type::functionCall)
+                    continue;
                 hadCall = true;
                 const auto& call = items_[i].call;
                 Text output = R"({"status":"not_executed"})";
@@ -101,24 +112,35 @@ public:
                     failed = true;
                     failure = {Failure::Code::resourceExhausted, "Tool round limit"};
                 }
-                if (!failed && opts.scope.cancelled()) { failed = true; failure = cancelled; }
+                if (!failed && opts.scope.cancelled()) {
+                    failed = true;
+                    failure = cancelled;
+                }
                 if (!failed) {
-                    auto tool = tools_.execute(call, {opts.scope, request.sessionId, request.turnId, call.callId, {}});
-                    if (tool.isOk() && equal(call.callId, tool.value().callId)) output = keep(tool.value().output);
+                    auto tool = tools_.execute(
+                        call, {opts.scope, request.sessionId, request.turnId, call.callId, {}});
+                    if (tool.isOk() && equal(call.callId, tool.value().callId))
+                        output = keep(tool.value().output);
                     else {
                         failed = true;
-                        failure = tool.isErr() ? tool.error() : Failure{Failure::Code::toolFailed, "Tool result ID mismatch"};
+                        failure = tool.isErr()
+                                      ? tool.error()
+                                      : Failure{Failure::Code::toolFailed, "Tool result ID mismatch"};
                         failure.message = keep(failure.message);
                         output = R"({"status":"failed","effect":"unknown"})";
                     }
                 }
                 add(FunctionOutput{call.callId, output});
-                if (overflow_) return {limit, {}};
+                if (overflow_)
+                    return {limit, {}};
             }
-            if (opts.scope.cancelled()) return {cancelled, added()};
-            if (failed) return {failure, added()};
-            if (!hadCall) return {response, added()};
+            if (opts.scope.cancelled())
+                return {cancelled, added()};
+            if (failed)
+                return {failure, added()};
+            if (!hadCall)
+                return {response, added()};
         }
     }
 };
-}
+} // namespace stackchan::voice

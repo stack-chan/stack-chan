@@ -6,7 +6,10 @@ struct Ui {
     unsigned updates{}, expression{};
     bool motion() { return enabled; }
     void motion(bool value) { enabled = value; }
-    void mouth(bool value) { open = value; ++updates; }
+    void mouth(bool value) {
+        open = value;
+        ++updates;
+    }
     void heart(bool value) { effect = value; }
     void hideBalloon() {}
     void happy() { expression = 3; }

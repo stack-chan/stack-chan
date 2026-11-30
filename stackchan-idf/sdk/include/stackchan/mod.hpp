@@ -318,6 +318,11 @@ struct UI {
     Status setHandAnimation(Text name) const { return detail::text(SC_HAND, name); }
     Status setFace(Text design) const { return detail::text(SC_FACE_DESIGN, design); }
     Status setFaceMotionEnabled(bool enabled) const { return detail::write(SC_FACE_MOTION, uint32_t(enabled)); }
+    Result<bool> faceMotionEnabled() const {
+        return detail::read<uint32_t>(SC_FACE_MOTION_ENABLED).map([](uint32_t enabled) {
+            return enabled != 0;
+        });
+    }
     Status playHandProp(Text name) const { return detail::text(SC_PROP, name); }
     Status addEffect(Text name) const { return detail::text(SC_EFFECT, name); }
     Status addEffect(Text name, sc_effect_rect bounds) const {
@@ -535,6 +540,7 @@ struct Connectivity {
     Result<NetworkState> network() const { return detail::read<NetworkState>(SC_NETWORK); }
 };
 struct Lifecycle {
+    Result<uint64_t> epochMilliseconds() const { return detail::read<uint64_t>(SC_EPOCH_MILLISECONDS); }
     Status schedule(uint32_t delayMs) const { return detail::write(SC_SCHEDULE, delayMs); }
     Status cancelTimer() const { return schedule(0); }
     Status close() const { return detail::call(SC_REQUEST_CLOSE); }

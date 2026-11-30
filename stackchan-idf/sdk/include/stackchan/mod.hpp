@@ -368,6 +368,7 @@ struct AudioRuntime {
     Status acquire(sc_budget budget) const { return detail::write(SC_AUDIO_ACQUIRE, budget); }
     Status setInputEnabled(bool enabled) const { return detail::write(SC_AUDIO_INPUT, uint32_t(enabled)); }
     Status setVolume(float gain) const { return detail::write(SC_AUDIO_VOLUME, gain); }
+    Status drainPlayback() const { return detail::call(SC_AUDIO_DRAIN); }
     Status release() const { return detail::call(SC_AUDIO_RELEASE); }
 };
 struct Microphone {

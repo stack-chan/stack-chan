@@ -504,6 +504,9 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
 #endif
         return transfer(false,data,size);
     }
+    case SC_AUDIO_DRAIN:
+        if (size) return SC_INVALID;
+        return audioOwned_ ? status(audio.drainPlayback()) : SC_UNAVAILABLE;
     case SC_AUDIO_RELEASE: {
         if (size) return SC_INVALID;
         if (!audioOwned_) return SC_OK;

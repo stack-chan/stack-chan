@@ -110,6 +110,12 @@ public:
         playback_.reply().presented(now, playback_.stats().active);
     }
 
+    Status drainPlayback() override {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (!leased_) return Failure::cancelled;
+        return playback_.drain();
+    }
+
     Status release() override { return finish(false); }
     Status abortPlayback() override { return finish(true); }
 

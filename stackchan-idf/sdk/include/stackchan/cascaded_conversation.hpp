@@ -16,8 +16,8 @@ class CascadedConversation {
     char transcriptStorage_[1536]{};
     InputItem items_[9] = {InputMessage{}, InputMessage{}, InputMessage{}, InputMessage{}, InputMessage{},
                            InputMessage{}, InputMessage{}, InputMessage{}, InputMessage{}};
-    bool opened_{}, inputEnabled_{}, eof_{}, confirmed_{};
-    uint32_t turn_{};
+    bool opened_{}, inputEnabled_{}, eof_{};
+    uint32_t turn_{}, completedTurn_{};
 
     static void transcript(void *context, const Transcript &data) {
         auto &self = *static_cast<CascadedConversation *>(context);
@@ -32,7 +32,7 @@ class CascadedConversation {
     }
     static Result<TurnResult> done(void *context, uint32_t turn) {
         auto &self = *static_cast<CascadedConversation *>(context);
-        if (turn != self.turn_ || !self.confirmed_)
+        if (!turn || turn != self.completedTurn_)
             return Result<TurnResult>::err(SC_BUSY);
         return Result<TurnResult>::ok({turn, TurnStatus::completed});
     }
@@ -46,7 +46,7 @@ class CascadedConversation {
         host_ = options;
         transcript_ = reply_ = {};
         message_ = {};
-        eof_ = confirmed_ = false;
+        eof_ = false;
         opened_ = true;
         return Status::ok({});
     }
@@ -92,6 +92,8 @@ class CascadedConversation {
             return Accepted::err(SC_LIMIT);
         detail::copy(queued_, message.content.data, message.content.size * sizeof(InputContent));
         message_ = {message.role, {queued_, message.content.size}};
+        eof_ = false;
+        reply_ = {};
         ++turn_;
         return Accepted::ok({ConversationSubmission::Completion::playback, turn_, this, done});
     }
@@ -156,7 +158,26 @@ class CascadedConversation {
             eof_ = true;
         return Result<uint32_t>::ok(read.value());
     }
-    void confirmPlayback() { confirmed_ = eof_ && !opened_; }
+    Status drainTurn() {
+        if (!opened_ || !eof_ || !speech_) return Status::err(SC_BUSY);
+        auto result = host_.speaker.runtime.drainPlayback();
+        if (result.isErr()) return result;
+        speech_->close();
+        speech_ = nullptr;
+        message_ = {};
+        completedTurn_ = turn_;
+        host_.onEvent({ConversationEvent::Type::turnEnded, turn_});
+        return Status::ok({});
+    }
+    Status setHistory(View<InputItem> history) {
+        if (!opened_ || message_.content.size) return Status::err(SC_BUSY);
+        if (history.size > 8 || (history.size && !history.data)) return Status::err(SC_INVALID);
+        host_.history = history;
+        return Status::ok({});
+    }
+    void confirmPlayback() {
+        if (eof_ && !opened_) completedTurn_ = turn_;
+    }
     Result<Interruption> interrupt() {
         if (speech_) {
             speech_->close();
@@ -177,6 +198,7 @@ class CascadedConversation {
             capture_->close();
             capture_ = nullptr;
         }
+        if (options.mode != CloseOptions::Mode::drain) eof_ = false;
         opened_ = inputEnabled_ = false;
         return Result<CloseResult>::ok({options.mode == CloseOptions::Mode::drain
                                             ? CloseResult::Reason::drained

@@ -1,7 +1,12 @@
 #pragma once
 #include <stdint.h>
 #define SC_CHAT_OPENAI_EVENT 429u
+#ifdef __cplusplus
+enum sc_chat_action : uint8_t {
+#else
 enum sc_chat_action {
+#endif
+
     SC_CHAT_IGNORE,
     SC_CHAT_CONFIGURE,
     SC_CHAT_READY,
@@ -18,7 +23,15 @@ struct sc_chat_event {
 };
 
 #define SC_CHAT_OPENAI_ENCODE 430u
-enum sc_chat_encode_kind { SC_CHAT_CONFIG, SC_CHAT_MIC, SC_CHAT_TOOL };
+#ifdef __cplusplus
+enum sc_chat_encode_kind : uint8_t {
+#else
+enum sc_chat_encode_kind {
+#endif
+    SC_CHAT_CONFIG,
+    SC_CHAT_MIC,
+    SC_CHAT_TOOL
+};
 struct sc_chat_encode {
     uint32_t kind, first, second, sequence, written;
 };

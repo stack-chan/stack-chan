@@ -103,11 +103,11 @@ class WorkerInbox {
 
 inline bool validWorkerHeaders(std::string_view url, std::string_view headers) {
     if (url.find_first_of("\r\n\0", 0, 3) != url.npos ||
-        (!url.starts_with("wss://") && !url.starts_with("ws://")))
+        (url.substr(0, 6) != "wss://" && url.substr(0, 5) != "ws://"))
         return false;
     if (headers.empty())
         return true;
-    if (!url.starts_with("wss://"))
+    if (url.substr(0, 6) != "wss://")
         return false;
     while (!headers.empty()) {
         auto end = headers.find("\r\n");

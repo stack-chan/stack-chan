@@ -5,7 +5,7 @@
 #include "stackchan/preferences.hpp"
 namespace {
 using namespace chat_audioio;
-enum class Phase { offline, connecting, microphone, speaker };
+enum class Phase : uint8_t { offline, connecting, microphone, speaker };
 Phase phase = Phase::offline;
 OpenAiWorker worker;
 Presentation screen;

@@ -150,7 +150,7 @@ struct Host {
     }
 };
 int main(int argc, char** argv) {
-    assert(argc == 2);
+    assert(argc == 2 || argc == 3);
     Host h;
     std::ifstream f(argv[1], std::ios::binary);
     std::vector<uint8_t> bytes{std::istreambuf_iterator<char>(f), {}};
@@ -186,6 +186,7 @@ int main(int argc, char** argv) {
     h.frame(R"({"type":"session.updated"})");
     tick(4);
     assert(h.reads == 1 && h.sent.size() == 2);
+    if (argc == 3) std::ofstream(argv[2]) << h.sent[0];
     auto session = JsonView::parse(h.sent[0].data(), h.sent[0].size());
     assert(session.field("session").field("audio").field("output").field("voice").identifierEquals("marin"));
     auto input = JsonView::parse(h.sent[1].data(), h.sent[1].size()).field("audio");

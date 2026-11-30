@@ -12,14 +12,15 @@ class Presentation {
         Text text() const { return {bytes, used}; }
     };
     Line lines_[2]{};
-    unsigned last_{}, mouth_{}, shownMouth_{};
+    unsigned mouth_{}, shownMouth_{};
+    bool secondLine_{};
     uint32_t balloonTick_{}, mouthTick_{};
     bool active_{}, dirty_{};
 
     void newLine() {
-        if (last_)
+        if (secondLine_)
             lines_[0] = lines_[1];
-        last_ = 1;
+        secondLine_ = true;
         lines_[1] = {};
     }
     Status flush(StackchanContext& ctx) {
@@ -30,7 +31,7 @@ class Presentation {
         bounds.bottom = 4;
         bounds.height = 44;
         const Text rows[] = {lines_[0].text(), lines_[1].text()};
-        const auto status = ctx.ui.showBalloonLines(rows, last_ + 1, bounds);
+        const auto status = ctx.ui.showBalloonLines(rows, secondLine_ ? 2 : 1, bounds);
         if (status.isOk())
             dirty_ = false;
         return status;
@@ -58,7 +59,7 @@ class Presentation {
         if (chunk.size && !chunk.data)
             return Status::err(SC_INVALID);
         if (!chunk.size && more) {
-            last_ = 0;
+            secondLine_ = false;
             lines_[0] = {};
             dirty_ = true;
             return flush(ctx);
@@ -71,9 +72,9 @@ class Presentation {
             if (c == '\n') {
                 newLine();
             } else {
-                if (lines_[last_].units >= columns)
+                if (lines_[secondLine_].units >= columns)
                     newLine();
-                auto& line = lines_[last_];
+                auto& line = lines_[secondLine_];
                 detail::copy(line.bytes + line.used, chunk.data + i, n);
                 line.used += n;
                 line.units += n == 4 ? 2 : 1;

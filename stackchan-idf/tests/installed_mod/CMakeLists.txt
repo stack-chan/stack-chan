@@ -380,3 +380,5 @@ if(HTTP_SERVICE_NODE)
         "${CMAKE_CURRENT_BINARY_DIR}/openai-cascade.scmod")
     set_tests_properties(openai-cascade-turns PROPERTIES FIXTURES_REQUIRED openai_cascade)
 endif()
+
+add_subdirectory("${root}/packages/chat_audioio" chat_audioio)

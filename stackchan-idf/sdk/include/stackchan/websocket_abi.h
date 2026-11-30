@@ -22,7 +22,18 @@ struct sc_ws_snapshot {
 #define SC_WS_WORKER_NEXT 427u
 #define SC_WS_SEND_BINARY 428u
 #define SC_WS_WORKER_HEADER_LIMIT 2048u
-enum sc_ws_event_kind { SC_WS_IDLE, SC_WS_CONNECTED, SC_WS_TEXT, SC_WS_BINARY, SC_WS_CLOSED, SC_WS_FAILED };
+#ifdef __cplusplus
+enum sc_ws_event_kind : uint8_t {
+#else
+enum sc_ws_event_kind {
+#endif
+    SC_WS_IDLE,
+    SC_WS_CONNECTED,
+    SC_WS_TEXT,
+    SC_WS_BINARY,
+    SC_WS_CLOSED,
+    SC_WS_FAILED
+};
 struct sc_ws_worker_open {
     uint32_t url_size, headers_size;
 };

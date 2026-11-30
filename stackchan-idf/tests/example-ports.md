@@ -11,7 +11,7 @@ PC 欄の「ゲスト」はビルドした WebAssembly の実行、「描画」�
 | 元 example | C++ パッケージ | PC で確認した範囲 | 実機で確認した範囲・残件 |
 |---|---|---|---|
 | chat_audioio | OpenAI Realtime worker は通常MOD・実WASM・COM12を検証済み。残りのproviderの確認範囲は[音声I/O実機試験](../packages/chat_audioio/README.md)を参照 |
-| codex_voice | codex_voice | USB EVENT 対向、通常ゲスト、Drawer と頭部スワイプからの開始・停止、要求 ID を保つ再試行、古い応答の棄却を確認 | 実 Dock の音声・承認・タスク表示および終了時の停止再試行は未確認 |
+| codex_voice | codex_voice | USB EVENT 対向、通常ゲスト、Drawer と頭部スワイプからの開始・停止、要求 ID を保つ再試行、古い応答の棄却を確認 | COM6 と PC の USB 接続で開始要求の 2.000 秒後の再送、分割応答、失敗後の再開、MOD がセッションを手放した後の停止要求の再送を確認。Android Dock の音声・承認・タスク表示は未確認。[実機試験](remote_dock/device.py) |
 | chatgpt | chatgpt | 実ゲストと模擬 WebSocket ピアで、文字起こしの入力、返答の文分割・送信順、実辞書による音声合成、失敗後の再受付、A/B/C ボタンと視線を確認 | COM12 の実 WebSocket で text／binary の3入力を受信。ローカル Responses の503後に次ターンが成功し、失敗行を含む履歴と4文の辞書音声を照合。全4文でアンダーラン0。外部プロバイダは未確認。[試験方法と実測](chatgpt_hil/README.md) |
 | cheerup_ble_lite | cheerup_ble_lite | 実ゲストで原版 WAV の PCM と接続・切断・後片付け | COM6 の実 BLE 書込で表情が切り替わり、3回の歓声すべてで音声アンダーラン0。サーボは無効。[測定結果](../packages/mediapipe_ble/README.md) |
 | cheerup_ws | cheerup_ws | ローカルの WebSocket と実ゲストで姿勢の補間、表情、歓声 PCM、正常・異常切断後の再接続と解放を確認。サーボが利用できない場合も表情と歓声を確認 | COM12の実WebSocketで3回再生し、すべて音声アンダーラン0。LCDの表情と再接続を確認。サーボは無効。[ビルド・検証手順](../packages/cheerup_ws/README.md) |

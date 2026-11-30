@@ -1,5 +1,6 @@
 #pragma once
 #include <stdint.h>
+#include "camera_abi.h"
 
 // ABI v1 uses wasm32 little-endian integers and IEEE binary32. Strings are
 // length-delimited UTF-8. The call borrows its buffer until it returns.
@@ -17,7 +18,9 @@ enum sc_operation {
     SC_MINI_APP_SPRITE, SC_MINI_APP_CANVAS, SC_MINI_APP_SCHEDULE_FRAME,
     SC_AVDS_REGISTER = 108, SC_AVATAR_UNREGISTER, SC_IMAGE_AVATAR_REGISTER,
     SC_FACE_MOTION_INTERVAL, SC_FACE_MOTION_READ, SC_FACE_MOTION_APPLY,
-    SC_FACE_DESIGN = 64, SC_FACE_GAZE, SC_FACE_MOTION
+    SC_FACE_DESIGN = 64, SC_FACE_GAZE, SC_FACE_MOTION,
+    SC_CAMERA_AVAILABLE = 80, SC_CAMERA_START, SC_CAMERA_CAPTURE, SC_CAMERA_READ,
+    SC_CAMERA_RELEASE_FRAME, SC_CAMERA_STOP, SC_CAMERA_TEST_PATTERN
 };
 enum sc_status {
     SC_OK = 0, SC_INVALID = -1, SC_UNAVAILABLE = -2, SC_BUSY = -3,

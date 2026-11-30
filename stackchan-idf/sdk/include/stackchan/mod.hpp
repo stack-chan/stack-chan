@@ -391,9 +391,40 @@ struct Lifecycle {
     Status cancelTimer() const { return schedule(0); }
     Status close() const { return detail::call(SC_REQUEST_CLOSE); }
 };
+
+struct Camera {
+    using Options = sc_camera_options;
+    struct Frame {
+        sc_camera_frame info{};
+        template <size_t N> struct Chunk { sc_camera_read header; uint8_t bytes[N]; };
+        template <size_t N> Result<Bytes> read(uint32_t offset, Chunk<N>& out) const {
+            static_assert(N > 0 && N <= 8192);
+            out.header = {info.token, offset, N};
+            return detail::call(SC_CAMERA_READ, &out, sizeof(out.header) + N)
+                .andThen([&](Unit) { return out.header.length <= N
+                    ? Result<Bytes>::ok({out.bytes, out.header.length}) : Result<Bytes>::err(SC_IO); });
+        }
+        Status close() {
+            if (!info.token) return Status::ok({});
+            auto status = detail::write(SC_CAMERA_RELEASE_FRAME, info.token);
+            if (status.isOk()) info.token = 0;
+            return status;
+        }
+    };
+    Result<bool> available() const { return detail::read<uint32_t>(SC_CAMERA_AVAILABLE).map([](uint32_t n){return n != 0;}); }
+    Status start(Options options = {}) const { return detail::write(SC_CAMERA_START, options); }
+    Result<Frame> capture(Options options = {}) const {
+        Frame frame{{options, 0, 0}};
+        return detail::call(SC_CAMERA_CAPTURE, &frame.info, sizeof(frame.info)).map([&](Unit){ return frame; });
+    }
+    Status stop() const { return detail::call(SC_CAMERA_STOP); }
+    Status close() const { return stop(); }
+};
+
 struct StackchanContext {
     Status showBalloon(Text text, ShowBalloonOptions options = {}) const { return ui.showBalloon(text, options); }
     Status hideBalloon() const { return ui.hideBalloon(); }
+    Camera camera;
     UI ui;
     Face face;
     Audio audio;

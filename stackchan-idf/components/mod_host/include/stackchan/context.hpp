@@ -16,6 +16,7 @@
 
 namespace stackchan {
 namespace expression { class DrawerModel; class BalloonModel; }
+namespace camera { class Port; }
 
 enum class Theme { primary, secondary };
 enum class Eye { left, right };
@@ -184,6 +185,7 @@ struct StackchanContext {
     ConversationCapability conversation{audio.speaker};
     expression::DrawerModel* drawer{};
     expression::BalloonModel* balloon{};
+    camera::Port* camera{};
 };
 
 } // namespace stackchan

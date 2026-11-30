@@ -1,4 +1,5 @@
 #include "stackchan_mod_installed.hpp"
+#include "stackchan_camera.hpp"
 #include "stackchan/drawer_model.hpp"
 #include "stackchan/balloon_model.hpp"
 #include <esp_log.h>
@@ -150,6 +151,7 @@ void InstalledMod::release() {
     active_ = available_ = closeRequested_ = false;
     timer_.reset();
     http_.close();
+    if (ctx_.camera) ctx_.camera->stop();
     if (audioOwned_) ctx_.audio.speaker.runtime.release();
     if (torqueOwned_) ctx_.motion->setTorque(false);
     if (lightsOwned_) ctx_.lighting->lightOff("head");
@@ -221,6 +223,43 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
     case SC_PREF_GET: case SC_PREF_SET: case SC_PREF_DELETE: case SC_PREF_KEYS:
         return stackchan_preference_call(op, data, size);
 #endif
+    case SC_CAMERA_AVAILABLE:
+        if (size != sizeof(value)) return SC_INVALID;
+        value = ctx_.camera && ctx_.camera->available();
+        std::memcpy(data, &value, size);
+        return SC_OK;
+    case SC_CAMERA_START: {
+        sc_camera_options options{};
+        if (!read(data, size, options)) return SC_INVALID;
+        return ctx_.camera ? ctx_.camera->start(options) : SC_UNAVAILABLE;
+    }
+    case SC_CAMERA_CAPTURE: {
+        sc_camera_frame frame{};
+        if (!read(data, size, frame)) return SC_INVALID;
+        if (!ctx_.camera) return SC_UNAVAILABLE;
+        const auto result = ctx_.camera->capture(frame);
+        if (result == SC_OK) std::memcpy(data, &frame, size);
+        return result;
+    }
+    case SC_CAMERA_READ: {
+        sc_camera_read block{};
+        if (size < sizeof(block) || size > sizeof(block) + 8192) return SC_INVALID;
+        std::memcpy(&block, data, sizeof(block));
+        if (block.length != size - sizeof(block)) return SC_INVALID;
+        if (!ctx_.camera) return SC_UNAVAILABLE;
+        const auto result = ctx_.camera->read(block, data + sizeof(block));
+        if (result == SC_OK) std::memcpy(data, &block, sizeof(block));
+        return result;
+    }
+    case SC_CAMERA_RELEASE_FRAME:
+        if (!read(data, size, value)) return SC_INVALID;
+        return ctx_.camera ? ctx_.camera->release(value) : SC_UNAVAILABLE;
+    case SC_CAMERA_STOP:
+        if (size) return SC_INVALID;
+        return ctx_.camera ? ctx_.camera->stop() : SC_UNAVAILABLE;
+    case SC_CAMERA_TEST_PATTERN:
+        if (!read(data, size, value) || value > 1) return SC_INVALID;
+        return ctx_.camera ? ctx_.camera->testPattern(value != 0) : SC_UNAVAILABLE;
     case SC_HAND: return ctx_.ui.setHandAnimation(text) ? SC_OK : SC_INVALID;
     case SC_PROP: return ctx_.ui.playHandProp(text) ? SC_OK : SC_INVALID;
     case SC_EFFECT: return ctx_.ui.addEffect(text) ? SC_OK : SC_INVALID;

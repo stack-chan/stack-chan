@@ -4,6 +4,7 @@
 #include "stackchan/cores3_audio.hpp"
 #include "stackchan/mod_host.hpp"
 #include "stackchan_mod_installed.hpp"
+#include "stackchan_camera.hpp"
 #include "stackchan/drawer_model.hpp"
 #include "stackchan/balloon_model.hpp"
 #include <freertos/queue.h>
@@ -102,7 +103,10 @@ void renderTask(void* data) {
     auto& board = *static_cast<board::Board*>(data);
     auto& display = board.display();
     app::BatteryMonitor battery;
-    const bool hasBattery = board.has_battery() && battery.begin();
+    const bool hasBattery = [&] {
+        std::lock_guard lock(camera::boardBus());
+        return board.has_battery() && battery.begin();
+    }();
     int batteryPercent = -1;
     int64_t nextBatteryMs = 0, nextClockMs = 0;
     display.setSwapBytes(true);
@@ -126,6 +130,7 @@ void renderTask(void* data) {
     PlaybackRenderTrace trace;
 #endif
     for (;;) {
+        std::unique_lock bus(camera::boardBus());
         int x = lastX, y = lastY;
         const int64_t nowMs = esp_timer_get_time() / 1000;
         drawer.tick(nowMs);
@@ -240,6 +245,7 @@ void renderTask(void* data) {
             display.pushImage(0, y, width, rows, pixels.data());
         }
         display.endWrite();
+        bus.unlock();
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
         if (proofRequested) {
             ESP_LOGI("ui-proof", "crc=%08x emotion=%u eyeL=%.9g eyeR=%.9g mouth=%.9g breath=%d hand=%s handMs=%u prop=%s propMs=%u effect=%s effectMs=%u bar=%d design=%u lx=%.9g ly=%.9g rx=%.9g ry=%.9g",
@@ -315,6 +321,7 @@ void stackchan_mod_start(board::Board& board) {
     static StackchanContext context{scene, scene, {{audio}, {audio}}, {network}, {}, hardware.motion, hardware.lighting};
     context.drawer = &drawer;
     context.balloon = &balloon;
+    context.camera = &camera::device(board::profile_for(board.kind()).has_camera);
     static ModHost<StackchanContext> host(context);
     static InstalledMod installed(context);
     auto selected = installed.start();

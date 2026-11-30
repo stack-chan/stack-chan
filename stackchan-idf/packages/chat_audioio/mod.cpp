@@ -17,7 +17,9 @@ web::Buffer<128> delayedCall;
 web::Buffer<512> argJson, callName, callId, result;
 voice::MonoPcm<320> capture{8000, {}};
 constexpr unsigned outputChunkBytes = 1920;
-unsigned pcmStart{}, pcmBytes{}, registered{}, callIndex{}, callBytes{};
+unsigned pcmStart{}, pcmBytes{}, registered{}, callIndex{}, callBytes{}, silenceFrames{};
+voice::MonoPcm<960> silence{24000, {}};
+bool waiting{};
 uint32_t deadline{}, toneDue{}, nextLook{}, keepAliveAt{}, randomState = 7;
 bool following{}, socketOwned{}, audioOwned{};
 template <size_t N>
@@ -46,7 +48,8 @@ bool due(uint32_t t, uint32_t goal) {
 Status shutdownChat(StackchanContext& ctx) {
     auto& audio = ctx.audio.speaker.runtime;
     phase = Phase::offline;
-    pcmStart = pcmBytes = callBytes = callIndex = 0;
+    pcmStart = pcmBytes = callBytes = callIndex = silenceFrames = 0;
+    waiting = false;
     delayedCall.clear();
     if (socketOwned) {
         websocket::close();
@@ -76,7 +79,8 @@ Status begin(StackchanContext& ctx) {
         status = audio.setInputEnabled(false);
     if (status.isOk()) {
 #ifdef STACKCHAN_CHAT_AUDIOIO_FIXTURE
-        status = websocket::openWorker(STACKCHAN_CHAT_AUDIOIO_FIXTURE);
+        status = websocket::openWorker(STACKCHAN_CHAT_AUDIOIO_FIXTURE, {},
+                                       worker.deepgram ? SC_WS_DEEPGRAM_PCM : SC_WS_OPENAI_PCM);
 #else
         static PreferenceBuffer<1536> token;
         auto secret = pref("apiKey", token);
@@ -94,7 +98,8 @@ Status begin(StackchanContext& ctx) {
         headers.append(secret);
         headers.append("\r\n");
         status = secret.size && headers.good() && url.good()
-                     ? websocket::openWorker(url.text(), headers.text())
+                     ? websocket::openWorker(url.text(), headers.text(),
+                                             worker.deepgram ? SC_WS_DEEPGRAM_PCM : SC_WS_OPENAI_PCM)
                      : Status::err(SC_INVALID);
 #endif
     }
@@ -157,7 +162,7 @@ Status handle(StackchanContext& ctx) {
     auto& audio = ctx.audio.speaker.runtime;
     if (event.header.kind == SC_WS_CLOSED || event.header.kind == SC_WS_FAILED)
         return Status::err(SC_IO);
-    if (worker.deepgram && event.header.kind == SC_WS_BINARY) {
+    if (event.header.kind == SC_WS_PCM || (worker.deepgram && event.header.kind == SC_WS_BINARY)) {
         if (event.header.length % 2)
             return Status::err(SC_INVALID);
         pcmStart = 0;
@@ -209,15 +214,13 @@ Status handle(StackchanContext& ctx) {
         pcmStart = 0;
         pcmBytes = payload.size;
         return Status::ok({});
-    case SC_CHAT_SPEAK: {
-        auto status = audio.drainPlayback();
-        if (status.isErr())
-            return status;
-        screen.outputLevel(0);
-        screen.transcript(ctx, {}, true);
-        phase = Phase::microphone;
-        return audio.setInputEnabled(true);
-    }
+    case SC_CHAT_SPEAK:
+        if (phase == Phase::speaker) {
+            waiting = true;
+            silence.sampleRate = worker.deepgram ? 16000 : 24000;
+            silenceFrames = silence.sampleRate / 4;
+        }
+        return Status::ok({});
     case SC_CHAT_CALL_LIST:
         callIndex = 0;
         callBytes = payload.size;
@@ -244,6 +247,22 @@ Status advance(StackchanContext& ctx, uint32_t t) {
         delayedCall.clear();
         if (status.isErr())
             return status;
+    }
+    if (waiting) {
+        if (silenceFrames) {
+            auto n = silenceFrames > 960 ? 960 : silenceFrames;
+            silenceFrames -= n;
+            screen.outputLevel(0);
+            return ctx.audio.speaker.write(silence, n);
+        }
+        auto& audio = ctx.audio.speaker.runtime;
+        auto status = audio.drainPlayback();
+        if (status.isErr())
+            return status;
+        waiting = false;
+        screen.transcript(ctx, {}, true);
+        phase = Phase::microphone;
+        return audio.setInputEnabled(true);
     }
     if (callBytes) {
         auto array = JsonView::parse(reinterpret_cast<const char*>(event.bytes), callBytes);

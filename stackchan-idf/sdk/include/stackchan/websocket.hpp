@@ -27,7 +27,7 @@ inline Status send(Text text) {
 inline Status snapshot(sc_ws_snapshot& state) {
     return detail::call(SC_WS_SNAPSHOT, &state, sizeof(state));
 }
-inline Status openWorker(Text url, Text headers = {}) {
+inline Status openWorker(Text url, Text headers = {}, uint32_t pcm = 0) {
     struct Packet {
         sc_ws_worker_open h;
         char text[SC_WS_URL_LIMIT + SC_WS_WORKER_HEADER_LIMIT];
@@ -35,7 +35,7 @@ inline Status openWorker(Text url, Text headers = {}) {
     if (!url.data || !url.size || url.size > SC_WS_URL_LIMIT || headers.size > SC_WS_WORKER_HEADER_LIMIT ||
         (headers.size && !headers.data))
         return Status::err(SC_INVALID);
-    packet.h = {url.size, headers.size};
+    packet.h = {url.size | pcm, headers.size};
     detail::copy(packet.text, url.data, url.size);
     if (headers.size)
         detail::copy(packet.text + url.size, headers.data, headers.size);

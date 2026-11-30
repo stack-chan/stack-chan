@@ -32,7 +32,8 @@ enum sc_ws_event_kind {
     SC_WS_TEXT,
     SC_WS_BINARY,
     SC_WS_CLOSED,
-    SC_WS_FAILED
+    SC_WS_FAILED,
+    SC_WS_PCM
 };
 struct sc_ws_worker_open {
     uint32_t url_size, headers_size;
@@ -40,3 +41,6 @@ struct sc_ws_worker_open {
 struct sc_ws_worker_event {
     uint32_t kind, length;
 };
+
+#define SC_WS_OPENAI_PCM 0x80000000u
+#define SC_WS_DEEPGRAM_PCM 0x40000000u

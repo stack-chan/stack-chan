@@ -1,3 +1,4 @@
+#include "../../../host/runtime/chat_audioio_stream.hpp"
 #include "../../../host/runtime/chat_audioio_wire.hpp"
 #include "../../../host/runtime/websocket_fifo.hpp"
 #include "../../sdk/include/stackchan/balloon_abi.h"
@@ -16,6 +17,8 @@ struct Host {
     std::array<uint8_t, 128 * 1024> ring;
     std::array<uint8_t, 32768> message;
     std::optional<websocket::WorkerInbox> inbox;
+    chat_audioio::OpenAiPcmStream openAiPcm;
+    chat_audioio::DeepgramPcmStream deepgramPcm;
     std::vector<std::string> sent;
     unsigned drawers{}, reads{}, closes{}, output{}, lastEmotion{}, captureChanges{};
     uint64_t ms{};
@@ -72,6 +75,9 @@ struct Host {
                 return SC_IO;
             sc_ws_worker_open req;
             std::memcpy(&req, p, sizeof(req));
+            auto flags = req.url_size & (SC_WS_OPENAI_PCM | SC_WS_DEEPGRAM_PCM);
+            assert(flags == (h.deepgram ? SC_WS_DEEPGRAM_PCM : SC_WS_OPENAI_PCM));
+            req.url_size &= ~flags;
             const char* payload = reinterpret_cast<const char*>(p + sizeof(req));
             assert(std::string_view(payload, req.url_size) ==
                    (h.deepgram ? "wss://agent.deepgram.com/v1/agent/converse"
@@ -81,6 +87,13 @@ struct Host {
                                : "Authorization: Bearer test-local-only\r\n"));
             assert(!h.inbox);
             h.inbox.emplace(h.ring.data(), h.ring.size(), h.message.data(), h.message.size());
+            h.openAiPcm = {};
+            h.deepgramPcm = {};
+            if (h.deepgram)
+                h.inbox->processText(chat_audioio::DeepgramPcmStream::text, &h.deepgramPcm,
+                                     chat_audioio::DeepgramPcmStream::binary);
+            else
+                h.inbox->processText(chat_audioio::OpenAiPcmStream::visit, &h.openAiPcm);
             h.inbox->connected();
             break;
         }
@@ -209,8 +222,8 @@ int main(int argc, char** argv) {
     tick(14);
     assert(h.output == 12003);
     h.frame(R"({"type":"response.done"})");
-    tick();
-    assert(h.mic);
+    tick(9);
+    assert(h.mic && h.output == 18003);
     h.frame(
         R"({"type":"response.output_item.done","item":{"type":"function_call","name":"set_emotion","call_id":"a","arguments":"{\"emotion\":\"happy\"}"}})");
     tick();
@@ -257,7 +270,7 @@ int main(int argc, char** argv) {
     h.inbox->fragment(2, true, 0, 6, "abcabc", 6);
     auto count = h.output;
     tick(2);
-    assert(h.output == count + 3);
+    assert(h.output == count);
     h.frame(R"({"type":"ConversationText","role":"assistant","content":"晴れです"})");
     tick();
     assert(h.balloon == "晴れです");
@@ -275,8 +288,8 @@ int main(int argc, char** argv) {
     assert(h.sent.back() ==
            R"({"type":"FunctionCallResponse","id":"t","name":"playTone","content":"playTone finished"})");
     h.frame(R"({"type":"AgentAudioDone"})");
-    tick();
-    assert(h.mic);
+    tick(9);
+    assert(h.mic && h.output == count + 3 + 4000);
     h.frame(R"({"type":"Error","description":"fixture"})");
     tick();
     assert(!h.audio && !h.inbox);

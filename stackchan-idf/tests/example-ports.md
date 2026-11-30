@@ -2,9 +2,9 @@
 
 移植元は `feat/mod-hand-prop-gestures` の `c8fc50f1`。43ディレクトリのうち、42件に実行用の入口があり、`provider-dialogues` は他の MOD が使うモジュール集である。
 
-2026年12月1日時点で、対応する22件を `b76475d4` のソースから独立した `.scmod` にビルドできた。今回の `light` を加えると23件。残る19件は、この一覧を作成した作業ツリーに通常のゲストパッケージがない。パッケージ数には元のプロバイダや全画面を実装していない行も含む。調べたローカルの初回・更新用 ZIP の同梱 MOD はどちらも `default-behavior.scmod` で、各 example をまとめた配布物は確認できていない。
+2026年12月1日時点で、対応する22件を `b76475d4` のソースから独立した `.scmod` にビルドできた。その後の `light` と `local_peer_hello` を加えると24件。残る18件は、この一覧を作成した作業ツリーに通常のゲストパッケージがない。パッケージ数には元のプロバイダや全画面を実装していない行も含む。調べたローカルの初回・更新用 ZIP の同梱 MOD はどちらも `default-behavior.scmod` で、各 example をまとめた配布物は確認できていない。
 
-## ビルドできた23件
+## ビルドできた24件
 
 PC 欄の「ゲスト」はビルドした WebAssembly の実行、「描画」はレンダラや画素の参照試験を表す。空欄相当の「未確認」は、この MOD を対象にした成功記録を確認できなかった範囲。実機の個別条件は[移植検証記録](port-status.md)にある。
 
@@ -19,6 +19,7 @@ PC 欄の「ゲスト」はビルドした WebAssembly の実行、「描画」�
 | image_avatar_lite | image_avatar_lite | 元 PNG を合成した参照画素 | COM12 で4表情、口とまぶたの転送画素を照合 |
 | light | light | wasm3 で物理 A/B/C、Drawer、両者混在、失敗時の片付け | COM6 の Drawer と頭部 LED 12個への更新 ACK。LED の光と物理 A/B/C は未確認 |
 | lip_sync | lip_sync | ゲストでマイク入力と口の応答 | COM12 で静音・検査音・停止時の口の開き |
+| local_peer_hello | local_peer_hello | 2つの wasm3 ゲストで探索、ACK、吹き出し、停止 | COM6・COM12 の ESP-NOW で役割を交代し、両方向各3通の連番を LCD 転送画素で照合。受信停止後7秒間の表示維持と無線解放を確認 |
 | localized_drawer | localized_drawer | 個別ゲストの PC 試験は未確認 | COM12 で3言語の Drawer ラベルと数値入り本文 |
 | look_around | look_around | ゲストで向きの変更・停止 | このゲストによる実角度測定は未確認 |
 | m5stackchan_smoke | m5stackchan_smoke | wasm3 で7段階の中断、姿勢・タイマー・LED の失敗、旧イベント | 専用ゲストと実サーボ・LED を組み合わせた一連の結果は未確認 |
@@ -36,7 +37,7 @@ PC 欄の「ゲスト」はビルドした WebAssembly の実行、「描画」�
 
 ビルド手順は [SDK のパッケージツール](../tools/mod.py)にある。`media_player` はパッケージ付属の `build.py` で URL を指定し、`minimal_voice` と `voice_path_check` は [サービス接続先を定めるビルダー](../packages/https_pcm/build.py)を使う。`podcast` は `packages/podcast/xml/yxml.c` もリンクする。ビルド成果物とシリアルポートのポート名だけでは操作成功を判定していない。
 
-## 通常ゲストが未統合の19件
+## 通常ゲストが未統合の18件
 
 各行とも配布用ゲストの PC・実機完了は未確認。試作や下位機能で確認できる範囲を併記する。
 
@@ -53,7 +54,6 @@ PC 欄の「ゲスト」はビルドした WebAssembly の実行、「描画」�
 | cheerup_ws | 元の WebSocket 姿勢データ、接続・切断、発話を扱う通常 MOD が未統合 |
 | codex_voice | 専用の接続・返答・中断処理を含む通常 MOD が未統合 |
 | dynamixel | 低レベルの通信ドライバと元例の起動時シーケンス、ボタン操作、個体設定は別。通常 MOD は未統合 |
-| local_peer_hello | 発見・通信の試作あり。通常ホストと2台を組み合わせた起動・交換・終了の確認が残る |
 | mcp | HTTP/MCP サーバー試作あり。配布用通常ゲストとホストの統合、クライアントでの確認が残る |
 | mediapipe_ble | BLE の検出値を顔に反映する試作あり。入力を送る実機との照合が残る |
 | mimic_follow | ピア発見と追従ゲストの試作あり。通常ホストと相手側の兼ね合いを検証 |

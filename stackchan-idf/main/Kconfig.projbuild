@@ -1,4 +1,12 @@
 menu "Stack-chan Wi-Fi"
+    config STACKCHAN_PEER_OFFLINE_CHANNEL
+        int "ESP-NOW offline channel"
+        range 1 13
+        default 1
+        help
+            Two offline robots must use the same channel. A connected station
+            uses the access point channel.
+
     config STACKCHAN_WIFI_SSID
         string "Fallback station SSID"
         default ""

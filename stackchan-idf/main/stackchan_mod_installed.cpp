@@ -5,6 +5,7 @@
 #include "../sdk/include/stackchan/wifi_setup_abi.h"
 #include "gaze_tracking.hpp"
 #include "main_event.hpp"
+#include "../sdk/include/stackchan/peer_abi.h"
 #include "stackchan/balloon_model.hpp"
 #include "stackchan/drawer_model.hpp"
 #include "stackchan_camera.hpp"
@@ -79,7 +80,7 @@ void InstalledMod::touchEnded(uint32_t event,uint32_t mainSession) {
                 return;
             guestMiniApp_ = 0;
             frameTimer_.reset();
-        } else if (event >= SC_MINI_APP_TOUCH_BASE) {
+        } else if (event >= SC_MINI_APP_TOUCH_BASE && event < SC_MINI_APP_TOUCH_BEGIN_BASE + (320u << 8)) {
             if (!guestMiniApp_ || !ctx_.drawer || !ctx_.drawer->beginCanvasCallback(guestMiniApp_, canvas))
                 return;
             callbackCanvas_ = &canvas;
@@ -109,6 +110,13 @@ void InstalledMod::disposeMiniApp() {
 }
 std::optional<uint32_t> InstalledMod::timerDelayMs() const {
     auto next = timer_;
+    if (active_ && platform_.peerDelayMs) {
+        const int delay = platform_.peerDelayMs();
+        if (delay >= 0) {
+            const auto due = std::chrono::steady_clock::now() + std::chrono::milliseconds(delay);
+            if (!next || due < *next) next = due;
+        }
+    }
     if (widgetTimer_ && ctx_.drawer && widgetTimerSession_ == ctx_.drawer->currentMain() &&
         (!next || *widgetTimer_ < *next))
         next = widgetTimer_;
@@ -120,6 +128,8 @@ std::optional<uint32_t> InstalledMod::timerDelayMs() const {
 }
 
 void InstalledMod::fireTimer() {
+    if (active_ && platform_.peerDelayMs && platform_.peerDelayMs() == 0)
+        touchEnded(SC_PEER_READY);
     if (widgetTimer_ && (!ctx_.drawer || widgetTimerSession_ != ctx_.drawer->currentMain()))
         widgetTimer_.reset();
     if (active_ && widgetTimer_ && *widgetTimer_ <= std::chrono::steady_clock::now()) {
@@ -226,6 +236,9 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
     float gain{};
     auto& audio = ctx_.audio.speaker.runtime;
     switch (op) {
+    case SC_PEER_ID: case SC_PEER_OPEN: case SC_PEER_CLOSE: case SC_PEER_DISCOVER:
+    case SC_PEER_SEND: case SC_PEER_BROADCAST: case SC_PEER_NEXT:
+        return platform_.peerCall ? platform_.peerCall(op, data, size) : SC_PEER_NOT_SUPPORTED;
     case SC_LOCALIZE: return expression::localizedMessage(data,size);
     case SC_LOCALE_GET:
         if (!ctx_.drawer || size!=sizeof(value)) return SC_INVALID;

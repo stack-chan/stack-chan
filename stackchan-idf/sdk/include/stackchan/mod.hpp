@@ -464,7 +464,11 @@ struct Http {
     }
     Status close() const { return detail::call(SC_HTTP_CLOSE); }
 };
+} // namespace stackchan
+#include "local_peer.hpp"
+namespace stackchan {
 struct Connectivity {
+    LocalPeer localPeer;
     Http http;
     Result<NetworkState> wait(uint32_t timeoutMs) const {
         auto result = detail::call(SC_NETWORK_WAIT, &timeoutMs, sizeof(timeoutMs));
@@ -542,6 +546,7 @@ struct Mod {
 };
 inline sc_status dispatch(Mod mod, uint32_t event) {
     static StackchanContext ctx;
+    if (event == SC_PEER_READY) { peer_detail::receive(); return SC_OK; }
     if (event == SC_INPUT_CHANGED) return ctx.input.dispatch().error();
     if (event==SC_CLOSE) detail::shutdownMain();
     if (event > SC_WIDGET_SLIDE_BASE && event <= SC_WIDGET_SLIDE_END) {

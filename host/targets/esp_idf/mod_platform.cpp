@@ -1,4 +1,5 @@
 #include "mod_platform.hpp"
+#include "stackchan_peer.hpp"
 #include "stackchan_usb_dock.hpp"
 #include <driver/usb_serial_jtag.h>
 #include <esp_rom_sys.h>
@@ -14,6 +15,9 @@ ModPlatform espIdfModPlatform() {
             },
             [] {
                 stackchan::usb::closeDock();
+                stackchan::peer::hostClose();
                 stackchan_wifi_close();
-            }};
+            },
+            stackchan::peer::hostCall,
+            [] { return !stackchan::peer::hostOpen() ? -1 : stackchan::peer::hostReady() ? 0 : 25; }};
 }

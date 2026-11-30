@@ -10,6 +10,8 @@
 #include <esp_netif.h>
 #include <esp_timer.h>
 #include <esp_wifi.h>
+#include <condition_variable>
+#include <chrono>
 #include <mutex>
 namespace {
 using namespace stackchan;
@@ -24,6 +26,8 @@ class Station final : public Port {
     Setup setup_{*this};
     bool initialized_{}, driver_{}, started_{}, stopping_{}, scanWaiting_{}, scanActive_{}, scanCancelled_{};
     unsigned retryMs_{500};
+    bool peerRadio_{};
+    std::condition_variable radioChanged_;
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
     bool fixtureOnly_{};
     int fixtureSignal_{-129};
@@ -122,8 +126,9 @@ class Station final : public Port {
             return;
         if (base == WIFI_EVENT && id == WIFI_EVENT_STA_STOP) {
             started_ = stopping_ = false;
+            radioChanged_.notify_all();
             scanActive_ = scanCancelled_ = false;
-            if ((scanWaiting_ || !desired_.empty()) && !start()) {
+            if ((peerRadio_ || scanWaiting_ || !desired_.empty()) && !start()) {
                 *network_ = NetworkState::failed;
                 setup_.lostCandidate();
             }
@@ -238,6 +243,24 @@ class Station final : public Port {
     bool save(const Credentials& value) override { return Store::save(value); }
 
   public:
+    bool peerRadio(bool acquire) {
+        std::unique_lock guard(lock_);
+        if (!acquire) {
+            if (peerRadio_ && desired_.empty() && started_ && !stopping_ && !scanWaiting_ && !scanActive_)
+                stopping_ = esp_wifi_stop() == ESP_OK;
+            peerRadio_ = false;
+            return true;
+        }
+        if (!network_ || peerRadio_ ||
+            !radioChanged_.wait_for(guard, std::chrono::milliseconds(500), [&] { return !stopping_; }) ||
+            !init() || (!started_ && !start())) return false;
+        if (desired_.empty() && esp_wifi_set_channel(CONFIG_STACKCHAN_PEER_OFFLINE_CHANNEL, WIFI_SECOND_CHAN_NONE) != ESP_OK) {
+            if (!scanActive_ && !scanWaiting_) stopping_ = esp_wifi_stop() == ESP_OK;
+            return false;
+        }
+        peerRadio_ = true;
+        return true;
+    }
     esp_err_t boot(std::atomic<NetworkState>& network) {
         std::lock_guard guard(lock_);
         network_ = &network;
@@ -355,6 +378,7 @@ class Station final : public Port {
 };
 Station station;
 } // namespace
+bool stackchan_peer_radio(bool acquire) { return station.peerRadio(acquire); }
 esp_err_t stackchan_start_network(std::atomic<stackchan::NetworkState>& network) {
     return station.boot(network);
 }

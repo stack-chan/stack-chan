@@ -22,6 +22,8 @@
 #include <freertos/task.h>
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
 #include "touch_console.hpp"
+#include "stackchan_usb_dock.hpp"
+#include <fcntl.h>
 #include <esp_rom_crc.h>
 #include <unistd.h>
 #endif
@@ -45,11 +47,16 @@ expression::BalloonModel balloon;
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
 QueueHandle_t testCoordinates;
 void consoleTask(void*) {
+    const int flags = fcntl(STDIN_FILENO, F_GETFL);
+    if (flags < 0 || fcntl(STDIN_FILENO, F_SETFL, flags | O_NONBLOCK) < 0) {
+        vTaskDelete(nullptr);
+        return;
+    }
     TouchConsoleParser parser;
     TouchCommand command;
     char bytes[64];
     for (;;) {
-        const auto n = read(STDIN_FILENO, bytes, sizeof(bytes));
+        const auto n = stackchan::usb::readTouchConsole(bytes, sizeof(bytes));
         for (int i = 0; i < n; ++i)
             if (parser.feed(bytes[i], command)) xQueueSend(testCoordinates, &command, portMAX_DELAY);
         if (n <= 0) vTaskDelay(pdMS_TO_TICKS(20));

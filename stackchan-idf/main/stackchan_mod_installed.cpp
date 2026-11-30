@@ -11,6 +11,7 @@
 #include <chrono>
 #include <thread>
 #ifdef ESP_PLATFORM
+#include "stackchan_usb_dock.hpp"
 #include "../sdk/include/stackchan/preference_abi.h"
 int32_t stackchan_preference_call(uint32_t op, uint8_t *data, uint32_t size);
 #include <esp_rom_crc.h>
@@ -153,6 +154,9 @@ void InstalledMod::close() {
     release();
 }
 void InstalledMod::release() {
+#ifdef ESP_PLATFORM
+    stackchan::usb::closeDock();
+#endif
     motionTimer_.reset();
     motionInterval_=0;
     motionTick_=false;
@@ -306,6 +310,19 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
         if (size) return SC_INVALID;
         koe_.close();
         return SC_OK;
+#ifdef ESP_PLATFORM
+    case SC_USB_DOCK_START:
+        if (size) return SC_INVALID;
+        if (audioOwned_) return SC_BUSY;
+        return stackchan::usb::startDock(audio);
+    case SC_USB_DOCK_POLL:
+        if (size) return SC_INVALID;
+        return stackchan::usb::pollDock();
+    case SC_USB_DOCK_CLOSE:
+        if (size) return SC_INVALID;
+        stackchan::usb::closeDock();
+        return SC_OK;
+#endif
     case SC_HAND: return ctx_.ui.setHandAnimation(text) ? SC_OK : SC_INVALID;
     case SC_PROP: return ctx_.ui.playHandProp(text) ? SC_OK : SC_INVALID;
     case SC_EFFECT: return ctx_.ui.addEffect(text) ? SC_OK : SC_INVALID;

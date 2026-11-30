@@ -43,6 +43,7 @@ struct IconPose {
     unsigned count;
 };
 #include "sprites.inc"
+#include "music_notes.inc"
 
 unsigned read16(const uint8_t *p) { return p[0] | (unsigned(p[1]) << 8); }
 
@@ -274,7 +275,27 @@ bool drawHandProp(Surface s, std::string_view name, uint32_t ms, Palette palette
     return false;
 }
 
-bool drawEmoticon(Surface s, std::string_view name, uint32_t ms) {
+bool drawEmoticon(Surface s, std::string_view name, uint32_t ms, uint16_t primary) {
+    if (name == "music-notes") {
+        const unsigned tick = ms / 150 * 150 % 1800;
+        auto note = [&](int x, int y, unsigned offset, int variant) {
+            const unsigned time = (tick + offset) % 1800;
+            if (time >= 1200) return;
+            const float progress = time / 1200.f;
+            const int rise = std::lround(30 * progress * (2 - progress));
+            const int top = y - rise;
+            const int opacity = std::lround(255 * (1 - progress));
+            const auto* mask = musicNotes[variant - 1];
+            for (int py = std::max(top, s.originY); py < std::min(top + 32, s.originY + s.height); ++py)
+                for (int px = std::max(x, s.originX); px < std::min(x + 32, s.originX + s.width); ++px) {
+                    auto& pixel = s.pixels[(py - s.originY) * s.stride + px - s.originX];
+                    pixel = blend(primary, pixel, (mask[(py-top)*32 + px-x] * opacity + 127) / 255);
+                }
+        };
+        note(12, 72, 0, 2);
+        note(276, 104, 900, 1);
+        return true;
+    }
     for (const auto &pose : iconPoses) {
         if (name != pose.name)
             continue;

@@ -252,7 +252,7 @@ void renderTask(void* data) {
                                  mouth, palette, motion);
             expression::drawHandAnimation(surface,frame.hand.key(),ms-frame.hand.startMs,palette);
             expression::drawHandProp(surface,frame.prop.key(),ms-frame.prop.startMs,palette);
-            expression::drawEmoticon(surface,frame.effect.key(),ms-frame.effect.startMs);
+            expression::drawEmoticon(surface,frame.effect.key(),ms-frame.effect.startMs,frame.primary);
             if (menu.screen == expression::ScreenKind::face)
                 expression::drawBalloon(surface, balloonFrame, palette);
             expression::drawDrawer(surface,menu);

@@ -1,0 +1,30 @@
+# Podcast and WebRadio
+
+From `stackchan-idf`, build either independently replaceable MOD:
+
+```sh
+python tools/mod.py build packages/podcast/mod.cpp packages/podcast/xml/yxml.c -o build/podcast.scmod
+python tools/mod.py build packages/web_radio/mod.cpp -o build/radio.scmod
+python tools/mod.py install build/podcast.scmod --port COM12
+```
+
+Open Podcast from the AppBar. Tap 番組 to choose a show. Tap エピソード for a four-row episode page, 前へ or 次へ to page, and 戻る to leave the list. Select a title and tap 再生. Tap 一時停止 to pause, 再生 to resume, or 停止 to stop. Tap the timeline to seek when the feed supplies a duration. Closing the MiniApp returns to the face while playback and RSS loading continue. The two default feeds are the ones in the original MOD. The feed parser retains up to 20 MP3 items from a 256 KiB RSS 2.0 feed. Its fixed buffers hold up to 1023 bytes per enclosure URL and 127 bytes per title. Artwork and automatic redirection are unsupported.
+
+The separate WebRadio MOD waits for network connectivity and starts Groove Salad. Choose ラジオ in the Drawer to select among the original eight stations or ラジオ停止. The face shows floating music notes during playback. Both apps share the HTTP(S) MP3 player.
+
+For a local hardware fixture, pick the Windows Wi-Fi address reachable from the CoreS3 and keep the fixture process running. It serves six episodes, stereo/mono-compatible MP3 audio and local endpoints for each station. Install each generated MOD separately.
+
+```sh
+python packages/podcast/tests/fixture.py --bind 192.168.1.10 --port 8000 --output build/media-fixture
+```
+
+The Linux/WSL host test drives both Wasm3 packages through the same actions, performs HTTP GETs against a loopback server, and checks the decoded sound and resource release:
+
+```sh
+cmake -S packages/podcast/tests -B /tmp/media-tests -DCMAKE_BUILD_TYPE=Release
+cmake --build /tmp/media-tests
+ctest --test-dir /tmp/media-tests --output-on-failure
+python packages/podcast/tests/fixture.py --host /tmp/media-tests/interaction --output build/media-fixture
+```
+
+The Podcast XML tokenizer is yxml from commit `66507906673bc6159d5d620414479954c9c21c24`. Its MIT notice is included in both source files. The local includes accommodate the freestanding MOD compiler. [Yxml](https://dev.yorhel.nl/yxml)

@@ -51,6 +51,6 @@ void drawHandPose(Surface, const HandPairState &, Palette = {});
 bool drawHandAnimation(Surface, std::string_view name, uint32_t elapsedMs, Palette = {});
 bool drawHandProp(Surface, std::string_view name, uint32_t elapsedMs, Palette = {},
                   std::optional<Point> position = {});
-bool drawEmoticon(Surface, std::string_view name, uint32_t elapsedMs);
+bool drawEmoticon(Surface, std::string_view name, uint32_t elapsedMs, uint16_t primary = 0xffff);
 
 } // namespace stackchan::expression

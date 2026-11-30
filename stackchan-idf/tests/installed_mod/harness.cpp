@@ -113,6 +113,19 @@ int esp_partition_read(const esp_partition_t* part, size_t offset, void* data, s
     return ESP_OK;
 }
 
+int esp_partition_write(const esp_partition_t* part, size_t offset, const void* data, size_t size) {
+    if (offset > slotBytes || size > slotBytes - offset)
+        return -1;
+    std::memcpy(flash[part - partitions].data() + offset, data, size);
+    return ESP_OK;
+}
+int esp_partition_erase_range(const esp_partition_t* part, size_t offset, size_t size) {
+    if (offset > slotBytes || size > slotBytes - offset)
+        return -1;
+    std::memset(flash[part - partitions].data() + offset, 255, size);
+    return ESP_OK;
+}
+
 namespace stackchan::unit {
 int32_t sampleTemperature(void*, uint32_t) {
     return SC_UNAVAILABLE;

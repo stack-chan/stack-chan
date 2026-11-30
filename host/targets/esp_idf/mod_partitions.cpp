@@ -1,4 +1,5 @@
 #include "../../runtime/mod_slots.hpp"
+#include "../../runtime/install_package.hpp"
 #include "esp_partition.h"
 #include "esp_rom_crc.h"
 
@@ -19,5 +20,25 @@ Installed openInstalled(Module& module, Dispatch dispatch, void* context, StartC
     const SlotReader slots[]{findSlot("mod_a", 0x40), findSlot("mod_b", 0x41)};
     return loadSlots(module, dispatch, context, start, report, slots,
                      [](const uint8_t* data, size_t length) { return esp_rom_crc32_le(0, data, length); });
+}
+
+const char* installArchive(unsigned active, uint32_t generation, const uint8_t* archive, size_t size) {
+    struct Flash {
+        SlotReader slots[2];
+        size_t capacity(unsigned i) const { return slots[i].size; }
+        bool read(unsigned i, size_t offset, uint8_t* bytes, size_t count) const {
+            return slots[i].handle && slots[i].read(slots[i].handle, offset, bytes, count);
+        }
+        bool erase(unsigned i) const {
+            return esp_partition_erase_range(static_cast<const esp_partition_t*>(slots[i].handle), 0,
+                                             slots[i].size) == ESP_OK;
+        }
+        bool write(unsigned i, size_t offset, const uint8_t* bytes, size_t count) const {
+            return esp_partition_write(static_cast<const esp_partition_t*>(slots[i].handle), offset, bytes,
+                                       count) == ESP_OK;
+        }
+    } flash{{findSlot("mod_a", 0x40), findSlot("mod_b", 0x41)}};
+    return installPackage(flash, active, generation, archive, size,
+                          [](const uint8_t* data, size_t length) { return esp_rom_crc32_le(0, data, length); });
 }
 } // namespace stackchan::mod_loader

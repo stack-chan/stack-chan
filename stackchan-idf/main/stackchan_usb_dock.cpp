@@ -5,6 +5,9 @@
 #include <esp_heap_caps.h>
 #include <esp_log.h>
 #include <esp_timer.h>
+#if CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG
+#include <hal/usb_serial_jtag_ll.h>
+#endif
 #include <algorithm>
 #include <mutex>
 #include <new>
@@ -50,14 +53,10 @@ int readTouchConsole(char *data, unsigned size) {
     if (active)
         return 0;
 #if CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG
-    if (!usb_serial_jtag_is_driver_installed()) {
-        usb_serial_jtag_driver_config_t cfg{};
-        cfg.tx_buffer_size = 2048;
-        cfg.rx_buffer_size = 8192;
-        if (usb_serial_jtag_driver_install(&cfg) != ESP_OK)
-            return 0;
-    }
-    return usb_serial_jtag_read_bytes(data, size, 0);
+    if (usb_serial_jtag_is_driver_installed())
+        return usb_serial_jtag_read_bytes(data, size, 0);
+    // Let the dock install its interrupt driver only when it owns the port.
+    return usb_serial_jtag_ll_read_rxfifo(reinterpret_cast<uint8_t *>(data), size);
 #else
     return ::read(STDIN_FILENO, data, size);
 #endif

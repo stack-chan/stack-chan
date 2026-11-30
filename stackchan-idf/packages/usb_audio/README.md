@@ -18,3 +18,19 @@ The same exchange runs against the portable host component from the stackchan-id
 g++ -std=c++17 -O2 -Wall -Wextra -Werror -Icomponents/usb_audio/include components/usb_audio/tests/peer.cpp components/usb_audio/usb_audio.cpp -o /tmp/sc-usb-peer
 python3 packages/usb_audio/verify.py --peer /tmp/sc-usb-peer
 ```
+
+## USB touch console on COM6
+
+On 2026-11-30, a stock M5StackChan on COM6 reported an ESP32-S3 revision 0.2, 16 MB of flash and a 320 × 240 LCD. The board driver detected the M5 base. With the touch console enabled, installing the USB Serial/JTAG interrupt driver on the first console read repeatedly triggered an interrupt watchdog after the first LCD frame, before the MOD reported ready. The console now polls the receive FIFO until a driver is installed. Opening the audio dock still installs the driver on demand.
+
+With the polling host, `python tests/timeline_cores3.py --port COM6` passed with the `timeline_motion` MOD. The test compared each transferred Drawer edge with the 180 ms quadratic ease-out curve, using the first LCD transfer completion as time zero.
+
+| Drawer operation | First to last LCD completion | Max edge error |
+| --- | ---: | ---: |
+| Open | 190.316 ms | 0.37 px |
+| Close | 178.249 ms | 1.60 px |
+| Reopen during close | 180.585 ms | 0.50 px |
+
+The longest interval between Drawer frames was 50.237 ms. After installing the standalone JUMP MOD in slot B, generation 2, USB touch commands launched it from the app list. During the jump, LCD pixel (64, 151) changed from `f79b` to `6312`, and (64, 206) changed from `6312` to `f79b` and back on landing. Back returned to the face. Launching JUMP and returning to the face succeeded a second time. These COM6 measurements cover the touch console. Audio dock protocol verification uses the separate procedure above.
+
+The polling host image used for the COM6 measurements had SHA-256 `a0dd74e3c25ad125104e9b3a4651c6e9020748ff956932b513654ac79b2e5d18`.

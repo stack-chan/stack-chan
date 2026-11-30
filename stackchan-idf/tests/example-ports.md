@@ -49,7 +49,7 @@ PC 欄の「ゲスト」はビルドした WebAssembly の実行、「描画」�
 | stackchan_catch | stackchan_catch | wasm3 で操作・得点・失敗・再開 | COM12 で一覧から起動、位置を転送画素で照合、顔に復帰 |
 | stackchan_minigames | stackchan_minigames | ゲストから JUMP/CATCH の2件を選択、終了・再入場 | CoreS3 で2ゲームの一覧・起動・入力・戻る |
 | unit_temperature | unit_temperature | ゲストで SHT3x の値、CRC の部分的失敗、未接続 | 実物の温湿度ユニットとの照合は未確認 |
-| voice_path_check | voice_path_check | ゲストで PTT 2ターン、各段階の中断・再開・失敗。XiaoZhi v1 は実 wasm3 で接続・録音・再生・異常終了を確認 | COM12 と LAN の XiaoZhi 対向で上りの実マイク6パケットを独立に復号。下りの分割音声再生は37,440出力フレーム、アンダーラン0回。聴取・公開サービスとの接続、直接プロバイダ・WebRTC・WebSocket worker の各経路は別途検証。[XiaoZhi 実機記録](xiaozhi/README.md) |
+| voice_path_check | voice_path_check | 直接 Responses・Chat Completions の実ゲストで6ターンと4ターン履歴の入れ替え、中断、期限切れ。XiaoZhi v1 は接続・録音・再生・異常終了を確認 | COM12 と LAN の HTTPS 対向で直接2形式を各2往復。2回目の質問に前の問答本文が入り、各形式で96,000出力フレーム、アンダーラン0回。XiaoZhi は上り6パケットを独立に復号、下り37,440出力フレーム、アンダーラン0回。聴取・公開サービス接続、WebRTC・WebSocket worker は別途検証。[直接接続](../packages/voice_path_check/tests/README.md)・[XiaoZhi](xiaozhi/README.md) |
 | rfid | rfid | 実ゲストで Drawer の周期選択・対象確認・明示的な書き込みと読み戻し。模擬チップでタグ着脱、書込み失敗後の再試行、読み取り専用の拒否 | COM6 の ST25R3916 を Drawer から起動・停止。250 ms設定で5.47秒間に20回、1000 ms設定で5.49秒間に5回ポーリングに成功。実物タグの検出・読み書きは未確認 |
 | web_radio | web_radio | ローカル HTTP と wasm3 で選局・再生 | COM12 で約128 kbpsの試験配信を受信。Drawer から選局・停止し、切断後に同じ局へ再接続した。3回の再生でアンダーランは0回。外部配信元の継続受信は未確認 |
 

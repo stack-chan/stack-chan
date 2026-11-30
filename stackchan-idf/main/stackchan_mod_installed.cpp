@@ -767,6 +767,9 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
     case SC_TEXT_RECEIVE:
         return stackchan::responses::receive(
             data, size, [this](uint8_t* buffer, uint32_t n) { return http_.read(buffer, n); });
+    case SC_CHAT_RECEIVE:
+        return stackchan::responses::receiveChat(
+            data, size, [this](uint8_t* buffer, uint32_t n) { return http_.read(buffer, n); });
     case SC_MODEL_ENCODE:
         return stackchan::responses::encodeModel(data,size);
     case SC_MODEL_DECODE:

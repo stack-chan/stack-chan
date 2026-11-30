@@ -165,7 +165,24 @@ template <unsigned N> bool definition(ModelWriter<N>& out, const FunctionDefinit
                                                                  : Text{};
     return out.fields(SC_MODEL_TOOL, {def.name, def.description, def.parametersJson, strict});
 }
-template <class W> bool prepare(W& out, const ResponseRequest& request, Text model, Text provider) {
+template <class W> bool textItem(W& out, const InputItem& i, Text provider) {
+    return item(out, i, provider);
+}
+template <unsigned N> bool textItem(ModelWriter<N>& out, const InputItem& i, Text provider) {
+    if (i.type == InputItem::Type::inputMessage && i.input.role == Role::user && i.input.content.size == 1 &&
+        i.input.content.data[0].type == InputContent::Type::text)
+        return out.fields(SC_MODEL_USER_TEXT, {i.input.content.data[0].text});
+    if (i.type == InputItem::Type::outputMessage && i.output.content.size == 1 &&
+        i.output.content.data[0].type == OutputContent::Type::outputText) {
+        Text phase = i.output.phase == Phase::unspecified  ? Text{}
+                     : i.output.phase == Phase::commentary ? Text("commentary")
+                                                           : Text("final_answer");
+        return out.fields(SC_MODEL_ASSISTANT_TEXT, {i.output.id, phase, i.output.content.data[0].text});
+    }
+    return item(out, i, provider);
+}
+template <class W>
+bool prepare(W& out, const ResponseRequest& request, Text model, Text provider, bool compactText = false) {
     out.clear();
     out.append(R"({"model":)");
     out.quote(model);
@@ -194,7 +211,8 @@ template <class W> bool prepare(W& out, const ResponseRequest& request, Text mod
     for (uint32_t j = 0; j < request.input.size; ++j) {
         if (j)
             out.byte(',');
-        if (!item(out, request.input.data[j], provider))
+        if (!(compactText ? textItem(out, request.input.data[j], provider)
+                          : item(out, request.input.data[j], provider)))
             return false;
     }
     out.append("]}");

@@ -5,8 +5,8 @@
 
 namespace voice_path {
 using namespace stackchan;
-template <class Route> class Controller {
-    enum class Phase : uint8_t { idle, network, open };
+template <class Route, Status (*PollClose)() = nullptr> class Controller {
+    enum class Phase : uint8_t { idle, network, open, closing };
     inline static Phase phase{};
     inline static uint64_t deadline{};
     static void notify(StackchanContext& ctx, Text text) { ctx.ui.showBalloon(text); }
@@ -18,15 +18,37 @@ template <class Route> class Controller {
                                          {3, "voice-path:Record / Send", "Record / Send", {}}};
         return ctx.ui.setDrawerButtons(buttons);
     }
+    static Status finish(StackchanContext& ctx, Status result) {
+        phase = Phase::idle;
+        notify(ctx,
+               result.isOk() ? Text("Audio test: closed") : Text("Audio test: closed: remote state unknown"));
+        return Status::ok({});
+    }
     static Status close(StackchanContext& ctx) {
-        if (phase == Phase::idle)
+        if (phase == Phase::idle || phase == Phase::closing)
             return Status::ok({});
         ctx.lifecycle.cancelTimer();
         notify(ctx, "Audio test: closing");
         auto result = phase == Phase::network ? Status::ok({}) : Route::close(ctx);
+        if constexpr (PollClose != nullptr) {
+            if (result.isErr() && result.error() == SC_BUSY) {
+                phase = Phase::closing;
+                return pollLater(ctx);
+            }
+        }
+        return finish(ctx, result);
+    }
+    static Status pollLater(StackchanContext& ctx) {
+        auto scheduled = ctx.lifecycle.schedule(Route::delay());
+        if (scheduled.isErr())
+            finish(ctx, scheduled);
+        return scheduled;
+    }
+    static Status unload(StackchanContext& ctx) {
+        ctx.lifecycle.cancelTimer();
+        if (phase == Phase::open)
+            Route::close(ctx);
         phase = Phase::idle;
-        notify(ctx,
-               result.isOk() ? Text("Audio test: closed") : Text("Audio test: closed: remote state unknown"));
         return Status::ok({});
     }
     static Status action(StackchanContext& ctx, uint16_t id) {
@@ -52,6 +74,14 @@ template <class Route> class Controller {
         return armed;
     }
     static Status tick(StackchanContext& ctx) {
+        if constexpr (PollClose != nullptr) {
+            if (phase == Phase::closing) {
+                auto result = PollClose();
+                if (result.isErr() && result.error() == SC_BUSY)
+                    return pollLater(ctx);
+                return finish(ctx, result);
+            }
+        }
         if (phase == Phase::idle)
             return Status::ok({});
         auto time = ctx.audio.speaker.runtime.timing();
@@ -59,8 +89,12 @@ template <class Route> class Controller {
             return close(ctx);
         if (phase == Phase::network) {
             auto net = ctx.connectivity.network();
-            if (net.isOk() && net.value() == NetworkState::connecting)
-                return ctx.lifecycle.schedule(30);
+            if (net.isOk() && net.value() == NetworkState::connecting) {
+                auto armed = ctx.lifecycle.schedule(30);
+                if (armed.isErr())
+                    close(ctx);
+                return armed;
+            }
             if (net.isErr() || net.value() != NetworkState::connected) {
                 notify(ctx, "Audio test: start failed: check configuration/network");
                 return close(ctx);
@@ -79,6 +113,6 @@ template <class Route> class Controller {
             close(ctx);
         return armed;
     }
-    inline static constexpr Mod definition{nullptr, create, nullptr, close, action, tick};
+    inline static constexpr Mod definition{nullptr, create, nullptr, unload, action, tick};
 };
 } // namespace voice_path

@@ -440,6 +440,7 @@ endif()
 add_subdirectory("${root}/packages/chat_audioio" chat_audioio)
 add_subdirectory("${root}/tests/xiaozhi" xiaozhi)
 add_subdirectory("${root}/tests/ai_stackchan" ai_stackchan)
+add_subdirectory("${root}/packages/voice_path_check/tests" voice_path_check)
 if(TARGET ai_stackchan_replay)
     add_test(NAME package-minimal-voice COMMAND "${Python3_EXECUTABLE}" "${root}/tools/mod.py" build
         "${root}/packages/minimal_voice/mod.cpp" -o "${CMAKE_CURRENT_BINARY_DIR}/minimal-voice.scmod")

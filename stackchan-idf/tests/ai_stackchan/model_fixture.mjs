@@ -15,7 +15,9 @@ export function encodeModel(bytes) {
         } else if(kind>=4) {
             const d=new DataView(source.buffer,source.byteOffset,source.byteLength), fields=[];
             for(let p=0;p<source.length;){const len=d.getUint32(p,true);p+=4;fields.push(utf8.decode(source.subarray(p,p+len)));p+=len;}
-            if(kind===4)json+=JSON.stringify({type:'function_call',id:fields[0],call_id:fields[1],name:fields[2],arguments:fields[3]});
+            if(kind===9)json+=JSON.stringify({type:'message',role:'user',content:[{type:'input_text',text:fields[0]}]});
+            else if(kind===10)json+=JSON.stringify({type:'message',role:'assistant',id:fields[0]||undefined,phase:fields[1]||undefined,content:[{type:'output_text',text:fields[2]}]});
+            else if(kind===4)json+=JSON.stringify({type:'function_call',id:fields[0],call_id:fields[1],name:fields[2],arguments:fields[3]});
             else if(kind===5)json+=JSON.stringify({type:'function_call_output',call_id:fields[0],output:fields[1]});
             else json+=JSON.stringify({type:'function',name:fields[0],description:fields[1],parameters:JSON.parse(fields[2]),strict:fields[3]?JSON.parse(fields[3]):undefined});
         } else if(kind===3) json+=Buffer.from(source).toString('base64');

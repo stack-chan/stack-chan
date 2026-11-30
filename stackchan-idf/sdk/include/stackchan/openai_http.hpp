@@ -39,7 +39,8 @@ inline bool apiKeyValid(Text key) {
     return true;
 }
 template <size_t N>
-Result<int32_t> openAiPost(Http::Request<N>& packet, Text url, Text key, Text type, Bytes body) {
+Result<int32_t> openAiPost(Http::Request<N>& packet, Text url, Text key, Text type, Bytes body,
+                           Http::Timeout timeout = Http::Timeout::perOperation) {
     if (!apiKeyValid(key))
         return Result<int32_t>::err(SC_INVALID);
     constexpr Text prefix = "Bearer ";
@@ -47,7 +48,8 @@ Result<int32_t> openAiPost(Http::Request<N>& packet, Text url, Text key, Text ty
     const uint32_t length = prefix.size + key.size;
     if (offset + length + body.size > N)
         return Result<int32_t>::err(SC_LIMIT);
-    packet.header = {uint32_t(Http::Method::post), url.size, type.size, length, body.size, 0};
+    packet.header = {
+        uint32_t(Http::Method::post) | uint32_t(timeout), url.size, type.size, length, body.size, 0};
     detail::copy(packet.data, url.data, url.size);
     detail::copy(packet.data + url.size, type.data, type.size);
     auto* header = packet.data + offset;

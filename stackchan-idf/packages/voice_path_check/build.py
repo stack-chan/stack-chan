@@ -38,6 +38,44 @@ def main():
     if route == "lan":
         source = "mod.cpp"
         defines = {"STACKCHAN_PCM_ORIGIN": origin}
+    elif route == "cascade":
+        source = "direct.cpp"
+        speech = settings.get("speech", {})
+        llm = settings.get("llm", {})
+        if not speech.get("apiKey") or not llm.get("apiKey") or not llm.get("model"):
+            parser.error("cascade requires speech.apiKey, llm.apiKey and llm.model")
+        if llm.get("kind") == "chat" and not llm.get("endpoint"):
+            parser.error("Chat Completions requires llm.endpoint")
+        defines = {
+            "STACKCHAN_PATH_SPEECH_KEY": speech["apiKey"],
+            "STACKCHAN_PATH_LLM_KEY": llm["apiKey"],
+            "STACKCHAN_PATH_MODEL": llm["model"],
+            "STACKCHAN_PATH_VOICE": speech.get("voice", "alloy"),
+            "STACKCHAN_PATH_STT_URL": speech.get(
+                "sttEndpoint", "https://api.openai.com/v1/audio/transcriptions"
+            ),
+            "STACKCHAN_PATH_TTS_URL": speech.get(
+                "ttsEndpoint", "https://api.openai.com/v1/audio/speech"
+            ),
+            "STACKCHAN_PATH_MODEL_URL": llm.get("endpoint", "https://api.openai.com/v1/responses"),
+        }
+        for name, value in defines.items():
+            if not isinstance(value, str) or not value or any(ord(c) < 32 for c in value):
+                parser.error(f"invalid value for {name}")
+            if name.endswith("_URL"):
+                end = urlsplit(value)
+                if (
+                    end.scheme != "https"
+                    or not end.hostname
+                    or end.username
+                    or end.password
+                    or end.fragment
+                ):
+                    parser.error(
+                        "provider endpoints must use HTTPS and contain no authority credentials"
+                    )
+        if llm.get("kind") == "chat":
+            defines["STACKCHAN_PATH_CHAT"] = 1
     elif route == "xiaozhi":
         source = route + "/mod.cpp"
         config = settings.get("xiaozhi", {})
@@ -51,7 +89,7 @@ def main():
         )
         defines = {}
     else:
-        parser.error("expected route lan or xiaozhi")
+        parser.error("expected route lan, cascade or xiaozhi")
     limit = settings.get("maxMs", 90000)
     if type(limit) not in (int, float) or not math.isfinite(limit):
         limit = 90000

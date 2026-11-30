@@ -38,10 +38,15 @@ inline int encodeModel(uint8_t* data, uint32_t size) {
             break;
         }
         case SC_MODEL_TOOL:
+        case SC_MODEL_USER_TEXT:
+        case SC_MODEL_ASSISTANT_TEXT:
         case SC_MODEL_FUNCTION_CALL:
         case SC_MODEL_FUNCTION_OUTPUT: {
             S fields[4];
-            unsigned count = header.kind == SC_MODEL_FUNCTION_OUTPUT ? 2 : 4;
+            unsigned count = header.kind == SC_MODEL_USER_TEXT         ? 1
+                             : header.kind == SC_MODEL_ASSISTANT_TEXT  ? 3
+                             : header.kind == SC_MODEL_FUNCTION_OUTPUT ? 2
+                                                                       : 4;
             for (unsigned i = 0; i < count; ++i) {
                 uint32_t length{};
                 if (value.size() < 4)
@@ -55,7 +60,26 @@ inline int encodeModel(uint8_t* data, uint32_t size) {
             }
             if (!value.empty())
                 return SC_INVALID;
-            if (header.kind == SC_MODEL_FUNCTION_OUTPUT) {
+            if (header.kind == SC_MODEL_USER_TEXT) {
+                body += R"({"type":"message","role":"user","content":[{"type":"input_text","text":)";
+                quote(body, fields[0]);
+                body += "}]";
+            } else if (header.kind == SC_MODEL_ASSISTANT_TEXT) {
+                body += R"({"type":"message","role":"assistant")";
+                if (!fields[0].empty()) {
+                    body += R"(,"id":)";
+                    quote(body, fields[0]);
+                }
+                if (!fields[1].empty()) {
+                    if (fields[1] != "commentary" && fields[1] != "final_answer")
+                        return SC_INVALID;
+                    body += R"(,"phase":)";
+                    quote(body, fields[1]);
+                }
+                body += R"(,"content":[{"type":"output_text","text":)";
+                quote(body, fields[2]);
+                body += "}]";
+            } else if (header.kind == SC_MODEL_FUNCTION_OUTPUT) {
                 body += R"({"type":"function_call_output","call_id":)";
                 quote(body, fields[0]);
                 body += R"(,"output":)";

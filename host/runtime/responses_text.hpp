@@ -163,7 +163,7 @@ inline int prepare(const Fields& f, std::string& body) {
     body += "]}";
     return body.size() <= 65536 ? SC_OK : SC_LIMIT;
 }
-inline int event(S block, std::string& data, std::vector<std::string>& phases) {
+inline void eventData(S block, std::string& data) {
     bool sawData = false;
     for (size_t i = 0; i < block.size();) {
         size_t end = block.find('\n', i);
@@ -183,6 +183,9 @@ inline int event(S block, std::string& data, std::vector<std::string>& phases) {
         sawData = true;
         data += line;
     }
+}
+inline int event(S block, std::string& data, std::vector<std::string>& phases) {
+    eventData(block, data);
     if (data.empty() || data == "[DONE]")
         return 0;
     auto object = parse(data);
@@ -217,15 +220,13 @@ inline int event(S block, std::string& data, std::vector<std::string>& phases) {
         return string(object.field("item_id")) && string(object.field("delta")) ? 0 : SC_IO;
     return type.equals("\"response.completed\"") || type.equals("\"response.incomplete\"") ? 1 : 0;
 }
-template <class Read> int receive(uint8_t* out, uint32_t capacity, Read read) {
-    if (capacity != SC_TEXT_EVENT_BYTES)
-        return SC_INVALID;
+template <class Read, class Event> int readEvents(Read read, Event consume) {
     struct Chunk {
         sc_http_read header;
         uint8_t data[1024];
     } chunk;
-    std::string block, terminal;
-    std::vector<std::string> phases;
+    std::string block;
+    bool complete{};
     size_t line = 0;
     for (;;) {
         int status = read(reinterpret_cast<uint8_t*>(&chunk), sizeof(chunk));
@@ -245,22 +246,77 @@ template <class Read> int receive(uint8_t* out, uint32_t capacity, Read read) {
             line = block.size();
             if (!empty)
                 continue;
-            std::string payload;
-            status = event(block, payload, phases);
+            status = consume(block);
             block.clear();
             line = 0;
             if (status < 0)
                 return status;
             if (status == 1)
-                terminal = std::move(payload);
+                complete = true;
         }
-        if (!terminal.empty()) {
-            if (terminal.size() > capacity)
-                return SC_LIMIT;
-            std::memcpy(out, terminal.data(), terminal.size());
-            return int(terminal.size());
-        }
+        if (complete)
+            return SC_OK;
     }
+}
+template <class Read> int receive(uint8_t* out, uint32_t capacity, Read read) {
+    if (capacity != SC_TEXT_EVENT_BYTES)
+        return SC_INVALID;
+    std::string terminal;
+    std::vector<std::string> phases;
+    int result = readEvents(read, [&](S block) {
+        std::string payload;
+        int status = event(block, payload, phases);
+        if (status == 1)
+            terminal = std::move(payload);
+        return status;
+    });
+    if (result != SC_OK)
+        return result;
+    if (terminal.size() > capacity)
+        return SC_LIMIT;
+    std::memcpy(out, terminal.data(), terminal.size());
+    return int(terminal.size());
+}
+template <class Read> int receiveChat(uint8_t* out, uint32_t capacity, Read read) {
+    if (!out || capacity != sizeof(sc_chat_reply))
+        return SC_INVALID;
+    std::string answer, id;
+    bool stopped{}, done{};
+    auto status = readEvents(read, [&](S block) -> int {
+        std::string payload;
+        eventData(block, payload);
+        if (payload.empty())
+            return 0;
+        if (payload == "[DONE]") {
+            done = true;
+            return stopped && !answer.empty() ? 1 : SC_IO;
+        }
+        const auto json = parse(payload);
+        if (done || !json.valid() || json.field("error").valid())
+            return SC_IO;
+        auto messageId = json.field("id");
+        if (messageId.valid() && (!decode(raw(messageId), id) || id.size() > sizeof(sc_chat_reply::id)))
+            return SC_IO;
+        auto first = json.field("choices").first();
+        auto content = first.field("delta").field("content");
+        if (content.valid() && !content.equals("null")) {
+            std::string delta;
+            if (!decode(raw(content), delta))
+                return SC_IO;
+            if (delta.size() > sizeof(sc_chat_reply::text) - answer.size())
+                return SC_LIMIT;
+            answer += delta;
+        }
+        stopped |= first.field("finish_reason").identifierEquals("stop");
+        return 0;
+    });
+    if (status != SC_OK)
+        return status;
+    uint32_t sizes[]{uint32_t(id.size()), uint32_t(answer.size())};
+    memcpy(out, sizes, sizeof(sizes));
+    memcpy(out + offsetof(sc_chat_reply, id), id.data(), id.size());
+    memcpy(out + offsetof(sc_chat_reply, text), answer.data(), answer.size());
+    return SC_OK;
 }
 inline int outputs(JsonView response, S provider, std::string& appended, std::string& answer) {
     auto status = response.field("status"), output = response.field("output");

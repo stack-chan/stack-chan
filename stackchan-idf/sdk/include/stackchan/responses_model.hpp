@@ -38,6 +38,7 @@ class ResponsesModel final : public LLM {
 
   private:
     Workspace& ws_;
+    bool compactText_{};
     using Reply = ProviderResult<ModelResponse>;
     static Reply failed(Text reason) { return Reply::err({Failure::Code::providerFailed, reason}); }
     struct Reader {
@@ -107,8 +108,8 @@ class ResponsesModel final : public LLM {
 
   public:
     ResponsesModel(Text key, Text model, Workspace& workspace,
-                   Text url = "https://api.openai.com/v1/responses")
-        : key_(key), model_(model), endpoint(url), ws_(workspace) {
+                   Text url = "https://api.openai.com/v1/responses", bool compactText = false)
+        : key_(key), model_(model), endpoint(url), ws_(workspace), compactText_(compactText) {
         provider_.append(endpoint);
         provider_.byte('#');
         provider_.append(model);
@@ -122,7 +123,7 @@ class ResponsesModel final : public LLM {
         if (!provider_.good() || !apiKeyValid(key_))
             return failed("Invalid model configuration");
         auto* s = new (ResponsesPlacement{&ws_.send}) Encoding;
-        if (!responses::prepare(s->body, req, model_, provider_.text()))
+        if (!responses::prepare(s->body, req, model_, provider_.text(), compactText_))
             return Reply::err({Failure::Code::resourceExhausted, "Unsupported or oversized request"});
         auto body = s->body.finish();
         if (!body.size)

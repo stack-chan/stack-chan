@@ -91,6 +91,32 @@ int main(int argc, char** argv) {
         return SC_OK;
     });
     assert(timed == SC_IO && reads == 5);
+    sc_chat_reply chat{};
+    auto collect = [&](std::string_view wire, size_t stride) {
+        return responses::receiveChat(
+            reinterpret_cast<uint8_t*>(&chat), sizeof(chat), [&](uint8_t* buffer, uint32_t cap) {
+                sc_http_read h{uint32_t(std::min({stride, size_t(cap - sizeof(sc_http_read)), wire.size()}))};
+                memcpy(buffer, &h, sizeof(h));
+                memcpy(buffer + sizeof(h), wire.data(), h.count);
+                wire.remove_prefix(h.count);
+                return SC_OK;
+            });
+    };
+    const std::string delta =
+        "data: {\"id\":\"r\",\"choices\":[{\"delta\":{\"content\":\"one 🎵\"}}]}\r\n\r\n";
+    const std::string stop = "data: {\"choices\":[{\"delta\":{},\n"
+                             "data: \"finish_reason\":\"stop\"}]}\n\n";
+    const std::string done = "data: [DONE]\n\n";
+    std::string wire = ":keepalive\r\n\r\n";
+    wire.append(delta).append(stop).append(done);
+    for (unsigned stride : {1, 13, 1024}) {
+        assert(collect(wire, stride) == SC_OK);
+        assert(std::string_view(chat.text, chat.text_bytes) == "one 🎵");
+        assert(std::string_view(chat.id, chat.id_bytes) == "r");
+    }
+    assert(collect(delta + done, 1024) == SC_IO);
+    assert(collect(delta + stop, 1024) == SC_IO);
+    assert(collect("data: {\"error\":{}}\n\n", 1) == SC_IO);
     assert(argc == 2);
     std::ifstream f(argv[1], std::ios::binary);
     std::vector<uint8_t> contents{std::istreambuf_iterator<char>(f), {}};

@@ -7,6 +7,7 @@
 #include "../sdk/include/stackchan/dnssd_abi.h"
 #include "../sdk/include/stackchan/effect_abi.h"
 #include "../sdk/include/stackchan/hand_pose_abi.h"
+#include "../sdk/include/stackchan/live_abi.h"
 #include "../sdk/include/stackchan/localization_abi.h"
 #include "../sdk/include/stackchan/peer_abi.h"
 #include "../sdk/include/stackchan/remote_session_abi.h"
@@ -324,6 +325,11 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
         if (platform_.websocketCall)
             return platform_.websocketCall(op, data, size);
         return SC_UNAVAILABLE;
+    case SC_LIVE_OPEN:
+    case SC_LIVE_STATUS:
+    case SC_LIVE_MUTE:
+    case SC_LIVE_CLOSE:
+        return platform_.liveCall ? platform_.liveCall(op, data, size) : int32_t(SC_UNAVAILABLE);
     case SC_STK_BLE_OPEN:
     case SC_STK_BLE_READ:
     case SC_STK_BLE_CLOSE:

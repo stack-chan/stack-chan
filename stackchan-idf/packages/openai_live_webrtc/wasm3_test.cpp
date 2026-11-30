@@ -1,0 +1,109 @@
+#include "stackchan/balloon_abi.h"
+#include "stackchan/drawer_abi.h"
+#include "stackchan/live_abi.h"
+#include "stackchan/mod_loader.hpp"
+#include <cassert>
+#include <cstring>
+#include <fstream>
+#include <iterator>
+#include <string>
+#include <vector>
+namespace {
+struct Host {
+    bool available = true, motion = true, acquired = false;
+    float mouth{};
+    unsigned toggles{}, opens{}, closes{}, mutes{};
+    sc_live_status state{};
+    std::string balloon;
+    static int32_t dispatch(void* self, uint32_t op, uint8_t* data, uint32_t size) {
+        auto& h = *static_cast<Host*>(self);
+        switch (op) {
+        case SC_LIVE_STATUS:
+            if (!h.available)
+                return SC_UNAVAILABLE;
+            assert(size == sizeof(h.state));
+            memcpy(data, &h.state, size);
+            break;
+        case SC_LIVE_OPEN: {
+            sc_live_options o{};
+            assert(sizeof(o) == size);
+            memcpy(&o, data, size);
+            assert(!strcmp(o.model, "gpt-live-1") && !strcmp(o.backend_model, "gpt-6-luna") &&
+                   !strcmp(o.voice, "marin") && o.volume_percent == 10);
+            ++h.opens;
+            h.acquired = true;
+            h.state.state = SC_LIVE_CONNECTING;
+            break;
+        }
+        case SC_LIVE_CLOSE:
+            ++h.closes;
+            h.acquired = false;
+            h.state.state = SC_LIVE_CLOSING;
+            break;
+        case SC_LIVE_MUTE:
+            ++h.mutes;
+            h.state.pending_mute = 1;
+            break;
+        case SC_MOUTH:
+            memcpy(&h.mouth, data, sizeof(h.mouth));
+            break;
+        case SC_FACE_MOTION:
+            h.motion = bool(*data);
+            break;
+        case SC_DRAWER_ITEM_ADD: {
+            const auto* item = reinterpret_cast<const sc_drawer_item*>(data);
+            assert(item->kind == SC_DRAWER_TOGGLE);
+            ++h.toggles;
+            break;
+        }
+        case SC_DRAWER_REMOVE:
+            --h.toggles;
+            break;
+        case SC_BALLOON_SHOW:
+            h.balloon.assign(reinterpret_cast<const char*>(data) + sizeof(sc_balloon_header),
+                             size - sizeof(sc_balloon_header));
+            break;
+        case SC_DRAWER_STATE:
+        case SC_SCHEDULE:
+            break;
+        default:
+            return SC_INVALID;
+        }
+        return SC_OK;
+    }
+};
+} // namespace
+int main(int argc, char** argv) {
+    assert(argc == 2);
+    std::ifstream input(argv[1], std::ios::binary);
+    std::vector<uint8_t> binary{std::istreambuf_iterator<char>(input), {}};
+    Host h;
+    stackchan::mod_loader::Module guest;
+    assert(binary.size() > 20 && guest.open(binary.data() + 20, binary.size() - 20, Host::dispatch, &h));
+    auto event = [&](unsigned e) { assert(guest.event(e)); };
+    h.available = false;
+    event(SC_CONTEXT_CREATED);
+    assert(h.balloon == "OpenAI WebRTC 対応ホストが必要です" && !h.toggles);
+    h.available = true;
+    event(SC_CONTEXT_CREATED);
+    assert(h.toggles == 2 && !h.acquired);
+    event(SC_DRAWER_ACTION_BASE + 1);
+    assert(h.balloon == "OpenAI に接続中");
+    event(SC_TIMER);
+    assert(h.opens == 1 && h.acquired && !h.motion && h.balloon == "OpenAI に接続中");
+    event(SC_DRAWER_ACTION_BASE + 1);
+    event(SC_TIMER);
+    assert(h.closes == 1 && h.balloon == "会話を終了中");
+    h.state.state = SC_LIVE_FAILED;
+    event(SC_TIMER);
+    assert(h.motion && h.balloon == "会話エラー。もう一度開始してください");
+    event(SC_DRAWER_ACTION_BASE + 1);
+    h.state = {SC_LIVE_CONNECTED, 1200, 0, 0};
+    event(SC_TIMER);
+    assert(!h.motion && h.opens == 2 && h.mouth > .59f && h.mouth < .61f && h.balloon == "OpenAI 会話中");
+    event(SC_DRAWER_ACTION_BASE + 2);
+    event(SC_DRAWER_ACTION_BASE + 2);
+    assert(h.mutes == 1);
+    event(SC_CLOSE);
+    assert(!h.acquired && !h.toggles && h.closes == 2 && h.motion && h.mouth == 0);
+}

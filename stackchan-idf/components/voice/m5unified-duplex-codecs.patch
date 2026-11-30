@@ -1,0 +1,16 @@
+diff --git a/src/M5Unified.hpp b/src/M5Unified.hpp
+--- a/src/M5Unified.hpp
++++ b/src/M5Unified.hpp
+@@ -225,3 +225,12 @@
+     Speaker_Class Speaker;
+     Mic_Class Mic;
++    bool setCoreS3DuplexCodecs(bool enabled) {
++      auto board = getBoard();
++      if (board != board_t::board_M5StackCoreS3 && board != board_t::board_M5StackCoreS3SE
++          && board != board_t::board_M5StackChan) return false;
++      if (Speaker.isRunning() || Mic.isRunning()) return false;
++      bool output = _speaker_enabled_cb_cores3(this, enabled);
++      bool input = _microphone_enabled_cb_cores3(this, enabled);
++      return output && input;
++    }
+     LED_Class Led;

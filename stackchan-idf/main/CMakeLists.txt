@@ -6,5 +6,6 @@ target_sources(${COMPONENT_LIB} PRIVATE "../../host/targets/esp_idf/stackchan_we
 target_sources(${COMPONENT_LIB} PRIVATE "../../host/targets/esp_idf/stackchan_nus.cpp" "../../host/targets/esp_idf/stackchan_stk_ble.cpp" "../../host/targets/esp_idf/stackchan_peer_ble.cpp")
 target_sources(${COMPONENT_LIB} PRIVATE "../../host/targets/esp_idf/stackchan_ble.cpp" "../../host/targets/esp_idf/stackchan_beacon.cpp")
 idf_component_optional_requires(PRIVATE bt)
+idf_component_optional_requires(PRIVATE live_peer)
 target_sources(${COMPONENT_LIB} PRIVATE "../../host/targets/esp_idf/stackchan_rfid.cpp")
 target_sources(${COMPONENT_LIB} PRIVATE "../../host/runtime/installed_mod.cpp" "../../host/targets/esp_idf/mod_platform.cpp" "../../host/targets/esp_idf/stackchan_peer.cpp" "../../host/targets/esp_idf/stackchan_dnssd.cpp")

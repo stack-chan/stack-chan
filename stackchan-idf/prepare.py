@@ -29,6 +29,26 @@ def apply_patch(directory, patch):
 
 
 def prepare():
+    webrtc = BASE.parent / ".webrtc"
+    revision = "c8650846b512e6e1375e5f78c1c41619b8d645eb"
+    webrtc.mkdir(exist_ok=True)
+    if not (webrtc / ".git").is_dir():
+        if any(webrtc.iterdir()):
+            raise SystemExit(f"Expected an empty dependency directory at {webrtc}")
+        git(webrtc, "init", check=True)
+        git(webrtc, "sparse-checkout", "init", "--cone", check=True)
+        git(webrtc, "sparse-checkout", "set", "components/esp_peer", check=True)
+        git(
+            webrtc,
+            "remote",
+            "add",
+            "origin",
+            "https://github.com/espressif/esp-webrtc-solution.git",
+            check=True,
+        )
+    if git(webrtc, "cat-file", "-e", revision, stderr=subprocess.DEVNULL).returncode:
+        git(webrtc, "fetch", "--filter=blob:none", "--depth=1", "origin", revision, check=True)
+    git(webrtc, "checkout", "--detach", revision, check=True)
     wasm3 = BASE.parent / ".wasm3"
     checkout(
         wasm3, "https://github.com/wasm3/wasm3.git", "28ecb9af6d2040e474a70f7cb7f43666740141fb"
@@ -47,6 +67,7 @@ def prepare():
         BASE.parent / "components/voice/m5unified-mic-timeout.patch",
         BASE.parent / "components/voice/m5unified-mic-capture.patch",
         BASE.parent / "components/voice/m5unified-speaker-meter.patch",
+        BASE.parent / "components/voice/m5unified-duplex-codecs.patch",
     )
     for patch in patches:
         apply_patch(unified, patch)

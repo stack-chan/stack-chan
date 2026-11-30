@@ -2,9 +2,9 @@
 
 移植元は `feat/mod-hand-prop-gestures` の `c8fc50f1`。43ディレクトリのうち、42件に実行用の入口があり、`provider-dialogues` は他の MOD が使うモジュール集である。
 
-2026年12月1日時点で、元の42件中40件を独立した `.scmod` にビルドできた。各 MOD の対応機能と実機試験の範囲を以下に示す。調べたローカルの初回・更新用 ZIP の同梱 MOD はどちらも `default-behavior.scmod` で、各 example をまとめた配布物は確認できていない。
+2026年12月1日時点で、元の42件中41件を独立した `.scmod` にビルドできた。各 MOD の対応機能と実機試験の範囲を以下に示す。調べたローカルの初回・更新用 ZIP の同梱 MOD はどちらも `default-behavior.scmod` で、各 example をまとめた配布物は確認できていない。
 
-## ビルドできた40件
+## ビルドできた41件
 
 PC 欄の「ゲスト」はビルドした WebAssembly の実行、「描画」はレンダラや画素の参照試験を表す。空欄相当の「未確認」は、この MOD を対象にした成功記録を確認できなかった範囲。実機の個別条件は[移植検証記録](port-status.md)にある。
 
@@ -43,6 +43,7 @@ PC 欄の「ゲスト」はビルドした WebAssembly の実行、「描画」�
 | mini_app_ui_sample | mini_app_ui_sample | ゲストで選択、About、トースト、Exit | 実機で Forest 選択と About 開閉、顔に戻る操作 |
 | minimal_voice | minimal_voice | ゲストで履歴を含む2発話・ドレイン失敗 | 元例の直接 OpenAI ではなく LAN 上の会話サービスに接続。このゲスト固有の実機試験は未確認 |
 | monologue | monologue | ゲストで日本語台詞、PCM、二重入力と終了 | StackchanVoice の実機試験あり。30台詞をこのゲストから実機再生した記録は未確認 |
+| openai_live_webrtc | openai_live_webrtc | 原版JS 30件、signaling・実Wasm 3件、PC間のTLS/DTLS-SRTP・双方向Opus・ordered SCTP 2件が合格 | COM12でローカル対向との双方向Opus、口パク、ミュート・解除、終了を確認。実サービス未接続。オプションのWakeNetと decisionsReactions は未移植 |
 | podcast | podcast | ローカル HTTP と wasm3 で RSS、エピソード選択、再生 | COM12 で RSS 取得、顔に戻った後の再生、途中停止、回線切断、再生再開、自然終了を確認。4回の再生ともアンダーラン0回。外部番組の到達性・アートワーク・自動リダイレクトは未確認 |
 | stackchan_catch | stackchan_catch | wasm3 で操作・得点・失敗・再開 | COM12 で一覧から起動、位置を転送画素で照合、顔に復帰 |
 | stackchan_minigames | stackchan_minigames | ゲストから JUMP/CATCH の2件を選択、終了・再入場 | CoreS3 で2ゲームの一覧・起動・入力・戻る |
@@ -53,14 +54,19 @@ PC 欄の「ゲスト」はビルドした WebAssembly の実行、「描画」�
 
 ビルド手順は [SDK のパッケージツール](../tools/mod.py)にある。`media_player` はパッケージ付属の `build.py` で URL を指定し、`minimal_voice` と `voice_path_check` は [サービス接続先を定めるビルダー](../packages/https_pcm/build.py)を使う。`podcast` は `packages/podcast/xml/yxml.c` もリンクする。ビルド成果物とシリアルポートのポート名だけでは操作成功を判定していない。
 
-## 通常ゲストが未統合の2件
 
-各行とも配布用ゲストの PC・実機完了は未確認。試作や下位機能で確認できる範囲を併記する。
+
+### OpenAI Live のCoreS3実機試験
+
+通常の `openai-live.scmod` をCOM12に入れ、試験ホストではTLS接続先をLAN上のaiortcに固定した。試験中は保存済みトークンを読まず、サーボは `none`。PCのスピーカーから421 Hzを流し、対向からは733 Hzの音と無音を交互に送った。対向は受信した207パケット（48 kHzで198,720サンプル）のうち38パケットで421 Hzを検出した。CoreS3は20 msの入力を211回送信し、48 kHzの下りを323,520サンプル再生経路に渡した。LCDの口開度は0～0.2、再生基準レベルの最大は358だった。
+
+ドロワーからミュートと解除を1回ずつ行い、対応するイベントIDのACKを確認した。終了時はordered SCTPの `session.close` / `session.closed` でアイドルに戻った。6領域のハッシュと元の会話MOD `mod_b` 世代47の起動を復元確認した。再現手順は [Live WebRTC on CoreS3](../extensions/live_peer/README.md) を参照。
+
+## 通常ゲストが未統合の1件
 
 | 元 example | 現在の境界・残件 |
 |---|---|
 | ai_stackchan | 顔の PTT ボタンは COM12 で確認済み。会話履歴を含む元 MOD の統合は進行中 |
-| openai_live_webrtc | シグナリング・音声トランスポートの試作あり。実サービス・実音声を含む通常 MOD は未統合 |
 
 `provider-dialogues` の manifest が登録するのは `example-text-turn`。起動フックは持たず、`chatgpt` と `ai_stackchan_api` の経路で検証する。
 

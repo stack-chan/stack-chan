@@ -1,0 +1,224 @@
+#include "stackchan/live_duplex.hpp"
+#include "stackchan/cores3_audio.hpp"
+#include <M5Unified.h>
+#include <algorithm>
+#include <atomic>
+#include <cstdlib>
+#include <cstring>
+#include <driver/i2s_std.h>
+#include <esp_ae_rate_cvt.h>
+#include <esp_heap_caps.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/stream_buffer.h>
+#include <freertos/task.h>
+#include <new>
+
+namespace stackchan::live {
+struct Duplex::Device {
+    static constexpr size_t block = 480;
+    i2s_chan_handle_t rx{}, tx{};
+    TaskHandle_t task{};
+    StaticStreamBuffer_t inControl{}, outControl{};
+    StreamBufferHandle_t input{}, output{};
+    struct Samples {
+        uint8_t input[6400 + 1], output[19200 + 1];
+        int16_t tx[2 * block], rx[2 * block], mic[block];
+    };
+    Samples* buffers{};
+    esp_ae_rate_cvt_handle_t converter{};
+    std::atomic<bool> finished{}, stopping{}, muted{}, failed{};
+    std::atomic<unsigned> reference{};
+    m5::speaker_config_t speaker{};
+    unsigned gain{};
+    bool leased{}, codecs{}, enabledRx{}, enabledTx{}, configured{};
+    bool reserve(unsigned volume) {
+        auto& runtime = voice::coreS3Audio();
+        if (std::holds_alternative<voice::Failure>(runtime.acquire({128 * 1024, 1000}, {})))
+            return false;
+        leased = true;
+        if (std::holds_alternative<voice::Failure>(runtime.setVolume(float(volume) / 100.f)))
+            return false;
+        gain = M5.Speaker.getVolume();
+        return true;
+    }
+    bool setup() {
+        speaker = M5.Speaker.config();
+        auto microphone = M5.Mic.config();
+        if (speaker.pin_bck != 34 || speaker.pin_ws != microphone.pin_ws ||
+            microphone.pin_bck != speaker.pin_bck || microphone.pin_mck < 0 ||
+            speaker.i2s_port != microphone.i2s_port || speaker.pin_data_out < 0 || microphone.pin_data_in < 0)
+            return false;
+        esp_ae_rate_cvt_cfg_t rate{};
+        rate.src_rate = 48000;
+        rate.dest_rate = 16000;
+        rate.channel = 1;
+        rate.bits_per_sample = 16;
+        rate.complexity = 2;
+        rate.perf_type = ESP_AE_RATE_CVT_PERF_TYPE_SPEED;
+        if (esp_ae_rate_cvt_open(&rate, &converter) != ESP_AE_ERR_OK)
+            return false;
+        if (M5.Mic.isRunning())
+            M5.Mic.end();
+        if (M5.Speaker.isRunning())
+            M5.Speaker.end();
+        auto config = speaker;
+        config.sample_rate = 48000;
+        M5.Speaker.config(config);
+        configured = true;
+        codecs = M5.setCoreS3DuplexCodecs(true);
+        if (!codecs)
+            return false;
+        buffers =
+            static_cast<Samples*>(heap_caps_calloc(1, sizeof(Samples), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+        if (!buffers)
+            return false;
+        input = xStreamBufferCreateStatic(sizeof(buffers->input), 1, buffers->input, &inControl);
+        output = xStreamBufferCreateStatic(sizeof(buffers->output), 1, buffers->output, &outControl);
+        i2s_chan_config_t bus = I2S_CHANNEL_DEFAULT_CONFIG(speaker.i2s_port, I2S_ROLE_MASTER);
+        bus.dma_desc_num = 3;
+        bus.dma_frame_num = block;
+        bus.auto_clear = true;
+        if (!input || !output || i2s_new_channel(&bus, &tx, &rx) != ESP_OK)
+            return false;
+        i2s_std_config_t wire{};
+        wire.clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(48000);
+        wire.slot_cfg = I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO);
+        wire.gpio_cfg.mclk = gpio_num_t(microphone.pin_mck);
+        wire.gpio_cfg.bclk = gpio_num_t(speaker.pin_bck);
+        wire.gpio_cfg.ws = gpio_num_t(speaker.pin_ws);
+        wire.gpio_cfg.dout = gpio_num_t(speaker.pin_data_out);
+        wire.gpio_cfg.din = gpio_num_t(microphone.pin_data_in);
+        if (i2s_channel_init_std_mode(rx, &wire) != ESP_OK || i2s_channel_init_std_mode(tx, &wire) != ESP_OK)
+            return false;
+        enabledRx = i2s_channel_enable(rx) == ESP_OK;
+        enabledTx = enabledRx && i2s_channel_enable(tx) == ESP_OK;
+        return enabledTx && xTaskCreatePinnedToCore(
+                                [](void* raw) {
+                                    auto* self = static_cast<Device*>(raw);
+                                    self->pump();
+                                    self->finished.store(true);
+                                    vTaskDelete(nullptr);
+                                },
+                                "live-i2s", 4096, this, 18, &task, 0) == pdPASS;
+    }
+    void pump() {
+        auto& txSamples = buffers->tx;
+        auto& rxSamples = buffers->rx;
+        auto& mic = buffers->mic;
+        unsigned silence = 50;
+        while (!stopping.load()) {
+            auto bytes = xStreamBufferReceive(output, txSamples, block * sizeof(int16_t), 0);
+            size_t received = bytes / sizeof(int16_t);
+            std::fill(txSamples + received, txSamples + block, 0);
+            unsigned sum = 0;
+            bool audible = false;
+            for (size_t i = block; i-- > 0;) {
+                audible |= abs(txSamples[i]) > 32;
+                const auto scaled = int16_t(int32_t(txSamples[i]) * gain / 255);
+                txSamples[2 * i] = txSamples[2 * i + 1] = scaled;
+                sum += abs(scaled);
+            }
+            reference = sum / block;
+            if (audible)
+                silence = 0;
+            else if (received == block && silence < 50)
+                ++silence;
+            size_t n{};
+            if (i2s_channel_write(tx, txSamples, sizeof(txSamples), &n, 200) != ESP_OK ||
+                n != sizeof(txSamples) ||
+                i2s_channel_read(rx, rxSamples, sizeof(rxSamples), &n, 200) != ESP_OK ||
+                n != sizeof(rxSamples)) {
+                failed = true;
+                return;
+            }
+            bool gate = muted.load() || silence < 50;
+            for (size_t i = 0; i < block; ++i)
+                rxSamples[i] = rxSamples[i * 2];
+            uint32_t count = block;
+            if (esp_ae_rate_cvt_process(converter, rxSamples, block, mic, &count) != ESP_AE_ERR_OK ||
+                count > block) {
+                failed = true;
+                return;
+            }
+            if (gate)
+                std::fill_n(mic, count, 0);
+            size_t captureBytes = count * sizeof(int16_t);
+            if (captureBytes && xStreamBufferSpacesAvailable(input) >= captureBytes)
+                xStreamBufferSend(input, mic, captureBytes, 0);
+        }
+    }
+    ~Device() {
+        stopping = true;
+        while (task && !finished.load())
+            vTaskDelay(1);
+        if (enabledRx)
+            i2s_channel_disable(rx);
+        if (enabledTx)
+            i2s_channel_disable(tx);
+        if (rx)
+            i2s_del_channel(rx);
+        if (tx)
+            i2s_del_channel(tx);
+        if (input)
+            vStreamBufferDelete(input);
+        if (output)
+            vStreamBufferDelete(output);
+        heap_caps_free(buffers);
+        if (converter)
+            esp_ae_rate_cvt_close(converter);
+        if (codecs)
+            M5.setCoreS3DuplexCodecs(false);
+        if (configured)
+            M5.Speaker.config(speaker);
+        if (leased)
+            voice::coreS3Audio().release();
+    }
+};
+bool Duplex::reserve(unsigned volume) {
+    if (device_ || volume > 100)
+        return false;
+    auto* storage = heap_caps_malloc(sizeof(Device), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    if (!storage)
+        return false;
+    device_ = new (storage) Device;
+    if (device_->reserve(volume))
+        return true;
+    close();
+    return false;
+}
+bool Duplex::start() {
+    return device_ && !device_->task && device_->setup();
+}
+void Duplex::close() {
+    if (device_) {
+        device_->~Device();
+        heap_caps_free(device_);
+        device_ = nullptr;
+    }
+}
+void Duplex::mute(bool value) {
+    if (device_)
+        device_->muted = value;
+}
+bool Duplex::read(int16_t (&pcm)[320]) {
+    if (!device_ || xStreamBufferBytesAvailable(device_->input) < sizeof(pcm))
+        return false;
+    auto read = xStreamBufferReceive(device_->input, pcm, sizeof(pcm), 0);
+    if (device_->muted.load())
+        std::fill_n(pcm, 320, 0);
+    return read == sizeof(pcm);
+}
+bool Duplex::write(const int16_t* mono, size_t samples) {
+    if (!device_ || !mono || samples > 5760)
+        return false;
+    auto bytes = samples * sizeof(int16_t);
+    return xStreamBufferSpacesAvailable(device_->output) >= bytes &&
+           xStreamBufferSend(device_->output, mono, bytes, 0) == bytes;
+}
+unsigned Duplex::referenceLevel() const {
+    return device_ ? device_->reference.load() : 0;
+}
+bool Duplex::healthy() const {
+    return device_ && !device_->failed.load();
+}
+} // namespace stackchan::live

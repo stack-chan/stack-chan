@@ -1,4 +1,5 @@
 #include "mod_platform.hpp"
+#include "stackchan/live_host.hpp"
 #include "stackchan_artwork.hpp"
 #include "stackchan_beacon.hpp"
 #include "stackchan_dnssd.hpp"
@@ -20,6 +21,7 @@ ModPlatform espIdfModPlatform() {
                 esp_rom_printf("%s", line);
             },
             [] {
+                stackchan::live::releaseHost();
                 stackchan::usb::closeDock();
                 stackchan::thumbnail::close();
                 stackchan::rfid::close();
@@ -45,5 +47,6 @@ ModPlatform espIdfModPlatform() {
             },
             [](ModServer& server) { server.close(); },
             stackchan::websocket::hostCall,
-            stackchan::ble::stkCall};
+            stackchan::ble::stkCall,
+            stackchan::live::hostCall};
 }

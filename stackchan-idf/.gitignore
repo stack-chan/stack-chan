@@ -1,4 +1,5 @@
 /.upstream/
+/.webrtc/
 /build/
 /managed_components/
 /sdkconfig

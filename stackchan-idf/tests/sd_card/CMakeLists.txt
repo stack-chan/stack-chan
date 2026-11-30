@@ -1,0 +1,5 @@
+add_executable(sd_card_test files.cpp "${root}/../host/targets/esp_idf/stackchan_sd_card.cpp")
+target_compile_features(sd_card_test PRIVATE cxx_std_17)
+target_include_directories(sd_card_test PRIVATE "${root}/../host/targets/esp_idf")
+target_compile_options(sd_card_test PRIVATE -UNDEBUG)
+add_test(NAME sd-card-read-only COMMAND sd_card_test)

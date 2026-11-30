@@ -89,6 +89,7 @@ target_include_directories(live_delegations_test PRIVATE "${root}/extensions/liv
 target_compile_options(live_delegations_test PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/UNDEBUG>" "$<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-UNDEBUG>")
 add_test(NAME live-client-delegation COMMAND live_delegations_test)
 if(UNIX)
+    add_subdirectory("${root}/tests/sd_card" sd_card)
     add_test(NAME mimic-mdns-multicast COMMAND "${Python3_EXECUTABLE}" "${components}/dnssd/tests/multicast.py")
     add_executable(mimic_guests "${components}/dnssd/tests/mimic_guests.cpp" "${components}/mod_loader/mod_loader.cpp")
     target_include_directories(mimic_guests PRIVATE "${components}/mod_loader/include" "${root}/.wasm3/source")

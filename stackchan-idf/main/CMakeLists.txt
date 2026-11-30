@@ -8,4 +8,6 @@ target_sources(${COMPONENT_LIB} PRIVATE "../../host/targets/esp_idf/stackchan_bl
 idf_component_optional_requires(PRIVATE bt)
 idf_component_optional_requires(PRIVATE live_peer stackchan_wakenet)
 target_sources(${COMPONENT_LIB} PRIVATE "../../host/targets/esp_idf/stackchan_rfid.cpp")
+target_sources(${COMPONENT_LIB} PRIVATE "../../host/targets/esp_idf/stackchan_sd_card.cpp")
+idf_component_optional_requires(PRIVATE fatfs esp_driver_sdspi)
 target_sources(${COMPONENT_LIB} PRIVATE "../../host/runtime/installed_mod.cpp" "../../host/targets/esp_idf/mod_platform.cpp" "../../host/targets/esp_idf/stackchan_peer.cpp" "../../host/targets/esp_idf/stackchan_dnssd.cpp")

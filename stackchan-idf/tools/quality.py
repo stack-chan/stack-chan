@@ -194,6 +194,8 @@ def is_guest(path):
 
 
 def is_hardware(path):
+    if path == ROOT / "tests/sd_card/probe.cpp":
+        return True
     if path.parent == NECK_REGISTERS:
         return path.name != "native_test.cpp"
     if path.is_relative_to(HOST):
@@ -242,6 +244,8 @@ def compile_flags(cwd, args, source):
 
 def hardware_command(path, database):
     source = ROOT / "components/robot_io/robot_io.cpp" if path.parent == NECK_REGISTERS else path
+    if path == ROOT / "tests/sd_card/probe.cpp" and path not in database:
+        source = HOST / "targets/esp_idf/stackchan_sd_card.cpp"
     if path.is_relative_to(HOST) and path.suffix in HEADERS:
         source = path.with_suffix(".cpp")
         if source not in database and not source.exists():

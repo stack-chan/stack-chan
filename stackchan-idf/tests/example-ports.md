@@ -17,7 +17,7 @@ PC 欄の「ゲスト」はビルドした WebAssembly の実行、「描画」�
 | hand_props | hand_props | 原版14種との個別ゲスト操作は未確認 | COM12 への導入記録あり。14種の個別画素比較は別の expression_gallery MOD で実施 |
 | hello_balloon | hello_balloon | 描画・文字境界の参照試験 | COM12 で表示、折返し、置換、消去 |
 | image_avatar_lite | image_avatar_lite | 元 PNG を合成した参照画素 | COM12 で4表情、口とまぶたの転送画素を照合 |
-| light | light | wasm3 で物理 A/B/C、Drawer、両者混在、失敗時の片付け | COM6 の Drawer と頭部 LED 12個への更新 ACK。LED の光と物理 A/B/C は未確認 |
+| light | light | wasm3 で物理 A/B/C、Drawer、両者混在、失敗時の片付け | COM6・COM12 で Drawer と頭部 LED 12個への更新 ACK。COM12 は赤・緑・消灯・虹・青・赤の順で照合。発光の目視と物理 A/B/C は未確認 |
 | lip_sync | lip_sync | ゲストでマイク入力と口の応答 | COM12 で静音・検査音・停止時の口の開き |
 | local_peer_hello | local_peer_hello | 2つの wasm3 ゲストで探索、ACK、吹き出し、停止 | COM6・COM12 の ESP-NOW で役割を交代し、両方向各3通の連番を LCD 転送画素で照合。受信停止後7秒間の表示維持と無線解放を確認 |
 | localized_drawer | localized_drawer | 個別ゲストの PC 試験は未確認 | COM12 で3言語の Drawer ラベルと数値入り本文 |
@@ -28,12 +28,12 @@ PC 欄の「ゲスト」はビルドした WebAssembly の実行、「描画」�
 | mini_app_ui_sample | mini_app_ui_sample | ゲストで選択、About、トースト、Exit | 実機で Forest 選択と About 開閉、顔に戻る操作 |
 | minimal_voice | minimal_voice | ゲストで履歴を含む2発話・ドレイン失敗 | 元例の直接 OpenAI ではなく LAN 上の会話サービスに接続。このゲスト固有の実機試験は未確認 |
 | monologue | monologue | ゲストで日本語台詞、PCM、二重入力と終了 | StackchanVoice の実機試験あり。30台詞をこのゲストから実機再生した記録は未確認 |
-| podcast | podcast | ローカル HTTP と wasm3 で RSS、エピソード選択、再生 | この棚卸し時点は PC まで。外部番組の到達性・アートワーク・自動リダイレクトは未確認 |
+| podcast | podcast | ローカル HTTP と wasm3 で RSS、エピソード選択、再生 | COM12 の検証版は一覧から開けるが、RSS 受信中のタイマー処理で停止。実機再生、外部番組の到達性・アートワーク・自動リダイレクトは未確認 |
 | stackchan_catch | stackchan_catch | wasm3 で操作・得点・失敗・再開 | COM12 で一覧から起動、位置を転送画素で照合、顔に復帰 |
 | stackchan_minigames | stackchan_minigames | ゲストから JUMP/CATCH の2件を選択、終了・再入場 | CoreS3 で2ゲームの一覧・起動・入力・戻る |
 | unit_temperature | unit_temperature | ゲストで SHT3x の値、CRC の部分的失敗、未接続 | 実物の温湿度ユニットとの照合は未確認 |
 | voice_path_check | voice_path_check | ゲストで PTT 2ターン、各段階の中断・再開・失敗 | LAN 版。直接プロバイダ、WebRTC、WebSocket worker、XiaoZhi は残る。lan_dialogue の実機結果は別 |
-| web_radio | web_radio | ローカル HTTP と wasm3 で選局・再生 | 棚卸し時点は PC まで。外部配信元の継続受信は未確認 |
+| web_radio | web_radio | ローカル HTTP と wasm3 で選局・再生 | COM12 で128 kbpsの配信を受信、切断後の再接続と Drawer からの停止を確認。通常受信中にもアンダーランが発生。外部配信元の継続受信は未確認 |
 
 ビルド手順は [SDK のパッケージツール](../tools/mod.py)にある。`media_player` はパッケージ付属の `build.py` で URL を指定し、`minimal_voice` と `voice_path_check` は [サービス接続先を定めるビルダー](../packages/https_pcm/build.py)を使う。`podcast` は `packages/podcast/xml/yxml.c` もリンクする。ビルド成果物とシリアルポートのポート名だけでは操作成功を判定していない。
 

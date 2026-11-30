@@ -18,7 +18,11 @@ UnitV2 と同じ形式で2か所の顔検出枠を送る LAN 試験サーバー�
 
 USB Audio Dock は COM12 を Android ドックと同じ v2 プロトコルで駆動し、8・16・24 kHz の再生用データとクレジット、16 kHz のマイク入力、CRC エラー後の復帰と停止を確認した。相手は Windows のテストプログラム。Android 端末との接続と音響測定は残っている。
 
-MiniApp の CATCH は COM12 で JUMP と同じ一覧から起動し、中央から左への移動を LCD の画素で照合して顔に戻った。得点、ゲームオーバー、再開は wasm3 で検証した。UI Playground は実機で Forest の選択、About の開閉、Exit での復帰を確認した。Podcast と WebRadio はローカル HTTP サーバーを用いた wasm3 の操作・再生試験まで完了した。
+MiniApp の CATCH は COM12 で JUMP と同じ一覧から起動し、中央から左への移動を LCD の画素で照合して顔に戻った。得点、ゲームオーバー、再開は wasm3 で検証した。UI Playground は実機で Forest の選択、About の開閉、Exit での復帰を確認した。Podcast と WebRadio はローカル HTTP サーバーを用いた wasm3 の操作・再生試験を通過した。
+
+COM12 の WebRadio は 128 kbps のローカル MP3 を同じ速度で配信し、回線切断時の音声解放、自動再接続、Drawer からの停止と音声解放を確認した。通常受信の音切れは未合格。診断用 MiniApp で取得したミキサーの累積アンダーランは、切断試験で出力 80,072 フレーム時に 3 回、切断直前に 5 回、解放時も 5 回だった。別の無切断試験では通常受信中に 4 回から 6 回へ増え、Drawer 操作を経た解放時に 10 回だった。手順は `tests/podcast_radio_cores3.py` の `prepare` と `web_radio` を使う。通常 MOD は解放時の値を出力する。通常受信中の内訳は、同じ `prepare` で作る `web_radio_monitor.scmod` に交換して `radio_stats_cut` と `radio_stats_stop` を別々に実行する。
+
+COM12 の Podcast は通常ビルドで起動時に wasm3 の制御ブロック上限に達した。XML 解析の分岐を分割した検証版で MiniApp 登録、描画の一時領域を変更した検証版でアプリ一覧からの起動と画面表示まで確認した。RSS 受信中のタイマーイベントでスタックオーバーフローが残り、実機での再生、顔画面に戻った後の再生継続、停止・切断後の音声解放は未確認。
 
 ### 標準 MOD の配布と A/B 復旧
 

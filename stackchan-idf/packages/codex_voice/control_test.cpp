@@ -146,12 +146,15 @@ int main(int argc, char** argv) {
     const std::string result =
         R"({"schema":"stackchan.event.v1","type":"conversation.result","requestId":"conversation-00003039-1","success":true,"state":"listening"})";
     h.input(6, 1, 17, 0, result.substr(0, 44));
-    const std::string running = R"({"schema":"stackchan.event.v1","type":"task.status","state":"running"})";
+    h.input(6, 3, 22, 0, R"({"schema":"stackchan.event.v1","type":"task.status","state":"running"})");
+    assert(!h.control.taskRunning());
+    const std::string running =
+        R"({"schema":"stackchan.event.v1","type":"task.status","requestId":"task-1","state":"running"})";
     h.input(6, 1, 23, 0, running.substr(0, 32));
     assert(!h.control.taskRunning());
     h.input(6, 2, 23, 1, running.substr(32));
     assert(h.control.taskRunning());
-    h.input(6, 3, 24, 0, R"({"schema":"stackchan.event.v1","type":"task.status","state":"unknown"})");
+    h.input(6, 3, 24, 0, R"({"schema":"stackchan.event.v1","type":"task.status","requestId":"task-1","state":"unknown"})");
     assert(h.control.taskRunning());
     h.input(6, 2, 17, 1, result.substr(44));
     tick();
@@ -176,7 +179,7 @@ int main(int argc, char** argv) {
     assert(finalStop.find("conversation.stop") != std::string::npos);
     h.control.pump(h.dock, h.now + 2000);
     assert(h.take() == finalStop);
-    h.input(6, 3, 25, 0, R"({"schema":"stackchan.event.v1","type":"task.status","state":"idle"})");
+    h.input(6, 3, 25, 0, R"({"schema":"stackchan.event.v1","type":"task.status","requestId":"task-1","state":"idle"})");
     assert(!h.control.taskRunning());
     h.input(6, 3, 26, 0, running);
     h.dock.reset();

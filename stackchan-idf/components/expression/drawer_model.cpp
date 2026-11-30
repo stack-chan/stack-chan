@@ -490,7 +490,7 @@ void DrawerModel::setChatStatus(uint32_t state, uint32_t level) {
         state_.chatSpinner = 0;
     }
     state_.chatState = uint8_t(state);
-    state_.chatMeter = uint8_t((std::min(level, 2000u) * 16 + 1000) / 2000);
+    state_.chatMeter = uint8_t((std::min<uint32_t>(level, 2000) * 16 + 1000) / 2000);
 }
 void DrawerModel::setStatus(int hour, int minute, int batteryPercent) {
     std::lock_guard guard(lock_);

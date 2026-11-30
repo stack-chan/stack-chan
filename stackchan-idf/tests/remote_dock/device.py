@@ -49,7 +49,7 @@ def exercise(port):
 
         first = request("start")
         before = time.monotonic()
-        task = b'{"schema":"stackchan.event.v1","type":"task.status","state":"running"}'
+        task = b'{"schema":"stackchan.event.v1","type":"task.status","requestId":"task-1","state":"running"}'
         peer.write(wire.frame(6, 1, 21, 0, data=task[:32]))
         peer.write(wire.frame(6, 2, 21, 1, data=task[32:]))
         assert request("start") == first

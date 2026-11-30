@@ -52,6 +52,9 @@ class RemoteControl final : public EventPort {
             return;
         const auto type = json.field("type");
         if (type.identifierEquals("task.status")) {
+            const auto id = json.field("requestId");
+            if (id.size() <= 2 || id.data()[0] != '"')
+                return;
             auto state = json.field("state");
             if (state.identifierEquals("running"))
                 taskRunning_ = true;

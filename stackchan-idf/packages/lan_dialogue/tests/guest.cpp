@@ -17,6 +17,10 @@ struct Device {
     uint32_t followupGap{}, recognitionAttempts{}, emptyResponses{}, failedReports{}, maxEmpty{}, responses{};
     uint64_t lastRelease{};
     uint64_t time = 10000000, lastInput{}, firstOutput{};
+    bool gameTrial{}, resumeTalk{};
+    unsigned registeredApps{}, gameFrames{};
+    bool overlay{}, rightDigitHasTopLeft{};
+    int playerY{};
 };
 template <class T> T load(const uint8_t *p) {
     T v;
@@ -27,6 +31,27 @@ template <class T> void put(uint8_t *p, const T &v) { std::memcpy(p, &v, sizeof(
 int32_t dispatch(void *state, uint32_t op, uint8_t *data, uint32_t size) {
     auto &d = *static_cast<Device *>(state);
     switch (op) {
+    case SC_MINI_APP_REGISTER:
+        ++d.registeredApps;
+        return SC_OK;
+    case SC_DRAWER_ADD:
+    case SC_MINI_APP_SPRITE:
+    case SC_MINI_APP_SCHEDULE_FRAME:
+        return SC_OK;
+    case SC_MINI_APP_CANVAS: {
+        const auto header = load<sc_mini_canvas>(data);
+        assert(size==sizeof(header) + header.count*sizeof(sc_mini_draw));
+        d.overlay = d.rightDigitHasTopLeft = false;
+        for (unsigned i=0; i<header.count; ++i) {
+            const auto draw = load<sc_mini_draw>(data+sizeof(header)+i*sizeof(sc_mini_draw));
+            if (draw.kind == SC_MINI_SPRITE) d.playerY = draw.y;
+            else if (draw.width==320 && draw.height==196 && draw.sprite==230) d.overlay=true;
+            else if (draw.x<=306 && draw.x+draw.width>306 && draw.y<=12 && draw.y+draw.height>12)
+                d.rightDigitHasTopLeft = true;
+        }
+        ++d.gameFrames;
+        return SC_OK;
+    }
     case SC_HAND:
     case SC_EMOTION:
     case SC_SCHEDULE:
@@ -61,6 +86,8 @@ int32_t dispatch(void *state, uint32_t op, uint8_t *data, uint32_t size) {
         }
         bool speech = d.turns == 0 ? (d.capture == 1 || d.capture == 4 || (d.capture >= 13 && d.capture < 39))
                                    : d.turns == 1 && d.capture <= 2;
+        if (d.gameTrial) speech = (d.acquires == 2 && d.capture <= 3) ||
+                                  (d.resumeTalk && !d.turns && d.capture >= 7 && d.capture < 17);
         for (uint32_t i = 0; i < n; ++i)
             put(data + 4 + 2 * i, int16_t(speech ? (((i / 16) % 2) ? 4800 : -4800) : 0));
         return SC_OK;
@@ -235,6 +262,36 @@ int main(int argc, char **argv) {
     for (unsigned i = 0; i < 400 && !persistent.turns; ++i)
         assert(limit.event(SC_TIMER));
     assert(persistent.turns == 1 && limit.event(SC_CLOSE));
+    Device mixed;
+    mixed.gameTrial = true;
+    stackchan::mod_loader::Module game;
+    assert(game.open(data.data()+20,data.size()-20,dispatch,&mixed));
+    assert(game.event(SC_LAUNCH) && game.event(SC_CONTEXT_CREATED) && mixed.registeredApps==2);
+    for (unsigned i=0; i<10; ++i) assert(game.event(SC_TIMER));
+    constexpr uint32_t jumpHandle = 0x4a;
+    assert(mixed.lease && game.event(SC_MINI_APP_CREATE_BASE+jumpHandle) && !mixed.lease);
+    auto frame = [&] { assert(game.event(SC_MINI_APP_FRAME_BASE+jumpHandle)); };
+    auto press = [&] { assert(game.event(SC_MINI_APP_TOUCH_BEGIN_BASE + (64 << 8) + 120)); };
+    assert(mixed.rightDigitHasTopLeft);
+    for (unsigned i=0; i<72; ++i) frame();
+    press();
+    for (unsigned i=0; i<10; ++i) frame();
+    assert(mixed.playerY==91);
+    for (unsigned i=0; i<48 && mixed.rightDigitHasTopLeft; ++i) frame();
+    assert(!mixed.overlay && !mixed.rightDigitHasTopLeft && mixed.playerY==146);
+    for (unsigned i=0; i<140 && !mixed.overlay; ++i) frame();
+    assert(mixed.overlay);
+    press();
+    assert(!mixed.overlay && mixed.rightDigitHasTopLeft && mixed.playerY==146);
+    assert(game.event(SC_MINI_APP_DISPOSE_BASE+jumpHandle));
+    for (unsigned i=0; i<450; ++i) assert(game.event(SC_TIMER));
+    assert(mixed.acquires==2 && !mixed.lease && !mixed.recognitionAttempts);
+    assert(game.event(SC_MINI_APP_CREATE_BASE+jumpHandle) && game.event(SC_MINI_APP_DISPOSE_BASE+jumpHandle));
+    assert(game.event(SC_TIMER) && mixed.acquires==2);
+    mixed.resumeTalk=true;
+    assert(game.event(SC_TOUCH_ENDED));
+    for (unsigned i=0; i<150 && !mixed.turns; ++i) assert(game.event(SC_TIMER));
+    assert(mixed.recognitionAttempts==1 && mixed.turns==1 && game.event(SC_CLOSE));
     std::cout << "Two microphone/VAD/STT/LLM/TTS turns; history, audio bytes, measurements, limits and "
                  "release verified in "
               << count << " ticks\n";

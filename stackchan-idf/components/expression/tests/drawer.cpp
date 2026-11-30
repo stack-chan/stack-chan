@@ -6,7 +6,89 @@
 #include <vector>
 using namespace stackchan::expression;
 
+static void testCanvas() {
+    DrawerModel menu;
+    const sc_mini_app app{3,"jump","ｽﾀｯｸﾁｬﾝ JUMP",1,0};
+    assert(menu.registerMiniApp(&app,sizeof(app)));
+    auto enter=[&] {
+        menu.openMiniAppLauncher();
+        menu.touchBegin(100,74);
+        assert(menu.touchEnd(100,74).event==SC_MINI_APP_CREATE_BASE+3);
+    };
+    enter();
+    struct SpritePacket { sc_mini_sprite header; uint16_t pixels[4]; };
+    SpritePacket sprite{{3,0,0,2,2,0xf81f},{0xffff,0xf81f,0x07e0,0xf800}};
+    assert(menu.setMiniAppSprite(&sprite,sizeof(sprite)));
+    assert(menu.setMiniAppSprite(&sprite,sizeof(sprite)));
+    sprite.pixels[0]=0;
+    assert(!menu.setMiniAppSprite(&sprite,sizeof(sprite)));
+    struct FramePacket { sc_mini_canvas header; sc_mini_draw commands[5]; };
+    FramePacket packet{{3,5,0xf800,0},{
+        {SC_MINI_RECT,128,-2,-1,8,3,0x001f}, {SC_MINI_SPRITE,0,2,1,2,2,0},
+        {SC_MINI_RECT,0,0,0,320,196,0}, {SC_MINI_RECT,255,319,195,30,30,0x07e0},
+        {SC_MINI_RECT,255,-32000,-31000,2,2,0}
+    }};
+    assert(menu.setMiniAppCanvas(&packet,sizeof(packet)));
+    auto first=menu.snapshot();
+    std::vector<uint16_t> pixels(320*240,0x4444);
+    first.canvas.draw({pixels.data(),320,240,320,0,0});
+    auto at=[&](int x,int y){return pixels[y*320+x];};
+    assert(at(0,43)==0x4444 && at(0,44)==0x7810 && at(6,44)==0xf800);
+    assert(at(2,45)==0xffff && at(3,45)==0x7810 && at(2,46)==0x07e0 && at(3,46)==0xf800);
+    assert(at(319,239)==0x07e0 && at(318,239)==0xf800);
+    for (int y=0;y<240;y+=13) {
+        uint16_t tile[13*12];
+        std::fill_n(tile,13*12,0x4444);
+        first.canvas.draw({tile,10,std::min(13,240-y),12,1,y});
+        for (int dy=0;dy<std::min(13,240-y);++dy) {
+            for (int x=0;x<10;++x) assert(tile[dy*12+x]==at(x+1,y+dy));
+            assert(tile[dy*12+10]==0x4444 && tile[dy*12+11]==0x4444);
+        }
+    }
+    auto press=menu.touchBegin(319,239);
+    assert(press.event-SC_MINI_APP_TOUCH_BEGIN_BASE==((319u<<8)|195u));
+    assert(menu.touchEnd(319,239).event==(SC_MINI_APP_TOUCH_BASE|(319u<<8)|195u));
+    assert(!menu.touchBegin(22,22).event);
+    menu.touchMove(100,22);
+    menu.touchEnd(100,22);
+    packet.commands[1].sprite=9;
+    assert(!menu.setMiniAppCanvas(&packet,sizeof(packet)));
+    packet.commands[1].sprite=0;
+    assert(!menu.setMiniAppCanvas(&packet,sizeof(packet)-1));
+    sc_mini_canvas blank{3,0,0x2468,0};
+    assert(menu.setMiniAppCanvas(&blank,sizeof(blank)));
+    auto second=menu.snapshot();
+    blank.background=0x1357;
+    assert(menu.setMiniAppCanvas(&blank,sizeof(blank)));
+    assert(!menu.setMiniAppCanvas(&packet,sizeof(packet)));
+    auto pixel=[](const MiniCanvas &canvas) {
+        uint16_t p=0;
+        canvas.draw({&p,1,1,1,2,45});
+        return p;
+    };
+    assert(pixel(menu.snapshot().canvas)==0x1357);
+    assert(pixel(first.canvas)==0xffff && pixel(second.canvas)==0x2468);
+    second={};
+    assert(menu.setMiniAppCanvas(&packet,sizeof(packet)));
+    assert(menu.exitMiniApp()==3);
+    assert(!menu.snapshot().canvas.visible() && pixel(first.canvas)==0xffff);
+    enter();
+    assert(!menu.setMiniAppCanvas(&packet,sizeof(packet)));
+    assert(menu.setMiniAppSprite(&sprite,sizeof(sprite)));
+    assert(menu.setMiniAppCanvas(&packet,sizeof(packet)));
+    assert(pixel(menu.snapshot().canvas)==0);
+    sc_mini_app_view view{3,"text",{}};
+    assert(menu.setMiniAppView(&view,sizeof(view)) && !menu.snapshot().canvas.visible());
+    std::vector<uint8_t> large(sizeof(sc_mini_sprite)+64*64*2);
+    for (uint8_t i=0;i<5;++i) {
+        sc_mini_sprite header{3,i,0,64,64,0};
+        std::memcpy(large.data(),&header,sizeof(header));
+        assert(menu.setMiniAppSprite(large.data(),large.size())==(i<4));
+    }
+}
+
 int main() {
+    testCanvas();
     DrawerModel menu;
     sc_drawer_button one{10, "one", "Volume", "volume"}, two{20, "two", "戻る", "back"};
     assert(menu.addDrawerButton(&one, sizeof(one)));

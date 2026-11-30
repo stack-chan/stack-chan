@@ -108,6 +108,8 @@ void renderTask(void* data) {
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
     bool testPressed = false, releaseTap = false;
     int testX = 0, testY = 0;
+    int watchX = -1, watchY = -1, lastPixel = -1;
+    uint16_t watchedPixel{};
     int lastScreen = -1, lastAppCount = -1, lastHandle = -1;
     bool lastAppBar = false, lastDrawer = false;
     std::array<char, 41> lastTitle{};
@@ -140,14 +142,20 @@ void renderTask(void* data) {
             if (releaseTap) {
                 testPressed = releaseTap = false;
             } else if (xQueueReceive(testCoordinates, &command, 0) == pdTRUE) {
-                testX = command.x;
-                testY = command.y;
-                if (command.phase == TouchCommand::tap || command.phase == TouchCommand::down) {
-                    testPressed = true;
-                    releaseTap = command.phase == TouchCommand::tap;
-                } else if (command.phase == TouchCommand::up) {
-                    if (testPressed) { lastX = testX; lastY = testY; }
-                    testPressed = false;
+                if (command.phase == TouchCommand::watch) {
+                    watchX = command.x;
+                    watchY = command.y;
+                    lastPixel = -1;
+                } else {
+                    testX = command.x;
+                    testY = command.y;
+                    if (command.phase == TouchCommand::tap || command.phase == TouchCommand::down) {
+                        testPressed = true;
+                        releaseTap = command.phase == TouchCommand::tap;
+                    } else if (command.phase == TouchCommand::up) {
+                        if (testPressed) { lastX = testX; lastY = testY; }
+                        testPressed = false;
+                    }
                 }
             }
             if (testPressed) { down = true; x = testX; y = testY; }
@@ -157,7 +165,11 @@ void renderTask(void* data) {
             lastX = x;
             lastY = y;
             if (pressed) drawer.touchMove(x,y);
-            else drawer.touchBegin(x,y);
+            else {
+                const auto hit = drawer.touchBegin(x,y);
+                if (hit.event && xQueueSend(inputs, &hit.event, 0) != pdTRUE)
+                    ESP_LOGW("stackchan", "UI event queue full");
+            }
         } else if (pressed) {
             auto touch = drawer.touchEnd(lastX,lastY);
             if (touch.event || touch.actionId || !touch.consumed) {
@@ -190,10 +202,18 @@ void renderTask(void* data) {
             expression::drawHandProp(surface,frame.prop.key(),ms-frame.prop.startMs,palette);
             expression::drawEmoticon(surface,frame.effect.key(),ms-frame.effect.startMs);
             expression::drawDrawer(surface,menu);
+#if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
+            if (watchY >= y && watchY < y + rows)
+                watchedPixel = pixels[(watchY - y) * width + watchX];
+#endif
             display.pushImage(0, y, width, rows, pixels.data());
         }
         display.endWrite();
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
+        if (watchX >= 0 && lastPixel != watchedPixel) {
+            ESP_LOGI("ui-pixel", "presented x=%d y=%d rgb565=%04x", watchX, watchY, unsigned(watchedPixel));
+            lastPixel = watchedPixel;
+        }
         std::array<char, 41> title{};
         for (size_t i = 0; i + 1 < title.size() && i < sizeof(menu.view.text) && menu.view.text[i]; ++i) {
             const auto c = static_cast<unsigned char>(menu.view.text[i]);

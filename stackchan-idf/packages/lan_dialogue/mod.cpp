@@ -1,4 +1,5 @@
 #include "providers.hpp"
+#include "../stackchan_jump/jump.hpp"
 #include "stackchan/windows_tts.hpp"
 #ifdef __wasm__
 inline void *operator new(size_t, void *address) noexcept { return address; }
@@ -55,6 +56,9 @@ enum class Step {
     idle,
     start,
     capture,
+    openSpeech,
+    preRoll,
+    firstSpeechBlock,
     upload,
     recognizeRequest,
     recognizeRead,
@@ -193,15 +197,8 @@ Status capture(StackchanContext &ctx) {
     } else
         quiet += frames;
     if (!speaking && activity.last) {
-        auto opened = backend.beginSpeech("mic", {rate, 1});
-        if (opened.isErr())
-            return opened;
-        speaking = true;
-        if (hasPrevious) {
-            auto pre = backend.appendSpeech({mic[1 - currentMic].samples, frames});
-            if (pre.isErr())
-                return pre;
-        }
+        heard = activity.voiced;
+        return next(ctx, Step::openSpeech);
     }
     if (speaking) {
         auto appended = backend.appendSpeech({block.samples, frames});
@@ -304,6 +301,23 @@ Status run(StackchanContext &ctx) {
         return start(ctx);
     case Step::capture:
         return capture(ctx);
+    case Step::openSpeech: {
+        auto status = backend.beginSpeech("mic", {rate, 1});
+        if (status.isErr()) return status;
+        speaking = true;
+        return next(ctx, hasPrevious ? Step::preRoll : Step::firstSpeechBlock);
+    }
+    case Step::preRoll: {
+        auto status = backend.appendSpeech({mic[1-currentMic].samples, frames});
+        return status.isErr() ? status : next(ctx, Step::firstSpeechBlock);
+    }
+    case Step::firstSpeechBlock: {
+        auto status = backend.appendSpeech({mic[currentMic].samples, frames});
+        if (status.isErr()) return status;
+        currentMic = 1-currentMic;
+        hasPrevious = true;
+        return next(ctx, Step::capture);
+    }
     case Step::upload: {
         auto ready = stt.prepareFinal();
         if (ready.isErr())
@@ -440,6 +454,7 @@ Status wake(StackchanContext &ctx) {
     if (step != Step::idle)
         return Status::ok({});
     consecutiveFailures = 0;
+    calibrated = false;
     auto net = ctx.connectivity.wait(20000);
     if (net.isErr() || net.value() != NetworkState::connected)
         return ctx.face.setEmotion(Emotion::sad);
@@ -469,6 +484,9 @@ Status contextCreated(StackchanContext &ctx) {
     auto registered = ctx.ui.miniApps.registerApp({infoApp, "conversation-info", "会話情報", 1, 0});
     if (registered.isErr())
         return registered.error() == SC_UNAVAILABLE ? wake(ctx) : registered;
+    auto game = jump::setup(ctx);
+    if (game.isErr())
+        return game;
     auto button = ctx.ui.addDrawerButton({startConversation, "start-conversation", "会話を開始", ""});
     return button.isErr() ? button : wake(ctx);
 }
@@ -486,6 +504,32 @@ Status close(StackchanContext &ctx) {
     teardown(CloseOptions::Mode::abort);
     return ctx.lifecycle.cancelTimer();
 }
-constexpr Mod mod{nullptr, contextCreated, wake, close, drawerAction, tick, showConversationInfo};
+bool resumeConversation = false;
+
+Status openApp(StackchanContext &ctx, uint16_t handle) {
+    if (handle != jump::handle)
+        return showConversationInfo(ctx, handle);
+    resumeConversation = step != Step::idle;
+    if (resumeConversation) {
+        auto stopped = close(ctx);
+        if (stopped.isErr())
+            return stopped;
+    }
+    return jump::create(ctx, handle);
+}
+
+Status leaveApp(StackchanContext &ctx, uint16_t handle) {
+    if (handle != jump::handle)
+        return Status::ok({});
+    auto stopped = jump::dispose(ctx, handle);
+    if (stopped.isErr() || !resumeConversation)
+        return stopped;
+    resumeConversation = false;
+    calibrated = false;
+    return next(ctx, Step::start);
+}
+
+constexpr Mod mod{nullptr, contextCreated, wake, close, drawerAction, tick, openApp, leaveApp,
+                  nullptr, jump::frame, jump::touch};
 } // namespace
 STACKCHAN_MOD(mod)

@@ -151,6 +151,28 @@ enum class NetworkState : uint32_t { connecting, connected, skipped, failed };
 using DrawerButton = sc_drawer_button;
 using MiniAppDefinition = sc_mini_app;
 using MiniAppView = sc_mini_app_view;
+template<size_t N> struct MiniAppCanvas {
+    static_assert(N > 0 && N <= 128);
+    sc_mini_canvas header{};
+    sc_mini_draw commands[N]{};
+
+    void clear(uint16_t handle, uint16_t background) { header = {handle, 0, background, 0}; }
+    Status rect(int16_t x, int16_t y, uint16_t width, uint16_t height, uint16_t color, uint8_t opacity = 255) {
+        if (header.count >= N) return Status::err(SC_LIMIT);
+        commands[header.count++] = {SC_MINI_RECT, opacity, x, y, width, height, color};
+        return Status::ok({});
+    }
+    Status sprite(uint8_t slot, int16_t x, int16_t y, uint16_t width, uint16_t height) {
+        if (header.count >= N) return Status::err(SC_LIMIT);
+        commands[header.count++] = {SC_MINI_SPRITE, slot, x, y, width, height, 0};
+        return Status::ok({});
+    }
+};
+template<size_t W, size_t H> struct MiniAppSprite {
+    static_assert(W > 0 && H > 0 && W <= 64 && H <= 64);
+    sc_mini_sprite header;
+    uint16_t pixels[W * H];
+};
 struct MiniApps {
     static constexpr uint16_t width = 320, height = 196;
     Status registerApp(const MiniAppDefinition& definition) const {
@@ -160,6 +182,18 @@ struct MiniApps {
     Status setView(const MiniAppView& view) const { return detail::write(SC_MINI_APP_SET_VIEW, view); }
     Status openLauncher() const { return detail::call(SC_MINI_APP_LAUNCHER); }
     Status close() const { return detail::call(SC_MINI_APP_CLOSE); }
+    template<size_t N> Status present(const MiniAppCanvas<N>& frame) const {
+        if (frame.header.count > N) return Status::err(SC_LIMIT);
+        return detail::call(SC_MINI_APP_CANVAS, const_cast<MiniAppCanvas<N>*>(&frame),
+                            sizeof(frame.header) + frame.header.count * sizeof(sc_mini_draw));
+    }
+    template<size_t W, size_t H> Status setSprite(const MiniAppSprite<W,H>& sprite) const {
+        if (sprite.header.width != W || sprite.header.height != H) return Status::err(SC_INVALID);
+        return detail::call(SC_MINI_APP_SPRITE, const_cast<MiniAppSprite<W,H>*>(&sprite), sizeof(sprite));
+    }
+    Status scheduleFrame(uint16_t handle, uint32_t delayMs) const {
+        return detail::write(SC_MINI_APP_SCHEDULE_FRAME, sc_mini_frame_timer{handle, delayMs});
+    }
 };
 struct UI {
     MiniApps miniApps;
@@ -322,14 +356,21 @@ struct Mod {
     Status (*onMiniAppCreate)(StackchanContext&, uint16_t) = nullptr;
     Status (*onMiniAppDispose)(StackchanContext&, uint16_t) = nullptr;
     Status (*onMiniAppTouch)(StackchanContext&, uint16_t x, uint16_t y) = nullptr;
+    Status (*onMiniAppFrame)(StackchanContext&, uint16_t) = nullptr;
+    Status (*onMiniAppTouchBegin)(StackchanContext&, uint16_t x, uint16_t y) = nullptr;
 };
 inline sc_status dispatch(Mod mod, uint32_t event) {
     static StackchanContext ctx;
-    if (event >= SC_MINI_APP_TOUCH_BASE && event < SC_MINI_APP_TOUCH_BASE + (MiniApps::width << 8)) {
-        const auto x = uint16_t((event - SC_MINI_APP_TOUCH_BASE) >> 8);
+    if (event > SC_MINI_APP_FRAME_BASE && event <= SC_MINI_APP_FRAME_BASE + UINT16_MAX)
+        return mod.onMiniAppFrame ? mod.onMiniAppFrame(ctx, uint16_t(event - SC_MINI_APP_FRAME_BASE)).error() : SC_OK;
+    const bool began = event >= SC_MINI_APP_TOUCH_BEGIN_BASE;
+    const uint32_t touchBase = began ? SC_MINI_APP_TOUCH_BEGIN_BASE : SC_MINI_APP_TOUCH_BASE;
+    if (event >= touchBase && event < touchBase + (MiniApps::width << 8)) {
+        const auto x = uint16_t((event - touchBase) >> 8);
         const auto y = uint16_t(event & 255);
         if (y >= MiniApps::height) return SC_INVALID;
-        return mod.onMiniAppTouch ? mod.onMiniAppTouch(ctx, x, y).error() : SC_OK;
+        auto callback = began ? mod.onMiniAppTouchBegin : mod.onMiniAppTouch;
+        return callback ? callback(ctx, x, y).error() : SC_OK;
     }
     if (event > SC_MINI_APP_CREATE_BASE && event <= SC_MINI_APP_CREATE_BASE + 65535)
         return mod.onMiniAppCreate ? mod.onMiniAppCreate(ctx, uint16_t(event - SC_MINI_APP_CREATE_BASE)).error() : SC_OK;

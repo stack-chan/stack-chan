@@ -1,6 +1,7 @@
 #pragma once
 #include "../../../../sdk/include/stackchan/mod_abi.h"
 #include "stackchan/expression.hpp"
+#include "stackchan/mini_canvas.hpp"
 #include <array>
 #include <cstddef>
 #include <mutex>
@@ -11,6 +12,7 @@ struct DrawerSnapshot {
     std::array<sc_drawer_button, 16> buttons{};
     std::array<sc_mini_app, 8> apps{};
     sc_mini_app_view view{};
+    MiniCanvas canvas;
     unsigned count = 0;
     unsigned appCount = 0;
     uint16_t activeHandle = 0;
@@ -28,6 +30,7 @@ struct DrawerHit {
 class DrawerModel {
     mutable std::mutex lock_;
     DrawerSnapshot state_;
+    uint32_t canvasSession_ = 0;
     int downX_ = 0, downY_ = 0, scrollStart_ = 0;
     enum class Target { face, menu, apps, back, drawer, launcher, content };
     Target downTarget_ = Target::face;
@@ -51,12 +54,18 @@ class DrawerModel {
     bool registerMiniApp(const void *data, size_t size);
     bool unregisterMiniApp(std::string_view id);
     bool setMiniAppView(const void *data, size_t size);
+    bool setMiniAppCanvas(const void *data, size_t size);
+    bool setMiniAppSprite(const void *data, size_t size);
+    struct CanvasCallback { MiniCanvas canvas; uint32_t session{}; uint16_t handle{}; };
+    bool beginCanvasCallback(uint16_t handle, CanvasCallback &callback) const;
+    bool isCurrent(const CanvasCallback &callback) const;
+    bool updateCallbackCanvas(CanvasCallback &callback, bool sprite, const void *data, size_t size);
     void openMiniAppLauncher();
     uint16_t exitMiniApp();
     uint16_t activeMiniApp() const;
     void reset();
     DrawerSnapshot snapshot() const;
-    void touchBegin(int x, int y);
+    DrawerHit touchBegin(int x, int y);
     void touchMove(int x, int y);
     DrawerHit touchEnd(int x, int y);
 };

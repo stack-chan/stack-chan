@@ -11,7 +11,7 @@ set(embedded "${CMAKE_CURRENT_BINARY_DIR}/embedded_assets.c")
 add_custom_command(OUTPUT "${embedded}"
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/embed.py" "${embedded}" ${assets}
     DEPENDS ${assets} "${CMAKE_CURRENT_LIST_DIR}/embed.py" VERBATIM)
-add_executable(installed_mod_test "${embedded}" "${expression}/drawer_model.cpp" "${expression}/expression.cpp" harness.cpp "${root}/main/stackchan_mod_installed.cpp"
+add_executable(installed_mod_test "${embedded}" "${expression}/drawer_model.cpp" "${expression}/mini_canvas.cpp" "${expression}/expression.cpp" harness.cpp "${root}/main/stackchan_mod_installed.cpp"
     "${components}/mod_loader/mod_loader.cpp" "${components}/voice/voice.cpp"
     "${components}/speech/formant_tts.cpp")
 target_compile_features(installed_mod_test PRIVATE cxx_std_20)

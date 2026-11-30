@@ -188,13 +188,15 @@ void drawScreen(Surface s, const DrawerSnapshot &state) {
         return;
     }
     constexpr uint16_t background = 0x1082, surface = 0x2125, pressed = 0x31a7, border = 0x4a8b;
-    rect(s,0,0,right,height,background);
+    if (state.screen != ScreenKind::app || !state.canvas.visible())
+        rect(s,0,44,right,height-44,background);
     rect(s,0,0,right,44,surface);
     drawDrawerIcon(s,"back",{6,6});
     if (state.screen == ScreenKind::app) {
         for (unsigned i=0;i<state.appCount;++i)
             if (state.apps[i].handle == state.activeHandle) label(s,48,15,state.apps[i].title);
-        contentText(s,state.view.text);
+        if (state.canvas.visible()) state.canvas.draw(s);
+        else contentText(s,state.view.text);
         return;
     }
     label(s,48,15,"ミニアプリ");
@@ -288,6 +290,7 @@ void DrawerModel::returnToFace() {
     state_.opened = false;
     state_.activeHandle = 0;
     state_.view = {};
+    state_.canvas = {};
     state_.listPressed = -1;
     reveal();
 }
@@ -359,8 +362,35 @@ bool DrawerModel::setMiniAppView(const void *data, size_t size) {
     if (!validString(view.text,true,true) || view.reserved[0] || view.reserved[1] || view.reserved[2]) return false;
     std::lock_guard guard(lock_);
     if (state_.screen != ScreenKind::app || view.handle != state_.activeHandle) return false;
+    state_.canvas = {};
     state_.view = view;
     return true;
+}
+bool DrawerModel::setMiniAppCanvas(const void *data,size_t size) {
+    std::lock_guard guard(lock_);
+    return state_.screen == ScreenKind::app && state_.canvas.present(data,size,state_.activeHandle);
+}
+bool DrawerModel::setMiniAppSprite(const void *data,size_t size) {
+    std::lock_guard guard(lock_);
+    return state_.screen == ScreenKind::app && state_.canvas.uploadSprite(data,size,state_.activeHandle);
+}
+bool DrawerModel::beginCanvasCallback(uint16_t handle, CanvasCallback &callback) const {
+    std::lock_guard guard(lock_);
+    if (!handle || state_.activeHandle != handle) return false;
+    callback = {state_.canvas, canvasSession_, handle};
+    return true;
+}
+bool DrawerModel::isCurrent(const CanvasCallback &callback) const {
+    std::lock_guard guard(lock_);
+    return state_.activeHandle == callback.handle && canvasSession_ == callback.session;
+}
+bool DrawerModel::updateCallbackCanvas(CanvasCallback &callback, bool sprite, const void *data, size_t size) {
+    std::lock_guard guard(lock_);
+    const bool accepted = sprite ? callback.canvas.uploadSprite(data, size, callback.handle)
+                                 : callback.canvas.present(data, size, callback.handle);
+    if (accepted && state_.activeHandle == callback.handle && canvasSession_ == callback.session)
+        state_.canvas = callback.canvas;
+    return accepted;
 }
 void DrawerModel::openMiniAppLauncher() {
     std::lock_guard guard(lock_);
@@ -412,7 +442,7 @@ int DrawerModel::launcherRow(int x,int y) const {
     const int row = (y-52+state_.listScroll)/rowHeight;
     return row < int(state_.appCount) ? row : -1;
 }
-void DrawerModel::touchBegin(int x,int y) {
+DrawerHit DrawerModel::touchBegin(int x,int y) {
     std::lock_guard guard(lock_);
     touching_ = true;
     downTarget_ = target(x,y);
@@ -430,6 +460,10 @@ void DrawerModel::touchBegin(int x,int y) {
     state_.pressed = downTarget_ == Target::drawer && x >= left && x < right && y >= 0 && y < height &&
                      row < int(state_.count) ? row : -1;
     if (state_.pressed >= 0) downId_ = state_.buttons[state_.pressed].action_id;
+    DrawerHit hit{downTarget_!=Target::face,0};
+    if (downTarget_==Target::content && state_.canvas.visible() && x>=0 && x<right && y>=44 && y<height)
+        hit.event = SC_MINI_APP_TOUCH_BEGIN_BASE + (uint32_t(x)<<8) + uint32_t(y-44);
+    return hit;
 }
 void DrawerModel::moved(int x,int y) {
     if (!touching_) return;
@@ -475,6 +509,7 @@ DrawerHit DrawerModel::touchEnd(int x,int y) {
             if (row >= 0 && row == state_.listPressed && downId_ == state_.apps[row].handle) {
                 state_.screen = ScreenKind::app;
                 state_.activeHandle = uint16_t(downId_);
+                ++canvasSession_;
                 state_.view = {};
                 state_.view.handle = downId_;
                 hit.event = SC_MINI_APP_CREATE_BASE + downId_;
@@ -488,7 +523,7 @@ DrawerHit DrawerModel::touchEnd(int x,int y) {
             break;
         case Target::content:
             if (downId_ == state_.activeHandle && downY_ >= 44 && x >= 0 && x < right && y >= 44 && y < height)
-                hit.event = SC_MINI_APP_TOUCH_BASE | (uint32_t(x)<<8) | uint32_t(y-44);
+                hit.event = SC_MINI_APP_TOUCH_BASE + (uint32_t(x)<<8) + uint32_t(y-44);
             break;
         }
     }

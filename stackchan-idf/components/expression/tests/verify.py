@@ -21,7 +21,7 @@ with tempfile.TemporaryDirectory() as temporary:
                 '.global _binary_drawer_font_bin_end\n_binary_drawer_font_bin_end:\n')
     drawer = directory / "drawer.exe"
     subprocess.run(["g++", "-std=c++17", "-Wall", "-Wextra", "-Werror", "-I",root/"include",
-                    root/"expression.cpp", root/"drawer_model.cpp", root/"tests/drawer.cpp", asm, "-o", drawer], check=True)
+                    root/"expression.cpp", root/"drawer_model.cpp", root/"mini_canvas.cpp", root/"tests/drawer.cpp", asm, "-o", drawer], check=True)
     subprocess.run([drawer], check=True)
     exe = directory / "render.exe"
     subprocess.run(["g++", "-std=c++17", "-Wall", "-Wextra", "-Werror", "-I",root/"include",

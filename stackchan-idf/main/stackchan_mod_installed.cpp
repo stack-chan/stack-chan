@@ -23,7 +23,7 @@ struct MeasureCall {
     ~MeasureCall() { total += esp_timer_get_time() - start; }
 };
 #endif
-int32_t status(voice::Status result) {
+sc_status status(voice::Status result) {
     auto* error = std::get_if<voice::Failure>(&result);
     if (!error) return SC_OK;
     switch (*error) {
@@ -59,18 +59,24 @@ mod_loader::Installed InstalledMod::start() {
 }
 void InstalledMod::touchEnded(uint32_t event) {
     if (!active_) return;
-    if (event >= SC_MINI_APP_TOUCH_BASE &&
-        (!guestMiniApp_ || !ctx_.drawer || ctx_.drawer->activeMiniApp() != guestMiniApp_)) return;
+    expression::DrawerModel::CanvasCallback canvas;
     if (event > SC_MINI_APP_CREATE_BASE && event <= SC_MINI_APP_CREATE_BASE + UINT16_MAX) {
         const auto handle = uint16_t(event - SC_MINI_APP_CREATE_BASE);
-        if (!ctx_.drawer || ctx_.drawer->activeMiniApp() != handle) return;
+        if (!ctx_.drawer || !ctx_.drawer->beginCanvasCallback(handle, canvas)) return;
         disposeMiniApp();
         guestMiniApp_ = handle;
+        callbackCanvas_ = &canvas;
     } else if (event > SC_MINI_APP_DISPOSE_BASE && event <= SC_MINI_APP_DISPOSE_BASE + UINT16_MAX) {
         if (guestMiniApp_ != event - SC_MINI_APP_DISPOSE_BASE) return;
         guestMiniApp_ = 0;
+        frameTimer_.reset();
+    } else if (event >= SC_MINI_APP_TOUCH_BASE) {
+        if (!guestMiniApp_ || !ctx_.drawer || !ctx_.drawer->beginCanvasCallback(guestMiniApp_, canvas)) return;
+        callbackCanvas_ = &canvas;
     }
-    if (active_ && !module_.event(event)) {
+    const bool success = module_.event(event);
+    callbackCanvas_ = nullptr;
+    if (!success) {
         ESP_LOGE("stackchan", "MOD event %lu failed: %s", static_cast<unsigned long>(event), module_.error());
         release();
     } else {
@@ -79,6 +85,7 @@ void InstalledMod::touchEnded(uint32_t event) {
     }
 }
 void InstalledMod::disposeMiniApp() {
+    frameTimer_.reset();
     disposeRequested_ = false;
     const auto handle = guestMiniApp_;
     guestMiniApp_ = 0;
@@ -86,14 +93,15 @@ void InstalledMod::disposeMiniApp() {
         ESP_LOGE("stackchan", "MiniApp dispose failed: %s", module_.error());
 }
 std::optional<uint32_t> InstalledMod::timerDelayMs() const {
-    if (!active_ || !timer_) return {};
-    auto delay = std::chrono::ceil<std::chrono::milliseconds>(*timer_ - std::chrono::steady_clock::now());
+    auto next = timer_;
+    if (frameTimer_ && (!next || *frameTimer_ < *next)) next = frameTimer_;
+    if (!active_ || !next) return {};
+    auto delay = std::chrono::ceil<std::chrono::milliseconds>(*next - std::chrono::steady_clock::now());
     return delay.count() <= 0 ? 0u : static_cast<uint32_t>(delay.count());
 }
 
 void InstalledMod::fireTimer() {
-    auto delay = timerDelayMs();
-    if (delay && *delay == 0) {
+    if (active_ && timer_ && *timer_ <= std::chrono::steady_clock::now()) {
         timer_.reset();
 #if CONFIG_STACKCHAN_TRACE_PLAYBACK_RENDER
         const auto serial = ++timerSerial_;
@@ -109,6 +117,10 @@ void InstalledMod::fireTimer() {
                      (unsigned)uxTaskGetStackHighWaterMark(nullptr));
 #endif
     }
+    if (active_ && frameTimer_ && *frameTimer_ <= std::chrono::steady_clock::now()) {
+        frameTimer_.reset();
+        if (guestMiniApp_) touchEnded(SC_MINI_APP_FRAME_BASE + guestMiniApp_);
+    }
 }
 
 void InstalledMod::close() {
@@ -117,6 +129,7 @@ void InstalledMod::close() {
     release();
 }
 void InstalledMod::release() {
+    frameTimer_.reset();
     guestMiniApp_ = 0;
     disposeRequested_ = false;
     active_ = available_ = closeRequested_ = false;
@@ -335,6 +348,29 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
         if (size) return SC_INVALID;
         http_.close();
         return SC_OK;
+    case SC_MINI_APP_SPRITE:
+    case SC_MINI_APP_CANVAS: {
+        if (!ctx_.drawer) return SC_UNAVAILABLE;
+        uint16_t handle;
+        if (size < sizeof(handle)) return SC_INVALID;
+        std::memcpy(&handle, data, sizeof(handle));
+        if (!handle || guestMiniApp_ != handle) return SC_INVALID;
+        if (callbackCanvas_)
+            return ctx_.drawer->updateCallbackCanvas(*callbackCanvas_, op == SC_MINI_APP_SPRITE, data, size)
+                ? SC_OK : SC_INVALID;
+        return (op == SC_MINI_APP_CANVAS ? ctx_.drawer->setMiniAppCanvas(data, size)
+                                        : ctx_.drawer->setMiniAppSprite(data, size)) ? SC_OK : SC_INVALID;
+    }
+    case SC_MINI_APP_SCHEDULE_FRAME: {
+        sc_mini_frame_timer request;
+        if (!read(data, size, request) || !guestMiniApp_ || request.handle != guestMiniApp_ ||
+            request.delay_ms > 86400000) return SC_INVALID;
+        if (callbackCanvas_ && !ctx_.drawer->isCurrent(*callbackCanvas_)) return SC_OK;
+        if (!callbackCanvas_ && ctx_.drawer->activeMiniApp() != guestMiniApp_) return SC_INVALID;
+        if (request.delay_ms) frameTimer_ = std::chrono::steady_clock::now() + std::chrono::milliseconds(request.delay_ms);
+        else frameTimer_.reset();
+        return SC_OK;
+    }
     case SC_MINI_APP_REGISTER:
     case SC_MINI_APP_UNREGISTER:
     case SC_MINI_APP_SET_VIEW:
@@ -343,7 +379,10 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
         if (!ctx_.drawer) return SC_UNAVAILABLE;
         if (op == SC_MINI_APP_REGISTER) return ctx_.drawer->registerMiniApp(data, size) ? SC_OK : SC_INVALID;
         if (op == SC_MINI_APP_SET_VIEW) {
-            if (ctx_.drawer->setMiniAppView(data, size)) return SC_OK;
+            if (ctx_.drawer->setMiniAppView(data, size)) {
+                if (callbackCanvas_) callbackCanvas_->canvas = {};
+                return SC_OK;
+            }
             uint32_t handle = 0;
             if (size != sizeof(sc_mini_app_view)) return SC_INVALID;
             std::memcpy(&handle, data, sizeof(handle));

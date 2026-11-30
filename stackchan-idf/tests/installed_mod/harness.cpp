@@ -7,6 +7,7 @@
 #include <cstring>
 #include <iterator>
 #include <vector>
+#include <thread>
 
 using namespace stackchan;
 namespace {
@@ -52,6 +53,20 @@ struct AudioDevice final : voice::AudioRuntime {
     }
     voice::Status release() override { assert(leases == 1); leases = 0; input = false; ++released; return voice::success(); }
 };
+struct BackDuringCallback final : robot_io::Motion {
+    expression::DrawerModel &drawer;
+    uint32_t pending{};
+    explicit BackDuringCallback(expression::DrawerModel &model) : drawer(model) {}
+    bool setTorque(bool on) override {
+        if (on) {
+            drawer.touchBegin(22, 22);
+            pending = drawer.touchEnd(22, 22).event;
+        }
+        return true;
+    }
+    bool setPose(robot_io::Pose, double) override { return false; }
+    std::optional<robot_io::Pose> getPose() override { return {}; }
+};
 
 void expectDefault(const ExpressionState& scene) {
     const auto frame = scene.snapshot();
@@ -78,12 +93,14 @@ int32_t ModHttpStream::read(uint8_t*, uint32_t) { assert(false && "unexpected ne
 void ModHttpStream::close() {}
 
 int main(int argc, char** argv) {
-    assert(argc >= 3 && argc <= 5);
+    assert(argc >= 3 && argc <= 8);
     ExpressionState scene;
     std::atomic<NetworkState> network{NetworkState::skipped};
     AudioDevice audio;
     StackchanContext context{scene,scene,{{audio},{audio}},{network}};
     expression::DrawerModel drawer;
+    BackDuringCallback interrupt(drawer);
+    context.motion = &interrupt;
     context.drawer = &drawer;
     InstalledMod mod(context);
     assert(mod.start() == mod_loader::Installed::empty);
@@ -134,7 +151,7 @@ int main(int argc, char** argv) {
         mod.close();
         assert(drawer.snapshot().count==0);
     }
-    if (argc == 5) {
+    if (argc >= 5) {
         select(argv[4]);
         assert(mod.start() == mod_loader::Installed::loaded);
         assert(drawer.snapshot().appCount == 2);
@@ -163,5 +180,93 @@ int main(int argc, char** argv) {
         assert(drawer.activeMiniApp() == 1);
         mod.close();
         assert(drawer.snapshot().appCount == 0);
+    }
+    if (argc >= 6) {
+        select(argv[5]);
+        assert(mod.start() == mod_loader::Installed::loaded);
+        drawer.openMiniAppLauncher();
+        drawer.touchBegin(120, 74);
+        mod.touchEnded(drawer.touchEnd(120, 74).event);
+        assert(drawer.activeMiniApp() == 7);
+        const auto pressed = drawer.touchBegin(12, 52);
+        assert(pressed.event == SC_MINI_APP_TOUCH_BEGIN_BASE + (12 << 8) + 8);
+        mod.touchEnded(pressed.event);
+        assert(scene.snapshot().emotion == Emotion::angry);
+        mod.touchEnded(drawer.touchEnd(12, 52).event);
+        std::this_thread::sleep_for(std::chrono::milliseconds(4));
+        mod.fireTimer();
+        assert(scene.snapshot().emotion == Emotion::happy && scene.snapshot().mouth == 1);
+        assert(mod.timerDelayMs().has_value());
+        for (int y = 0; y < 196; ++y) {
+            for (int x = 0; x < 320; ++x) {
+                if ((x == 12 && y == 8) || (x == 20 && y == 16)) continue;
+                const auto coordinate = float(y * 320 + x + 1) / 65536;
+                mod.touchEnded(drawer.touchBegin(x, 44 + y).event);
+                assert(scene.snapshot().leftEye == coordinate);
+                mod.touchEnded(drawer.touchEnd(x, 44 + y).event);
+                assert(scene.snapshot().rightEye == coordinate);
+            }
+        }
+        mod.touchEnded(drawer.touchBegin(20, 60).event);
+        assert(interrupt.pending == SC_MINI_APP_DISPOSE_BASE + 7);
+        assert(drawer.snapshot().appCount == 1 && !drawer.snapshot().canvas.visible());
+        assert(!mod.timerDelayMs());
+        mod.touchEnded(interrupt.pending);
+        assert(drawer.activeMiniApp() == 0 && !mod.timerDelayMs());
+        mod.close();
+    }
+    for (int package = 6; package < argc; ++package) {
+        const bool combined = package == 7;
+        if (combined) network = NetworkState::connected;
+        select(argv[package]);
+        assert(mod.start() == mod_loader::Installed::loaded);
+        auto runUntilCapture = [&]() {
+            const auto before = audio.reads;
+            for (int tick = 0; tick < 12 && audio.reads == before; ++tick) {
+                const auto delay = mod.timerDelayMs();
+                assert(delay);
+                std::this_thread::sleep_for(std::chrono::milliseconds(*delay));
+                mod.fireTimer();
+            }
+            assert(audio.reads > before && audio.input);
+        };
+        if (combined) runUntilCapture();
+        drawer.openMiniAppLauncher();
+        auto launcher = drawer.snapshot();
+        unsigned row = 0;
+        while (row < launcher.appCount && std::strcmp(launcher.apps[row].id, "sample.stackchan-jump")) ++row;
+        assert(row < launcher.appCount);
+        const int y = 74 + 44 * int(row);
+        drawer.touchBegin(120, y);
+        mod.touchEnded(drawer.touchEnd(120, y).event);
+        auto pixels = [&]() {
+            std::vector<uint16_t> result(320 * 196);
+            auto view = drawer.snapshot();
+            assert(view.canvas.visible());
+            view.canvas.draw({result.data(), 320, 196, 320, 0, 44});
+            return result;
+        };
+        const auto initial = pixels();
+        mod.touchEnded(drawer.touchBegin(125, 80).event);
+        mod.touchEnded(drawer.touchEnd(125, 80).event);
+        std::this_thread::sleep_for(std::chrono::milliseconds(45));
+        mod.fireTimer();
+        assert(pixels() != initial && mod.timerDelayMs().has_value());
+        for (unsigned frame = 0; frame < 150 && mod.timerDelayMs(); ++frame) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(*mod.timerDelayMs()));
+            mod.fireTimer();
+        }
+        assert(!mod.timerDelayMs() && pixels() != initial);
+        mod.touchEnded(drawer.touchBegin(319, 239).event);
+        mod.touchEnded(drawer.touchEnd(319, 239).event);
+        assert(pixels() == initial && mod.timerDelayMs().has_value());
+        auto active = drawer.activeMiniApp();
+        drawer.touchBegin(22, 22);
+        mod.touchEnded(drawer.touchEnd(22, 22).event);
+        mod.touchEnded(SC_MINI_APP_FRAME_BASE + active);
+        assert(drawer.snapshot().appCount == launcher.appCount && !drawer.snapshot().canvas.visible());
+        if (combined) runUntilCapture();
+        mod.close();
+        assert(!drawer.snapshot().canvas.visible() && !mod.timerDelayMs());
     }
 }

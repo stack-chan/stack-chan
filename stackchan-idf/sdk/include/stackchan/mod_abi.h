@@ -12,7 +12,8 @@ enum sc_operation {
     SC_HTTP_OPEN, SC_HTTP_READ, SC_HTTP_CLOSE, SC_REQUEST_CLOSE, SC_NETWORK_WAIT, SC_CRC32,
     SC_DRAWER_SET, SC_DRAWER_ADD, SC_DRAWER_REMOVE, SC_DRAWER_OPEN, SC_DRAWER_CLOSE, SC_SCHEDULE, SC_FRAME_WINDOW,
     SC_AUDIO_STATS, SC_VOICE_TIMING, SC_MINI_APP_REGISTER, SC_MINI_APP_UNREGISTER,
-    SC_MINI_APP_SET_VIEW, SC_MINI_APP_LAUNCHER, SC_MINI_APP_CLOSE
+    SC_MINI_APP_SET_VIEW, SC_MINI_APP_LAUNCHER, SC_MINI_APP_CLOSE,
+    SC_MINI_APP_SPRITE, SC_MINI_APP_CANVAS, SC_MINI_APP_SCHEDULE_FRAME
 };
 enum sc_status {
     SC_OK = 0, SC_INVALID = -1, SC_UNAVAILABLE = -2, SC_BUSY = -3,
@@ -45,9 +46,16 @@ struct sc_http_open {
 struct sc_http_read { uint32_t count; };
 enum { SC_DRAWER_ACTION_BASE = 0x10000 };
 enum { SC_MINI_APP_CREATE_BASE = 0x20000, SC_MINI_APP_DISPOSE_BASE = 0x30000,
-       SC_MINI_APP_TOUCH_BASE = 0x40000 };
+       SC_MINI_APP_TOUCH_BASE = 0x40000, SC_MINI_APP_FRAME_BASE = 0x60000,
+       SC_MINI_APP_TOUCH_BEGIN_BASE = 0x70000 };
 struct sc_mini_app { uint32_t handle; char id[65], title[129]; uint8_t icon, reserved; };
 struct sc_mini_app_view { uint32_t handle; char text[257]; uint8_t reserved[3]; };
+enum { SC_MINI_RECT = 0, SC_MINI_SPRITE = 1 };
+struct sc_mini_canvas { uint16_t handle, count, background, reserved; };
+// sprite is the opacity for rectangles and the atlas slot for sprite blits.
+struct sc_mini_draw { uint8_t kind, sprite; int16_t x, y; uint16_t width, height, color; };
+struct sc_mini_sprite { uint16_t handle; uint8_t slot, reserved; uint16_t width, height, transparent; };
+struct sc_mini_frame_timer { uint32_t handle, delay_ms; };
 struct sc_drawer_button { uint32_t action_id; char key[32], label[64], icon[16]; };
 
 // command 1 starts a new window; command 0 ends it. Offsets use the device

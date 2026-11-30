@@ -14,7 +14,7 @@ revision="c8fc50f1f53cf8df222bc977b4f468d64071687c"
 font_dir=root.parents[2]/"firmware/host/modules/ui/assets/fonts"
 font=ImageFont.truetype(str(font_dir/"StackchanCJK-Regular.ttf"),12)
 chars=set(chr(i) for i in range(32,127))
-chars.update("ミニアプリがありません会話情報会話を開始会話回数戻る：")
+chars.update("ミニアプリがありません会話情報会話を開始会話回数戻る：ｽﾀｯｸﾁｬﾝ JUMP")
 for lang in ("ja","en","zh-CN"):
     path=f"firmware/host/app/strings/{lang}.json"
     catalog=json.loads(subprocess.check_output(["git","show",revision+":"+path],cwd=root))

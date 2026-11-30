@@ -4,6 +4,8 @@
 
 顔画面をタップすると上端に AppBar が現れる。右上のアプリボタンから「会話情報」を開くと、起動してから返答を最後まで再生した会話の回数を表示する。左上の「戻る」で顔画面に戻る。メニューボタンから DrawerMenu の「会話を開始」を選ぶと、待機中のマイクを再開できる。
 
+同じアプリ一覧から「ｽﾀｯｸﾁｬﾝ JUMP」も開ける。ゲーム画面をタップして障害物を飛び越える。衝突したら、もう一度タップすると最初から遊べる。ゲームを開くと進行中の会話処理を停止する。会話中にゲームを開いた場合は「戻る」でマイクの待受を再開する。
+
 ## ビルドと実行
 
 [専用 CA を組み込んだホストの手順](../https_pcm/README.md) に従って CoreS3 を Wi-Fi に接続する。Windows に Microsoft Haruka Desktop、LM Studio と会話モデルを用意する。標準の音声認識は sherpa-onnx と ReazonSpeech k2-v2 を使う。ランチャーは `%LOCALAPPDATA%/stackchan-dialogue` 配下の `sherpa`、`models/reazonspeech-k2`、`tls` を読む。次の例は `stackchan-idf` ディレクトリから実行する。

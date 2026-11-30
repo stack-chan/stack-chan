@@ -1,4 +1,4 @@
-"""Run the installed bridge against hand_props, voice_echo, and optionally drawer and miniapp packages."""
+"""Run hand_props, voice_echo, then optional drawer, miniapp, canvas, standalone and combined JUMP packages."""
 from pathlib import Path
 import subprocess
 import sys

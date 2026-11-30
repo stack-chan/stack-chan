@@ -22,4 +22,5 @@ config STACKCHAN_TEST_TOUCH_CONSOLE
     default n
     help
         Accept tap, down, move or up followed by pixel coordinates on a line.
-        Coordinates enter the LCD touch handler. Use for hardware UI testing.
+        The watch command reports changes in the RGB565 value sent to the LCD
+        at one coordinate. Use for hardware UI testing.

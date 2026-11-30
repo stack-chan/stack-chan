@@ -2,6 +2,7 @@
 #include "stackchan/context.hpp"
 #include "stackchan/mod_loader.hpp"
 #include "stackchan_mod_http.hpp"
+#include "stackchan/drawer_model.hpp"
 #include <chrono>
 
 class InstalledMod {
@@ -24,7 +25,9 @@ private:
     stackchan::mod_loader::Module module_;
     ModHttpStream http_;
     std::optional<std::chrono::steady_clock::time_point> timer_;
+    std::optional<std::chrono::steady_clock::time_point> frameTimer_;
     uint16_t guestMiniApp_{};
+    stackchan::expression::DrawerModel::CanvasCallback *callbackCanvas_{};
     bool disposeRequested_{};
     bool available_{}, active_{}, closeRequested_{}, audioOwned_{}, torqueOwned_{}, lightsOwned_{};
 #if CONFIG_STACKCHAN_TRACE_PLAYBACK_RENDER

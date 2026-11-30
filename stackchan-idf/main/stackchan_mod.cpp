@@ -16,6 +16,7 @@
 #include <freertos/task.h>
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
 #include "touch_console.hpp"
+#include <esp_rom_crc.h>
 #include <unistd.h>
 #endif
 
@@ -137,12 +138,16 @@ void renderTask(void* data) {
         }
         bool down = display.getTouch(&x, &y) != 0;
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
+        bool proofRequested = false;
+        uint32_t proofCrc = 0;
         if (!down && testCoordinates) {
             TouchCommand command;
             if (releaseTap) {
                 testPressed = releaseTap = false;
             } else if (xQueueReceive(testCoordinates, &command, 0) == pdTRUE) {
-                if (command.phase == TouchCommand::watch) {
+                if (command.phase == TouchCommand::proof) {
+                    proofRequested = true;
+                } else if (command.phase == TouchCommand::watch) {
                     watchX = command.x;
                     watchY = command.y;
                     lastPixel = -1;
@@ -203,6 +208,11 @@ void renderTask(void* data) {
             expression::drawEmoticon(surface,frame.effect.key(),ms-frame.effect.startMs);
             expression::drawDrawer(surface,menu);
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
+            if (proofRequested && y + rows > 44) {
+                const int offset = std::max(0, 44 - y) * width;
+                proofCrc = esp_rom_crc32_le(proofCrc, reinterpret_cast<const uint8_t*>(pixels.data() + offset),
+                                            (width * rows - offset) * sizeof(uint16_t));
+            }
             if (watchY >= y && watchY < y + rows)
                 watchedPixel = pixels[(watchY - y) * width + watchX];
 #endif
@@ -210,6 +220,14 @@ void renderTask(void* data) {
         }
         display.endWrite();
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
+        if (proofRequested) {
+            ESP_LOGI("ui-proof", "crc=%08x emotion=%u eyeL=%.9g eyeR=%.9g mouth=%.9g breath=%d hand=%s handMs=%u prop=%s propMs=%u effect=%s effectMs=%u bar=%d",
+                     unsigned(proofCrc), unsigned(frame.emotion), frame.leftEye * eyelid, frame.rightEye * eyelid,
+                     mouth, int(motion.breathOffset), frame.hand.key().empty() ? "-" : frame.hand.name.data(),
+                     unsigned(ms-frame.hand.startMs), frame.prop.key().empty() ? "-" : frame.prop.name.data(),
+                     unsigned(ms-frame.prop.startMs), frame.effect.key().empty() ? "-" : frame.effect.name.data(),
+                     unsigned(ms-frame.effect.startMs), int(menu.appBarVisible));
+        }
         if (watchX >= 0 && lastPixel != watchedPixel) {
             ESP_LOGI("ui-pixel", "presented x=%d y=%d rgb565=%04x", watchX, watchY, unsigned(watchedPixel));
             lastPixel = watchedPixel;

@@ -5,7 +5,7 @@
 
 namespace stackchan {
 struct TouchCommand {
-    enum Phase { tap, down, move, up, watch } phase;
+    enum Phase { tap, down, move, up, watch, proof } phase;
     int x, y;
 };
 
@@ -35,6 +35,7 @@ private:
         else if (!std::strcmp(verb, "move")) command.phase = TouchCommand::move;
         else if (!std::strcmp(verb, "up")) command.phase = TouchCommand::up;
         else if (!std::strcmp(verb, "watch")) command.phase = TouchCommand::watch;
+        else if (!std::strcmp(verb, "proof")) command.phase = TouchCommand::proof;
         else return false;
         command.x = x;
         command.y = y;

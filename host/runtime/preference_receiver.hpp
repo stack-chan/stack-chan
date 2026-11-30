@@ -35,7 +35,7 @@ template <class Apply> void changes(JsonView document, Apply apply) {
                     value = batch.field(key.property);
                 }
                 float number{};
-                if (key.numeric ? value.number(number) : *value.data() == '"')
+                if (*value.data() == '"' || (key.numeric && value.number(number)))
                     return apply(key, value);
                 break;
             }

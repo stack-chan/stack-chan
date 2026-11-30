@@ -1,4 +1,5 @@
 #include "../../../host/runtime/preference_receiver.hpp"
+#include "../../../host/runtime/preference_storage.hpp"
 #include <cassert>
 
 int main() {
@@ -38,7 +39,7 @@ int main() {
 
     using namespace std::literals;
     constexpr auto batch =
-        R"({"_batch":{"tts.port":"bad","unknown":1,"ui.language":"en","tts.volume":0.5,"ui.language":"ja"}})"sv;
+        R"({"_batch":{"tts.port":false,"unknown":1,"ui.language":"en","tts.volume":0.5,"ui.language":"ja"}})"sv;
     unsigned writes = 0;
     auto visit = [&](auto key, auto value) {
         if (!writes)
@@ -57,4 +58,44 @@ int main() {
         return false;
     });
     assert(writes == 1);
+
+    stackchan::preferences::Storage<64> storage;
+    unsigned commits{};
+    std::string storedVolume;
+    auto write = [&](unsigned op, uint8_t* data, size_t size) {
+        assert(op == SC_PREF_SET);
+        sc_preference header{};
+        std::memcpy(&header, data, sizeof(header));
+        assert(header.kind == SC_PREF_TEXT && size == sizeof(header) + header.length + 1);
+        const auto* payload = reinterpret_cast<const char*>(data + sizeof(header));
+        assert(payload[header.length] == 0);
+        if (commits == 0) {
+            assert("driver"sv == header.domain && "offsetPan"sv == header.key && "-2"sv == payload);
+        } else {
+            assert("tts"sv == header.domain && "volume"sv == header.key && "0.38"sv == payload);
+            assert(stackchan::volume::percent(payload, header.length) == 38);
+            storedVolume = payload;
+        }
+        ++commits;
+        return SC_OK;
+    };
+    constexpr auto web = R"({"_batch":{"driver.offsetPan":"-2","tts.volume":"0.375"}})"sv;
+    constexpr auto numeric = R"({"prop":"tts.volume","value":3.75e-1})"sv;
+    for (auto input : {web, numeric})
+        stackchan::preferences::changes(stackchan::JsonView::parse(input.data(), input.size()),
+                                        [&](auto key, auto value) { return storage.set(key, value, write) == SC_OK; });
+    assert(commits == 3);
+    auto read = [&](unsigned op, uint8_t* data, size_t size) {
+        sc_preference header{};
+        std::memcpy(&header, data, sizeof(header));
+        assert(op == SC_PREF_GET && size > sizeof(header) + storedVolume.size());
+        assert("tts"sv == header.domain && "volume"sv == header.key);
+        header.kind = SC_PREF_TEXT;
+        header.length = storedVolume.size();
+        std::memcpy(data, &header, sizeof(header));
+        std::memcpy(data + sizeof(header), storedVolume.c_str(), storedVolume.size() + 1);
+        return SC_OK;
+    };
+    std::string result;
+    assert(storage.get({"tts.volume", true}, read, result) == SC_OK && result == R"("0.38")");
 }

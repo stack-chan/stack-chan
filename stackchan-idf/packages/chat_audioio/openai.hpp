@@ -12,6 +12,7 @@ class ConversationWorker {
   public:
     Service service{Service::openAI};
     bool oldGemini{};
+    bool advertiseRobotTools{true};
     bool providerAgent() const { return service == Service::hume || service == Service::elevenLabs; }
     uint32_t rateOut() const {
         switch (service) {
@@ -43,6 +44,80 @@ class ConversationWorker {
         return 0;
     }
     bool objectArgs() const { return providerAgent() || service == Service::gemini; }
+    template <size_t N> Status parse(websocket::WorkerEvent<N>& event) const {
+        const bool stripped = event.header.kind == SC_WS_AUDIO_METADATA;
+        switch (service) {
+        case Service::deepgram:
+            event.header.kind = SC_CHAT_DEEPGRAM_PARSE;
+            break;
+        case Service::gemini:
+            event.header.kind = SC_CHAT_GEMINI_PARSE;
+            break;
+        case Service::hume:
+            event.header.kind = SC_CHAT_HUME_PARSE;
+            break;
+        case Service::elevenLabs:
+            event.header.kind = SC_CHAT_ELEVEN_PARSE;
+            break;
+        case Service::openAI:
+            break;
+        }
+        if (stripped)
+            event.header.kind |= SC_CHAT_STRIPPED_AUDIO;
+        static_assert(sizeof(sc_ws_worker_event) == sizeof(sc_chat_event));
+        return detail::call(SC_CHAT_OPENAI_EVENT, &event, sizeof(event.header) + event.header.length);
+    }
+    static bool urlValue(Text text) {
+        if (!text.size)
+            return false;
+        for (uint32_t i = 0; i < text.size; ++i) {
+            char c = text.data[i];
+            if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' ||
+                  c == '_' || c == '.' || c == '~'))
+                return false;
+        }
+        return true;
+    }
+    Status open(Text secret, Text modelName, Text id = {}) const {
+        web::Buffer<256> url;
+        if (service == Service::gemini) {
+            url.append("wss://generativelanguage.googleapis.com/ws/"
+                       "google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=");
+            if (!urlValue(secret)) {
+                return Status::err(SC_INVALID);
+            }
+            url.append(secret);
+        } else if (providerAgent()) {
+            bool hume = service == Service::hume;
+            if (!urlValue(id) || (hume && !urlValue(secret))) {
+                return Status::err(SC_INVALID);
+            }
+            if (hume) {
+                url.append("wss://api.hume.ai/v0/evi/chat?api_key=");
+                url.append(secret);
+                url.append("&config_id=");
+            } else
+                url.append("wss://api.elevenlabs.io/v1/convai/conversation?agent_id=");
+            url.append(id);
+        } else if (service == Service::deepgram)
+            url.append("wss://agent.deepgram.com/v1/agent/converse");
+        else {
+            url.append("wss://api.openai.com/v1/realtime?model=");
+            url.append(modelName);
+        }
+        static web::Buffer<SC_WS_WORKER_HEADER_LIMIT> headers;
+        headers.clear();
+        headers.append(service == Service::elevenLabs   ? Text{"xi-api-key: "}
+                       : service == Service::hume       ? Text{"X-Hume-Api-Key: "}
+                       : (service == Service::deepgram) ? Text{"Authorization: Token "}
+                                                        : Text{"Authorization: Bearer "});
+        headers.append(secret);
+        headers.append("\r\n");
+        return secret.size && headers.good() && url.good()
+                   ? websocket::openWorker(url.text(), (service == Service::gemini) ? Text{} : headers.text(),
+                                           flags())
+                   : Status::err(SC_INVALID);
+    }
     Result<Bytes> encode(uint32_t kind, Text first, Text second = {}) {
         static struct {
             sc_chat_encode h;
@@ -50,6 +125,10 @@ class ConversationWorker {
         } packet;
         if (first.size + second.size > sizeof(packet.bytes))
             return Result<Bytes>::err(SC_LIMIT);
+        if (!advertiseRobotTools &&
+            (kind == SC_CHAT_CONFIG || kind == SC_GEMINI_CONFIG || kind == SC_HUME_CONFIG ||
+             kind == SC_DEEPGRAM_CONFIG || kind == SC_HUME_CREATE || kind == SC_ELEVEN_CREATE))
+            kind |= SC_CHAT_NO_TOOLS;
         packet.h = {kind, first.size, second.size, ++eventId_, 0};
         detail::copy(packet.bytes, first.data, first.size);
         detail::copy(packet.bytes + first.size, second.data, second.size);

@@ -24,6 +24,11 @@ config STACKCHAN_TRACE_PLAYBACK_RENDER
     bool "Log animation activity for completed LCD frames during audio playback"
     default n
 
+config STACKCHAN_TRACE_ALL_PLAYBACK_RENDER
+    bool "Measure playback frames for every audio transport"
+    depends on STACKCHAN_TRACE_PLAYBACK_RENDER
+    default n
+
 config STACKCHAN_TEST_TOUCH_CONSOLE
     bool "Accept coordinate test input on the USB serial console"
     depends on ESP_CONSOLE_USB_SERIAL_JTAG

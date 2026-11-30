@@ -50,7 +50,7 @@ def listen(ser):
                     "ui-lcd: presented",
                     "Wi-Fi address",
                     "mod-boot: ready",
-                    "voice-render: lease_us",
+                    "voice-render:",
                     "mod-boot: reject",
                     "[trap]",
                     "mod-calls: media op",

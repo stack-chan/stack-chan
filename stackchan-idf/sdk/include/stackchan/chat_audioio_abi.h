@@ -26,6 +26,8 @@ struct sc_chat_event {
 };
 
 #define SC_CHAT_OPENAI_ENCODE 430u
+#define SC_CHAT_NO_TOOLS 0x10000u
+#define SC_CHAT_TOOL_FAILED 0x20000u
 #ifdef __cplusplus
 enum sc_chat_encode_kind : uint8_t {
 #else

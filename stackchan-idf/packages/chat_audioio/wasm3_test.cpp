@@ -21,9 +21,11 @@ struct Host {
     std::optional<chat_audioio::AudioFragments> fragments;
     std::vector<std::string> sent;
     unsigned drawers{}, reads{}, closes{}, output{}, lastEmotion{}, captureChanges{};
+    unsigned network{1}, drains{}, acquisitions{};
+    std::vector<uint8_t> played;
     uint64_t ms{};
     float mouth{};
-    bool audio{}, mic{}, ready = true, failOpen{};
+    bool audio{}, mic{}, ready = true, failOpen{}, busy{};
     bool deepgram{}, gemini{}, hume{}, eleven{}, provideId{};
     std::string binary, balloon, restBody, created;
     std::vector<unsigned> methods;
@@ -42,6 +44,13 @@ struct Host {
             return x;
         };
         switch (op) {
+        case SC_NETWORK:
+            std::memcpy(p, &h.network, sizeof(h.network));
+            break;
+        case SC_DRAWER_SET:
+            assert(n == 3 * sizeof(sc_drawer_button));
+            h.drawers = 3;
+            break;
         case SC_PREF_GET: {
             sc_preference pref;
             std::memcpy(&pref, p, sizeof(pref));
@@ -203,6 +212,8 @@ struct Host {
             h.sent.emplace_back(reinterpret_cast<char*>(p), n);
             break;
         case SC_AUDIO_ACQUIRE: {
+            if (h.busy)
+                return SC_BUSY;
             sc_budget budget{};
             assert(n == sizeof(budget));
             std::memcpy(&budget, p, n);
@@ -210,6 +221,7 @@ struct Host {
             assert(budget.bytes >= rate && budget.milliseconds >= 500);
             assert(!h.audio);
             h.audio = true;
+            ++h.acquisitions;
             break;
         }
         case SC_AUDIO_INPUT:
@@ -224,8 +236,11 @@ struct Host {
             break;
         }
         case SC_AUDIO_VOLUME:
-        case SC_AUDIO_DRAIN:
             assert(h.audio);
+            break;
+        case SC_AUDIO_DRAIN:
+            assert(h.audio && !h.mic);
+            ++h.drains;
             break;
         case SC_AUDIO_ABORT:
         case SC_AUDIO_RELEASE:
@@ -243,6 +258,7 @@ struct Host {
         case SC_AUDIO_WRITE:
             assert(h.audio && !h.mic && u32() == (h.hume ? 48000 : h.eleven || h.deepgram ? 16000 : 24000));
             h.output += (n - 4) / 2;
+            h.played.insert(h.played.end(), p + 4, p + n);
             break;
         case SC_BALLOON_SHOW:
             h.balloon.assign(reinterpret_cast<char*>(p + sizeof(sc_balloon_header)),
@@ -261,7 +277,10 @@ struct Host {
         return SC_OK;
     }
 };
+#include "../voice_path_check/websocket/fixture.hpp"
 int main(int argc, char** argv) {
+    if (argc == 4 && std::string_view(argv[1]) == "--voice-path")
+        return verifyVoicePath(argv[2], argv[3]);
     assert(argc == 2 || argc == 3);
     Host h;
     std::ifstream f(argv[1], std::ios::binary);

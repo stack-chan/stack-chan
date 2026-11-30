@@ -26,6 +26,8 @@ add_test(NAME chat-audioio-package COMMAND "${Python3_EXECUTABLE}" "${root}/tool
 set_tests_properties(chat-audioio-package PROPERTIES FIXTURES_SETUP guest)
 add_test(NAME chat-audioio-worker COMMAND chat_audioio_fixture "${package}")
 set_tests_properties(chat-audioio-worker PROPERTIES FIXTURES_REQUIRED guest)
+add_test(NAME voice-path-websocket-guests COMMAND "${Python3_EXECUTABLE}"
+    "${root}/packages/voice_path_check/websocket/test.py" $<TARGET_FILE:chat_audioio_fixture>)
 add_executable(chat_audioio_stream tests/stream_test.cpp)
 target_compile_features(chat_audioio_stream PRIVATE cxx_std_20)
 if(MSVC)

@@ -9,6 +9,8 @@ import tempfile
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from websocket_settings import websocket_settings
+
 HERE = Path(__file__).resolve().parent
 
 
@@ -76,6 +78,13 @@ def main():
                     )
         if llm.get("kind") == "chat":
             defines["STACKCHAN_PATH_CHAT"] = 1
+    elif route == "websocket":
+        source = "websocket/mod.cpp"
+        try:
+            extra = websocket_settings(settings.get("chat"))
+        except ValueError as exc:
+            parser.error(str(exc))
+        defines = {}
     elif route == "xiaozhi":
         source = route + "/mod.cpp"
         config = settings.get("xiaozhi", {})
@@ -89,7 +98,7 @@ def main():
         )
         defines = {}
     else:
-        parser.error("expected route lan, cascade or xiaozhi")
+        parser.error("expected route lan, cascade, websocket or xiaozhi")
     limit = settings.get("maxMs", 90000)
     if type(limit) not in (int, float) or not math.isfinite(limit):
         limit = 90000

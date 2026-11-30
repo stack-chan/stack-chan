@@ -672,7 +672,12 @@ void renderTask(void* data) {
         voice::coreS3Audio().framePresented();
         scene.framePresented();
 #if CONFIG_STACKCHAN_TRACE_PLAYBACK_RENDER
-        trace.presented(playback.active && ModHttpStream::receivingBody(),
+#if CONFIG_STACKCHAN_TRACE_ALL_PLAYBACK_RENDER
+        const bool tracePlayback = playback.active;
+#else
+        const bool tracePlayback = playback.active && ModHttpStream::receivingBody();
+#endif
+        trace.presented(tracePlayback,
                         motion.breathOffset, eyelid, mouth, frame.hand.key() == "clap");
 #endif
         if (!xTaskDelayUntil(&wake, pdMS_TO_TICKS(40))) {

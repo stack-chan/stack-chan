@@ -1,12 +1,13 @@
-#include "../../host/runtime/rs30x_pan.hpp"
 #include "stackchan_mod_installed.hpp"
+#include "../../host/runtime/rs30x_pan.hpp"
+#include "../sdk/include/stackchan/dnssd_abi.h"
 #include "../sdk/include/stackchan/effect_abi.h"
 #include "../sdk/include/stackchan/localization_abi.h"
+#include "../sdk/include/stackchan/peer_abi.h"
 #include "../sdk/include/stackchan/units_abi.h"
 #include "../sdk/include/stackchan/wifi_setup_abi.h"
 #include "gaze_tracking.hpp"
 #include "main_event.hpp"
-#include "../sdk/include/stackchan/peer_abi.h"
 #include "stackchan/balloon_model.hpp"
 #include "stackchan/drawer_model.hpp"
 #include "stackchan_camera.hpp"
@@ -116,6 +117,11 @@ void InstalledMod::disposeMiniApp() {
 }
 std::optional<uint32_t> InstalledMod::timerDelayMs() const {
     auto next = timer_;
+    if (active_ && platform_.dnsActive && platform_.dnsActive()) {
+        const auto due = std::chrono::steady_clock::now() + std::chrono::milliseconds(50);
+        if (!next || due < *next)
+            next = due;
+    }
     if (active_ && platform_.peerDelayMs) {
         const int delay = platform_.peerDelayMs();
         if (delay >= 0) {
@@ -134,6 +140,8 @@ std::optional<uint32_t> InstalledMod::timerDelayMs() const {
 }
 
 void InstalledMod::fireTimer() {
+    if (active_ && platform_.dnsPoll)
+        platform_.dnsPoll();
     if (active_ && platform_.peerDelayMs && platform_.peerDelayMs() == 0)
         touchEnded(SC_PEER_READY);
     if (widgetTimer_ && (!ctx_.drawer || widgetTimerSession_ != ctx_.drawer->currentMain()))
@@ -247,6 +255,24 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
         if (platform_.peerCall)
             return platform_.peerCall(op, data, size);
         return SC_PEER_NOT_SUPPORTED;
+    case SC_MOTION_SENSE:
+        if (size)
+            return SC_INVALID;
+        if (!ctx_.motion)
+            return SC_UNAVAILABLE;
+        if (!ctx_.motion->beginPoseSensing())
+            return SC_IO;
+        torqueOwned_ = true;
+        return SC_OK;
+    case SC_DNS_CLAIM:
+    case SC_DNS_ADVERTISE:
+    case SC_DNS_UPDATE:
+    case SC_DNS_DISCOVER:
+    case SC_DNS_NEXT:
+    case SC_DNS_CLOSE:
+        if (!platform_.dnsCall)
+            return SC_UNAVAILABLE;
+        return platform_.dnsCall(op, data, size);
     case SC_LOCALIZE: return expression::localizedMessage(data,size);
     case SC_LOCALE_GET:
         if (!ctx_.drawer || size!=sizeof(value)) return SC_INVALID;

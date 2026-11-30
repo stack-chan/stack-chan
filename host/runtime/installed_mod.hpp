@@ -13,6 +13,9 @@ struct ModPlatform {
     void (*release)(){};
     int32_t (*peerCall)(uint32_t, uint8_t*, uint32_t){};
     int (*peerDelayMs)(){};
+    int32_t (*dnsCall)(uint32_t, uint8_t*, uint32_t){};
+    bool (*dnsActive)(){};
+    void (*dnsPoll)(){};
 };
 class InstalledMod {
   public:

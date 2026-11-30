@@ -1,6 +1,7 @@
 #pragma once
 
 #include "balloon_abi.h"
+#include "dnssd_abi.h"
 #include "drawer_abi.h"
 #include "effect_abi.h"
 #include "mod_abi.h"
@@ -340,6 +341,7 @@ struct Face {
     }
 };
 struct Motion {
+    Status beginPoseSensing() const { return detail::call(SC_MOTION_SENSE); }
     Result<sc_pose> getPose() const { return detail::read<sc_pose>(SC_MOTION_GET_POSE); }
     Status lookAt(sc_point target) const { return detail::write(SC_MOTION_LOOK_AT,target); }
     Status lookAway() const { return detail::call(SC_MOTION_LOOK_AWAY); }
@@ -482,9 +484,11 @@ struct Http {
     Status close() const { return detail::call(SC_HTTP_CLOSE); }
 };
 } // namespace stackchan
+#include "dnssd.hpp"
 #include "local_peer.hpp"
 namespace stackchan {
 struct Connectivity {
+    DnsSd dnssd;
     LocalPeer localPeer;
     Http http;
     Result<NetworkState> wait(uint32_t timeoutMs) const {

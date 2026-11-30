@@ -28,6 +28,7 @@ class Motion {
     virtual bool setTorque(bool enabled) = 0;
     virtual bool setPose(Pose pose, double seconds = .5) = 0;
     virtual std::optional<Pose> getPose() = 0;
+    virtual bool beginPoseSensing() { return false; }
     virtual Rs30xPan* rs30xPan() { return nullptr; }
     virtual void detach() { setTorque(false); }
     virtual ~Motion() = default;

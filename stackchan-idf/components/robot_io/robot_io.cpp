@@ -141,6 +141,17 @@ class BaseMotion final : public Motion {
 #endif
         return written;
     }
+    bool beginPoseSensing() override {
+        std::lock_guard guard(lock_);
+        if (!powerOn())
+            return false;
+        const bool yawOff = torque(yaw_, scs_servo::kYawId, false);
+        const bool pitchOff = torque(pitch_, scs_servo::kPitchId, false);
+        if (yawOff && pitchOff)
+            return true;
+        powered_ = !power(false);
+        return false;
+    }
     std::optional<Pose> getPose() override {
         std::lock_guard guard(lock_);
         if (!powered_)

@@ -1,0 +1,283 @@
+diff --git a/host/runtime/installed_mod.cpp b/host/runtime/installed_mod.cpp
+--- a/host/runtime/installed_mod.cpp
++++ b/host/runtime/installed_mod.cpp
+@@ -4,6 +4,7 @@
+ #include "stackchan_camera.hpp"
+ #include "stackchan_inputs.hpp"
+ #include <cstdio>
++extern "C" void stackchan_mimic_ready(const char*,uint32_t);
+
+ using namespace stackchan;
+ namespace {
+@@ -51,6 +52,7 @@
+             return why;
+         }
+         mod.active_ = true;
++        stackchan_mimic_ready(slot,generation);
+         bootRecord(mod.platform_, "mod-boot: ready slot=%s generation=%lu\n", slot,
+                    static_cast<unsigned long>(generation));
+         return nullptr;
+diff --git a/host/targets/esp_idf/stackchan_dnssd.cpp b/host/targets/esp_idf/stackchan_dnssd.cpp
+--- a/host/targets/esp_idf/stackchan_dnssd.cpp
++++ b/host/targets/esp_idf/stackchan_dnssd.cpp
+@@ -1,12 +1,37 @@
+ #include "stackchan_dnssd.hpp"
++#include "../../../stackchan-idf/tests/mimic_pair/radio.hpp"
+ #include "../../../stackchan-idf/sdk/include/stackchan/mod_abi.h"
+ #include "mdns_socket.hpp"
+ #include <cstring>
+ #include <esp_netif.h>
+ #include <esp_random.h>
++#include <esp_rom_crc.h>
+ #include <esp_timer.h>
+ #include <memory>
+ #include <new>
++#include <atomic>
++namespace {
++std::atomic_uint32_t hilGeneration{0};
++std::atomic_char hilSlot{0};
++std::atomic_bool hilArmed{false};
++}
++extern "C" void stackchan_mimic_ready(const char* slot,uint32_t generation) {
++    hilSlot.store(!std::strcmp(slot,"mod_a")?'a':'b');
++    hilGeneration.store(generation);
++}
++extern "C" void stackchan_mimic_arm() {
++    const auto generation=hilGeneration.load();
++    if(!generation) return;
++    ESP_LOGI("mimic-hil","armed slot=mod_%c generation=%lu",hilSlot.load(),static_cast<unsigned long>(generation));
++    hilArmed.store(true);
++}
++extern "C" bool stackchan_mimic_receiver() {
++    wifi_mode_t mode{};
++    wifi_ap_record_t connected{};
++    return esp_wifi_get_mode(&mode) == ESP_OK && mode == WIFI_MODE_STA &&
++        esp_wifi_sta_get_ap_info(&connected) == ESP_OK &&
++        std::memcmp(connected.ssid, mimic_hil::ssid, sizeof(mimic_hil::ssid)) == 0;
++}
+ namespace stackchan::dnssd {
+ namespace {
+ struct Runtime {
+@@ -34,11 +59,12 @@
+     }
+ };
+ std::unique_ptr<Runtime> runtime;
+-bool open() {
++bool open(bool publish) {
++    if(!hilArmed.load()) return false;
+     if (runtime)
+         return true;
+     esp_netif_ip_info_t info{};
+-    auto net = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
++    auto net = mimic_hil::interface(publish);
+     if (!net || esp_netif_get_ip_info(net, &info) != ESP_OK || !info.ip.addr)
+         return false;
+     auto r = std::unique_ptr<Runtime>(new (std::nothrow) Runtime);
+@@ -72,7 +98,7 @@
+     }
+     if (size != (op == SC_DNS_CLAIM ? sizeof(sc_dns_claim) : sizeof(sc_dns_service)))
+         return SC_INVALID;
+-    if ((op == SC_DNS_CLAIM || op == SC_DNS_DISCOVER) && !open())
++    if ((op == SC_DNS_CLAIM || op == SC_DNS_DISCOVER) && !open(op == SC_DNS_CLAIM))
+         return SC_UNAVAILABLE;
+     if (!runtime)
+         return SC_UNAVAILABLE;
+@@ -100,7 +126,10 @@
+     case SC_DNS_UPDATE:
+         if (!r.service.update(s))
+             return SC_INVALID;
+-        return r.socket.send(r.service.announce()) ? SC_OK : SC_IO;
++        if (!r.socket.send(r.service.announce()))
++            return SC_IO;
++        ESP_LOGI("mimic-hil", "sent_txt=%08lx", static_cast<unsigned long>(esp_rom_crc32_le(0,s.txt,s.txt_size)));
++        return SC_OK;
+     case SC_DNS_DISCOVER:
+         if (!r.service.discover(s))
+             return SC_INVALID;
+@@ -110,6 +139,7 @@
+         r.poll();
+         if (!r.service.next(s))
+             return SC_BUSY;
++        ESP_LOGI("mimic-hil", "received_txt=%08lx", static_cast<unsigned long>(esp_rom_crc32_le(0,s.txt,s.txt_size)));
+         std::memcpy(data, &s, size);
+         return SC_OK;
+     default:
+diff --git a/stackchan-idf/components/robot_io/robot_io.cpp b/stackchan-idf/components/robot_io/robot_io.cpp
+--- a/stackchan-idf/components/robot_io/robot_io.cpp
++++ b/stackchan-idf/components/robot_io/robot_io.cpp
+@@ -13,6 +13,7 @@
+ #include <freertos/task.h>
+ #include <mutex>
+ #include <scs_servo/scs_servo.hpp>
++extern "C" bool stackchan_mimic_receiver();
+
+ namespace stackchan::robot_io {
+ namespace {
+@@ -61,6 +62,7 @@
+     BaseAxes axes_;
+     std::mutex lock_;
+     bool powered_ = false;
++    bool measured_{};
+
+     bool power(bool on) {
+         std::lock_guard bus(board::peripheralBus());
+@@ -100,17 +102,9 @@
+         : board_(board), bus_(std::move(bus)), yaw_(bus_, scs_servo::kYawId),
+           pitch_(bus_, scs_servo::kPitchId), axes_(axes) {}
+     bool setTorque(bool enabled) override {
+-        std::lock_guard guard(lock_);
+-        if (enabled) {
+-            if (!powerOn())
+-                return false;
+-#if CONFIG_STACKCHAN_TEST_NECK_TRACE
+-            probeServo(yaw_, scs_servo::kYawId);
+-            probeServo(pitch_, scs_servo::kPitchId);
+-#endif
+-            if (torque(yaw_, scs_servo::kYawId, true) && torque(pitch_, scs_servo::kPitchId, true))
+-                return true;
+-        } else if (!powered_)
++        if (enabled) return stackchan_mimic_receiver() && beginPoseSensing();
++        std::lock_guard guard(lock_);
++        if (!powered_)
+             return true;
+         auto yawOff = torque(yaw_, scs_servo::kYawId, false);
+         auto pitchOff = torque(pitch_, scs_servo::kPitchId, false);
+@@ -123,6 +117,7 @@
+         return !enabled && released;
+     }
+     bool setPose(Pose pose, double seconds) override {
++        if (!stackchan_mimic_receiver()) return false;
+         auto goal = goalFor(pose, seconds, axes_);
+         if (!goal)
+             return false;
+@@ -132,8 +127,9 @@
+ #if CONFIG_STACKCHAN_TEST_NECK_TRACE
+         const auto begin = esp_timer_get_time();
+ #endif
+-        const bool written = yaw_.write_goal_position(goal->yaw, goal->timeMs, 0) &&
+-                             pitch_.write_goal_position(goal->pitch, goal->timeMs, 0);
++        if (measured_ || goal->timeMs != 100) return false;
++        measured_ = true;
++#include "../../tests/mimic_pair/measure.inc"
+ #if CONFIG_STACKCHAN_TEST_NECK_TRACE
+         ESP_LOGI("neck-hil", "goal t=%lld,%lld rad=%.8f,%.8f raw=%u,%u ms=%u ok=%d", begin,
+                  esp_timer_get_time(), pose.rotation.y, pose.rotation.p, unsigned(goal->yaw),
+@@ -334,7 +330,7 @@
+ #endif
+             }
+         } else if (settings.enabled) {
+-            result.motion = servo::openExternal(config);
++            ESP_LOGW("mimic-hil", "external motion unavailable in this fixture");
+         }
+         if (!result.motion) ESP_LOGW("stackchan", "Selected servo driver unavailable");
+         if (board.kind() != board::BoardKind::M5Base) return result;
+diff --git a/stackchan-idf/main/stackchan_mod.cpp b/stackchan-idf/main/stackchan_mod.cpp
+--- a/stackchan-idf/main/stackchan_mod.cpp
++++ b/stackchan-idf/main/stackchan_mod.cpp
+@@ -57,6 +57,7 @@
+
+ #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
+ QueueHandle_t testCoordinates;
++extern "C" void stackchan_mimic_arm();
+ void consoleTask(void*) {
+     const int flags = fcntl(STDIN_FILENO, F_GETFL);
+     if (flags < 0 || fcntl(STDIN_FILENO, F_SETFL, flags | O_NONBLOCK) < 0) {
+@@ -69,9 +70,12 @@
+     for (;;) {
+         const auto n = stackchan::usb::readTouchConsole(bytes, sizeof(bytes));
+         for (int i = 0; i < n; ++i)
+-            if (parser.feed(bytes[i], command) && (modReady.load() || command.phase == TouchCommand::proof ||
+-                                                   command.phase == TouchCommand::watch))
+-                xQueueSend(testCoordinates, &command, portMAX_DELAY);
++            if (parser.feed(bytes[i], command)) {
++                if(command.phase == TouchCommand::watch && command.x==319 && command.y==239)
++                    stackchan_mimic_arm();
++                else if (modReady.load() || command.phase==TouchCommand::proof || command.phase==TouchCommand::watch)
++                    xQueueSend(testCoordinates, &command, portMAX_DELAY);
++            }
+         if (n <= 0) vTaskDelay(pdMS_TO_TICKS(20));
+     }
+ }
+diff --git a/stackchan-idf/main/stackchan_mod_network.cpp b/stackchan-idf/main/stackchan_mod_network.cpp
+--- a/stackchan-idf/main/stackchan_mod_network.cpp
++++ b/stackchan-idf/main/stackchan_mod_network.cpp
+@@ -262,17 +262,8 @@
+         return true;
+     }
+     esp_err_t boot(std::atomic<NetworkState>& network) {
+-        std::lock_guard guard(lock_);
+-        network_ = &network;
+-        Credentials saved{};
+-        auto err = Store::load(saved);
+-        if (err == ESP_OK) {
+-            setup_.boot(saved);
+-            if (!route(saved))
+-                err = ESP_FAIL;
+-        }
+-        wipe(&saved, sizeof(saved));
+-        return err;
++        (void)network;
++        return ESP_OK;
+     }
+     int32_t call(uint32_t op, uint8_t* data, unsigned size, const char* password, size_t length) {
+         std::lock_guard guard(lock_);
+diff --git a/stackchan-idf/tests/mimic_pair/radio.hpp b/stackchan-idf/tests/mimic_pair/radio.hpp
+new file mode 100644
+--- /dev/null
++++ b/stackchan-idf/tests/mimic_pair/radio.hpp
+@@ -0,0 +1,55 @@
++#pragma once
++#include "session_key.hpp"
++#include <cstring>
++#include <esp_event.h>
++#include <esp_log.h>
++#include <esp_netif.h>
++#include <esp_wifi.h>
++
++namespace mimic_hil {
++inline esp_netif_t* interface(bool publish) {
++    static esp_netif_t* net{};
++    static bool started{}, ap{};
++    if (started) {
++        if (ap != publish) return nullptr;
++        if (!ap) {
++            wifi_ap_record_t connection{};
++            if (esp_wifi_sta_get_ap_info(&connection) != ESP_OK) esp_wifi_connect();
++        }
++        return net;
++    }
++    auto ready = [](esp_err_t result) { return result == ESP_OK || result == ESP_ERR_INVALID_STATE; };
++    if (!ready(esp_netif_init()) || !ready(esp_event_loop_create_default())) return nullptr;
++    if (!net) net = publish ? esp_netif_create_default_wifi_ap() : esp_netif_create_default_wifi_sta();
++    if (!net) return nullptr;
++    wifi_init_config_t init = WIFI_INIT_CONFIG_DEFAULT();
++    init.nvs_enable = 0;
++    if (esp_wifi_init(&init) != ESP_OK) return nullptr;
++    wifi_config_t config{};
++    if (publish) {
++        static_assert(sizeof(ssid) <= sizeof(config.ap.ssid));
++        std::memcpy(config.ap.ssid, ssid, sizeof(ssid));
++        std::memcpy(config.ap.password, passphrase, sizeof(passphrase));
++        config.ap.ssid_len = sizeof(ssid) - 1;
++        config.ap.authmode = WIFI_AUTH_WPA2_PSK;
++        config.ap.max_connection = 1;
++        config.ap.channel = 6;
++    } else {
++        std::memcpy(config.sta.ssid, ssid, sizeof(ssid));
++        std::memcpy(config.sta.password, passphrase, sizeof(passphrase));
++        config.sta.threshold.authmode = WIFI_AUTH_WPA2_PSK;
++    }
++    if (esp_wifi_set_storage(WIFI_STORAGE_RAM) != ESP_OK ||
++        esp_wifi_set_mode(publish ? WIFI_MODE_AP : WIFI_MODE_STA) != ESP_OK ||
++        esp_wifi_set_config(publish ? WIFI_IF_AP : WIFI_IF_STA, &config) != ESP_OK ||
++        esp_wifi_start() != ESP_OK) {
++        esp_wifi_deinit();
++        return nullptr;
++    }
++    started = true;
++    ap = publish;
++    if (!ap) esp_wifi_connect();
++    ESP_LOGI("mimic-hil", "radio=%s storage=ram", ap ? "ap" : "station");
++    return net;
++}
++} // namespace mimic_hil

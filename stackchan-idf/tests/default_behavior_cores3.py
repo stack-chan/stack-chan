@@ -1,17 +1,18 @@
 """Verify default-behavior startup and Drawer face selection on a USB-connected CoreS3."""
+
 import argparse
 import re
 import time
 
 import serial
 from esptool.reset import HardReset
-
 from expression_cores3 import reference
 from face_cores3 import frame
 
-
 SCREEN = re.compile(r"\((\d+)\) ui-lcd: presented screen=(\d+) bar=(\d+) drawer=(\d+)")
-FAILED = re.compile(r"Guru Meditation|assert failed|MOD event .* failed|\[trap\]|mod-boot: (reject|recovery)|abort\(\)")
+FAILED = re.compile(
+    r"Guru Meditation|assert failed|MOD event .* failed|\[trap\]|mod-boot: (reject|recovery)|abort\(\)"
+)
 FACE_ROWS = [0, 2, 3, 4, 5]
 
 
@@ -89,7 +90,10 @@ def main():
     cli.add_argument("--port", required=True)
     cli.add_argument("--compiler", default="g++")
     args = cli.parse_args()
-    with reference(args.compiler) as oracle, serial.Serial(port=None, baudrate=115200, timeout=.2) as port:
+    with (
+        reference(args.compiler) as oracle,
+        serial.Serial(port=None, baudrate=115200, timeout=0.2) as port,
+    ):
         port.port = args.port
         port.dtr = port.rts = False
         port.open()
@@ -98,7 +102,9 @@ def main():
         startup(port)
         initial = proof(port, oracle)
         if initial not in FACE_ROWS:
-            raise AssertionError(f"Initial design {initial} cannot be restored via the default face list")
+            raise AssertionError(
+                f"Initial design {initial} cannot be restored via the default face list"
+            )
         if initial == 2:
             select(port, 0)
             proof(port, oracle, 0)

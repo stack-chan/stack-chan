@@ -43,6 +43,7 @@ struct InputItem {
         FunctionOutput functionOutput;
         ProviderItem provider;
     };
+    constexpr InputItem() : type(Type::inputMessage), input{} {}
     constexpr InputItem(InputMessage v) : type(Type::inputMessage), input(v) {}
     constexpr InputItem(OutputMessage v) : type(Type::outputMessage), output(v) {}
     constexpr InputItem(FunctionCall v) : type(Type::functionCall), call(v) {}

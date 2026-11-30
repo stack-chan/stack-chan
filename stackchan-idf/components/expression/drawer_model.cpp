@@ -1015,7 +1015,8 @@ DrawerHit DrawerModel::touchBegin(int x,int y) {
 }
 void DrawerModel::moved(int x,int y) {
     if (!touching_) return;
-    const int tolerance = downTarget_ == Target::apps || downTarget_ == Target::menu ? 8 : 6;
+    const int tolerance =
+        downTarget_ == Target::apps || downTarget_ == Target::menu || downTarget_ == Target::launcher ? 8 : 6;
     if (std::abs(y - downY_) > tolerance || std::abs(x - downX_) > tolerance) {
         dragged_ = true;
         state_.pressedBarButton = FaceBarButton::none;
@@ -1024,7 +1025,8 @@ void DrawerModel::moved(int x,int y) {
     if (std::abs(y-downY_) < 8) return;
     if (downTarget_ == Target::drawer && state_.opened && downX_ >= state_.drawerEdge)
         state_.scroll = std::clamp(scrollStart_ + downY_ - y, 0, maxDrawerScroll(state_));
-    if (downTarget_ == Target::launcher && downY_ >= 52 && state_.screen == ScreenKind::launcher)
+    if (downTarget_ == Target::launcher && downY_ >= 52 && downY_ < height - 8 &&
+        std::abs(y - downY_) > tolerance && state_.screen == ScreenKind::launcher)
         state_.listScroll = std::clamp(scrollStart_+downY_-y,0,std::max(0,int(state_.appCount)*rowHeight-180));
 }
 void DrawerModel::touchMove(int x,int y) {
@@ -1086,8 +1088,8 @@ DrawerHit DrawerModel::touchEnd(int x,int y) {
             state_.listScroll = 0;
             break;
         case Target::launcher: {
-            const int row = launcherRow(x,y);
-            if (row >= 0 && row == state_.listPressed && downId_ == state_.apps[row].handle) {
+            const int row = state_.listPressed;
+            if (row >= 0 && row < int(state_.appCount) && downId_ == state_.apps[row].handle) {
                 state_.screen = ScreenKind::app;
                 state_.activeHandle = uint16_t(downId_);
                 ++canvasSession_;

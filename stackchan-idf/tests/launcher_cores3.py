@@ -35,6 +35,18 @@ def verify(port):
     c.pixel(17, 73, 0x1082)
     c.pixel(1, 95, 0x31A7)
     c.pixel(1, 232, 0x1082)
+    c.send("down 100 72")
+    c.pixel(1, 72, 0x31A7)
+    c.send("move 109 72")
+    c.pixel(1, 72, 0x2125)
+    c.send("move 100 72")
+    c.send("up 100 72")
+    c.wait(r"ui-touch: release x=100 y=72 event=0\b")
+    c.send("down 100 235")
+    c.send("move 100 105")
+    c.send("up 100 105")
+    c.wait(r"ui-touch: release x=100 y=105 event=0\b")
+    c.pixel(14, 73, 0xFFFF)
     c.send("down 110 210")
     time.sleep(0.12)
     c.send("move 110 90")
@@ -42,7 +54,11 @@ def verify(port):
     c.send("up 110 90")
     c.pixel(1, 231, 0x31A7)
     c.pixel(20, 209, 0xFFFF)
-    c.send("tap 130 208")
+    c.send("down 130 190")
+    c.pixel(1, 190, 0x31A7)
+    c.send("move 130 182")
+    c.pixel(1, 190, 0x31A7)
+    c.send("up 130 182")
     c.wait(r"screen=2 .*id=sample\.stackchan-jump")
     c.pixel(64, 206, 0x6312)
     c.pixel(64, 151, 0xF79B)
@@ -60,7 +76,8 @@ def verify(port):
     c.send("tap 22 22")
     c.wait(r"screen=0 bar=1 drawer=0 apps=6 active=0")
     print(
-        "PASS AppBar press/cancel, camera icon, list clipping/scroll, JUMP airborne/landed, Back, reopen"
+        "PASS AppBar press/cancel, camera icon, 9px cancel, margin drag, list clipping/scroll, "
+        "8px cross-row JUMP launch, airborne/landed, Back, reopen"
     )
 
 

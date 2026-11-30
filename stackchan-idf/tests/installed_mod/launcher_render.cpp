@@ -69,4 +69,42 @@ void launcherRenderContract() {
     std::array<uint16_t, 160 * 240> panel{};
     expression::drawDrawerOverlay({panel.data(), 160, 240, 160, 160, 0}, menu);
     assert(crc32(0, reinterpret_cast<const uint8_t*>(panel.data()), sizeof(panel)) == 0xcec8daef);
+    expression::DrawerModel wide;
+    constexpr const char* titles[] = {"Aあああああああああああああああああああああああああああああああ", "B Camera",
+                                      "C Clock", "D Palette", "E Microphone", "F Settings"};
+    constexpr uint8_t icons[] = {SC_MINI_ICON_CAMERA, SC_MINI_ICON_PLAY, SC_MINI_ICON_CLOCK,
+                                 SC_MINI_ICON_PALETTE, SC_MINI_ICON_MICROPHONE, SC_MINI_ICON_SETTINGS};
+    for (unsigned i = 0; i < 6; ++i) {
+        sc_mini_app app{i + 1};
+        std::snprintf(app.id, sizeof(app.id), "app.%u", i + 1);
+        std::snprintf(app.title, sizeof(app.title), "%s", titles[i]);
+        app.icon = icons[i];
+        assert(wide.registerMiniApp(&app, sizeof(app)));
+    }
+    auto frame = [&] {
+        assert(display.draw(wide, wide.snapshot(), scratch.data(), sizeof(scratch), false, flush));
+        return crc32(0, reinterpret_cast<const uint8_t*>(lcd.data()), sizeof(lcd));
+    };
+    wide.openMiniAppLauncher();
+    assert(frame() == 0xdab168a2);
+    wide.touchBegin(100, 92);
+    assert(frame() == 0xa161b247);
+    wide.touchMove(100, 100);
+    assert(frame() == 0xa161b247);
+    assert(wide.touchEnd(100, 100).event == SC_MINI_APP_CREATE_BASE + 1);
+    wide.openMiniAppLauncher();
+    wide.touchBegin(100, 72);
+    wide.touchMove(109, 72);
+    wide.touchMove(100, 72);
+    assert(frame() == 0xdab168a2);
+    assert(!wide.touchEnd(100, 72).event);
+    wide.touchBegin(100, 235);
+    wide.touchMove(100, 105);
+    assert(!wide.touchEnd(100, 105).event);
+    assert(frame() == 0xdab168a2);
+    wide.touchBegin(100, 228);
+    assert(frame() == 0xf8456046);
+    wide.touchMove(100, 105);
+    assert(!wide.touchEnd(100, 105).event);
+    assert(frame() == 0xaa307a4c);
 }

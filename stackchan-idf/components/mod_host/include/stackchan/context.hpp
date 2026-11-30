@@ -15,6 +15,7 @@
 #include <string_view>
 
 namespace stackchan {
+namespace input { class Port; }
 namespace expression { class DrawerModel; class BalloonModel; }
 namespace camera { class Port; }
 
@@ -186,6 +187,7 @@ struct StackchanContext {
     expression::DrawerModel* drawer{};
     expression::BalloonModel* balloon{};
     camera::Port* camera{};
+    input::Port* inputDevices{};
 };
 
 } // namespace stackchan

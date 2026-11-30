@@ -5,6 +5,7 @@
 #include "stackchan/mod_host.hpp"
 #include "stackchan_mod_installed.hpp"
 #include "stackchan_camera.hpp"
+#include "stackchan_inputs.hpp"
 #include "stackchan/drawer_model.hpp"
 #include "stackchan/balloon_model.hpp"
 #include <freertos/queue.h>
@@ -98,6 +99,18 @@ struct PlaybackRenderTrace {
     }
 };
 #endif
+
+void inputTask(void* data) {
+    auto& devices = *static_cast<input::Port*>(data);
+    auto wake = xTaskGetTickCount();
+    for (;;) {
+        if (devices.poll(uint32_t(esp_timer_get_time() / 1000))) {
+            const uint32_t event = SC_INPUT_CHANGED;
+            if (xQueueSend(inputs, &event, 0) != pdTRUE) devices.retryWake();
+        }
+        if (!xTaskDelayUntil(&wake, pdMS_TO_TICKS(10))) wake = xTaskGetTickCount();
+    }
+}
 
 void renderTask(void* data) {
     auto& board = *static_cast<board::Board*>(data);
@@ -320,6 +333,10 @@ void stackchan_mod_start(board::Board& board) {
     auto hardware = robot_io::open(board);
     static StackchanContext context{scene, scene, {{audio}, {audio}}, {network}, {}, hardware.motion, hardware.lighting};
     context.drawer = &drawer;
+    auto& devices = input::device(board);
+    if (xTaskCreate(inputTask, "stackchan-input", 4096, &devices, 1, nullptr) == pdPASS)
+        context.inputDevices = &devices;
+    else ESP_LOGE("stackchan", "Input task allocation failed");
     context.balloon = &balloon;
     context.camera = &camera::device(board::profile_for(board.kind()).has_camera);
     static ModHost<StackchanContext> host(context);

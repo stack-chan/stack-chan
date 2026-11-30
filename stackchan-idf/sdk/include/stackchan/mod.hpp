@@ -421,7 +421,11 @@ struct Camera {
     Status close() const { return stop(); }
 };
 
+}
+#include "inputs.hpp"
+namespace stackchan {
 struct StackchanContext {
+    Inputs input;
     Status showBalloon(Text text, ShowBalloonOptions options = {}) const { return ui.showBalloon(text, options); }
     Status hideBalloon() const { return ui.hideBalloon(); }
     Camera camera;
@@ -449,6 +453,7 @@ struct Mod {
 };
 inline sc_status dispatch(Mod mod, uint32_t event) {
     static StackchanContext ctx;
+    if (event == SC_INPUT_CHANGED) return ctx.input.dispatch().error();
     if (event > SC_MINI_APP_FRAME_BASE && event <= SC_MINI_APP_FRAME_BASE + UINT16_MAX)
         return mod.onMiniAppFrame ? mod.onMiniAppFrame(ctx, uint16_t(event - SC_MINI_APP_FRAME_BASE)).error() : SC_OK;
     const bool began = event >= SC_MINI_APP_TOUCH_BEGIN_BASE;

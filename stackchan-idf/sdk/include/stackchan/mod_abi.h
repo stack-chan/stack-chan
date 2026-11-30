@@ -1,10 +1,13 @@
 #pragma once
 #include <stdint.h>
 #include "camera_abi.h"
+#include "input_abi.h"
 
 // ABI v1 uses wasm32 little-endian integers and IEEE binary32. Strings are
 // length-delimited UTF-8. The call borrows its buffer until it returns.
 enum sc_operation {
+    SC_INPUT_CAPS = 120, SC_INPUT_LISTEN, SC_INPUT_RUN, SC_INPUT_PANEL_SAMPLE,
+    SC_INPUT_CONFIGURE_PANEL, SC_INPUT_NEXT, SC_INPUT_TEST_COUNTS,
     SC_BALLOON_SHOW = 0x100, SC_BALLOON_HIDE,
     SC_HAND = 1, SC_PROP, SC_EFFECT, SC_EMOTION, SC_EYE, SC_MOUTH, SC_COLOR,
     SC_NETWORK, SC_RENDERED_FRAMES, SC_SAY,
@@ -26,7 +29,7 @@ enum sc_status {
     SC_OK = 0, SC_INVALID = -1, SC_UNAVAILABLE = -2, SC_BUSY = -3,
     SC_IO = -4, SC_LIMIT = -5
 };
-enum sc_event { SC_LAUNCH = 0, SC_TOUCH_ENDED = 1, SC_CLOSE = 2, SC_CONTEXT_CREATED = 3, SC_TIMER = 4, SC_FACE_MOTION_TICK = 5 };
+enum sc_event { SC_LAUNCH = 0, SC_TOUCH_ENDED = 1, SC_CLOSE = 2, SC_CONTEXT_CREATED = 3, SC_TIMER = 4, SC_FACE_MOTION_TICK = 5, SC_INPUT_CHANGED = 6 };
 struct sc_eye { uint32_t eye; float open; };
 struct sc_face_motion_pose {
     float left_open, right_open, mouth, breath, left_x, left_y, right_x, right_y;

@@ -1,5 +1,6 @@
 #include "stackchan_mod_installed.hpp"
 #include "stackchan_camera.hpp"
+#include "stackchan_inputs.hpp"
 #include "stackchan/drawer_model.hpp"
 #include "stackchan/balloon_model.hpp"
 #include <esp_log.h>
@@ -63,6 +64,7 @@ mod_loader::Installed InstalledMod::start() {
 }
 void InstalledMod::touchEnded(uint32_t event) {
     if (!active_) return;
+    if (event == SC_INPUT_CHANGED && (!ctx_.inputDevices || !ctx_.inputDevices->pending())) return;
     expression::DrawerModel::CanvasCallback canvas;
     if (event > SC_MINI_APP_CREATE_BASE && event <= SC_MINI_APP_CREATE_BASE + UINT16_MAX) {
         const auto handle = uint16_t(event - SC_MINI_APP_CREATE_BASE);
@@ -152,6 +154,7 @@ void InstalledMod::release() {
     timer_.reset();
     http_.close();
     if (ctx_.camera) ctx_.camera->stop();
+    if (ctx_.inputDevices) ctx_.inputDevices->reset();
     if (audioOwned_) ctx_.audio.speaker.runtime.release();
     if (torqueOwned_) ctx_.motion->setTorque(false);
     if (lightsOwned_) ctx_.lighting->lightOff("head");
@@ -260,6 +263,9 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
     case SC_CAMERA_TEST_PATTERN:
         if (!read(data, size, value) || value > 1) return SC_INVALID;
         return ctx_.camera ? ctx_.camera->testPattern(value != 0) : SC_UNAVAILABLE;
+    case SC_INPUT_CAPS: case SC_INPUT_LISTEN: case SC_INPUT_RUN:
+    case SC_INPUT_CONFIGURE_PANEL: case SC_INPUT_PANEL_SAMPLE: case SC_INPUT_NEXT: case SC_INPUT_TEST_COUNTS:
+        return ctx_.inputDevices ? ctx_.inputDevices->call(op, data, size) : SC_UNAVAILABLE;
     case SC_HAND: return ctx_.ui.setHandAnimation(text) ? SC_OK : SC_INVALID;
     case SC_PROP: return ctx_.ui.playHandProp(text) ? SC_OK : SC_INVALID;
     case SC_EFFECT: return ctx_.ui.addEffect(text) ? SC_OK : SC_INVALID;

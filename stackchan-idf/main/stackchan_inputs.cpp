@@ -1,0 +1,192 @@
+#include "stackchan_inputs.hpp"
+#include "input_gestures.hpp"
+#include "stackchan_camera.hpp"
+#include <board/board.hpp>
+#include <board/si12t_touch.hpp>
+#include <M5Unified.h>
+#include <array>
+#include <cstring>
+#include <mutex>
+
+namespace stackchan::input {
+namespace {
+class Device final : public Port {
+    static constexpr unsigned capacity = 32;
+    board::Si12tTouch* panel_;
+    sc_input_caps caps_{};
+    std::mutex mutex_;
+    sc_panel_config config_{50,3,0,3};
+    sc_panel_sample sample_{};
+    PanelRecognizer gestures_;
+    MotionRecognizer motions_;
+    std::array<sc_input_event, capacity> events_{};
+    unsigned count_{}, head_{}, interests_{}, running_{SC_TOUCH_PANEL};
+    bool wake_{}, powerDown_{};
+    sc_input_counts counts_{};
+    uint32_t nextPower_{}, nextPanel_{}, nextImu_{};
+
+    void append(sc_input_event event) {
+        if (event.kind && (interests_ & event.kind) && count_ < capacity) {
+            events_[(head_ + count_) % capacity] = event;
+            ++count_;
+        }
+    }
+    void forget(unsigned kind) {
+        unsigned kept = 0;
+        for (unsigned i = 0; i < count_; ++i) {
+            const auto event = events_[(head_ + i) % capacity];
+            if (event.kind != kind) events_[(head_ + kept++) % capacity] = event;
+        }
+        count_ = kept;
+    }
+    static bool due(uint32_t ticks, uint32_t& next, uint32_t interval) {
+        if (next && int32_t(ticks - next) < 0) return false;
+        next = !next || ticks - next >= interval ? ticks + interval : next + interval;
+        return true;
+    }
+    void samplePanel(uint32_t ticks) {
+        std::array<uint8_t,3> registers{};
+        if (!m5::In_I2C.readRegister(panel_->address(), 0x10, registers.data(),
+                                     (config_.channels + 3) / 4, panel_->kI2cFreq)) return;
+        ++counts_.panel;
+        sample_.count = config_.channels;
+        for (unsigned i = 0; i < sample_.count; ++i)
+            sample_.channels[i] = (registers[i / 4] >> (2 * (i % 4))) & 3;
+        append(gestures_.update(sample_, ticks));
+    }
+    bool sensitivity(unsigned type, unsigned level) {
+        const uint8_t value = ((type << 3) | level) * 0x11;
+        for (uint8_t reg = 0x02; reg <= 0x06; ++reg)
+            if (!m5::In_I2C.writeRegister8(panel_->address(), reg, value, panel_->kI2cFreq)) return false;
+        return true;
+    }
+public:
+    explicit Device(board::Board& board) : panel_(board.touch_sensor()) {
+        if (board.kind() == board::BoardKind::M5Base || board.kind() == board::BoardKind::TakaoBase) {
+            caps_.sources |= SC_BUTTON;
+            caps_.buttons = 1u << SC_BUTTON_POWER;
+        }
+        if (panel_) caps_.sources |= SC_TOUCH_PANEL;
+        if (M5.Imu.isEnabled()) caps_.sources |= SC_IMU;
+    }
+    void reset() override {
+        std::lock_guard bus(camera::boardBus());
+        std::lock_guard lock(mutex_);
+        if (panel_ && (config_.sensitivity_type || config_.sensitivity_level != 3)) sensitivity(0,3);
+        config_ = {50,3,0,3};
+        sample_ = {};
+        gestures_ = {};
+        motions_ = {};
+        running_ = SC_TOUCH_PANEL;
+        interests_ = count_ = head_ = 0;
+        wake_ = powerDown_ = false;
+    }
+    bool pending() override {
+        std::lock_guard lock(mutex_);
+        wake_ = false;
+        return count_ != 0;
+    }
+    void retryWake() override {
+        std::lock_guard lock(mutex_);
+        wake_ = false;
+    }
+    bool poll(uint32_t ticks) override {
+        std::lock_guard bus(camera::boardBus());
+        std::lock_guard lock(mutex_);
+        if ((caps_.sources & SC_BUTTON) && due(ticks, nextPower_, 100)) {
+            const bool down = M5.Power.getKeyState() != 0;
+            ++counts_.buttons;
+            if (down != powerDown_) {
+                powerDown_ = down;
+                sc_input_event event{};
+                event.kind = SC_BUTTON;
+                event.code = SC_BUTTON_POWER;
+                event.ticks = ticks;
+                event.pressed = down;
+                append(event);
+            }
+        }
+        if (panel_ && (running_ & SC_TOUCH_PANEL) && due(ticks, nextPanel_, config_.interval_ms))
+            samplePanel(ticks);
+        if ((running_ & SC_IMU) && due(ticks, nextImu_, 100)) {
+            float x, y, z;
+            if (M5.Imu.getAccel(&x, &y, &z)) {
+                ++counts_.imu;
+                constexpr float gravity = 9.80665f;
+                append(motions_.update(z * gravity, x * gravity, y * gravity, ticks));
+            }
+        }
+        if (!count_ || wake_) return false;
+        wake_ = true;
+        return true;
+    }
+    sc_status call(unsigned op, uint8_t* data, uint32_t size) override {
+        if (op == SC_INPUT_CONFIGURE_PANEL) {
+            if (size != sizeof(sc_panel_config)) return SC_INVALID;
+            if (!panel_) return SC_UNAVAILABLE;
+            sc_panel_config cfg{};
+            std::memcpy(&cfg, data, size);
+            if (!cfg.channels || cfg.channels > 12 || !cfg.interval_ms || cfg.interval_ms > INT32_MAX ||
+                cfg.sensitivity_type > 1 || cfg.sensitivity_level > 7) return SC_INVALID;
+            std::lock_guard bus(camera::boardBus());
+            std::lock_guard lock(mutex_);
+            if (!sensitivity(cfg.sensitivity_type, cfg.sensitivity_level)) {
+                sensitivity(config_.sensitivity_type, config_.sensitivity_level);
+                return SC_IO;
+            }
+            config_ = cfg;
+            nextPanel_ = 0;
+            return SC_OK;
+        }
+        std::lock_guard lock(mutex_);
+        switch (op) {
+        case SC_INPUT_TEST_COUNTS:
+#if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
+            if (size != sizeof(counts_)) return SC_INVALID;
+            std::memcpy(data, &counts_, size);
+            return SC_OK;
+#else
+            return SC_UNAVAILABLE;
+#endif
+        case SC_INPUT_CAPS:
+            if (size != sizeof(caps_)) return SC_INVALID;
+            std::memcpy(data,&caps_,size);
+            return SC_OK;
+        case SC_INPUT_PANEL_SAMPLE:
+            if (size != sizeof(sample_)) return SC_INVALID;
+            if (!panel_) return SC_UNAVAILABLE;
+            std::memcpy(data,&sample_,size);
+            return SC_OK;
+        case SC_INPUT_NEXT: {
+            if (size != sizeof(sc_input_event)) return SC_INVALID;
+            sc_input_event event{};
+            if (count_) {
+                event = events_[head_];
+                head_ = (head_ + 1) % capacity;
+                --count_;
+            }
+            if (!count_) wake_ = false;
+            std::memcpy(data,&event,size);
+            return SC_OK;
+        }
+        case SC_INPUT_RUN:
+        case SC_INPUT_LISTEN: {
+            if (size != sizeof(sc_input_command)) return SC_INVALID;
+            sc_input_command command{};
+            std::memcpy(&command,data,size);
+            if (command.enabled > 1 || !(command.source == SC_BUTTON || command.source == SC_IMU ||
+                                         command.source == SC_TOUCH_PANEL)) return SC_INVALID;
+            if (!(caps_.sources & command.source)) return SC_UNAVAILABLE;
+            if (op == SC_INPUT_RUN && command.source == SC_BUTTON) return SC_INVALID;
+            unsigned& mask = op == SC_INPUT_RUN ? running_ : interests_;
+            if (command.enabled) mask |= command.source;
+            else { mask &= ~command.source; forget(command.source); }
+            return SC_OK;
+        }
+        default: return SC_INVALID;
+        }
+    }
+};
+}
+Port& device(board::Board& board) { static Device result(board); return result; }
+}

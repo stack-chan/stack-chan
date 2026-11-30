@@ -2,14 +2,16 @@
 
 移植元は `feat/mod-hand-prop-gestures` の `c8fc50f1`。43ディレクトリのうち、42件に実行用の入口があり、`provider-dialogues` は他の MOD が使うモジュール集である。
 
-2026年12月1日時点で、元の42件中38件を独立した `.scmod` にビルドできた。各 MOD の対応機能と実機試験の範囲を以下に示す。調べたローカルの初回・更新用 ZIP の同梱 MOD はどちらも `default-behavior.scmod` で、各 example をまとめた配布物は確認できていない。
+2026年12月1日時点で、元の42件中40件を独立した `.scmod` にビルドできた。各 MOD の対応機能と実機試験の範囲を以下に示す。調べたローカルの初回・更新用 ZIP の同梱 MOD はどちらも `default-behavior.scmod` で、各 example をまとめた配布物は確認できていない。
 
-## ビルドできた38件
+## ビルドできた40件
 
 PC 欄の「ゲスト」はビルドした WebAssembly の実行、「描画」はレンダラや画素の参照試験を表す。空欄相当の「未確認」は、この MOD を対象にした成功記録を確認できなかった範囲。実機の個別条件は[移植検証記録](port-status.md)にある。
 
 | 元 example | C++ パッケージ | PC で確認した範囲 | 実機で確認した範囲・残件 |
 |---|---|---|---|
+| chat_audioio | chat_audioio | OpenAI Realtime worker で接続・字幕・8 kHz PCMA マイク・24 kHz PCM 出力・ツール呼び出しを実ゲストで確認。残りの worker の対応は進行中 | 実機・各プロバイダとの接続は未確認 |
+| codex_voice | codex_voice | USB EVENT 対向、通常ゲスト、Drawer と頭部スワイプからの開始・停止、要求 ID を保つ再試行、古い応答の棄却を確認 | 実 Dock の音声・承認・タスク表示および終了時の停止再試行は未確認 |
 | chatgpt | chatgpt | 実ゲストと模擬 WebSocket ピアで、文字起こしの入力、返答の文分割・送信順、実辞書による音声合成、失敗後の再受付、A/B/C ボタンと視線を確認 | COM12 の実 WebSocket で text／binary の3入力を受信。ローカル Responses の503後に次ターンが成功し、失敗行を含む履歴と4文の辞書音声を照合。全4文でアンダーラン0。外部プロバイダは未確認。[試験方法と実測](chatgpt_hil/README.md) |
 | cheerup_ble_lite | cheerup_ble_lite | 実ゲストで原版 WAV の PCM と接続・切断・後片付け | COM6 の実 BLE 書込で表情が切り替わり、3回の歓声すべてで音声アンダーラン0。サーボは無効。[測定結果](../packages/mediapipe_ble/README.md) |
 | cheerup_ws | cheerup_ws | ローカルの WebSocket と実ゲストで姿勢の補間、表情、歓声 PCM、正常・異常切断後の再接続と解放を確認。サーボが利用できない場合も表情と歓声を確認 | COM12の実WebSocketで3回再生し、すべて音声アンダーラン0。LCDの表情と再接続を確認。サーボは無効。[ビルド・検証手順](../packages/cheerup_ws/README.md) |
@@ -51,15 +53,13 @@ PC 欄の「ゲスト」はビルドした WebAssembly の実行、「描画」�
 
 ビルド手順は [SDK のパッケージツール](../tools/mod.py)にある。`media_player` はパッケージ付属の `build.py` で URL を指定し、`minimal_voice` と `voice_path_check` は [サービス接続先を定めるビルダー](../packages/https_pcm/build.py)を使う。`podcast` は `packages/podcast/xml/yxml.c` もリンクする。ビルド成果物とシリアルポートのポート名だけでは操作成功を判定していない。
 
-## 通常ゲストが未統合の4件
+## 通常ゲストが未統合の2件
 
 各行とも配布用ゲストの PC・実機完了は未確認。試作や下位機能で確認できる範囲を併記する。
 
 | 元 example | 現在の境界・残件 |
 |---|---|
-| ai_stackchan | PTT と会話履歴を扱う元 MOD が未統合。LAN 会話は別 MOD |
-| chat_audioio | 顔と画面表示の試作あり。ChatAudioIO の worker、音声入出力と接続状態を含む通常 MOD は未統合 |
-| codex_voice | 専用の接続・返答・中断処理を含む通常 MOD が未統合 |
+| ai_stackchan | 顔の PTT ボタンは COM12 で確認済み。会話履歴を含む元 MOD の統合は進行中 |
 | openai_live_webrtc | シグナリング・音声トランスポートの試作あり。実サービス・実音声を含む通常 MOD は未統合 |
 
 `provider-dialogues` の manifest が登録するのは `example-text-turn`。起動フックは持たず、`chatgpt` と `ai_stackchan_api` の経路で検証する。
@@ -89,3 +89,7 @@ LAN 内の HTTP サーバーから 44.1 kHz・128 kbps の MP3 を実時間配�
 同じ COM12 で `media_player` の Podcast 画像を検証した。LAN の試験サーバーが RSS を相対 URL へ 302 転送し、第1話の画像には 404 を返した。MiniApp は転送後の RSS を基準に番組画像を取得し、そこからの 302 を経て 320×160 の赤い JPEG を表示した。64×64 の表示枠の中心 (40,84) は RGB565 の `f800`、上端側 (40,55) と下端側 (40,110) は `0000` だった。
 
 第2話の赤い JPEG の先頭16バイトを送ったところで応答を保留し、画面から第3話を選んで旧応答を再開した。第3話の青い画像は中心が `001f` となり、上端側の `0000` を確認した後も中心は `001f` を保った。AppBar から顔へ戻る操作を確認した。外部番組や公開 HTTPS 配信元はこの試験に含めていない。[Podcast 画像の実機試験](podcast_artwork_cores3.py)
+
+### 顔の「押して話す」ボタン
+
+COM12 の CoreS3 で、サーボ無効のホストとボタン試験用 MOD を使い、USB からタッチを入力した。(88,168) を原点とする 144×40 の LCD 転送領域を検査した。RGB565 の CRC32 は通常時が `2371fd37`、押下時が `431a5f2d` で、いずれも原版の XS/Piu キャプチャと一致した。白文字の画素 (141,182) を確認した。枠外へ移動している間は押下色と MOD の happy 表情が続き、枠外で指を離すと通常色と neutral 表情に戻った。背景をタップしても状態を保った。この試験は録音や音声プロバイダーを起動しない。[顔の PTT ボタンの実機試験](face_button_cores3.py)

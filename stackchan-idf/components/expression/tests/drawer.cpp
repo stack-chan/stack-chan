@@ -100,6 +100,29 @@ static void testCanvas() {
     }
 }
 
+static void testMiniAppWidgets() {
+    DrawerModel menu;
+    const sc_mini_app app{37, "media", "Media", 1, 0};
+    assert(menu.registerMiniApp(&app, sizeof(app)));
+    sc_mini_app_view view{};
+    assert(!menu.setMain(view, 37));
+    menu.openMiniAppLauncher();
+    menu.touchBegin(100, 74);
+    assert(menu.touchEnd(100, 74).event == SC_MINI_APP_CREATE_BASE + 37);
+    assert(!menu.setMain(view, 36));
+    assert(menu.setMain(view, 37));
+    const auto original = view.handle;
+    assert(menu.snapshot().screen == ScreenKind::app && menu.activeMiniApp() == 37);
+    sc_widget root{original, 0, 0, SC_WIDGET_CONTAINER, 0xffff, {0, 0, 320, 196}, {}};
+    assert(menu.createWidget(root) == SC_OK);
+    assert(menu.setMain(view, 37) && view.handle != original);
+    root.id = 0;
+    assert(menu.createWidget(root) == SC_INVALID);
+    menu.touchBegin(22, 22);
+    assert(menu.touchEnd(22, 22).event == SC_MINI_APP_DISPOSE_BASE + 37);
+    assert(!menu.currentMain() && !menu.activeMiniApp() && menu.snapshot().screen == ScreenKind::face);
+}
+
 static void projectDrawer(DrawerModel& menu, int value, int target, unsigned now) {
     stackchan::animation::Command command;
     unsigned slot = 0;
@@ -147,6 +170,7 @@ int main() {
     test::drawerKindsPixels(kinds);
     testDrawerTransition();
     testCanvas();
+    testMiniAppWidgets();
     DrawerModel menu;
     sc_drawer_button one{10, "one", "Volume", "volume"}, two{20, "two", "戻る", "back"};
     assert(menu.addDrawerButton(&one, sizeof(one)));

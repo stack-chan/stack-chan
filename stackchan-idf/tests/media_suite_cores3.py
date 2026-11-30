@@ -69,6 +69,11 @@ with (
     def face():
         c.tap(100, 120, media.FACE)
 
+    def pixel(x, y, color):
+        mark = len(c.lines)
+        port.write(f"watch {x} {y}\n".encode("ascii"))
+        c.wait(rf"ui-pixel: presented x={x} y={y} rgb565={color:04x}\b", start=mark)
+
     def enter(app):
         c.tap(254, 22, r"ui-lcd: presented screen=1")
         c.tap(120, 74 if app == "podcast" else 112, rf"screen=2 .*id={app}\b")
@@ -95,11 +100,13 @@ with (
     face()
     volume(3)
     enter("web-radio")
+    pixel(245, 220, 0x9517)
     c.tap(50, 217)
     feed.progress(media.STATION, minimum=32768)
     mark = len(c.lines)
     c.tap(215, 217)
     assert report(mark, "mute preset")[2] == 0
+    pixel(80, 217, 0xFFFF)
     c.tap(50, 217)
     run = feed.progress(media.STATION, 1, 32768)
     back()
@@ -110,26 +117,24 @@ with (
     assert not any(re.search(media.RELEASE, line) for line in c.lines[mark:])
     enter("podcast")
     feed.progress("/feed.xml", minimum=len(feed.rss))
-    for attempt in range(10):
-        attempt_mark = len(c.lines)
-        c.tap(70, 107)
-        try:
-            c.wait(r"view=Episode 1", timeout=1, start=attempt_mark)
-            break
-        except TimeoutError:
-            if attempt == 9:
-                raise
-    c.tap(70, 65)
+    pixel(85, 90, 0xE75E)
+    c.tap(150, 107)
+    pixel(5, 90, 0xE75E)
+    c.tap(70, 95)
+    pixel(80, 217, 0xFFFF)
     assert len(feed.streams[media.STATION]) == 2
     assert not any(re.search(media.RELEASE, line) for line in c.lines[mark:])
     mark = len(c.lines)
-    c.tap(50, 143)
+    c.tap(50, 217)
     assert report(mark, "radio to podcast after active 0 to 100 percent")[2] > 0
     track = feed.progress(media.TRACK, minimum=32768)
     back()
     enter("web-radio")
+    pixel(245, 220, 0x9517)
     c.tap(80, 80)
-    c.tap(80, 120)
+    pixel(5, 124, 0xE75E)
+    c.tap(80, 130)
+    pixel(80, 217, 0xFFFF)
     assert len(feed.streams[media.SECOND_STATION]) == 0
     before = track.sent
     feed.progress(media.TRACK, minimum=before + 8192)

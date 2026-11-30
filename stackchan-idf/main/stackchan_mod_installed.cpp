@@ -873,6 +873,7 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
     case SC_MAIN_CLOSE:
     case SC_MAIN_SHOW_FACE:
     case SC_MAIN_OPEN:
+    case SC_MINI_APP_OPEN_WIDGETS:
     case SC_MAIN_TEXT:
     case SC_MAIN_CANVAS:
     case SC_MAIN_SPRITE: {
@@ -887,13 +888,18 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
         } else if (op==SC_MAIN_SHOW_FACE) {
             if (size) return SC_INVALID;
             if (!disposingApp_) ctx_.drawer->exitMiniApp();
-        } else if (op==SC_MAIN_TEXT || op==SC_MAIN_OPEN) {
+        } else if (op == SC_MAIN_TEXT || op == SC_MAIN_OPEN || op == SC_MINI_APP_OPEN_WIDGETS) {
             sc_mini_app_view view;
             if (!read(data,size,view)) return SC_INVALID;
-            if (op==SC_MAIN_OPEN) {
-                if (!ctx_.drawer->setMain(view)) return SC_INVALID;
+            if (op != SC_MAIN_TEXT) {
+                const uint16_t app = op == SC_MINI_APP_OPEN_WIDGETS ? guestMiniApp_ : 0;
+                if (op == SC_MINI_APP_OPEN_WIDGETS && (!app || app != view.handle))
+                    return SC_INVALID;
+                if (!ctx_.drawer->setMain(view, app))
+                    return SC_INVALID;
                 std::memcpy(data,&view,sizeof(view));
-            } else if (!ctx_.drawer->setMainText(view)) return SC_INVALID;
+            } else if (!ctx_.drawer->setMainText(view))
+                return SC_INVALID;
         } else {
             if (size<=sizeof(value)) return SC_INVALID;
             std::memcpy(&value,data,sizeof(value));

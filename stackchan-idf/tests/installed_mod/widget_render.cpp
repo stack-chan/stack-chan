@@ -22,12 +22,15 @@ void settingsFrame(const char* path, const char* locale, const char* output) {
     std::ifstream input(path, std::ios::binary);
     sc_widget node;
     bool password = false;
+    std::vector<sc_widget> flatButtons;
     while (input.read(reinterpret_cast<char*>(&node), sizeof(node))) {
         const auto id = node.id;
         password |= node.kind == SC_WIDGET_PASSWORD;
         node.session = screen.handle;
         node.id = 0;
         assert(model.createWidget(node) == SC_OK && node.id == id);
+        if (node.kind == SC_WIDGET_FLAT_BUTTON && node.bounds.width > 32)
+            flatButtons.push_back(node);
     }
     assert(input.eof() && !input.gcount());
     widgets::Display display;
@@ -38,6 +41,17 @@ void settingsFrame(const char* path, const char* locale, const char* output) {
             std::copy_n(s.pixels + y * s.stride, s.width, lcd.data() + (s.originY + y) * 320 + s.originX);
     };
     assert(display.draw(model, model.snapshot(), scratch.data(), sizeof(scratch), true, flush));
+    for (const auto& button : flatButtons) {
+        auto x = button.bounds.x + 8, y = button.bounds.y + 8;
+        using Drag = widgets::Display::Drag;
+        assert(display.button(screen.handle, x, y) == button.id);
+        display.buttonPointer(Drag::begin, x, y, true);
+        display.buttonPointer(Drag::move, x + 4, y + 8, true);
+        assert(display.buttonPointer(Drag::end, x + 4, y + 8, true) == button.id);
+        display.buttonPointer(Drag::begin, x, y, true);
+        display.buttonPointer(Drag::move, x + 5, y + 8, true);
+        assert(!display.buttonPointer(Drag::end, x, y, true));
+    }
     if (password) {
         std::this_thread::sleep_for(std::chrono::milliseconds(980));
         assert(display.draw(model, model.snapshot(), scratch.data(), sizeof(scratch), false, flush));

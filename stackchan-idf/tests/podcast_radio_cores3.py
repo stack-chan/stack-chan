@@ -190,6 +190,7 @@ class Console:
                     "ui-lcd:",
                     "ui-touch:",
                     "ui-panel:",
+                    "ui-pixel:",
                     "ui-heap:",
                     "voice-render: lease_us=",
                     "mod-boot:",

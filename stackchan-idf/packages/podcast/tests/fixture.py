@@ -1,14 +1,15 @@
 """Serve local MP3 and RSS fixtures or run both MODs in the metered Wasm3 host."""
 import argparse
-from functools import partial
 import http.server
 import json
 import os
-from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import threading
+import zlib
+from functools import partial
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -17,6 +18,11 @@ def main():
     parser.add_argument("--bind", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=0)
     parser.add_argument("--host", help="Run host integration executable (WSL/Linux)")
+    parser.add_argument(
+        "--renderer",
+        default=os.environ.get("STACKCHAN_MEDIA_RENDERER"),
+        help="installed_mod_test built with LVGL; compare four XS reference frames",
+    )
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()
     args.output.mkdir(exist_ok=True, parents=True)
@@ -92,11 +98,42 @@ def main():
             for package in ("podcast", "web_radio", "media_player"):
                 wasm = folder / f"{package}.wasm"
                 wasm.write_bytes((args.output/f"{package}.scmod").read_bytes()[20:])
-                subprocess.run([args.host, wasm, str(server.server_port), package], check=True, timeout=60)
+                for locale in ("en", "ja") if package == "media_player" else ("en",):
+                    env = os.environ.copy()
+                    env["STACKCHAN_MEDIA_LOCALE"] = locale
+                    if args.renderer:
+                        env["STACKCHAN_MEDIA_FRAMES"] = str(folder)
+                    subprocess.run(
+                        [args.host, wasm, str(server.server_port), package],
+                        check=True,
+                        timeout=60,
+                        env=env,
+                    )
+                    if package == "media_player" and args.renderer:
+                        compare_frames(args.renderer, folder, locale)
         finally:
             server.shutdown()
             server.server_close()
             worker.join()
+
+def compare_frames(renderer, folder, locale):
+    # Piu createPodcastView / createRadioView, original application content area of 320 x 196.
+    reference = {
+        "en": (0xC6238B50, 0xA92670A3, 0x777A7948, 0x43950E35),
+        "ja": (0x8412FDA0, 0x6A237C44, 0x3180332D, 0x687A41A5),
+    }
+    for name, expected in zip(
+        ("radio", "stations", "podcast", "episodes"), reference[locale], strict=True
+    ):
+        image = folder / (name + ".rgb565")
+        subprocess.run(
+            [renderer, "--settings-frame", folder / (name + ".nodes"), locale, image], check=True
+        )
+        data = image.read_bytes()
+        assert len(data) == 320 * 240 * 2
+        crc = zlib.crc32(data[320 * 44 * 2 :])
+        assert crc == expected, f"{locale} {name}: {crc:08x} != XS {expected:08x}"
+
 
 if __name__ == "__main__":
     main()

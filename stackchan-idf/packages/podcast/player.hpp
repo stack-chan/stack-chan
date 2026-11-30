@@ -202,6 +202,24 @@ Status pump(StackchanContext& ctx) {
     const auto delay = advance(ctx);
     return delay ? ctx.lifecycle.schedule(delay) : Status::ok({});
 }
+Status togglePlayback(StackchanContext& ctx) {
+    if (fetch != Fetch::ready || !feed.count)
+        return Status::ok({});
+    auto state = player.state();
+    Status action = Status::ok({});
+    if (state == media::State::paused)
+        action = player.resume();
+    else if (state == media::State::playing || state == media::State::buffering)
+        action = player.pause();
+    else {
+        player.stop();
+        auto& item = feed.items[episode];
+        action =
+            player.open({{item.url.bytes, item.url.used}, media::Mode::finite, false, double(item.seconds)});
+    }
+    playbackError = action.isErr();
+    return action.isOk() ? ctx.lifecycle.schedule(1) : action;
+}
 Status touch(StackchanContext& ctx, uint16_t x, uint16_t y) {
     if (y < 8)
         return Status::ok({});
@@ -245,23 +263,8 @@ Status touch(StackchanContext& ctx, uint16_t x, uint16_t y) {
         if (x >= 160) {
             player.stop();
             playbackError = false;
-        } else {
-            auto state = player.state();
-            Status action = Status::ok({});
-            if (state == media::State::paused)
-                action = player.resume();
-            else if (state == media::State::playing || state == media::State::buffering)
-                action = player.pause();
-            else {
-                player.stop();
-                auto& item = feed.items[episode];
-                action = player.open(
-                    {{item.url.bytes, item.url.used}, media::Mode::finite, false, double(item.seconds)});
-            }
-            playbackError = action.isErr();
-            if (action.isOk())
-                ctx.lifecycle.schedule(1);
-        }
+        } else
+            togglePlayback(ctx);
     } else if (row == 4 && feed.count && feed.items[episode].seconds && player.progress().seekable) {
         auto result = player.seek(double(x) * feed.items[episode].seconds / 319);
         if (result.isOk())

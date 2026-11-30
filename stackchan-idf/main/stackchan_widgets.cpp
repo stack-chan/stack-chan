@@ -41,6 +41,25 @@ void drawLevel(lv_event_t* event) {
         lv_draw_rect(layer, &fill, &bar);
     }
 }
+void drawStencil(lv_event_t* event) {
+    auto* obj = static_cast<lv_obj_t*>(lv_event_get_target(event));
+    const auto* node = static_cast<const sc_widget*>(lv_obj_get_user_data(obj));
+    lv_area_t area;
+    lv_obj_get_coords(obj, &area);
+    lv_draw_rect_dsc_t fill;
+    lv_draw_rect_dsc_init(&fill);
+    fill.bg_color = color(node->color);
+    auto* layer = lv_event_get_layer(event);
+    for (unsigned i = 0; i < sizeof(node->text); i += sizeof(sc_widget_span)) {
+        sc_widget_span span;
+        std::memcpy(&span, node->text + i, sizeof(span));
+        if (!span.width)
+            break;
+        lv_area_t box{area.x1 + span.x, area.y1 + span.y, area.x1 + span.x + span.width - 1,
+                      area.y1 + span.y + span.height - 1};
+        lv_draw_rect(layer, &fill, &box);
+    }
+}
 void updateLevel(lv_obj_t* obj, lv_obj_t* label, const sc_widget& row) {
     lv_obj_set_clickable(obj, row.color != 0);
     lv_obj_set_style_bg_color(obj, color(row.color ? 0x2125 : 0x1082), LV_PART_MAIN);
@@ -145,7 +164,7 @@ struct Display::Projection {
             const auto& n = tree.nodes[i];
             if (i < used) {
                 lv_obj_set_pos(objects[i], n.bounds.x, n.bounds.y);
-                if (n.kind == SC_WIDGET_SLIDER && dragged != n.id)
+                if ((sc_widget_is_slider(n.kind) || n.kind == SC_WIDGET_SEEK_DISABLED) && dragged != n.id)
                     slider::set(lv_obj_get_child(objects[i], 0), n.color);
                 if (labels[i] && std::strcmp(lv_label_get_text(labels[i]), n.text))
                     lv_label_set_text(labels[i], n.text);
@@ -183,6 +202,11 @@ struct Display::Projection {
                     label, n.kind == SC_WIDGET_LEFT_TEXT ? LV_TEXT_ALIGN_LEFT : LV_TEXT_ALIGN_CENTER,
                     LV_PART_MAIN);
                 lv_obj_center(label);
+                if (n.kind == SC_WIDGET_PARAGRAPH) {
+                    lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_WRAP);
+                    lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_LEFT, LV_PART_MAIN);
+                    lv_obj_align(label, LV_ALIGN_TOP_LEFT, 0, -1);
+                }
                 if (n.kind == SC_WIDGET_LEVEL_ROW) {
                     lv_obj_set_user_data(obj, &tree.nodes[i]);
                     lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_LEFT, LV_PART_MAIN);
@@ -193,6 +217,9 @@ struct Display::Projection {
             } else if (n.kind == SC_WIDGET_ICON) {
                 if (!addIcon(obj, n))
                     return false;
+            } else if (n.kind == SC_WIDGET_STENCIL) {
+                lv_obj_set_user_data(obj, &tree.nodes[i]);
+                lv_obj_add_event_cb(obj, drawStencil, LV_EVENT_DRAW_MAIN, nullptr);
             } else if (n.kind == SC_WIDGET_PASSWORD) {
                 keyNode = n.id;
                 field = lv_textarea_create(obj);
@@ -248,10 +275,11 @@ struct Display::Projection {
                         self.keyReady = true;
                     },
                     LV_EVENT_READY, this);
-            } else if (n.kind == SC_WIDGET_SLIDER) {
-                if (!slider::create(obj, n.bounds.width, n.color))
+            } else if (sc_widget_is_slider(n.kind) || n.kind == SC_WIDGET_SEEK_DISABLED) {
+                if (!slider::create(obj, n.bounds.width, n.color, n.kind != SC_WIDGET_SLIDER,
+                                    n.kind != SC_WIDGET_SEEK_DISABLED))
                     return false;
-                lv_obj_set_clickable(obj, true);
+                lv_obj_set_clickable(obj, n.kind != SC_WIDGET_SEEK_DISABLED);
                 lv_obj_set_user_data(obj, &tree.nodes[i]);
             } else {
                 lv_obj_set_style_bg_color(
@@ -263,6 +291,9 @@ struct Display::Projection {
                         return false;
                     lv_obj_set_clickable(obj, true);
                     lv_obj_set_user_data(obj, &tree.nodes[i]);
+                    if (n.kind == SC_WIDGET_FLAT_BUTTON)
+                        lv_obj_set_style_bg_color(obj, color(n.color == 0x231d ? 0x1a7b : 0xcebc),
+                                                  LV_STATE_PRESSED);
                     if (n.kind == SC_WIDGET_ACTION_BUTTON)
                         round_rect::install(obj, n.bounds.width, n.bounds.height);
                     if (n.kind == SC_WIDGET_PLAIN_BUTTON)
@@ -381,7 +412,8 @@ uint16_t Display::buttonPointer(Drag phase, int x, int y, bool enabled) {
         return 0;
     const auto kind = v.tree.nodes[id - 1].kind;
     const bool moved =
-        kind == SC_WIDGET_LEVEL_ROW
+        kind == SC_WIDGET_FLAT_BUTTON ? std::abs(x - v.pressX) + std::abs(y - v.pressY) > 12
+        : kind == SC_WIDGET_LEVEL_ROW
             ? std::abs(y - v.pressY) >= 8
             : kind != SC_WIDGET_BUTTON && (std::abs(x - v.pressX) > 8 || std::abs(y - v.pressY) > 8);
     if (phase == Drag::move && enabled && !moved)
@@ -409,7 +441,7 @@ uint32_t Display::slide(Drag phase, int x, int y, bool enabled) {
         lv_point_t p{x, y};
         auto obj = lv_indev_search_obj(v.root, &p);
         const auto* n = obj ? static_cast<const sc_widget*>(lv_obj_get_user_data(obj)) : nullptr;
-        if (n && n->kind == SC_WIDGET_SLIDER)
+        if (n && sc_widget_is_slider(n->kind))
             v.dragged = n->id;
     }
     if (!v.dragged)
@@ -417,7 +449,8 @@ uint32_t Display::slide(Drag phase, int x, int y, bool enabled) {
     auto obj = v.objects[v.dragged - 1];
     lv_area_t area;
     lv_obj_get_coords(obj, &area);
-    const int p = slider::percentAt(x - area.x1, lv_area_get_width(&area));
+    const int p = slider::percentAt(x - area.x1, lv_area_get_width(&area),
+                                    v.tree.nodes[v.dragged - 1].kind == SC_WIDGET_SEEK ? 8 : slider::inset);
     const unsigned id = v.dragged;
     if (phase == Drag::end)
         v.dragged = 0;

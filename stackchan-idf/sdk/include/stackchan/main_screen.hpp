@@ -33,7 +33,8 @@ struct MainScreenHandle {
     enum class ButtonAppearance : uint8_t {
         rounded = SC_WIDGET_ACTION_BUTTON,
         row = SC_WIDGET_ROW_BUTTON,
-        plain = SC_WIDGET_PLAIN_BUTTON
+        plain = SC_WIDGET_PLAIN_BUTTON,
+        flat = SC_WIDGET_FLAT_BUTTON
     };
     Result<WidgetHandle> actionButton(WidgetHandle parent, WidgetRect bounds,
                                       ButtonAppearance appearance = ButtonAppearance::rounded,
@@ -61,6 +62,16 @@ struct MainScreenHandle {
     Result<WidgetHandle> icon(WidgetHandle parent, WidgetRect bounds, Text name) const {
         return createNode(parent, bounds, SC_WIDGET_ICON, 0xffff, name);
     }
+    Result<WidgetHandle> paragraph(WidgetHandle parent, WidgetRect bounds, Text text, uint16_t ink) const {
+        return createNode(parent, bounds, SC_WIDGET_PARAGRAPH, ink, text);
+    }
+    template <size_t Count>
+    Result<WidgetHandle> stencil(WidgetHandle parent, WidgetRect bounds, uint16_t ink,
+                                 const sc_widget_span (&spans)[Count]) const {
+        static_assert(Count > 0 && Count <= 15);
+        return createNode(parent, bounds, SC_WIDGET_STENCIL, ink,
+                          {reinterpret_cast<const char*>(spans), sizeof(spans)});
+    }
     Result<WidgetHandle> levelRow(WidgetHandle parent, WidgetRect bounds) const {
         return createNode(parent, bounds, SC_WIDGET_LEVEL_ROW, 0, {});
     }
@@ -85,6 +96,10 @@ struct MainScreenHandle {
     }
     Result<WidgetHandle> slider(WidgetHandle parent, WidgetRect bounds, uint16_t percent) const {
         return createNode(parent, bounds, SC_WIDGET_SLIDER, percent, {});
+    }
+    Result<WidgetHandle> seekSlider(WidgetHandle parent, WidgetRect bounds, uint16_t percent,
+                                    bool enabled) const {
+        return createNode(parent, bounds, enabled ? SC_WIDGET_SEEK : SC_WIDGET_SEEK_DISABLED, percent, {});
     }
     Status setSlider(WidgetHandle node, uint16_t percent) const {
         if (node.session != session || !node.id || percent > 100)
@@ -188,13 +203,14 @@ inline void reconcileMain() {
         notifyMainClose(previous);
     }
 }
-inline Result<MainScreenHandle> openMain(MainScreen screen) {
+inline Result<MainScreenHandle> openMain(MainScreen screen, uint16_t app = 0) {
     if (mainShuttingDown) return Result<MainScreenHandle>::err(SC_UNAVAILABLE);
     sc_mini_app_view view{};
+    view.handle = app;
     if (screen.text.size>=sizeof(view.text) || (screen.text.size && !screen.text.data))
         return Result<MainScreenHandle>::err(SC_INVALID);
     copy(view.text,screen.text.data,screen.text.size);
-    auto result=call(SC_MAIN_OPEN,&view,sizeof(view));
+    auto result = call(app ? SC_MINI_APP_OPEN_WIDGETS : SC_MAIN_OPEN, &view, sizeof(view));
     if (result.isErr()) return Result<MainScreenHandle>::err(result.error());
     MainScreenHandle handle{view.handle};
     auto previous=mainScreen;

@@ -4,6 +4,8 @@ Build the two-player MOD from `stackchan-idf` with `python packages/media_player
 
 Podcast uses the existing C++ RSS reader and episode controls. WebRadio uses the eight stations from the standalone radio MOD. The combined MOD requires the secondary HTTP response channel for RSS. Artwork download and image display are pending.
 
+The Podcast and WebRadio players, episode list and station list use SDK widgets rendered by LVGL. To compare the English and Japanese layouts with the original XS frames, build `installed_mod_test` with `STACKCHAN_LVGL_SOURCE` and build the tests in `packages/podcast/tests`. Run the Podcast test suite with `STACKCHAN_MEDIA_RENDERER` set to the absolute path of that `installed_mod_test` executable. The comparison covers every pixel in the 320 × 196 application area beneath the AppBar.
+
 ## Single-source player
 
 From `stackchan-idf`, run `python prepare.py` to fetch the pinned dr_mp3 decoder. Build and flash the host with ESP-IDF. Build an independently replaceable MOD for an HTTP(S) URL that serves MP3 bytes directly.

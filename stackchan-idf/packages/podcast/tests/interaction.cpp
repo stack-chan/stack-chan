@@ -4,6 +4,7 @@
 #include "stackchan/localization_abi.h"
 #include "stackchan/mod_loader.hpp"
 #include "stackchan/preference_abi.h"
+#include "stackchan/widget_abi.h"
 #include "stackchan_mp3.hpp"
 #include <algorithm>
 #include <arpa/inet.h>
@@ -18,8 +19,13 @@
 
 namespace {
 struct Host {
+    uint32_t locale{SC_EN};
     Host* secondary{};
     std::vector<std::string> apps;
+    std::vector<sc_widget> widgets;
+    uint32_t mainSession{};
+    bool widgetTimer{};
+
     std::string volume{"0.35"}, volumeTitle;
     unsigned saved{}, looks{}, torques{};
     uint64_t clockUs{};
@@ -98,9 +104,35 @@ struct Host {
 int32_t call(void* state,uint32_t op,uint8_t* bytes,uint32_t size) {
     auto& h=*static_cast<Host*>(state);
     switch (op) {
+    case SC_MINI_APP_OPEN_WIDGETS: {
+        sc_mini_app_view v;
+        memcpy(&v, bytes, sizeof(v));
+        assert(v.handle == 1 || v.handle == 2);
+        v.handle = ++h.mainSession;
+        memcpy(bytes, &v, sizeof(v));
+        h.widgets.clear();
+        return SC_OK;
+    }
+    case SC_MAIN_CURRENT:
+        memcpy(bytes, &h.mainSession, 4);
+        return SC_OK;
+    case SC_WIDGET_SCHEDULE:
+        h.widgetTimer = true;
+        return SC_OK;
+    case SC_WIDGET_CREATE: {
+        sc_widget w;
+        memcpy(&w, bytes, sizeof(w));
+        assert(w.session == h.mainSession && h.widgets.size() < SC_WIDGET_LIMIT);
+        w.id = h.widgets.size() + 1;
+        h.widgets.push_back(w);
+        memcpy(bytes, &w, sizeof(w));
+        return SC_OK;
+    }
+    case SC_WIDGET_LABEL:
+    case SC_WIDGET_SLIDER_VALUE:
+        return SC_OK;
     case SC_LOCALE_GET: {
-        uint32_t locale = SC_EN;
-        memcpy(bytes, &locale, 4);
+        memcpy(bytes, &h.locale, sizeof(h.locale));
         return SC_OK;
     }
     case SC_LOCALIZE:
@@ -267,6 +299,9 @@ int main(int argc,char** argv) {
     std::ifstream input(argv[1],std::ios::binary);
     std::vector<uint8_t> wasm{std::istreambuf_iterator<char>(input),{}};
     Host host{};
+    const char* requestedLocale = std::getenv("STACKCHAN_MEDIA_LOCALE");
+    bool japanese = requestedLocale && std::strcmp(requestedLocale, "ja") == 0;
+    host.locale = japanese ? SC_JA : SC_EN;
     host.port = std::stoi(argv[2]);
     Host secondary{};
     secondary.port = host.port;
@@ -283,14 +318,49 @@ int main(int argc,char** argv) {
             host.advance(host.now + 2);
         event(SC_TIMER);
     };
-    auto tap=[&](unsigned x,unsigned y){event(SC_MINI_APP_TOUCH_BASE+(x<<8)+y);};
+    auto finishFrame = [&] {
+        while (host.widgetTimer) {
+            host.widgetTimer = false;
+            event(SC_WIDGET_TIMEOUT);
+        }
+    };
+    auto capture = [&](const char* name) {
+        finishFrame();
+        if (const char* dir = std::getenv("STACKCHAN_MEDIA_FRAMES")) {
+            std::ofstream file(std::string(dir) + "/" + name + ".nodes", std::ios::binary);
+            file.write(reinterpret_cast<const char*>(host.widgets.data()),
+                       host.widgets.size() * sizeof(sc_widget));
+            assert(file.good());
+        }
+    };
+    auto tap = [&](unsigned x, unsigned y) {
+        if (!suite) {
+            event(SC_MINI_APP_TOUCH_BASE + (x << 8) + y);
+            return;
+        }
+        finishFrame();
+        for (const auto& w : host.widgets) {
+            auto r = w.bounds;
+            if (sc_widget_is_button(w.kind) && int(x) >= r.x && int(x) < r.x + r.width && int(y) >= r.y &&
+                int(y) < r.y + r.height) {
+                const auto id = w.id;
+                event(SC_WIDGET_TAP_BASE + id);
+                return;
+            }
+        }
+        assert(false && "tap did not hit an enabled LVGL control");
+    };
     event(SC_LAUNCH);event(SC_CONTEXT_CREATED);
     if (suite) {
         assert((host.apps == std::vector<std::string>{"podcast", "web-radio"}));
         assert(host.paths.empty() && secondary.paths.empty() && !host.leased && !host.torques && !host.saved);
-        assert(host.volumeTitle == "Volume: 35%");
+        assert(host.volumeTitle == (japanese ? "音量: 35%" : "Volume: 35%"));
         event(SC_MINI_APP_CREATE_BASE + 2);
+        capture("radio");
         tap(40, 30);
+        capture("stations");
+        tap(260, 175);
+        tap(140, 175);
         tap(40, 76);
         assert(host.paths.empty());
         tap(40, 175);
@@ -300,8 +370,8 @@ int main(int argc,char** argv) {
         host.selection.action_id = 1;
         strcpy(host.selection.value, "1");
         event(SC_DRAWER_SELECTION_BASE + 1);
-        assert(host.volume == "1" && host.volumeTitle == "Volume: 100%" && host.paths.size() == 1 &&
-               host.leased);
+        assert(host.volume == "1" && host.volumeTitle == (japanese ? "音量: 100%" : "Volume: 100%") &&
+               host.paths.size() == 1 && host.leased);
         event(SC_DRAWER_ACTION_BASE + 2);
         assert(host.torque && host.looks == 1);
         host.clockUs = 4999999;
@@ -318,7 +388,13 @@ int main(int argc,char** argv) {
             tick();
         } while (secondary.http);
         assert(secondary.paths.back() == "/feed.xml" && host.leased && host.paths.size() == 1);
-        tap(40, 94);
+        capture("podcast");
+        tap(100, 55);
+        capture("episodes");
+        tap(260, 175);
+        tap(140, 175);
+        tap(100, 40);
+        tap(40, 175);
         while (host.paths.size() == 1 || !host.leased)
             tick();
         assert(host.paths.back() == "/episode1.mp3");

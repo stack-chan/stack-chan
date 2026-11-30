@@ -200,6 +200,9 @@ template<size_t W, size_t H> struct MiniAppSprite {
 #include "main_screen.hpp"
 namespace stackchan {
 struct MiniApps {
+    Result<MainScreenHandle> openWidgets(uint16_t app, MainScreen screen) const {
+        return app ? detail::openMain(screen, app) : Result<MainScreenHandle>::err(SC_INVALID);
+    }
     static constexpr uint16_t width = 320, height = 196;
     Status registerApp(const MiniAppDefinition& definition) const {
         return detail::write(SC_MINI_APP_REGISTER, definition);
@@ -651,8 +654,10 @@ inline sc_status dispatch(Mod mod, uint32_t event) {
     }
     if (event > SC_MINI_APP_CREATE_BASE && event <= SC_MINI_APP_CREATE_BASE + 65535)
         return mod.onMiniAppCreate ? mod.onMiniAppCreate(ctx, uint16_t(event - SC_MINI_APP_CREATE_BASE)).error() : SC_OK;
-    if (event > SC_MINI_APP_DISPOSE_BASE && event <= SC_MINI_APP_DISPOSE_BASE + 65535)
+    if (event > SC_MINI_APP_DISPOSE_BASE && event <= SC_MINI_APP_DISPOSE_BASE + 65535) {
+        detail::reconcileMain();
         return mod.onMiniAppDispose ? mod.onMiniAppDispose(ctx, uint16_t(event - SC_MINI_APP_DISPOSE_BASE)).error() : SC_OK;
+    }
     if (event > SC_DRAWER_ACTION_BASE && event <= SC_DRAWER_ACTION_BASE + 65535)
         return mod.onDrawerAction ? mod.onDrawerAction(ctx,uint16_t(event - SC_DRAWER_ACTION_BASE)).error() : SC_OK;
     switch (event) {

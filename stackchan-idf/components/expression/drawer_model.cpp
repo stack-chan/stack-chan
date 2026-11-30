@@ -551,11 +551,17 @@ bool DrawerModel::updateCallbackCanvas(CanvasCallback &callback, bool sprite, co
     return accepted;
 }
 bool DrawerModel::setMain(sc_mini_app_view& view) {
+    return setMain(view, 0);
+}
+bool DrawerModel::setMain(sc_mini_app_view& view, uint16_t app) {
     if (!validString(view.text,true,true)) return false;
     std::lock_guard guard(lock_);
     if (!nextMain_) return false;
+    if (app && (state_.screen != ScreenKind::app || state_.activeHandle != app))
+        return false;
     returnToFace();
-    state_.screen = ScreenKind::main;
+    state_.screen = app ? ScreenKind::app : ScreenKind::main;
+    state_.activeHandle = app;
     state_.mainSession = nextMain_++;
     view.handle = state_.mainSession;
     state_.view = view;
@@ -596,7 +602,24 @@ void DrawerModel::applyAnimation(const sc_timeline_binding& target, int32_t valu
 int32_t DrawerModel::createWidget(sc_widget& n) {
     std::lock_guard guard(lock_);
     const bool background = n.kind == SC_WIDGET_SCREEN_BACKGROUND;
+    if (background && state_.activeHandle)
+        return SC_INVALID;
     const bool icon = n.kind == SC_WIDGET_ICON;
+    const bool stencil = n.kind == SC_WIDGET_STENCIL;
+    const bool seek = n.kind == SC_WIDGET_SEEK || n.kind == SC_WIDGET_SEEK_DISABLED;
+    if (seek && (n.color > 100 || n.bounds.width <= 16 || n.bounds.height < 22))
+        return SC_INVALID;
+    if (stencil) {
+        for (unsigned offset = 0; offset < sizeof(n.text); offset += sizeof(sc_widget_span)) {
+            sc_widget_span span;
+            std::memcpy(&span, n.text + offset, sizeof(span));
+            if (!span.width)
+                break;
+            if (!span.height || span.x + span.width > n.bounds.width ||
+                span.y + span.height > n.bounds.height || offset == sizeof(n.text) - sizeof(span))
+                return SC_INVALID;
+        }
+    }
     const bool label = sc_widget_is_label(n.kind);
     const bool levelRow = n.kind == SC_WIDGET_LEVEL_ROW;
     if (levelRow && (n.color > 4 || n.bounds.width < 54 || n.bounds.height < 30))
@@ -605,14 +628,16 @@ int32_t DrawerModel::createWidget(sc_widget& n) {
         (widgets_ || n.parent || n.bounds.x || n.bounds.y || n.bounds.width != 320 || n.bounds.height != 240))
         return SC_INVALID;
     if (!n.session || n.session != state_.mainSession || n.id || n.kind < SC_WIDGET_CONTAINER ||
-        (n.kind > SC_WIDGET_PASSWORD && !sc_widget_is_button(n.kind) && !background && !label && !icon) ||
+        (n.kind > SC_WIDGET_PASSWORD && !sc_widget_is_button(n.kind) && !background && !label && !icon &&
+         !stencil && !seek) ||
         (n.kind == SC_WIDGET_SLIDER && (n.color > 100 || n.bounds.width <= 24)) || n.bounds.width <= 0 ||
         n.bounds.height <= 0 || n.bounds.width > 320 ||
-        n.bounds.height > (background || state_.fullScreen ? 240 : 196) || !validString(n.text, true, true))
+        n.bounds.height > (background || state_.fullScreen ? 240 : 196) ||
+        (!stencil && !validString(n.text, true, true)))
         return SC_INVALID;
     const bool namedIcon =
         icon || (n.kind >= SC_WIDGET_ACTION_BUTTON && n.kind <= SC_WIDGET_PLAIN_BUTTON && n.text[0]);
-    if (namedIcon ? !hasDrawerIcon(n.text) : (!label && !levelRow && n.text[0]))
+    if (namedIcon ? !hasDrawerIcon(n.text) : (!label && !levelRow && !stencil && n.text[0]))
         return SC_INVALID;
     const unsigned count = widgets_ ? widgets_->count : 0;
     if (n.parent > count || (n.parent && sc_widget_is_label(widgets_->nodes[n.parent - 1].kind)))
@@ -674,7 +699,7 @@ bool DrawerModel::setWidgetSlider(const sc_widget& n) {
     if (!widgets_ || n.session != state_.mainSession || !n.id || n.id > widgets_->count || n.color > 100)
         return false;
     auto& target = widgets_->nodes[n.id - 1];
-    if (target.kind != SC_WIDGET_SLIDER)
+    if (!sc_widget_is_slider(target.kind) && target.kind != SC_WIDGET_SEEK_DISABLED)
         return false;
     if (target.color != n.color) {
         target.color = n.color;
@@ -719,7 +744,7 @@ bool DrawerModel::trackingMain(uint32_t session) const {
 bool DrawerModel::widgetSlider(uint32_t session, uint16_t id) const {
     std::lock_guard guard(lock_);
     return widgets_ && session == state_.mainSession && id && id <= widgets_->count &&
-           widgets_->nodes[id - 1].kind == SC_WIDGET_SLIDER;
+           sc_widget_is_slider(widgets_->nodes[id - 1].kind);
 }
 bool DrawerModel::updatePassword(uint32_t session, uint16_t id, const char* value) {
     std::lock_guard guard(lock_);
@@ -835,7 +860,9 @@ DrawerHit DrawerModel::touchBegin(int x,int y) {
     downX_ = x;
     downY_ = y;
     downId_ = 0;
-    if (downTarget_ == Target::content || downTarget_ == Target::back)
+    if (downTarget_ == Target::back)
+        downId_ = state_.activeHandle;
+    else if (downTarget_ == Target::content)
         downId_ = state_.mainSession ? state_.mainSession : state_.activeHandle;
     scrollStart_ = downTarget_ == Target::launcher ? state_.listScroll : state_.scroll;
     if (downTarget_ == Target::launcher) {

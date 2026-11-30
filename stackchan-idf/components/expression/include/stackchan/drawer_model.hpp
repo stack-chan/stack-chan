@@ -132,6 +132,7 @@ class DrawerModel {
     bool updateCallbackCanvas(CanvasCallback &callback, bool sprite, const void *data, size_t size);
     void openMiniAppLauncher();
     bool setMain(sc_mini_app_view& view);
+    bool setMain(sc_mini_app_view& view, uint16_t app);
     bool setMainText(const sc_mini_app_view& view);
     void closeMain(uint32_t session);
     uint32_t currentMain() const;

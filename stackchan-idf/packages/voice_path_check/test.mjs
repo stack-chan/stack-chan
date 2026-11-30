@@ -13,9 +13,12 @@ async function fixture() {
         const data = new DataView(bytes.buffer, ptr, len);
         switch (op) {
         case 8: data.setUint32(0, state.network, true); break;
-        case 11: assert.equal(state.audio, false); state.audio = true; break;
+        case 11:
+            assert.equal(data.getUint32(0, true), 2000);
+            assert.equal(data.getUint32(4, true), 128 * 1024);
+            assert.equal(state.audio, false); state.audio = true; break;
         case 12: state.input = Boolean(data.getUint32(0, true)); break;
-        case 13: assert.equal(data.getFloat32(0, true), 0.25); break;
+        case 13: assert.equal(data.getFloat32(0, true), Math.fround(Number(process.argv[4] ?? 0.25))); break;
         case 14:
             assert.ok(state.audio && state.input);
             assert.equal(data.getUint32(0, true), 16000);
@@ -117,7 +120,10 @@ for (const point of ["connect", "record", "/transcribe", "/respond", "/synthesiz
     f.action(1);
     f.tick();
     if (point === "timeout") {
-        f.now = 90000000n;
+        f.now = BigInt(process.argv[3] ?? 90000) * 1000n - 1n;
+        f.tick();
+        assert.equal(f.audio, true);
+        f.now++;
         f.tick();
     } else if (point === "connect") {
         f.action(2);

@@ -4,6 +4,12 @@ This installable MOD exercises push-to-talk on the CoreS3 microphone and speaker
 
 The implemented route uses `CascadedConversation` and `ConversationPipeline` with the HTTPS providers from [lan_dialogue](../lan_dialogue/README.md). The LAN service receives 16 kHz PCM for transcription, handles the model request, and streams the Windows TTS reply. Use the service origin and trust configuration described there. The original example's direct Whisper, OpenAI Responses or Chat Completions, OpenAI Speech, WebRTC delegation, WebSocket workers and XiaoZhi v1 routes are pending. USB audio belongs to the separate [usb_audio](../usb_audio/README.md) MOD.
 
+To configure the session deadline and the playback volume, save the settings below to `voice-path.json` and run `python packages/voice_path_check/build.py voice-path.json -o build/voice-path-check.scmod`. The deadline starts when **Start test** is pressed, including time spent waiting for Wi-Fi. It accepts 1,000–300,000 ms. Volume accepts 0–1. The media pipeline uses a 2,000 ms and 128 KiB upper bound.
+
+```json
+{"route":"lan","origin":"https://your-service.example","maxMs":90000,"volume":0.25}
+```
+
 From `stackchan-idf`, build the package with your service origin:
 
 ```sh

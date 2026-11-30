@@ -1,4 +1,5 @@
 #include "../lan_dialogue/providers.hpp"
+#include "settings.hpp"
 #include "stackchan/balloon.hpp"
 #include "stackchan/drawer.hpp"
 #include "stackchan/windows_tts.hpp"
@@ -13,9 +14,9 @@ inline void* operator new(size_t, void* address) noexcept {
 
 namespace {
 using namespace dialogue;
-constexpr DrawerButton controls[]{{1, "voice-path:start", "Start test", {}},
-                                  {2, "voice-path:stop", "Stop test", {}},
-                                  {3, "voice-path:ptt", "Record / Send", {}}};
+constexpr DrawerButton controls[]{{1, "voice-path:Start test", "Start test", {}},
+                                  {2, "voice-path:Stop test", "Stop test", {}},
+                                  {3, "voice-path:Record / Send", "Record / Send", {}}};
 Transport transport;
 int16_t recording[16000 * 8];
 LanStt stt(transport, recording);
@@ -58,6 +59,7 @@ Status stop(StackchanContext& ctx) {
     if (stage == Stage::idle)
         return Status::ok({});
     stage = Stage::idle;
+    ctx.lifecycle.cancelTimer();
     notify(ctx, "Audio test: closing");
     agent.closeResponse();
     bool uncertain = false;
@@ -113,7 +115,7 @@ Status action(StackchanContext& ctx, uint16_t id) {
     auto now = ctx.audio.speaker.runtime.timing();
     if (now.isErr())
         return failed(ctx, "Audio test: start failed: clock unavailable");
-    deadline = now.value().now_us + 90000000;
+    deadline = now.value().now_us + uint64_t(voice_path::maxMs) * 1000;
     stage = Stage::connect;
     notify(ctx, "Audio test: connecting");
     return arm(ctx);
@@ -131,9 +133,9 @@ Status advance(StackchanContext& ctx) {
             break;
         if (net.value() != NetworkState::connected)
             return Status::err(SC_IO);
-        pipeline = new (storage) Pipeline(
-            Pipeline::create({ctx.audio.microphone, ctx.audio.speaker, conversation, {750, 24000}, true}));
-        auto status = pipeline->setVolume(.25f);
+        pipeline = new (storage) Pipeline(Pipeline::create(
+            {ctx.audio.microphone, ctx.audio.speaker, conversation, voice_path::mediaBudget, true}));
+        auto status = pipeline->setVolume(voice_path::volume);
         if (status.isOk())
             status = pipeline->start();
         if (status.isErr())

@@ -9,21 +9,27 @@ using namespace chat_audioio;
 enum class Phase : uint8_t { offline, connecting, microphone, speaker };
 Phase phase = Phase::offline;
 ConversationWorker worker;
-AgentManagement management;
 Presentation screen;
 websocket::WorkerEvent<SC_WS_MESSAGE_LIMIT> event;
+AgentManagement management{event};
 PreferenceBuffer<4096> instructions;
 PreferenceBuffer<96> voice, model;
 PreferenceBuffer<256> type;
-web::Buffer<128> delayedCall;
+struct DeferredTone {
+    web::Buffer<128> call;
+    uint32_t due;
+};
+constexpr unsigned maxDeferredTones = 16;
+DeferredTone deferredTones[maxDeferredTones]{};
+unsigned toneHead{}, toneCount{};
 web::Buffer<512> argJson, callName, callId, result;
 voice::MonoPcm<320> capture{8000, {}};
-constexpr unsigned outputChunkBytes = 1920;
+constexpr unsigned submitMilliseconds = 80;
 unsigned batchOffset{}, batchSize{};
 unsigned pcmStart{}, pcmBytes{}, registered{}, callIndex{}, callBytes{}, silenceFrames{};
-voice::MonoPcm<960> silence{24000, {}};
+voice::MonoPcm<48000 * submitMilliseconds / 1000> silence{24000, {}};
 bool waiting{};
-uint32_t deadline{}, toneDue{}, nextLook{}, keepAliveAt{}, randomState = 7;
+uint32_t deadline{}, nextLook{}, keepAliveAt{}, randomState = 7;
 bool following{}, socketOwned{}, audioOwned{};
 template <size_t N>
 Text pref(const char* key, unsigned length, PreferenceBuffer<N>& out, Text fallback = {}) {
@@ -62,7 +68,7 @@ Status shutdownChat(StackchanContext& ctx) {
     batchOffset = batchSize = 0;
     pcmStart = pcmBytes = callBytes = callIndex = silenceFrames = 0;
     waiting = false;
-    delayedCall.clear();
+    toneHead = toneCount = 0;
     management.close(ctx.connectivity.http);
     if (socketOwned) {
         websocket::close();
@@ -202,11 +208,15 @@ Status tool(StackchanContext& ctx, Text message) {
         !decoded("name", callName) || (!worker.objectArgs() && !decoded("arguments", argJson)))
         return Status::err(SC_INVALID);
     if (eq(callName.text(), "playTone")) {
-        if (delayedCall.text().size)
-            return Status::err(SC_BUSY);
-        delayedCall.clear();
-        delayedCall.append(callId.text());
-        toneDue = now(ctx) + 3000;
+        if (toneCount == maxDeferredTones)
+            return Status::err(SC_LIMIT);
+        auto& tone = deferredTones[(toneHead + toneCount) % maxDeferredTones];
+        tone.call.clear();
+        tone.call.append(callId.text());
+        if (!tone.call.good())
+            return Status::err(SC_LIMIT);
+        tone.due = now(ctx) + 3000;
+        ++toneCount;
         return Status::ok({});
     }
     if (!eq(callName.text(), "set_emotion"))
@@ -392,15 +402,17 @@ Status advance(StackchanContext& ctx, uint32_t t) {
         socketOwned = status.isOk();
         return status;
     }
-    if (delayedCall.text().size && due(t, toneDue)) {
-        auto status = worker.function(delayedCall.text(), "playTone finished", true);
-        delayedCall.clear();
+    if (toneCount && due(t, deferredTones[toneHead].due)) {
+        auto status = worker.function(deferredTones[toneHead].call.text(), "playTone finished", true);
+        toneHead = (toneHead + 1) % maxDeferredTones;
+        --toneCount;
         if (status.isErr())
             return status;
     }
     if (waiting) {
         if (silenceFrames) {
-            auto n = silenceFrames > 960 ? 960 : silenceFrames;
+            auto limit = silence.sampleRate * submitMilliseconds / 1000;
+            auto n = silenceFrames > limit ? limit : silenceFrames;
             silenceFrames -= n;
             screen.outputLevel(0);
             return ctx.audio.speaker.write(silence, n);
@@ -443,7 +455,8 @@ Status advance(StackchanContext& ctx, uint32_t t) {
             return handle(ctx);
     }
     if (pcmBytes) {
-        unsigned n = pcmBytes > outputChunkBytes ? outputChunkBytes : pcmBytes;
+        const unsigned limit = worker.rateOut() * submitMilliseconds / 1000 * 2;
+        unsigned n = pcmBytes > limit ? limit : pcmBytes;
         auto* packed = reinterpret_cast<uint8_t*>(&event) + sizeof(event.header) + pcmStart - sizeof(sc_pcm);
         auto status = ctx.audio.speaker.writePacked(worker.rateOut(), packed, n + sizeof(sc_pcm));
         if (status.isOk()) {

@@ -318,6 +318,22 @@ int main(int argc, char** argv) {
     h.ms += 2990;
     tick();
     assert(h.sent[before].find("playTone finished") != std::string::npos);
+    for (const char* id : {"one", "two"}) {
+        h.frame(
+            std::string(
+                R"({"type":"response.output_item.done","item":{"type":"function_call","name":"playTone","call_id":")") +
+            id + R"(","arguments":"{}"}})");
+        tick();
+    }
+    auto startResults = h.sent.size();
+    h.ms += 3000;
+    tick(2);
+    assert(std::find_if(h.sent.begin() + startResults, h.sent.end(), [](const auto& text) {
+               return text.find(R"("call_id":"one")") != text.npos;
+           }) != h.sent.end());
+    assert(std::find_if(h.sent.begin() + startResults, h.sent.end(), [](const auto& text) {
+               return text.find(R"("call_id":"two")") != text.npos;
+           }) != h.sent.end());
     h.inbox->finish(false);
     tick();
     assert(!h.inbox && !h.audio && h.closes == 1);

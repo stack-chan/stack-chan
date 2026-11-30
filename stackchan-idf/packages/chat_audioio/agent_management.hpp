@@ -9,10 +9,8 @@ class AgentManagement {
     web::Buffer<128> id_;
     Http::Request<9216> request_{};
     Http::Chunk<1024> chunk_{};
-    struct Reply {
-        sc_chat_event header;
-        uint8_t bytes[SC_WS_MESSAGE_LIMIT];
-    } reply_{};
+    using Reply = websocket::WorkerEvent<SC_WS_MESSAGE_LIMIT>;
+    Reply& reply_;
     uint32_t used_{};
 
     bool safeId(Text id) const {
@@ -59,6 +57,7 @@ class AgentManagement {
     }
 
   public:
+    constexpr explicit AgentManagement(Reply& scratch) : reply_(scratch) {}
     bool active() const { return step_ != Step::idle; }
     Text id() const { return id_.text(); }
     void start(bool hume) {

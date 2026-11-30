@@ -135,4 +135,37 @@ void widgetRenderContract() {
         }
         assert(matched);
     }
+    drawer.closeMain(screen.handle);
+    assert(drawer.setMain(screen));
+    auto key = add(SC_WIDGET_PASSWORD, 0, {0, 56, 320, 140}, 0, "");
+    assert(display.draw(drawer, drawer.snapshot(), scratch.data(), sizeof(scratch), false, flush));
+    auto press = [&](int x, int y) {
+        uint16_t ready{};
+        assert(display.keyboardPointer(true, x, y, true, ready));
+        assert(display.keyboardPointer(false, x, y, true, ready));
+        return ready;
+    };
+    press(45, 94);
+    char privateText[65]{};
+    assert(drawer.takePassword(screen.handle, key.id, privateText) && privateText[0] && !privateText[1]);
+    assert(display.draw(drawer, drawer.snapshot(), scratch.data(), sizeof(scratch), false, flush));
+    const auto typed = lcd;
+    drawer.closeMain(screen.handle);
+    assert(!drawer.takePassword(screen.handle, key.id, privateText));
+    assert(drawer.setMain(screen));
+    key = add(SC_WIDGET_PASSWORD, 0, {0, 56, 320, 140}, 0, "");
+    assert(display.draw(drawer, drawer.snapshot(), scratch.data(), sizeof(scratch), false, flush));
+    press(76, 94);
+    assert(display.draw(drawer, drawer.snapshot(), scratch.data(), sizeof(scratch), false, flush));
+    assert(std::equal(typed.begin() + 320 * 56, typed.begin() + 320 * 82, lcd.begin() + 320 * 56));
+    assert(press(297, 181) == key.id);
+    assert(drawer.takePassword(screen.handle, key.id, privateText) && privateText[0] == 'w');
+    drawer.closeMain(screen.handle);
+    assert(drawer.setMain(screen));
+    key = add(SC_WIDGET_PASSWORD, 0, {0, 56, 320, 140}, 0, "");
+    assert(display.draw(drawer, drawer.snapshot(), scratch.data(), sizeof(scratch), false, flush));
+    for (unsigned i = 0; i < 10; ++i)
+        press(((7 + 4 * i) * 320 + 26) / 52, 94);
+    assert(drawer.takePassword(screen.handle, key.id, privateText) &&
+           !std::strcmp(privateText, "qwertyuiop"));
 }

@@ -4,7 +4,7 @@
 namespace default_behavior {
 using namespace stackchan;
 struct SettingsRows {
-    WidgetHandle volumeRow, zoneRow, languageRow, choices[3], back;
+    WidgetHandle wifiRow, volumeRow, zoneRow, languageRow, choices[3], back;
     unsigned next{};
     static constexpr Text menu[]{"settings.wifiTitle", "settings.volumeTitle", "settings.timezoneTitle",
                                  "settings.languageTitle"};
@@ -43,20 +43,21 @@ struct SettingsRows {
             const unsigned row = (step - 3) / 2;
             const int16_t height = languages ? 48 : 40;
             WidgetRect bounds{0, int16_t(36 + row * height), 320, height};
-            const bool enabled = languages || row > 0;
-            auto& button = languages ? choices[row] : row == 1 ? volumeRow : row == 2 ? zoneRow : languageRow;
+            auto& button = languages  ? choices[row]
+                           : row == 0 ? wifiRow
+                           : row == 1 ? volumeRow
+                           : row == 2 ? zoneRow
+                                      : languageRow;
             if ((step - 3) % 2 == 0) {
-                if (enabled) {
+                {
                     auto node = view.button({}, bounds, languages && row == selected ? 0xbdf7 : 0xef7d);
                     if (node.isErr())
                         return Status::err(node.error());
                     button = node.value();
                 }
             } else {
-                if (enabled)
-                    bounds.x = bounds.y = 0;
-                auto label = text(view, i18n, enabled ? button : WidgetHandle{}, bounds,
-                                  languages ? names[row] : menu[row], enabled ? 0x1082 : 0x630c);
+                bounds.x = bounds.y = 0;
+                auto label = text(view, i18n, button, bounds, languages ? names[row] : menu[row], 0x1082);
                 if (label.isErr())
                     return label;
             }

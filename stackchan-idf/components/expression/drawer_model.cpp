@@ -286,6 +286,7 @@ void DrawerModel::returnToFace() {
     timelines.invalidateScreen(state_.mainSession);
     state_.mainSession = 0;
     state_.widgetRevision = 0;
+    password_.reset();
     widgets_.reset();
     state_.screen = ScreenKind::face;
     if (state_.opened)
@@ -471,7 +472,7 @@ void DrawerModel::applyAnimation(const sc_timeline_binding& target, int32_t valu
 int32_t DrawerModel::createWidget(sc_widget& n) {
     std::lock_guard guard(lock_);
     if (!n.session || n.session != state_.mainSession || n.id || n.kind < SC_WIDGET_CONTAINER ||
-        n.kind > SC_WIDGET_SCROLL_REGION ||
+        (n.kind > SC_WIDGET_SCROLL_REGION && n.kind != SC_WIDGET_PASSWORD) ||
         (n.kind == SC_WIDGET_SLIDER && (n.color > 100 || n.bounds.width <= 24)) || n.bounds.width <= 0 ||
         n.bounds.height <= 0 || n.bounds.width > 320 || n.bounds.height > 196 ||
         !validString(n.text, true, true) || (n.kind != SC_WIDGET_TEXT && n.text[0]))
@@ -485,6 +486,14 @@ int32_t DrawerModel::createWidget(sc_widget& n) {
         widgets_.reset(new (std::nothrow) WidgetTree);
     if (!widgets_)
         return SC_LIMIT;
+    if (n.kind == SC_WIDGET_PASSWORD) {
+        if (password_ || n.bounds.width < 160 || n.bounds.height < 90)
+            return SC_INVALID;
+        password_.reset(new (std::nothrow) Password);
+        if (!password_)
+            return SC_LIMIT;
+        password_->node = uint16_t(count + 1);
+    }
     n.id = uint16_t(++widgets_->count);
     widgets_->nodes[count] = n;
     ++state_.widgetRevision;
@@ -534,10 +543,30 @@ bool DrawerModel::widgetSlider(uint32_t session, uint16_t id) const {
     return widgets_ && session == state_.mainSession && id && id <= widgets_->count &&
            widgets_->nodes[id - 1].kind == SC_WIDGET_SLIDER;
 }
+bool DrawerModel::updatePassword(uint32_t session, uint16_t id, const char* value) {
+    std::lock_guard guard(lock_);
+    if (!password_ || state_.mainSession != session || password_->node != id || !value)
+        return false;
+    auto size = std::strlen(value);
+    if (size > 64)
+        return false;
+    password_->clear();
+    std::memcpy(password_->bytes, value, size);
+    return true;
+}
+bool DrawerModel::takePassword(uint32_t session, uint16_t id, char (&out)[65]) {
+    std::lock_guard guard(lock_);
+    if (!password_ || state_.mainSession != session || password_->node != id)
+        return false;
+    std::memcpy(out, password_->bytes, sizeof(out));
+    password_->clear();
+    return true;
+}
 bool DrawerModel::widgetButton(uint32_t session, uint16_t id) const {
     std::lock_guard guard(lock_);
     return widgets_ && session == state_.mainSession && id && id <= widgets_->count &&
-           widgets_->nodes[id - 1].kind == SC_WIDGET_BUTTON;
+           (widgets_->nodes[id - 1].kind == SC_WIDGET_BUTTON ||
+            widgets_->nodes[id - 1].kind == SC_WIDGET_PASSWORD);
 }
 bool DrawerModel::setMainText(const sc_mini_app_view& view) {
     if (!validString(view.text,true,true)) return false;

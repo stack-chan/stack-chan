@@ -12,6 +12,7 @@ python "$IDF_PATH/tools/idf_tools.py" install esp-clang
 python -m pip install -r tools/requirements-quality.txt
 python prepare.py
 IDF_TOOLCHAIN=clang idf.py -B build/quality -DIDF_TOOLCHAIN=clang reconfigure
+IDF_TOOLCHAIN=clang idf.py -C tests/fixtures/wifi_softap -B "$PWD/build/quality/softap" -DIDF_TARGET=esp32s3 -DIDF_TOOLCHAIN=clang reconfigure
 cmake -S tests/installed_mod -B build/quality/native -G Ninja -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DSTACKCHAN_LVGL_SOURCE="$PWD/managed_components/lvgl__lvgl"
 python tools/quality.py --check-config
 python tools/tests/test_quality.py

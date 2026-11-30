@@ -5,6 +5,7 @@
 #include "settings.hpp"
 #include "stackchan/preferences.hpp"
 #include "volume_settings.hpp"
+#include "wifi_settings.hpp"
 #include "zone_settings.hpp"
 
 namespace {
@@ -28,7 +29,7 @@ enum Action : uint16_t {
 };
 // An 8-bit tag changes the guest instructions without shrinking the deployed package.
 // NOLINTNEXTLINE(performance-enum-size)
-enum class Screen : int32_t { none, splash, choice, preview, settings, languages, volume, timezones };
+enum class Screen : int32_t { none, splash, choice, preview, settings, languages, volume, timezones, wifi };
 constexpr DrawerButton buttons[3][12]{
     {
         {face, "toggleFace", "顔", ""},
@@ -85,6 +86,8 @@ Action choosing;
 SettingsRows settingsRows;
 VolumeSettings volumeSettings;
 ZoneSettings zones;
+WifiSettings wifiSettings;
+bool reopenWifi{};
 
 AudioTest audio;
 Reactions motion;
@@ -144,7 +147,13 @@ void closed(void*) {
     if (closing || switching || !robot)
         return;
 
-    if (previous == Screen::languages || previous == Screen::volume || previous == Screen::timezones) {
+    if (previous == Screen::wifi) {
+        if (wifiSettings.back() == WifiSettings::Action::remount)
+            reopenWifi = true;
+        else
+            openSettings = true;
+        robot->lifecycle.schedule(1);
+    } else if (previous == Screen::languages || previous == Screen::volume || previous == Screen::timezones) {
         openSettings = true;
         robot->lifecycle.schedule(1);
     } else if (previous == Screen::settings) {
@@ -179,6 +188,19 @@ Status show(Screen next, Text text) {
     if (next == Screen::settings || next == Screen::languages || next == Screen::volume) {
         hooks.onTap = settingsTap;
         hooks.onTimeout = drawSettings;
+    }
+    if (next == Screen::wifi) {
+        hooks.onTap = settingsTap;
+        hooks.onTimeout = [](void*, MainScreenHandle view) {
+            if (view.session == mounted.session && wifiSettings.tick(view, robot->i18n).isErr())
+                view.close();
+        };
+        hooks.onScroll = [](void*, MainScreenHandle view, int rows) {
+            if (view.session == mounted.session) {
+                wifiSettings.scroll(rows);
+                view.schedule(1);
+            }
+        };
     }
     if (next == Screen::timezones) {
         hooks.onTap = settingsTap;
@@ -221,10 +243,20 @@ Status settings(bool languages) {
         return view;
     settingsRows.next = 0;
     settingsRows.back = {};
+    settingsRows.wifiRow = {};
     settingsRows.volumeRow = {};
     settingsRows.languageRow = {};
     for (auto& choice : settingsRows.choices)
         choice = {};
+    return mounted.schedule(1);
+}
+Status wifiPage() {
+    auto r = show(Screen::wifi, {});
+    if (r.isErr()) {
+        wifiSettings.close();
+        return r;
+    }
+    wifiSettings.mount();
     return mounted.schedule(1);
 }
 void settingsTap(void*, MainScreenHandle view, WidgetHandle tapped) {
@@ -240,7 +272,25 @@ void settingsTap(void*, MainScreenHandle view, WidgetHandle tapped) {
         return;
     }
 
-    if (tapped.id == settingsRows.back.id) {
+    if (screen == Screen::wifi) {
+        switch (wifiSettings.tapped(view, tapped)) {
+        case WifiSettings::Action::remount:
+            wifiPage();
+            break;
+        case WifiSettings::Action::exit:
+            settings(false);
+            break;
+        case WifiSettings::Action::boot:
+            dismiss();
+            robot->lifecycle.schedule(1);
+            break;
+        case WifiSettings::Action::stay:
+            break;
+        }
+    } else if (screen == Screen::settings && tapped.id == settingsRows.wifiRow.id) {
+        if (wifiSettings.open())
+            wifiPage();
+    } else if (tapped.id == settingsRows.back.id) {
         view.close();
     } else if (screen == Screen::settings && tapped.id == settingsRows.volumeRow.id) {
         if (show(Screen::volume, {}).isOk())
@@ -523,6 +573,10 @@ constexpr Task tasks[]{processPanel,  processButtons, processMessages,
                        processCamera, processMotion,  processAudio};
 
 Status tick(StackchanContext& ctx) {
+    if (reopenWifi) {
+        reopenWifi = false;
+        return wifiPage();
+    }
     if (openSettings) {
         openSettings = false;
         return settings(false);
@@ -533,7 +587,7 @@ Status tick(StackchanContext& ctx) {
     }
     if (!booted) {
         if (screen != Screen::settings && screen != Screen::languages && screen != Screen::volume &&
-            screen != Screen::timezones)
+            screen != Screen::timezones && screen != Screen::wifi)
             return beginBoot();
         return Status::ok({});
     }
@@ -546,6 +600,7 @@ Status tick(StackchanContext& ctx) {
 }
 Status close(StackchanContext& ctx) {
     closing = true;
+    wifiSettings.close();
     releasePreview();
     ctx.lifecycle.cancelTimer();
     dismiss();

@@ -21,6 +21,7 @@ HEADERS = {".h", ".hh", ".hpp", ".hxx"}
 VENDORED = ROOT / "packages/podcast/xml"
 RUFF = "0.17.6"
 ESP_LLVM = "19.1.2"
+SOFTAP_FIXTURE = ROOT / "tests/fixtures/wifi_softap"
 
 
 def git(*args):
@@ -173,7 +174,7 @@ def is_guest(path):
 
 def is_hardware(path):
     rel = path.relative_to(ROOT)
-    return (
+    return path.is_relative_to(SOFTAP_FIXTURE) or (
         rel.parts[0] in ("components", "main", "mods", "optional", "extensions")
         and "tests" not in rel.parts
         and "test" not in path.stem
@@ -424,6 +425,8 @@ def main():
         database = (
             compilation_database(args.build_dir.resolve()) if any(map(is_hardware, cpp)) else {}
         )
+        if any(p.is_relative_to(SOFTAP_FIXTURE) for p in cpp):
+            database.update(compilation_database(args.build_dir.resolve() / "softap"))
         needs_native = any(
             path.suffix not in HEADERS and not is_guest(path) and not is_hardware(path)
             for path in cpp

@@ -35,6 +35,10 @@
 #endif
 
 using namespace stackchan;
+#if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
+#include "wifi_fixture.hpp"
+void stackchan_wifi_fixture(bool);
+#endif
 esp_err_t stackchan_start_network(std::atomic<NetworkState>&);
 
 namespace {
@@ -215,6 +219,28 @@ void renderTask(void* data) {
             } else if (xQueueReceive(testCoordinates, &command, 0) == pdTRUE) {
                 if (command.phase == TouchCommand::proof) {
                     proofRequested = true;
+                } else if (command.phase == TouchCommand::wifiFixture) {
+                    stackchan_wifi_fixture(command.x != 0);
+                    int visible = -1;
+                    bool password = false, named = false, offlineChoice = false, list = false;
+                    for (unsigned i = 0; const auto* node = widgetDisplay.presentedNode(i); ++i) {
+                        password |= node->kind == SC_WIDGET_PASSWORD;
+                        list |= node->kind == SC_WIDGET_SCROLL_REGION;
+                        offlineChoice |=
+                            node->kind == SC_WIDGET_BUTTON && node->bounds.x == 166 && node->bounds.y == 122;
+                        if (node->kind != SC_WIDGET_TEXT)
+                            continue;
+                        named |= !std::strcmp(node->text, stackchan::wifi::fixtureName);
+                        constexpr auto len = sizeof(stackchan::wifi::fixtureName) - 1;
+                        if (node->parent && !std::strncmp(node->text, stackchan::wifi::fixtureName, len) &&
+                            !std::strncmp(node->text + len, " (", 2)) {
+                            auto parent = widgetDisplay.presentedNode(node->parent - 1);
+                            if (parent)
+                                visible = parent->bounds.y / SC_WIDGET_SCROLL_PIXELS;
+                        }
+                    }
+                    ESP_LOGI("ui-wifi-fixture", "visible=%d password=%d list=%d offline=%d", visible,
+                             int(password && named), int(list), int(offlineChoice));
                 } else if (command.phase == TouchCommand::zone) {
                     if (command.x) {
                         testUtc = command.x == 1 ? 1704139200 : 0;
@@ -275,6 +301,7 @@ void renderTask(void* data) {
             waitForRelease = false;
         if (waitForRelease)
             down = false;
+        uint16_t keyConfirm = 0;
         if (down) {
             lastX = x;
             lastY = y;
@@ -297,7 +324,9 @@ void renderTask(void* data) {
             if (widgetDisplay.session()) {
                 auto phase = pressed ? widgets::Display::Drag::move : widgets::Display::Drag::begin;
                 uint32_t session = widgetDisplay.session();
-                auto slide = widgetDisplay.slide(phase, x, y - 44, drawer.trackingMain(session));
+                const bool enabled = drawer.trackingMain(session);
+                widgetDisplay.keyboardPointer(true, x, y - 44, enabled, keyConfirm);
+                auto slide = widgetDisplay.slide(phase, x, y - 44, enabled);
                 InputEvent input{slide, session};
                 if (slide && xQueueSend(inputs, &input, 0) != pdTRUE)
                     ESP_LOGW("stackchan", "UI event queue full");
@@ -308,7 +337,14 @@ void renderTask(void* data) {
             auto slide = slideSession ? widgetDisplay.slide(widgets::Display::Drag::end, lastX, lastY - 44,
                                                             drawer.trackingMain(slideSession))
                                       : 0;
+            bool keyTouch = widgetDisplay.keyboardPointer(false, lastX, lastY - 44,
+                                                          drawer.trackingMain(slideSession), keyConfirm);
             auto touch = drawer.touchEnd(lastX,lastY);
+            if (keyTouch) {
+                touch.consumed = true;
+                touch.event = keyConfirm ? SC_WIDGET_TAP_BASE + keyConfirm : 0;
+                touch.mainSession = slideSession;
+            }
             if (slide) {
                 touch.event = slide;
                 touch.mainSession = slideSession;
@@ -331,7 +367,8 @@ void renderTask(void* data) {
                     if (event && xQueueSend(inputs, &input, 0) != pdTRUE)
                     ESP_LOGW("stackchan", "UI event queue full");
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
-                ESP_LOGI("ui-touch","release x=%d y=%d event=%lu",lastX,lastY,(unsigned long)event);
+                if (!keyTouch)
+                    ESP_LOGI("ui-touch", "release x=%d y=%d event=%lu", lastX, lastY, (unsigned long)event);
 #endif
             }
         }

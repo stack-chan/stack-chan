@@ -8,6 +8,7 @@
 #include "stackchan/localization.hpp"
 #include "stackchan/mod_loader.hpp"
 #include "stackchan/volume.hpp"
+#include "stackchan/wifi_setup_abi.h"
 #include <cassert>
 #include <cstdio>
 #include <cstring>
@@ -24,6 +25,8 @@ struct Host {
         cameraClosed{}, motion{};
     uint32_t pendingScreen{};
     unsigned locale = SC_EN;
+    sc_wifi_status wifi{};
+    unsigned joins{};
     std::string savedLanguage, savedVolume, savedZone;
     bool busy{}, preview{}, leased{};
     unsigned previewFrames{}, previews{}, aborts{}, volumeWrites{};
@@ -43,6 +46,43 @@ struct Host {
         };
         auto text = [&] { return std::string(reinterpret_cast<const char*>(data), n); };
         switch (op) {
+        case SC_WIFI_OPEN:
+            wifi = {123, 1, SC_WIFI_IDLE, 0, 0};
+            number(wifi.handle);
+            break;
+        case SC_WIFI_READ:
+            assert(get() == wifi.handle);
+            std::memcpy(data, &wifi, sizeof(wifi));
+            break;
+        case SC_WIFI_SCAN:
+            wifi.state = SC_WIFI_SCANNING;
+            ++wifi.revision;
+            break;
+        case SC_WIFI_CANCEL:
+            wifi.state = SC_WIFI_IDLE;
+            ++wifi.revision;
+            break;
+        case SC_WIFI_ROW: {
+            auto& row = *reinterpret_cast<sc_wifi_row*>(data);
+            assert(row.revision == wifi.revision && row.index < 3);
+            std::snprintf(row.name, sizeof(row.name), "Fixture%u", unsigned(row.index));
+            row.secured = true;
+            row.signal = -52 - int(row.index);
+            break;
+        }
+        case SC_WIFI_CONNECT: {
+            const auto& join = *reinterpret_cast<sc_wifi_connect*>(data);
+            assert(join.index == 2 && join.screen == session &&
+                   nodes.at(join.keyboard - 1).kind == SC_WIDGET_PASSWORD);
+            ++joins;
+            ++wifi.revision;
+            wifi.state = SC_WIFI_CONNECTING;
+            break;
+        }
+        case SC_WIFI_CLOSE:
+            assert(get() == wifi.handle);
+            wifi.handle = 0;
+            break;
         case SC_MAIN_OPEN: {
             auto& view = *reinterpret_cast<sc_mini_app_view*>(data);
             session = view.handle = ++serial;
@@ -76,7 +116,7 @@ struct Host {
             break;
         case SC_WIDGET_SCHEDULE: {
             const auto& timer = *reinterpret_cast<const sc_widget_delay*>(data);
-            assert(timer.session == session && (timer.ms == 1 || timer.ms == 120));
+            assert(timer.session == session && (timer.ms == 1 || timer.ms == 120 || timer.ms == 200));
             if (timer.ms == 1)
                 pendingScreen = session;
             break;
@@ -341,6 +381,41 @@ int main(int argc, char** argv) {
     find("Time Zone");
     ticks(1);
     assert(h.actions.empty());
+    button("Wi-Fi Settings");
+    button("Scan");
+    button("Cancel");
+    button("Scan");
+    ++h.wifi.revision;
+    h.wifi.count = 3;
+    h.wifi.state = SC_WIFI_LIST;
+    run(SC_WIDGET_TIMEOUT);
+    find("Fixture0 (-52 dBm)");
+    find("Fixture1 (-53 dBm)");
+    run(SC_WIDGET_SCROLL_ZERO + 1);
+    button("Fixture2 (-54 dBm)");
+    find("Wi-Fi Password");
+    button("<");
+    assert(h.joins == 0);
+    button("Fixture2 (-54 dBm)");
+    button("OK");
+    assert(h.joins == 1);
+    button("Cancel");
+    button("Offline");
+    find("Clear and Start");
+    button("Cancel");
+    h.locale = SC_JA;
+    button("Offline");
+    find("保存済みのSSIDとパスワードを消去して");
+    find("オフラインで起動しますか？");
+    button("キャンセル");
+    h.locale = SC_ZH_CN;
+    button("オフライン");
+    find("清除已保存的SSID和密码");
+    find("并离线启动吗？");
+    button("取消");
+    h.locale = SC_EN;
+    button("<");
+    assert(!h.wifi.handle);
     button("Volume");
     find("Volume: 50%");
     auto slider = [&](unsigned percent, bool release) {

@@ -22,6 +22,7 @@ class Display {
     }
     enum class Drag : uint8_t { begin, move, end };
     uint32_t slide(Drag, int x, int y, bool enabled);
+    bool keyboardPointer(bool down, int x, int y, bool enabled, uint16_t& confirm);
     uint16_t button(uint32_t session, int x, int y) const;
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
     const sc_widget* presentedNode(unsigned index) const;

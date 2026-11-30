@@ -1,6 +1,7 @@
 #include "stackchan_mod_installed.hpp"
 #include "../sdk/include/stackchan/localization_abi.h"
 #include "../sdk/include/stackchan/units_abi.h"
+#include "../sdk/include/stackchan/wifi_setup_abi.h"
 #include "gaze_tracking.hpp"
 #include "stackchan/balloon_model.hpp"
 #include "stackchan/drawer_model.hpp"
@@ -26,6 +27,10 @@ int32_t stackchan_preference_call(uint32_t op, uint8_t *data, uint32_t size);
 #include <freertos/task.h>
 #endif
 
+#ifdef ESP_PLATFORM
+int32_t stackchan_wifi_call(uint32_t, uint8_t*, uint32_t, const char*, size_t);
+void stackchan_wifi_close();
+#endif
 using namespace stackchan;
 namespace {
 // Ready, reject and recovery are installer records even when a MOD silences the ESP logger.
@@ -238,6 +243,7 @@ void InstalledMod::release(bool discardPlayback) {
         ctx_.drawer->timelines.disposeOwner(animation::Owner::mod);
 #ifdef ESP_PLATFORM
     stackchan::usb::closeDock();
+    stackchan_wifi_close();
 #endif
     widgetTimer_.reset();
     widgetTimerSession_ = 0;
@@ -350,6 +356,27 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
         ctx_.drawer->setLocale(expression::normalizeLocale(text));
         return SC_OK;
 #ifdef ESP_PLATFORM
+    case SC_WIFI_OPEN:
+    case SC_WIFI_READ:
+    case SC_WIFI_ROW:
+    case SC_WIFI_SCAN:
+    case SC_WIFI_CANCEL:
+    case SC_WIFI_OFFLINE:
+    case SC_WIFI_CLOSE:
+        return stackchan_wifi_call(op, data, size, nullptr, 0);
+    case SC_WIFI_CONNECT: {
+        sc_wifi_connect r;
+        if (!read(data, size, r) || r.reserved || (bool(r.screen) != bool(r.keyboard)))
+            return SC_INVALID;
+        char secret[65]{};
+        if (r.keyboard && (!ctx_.drawer || !ctx_.drawer->takePassword(r.screen, r.keyboard, secret)))
+            return SC_INVALID;
+        int result = stackchan_wifi_call(op, data, size, secret, std::strlen(secret));
+        volatile char* wipe = secret;
+        for (unsigned i = 0; i < sizeof(secret); ++i)
+            wipe[i] = 0;
+        return result;
+    }
     case SC_PREF_GET: case SC_PREF_SET: case SC_PREF_DELETE: case SC_PREF_KEYS:
         return stackchan_preference_call(op, data, size);
 #endif
@@ -415,6 +442,7 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
     case SC_USB_DOCK_CLOSE:
         if (size) return SC_INVALID;
         stackchan::usb::closeDock();
+        stackchan_wifi_close();
         return SC_OK;
 #endif
     case SC_HAND: return ctx_.ui.setHandAnimation(text) ? SC_OK : SC_INVALID;

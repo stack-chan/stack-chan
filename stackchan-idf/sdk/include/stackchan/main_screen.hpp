@@ -30,6 +30,9 @@ struct MainScreenHandle {
                                uint16_t foreground = 0x1082) const {
         return createNode(parent, bounds, SC_WIDGET_TEXT, foreground, text);
     }
+    Result<WidgetHandle> passwordKeyboard(WidgetHandle parent, WidgetRect bounds) const {
+        return createNode(parent, bounds, SC_WIDGET_PASSWORD, 0, {});
+    }
     Result<WidgetHandle> slider(WidgetHandle parent, WidgetRect bounds, uint16_t percent) const {
         return createNode(parent, bounds, SC_WIDGET_SLIDER, percent, {});
     }

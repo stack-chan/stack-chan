@@ -38,6 +38,22 @@ else()
 endif()
 
 enable_testing()
+add_executable(wifi_store_test wifi_store/store_test.cpp)
+target_include_directories(wifi_store_test PRIVATE "wifi_store" "${root}/main")
+target_compile_features(wifi_store_test PRIVATE cxx_std_17)
+add_test(NAME wifi-store COMMAND wifi_store_test)
+add_executable(wifi_setup_test wifi_setup.cpp)
+target_include_directories(wifi_setup_test PRIVATE "${root}/main")
+target_compile_features(wifi_setup_test PRIVATE cxx_std_17)
+if(MSVC)
+    target_compile_options(wifi_store_test PRIVATE /UNDEBUG)
+    target_compile_options(wifi_setup_test PRIVATE /UNDEBUG)
+else()
+    target_compile_options(wifi_store_test PRIVATE -UNDEBUG)
+    target_compile_options(wifi_setup_test PRIVATE -UNDEBUG)
+endif()
+add_test(NAME wifi-setup COMMAND wifi_setup_test)
+
 add_test(NAME installed-mod-boot-slots COMMAND "${Python3_EXECUTABLE}"
     "${CMAKE_CURRENT_LIST_DIR}/boot_slots.py" "$<TARGET_FILE:installed_mod_test>")
 

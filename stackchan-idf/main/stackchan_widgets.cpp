@@ -25,6 +25,12 @@ struct Display::Projection {
     lv_obj_t* root{};
     std::array<lv_obj_t*, SC_WIDGET_LIMIT> objects{}, labels{};
     expression::WidgetTree tree{};
+    expression::DrawerModel* model{};
+    lv_obj_t *field{}, *keyboard{};
+    lv_indev_t* pointer{};
+    lv_point_t keyPoint{};
+    uint16_t keyNode{};
+    bool keyDown{}, keyCaptured{}, keyReady{};
     unsigned used{};
     int scrollX{}, scrollY{};
     bool trackingScroll{}, scrolled{};
@@ -36,6 +42,10 @@ struct Display::Projection {
     void* output{};
     Flush flush{};
     ~Projection() {
+        if (pointer)
+            lv_indev_delete(pointer);
+        if (field)
+            lv_textarea_set_text(field, "");
         if (display)
             lv_display_delete(display);
         launcher.reset();
@@ -99,6 +109,53 @@ struct Display::Projection {
                 lv_obj_set_style_text_color(label, color(n.color), LV_PART_MAIN);
                 lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
                 lv_obj_center(label);
+            } else if (n.kind == SC_WIDGET_PASSWORD) {
+                keyNode = n.id;
+                field = lv_textarea_create(obj);
+                keyboard = lv_keyboard_create(obj);
+                pointer = lv_indev_create();
+                if (!field || !keyboard || !pointer)
+                    return false;
+                lv_obj_set_size(field, n.bounds.width, 26);
+                lv_textarea_set_one_line(field, true);
+                lv_textarea_set_password_mode(field, true);
+                lv_textarea_set_password_show_time(field, 0);
+                lv_textarea_set_password_bullet(field, "*");
+                static constexpr auto printable = [] {
+                    std::array<char, 96> chars{};
+                    for (unsigned j = 0; j < 95; ++j)
+                        chars[j] = char(32 + j);
+                    return chars;
+                }();
+                lv_textarea_set_accepted_chars(field, printable.data());
+                lv_textarea_set_max_length(field, 64);
+                lv_obj_align(keyboard, LV_ALIGN_TOP_LEFT, 0, 26);
+                lv_obj_set_size(keyboard, n.bounds.width, n.bounds.height - 26);
+                lv_keyboard_set_textarea(keyboard, field);
+                lv_indev_set_type(pointer, LV_INDEV_TYPE_POINTER);
+                lv_indev_set_display(pointer, display);
+                lv_indev_set_mode(pointer, LV_INDEV_MODE_EVENT);
+                lv_indev_set_user_data(pointer, this);
+                lv_indev_set_read_cb(pointer, [](lv_indev_t* indev, lv_indev_data_t* data) {
+                    auto& self = *static_cast<Projection*>(lv_indev_get_user_data(indev));
+                    data->point = self.keyPoint;
+                    data->state = self.keyDown ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
+                });
+                lv_obj_add_event_cb(
+                    field,
+                    [](lv_event_t* e) {
+                        auto& self = *static_cast<Projection*>(lv_event_get_user_data(e));
+                        self.model->updatePassword(self.session, self.keyNode,
+                                                   lv_textarea_get_text(self.field));
+                    },
+                    LV_EVENT_VALUE_CHANGED, this);
+                lv_obj_add_event_cb(
+                    keyboard,
+                    [](lv_event_t* e) {
+                        auto& self = *static_cast<Projection*>(lv_event_get_user_data(e));
+                        self.keyReady = true;
+                    },
+                    LV_EVENT_READY, this);
             } else if (n.kind == SC_WIDGET_SLIDER) {
                 auto track = lv_slider_create(obj);
                 if (!track)
@@ -230,6 +287,29 @@ uint32_t Display::slide(Drag phase, int x, int y, bool enabled) {
     v.lastPercent = p;
     return SC_WIDGET_SLIDE_BASE + (id << 8) + (phase == Drag::end ? 128 : 0) + unsigned(p);
 }
+bool Display::keyboardPointer(bool down, int x, int y, bool enabled, uint16_t& confirm) {
+    if (!view_ || !view_->pointer)
+        return false;
+    auto& v = *view_;
+    if (!v.keyCaptured) {
+        if (!down || !enabled)
+            return false;
+        lv_area_t area;
+        lv_obj_get_coords(v.objects[v.keyNode - 1], &area);
+        if (x < area.x1 || x > area.x2 || y < area.y1 || y > area.y2)
+            return false;
+        v.keyCaptured = true;
+    }
+    v.keyPoint = {x, y};
+    v.keyDown = down && enabled;
+    lv_indev_read(v.pointer);
+    if (!v.keyDown) {
+        if (enabled && v.keyReady)
+            confirm = v.keyNode;
+        v.keyReady = v.keyCaptured = false;
+    }
+    return true;
+}
 bool Display::draw(expression::DrawerModel& model, const expression::DrawerSnapshot& screen, uint16_t* pixels,
                    size_t bytes, bool invalidate, void* output, Flush flush) {
     const bool launcher = screen.screen == expression::ScreenKind::launcher;
@@ -261,6 +341,7 @@ bool Display::draw(expression::DrawerModel& model, const expression::DrawerSnaps
     } else if (v.revision != screen.widgetRevision) {
         if (!model.copyWidgets(screen.mainSession, screen.widgetRevision, v.tree))
             return false;
+        v.model = &model;
         if (!v.sync()) {
             reset();
             return false;

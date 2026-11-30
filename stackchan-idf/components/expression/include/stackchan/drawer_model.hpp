@@ -53,6 +53,17 @@ class DrawerModel {
     mutable std::mutex lock_;
     DrawerSnapshot state_;
     std::unique_ptr<WidgetTree> widgets_;
+    struct Password {
+        char bytes[65]{};
+        uint16_t node{};
+        void clear() {
+            volatile char* p = bytes;
+            for (unsigned i = 0; i < sizeof(bytes); ++i)
+                p[i] = 0;
+        }
+        ~Password() { clear(); }
+    };
+    std::unique_ptr<Password> password_;
     uint32_t canvasSession_ = 0, nextMain_ = 1;
     int downX_ = 0, downY_ = 0, scrollStart_ = 0;
     enum class Target { face, menu, apps, back, drawer, launcher, content };
@@ -79,6 +90,8 @@ class DrawerModel {
     bool setWidgetSlider(const sc_widget& node);
     bool trackingMain(uint32_t session) const;
     bool widgetSlider(uint32_t session, uint16_t id) const;
+    bool updatePassword(uint32_t session, uint16_t id, const char* value);
+    bool takePassword(uint32_t session, uint16_t id, char (&out)[65]);
     bool widgetButton(uint32_t session, uint16_t id) const;
     bool setDrawerButtons(const void *data, size_t size);
     bool addDrawerButton(const void *data, size_t size);

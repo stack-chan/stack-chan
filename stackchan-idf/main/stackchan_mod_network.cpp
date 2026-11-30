@@ -1,99 +1,372 @@
 #include "stackchan/context.hpp"
-#include "esp_event.h"
-#include "esp_log.h"
-#include "esp_netif.h"
-#include "esp_wifi.h"
-#include "esp_timer.h"
-#include "nvs.h"
-#include <cstring>
-
-namespace {
-using stackchan::NetworkState;
-struct Station {
-    std::atomic<NetworkState>& state;
-    esp_timer_handle_t reconnect{};
-    uint32_t delayMs = 500;
-};
-
-void retryConnection(void* arg) {
-    auto& station = *static_cast<Station*>(arg);
-    if (station.state == NetworkState::connected) return;
-    auto error = esp_wifi_connect();
-    if (error != ESP_OK) {
-        ESP_LOGW("stackchan", "Wi-Fi reconnect: %s", esp_err_to_name(error));
-        esp_timer_start_once(station.reconnect, 30000000);
-    }
-}
-
-void wifiEvent(void* arg, esp_event_base_t base, int32_t id, void* event) {
-    auto& station = *static_cast<Station*>(arg);
-    if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
-        auto* info = static_cast<ip_event_got_ip_t*>(event);
-        ESP_LOGI("stackchan", "Wi-Fi address " IPSTR, IP2STR(&info->ip_info.ip));
-        station.state = NetworkState::connected;
-        station.delayMs = 500;
-        esp_timer_stop(station.reconnect);
-    }
-    if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
-        auto* disconnected = static_cast<wifi_event_sta_disconnected_t*>(event);
-        ESP_LOGW("stackchan", "Wi-Fi disconnected (reason %u), retrying", unsigned(disconnected->reason));
-        station.state = NetworkState::connecting;
-        esp_timer_stop(station.reconnect);
-        if (esp_timer_start_once(station.reconnect, station.delayMs * 1000ULL) != ESP_OK)
-            station.state = NetworkState::failed;
-        station.delayMs = std::min<uint32_t>(station.delayMs * 2, 30000);
-    }
-}
-}
-
-esp_err_t stackchan_start_network(std::atomic<stackchan::NetworkState>& state) {
-    char ssid[33]{}, password[65]{};
-    auto readCredentials = [&](const char* space, const char* ssidKey, const char* passwordKey) {
-        nvs_handle_t nvs;
-        auto error = nvs_open(space, NVS_READONLY, &nvs);
-        if (error == ESP_ERR_NVS_NOT_FOUND) return ESP_OK;
-        if (error != ESP_OK) return error;
-        size_t length = sizeof(ssid);
-        error = nvs_get_str(nvs, ssidKey, ssid, &length);
-        if (error == ESP_OK && ssid[0]) {
-            length = sizeof(password);
-            error = nvs_get_str(nvs, passwordKey, password, &length);
-        }
-        nvs_close(nvs);
-        return error == ESP_ERR_NVS_NOT_FOUND ? ESP_OK : error;
-    };
-    auto error = readCredentials("stackchan_cfg", "wifi_ssid", "wifi_pass");
-    if (error == ESP_OK && !ssid[0]) error = readCredentials("wifi", "ssid", "password");
-    if (error != ESP_OK) return error;
-    if (!ssid[0]) {
-        static_assert(sizeof(CONFIG_STACKCHAN_WIFI_SSID) <= sizeof(ssid));
-        std::strcpy(ssid, CONFIG_STACKCHAN_WIFI_SSID);
-#ifdef CONFIG_STACKCHAN_WIFI_PASSWORD
-        static_assert(sizeof(CONFIG_STACKCHAN_WIFI_PASSWORD) <= sizeof(password));
-        std::strcpy(password, CONFIG_STACKCHAN_WIFI_PASSWORD);
+#include "wifi_credentials.hpp"
+#include <esp_event.h>
+#include <esp_log.h>
+#if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
+#include "wifi_fixture.hpp"
+#include <esp_mac.h>
+#include <esp_rom_crc.h>
 #endif
+#include <esp_netif.h>
+#include <esp_timer.h>
+#include <esp_wifi.h>
+#include <mutex>
+namespace {
+using namespace stackchan;
+using namespace stackchan::wifi;
+class Station final : public Port {
+    std::mutex lock_;
+    std::atomic<NetworkState>* network_{};
+    esp_timer_handle_t timer_{};
+    esp_event_handler_instance_t wireless_{}, ip_{};
+    esp_netif_t* netif_{};
+    Credentials desired_{};
+    Setup setup_{*this};
+    bool initialized_{}, driver_{}, started_{}, stopping_{}, scanWaiting_{}, scanActive_{}, scanCancelled_{};
+    unsigned retryMs_{500};
+#if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
+    bool fixtureOnly_{};
+    int fixtureSignal_{-129};
+    uint8_t fixtureBssid_[6]{};
+    uint32_t reportedOwner_{}, reportedRevision_{}, reportedLink_{};
+#endif
+    int64_t trialDeadline_{};
+    void retry() {
+        if (!desired_.empty() && !stopping_) {
+            esp_timer_stop(timer_);
+            if (esp_timer_start_once(timer_, uint64_t(retryMs_) * 1000) != ESP_OK)
+                *network_ = NetworkState::failed;
+            retryMs_ = std::min(30000u, 2 * retryMs_);
+        }
     }
-    if (!ssid[0]) { state = NetworkState::skipped; return ESP_OK; }
-    if ((error = esp_netif_init()) != ESP_OK) return error;
-    if ((error = esp_event_loop_create_default()) != ESP_OK) return error;
-    if (!esp_netif_create_default_wifi_sta()) return ESP_ERR_NO_MEM;
-    wifi_init_config_t init = WIFI_INIT_CONFIG_DEFAULT();
-    if ((error = esp_wifi_init(&init)) != ESP_OK) return error;
-    static Station station{state};
-    esp_timer_create_args_t retry{};
-    retry.callback = retryConnection;
-    retry.arg = &station;
-    retry.name = "wifi-retry";
-    if ((error = esp_timer_create(&retry, &station.reconnect)) != ESP_OK) return error;
-    if ((error = esp_event_handler_register(WIFI_EVENT, WIFI_EVENT_STA_DISCONNECTED, wifiEvent, &station)) != ESP_OK) return error;
-    if ((error = esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, wifiEvent, &station)) != ESP_OK) return error;
-    wifi_config_t config{};
-    std::memcpy(config.sta.ssid, ssid, std::strlen(ssid));
-    std::memcpy(config.sta.password, password, std::strlen(password));
-    config.sta.failure_retry_cnt = 3;
-    if ((error = esp_wifi_set_storage(WIFI_STORAGE_RAM)) != ESP_OK) return error;
-    if ((error = esp_wifi_set_mode(WIFI_MODE_STA)) != ESP_OK) return error;
-    if ((error = esp_wifi_set_config(WIFI_IF_STA, &config)) != ESP_OK) return error;
-    if ((error = esp_wifi_start()) != ESP_OK) return error;
-    return esp_wifi_connect();
+    bool init() {
+        if (initialized_)
+            return true;
+        auto ok = [](esp_err_t e) { return e == ESP_OK || e == ESP_ERR_INVALID_STATE; };
+        if (!ok(esp_netif_init()) || !ok(esp_event_loop_create_default()))
+            return false;
+        if (!netif_)
+            netif_ = esp_netif_create_default_wifi_sta();
+        if (!netif_)
+            return false;
+        if (!driver_) {
+            if (esp_log_level_get("wifi") > ESP_LOG_WARN)
+                esp_log_level_set("wifi", ESP_LOG_WARN);
+            wifi_init_config_t config = WIFI_INIT_CONFIG_DEFAULT();
+            if (esp_wifi_init(&config) != ESP_OK)
+                return false;
+            driver_ = true;
+        }
+        if (!timer_) {
+            esp_timer_create_args_t timer{};
+            timer.callback = [](void* p) {
+                auto& s = *static_cast<Station*>(p);
+                std::lock_guard guard(s.lock_);
+                if (s.setup_.probing()) {
+                    if (!s.stopping_ && s.trialDeadline_ && esp_timer_get_time() >= s.trialDeadline_)
+                        s.setup_.lostCandidate();
+                    return;
+                }
+                if (s.scanWaiting_ || s.scanActive_)
+                    return;
+                if (s.started_ && !s.stopping_ && !s.desired_.empty() &&
+                    *s.network_ != NetworkState::connected && esp_wifi_connect() != ESP_OK)
+                    s.retry();
+            };
+            timer.arg = this;
+            timer.name = "wifi-retry";
+            if (esp_timer_create(&timer, &timer_) != ESP_OK)
+                return false;
+        }
+        auto callback = [](void* p, esp_event_base_t base, int32_t id, void* data) {
+            static_cast<Station*>(p)->event(base, id, data);
+        };
+        if (!wireless_ && esp_event_handler_instance_register(WIFI_EVENT, ESP_EVENT_ANY_ID, callback, this,
+                                                              &wireless_) != ESP_OK)
+            return false;
+        if (!ip_ && esp_event_handler_instance_register(IP_EVENT, IP_EVENT_STA_GOT_IP, callback, this,
+                                                        &ip_) != ESP_OK)
+            return false;
+        initialized_ =
+            esp_wifi_set_storage(WIFI_STORAGE_RAM) == ESP_OK && esp_wifi_set_mode(WIFI_MODE_STA) == ESP_OK;
+        return initialized_;
+    }
+    bool start() {
+        wifi_config_t config{};
+        std::memcpy(config.sta.ssid, desired_.name, std::strlen(desired_.name));
+        std::memcpy(config.sta.password, desired_.password, std::strlen(desired_.password));
+#if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
+        if (fixtureOnly_ && fixtureSignal_ >= -128 && !std::strcmp(desired_.name, fixtureName)) {
+            config.sta.bssid_set = true;
+            std::memcpy(config.sta.bssid, fixtureBssid_, sizeof(fixtureBssid_));
+        }
+#endif
+        config.sta.failure_retry_cnt = 3;
+        const auto error = esp_wifi_set_config(WIFI_IF_STA, &config);
+        wipe(&config, sizeof(config));
+        started_ = error == ESP_OK && esp_wifi_start() == ESP_OK;
+        return started_;
+    }
+    bool beginScan() {
+        wifi_scan_config_t options{};
+        scanWaiting_ = false;
+#if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
+        fixtureSignal_ = -129;
+#endif
+        scanActive_ = esp_wifi_scan_start(&options, false) == ESP_OK;
+        return scanActive_;
+    }
+    void event(esp_event_base_t base, int32_t id, void* data) {
+        std::lock_guard guard(lock_);
+        if (!network_)
+            return;
+        if (base == WIFI_EVENT && id == WIFI_EVENT_STA_STOP) {
+            started_ = stopping_ = false;
+            scanActive_ = scanCancelled_ = false;
+            if ((scanWaiting_ || !desired_.empty()) && !start()) {
+                *network_ = NetworkState::failed;
+                setup_.lostCandidate();
+            }
+            return;
+        }
+        if (stopping_)
+            return;
+        if (base == WIFI_EVENT && id == WIFI_EVENT_STA_START) {
+            if (scanWaiting_) {
+                if (beginScan())
+                    return;
+                setup_.scanFinished(false);
+            }
+            if (!desired_.empty()) {
+                auto err = esp_wifi_connect();
+                if (setup_.probing()) {
+                    esp_timer_stop(timer_);
+                    trialDeadline_ = esp_timer_get_time() + 20000000;
+                    if (err != ESP_OK || esp_timer_start_once(timer_, 20000000) != ESP_OK)
+                        setup_.lostCandidate();
+                } else if (err != ESP_OK)
+                    retry();
+            }
+        } else if (base == WIFI_EVENT && id == WIFI_EVENT_SCAN_DONE) {
+            if (!scanActive_)
+                return;
+            scanActive_ = false;
+            auto* done = static_cast<wifi_event_sta_scan_done_t*>(data);
+            bool ok = !done->status;
+            uint16_t count{};
+            if (ok)
+                ok = esp_wifi_scan_get_ap_num(&count) == ESP_OK;
+            for (unsigned i = 0; !scanCancelled_ && ok && i < count; ++i) {
+                wifi_ap_record_t r{};
+                ok = esp_wifi_scan_get_ap_record(&r) == ESP_OK;
+                if (ok) {
+                    AccessPoint ap{};
+                    std::memcpy(ap.name, r.ssid, 32);
+                    ap.rssi = r.rssi;
+                    ap.secured = r.authmode != WIFI_AUTH_OPEN;
+#if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
+                    if (ap.secured && !std::strcmp(ap.name, fixtureName) && ap.rssi > fixtureSignal_) {
+                        fixtureSignal_ = ap.rssi;
+                        std::memcpy(fixtureBssid_, r.bssid, sizeof(fixtureBssid_));
+                    }
+#endif
+                    setup_.found(ap);
+                }
+            }
+            esp_wifi_clear_ap_list();
+            if (!scanCancelled_)
+                setup_.scanFinished(ok);
+            scanCancelled_ = false;
+            if (!desired_.empty() && *network_ != NetworkState::connected)
+                retry();
+        } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED && !desired_.empty()) {
+            *network_ = NetworkState::connecting;
+            if (!setup_.lostCandidate())
+                retry();
+        } else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP && !desired_.empty()) {
+            wifi_ap_record_t ap{};
+            if (esp_wifi_sta_get_ap_info(&ap) != ESP_OK ||
+                std::strncmp(reinterpret_cast<char*>(ap.ssid), desired_.name, 32))
+                return;
+            auto* info = static_cast<ip_event_got_ip_t*>(data);
+            ESP_LOGI("stackchan", "Wi-Fi address " IPSTR, IP2STR(&info->ip_info.ip));
+            *network_ = NetworkState::connected;
+            retryMs_ = 500;
+            esp_timer_stop(timer_);
+            setup_.arrived();
+        }
+    }
+    bool scan() override {
+        if (!init() || stopping_ || scanActive_ || scanWaiting_)
+            return false;
+        scanCancelled_ = false;
+        if (started_) {
+            if (beginScan())
+                return true;
+            if (*network_ == NetworkState::connected || esp_wifi_stop() != ESP_OK)
+                return false;
+            esp_timer_stop(timer_);
+            stopping_ = scanWaiting_ = true;
+            return true;
+        }
+        scanWaiting_ = start();
+        return scanWaiting_;
+    }
+    void stopScan() override {
+        scanWaiting_ = false;
+        if (scanActive_) {
+            scanCancelled_ = true;
+            esp_wifi_scan_stop();
+        }
+    }
+    bool route(const Credentials& target) override {
+        desired_ = target;
+        retryMs_ = 500;
+        trialDeadline_ = 0;
+        scanWaiting_ = false;
+        if (timer_)
+            esp_timer_stop(timer_);
+        *network_ = target.empty() ? NetworkState::skipped : NetworkState::connecting;
+        if (stopping_)
+            return true;
+        if (started_) {
+            stopping_ = esp_wifi_stop() == ESP_OK;
+            return stopping_;
+        }
+        return target.empty() || (init() && start());
+    }
+    bool save(const Credentials& value) override { return Store::save(value); }
+
+  public:
+    esp_err_t boot(std::atomic<NetworkState>& network) {
+        std::lock_guard guard(lock_);
+        network_ = &network;
+        Credentials saved{};
+        auto err = Store::load(saved);
+        if (err == ESP_OK) {
+            setup_.boot(saved);
+            if (!route(saved))
+                err = ESP_FAIL;
+        }
+        wipe(&saved, sizeof(saved));
+        return err;
+    }
+    int32_t call(uint32_t op, uint8_t* data, unsigned size, const char* password, size_t length) {
+        std::lock_guard guard(lock_);
+        if (!network_)
+            return SC_UNAVAILABLE;
+        uint32_t id{};
+        if (size < sizeof(id))
+            return SC_INVALID;
+        std::memcpy(&id, data, sizeof(id));
+        if (op == SC_WIFI_OPEN && size == sizeof(id)) {
+            id = setup_.open();
+            std::memcpy(data, &id, sizeof(id));
+            return id ? SC_OK : SC_BUSY;
+        }
+        if (!setup_.owns(id))
+            return SC_INVALID;
+        if (op == SC_WIFI_READ && size == sizeof(sc_wifi_status)) {
+            sc_wifi_status r{};
+            r.handle = id;
+            setup_.read(r);
+#if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
+            if (reportedOwner_ != id || reportedRevision_ != r.revision || reportedLink_ != r.connected) {
+                ESP_LOGI("ui-wifi", "state=%u count=%u online=%u", (unsigned)r.state, (unsigned)r.count,
+                         (unsigned)r.connected);
+                reportedOwner_ = id;
+                reportedRevision_ = r.revision;
+                reportedLink_ = r.connected;
+            }
+#endif
+            std::memcpy(data, &r, size);
+            return SC_OK;
+        }
+        if (op == SC_WIFI_ROW && size == sizeof(sc_wifi_row)) {
+            sc_wifi_row r;
+            std::memcpy(&r, data, size);
+            if (!setup_.row(r))
+                return SC_INVALID;
+            std::memcpy(data, &r, size);
+            return SC_OK;
+        }
+        if (op == SC_WIFI_CONNECT && size == sizeof(sc_wifi_connect)) {
+            sc_wifi_connect r;
+            std::memcpy(&r, data, size);
+#if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
+            if (fixtureOnly_) {
+                sc_wifi_row row{};
+                row.handle = id;
+                row.revision = r.revision;
+                row.index = r.index;
+                if (fixtureSignal_ < -128 || !setup_.row(row) || std::strcmp(row.name, fixtureName) ||
+                    !row.secured)
+                    return SC_INVALID;
+            }
+#endif
+            return setup_.connect(r, password, length) ? SC_OK : SC_INVALID;
+        }
+        if (size != sizeof(id))
+            return SC_INVALID;
+        switch (op) {
+        case SC_WIFI_SCAN:
+            return setup_.scan(id) ? SC_OK : SC_BUSY;
+        case SC_WIFI_CANCEL:
+            return setup_.cancel(id) ? SC_OK : SC_INVALID;
+        case SC_WIFI_OFFLINE:
+            return setup_.offline(id) ? SC_OK : SC_IO;
+        case SC_WIFI_CLOSE:
+            return setup_.close(id) ? SC_OK : SC_INVALID;
+        default:
+            return SC_INVALID;
+        }
+    }
+#if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
+    void fixture(bool enabled) {
+        std::lock_guard guard(lock_);
+        fixtureOnly_ = enabled;
+        sc_wifi_status s{};
+        s.handle = reportedOwner_;
+        int index = -1;
+        if (setup_.read(s)) {
+            for (unsigned i = 0; i < s.count; ++i) {
+                sc_wifi_row row{};
+                row.handle = s.handle;
+                row.revision = s.revision;
+                row.index = i;
+                if (setup_.row(row) && row.secured && !std::strcmp(row.name, fixtureName)) {
+                    index = int(i);
+                    break;
+                }
+            }
+        }
+        uint8_t address[6]{};
+        if (esp_read_mac(address, ESP_MAC_WIFI_STA) != ESP_OK)
+            return;
+        ESP_LOGI("ui-wifi-fixture", "guard=%d row=%d ap=%08lx client=%08lx", enabled, index,
+                 (unsigned long)esp_rom_crc32_le(0x71a9c3, fixtureBssid_, sizeof(fixtureBssid_)),
+                 (unsigned long)esp_rom_crc32_le(0x71a9c3, address, sizeof(address)));
+    }
+#endif
+    void release() {
+        std::lock_guard guard(lock_);
+        setup_.closeOwner();
+    }
+};
+Station station;
+} // namespace
+esp_err_t stackchan_start_network(std::atomic<stackchan::NetworkState>& network) {
+    return station.boot(network);
 }
+int32_t stackchan_wifi_call(uint32_t op, uint8_t* data, uint32_t size, const char* password, size_t length) {
+    return station.call(op, data, size, password, length);
+}
+void stackchan_wifi_close() {
+    station.release();
+}
+
+#if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
+void stackchan_wifi_fixture(bool enabled) {
+    station.fixture(enabled);
+}
+#endif

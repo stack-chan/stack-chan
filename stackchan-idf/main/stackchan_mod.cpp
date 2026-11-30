@@ -36,6 +36,7 @@ std::atomic<NetworkState> network{NetworkState::connecting};
 // A strip is small enough for internal RAM, independent of PSRAM or DMA availability.
 constexpr int width = 320, height = 240, rows = 30;
 std::array<uint16_t, width * rows> pixels;
+struct InputEvent { uint32_t code, mainSession; };
 QueueHandle_t inputs;
 expression::DrawerModel drawer;
 expression::BalloonModel balloon;
@@ -202,7 +203,8 @@ void renderTask(void* data) {
             if (pressed) drawer.touchMove(x,y);
             else {
                 const auto hit = drawer.touchBegin(x,y);
-                if (hit.event && xQueueSend(inputs, &hit.event, 0) != pdTRUE)
+                InputEvent input{hit.event,hit.mainSession};
+                if (hit.event && xQueueSend(inputs, &input, 0) != pdTRUE)
                     ESP_LOGW("stackchan", "UI event queue full");
             }
         } else if (pressed) {
@@ -210,7 +212,8 @@ void renderTask(void* data) {
             if (touch.event || touch.actionId || !touch.consumed) {
                 uint32_t event = touch.event ? touch.event :
                     (touch.actionId ? SC_DRAWER_ACTION_BASE + touch.actionId : SC_TOUCH_ENDED);
-                if (xQueueSend(inputs, &event, 0) != pdTRUE) ESP_LOGW("stackchan", "UI event queue full");
+                InputEvent input{event,touch.mainSession};
+                if (xQueueSend(inputs, &input, 0) != pdTRUE) ESP_LOGW("stackchan", "UI event queue full");
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
                 ESP_LOGI("ui-touch","release x=%d y=%d event=%lu",lastX,lastY,(unsigned long)event);
 #endif
@@ -316,7 +319,7 @@ void renderTask(void* data) {
 }
 
 void stackchan_mod_start(board::Board& board) {
-    inputs = xQueueCreate(16, sizeof(uint32_t));
+    inputs = xQueueCreate(16, sizeof(InputEvent));
     if (!inputs) { ESP_LOGE("stackchan", "Input queue allocation failed"); return; }
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
     testCoordinates = xQueueCreate(16, sizeof(TouchCommand));
@@ -354,12 +357,12 @@ void stackchan_mod_start(board::Board& board) {
         if (result.isErr()) ESP_LOGE("stackchan", "Built-in MOD failed (%d)", int(result.error()));
     }
     for (;;) {
-        uint32_t event;
+        InputEvent event{};
         installed.fireTimer();
         const auto delay = installed.timerDelayMs();
         const TickType_t wait = delay ? std::max<TickType_t>(1, pdMS_TO_TICKS(*delay)) : portMAX_DELAY;
         if (xQueueReceive(inputs, &event, wait) != pdTRUE) continue;
-        if (selected == mod_loader::Installed::loaded) installed.touchEnded(event);
-        else if (event == SC_TOUCH_ENDED && context.input.touch.onTouchEnded) context.input.touch.onTouchEnded();
+        if (selected == mod_loader::Installed::loaded) installed.touchEnded(event.code,event.mainSession);
+        else if (event.code == SC_TOUCH_ENDED && context.input.touch.onTouchEnded) context.input.touch.onTouchEnded();
     }
 }

@@ -62,11 +62,15 @@ mod_loader::Installed InstalledMod::start() {
     release();
     return mod_loader::Installed::invalid;
 }
-void InstalledMod::touchEnded(uint32_t event) {
+void InstalledMod::touchEnded(uint32_t event,uint32_t mainSession) {
     if (!active_) return;
     if (event == SC_INPUT_CHANGED && (!ctx_.inputDevices || !ctx_.inputDevices->pending())) return;
     expression::DrawerModel::CanvasCallback canvas;
-    if (event > SC_MINI_APP_CREATE_BASE && event <= SC_MINI_APP_CREATE_BASE + UINT16_MAX) {
+    if (event >= SC_MAIN_TOUCH_BASE && event < SC_MAIN_TOUCH_BASE+(320u<<8)) {
+        if (!ctx_.drawer || !mainSession || mainSession!=ctx_.drawer->currentMain()) return;
+    } else if (event == SC_MAIN_CHANGED) {
+        // The guest reconciles its close hook with the screen currently mounted.
+    } else if (event > SC_MINI_APP_CREATE_BASE && event <= SC_MINI_APP_CREATE_BASE + UINT16_MAX) {
         const auto handle = uint16_t(event - SC_MINI_APP_CREATE_BASE);
         if (!ctx_.drawer || !ctx_.drawer->beginCanvasCallback(handle, canvas)) return;
         disposeMiniApp();
@@ -80,7 +84,9 @@ void InstalledMod::touchEnded(uint32_t event) {
         if (!guestMiniApp_ || !ctx_.drawer || !ctx_.drawer->beginCanvasCallback(guestMiniApp_, canvas)) return;
         callbackCanvas_ = &canvas;
     }
+    disposingApp_ = event > SC_MINI_APP_DISPOSE_BASE && event <= SC_MINI_APP_DISPOSE_BASE + UINT16_MAX;
     const bool success = module_.event(event);
+    disposingApp_ = false;
     callbackCanvas_ = nullptr;
     if (!success) {
         ESP_LOGE("stackchan", "MOD event %lu failed: %s", static_cast<unsigned long>(event), module_.error());
@@ -95,8 +101,10 @@ void InstalledMod::disposeMiniApp() {
     disposeRequested_ = false;
     const auto handle = guestMiniApp_;
     guestMiniApp_ = 0;
+    disposingApp_=true;
     if (handle && !module_.event(SC_MINI_APP_DISPOSE_BASE + handle))
         ESP_LOGE("stackchan", "MiniApp dispose failed: %s", module_.error());
+    disposingApp_=false;
 }
 std::optional<uint32_t> InstalledMod::timerDelayMs() const {
     auto next = timer_;
@@ -550,6 +558,39 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
         else frameTimer_.reset();
         return SC_OK;
     }
+    case SC_MAIN_CURRENT:
+    case SC_MAIN_CLOSE:
+    case SC_MAIN_SHOW_FACE:
+    case SC_MAIN_OPEN:
+    case SC_MAIN_TEXT:
+    case SC_MAIN_CANVAS:
+    case SC_MAIN_SPRITE: {
+        if (!ctx_.drawer) return SC_UNAVAILABLE;
+        if (op==SC_MAIN_CURRENT) {
+            if (size!=sizeof(value)) return SC_INVALID;
+            value=ctx_.drawer->currentMain();
+            std::memcpy(data,&value,sizeof(value));
+        } else if (op==SC_MAIN_CLOSE) {
+            if (!read(data,size,value)) return SC_INVALID;
+            ctx_.drawer->closeMain(value);
+        } else if (op==SC_MAIN_SHOW_FACE) {
+            if (size) return SC_INVALID;
+            if (!disposingApp_) ctx_.drawer->exitMiniApp();
+        } else if (op==SC_MAIN_TEXT || op==SC_MAIN_OPEN) {
+            sc_mini_app_view view;
+            if (!read(data,size,view)) return SC_INVALID;
+            if (op==SC_MAIN_OPEN) {
+                if (!ctx_.drawer->setMain(view)) return SC_INVALID;
+                std::memcpy(data,&view,sizeof(view));
+            } else if (!ctx_.drawer->setMainText(view)) return SC_INVALID;
+        } else {
+            if (size<=sizeof(value)) return SC_INVALID;
+            std::memcpy(&value,data,sizeof(value));
+            if (!ctx_.drawer->setMainCanvas(value,op==SC_MAIN_SPRITE,data+sizeof(value),size-sizeof(value))) return SC_INVALID;
+        }
+        if (guestMiniApp_ && ctx_.drawer->activeMiniApp()!=guestMiniApp_) disposeRequested_=true;
+        return SC_OK;
+    }
     case SC_MINI_APP_REGISTER:
     case SC_MINI_APP_UNREGISTER:
     case SC_MINI_APP_SET_VIEW:
@@ -573,7 +614,7 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
         } else {
             if (size) return SC_INVALID;
             if (op == SC_MINI_APP_LAUNCHER) ctx_.drawer->openMiniAppLauncher();
-            else ctx_.drawer->exitMiniApp();
+            else if (!disposingApp_) ctx_.drawer->exitMiniApp();
         }
         if (guestMiniApp_ && ctx_.drawer->activeMiniApp() != guestMiniApp_) disposeRequested_ = true;
         return SC_OK;

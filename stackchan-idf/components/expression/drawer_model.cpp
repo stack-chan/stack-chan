@@ -183,6 +183,12 @@ void drawFaceBar(Surface s, const DrawerSnapshot &state) {
 }
 
 void drawScreen(Surface s, const DrawerSnapshot &state) {
+    if (state.screen == ScreenKind::main) {
+        if (state.canvas.visible()) state.canvas.draw(s);
+        else { rect(s,0,44,right,height-44,0x1082); contentText(s,state.view.text); }
+        if (state.appBarVisible) drawFaceBar(s,state);
+        return;
+    }
     if (state.screen == ScreenKind::face) {
         if (state.appBarVisible) drawFaceBar(s,state);
         return;
@@ -286,6 +292,7 @@ void DrawerModel::reveal() {
     hideAt_ = now_ + 4000;
 }
 void DrawerModel::returnToFace() {
+    state_.mainSession = 0;
     state_.screen = ScreenKind::face;
     state_.opened = false;
     state_.activeHandle = 0;
@@ -396,10 +403,42 @@ bool DrawerModel::updateCallbackCanvas(CanvasCallback &callback, bool sprite, co
         state_.canvas = callback.canvas;
     return accepted;
 }
+bool DrawerModel::setMain(sc_mini_app_view& view) {
+    if (!validString(view.text,true,true)) return false;
+    std::lock_guard guard(lock_);
+    if (!nextMain_) return false;
+    returnToFace();
+    state_.screen = ScreenKind::main;
+    state_.mainSession = nextMain_++;
+    view.handle = state_.mainSession;
+    state_.view = view;
+    return true;
+}
+uint32_t DrawerModel::currentMain() const {
+    std::lock_guard guard(lock_);
+    return state_.mainSession;
+}
+void DrawerModel::closeMain(uint32_t session) {
+    std::lock_guard guard(lock_);
+    if (session && session==state_.mainSession) returnToFace();
+}
+bool DrawerModel::setMainText(const sc_mini_app_view& view) {
+    if (!validString(view.text,true,true)) return false;
+    std::lock_guard guard(lock_);
+    if (!view.handle || view.handle!=state_.mainSession) return false;
+    state_.view=view;
+    state_.canvas={};
+    return true;
+}
+bool DrawerModel::setMainCanvas(uint32_t session,bool sprite,const void* data,size_t size) {
+    std::lock_guard guard(lock_);
+    if (!session || session!=state_.mainSession) return false;
+    return sprite ? state_.canvas.uploadSprite(data,size,1) : state_.canvas.present(data,size,1);
+}
 void DrawerModel::openMiniAppLauncher() {
     std::lock_guard guard(lock_);
-    if (!state_.appCount || state_.screen == ScreenKind::app) return;
-    state_.opened = false;
+    if (!state_.appCount) return;
+    returnToFace();
     state_.screen = ScreenKind::launcher;
     state_.appBarVisible = true;
     state_.listScroll = 0;
@@ -430,13 +469,14 @@ DrawerSnapshot DrawerModel::snapshot() const {
 DrawerModel::Target DrawerModel::target(int x,int y) const {
     if (state_.opened) return Target::drawer;
     if (state_.appBarVisible && y >= 0 && y < 44 && x >= 0 && x < right) {
-        if (state_.screen == ScreenKind::face) {
+        if (state_.screen == ScreenKind::face || state_.screen == ScreenKind::main) {
             if (x >= right-44) return Target::menu;
             if (state_.appCount && x >= right-88) return Target::apps;
         } else if (x < 44) return Target::back;
     }
     switch (state_.screen) {
         case ScreenKind::launcher: return Target::launcher;
+        case ScreenKind::main:
         case ScreenKind::app: return Target::content;
         default: return Target::face;
     }
@@ -454,7 +494,8 @@ DrawerHit DrawerModel::touchBegin(int x,int y) {
     downX_ = x;
     downY_ = y;
     downId_ = 0;
-    if (downTarget_ == Target::content || downTarget_ == Target::back) downId_ = state_.activeHandle;
+    if (downTarget_ == Target::content || downTarget_ == Target::back)
+        downId_ = state_.mainSession ? state_.mainSession : state_.activeHandle;
     scrollStart_ = downTarget_ == Target::launcher ? state_.listScroll : state_.scroll;
     if (downTarget_ == Target::launcher) {
         state_.listPressed = launcherRow(x,y);
@@ -465,7 +506,7 @@ DrawerHit DrawerModel::touchBegin(int x,int y) {
                      row < int(state_.count) ? row : -1;
     if (state_.pressed >= 0) downId_ = state_.buttons[state_.pressed].action_id;
     DrawerHit hit{downTarget_!=Target::face,0};
-    if (downTarget_==Target::content && state_.canvas.visible() && x>=0 && x<right && y>=44 && y<height)
+    if (downTarget_==Target::content && !state_.mainSession && state_.canvas.visible() && x>=0 && x<right && y>=44 && y<height)
         hit.event = SC_MINI_APP_TOUCH_BEGIN_BASE + (uint32_t(x)<<8) + uint32_t(y-44);
     return hit;
 }
@@ -505,6 +546,7 @@ DrawerHit DrawerModel::touchEnd(int x,int y) {
                 hit.actionId = uint16_t(downId_);
             break;
         case Target::apps:
+            if (state_.mainSession) { hit.event=SC_MAIN_CHANGED; returnToFace(); }
             state_.screen = ScreenKind::launcher;
             state_.listScroll = 0;
             break;
@@ -526,6 +568,13 @@ DrawerHit DrawerModel::touchEnd(int x,int y) {
             returnToFace();
             break;
         case Target::content:
+            if (state_.mainSession) {
+                if (downId_==state_.mainSession && downY_>=44 && x>=0 && x<right && y>=44 && y<height) {
+                    hit.event=SC_MAIN_TOUCH_BASE+(uint32_t(x)<<8)+uint32_t(y-44);
+                    hit.mainSession=state_.mainSession;
+                }
+                break;
+            }
             if (downId_ == state_.activeHandle && downY_ >= 44 && x >= 0 && x < right && y >= 44 && y < height)
                 hit.event = SC_MINI_APP_TOUCH_BASE + (uint32_t(x)<<8) + uint32_t(y-44);
             break;

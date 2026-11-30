@@ -174,6 +174,9 @@ template<size_t W, size_t H> struct MiniAppSprite {
     sc_mini_sprite header;
     uint16_t pixels[W * H];
 };
+}
+#include "main_screen.hpp"
+namespace stackchan {
 struct MiniApps {
     static constexpr uint16_t width = 320, height = 196;
     Status registerApp(const MiniAppDefinition& definition) const {
@@ -181,7 +184,11 @@ struct MiniApps {
     }
     Status unregisterApp(Text id) const { return detail::text(SC_MINI_APP_UNREGISTER, id); }
     Status setView(const MiniAppView& view) const { return detail::write(SC_MINI_APP_SET_VIEW, view); }
-    Status openLauncher() const { return detail::call(SC_MINI_APP_LAUNCHER); }
+    Status openLauncher() const {
+        auto result=detail::call(SC_MINI_APP_LAUNCHER);
+        if (result.isOk()) detail::reconcileMain();
+        return result;
+    }
     Status close() const { return detail::call(SC_MINI_APP_CLOSE); }
     template<size_t N> Status present(const MiniAppCanvas<N>& frame) const {
         if (frame.header.count > N) return Status::err(SC_LIMIT);
@@ -220,6 +227,13 @@ inline Status runFaceMotions() {
 }
 }
 struct UI {
+    Result<MainScreenHandle> setMain(MainScreen screen) const { return detail::openMain(screen); }
+    Status showFace() const {
+        if (detail::closingMain) return MainScreenHandle{detail::closingMain}.close();
+        auto result=detail::call(SC_MAIN_SHOW_FACE);
+        if (result.isOk()) detail::reconcileMain();
+        return result;
+    }
     Status showBalloon(Text text, ShowBalloonOptions options = {}) const;
     Status showBalloonLines(const Text* lines, uint32_t count, ShowBalloonOptions options = {}) const;
     template<size_t N> Status showBalloonLines(const Text (&lines)[N], ShowBalloonOptions options = {}) const {
@@ -494,6 +508,16 @@ struct Mod {
 inline sc_status dispatch(Mod mod, uint32_t event) {
     static StackchanContext ctx;
     if (event == SC_INPUT_CHANGED) return ctx.input.dispatch().error();
+    if (event==SC_CLOSE) detail::shutdownMain();
+    if (event==SC_MAIN_CHANGED || (event>=SC_MAIN_TOUCH_BASE && event<SC_MAIN_TOUCH_BASE+(320u<<8))) {
+        detail::reconcileMain();
+        const auto screen=detail::mainScreen;
+        if (event!=SC_MAIN_CHANGED && screen.handle.session && screen.hooks.onTouch) {
+            auto pos=event-SC_MAIN_TOUCH_BASE;
+            screen.hooks.onTouch(screen.hooks.user,screen.handle,uint16_t(pos>>8),uint16_t(pos&255));
+        }
+        return SC_OK;
+    }
     if (event > SC_MINI_APP_FRAME_BASE && event <= SC_MINI_APP_FRAME_BASE + UINT16_MAX)
         return mod.onMiniAppFrame ? mod.onMiniAppFrame(ctx, uint16_t(event - SC_MINI_APP_FRAME_BASE)).error() : SC_OK;
     const bool began = event >= SC_MINI_APP_TOUCH_BEGIN_BASE;

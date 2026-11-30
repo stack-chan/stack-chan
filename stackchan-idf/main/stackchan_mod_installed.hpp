@@ -11,7 +11,7 @@ public:
     explicit InstalledMod(stackchan::StackchanContext& context) : ctx_(context) {}
     ~InstalledMod() { close(); }
     stackchan::mod_loader::Installed start();
-    void touchEnded(uint32_t event = SC_TOUCH_ENDED);
+    void touchEnded(uint32_t event = SC_TOUCH_ENDED, uint32_t mainSession = 0);
     void close();
     std::optional<uint32_t> timerDelayMs() const;
     void fireTimer();
@@ -36,7 +36,7 @@ private:
     std::optional<std::chrono::steady_clock::time_point> motionTimer_;
     bool motionTick_{};
     stackchan::expression::DrawerModel::CanvasCallback *callbackCanvas_{};
-    bool disposeRequested_{};
+    bool disposeRequested_{}, disposingApp_{};
     bool available_{}, active_{}, closeRequested_{}, audioOwned_{}, torqueOwned_{}, lightsOwned_{}, lightsTrace_{};
 #if CONFIG_STACKCHAN_TRACE_PLAYBACK_RENDER
     bool sawCapture_{}, traceDialogue_{};

@@ -7,7 +7,7 @@
 #include <mutex>
 
 namespace stackchan::expression {
-enum class ScreenKind { face, launcher, app };
+enum class ScreenKind { face, launcher, app, main };
 struct DrawerSnapshot {
     std::array<sc_drawer_button, 16> buttons{};
     std::array<sc_mini_app, 8> apps{};
@@ -16,6 +16,7 @@ struct DrawerSnapshot {
     unsigned count = 0;
     unsigned appCount = 0;
     uint16_t activeHandle = 0;
+    uint32_t mainSession = 0;
     ScreenKind screen = ScreenKind::face;
     int scroll = 0, pressed = -1, listScroll = 0, listPressed = -1;
     int hour = -1, minute = -1, batteryPercent = -1;
@@ -25,12 +26,12 @@ struct DrawerSnapshot {
 struct DrawerHit {
     bool consumed;
     uint16_t actionId;
-    uint32_t event = 0;
+    uint32_t event = 0, mainSession = 0;
 };
 class DrawerModel {
     mutable std::mutex lock_;
     DrawerSnapshot state_;
-    uint32_t canvasSession_ = 0;
+    uint32_t canvasSession_ = 0, nextMain_ = 1;
     int downX_ = 0, downY_ = 0, scrollStart_ = 0;
     enum class Target { face, menu, apps, back, drawer, launcher, content };
     Target downTarget_ = Target::face;
@@ -62,6 +63,11 @@ class DrawerModel {
     bool isCurrent(const CanvasCallback &callback) const;
     bool updateCallbackCanvas(CanvasCallback &callback, bool sprite, const void *data, size_t size);
     void openMiniAppLauncher();
+    bool setMain(sc_mini_app_view& view);
+    bool setMainText(const sc_mini_app_view& view);
+    void closeMain(uint32_t session);
+    uint32_t currentMain() const;
+    bool setMainCanvas(uint32_t session, bool sprite, const void* data, size_t size);
     uint16_t exitMiniApp();
     uint16_t activeMiniApp() const;
     void reset();

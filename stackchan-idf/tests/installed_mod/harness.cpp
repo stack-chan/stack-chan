@@ -139,6 +139,41 @@ int main(int argc, char** argv) {
         assert(!mod.timerDelayMs() && !scene.snapshot().customMotion);
         return 0;
     }
+    if (argc==3 && std::strcmp(argv[1],"--main-screen")==0) {
+        select(argv[2]);
+        assert(mod.start()==mod_loader::Installed::loaded);
+        auto tap=[&](int x,int y) {
+            auto begin=drawer.touchBegin(x,y);
+            if (begin.event) mod.touchEnded(begin.event,begin.mainSession);
+            auto end=drawer.touchEnd(x,y);
+            if (end.event) mod.touchEnded(end.event,end.mainSession);
+            else if (end.actionId) mod.touchEnded(SC_DRAWER_ACTION_BASE+end.actionId);
+            else if (!end.consumed) mod.touchEnded(SC_TOUCH_ENDED);
+        };
+        mod.touchEnded();
+        const auto first=drawer.currentMain();
+        assert(first && std::strstr(drawer.snapshot().view.text,"Ready"));
+        tap(150,110);
+        assert(std::strstr(drawer.snapshot().view.text,"Hello!") && mod.timerDelayMs());
+        tap(250,20);
+        assert(drawer.snapshot().screen==expression::ScreenKind::launcher && !mod.timerDelayMs());
+        tap(100,73);
+        assert(drawer.activeMiniApp()==1);
+        tap(100,120);
+        const auto second=drawer.currentMain();
+        assert(second && first!=second && std::strstr(drawer.snapshot().view.text,"Ready"));
+        mod.touchEnded(SC_MAIN_TOUCH_BASE+(20<<8)+35,first);
+        drawer.closeMain(first);
+        assert(drawer.currentMain()==second);
+        tap(30,120);
+        assert(drawer.snapshot().screen==expression::ScreenKind::face);
+        tap(300,22);
+        tap(235,22);
+        assert(drawer.currentMain() && !drawer.snapshot().opened);
+        mod.close();
+        assert(!drawer.currentMain() && !mod.timerDelayMs());
+        return 0;
+    }
     for (size_t run = 0; run < 2; ++run) {
         select(argv[1]);
         assert(mod.start() == mod_loader::Installed::loaded);

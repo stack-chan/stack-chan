@@ -1,3 +1,4 @@
+#include "../../components/expression/drawer_glyph.hpp"
 #include "stackchan_widgets.hpp"
 #include <algorithm>
 #include <array>
@@ -69,4 +70,28 @@ void widgetRenderContract() {
     assert(drawer.createWidget(invalid) == SC_LIMIT);
     display.reset();
     assert(!display.session());
+
+    drawer.closeMain(screen.handle);
+    assert(drawer.setMain(screen));
+    auto label = add(SC_WIDGET_TEXT, 0, {0, 0, 32, 32}, 0x1082, "日");
+    for (const auto& pair : {std::pair{"日", 0x65e5u}, std::pair{"设", 0x8bbeu}}) {
+        std::strcpy(label.text, pair.first);
+        assert(drawer.setWidgetLabel(label));
+        assert(display.draw(drawer, drawer.snapshot(), scratch.data(), sizeof(scratch), false, flush));
+        auto glyph = expression::font::findGlyph(pair.second);
+        assert(glyph);
+        bool matched = false;
+        for (unsigned y = 0; y <= 18; ++y) {
+            for (unsigned x = 0; x + glyph[2] <= 32; ++x) {
+                bool same = true;
+                for (unsigned row = 0; row < 14; ++row) {
+                    auto mask = expression::font::word(glyph + 3 + 2 * row);
+                    for (unsigned col = 0; col < glyph[2]; ++col)
+                        same &= (lcd[(y + row) * 320 + x + col] == 0x1082) == bool(mask & (1u << col));
+                }
+                matched |= same;
+            }
+        }
+        assert(matched);
+    }
 }

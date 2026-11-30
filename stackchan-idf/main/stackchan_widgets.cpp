@@ -1,5 +1,6 @@
 #include "stackchan_widgets.hpp"
 #include "stackchan_lvgl.hpp"
+#include "stackchan_widget_font.hpp"
 #include <cstring>
 #include <new>
 namespace stackchan::widgets {
@@ -79,6 +80,7 @@ struct Display::Projection {
                 if (!label)
                     return false;
                 labels[i] = label;
+                lv_obj_set_style_text_font(label, widgetFont(), LV_PART_MAIN);
                 lv_label_set_text(label, n.text);
                 lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_CLIP);
                 lv_obj_set_width(label, n.bounds.width);

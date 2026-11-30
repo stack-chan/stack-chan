@@ -2,6 +2,7 @@
 #include "audio_test.hpp"
 #include "choices.hpp"
 #include "motion.hpp"
+#include "settings.hpp"
 #include "stackchan/preferences.hpp"
 
 namespace {
@@ -25,7 +26,7 @@ enum Action : uint16_t {
 };
 // An 8-bit tag changes the guest instructions without shrinking the deployed package.
 // NOLINTNEXTLINE(performance-enum-size)
-enum class Screen : int32_t { none, splash, choice, preview, settings };
+enum class Screen : int32_t { none, splash, choice, preview, settings, languages };
 constexpr DrawerButton buttons[3][12]{
     {
         {face, "toggleFace", "顔", ""},
@@ -79,6 +80,7 @@ Screen screen;
 unsigned language;
 MainScreenHandle mounted;
 Action choosing;
+SettingsRows settingsRows;
 
 AudioTest audio;
 Reactions motion;
@@ -136,15 +138,31 @@ void closed(void*) {
     if (closing || switching)
         return;
 
-    if (previous == Screen::settings) {
+    if (previous == Screen::languages) {
+        openSettings = true;
+        robot->lifecycle.schedule(1);
+    } else if (previous == Screen::settings) {
         restoreSplash = true;
         robot->lifecycle.schedule(1);
     }
 }
 void touchScreen(void*, MainScreenHandle handle, uint16_t, uint16_t y);
+void settingsTap(void*, MainScreenHandle, WidgetHandle);
+void drawSettings(void*, MainScreenHandle view) {
+    if (view.session != mounted.session)
+        return;
+    auto result = settingsRows.draw(view, robot->i18n, screen == Screen::languages, language);
+    if (result.isErr())
+        view.close();
+}
 Status show(Screen next, Text text) {
     switching = true;
-    auto h = robot->ui.setMain({text, nullptr, nullptr, nullptr, closed, touchScreen});
+    MainScreen hooks{text, nullptr, nullptr, nullptr, closed, touchScreen};
+    if (next == Screen::settings || next == Screen::languages) {
+        hooks.onTap = settingsTap;
+        hooks.onTimeout = drawSettings;
+    }
+    auto h = robot->ui.setMain(hooks);
     switching = false;
     if (h.isErr())
         return Status::err(h.error());
@@ -161,6 +179,40 @@ void dismiss() {
     screen = Screen::none;
     mounted = {};
     previewAt = 0;
+}
+Status settings(bool languages) {
+    auto view = show(languages ? Screen::languages : Screen::settings, {});
+    if (view.isErr())
+        return view;
+    settingsRows.next = 0;
+    settingsRows.back = {};
+    settingsRows.languageRow = {};
+    for (auto& choice : settingsRows.choices)
+        choice = {};
+    return mounted.schedule(1);
+}
+void settingsTap(void*, MainScreenHandle view, WidgetHandle tapped) {
+    if (view.session != mounted.session)
+        return;
+    if (tapped.id == settingsRows.back.id) {
+        view.close();
+    } else if (screen == Screen::settings && tapped.id == settingsRows.languageRow.id) {
+        settings(true);
+    } else if (screen == Screen::languages) {
+        constexpr Text codes[]{"ja", "en", "zh-CN"};
+        for (unsigned i = 0; i < 3; ++i) {
+            if (tapped.id != settingsRows.choices[i].id || i == language)
+                continue;
+            PreferenceBuffer<8> buffer;
+            if (Preference::setText("ui", "language", codes[i], buffer).isErr())
+                return;
+            if (robot->i18n.setLocalizationLanguage(codes[i]).isErr())
+                return;
+            language = i;
+            settings(true);
+            return;
+        }
+    }
 }
 Status choice(Action action) {
     robot->ui.closeDrawer();
@@ -370,8 +422,6 @@ void touchScreen(void*, MainScreenHandle, uint16_t, uint16_t y) {
             robot->lifecycle.schedule(1);
         } else if (y >= 80 && y < 120)
             robot->lifecycle.schedule(1);
-    } else if (screen == Screen::settings && mounted.session) {
-        mounted.close();
     }
 }
 Status context(StackchanContext& ctx) {
@@ -426,17 +476,14 @@ constexpr Task tasks[]{processPanel,  processButtons, processMessages,
 Status tick(StackchanContext& ctx) {
     if (openSettings) {
         openSettings = false;
-        constexpr Text offline[]{"設定画面は準備中です。\nタップで起動画面へ戻ります。",
-                                 "Settings unavailable.\nTap to return to startup.",
-                                 "设置暂不可用。\n点击返回启动画面。"};
-        return show(Screen::settings, offline[language]);
+        return settings(false);
     }
     if (restoreSplash) {
         restoreSplash = false;
         return splash();
     }
     if (!booted) {
-        if (screen != Screen::settings)
+        if (screen != Screen::settings && screen != Screen::languages)
             return beginBoot();
         return Status::ok({});
     }

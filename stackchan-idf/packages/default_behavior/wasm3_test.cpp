@@ -4,6 +4,7 @@
 #include "../../sdk/include/stackchan/localization_abi.h"
 #include "../../sdk/include/stackchan/mod_abi.h"
 #include "../../sdk/include/stackchan/preference_abi.h"
+#include "../../sdk/include/stackchan/widget_abi.h"
 #include "stackchan/localization.hpp"
 #include "stackchan/mod_loader.hpp"
 #include <cassert>
@@ -20,6 +21,10 @@ struct Host {
     bool head = true, camera = true;
     unsigned colors{}, rainbows{}, off{}, torque{}, reads{}, writes{}, inputEnabled{}, released{}, captures{},
         cameraClosed{}, motion{};
+    uint32_t pendingScreen{};
+    unsigned locale = SC_EN;
+    std::string savedLanguage;
+    std::vector<sc_widget> nodes;
     std::string screen, balloon, effect, face, hand, said;
     std::map<std::string, unsigned> actions;
     sc_input_event input{};
@@ -39,6 +44,7 @@ struct Host {
             auto& view = *reinterpret_cast<sc_mini_app_view*>(data);
             session = view.handle = ++serial;
             screen = view.text;
+            nodes.clear();
             break;
         }
         case SC_MAIN_CLOSE:
@@ -60,8 +66,32 @@ struct Host {
         case SC_LOCALIZE:
             return stackchan::expression::localizedMessage(data, n);
         case SC_LOCALE_GET:
-            number(SC_EN);
+            number(locale);
             break;
+        case SC_LOCALE_SET:
+            locale = unsigned(stackchan::expression::normalizeLocale(text()));
+            break;
+        case SC_WIDGET_SCHEDULE: {
+            const auto& timer = *reinterpret_cast<const sc_widget_delay*>(data);
+            assert(timer.session == session && timer.ms == 1);
+            pendingScreen = session;
+            break;
+        }
+        case SC_WIDGET_CREATE: {
+            auto& node = *reinterpret_cast<sc_widget*>(data);
+            assert(node.session == session && !node.id && node.parent <= nodes.size() &&
+                   nodes.size() < SC_WIDGET_LIMIT);
+            node.id = uint16_t(nodes.size() + 1);
+            nodes.push_back(node);
+            break;
+        }
+        case SC_PREF_SET: {
+            auto& pref = *reinterpret_cast<sc_preference*>(data);
+            assert(std::string(pref.domain) == "ui" && std::string(pref.key) == "language" &&
+                   pref.kind == SC_PREF_TEXT);
+            savedLanguage.assign(reinterpret_cast<char*>(data + sizeof(pref)), pref.length);
+            break;
+        }
         case SC_CAMERA_AVAILABLE:
             number(camera);
             break;
@@ -189,10 +219,19 @@ int main(int argc, char** argv) {
     Host h;
     stackchan::mod_loader::Module mod;
     assert(mod.open(package.data() + 20, package.size() - 20, Host::call, &h));
-    auto run = [&](unsigned e) {
+    auto dispatch = [&](unsigned e) {
         if (!mod.event(e)) {
             std::fprintf(stderr, "event %#x failed: %s\n", e, mod.error());
             std::exit(1);
+        }
+    };
+    auto run = [&](unsigned event) {
+        dispatch(event);
+        while (h.pendingScreen) {
+            auto owner = h.pendingScreen;
+            h.pendingScreen = 0;
+            if (owner == h.session)
+                dispatch(SC_WIDGET_TIMEOUT);
         }
     };
     auto action = [&](const char* key) { run(SC_DRAWER_ACTION_BASE + h.actions.at(key)); };
@@ -206,12 +245,40 @@ int main(int argc, char** argv) {
     assert(h.delay == 3000 && h.session);
     tap(52);
     ticks(1);
-    assert(h.session && h.screen.find("unavailable") != std::string::npos);
+    auto find = [&](const char* name) {
+        for (const auto& n : h.nodes)
+            if (n.kind == SC_WIDGET_TEXT && std::string(n.text) == name)
+                return n;
+        std::fprintf(stderr, "missing settings label %s\n", name);
+        std::abort();
+    };
+    auto button = [&](const char* name) {
+        auto n = find(name);
+        assert(n.parent && h.nodes.at(n.parent - 1).kind == SC_WIDGET_BUTTON);
+        run(SC_WIDGET_TAP_BASE + n.parent);
+    };
+    find("Settings");
+    find("Wi-Fi Settings");
+    find("Volume");
+    find("Time Zone");
     ticks(1);
     assert(h.actions.empty());
-    tap(60);
+    button("Display Language");
+    button("日本語");
+    assert(h.locale == SC_JA && h.savedLanguage == "ja");
+    find("表示言語");
+    button("简体中文");
+    assert(h.locale == SC_ZH_CN && h.savedLanguage == "zh-CN");
+    find("显示语言");
+    button("English");
+    assert(h.locale == SC_EN && h.savedLanguage == "en");
+    button("<");
     ticks(1);
-    assert(h.delay == 3000 && h.session);
+    find("Settings");
+    h.session = 0;
+    run(SC_MAIN_CHANGED);
+    ticks(1);
+    assert(h.delay == 3000 && h.session && h.screen.find("Settings") != std::string::npos);
     ticks(8);
     assert(!h.session && h.actions.size() == 12 && h.delay == 20);
     action("toggleFace");

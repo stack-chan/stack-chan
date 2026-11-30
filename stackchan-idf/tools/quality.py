@@ -24,6 +24,7 @@ HEADERS = {".h", ".hh", ".hpp", ".hxx"}
 VENDORED = (ROOT / "packages/podcast/xml", CORE_AVDS / "vendor/freetype")
 RUFF = "0.17.6"
 ESP_LLVM = "19.1.2"
+NECK_REGISTERS = ROOT / "tests/mimic_pair_hil/registers"
 SOFTAP_FIXTURE = ROOT / "tests/fixtures/wifi_softap"
 PODCAST_TESTS = ROOT / "packages/podcast/tests"
 
@@ -193,6 +194,8 @@ def is_guest(path):
 
 
 def is_hardware(path):
+    if path.parent == NECK_REGISTERS:
+        return path.name != "native_test.cpp"
     if path.is_relative_to(HOST):
         return path.is_relative_to(HOST / "runtime") or path.is_relative_to(
             HOST / "targets/esp_idf"
@@ -238,7 +241,7 @@ def compile_flags(cwd, args, source):
 
 
 def hardware_command(path, database):
-    source = path
+    source = ROOT / "components/robot_io/robot_io.cpp" if path.parent == NECK_REGISTERS else path
     if path.is_relative_to(HOST) and path.suffix in HEADERS:
         source = path.with_suffix(".cpp")
         if source not in database and not source.exists():

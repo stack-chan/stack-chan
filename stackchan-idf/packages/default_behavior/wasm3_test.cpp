@@ -24,7 +24,7 @@ struct Host {
         cameraClosed{}, motion{};
     uint32_t pendingScreen{};
     unsigned locale = SC_EN;
-    std::string savedLanguage, savedVolume;
+    std::string savedLanguage, savedVolume, savedZone;
     bool busy{}, preview{}, leased{};
     unsigned previewFrames{}, previews{}, aborts{}, volumeWrites{};
     std::vector<sc_widget> nodes;
@@ -102,6 +102,11 @@ struct Host {
         }
         case SC_PREF_SET: {
             auto& pref = *reinterpret_cast<sc_preference*>(data);
+            if (std::string(pref.domain) == "time") {
+                assert(std::string(pref.key) == "timezone" && pref.kind == SC_PREF_TEXT);
+                savedZone.assign(reinterpret_cast<char*>(data + sizeof(pref)), pref.length);
+                break;
+            }
             if (std::string(pref.domain) == "tts" && std::string(pref.key) == "volume") {
                 savedVolume.assign(reinterpret_cast<char*>(data + sizeof(pref)), pref.length);
                 ++volumeWrites;
@@ -126,6 +131,13 @@ struct Host {
         }
         case SC_PREF_GET: {
             auto& pref = *reinterpret_cast<sc_preference*>(data);
+            if (std::string(pref.domain) == "time") {
+                assert(std::string(pref.key) == "timezone" && n >= sizeof(pref) + savedZone.size() + 1);
+                pref.kind = savedZone.empty() ? SC_PREF_MISSING : SC_PREF_TEXT;
+                pref.length = savedZone.size();
+                std::memcpy(data + sizeof(pref), savedZone.c_str(), savedZone.size() + 1);
+                break;
+            }
             if (std::string(pref.domain) != "tts" || savedVolume.empty())
                 return SC_UNAVAILABLE;
             pref.kind = SC_PREF_TEXT;
@@ -366,6 +378,42 @@ int main(int argc, char** argv) {
     assert(!h.leased);
     button("<");
     ticks(1);
+    button("Time Zone");
+    find("[*] Tokyo  UTC+09:00");
+    run(SC_WIDGET_SCROLL_ZERO - 15);
+    constexpr const char* cities[]{"Honolulu", "Los Angeles", "Denver", "Chicago", "New York", "São Paulo",
+                                   "London",   "Paris",       "Cairo",  "Moscow",  "Dubai",    "Delhi",
+                                   "Bangkok",  "Beijing",     "Tokyo",  "Sydney",  "Auckland"};
+    std::set<std::string> seen;
+    const auto zoneNodes = h.nodes.size();
+    for (int page = 0; page < 6; ++page) {
+        for (const auto& n : h.nodes)
+            if (n.kind == SC_WIDGET_TEXT) {
+                const std::string caption = n.text;
+                for (const char* city : cities)
+                    if (caption.find(std::string("] ") + city + "  UTC") != std::string::npos)
+                        seen.insert(city);
+            }
+        assert(h.nodes.size() == zoneNodes && zoneNodes <= SC_WIDGET_LIMIT);
+        run(SC_WIDGET_SCROLL_ZERO + 3);
+    }
+    assert(seen.size() == 17);
+    button("[ ] Auckland  UTC+12:00");
+    button("<");
+    ticks(1);
+    assert(h.savedZone.empty());
+    button("Time Zone");
+    find("[*] Tokyo  UTC+09:00");
+    run(SC_WIDGET_SCROLL_ZERO - 3);
+    button("[ ] Delhi  UTC+05:30");
+    assert(h.savedZone.empty());
+    button("Save");
+    ticks(1);
+    assert(h.savedZone == "delhi");
+    button("Time Zone");
+    find("[*] Delhi  UTC+05:30");
+    button("<");
+    ticks(1);
     button("Display Language");
     button("日本語");
     assert(h.locale == SC_JA && h.savedLanguage == "ja");
@@ -442,16 +490,27 @@ int main(int argc, char** argv) {
     assert(h.motion > 5 && !h.torque);
     run(SC_CLOSE);
     assert(h.delay == 0);
+    const auto savedTimezone = h.savedZone;
     h = Host{};
+    h.savedZone = savedTimezone;
     h.head = h.camera = false;
     assert(mod.open(package.data() + 20, package.size() - 20, Host::call, &h));
     run(SC_LAUNCH);
     assert(!h.session && !h.delay);
     run(SC_CONTEXT_CREATED);
+    tap(52);
+    ticks(1);
+    button("Time Zone");
+    find("[*] Delhi  UTC+05:30");
+    button("<");
+    ticks(1);
+    button("<");
+    ticks(1);
     tap(92);
     ticks(8);
     assert(h.actions.size() == 10 && !h.actions.count("toggleLED") && !h.actions.count("cameraPreview"));
     run(SC_CLOSE);
+    std::puts("PASS 17 timezones, bounded scroll, cancellation, Delhi UTC+05:30, save and restart");
     std::puts("PASS ordinary default behavior SCMOD: launch, menu, expression, inputs, camera, servo, 880Hz "
               "tone and two-second PCM echo");
 }

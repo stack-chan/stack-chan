@@ -463,7 +463,7 @@ void DrawerModel::applyAnimation(const sc_timeline_binding& target, int32_t valu
 int32_t DrawerModel::createWidget(sc_widget& n) {
     std::lock_guard guard(lock_);
     if (!n.session || n.session != state_.mainSession || n.id || n.kind < SC_WIDGET_CONTAINER ||
-        n.kind > SC_WIDGET_SLIDER ||
+        n.kind > SC_WIDGET_SCROLL_REGION ||
         (n.kind == SC_WIDGET_SLIDER && (n.color > 100 || n.bounds.width <= 24)) || n.bounds.width <= 0 ||
         n.bounds.height <= 0 || n.bounds.width > 320 || n.bounds.height > 196 ||
         !validString(n.text, true, true) || (n.kind != SC_WIDGET_TEXT && n.text[0]))

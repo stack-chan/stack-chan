@@ -5,6 +5,7 @@
 #include "settings.hpp"
 #include "stackchan/preferences.hpp"
 #include "volume_settings.hpp"
+#include "zone_settings.hpp"
 
 namespace {
 using namespace stackchan;
@@ -27,7 +28,7 @@ enum Action : uint16_t {
 };
 // An 8-bit tag changes the guest instructions without shrinking the deployed package.
 // NOLINTNEXTLINE(performance-enum-size)
-enum class Screen : int32_t { none, splash, choice, preview, settings, languages, volume };
+enum class Screen : int32_t { none, splash, choice, preview, settings, languages, volume, timezones };
 constexpr DrawerButton buttons[3][12]{
     {
         {face, "toggleFace", "顔", ""},
@@ -83,6 +84,7 @@ MainScreenHandle mounted;
 Action choosing;
 SettingsRows settingsRows;
 VolumeSettings volumeSettings;
+ZoneSettings zones;
 
 AudioTest audio;
 Reactions motion;
@@ -142,7 +144,7 @@ void closed(void*) {
     if (closing || switching || !robot)
         return;
 
-    if (previous == Screen::languages || previous == Screen::volume) {
+    if (previous == Screen::languages || previous == Screen::volume || previous == Screen::timezones) {
         openSettings = true;
         robot->lifecycle.schedule(1);
     } else if (previous == Screen::settings) {
@@ -177,6 +179,17 @@ Status show(Screen next, Text text) {
     if (next == Screen::settings || next == Screen::languages || next == Screen::volume) {
         hooks.onTap = settingsTap;
         hooks.onTimeout = drawSettings;
+    }
+    if (next == Screen::timezones) {
+        hooks.onTap = settingsTap;
+        hooks.onScroll = [](void*, MainScreenHandle v, int rows) {
+            if (v.session == mounted.session)
+                zones.scroll(v, robot->i18n, rows);
+        };
+        hooks.onTimeout = [](void*, MainScreenHandle v) {
+            if (v.session == mounted.session && zones.draw(v, robot->i18n).isErr())
+                v.close();
+        };
     }
     if (next == Screen::volume) {
         settingsRows.next = 0;
@@ -217,6 +230,16 @@ Status settings(bool languages) {
 void settingsTap(void*, MainScreenHandle view, WidgetHandle tapped) {
     if (view.session != mounted.session)
         return;
+    if (screen == Screen::timezones) {
+        zones.tap(view, robot->i18n, tapped);
+        return;
+    }
+    if (screen == Screen::settings && tapped.id == settingsRows.zoneRow.id) {
+        if (show(Screen::timezones, {}).isOk() && zones.open(mounted).isErr())
+            mounted.close();
+        return;
+    }
+
     if (tapped.id == settingsRows.back.id) {
         view.close();
     } else if (screen == Screen::settings && tapped.id == settingsRows.volumeRow.id) {
@@ -509,7 +532,8 @@ Status tick(StackchanContext& ctx) {
         return splash();
     }
     if (!booted) {
-        if (screen != Screen::settings && screen != Screen::languages && screen != Screen::volume)
+        if (screen != Screen::settings && screen != Screen::languages && screen != Screen::volume &&
+            screen != Screen::timezones)
             return beginBoot();
         return Status::ok({});
     }

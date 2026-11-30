@@ -542,6 +542,13 @@ inline sc_status dispatch(Mod mod, uint32_t event) {
                                  event & 128);
         return SC_OK;
     }
+    if (event >= SC_WIDGET_SCROLL_ZERO - 15 && event <= SC_WIDGET_SCROLL_ZERO + 15) {
+        detail::reconcileMain();
+        const auto screen = detail::mainScreen;
+        if (screen.handle.session && screen.hooks.onScroll)
+            screen.hooks.onScroll(screen.hooks.user, screen.handle, int(event) - SC_WIDGET_SCROLL_ZERO);
+        return SC_OK;
+    }
     if ((event > SC_WIDGET_TAP_BASE && event <= SC_WIDGET_TAP_END) || event == SC_WIDGET_TIMEOUT) {
         detail::reconcileMain();
         const auto screen = detail::mainScreen;

@@ -1,4 +1,5 @@
 #include "../.upstream/main/battery.hpp"
+#include "../sdk/include/stackchan/timezone.hpp"
 #include "gaze_tracking.hpp"
 #include "stackchan/balloon_model.hpp"
 #include "stackchan/context.hpp"
@@ -7,6 +8,7 @@
 #include "stackchan/expression.hpp"
 #include "stackchan/saccade.hpp"
 #include "stackchan_camera.hpp"
+#include "stackchan_clock_zone.hpp"
 #include "stackchan_inputs.hpp"
 #include "stackchan_mod_installed.hpp"
 #include "stackchan_timelines.hpp"
@@ -144,6 +146,7 @@ void renderTask(void* data) {
     bool pressed = false, waitForRelease = false;
     int lastX = 0, lastY = 0;
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
+    std::time_t testUtc = 0;
     bool testPressed = false, releaseTap = false;
     bool deferTap = false;
     InputEvent deferredTap{};
@@ -191,10 +194,13 @@ void renderTask(void* data) {
                 }
                 nextBatteryMs = nowMs + 60000;
             }
-            const auto now = std::time(nullptr);
-            std::tm local{};
-            const bool valid = localtime_r(&now, &local) && local.tm_year >= 120;
-            drawer.setStatus(valid ? local.tm_hour : -1, valid ? local.tm_min : -1, batteryPercent);
+            auto now = std::time(nullptr);
+#if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
+            if (testUtc)
+                now = testUtc;
+#endif
+            const auto local = stackchan::timezone::clock(now, stackchan_clock_offset());
+            drawer.setStatus(local.hour, local.minute, batteryPercent);
             nextClockMs = nowMs + 1000;
         }
         bool down = display.getTouch(&x, &y) != 0;
@@ -208,6 +214,30 @@ void renderTask(void* data) {
             } else if (xQueueReceive(testCoordinates, &command, 0) == pdTRUE) {
                 if (command.phase == TouchCommand::proof) {
                     proofRequested = true;
+                } else if (command.phase == TouchCommand::zone) {
+                    if (command.x) {
+                        testUtc = command.x == 1 ? 1704139200 : 0;
+                        nextClockMs = 0;
+                    }
+                    const char* rows[]{"-", "-", "-"};
+                    int count = 0, marked = -1;
+                    for (unsigned i = 0; count < 3; ++i) {
+                        const auto* node = widgetDisplay.presentedNode(i);
+                        if (!node)
+                            break;
+                        if (node->kind != SC_WIDGET_TEXT)
+                            continue;
+                        const char* offset = std::strstr(node->text, "UTC");
+                        if (!offset)
+                            continue;
+                        if (node->text[0] == '[' && node->text[1] == '*')
+                            marked = count;
+                        rows[count++] = offset;
+                    }
+                    const auto state = drawer.snapshot();
+                    ESP_LOGI("ui-zone", "utc=%lld offset=%d clock=%d,%d rows=%s,%s,%s mark=%d",
+                             (long long)(testUtc ? testUtc : std::time(nullptr)), stackchan_clock_offset(),
+                             state.hour, state.minute, rows[0], rows[1], rows[2], marked);
                 } else if (command.phase == TouchCommand::edge) {
                     edgeMode = command.x;
                     edgeY = command.y;
@@ -247,8 +277,16 @@ void renderTask(void* data) {
         if (down) {
             lastX = x;
             lastY = y;
-            if (pressed) drawer.touchMove(x,y);
-            else {
+            if (pressed) {
+                drawer.touchMove(x, y);
+                const int rows = widgetDisplay.moveScroll(x, y - 44);
+                if (rows) {
+                    InputEvent input{uint32_t(SC_WIDGET_SCROLL_ZERO + rows), widgetDisplay.session()};
+                    if (xQueueSend(inputs, &input, 0) != pdTRUE)
+                        ESP_LOGW("stackchan", "UI event queue full");
+                }
+            } else {
+                widgetDisplay.beginScroll(x, y - 44);
                 pressedWidget = widgetDisplay.button(widgetDisplay.session(), x, y - 44);
                 const auto hit = drawer.touchBegin(x,y);
                 InputEvent input{hit.event,hit.mainSession};
@@ -264,6 +302,7 @@ void renderTask(void* data) {
                     ESP_LOGW("stackchan", "UI event queue full");
             }
         } else if (pressed) {
+            const bool scrolled = widgetDisplay.endScroll();
             uint32_t slideSession = widgetDisplay.session();
             auto slide = slideSession ? widgetDisplay.slide(widgets::Display::Drag::end, lastX, lastY - 44,
                                                             drawer.trackingMain(slideSession))
@@ -279,7 +318,7 @@ void renderTask(void* data) {
                 if (widgetDisplay.session() && touch.mainSession == widgetDisplay.session() &&
                     event >= SC_MAIN_TOUCH_BASE && event < SC_MAIN_TOUCH_BASE + (320u << 8)) {
                     const auto button = widgetDisplay.button(touch.mainSession, lastX, lastY - 44);
-                    event = button && button == pressedWidget ? SC_WIDGET_TAP_BASE + button : 0;
+                    event = !scrolled && button && button == pressedWidget ? SC_WIDGET_TAP_BASE + button : 0;
                 }
                 InputEvent input{event,touch.mainSession};
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
@@ -378,9 +417,9 @@ void renderTask(void* data) {
             forceTransfer = proofRequested || edgeMode != 2 || (watchY >= y && watchY < y + stripHeight);
 #endif
             auto& previous = solidBands[y / rows];
-            const bool solid = !widgetFrame &&
-                std::all_of(pixels.begin(), pixels.begin() + width * stripHeight,
-                            [&](uint16_t pixel) { return pixel == frame.secondary; });
+            const bool solid =
+                !widgetFrame && std::all_of(pixels.begin(), pixels.begin() + width * stripHeight,
+                                            [&](uint16_t pixel) { return pixel == frame.secondary; });
             if (forceTransfer || !solid || previous != frame.secondary)
                 display.pushImage(0, y, width, stripHeight, pixels.data());
             previous = solid ? int32_t(frame.secondary) : -1;
@@ -450,6 +489,7 @@ void renderTask(void* data) {
 }
 
 void stackchan_mod_start(board::Board& board) {
+    stackchan_load_clock_zone();
     stackchan::unit::configure(board.kind()==board::BoardKind::M5Base);
     inputs = xQueueCreate(16, sizeof(InputEvent));
     if (!inputs) { ESP_LOGE("stackchan", "Input queue allocation failed"); return; }

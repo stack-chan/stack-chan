@@ -125,14 +125,16 @@ void InstalledMod::touchEnded(uint32_t event,uint32_t mainSession) {
     if (!active_) return;
     if (event == SC_INPUT_CHANGED && (!ctx_.inputDevices || !ctx_.inputDevices->pending())) return;
     expression::DrawerModel::CanvasCallback canvas;
+    const bool scroll = event >= SC_WIDGET_SCROLL_ZERO - 15 && event <= SC_WIDGET_SCROLL_ZERO + 15;
     if (event > SC_WIDGET_SLIDE_BASE && event <= SC_WIDGET_SLIDE_END) {
         const auto id = uint16_t((event - SC_WIDGET_SLIDE_BASE) >> 8);
         if (!ctx_.drawer || (event & 127) > 100 || !ctx_.drawer->widgetSlider(mainSession, id))
             return;
-    } else if (event == SC_WIDGET_TIMEOUT || (event > SC_WIDGET_TAP_BASE && event <= SC_WIDGET_TAP_END)) {
+    } else if (scroll || event == SC_WIDGET_TIMEOUT ||
+               (event > SC_WIDGET_TAP_BASE && event <= SC_WIDGET_TAP_END)) {
         if (!ctx_.drawer || !mainSession || mainSession != ctx_.drawer->currentMain())
             return;
-        if (event != SC_WIDGET_TIMEOUT &&
+        if (!scroll && event != SC_WIDGET_TIMEOUT &&
             !ctx_.drawer->widgetButton(mainSession, uint16_t(event - SC_WIDGET_TAP_BASE)))
             return;
     } else if (event >= SC_MAIN_TOUCH_BASE && event < SC_MAIN_TOUCH_BASE + (320u << 8)) {

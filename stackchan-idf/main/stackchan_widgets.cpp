@@ -1,6 +1,8 @@
 #include "stackchan_widgets.hpp"
 #include "stackchan_lvgl.hpp"
 #include "stackchan_widget_font.hpp"
+#include <algorithm>
+#include <cstdlib>
 #include <cstring>
 #include <new>
 namespace stackchan::widgets {
@@ -21,6 +23,8 @@ struct Display::Projection {
     std::array<lv_obj_t*, SC_WIDGET_LIMIT> objects{}, labels{};
     expression::WidgetTree tree{};
     unsigned used{};
+    int scrollX{}, scrollY{};
+    bool trackingScroll{}, scrolled{};
     uint32_t session{}, revision{};
     uint16_t dragged{};
     int lastPercent{-1};
@@ -126,6 +130,55 @@ void Display::reset() {
 }
 uint32_t Display::session() const {
     return view_ ? view_->session : 0;
+}
+#if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
+const sc_widget* Display::presentedNode(unsigned i) const {
+    return view_ && i < view_->used ? &view_->tree.nodes[i] : nullptr;
+}
+#endif
+void Display::beginScroll(int x, int y) {
+    if (!view_)
+        return;
+    auto& v = *view_;
+    v.scrolled = v.trackingScroll = false;
+    if (v.drawerEdge != expression::drawerHiddenX || x < 0 || x >= 320 || y < 0 || y >= 196)
+        return;
+    for (unsigned i = 0; i < v.used; ++i) {
+        if (v.tree.nodes[i].kind != SC_WIDGET_SCROLL_REGION)
+            continue;
+        lv_area_t bounds{};
+        lv_obj_get_coords(v.objects[i], &bounds);
+        if (x < bounds.x1 || x > bounds.x2 || y < bounds.y1 || y > bounds.y2)
+            continue;
+        v.scrollX = x;
+        v.scrollY = y;
+        v.trackingScroll = true;
+        return;
+    }
+}
+int Display::moveScroll(int x, int y) {
+    if (!view_ || !view_->trackingScroll)
+        return 0;
+    auto& v = *view_;
+    const int dy = v.scrollY - y;
+    if (!v.scrolled && std::abs(x - v.scrollX) > 12 && std::abs(x - v.scrollX) > std::abs(dy)) {
+        v.trackingScroll = false;
+        return 0;
+    }
+    int rows = std::clamp(dy / SC_WIDGET_SCROLL_PIXELS, -15, 15);
+    if (rows) {
+        v.scrollY -= rows * SC_WIDGET_SCROLL_PIXELS;
+        v.scrolled = true;
+    }
+    return rows;
+}
+bool Display::endScroll() {
+    if (!view_)
+        return false;
+    view_->trackingScroll = false;
+    const bool consumed = view_->scrolled;
+    view_->scrolled = false;
+    return consumed;
 }
 uint16_t Display::button(uint32_t owner, int x, int y) const {
     if (!view_ || view_->session != owner || x < 0 || x >= 320 || y < 0 || y >= 196)

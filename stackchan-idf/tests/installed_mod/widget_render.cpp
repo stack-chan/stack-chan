@@ -1,4 +1,5 @@
 #include "../../components/expression/drawer_glyph.hpp"
+#include "../../sdk/include/stackchan/timezone.hpp"
 #include "stackchan_widgets.hpp"
 #include <algorithm>
 #include <array>
@@ -10,6 +11,19 @@ using namespace stackchan;
 
 void widgetRenderContract() {
     expression::DrawerModel drawer;
+    constexpr int64_t utc = 1704139200; // 2024-01-01 20:00 UTC
+    auto checkClock = [&](const char* id, int hour, int minute) {
+        auto city = timezone::index(id, std::strlen(id));
+        const auto wall = timezone::clock(utc, timezone::cities[city].minutes);
+        drawer.setStatus(wall.hour, wall.minute, 60);
+        const auto status = drawer.snapshot();
+        assert(status.hour == hour && status.minute == minute);
+    };
+    checkClock("delhi", 1, 30);
+    checkClock("honolulu", 10, 0);
+    checkClock("london", 20, 0);
+    checkClock("unrecognized", 5, 0);
+    assert(timezone::clock(0, 330).hour == -1);
     widgets::Display display;
     std::array<uint16_t, 320 * 30> scratch;
     std::array<uint16_t, 320 * 196> lcd{};
@@ -59,6 +73,17 @@ void widgetRenderContract() {
     assert(drawer.setWidgetLabel(message));
     assert(display.draw(drawer, drawer.snapshot(), scratch.data(), sizeof(scratch), false, flush) &&
            lcd == ready);
+    auto scrollArea = add(SC_WIDGET_SCROLL_REGION, 0, {0, 40, 140, 110}, 0xffff, "");
+    add(SC_WIDGET_BUTTON, scrollArea.id, {0, 0, 140, 38}, 0xdefb, "");
+    assert(display.draw(drawer, drawer.snapshot(), scratch.data(), sizeof(scratch), false, flush));
+    display.beginScroll(30, 110);
+    assert(display.moveScroll(30, 70) == 1);
+    assert(display.moveScroll(30, 30) == 1);
+    assert(display.endScroll());
+    display.beginScroll(240, 100);
+    assert(display.moveScroll(240, 50) == 0 && !display.endScroll());
+    display.beginScroll(20, 50);
+    assert(display.moveScroll(60, 51) == 0 && !display.endScroll());
     drawer.closeMain(screen.handle);
     assert(drawer.setMain(screen) && screen.handle != message.session);
     assert(!drawer.setWidgetLabel(message) && !display.button(screen.handle, 160, 26));

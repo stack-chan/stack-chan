@@ -4,7 +4,7 @@
 namespace default_behavior {
 using namespace stackchan;
 struct SettingsRows {
-    WidgetHandle volumeRow, languageRow, choices[3], back;
+    WidgetHandle volumeRow, zoneRow, languageRow, choices[3], back;
     unsigned next{};
     static constexpr Text menu[]{"settings.wifiTitle", "settings.volumeTitle", "settings.timezoneTitle",
                                  "settings.languageTitle"};
@@ -43,8 +43,8 @@ struct SettingsRows {
             const unsigned row = (step - 3) / 2;
             const int16_t height = languages ? 48 : 40;
             WidgetRect bounds{0, int16_t(36 + row * height), 320, height};
-            const bool enabled = languages || row == 1 || row == 3;
-            auto& button = languages ? choices[row] : row == 1 ? volumeRow : languageRow;
+            const bool enabled = languages || row > 0;
+            auto& button = languages ? choices[row] : row == 1 ? volumeRow : row == 2 ? zoneRow : languageRow;
             if ((step - 3) % 2 == 0) {
                 if (enabled) {
                     auto node = view.button({}, bounds, languages && row == selected ? 0xbdf7 : 0xef7d);

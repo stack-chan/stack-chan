@@ -20,6 +20,9 @@ struct MainScreenHandle {
                                    uint16_t background = 0xffff) const {
         return createNode(parent, bounds, SC_WIDGET_CONTAINER, background, {});
     }
+    Result<WidgetHandle> scrollRegion(WidgetHandle parent, WidgetRect bounds) const {
+        return createNode(parent, bounds, SC_WIDGET_SCROLL_REGION, 0xffff, {});
+    }
     Result<WidgetHandle> button(WidgetHandle parent, WidgetRect bounds, uint16_t background = 0xdefb) const {
         return createNode(parent, bounds, SC_WIDGET_BUTTON, background, {});
     }
@@ -106,6 +109,7 @@ struct MainScreen {
     void (*onTap)(void*, MainScreenHandle, WidgetHandle){};
     void (*onTimeout)(void*, MainScreenHandle){};
     void (*onSlide)(void*, MainScreenHandle, WidgetHandle, unsigned percent, bool released){};
+    void (*onScroll)(void*, MainScreenHandle, int rows){};
 };
 namespace detail {
 struct ScreenBinding { MainScreen hooks; MainScreenHandle handle; };

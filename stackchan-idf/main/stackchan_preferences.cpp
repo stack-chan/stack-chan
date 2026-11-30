@@ -1,9 +1,13 @@
-#include "../sdk/include/stackchan/preference_abi.h"
 #include "../sdk/include/stackchan/mod_abi.h"
-#include <nvs.h>
+#include "../sdk/include/stackchan/preference_abi.h"
+#include "../sdk/include/stackchan/timezone.hpp"
+#include "stackchan_clock_zone.hpp"
+#include <atomic>
 #include <cstring>
+#include <nvs.h>
 
 namespace {
+std::atomic<int> clockOffset{stackchan::timezone::cities[stackchan::timezone::tokyo].minutes};
 struct Namespace {
     nvs_handle_t handle{};
     ~Namespace() { if (handle) nvs_close(handle); }
@@ -77,6 +81,20 @@ esp_err_t listKeys(nvs_handle_t handle, sc_preference &p, uint8_t *data, size_t 
 }
 }
 
+void stackchan_load_clock_zone() {
+    Namespace space;
+    char id[24]{};
+    size_t size = sizeof(id);
+    unsigned city = stackchan::timezone::tokyo;
+    if (nvs_open("time", NVS_READONLY, &space.handle) == ESP_OK &&
+        nvs_get_str(space.handle, "timezone", id, &size) == ESP_OK && size > 0)
+        city = stackchan::timezone::index(id, size - 1);
+    clockOffset.store(stackchan::timezone::cities[city].minutes);
+}
+int stackchan_clock_offset() {
+    return clockOffset.load();
+}
+
 int32_t stackchan_preference_call(uint32_t op, uint8_t *data, uint32_t size) {
     if (size < sizeof(sc_preference)) return SC_INVALID;
     sc_preference p{};
@@ -129,5 +147,13 @@ int32_t stackchan_preference_call(uint32_t op, uint8_t *data, uint32_t size) {
     } else {
         return SC_INVALID;
     }
-    return status(err == ESP_OK ? nvs_commit(space.handle) : err);
+    if (err == ESP_OK)
+        err = nvs_commit(space.handle);
+    if (err == ESP_OK && !std::strcmp(p.domain, "time") && !std::strcmp(p.key, "timezone")) {
+        const auto city = op == SC_PREF_SET && p.kind == SC_PREF_TEXT
+                              ? stackchan::timezone::index(reinterpret_cast<const char*>(payload), p.length)
+                              : stackchan::timezone::tokyo;
+        clockOffset.store(stackchan::timezone::cities[city].minutes);
+    }
+    return status(err);
 }

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../../../../core/conversation/turn.h"
+#include "agent_text.hpp"
 #include "voice.hpp"
 
 namespace stackchan::voice {
@@ -15,6 +16,9 @@ class CascadedConversation {
     InputContent queued_[8]{};
     InputMessage message_{};
     char transcriptStorage_[1536]{};
+    char replyStorage_[4096]{};
+    char* externalReply_{};
+    uint32_t externalCapacity_{};
     InputItem items_[9] = {InputMessage{}, InputMessage{}, InputMessage{}, InputMessage{}, InputMessage{},
                            InputMessage{}, InputMessage{}, InputMessage{}, InputMessage{}};
     bool opened_{}, inputEnabled_{};
@@ -56,6 +60,11 @@ class CascadedConversation {
 
   public:
     constexpr CascadedConversation(STT &stt, Agent &agent, TTS &tts) : stt_(stt), agent_(agent), tts_(tts) {}
+    template <size_t N>
+    constexpr CascadedConversation(STT& stt, Agent& agent, TTS& tts, char (&storage)[N])
+        : stt_(stt), agent_(agent), tts_(tts), externalReply_(storage), externalCapacity_(N) {
+        static_assert(N <= UINT32_MAX);
+    }
     Capabilities capabilities() const { return {true, false, true}; }
     Status open(SessionOptions options) {
         if (opened_ || options.history.size > 8)
@@ -154,20 +163,12 @@ class CascadedConversation {
             return Status::err(SC_BUSY);
         if (result.status != AgentResult::Status::completed)
             return Status::err(SC_IO);
-        for (uint32_t i = 0; i < result.response.output.size; ++i) {
-            const auto &item = result.response.output.data[i];
-            if (item.type != OutputItem::Type::message)
-                continue;
-            for (uint32_t j = 0; j < item.message.content.size; ++j) {
-                const auto &content = item.message.content.data[j];
-                if (content.type == OutputContent::Type::outputText && content.text.size) {
-                    reply_ = content.text;
-                    break;
-                }
-            }
-            if (reply_.size)
-                break;
-        }
+        auto text = externalReply_ ? outputText(result.response, externalReply_, externalCapacity_)
+                                   : outputText(result.response, replyStorage_, sizeof(replyStorage_),
+                                                OversizeSingleText::borrow);
+        if (text.isErr())
+            return Status::err(text.error().code == Failure::Code::resourceExhausted ? SC_LIMIT : SC_IO);
+        reply_ = text.value();
         if (!reply_.size || !advance(SC_TURN_RESPONSE_READY))
             return Status::err(SC_IO);
         host_.onEvent({ConversationEvent::Type::outputText, turn_.generation, reply_});

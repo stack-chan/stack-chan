@@ -48,7 +48,8 @@ int32_t ModHttpStream::open(uint8_t* data, uint32_t size) {
     request.method &= ~uint32_t(SC_HTTP_DEADLINE_45S);
     if (request.method > 1 || !request.url_size || request.url_size > 2048 ||
         request.content_type_size > 128 || request.authorization_size > 2048 ||
-        request.body_size > 65536 || (!request.method && request.body_size)) return SC_INVALID;
+        request.body_size > 196 * 1024 || (!request.method && request.body_size))
+        return SC_INVALID;
     if (size != sizeof(request) + request.url_size + request.content_type_size +
                 request.authorization_size + request.body_size) return SC_INVALID;
     auto* text = reinterpret_cast<const char*>(data + sizeof(request));

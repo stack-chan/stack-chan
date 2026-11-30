@@ -1,6 +1,6 @@
 ---
 name: verify-stackchan-resources
-description: Check the Stack-chan C++ MOD SDK resource lifetime contracts after changes to volume preview, camera frame release, or ModScope cleanup. Use ESBMC for bounded checks and replay the closed-scope finding on Linux.
+description: Check the Stack-chan C++ MOD SDK resource lifetime contracts after changes to volume preview, camera frame release, or ModScope cleanup. Use ESBMC for bounded checks and exercise closed-scope acquisition on Linux.
 ---
 
 # Verify Stack-chan resource lifetimes
@@ -24,7 +24,7 @@ bash stackchan-idf/tests/formal/verify.sh check
 bash stackchan-idf/tests/formal/verify.sh controls
 ```
 
-The first command runs the production checks and native replay. At the sync commit it exits 1 for the finding below. Exit 0 means all properties passed. A solver error or disagreement with the native replay requires investigation. Both commands print a fresh evidence directory with full logs. Set `TMPDIR` to an existing persistent directory to retain evidence across OS restarts.
+The first command runs the production checks and native replay. Exit 0 means all properties passed. A solver error or disagreement with the native replay requires investigation. Both commands print a fresh evidence directory with full logs. Set `TMPDIR` to an existing persistent directory to retain evidence across OS restarts.
 
 The control command mutates temporary copies and exits 0 only after observing each named violation. Run the production check again after the controls.
 
@@ -37,7 +37,7 @@ The original resource checks come from `65c1d4fb`. The screen check was exercise
 | Audio preview | `stackchan-idf/packages/default_behavior/volume_settings.hpp` (`slide`, `timeout`, `start`, `close`) and the SDK audio wrappers in `sdk/include/stackchan/mod.hpp` under `stackchan-idf` | One conversation owns audio. Initial preview acquisition must attempt and fail. Up to three further timeout, slider or exit decisions may follow before closing. Conversation microphone read must still succeed and no foreign gain change or release may have been sent. |
 | Camera frame | `stackchan-idf/sdk/include/stackchan/mod.hpp`, `Camera::capture` and `Frame::close` | One captured token. The first release may succeed or fail before taking effect. Failure must retain the token for one retry. After success, closing again must send no release. |
 | Scope rollback | Same SDK header, `ModScope<1>::acquire`, `own`, `close` | Two attempted acquisitions, one slot. A failed acquisition leaves no extra live resource, preserves the earlier lease, and repeated close does not release it twice. |
-| Closed scope | Same functions | The model can close the scope between acquisitions. Check the candidate contract that a successful acquisition returns a live resource. The native replay uses the public API and a real Linux file descriptor. |
+| Closed scope | Same functions | Close before or during the second acquisition. Starting on a closed scope must skip the open callback. A successful result must refer to a live lease. Closing the scope from the callback must roll back the new lease exactly once. The native replay uses a file-opening callback on Linux. |
 | RFID overwrite | `host/drivers/rfid/type2.hpp`, `writeTestUri` | A writable Type 2 tag starts with one text record. Any one four-byte page write can fail before taking effect or lose its acknowledgment after taking effect. Readers can see the old record, an empty NDEF, or the complete URI. A retry with working I/O must publish the complete URI. The model assumes atomic page writes. |
 | Replacement screen | `main/main_event.hpp` routes the same owner-tagged events as `InstalledMod::touchEnded`. SDK `setMain`, `close`, `dispatch` and `setText` run their production implementations. | Close and reopen, retry one failed open, then deliver three touch, button or timer events from either session. A current-screen query or text write can fail. Stale events must leave the new callbacks and text unchanged. Current events must reach the correct callback, including when its write fails. |
 
@@ -45,11 +45,11 @@ ESBMC checks serialized calls. The loop unwind bounds are 330 for the audio gues
 
 The screen check uses unwind 4. Its display fixture supplies increasing session IDs, one button, the mounted text and ABI results. The native `widget-session-events` test runs the actual DrawerModel and wasm3 guest. Neither test samples the physical touchscreen.
 
-## Current counterexample
+## Closed-scope acquisition
 
-Close a scope, then ask it to acquire a file. Opening the file succeeds. The closed branch of `own` immediately invokes its cleanup and returns success. Consequently `acquire` returns success too. A caller that reads through the returned handle immediately gets `EBADF`. The native replay prints `acquire=OK close_callback=0 read=-1 errno=9` on Linux.
+At `3e225797`, closing a scope before acquiring a file produced `acquire=OK close_callback=0 read=-1 errno=9` on Linux. The corrected SDK reports `SC_UNAVAILABLE` through the caller's error mapper when acquisition starts during or after closure. If the open callback closes the scope and returns a new resource, the SDK runs its cleanup before returning the error.
 
-The existing `stackchan-idf/sdk/tests/rop.cpp` explicitly expects late acquisition to report success. This finding exposes a conflict with the candidate live-handle contract. Determine which API semantics callers should rely on before changing behavior or updating that test. No product fix is included here.
+The original Moddable MOD scope exposes `own(cleanup)`. C++ preserves late cleanup registration while giving `acquire` callers a live handle on success. The SDK guest regression exercises both operations. The two acquisition controls remove the guard before or after the callback and must reproduce their corresponding violations.
 
 ## Review after changes
 

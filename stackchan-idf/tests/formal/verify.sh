@@ -100,6 +100,24 @@ PY
         expect_violation audio-control 'Conversation can still record' audio_preview.cpp 330
         expect_violation camera-control 'Failed close must retain' camera_frame.cpp 4
         expect_violation rollback-control '!second.live' scope.cpp 4
+        for guard in before after; do
+            python3 - "$clean/sdk/include/stackchan/mod.hpp" "$project/sdk/include/stackchan/mod.hpp" "$guard" <<'PY'
+from pathlib import Path
+import sys
+source, target = map(Path, sys.argv[1:3])
+text = source.read_text()
+old, new = {
+    "before": ("if (state_ != State::open) return Opened::err(mapError(SC_UNAVAILABLE));", ""),
+    "after": ("state_ == State::open ? own(cleanup, opened.value()) : Status::err(SC_UNAVAILABLE)", "own(cleanup, opened.value())"),
+}[sys.argv[3]]
+if text.count(old) != 1:
+    sys.exit("Review acquisition lifetime guard")
+target.write_text(text.replace(old, new))
+PY
+            property='Successful acquire must return a live resource'
+            if [[ $guard == before ]]; then property='Closed scope must not call open'; fi
+            expect_violation "scope-$guard-control" "$property" scope.cpp 4 -DCHECK_LATE_ACQUIRE
+        done
         expect_violation rfid-control 'previous || empty || completeUri' rfid_write.cpp 34
         for event in touch timer 'pixel scroll' 'slider release'; do
             python3 - "$clean/main/main_event.hpp" "$project/main/main_event.hpp" "$event" <<'PY'
@@ -120,7 +138,7 @@ target.write_text(text.replace(old, changed))
 PY
             expect_violation "screen-$event-control" "Stale $event reached replacement" screen_session.cpp 4
         done
-        echo 'Detected all eight injected defects.'
+        echo 'Detected all injected defects.'
         ;;
     *) echo "Usage: $0 [check|controls]" >&2; exit 2 ;;
 esac

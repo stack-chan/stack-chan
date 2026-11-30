@@ -22,20 +22,35 @@ struct Lease {
     }
 };
 
+ModScope<1> scope;
+Lease second;
+bool closed{};
+
+Result<Lease*> openSecond() {
+    auto acquired = second.open();
+#ifdef CHECK_LATE_ACQUIRE
+    if (nondet_uint() == 0) {
+        scope.close();
+        closed = true;
+    }
+#endif
+    return acquired;
+}
+
 int main() {
-    ModScope<1> scope;
-    Lease first, second;
+    Lease first;
     auto initial = scope.acquire([&] { return first.open(); }, Lease::release);
     assert(initial.isOk() && first.live);
 
 #ifdef CHECK_LATE_ACQUIRE
-    bool closed = nondet_uint() == 0;
+    closed = nondet_uint() == 0;
     if (closed)
         scope.close();
-#else
-    bool closed = false;
 #endif
-    auto next = scope.acquire([&] { return second.open(); }, Lease::release);
+    const bool closedBeforeOpen = closed;
+    auto next = scope.acquire(openSecond, Lease::release);
+    if (closedBeforeOpen)
+        assert(second.opens == 0 && "Closed scope must not call open");
     if (next.isOk()) {
         assert(next.value()->live && "Successful acquire must return a live resource");
     } else {

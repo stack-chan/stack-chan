@@ -5,13 +5,18 @@ using namespace stackchan;
 enum class DomainError { missing, full };
 using Acquired = Result<UI*, DomainError>;
 using Scope = ModScope<2>;
-struct Context { Scope& scope; UI& ui; };
+struct Context { Scope& scope; UI& ui; bool rejectedWhileClosing{}; };
 void first(void* p) { static_cast<UI*>(p)->addEffect("first"); }
 void nested(void* p) { static_cast<UI*>(p)->addEffect("nested"); }
 void second(void* p) {
     auto& ctx = *static_cast<Context*>(p);
     ctx.ui.addEffect("second");
     ctx.scope.close();
+    auto late = ctx.scope.acquire([&] {
+        ctx.ui.addEffect("unexpected open");
+        return Result<UI*>::ok(&ctx.ui);
+    }, nested);
+    ctx.rejectedWhileClosing = late.isErr() && late.error() == SC_UNAVAILABLE;
     ctx.scope.own(nested, &ctx.ui);
 }
 
@@ -32,10 +37,10 @@ Status run(StackchanContext& ctx) {
     });
     scope.close();
     const bool expected = transaction.match([](UI*) {return false;}, [](DomainError e){return e == DomainError::missing;});
-    if (!expected) return Status::err(SC_IO);
+    if (!expected || !cleanup.rejectedWhileClosing) return Status::err(SC_IO);
     scope.own([](void* p){ static_cast<UI*>(p)->addEffect("late"); }, &ctx.ui);
     auto late = scope.acquire([&]{ return Result<UI*>::ok(&ctx.ui); },nested);
-    if (late.isErr()) return Status::err(SC_IO);
+    if (late.isOk() || late.error() != SC_UNAVAILABLE) return Status::err(SC_IO);
 
     ModScope<1> limited;
     limited.own(first,&ctx.ui);

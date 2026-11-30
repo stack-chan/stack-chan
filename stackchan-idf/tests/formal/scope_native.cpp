@@ -26,8 +26,10 @@ int main() {
             auto& resource = *static_cast<File*>(p);
             resource.closeResult = close(resource.fd);
         });
-    if (!attempted && acquired.isErr())
+    if (!attempted && acquired.isErr() && acquired.error() == SC_UNAVAILABLE) {
+        std::puts("Closed scope rejected acquisition before open");
         return 0;
+    }
     if (fd < 0) {
         std::perror("open /dev/null");
         return 2;
@@ -35,7 +37,7 @@ int main() {
     if (acquired.isErr()) {
         if (closeResult != 0)
             close(fd);
-        return 0;
+        return 1;
     }
     char byte;
     errno = 0;
@@ -45,7 +47,5 @@ int main() {
                 savedErrno);
     if (closeResult != 0)
         close(fd);
-    if (n == -1 && savedErrno == EBADF && closeResult == 0)
-        return 1;
-    return n == 0 ? 0 : 2;
+    return 1;
 }

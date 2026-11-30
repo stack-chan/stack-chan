@@ -124,9 +124,10 @@ public:
     auto acquire(Open open, void (*cleanup)(void*), MapError mapError) -> decltype(open()) {
         using Opened = decltype(open());
         if (!cleanup) return Opened::err(mapError(SC_INVALID));
+        if (state_ != State::open) return Opened::err(mapError(SC_UNAVAILABLE));
         auto opened = open();
         if (opened.isErr()) return opened;
-        auto registered = own(cleanup, opened.value());
+        auto registered = state_ == State::open ? own(cleanup, opened.value()) : Status::err(SC_UNAVAILABLE);
         if (registered.isErr()) {
             cleanup(opened.value());
             return Opened::err(mapError(registered.error()));

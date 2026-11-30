@@ -30,25 +30,18 @@ def expected():
     return checksums
 
 
-def main():
-    cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("--port")
-    args = cli.parse_args()
-    crcs = expected()
-    print("AVDS reference", *(f"{crc:08x}" for crc in crcs), flush=True)
-    if not args.port:
-        return
+def verify_device(port_name, cases, crcs):
     import serial
     from esptool.reset import HardReset
     from expression_cores3 import receive
     with serial.Serial(port=None, baudrate=115200, timeout=.25) as port:
-        port.port = args.port
+        port.port = port_name
         port.dtr = port.rts = False
         port.open()
         HardReset(port, uses_usb=True)()
         receive(port, "Starting installed MOD", 40)
         restored = None
-        for i, want in enumerate([*crcs,None,None,*crcs]):
+        for i, want in enumerate(cases):
             if i:
                 port.write(b"tap 150 120\n")
                 receive(port, "ui-touch: release", 4)
@@ -68,4 +61,10 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("--port")
+    args = cli.parse_args()
+    crcs = expected()
+    print("AVDS reference", *(f"{crc:08x}" for crc in crcs), flush=True)
+    if args.port:
+        verify_device(args.port, [*crcs,None,None,*crcs], crcs)

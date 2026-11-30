@@ -16,7 +16,7 @@ add_executable(installed_mod_test "${embedded}" "${expression}/drawer_model.cpp"
     "${components}/mod_loader/mod_loader.cpp" "${components}/voice/voice.cpp"
     "${components}/speech/formant_tts.cpp")
 target_compile_features(installed_mod_test PRIVATE cxx_std_20)
-target_sources(installed_mod_test PRIVATE "${expression}/balloon.cpp" "${expression}/avatar.cpp"
+target_sources(installed_mod_test PRIVATE "${expression}/image_avatar.cpp" "${expression}/balloon.cpp" "${expression}/avatar.cpp"
     "${expression}/avds/avds-engine.c" "${expression}/avds/avds-render.c")
 target_include_directories(installed_mod_test PRIVATE ports "${root}/main"
     "${components}/mod_loader/include" "${components}/mod_host/include" "${components}/voice/include"

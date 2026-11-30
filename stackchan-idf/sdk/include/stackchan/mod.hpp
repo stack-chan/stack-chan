@@ -206,6 +206,7 @@ template<size_t N> struct AvatarBytecode {
     char name[40];
     uint8_t bytes[N];
 };
+template<size_t N> struct ImageAvatarPack { char name[40]; uint8_t bytes[N]; };
 struct UI {
     Status showBalloon(Text text, ShowBalloonOptions options = {}) const;
     Status showBalloonLines(const Text* lines, uint32_t count, ShowBalloonOptions options = {}) const;
@@ -213,6 +214,9 @@ struct UI {
         return showBalloonLines(lines, N, options);
     }
     Status hideBalloon() const { return detail::call(SC_BALLOON_HIDE); }
+    template<size_t N> Status registerFace(const ImageAvatarPack<N>& pack) const {
+        return detail::call(SC_IMAGE_AVATAR_REGISTER, const_cast<ImageAvatarPack<N>*>(&pack), sizeof(pack));
+    }
     template<size_t N> Status registerFace(const AvatarBytecode<N>& avatar) const {
         return detail::call(SC_AVDS_REGISTER, const_cast<AvatarBytecode<N>*>(&avatar), sizeof(avatar));
     }

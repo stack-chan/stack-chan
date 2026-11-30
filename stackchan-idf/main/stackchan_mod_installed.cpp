@@ -216,8 +216,9 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
         if (!read(data, size, value) || value > unsigned(Emotion::hot)) return SC_INVALID;
         ctx_.face.setEmotion(Emotion(value));
         return SC_OK;
+    case SC_IMAGE_AVATAR_REGISTER:
     case SC_AVDS_REGISTER: {
-        if (size <= 40 || size > 40+70000) return SC_INVALID;
+        if (size <= 40 || size > 40+(op==SC_AVDS_REGISTER ? 70000u : 256u*1024)) return SC_INVALID;
         const auto end = text.substr(0,40).find('\0');
         if (!end || end == text.npos) return SC_INVALID;
         const auto key = text.substr(0,end);
@@ -228,7 +229,8 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
             if (!entry.avatar && !slot) slot = &entry;
         }
         if (!slot) return SC_LIMIT;
-        auto avatar = expression::loadAvds(data+40,size-40);
+        auto avatar = op==SC_AVDS_REGISTER ? expression::loadAvds(data+40,size-40) :
+            expression::loadImageAvatar(data+40,size-40);
         if (!avatar) return SC_INVALID;
         std::memcpy(slot->name.data(),data,end+1);
         slot->avatar = std::move(avatar);

@@ -288,6 +288,9 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
     case SC_WS_OPEN:
     case SC_WS_SNAPSHOT:
     case SC_WS_CLOSE:
+    case SC_WS_OPEN_MESSAGES:
+    case SC_WS_READ_MESSAGE:
+    case SC_WS_SEND_TEXT:
         if (platform_.websocketCall)
             return platform_.websocketCall(op, data, size);
         return SC_UNAVAILABLE;

@@ -37,6 +37,7 @@ CASES = {
         "main/stackchan_mod_server.cpp",
     ],
     "http-server-mailbox": ["tests/server_mailbox.cpp"],
+    "websocket-messages": ["tests/websocket_messages.cpp"],
     "external-servos": [
         "components/robot_io/servo_packets.cpp",
         "components/robot_io/servo_drivers.cpp",

@@ -2,6 +2,7 @@
 #include "../../sdk/include/stackchan/mod_abi.h"
 #include "../../sdk/include/stackchan/preference_abi.h"
 #include "stackchan/mod_loader.hpp"
+#include <algorithm>
 #include <cassert>
 #include <cstdio>
 #include <cstring>
@@ -18,6 +19,7 @@ struct Host {
     unsigned opens{}, closes{}, torqueOn{}, torqueOff{}, poses{}, emotion{}, acquires{}, writes{}, aborts{},
         delay{};
     float yaw{}, pitch{};
+    uint32_t submitted{}, played{};
     static int32_t dispatch(void* context, uint32_t op, uint8_t* data, uint32_t size) {
         auto& h = *static_cast<Host*>(context);
         uint32_t n{};
@@ -76,13 +78,24 @@ struct Host {
             std::memcpy(data, &ts, size);
             break;
         }
+        case SC_AUDIO_STATS: {
+            sc_audio_stats stats{};
+            stats.submitted_frames = h.submitted;
+            stats.output_frames = h.played;
+            stats.output_sample_rate = 44100;
+            assert(size == sizeof(stats));
+            std::memcpy(data, &stats, size);
+            break;
+        }
         case SC_AUDIO_ACQUIRE:
+            h.submitted = h.played = 0;
             assert(!h.audio);
             h.audio = true;
             ++h.acquires;
             break;
         case SC_AUDIO_WRITE:
             assert(h.audio && size > 4);
+            h.submitted += (size - 4) / 2;
             ++h.writes;
             break;
         case SC_AUDIO_ABORT:
@@ -105,9 +118,9 @@ struct Host {
     void report() {
         std::printf("{\"opens\":%u,\"closes\":%u,\"torqueOn\":%u,\"torqueOff\":%u,\"poses\":%u,"
                     "\"yaw\":%.8g,\"pitch\":%.8g,\"emotion\":%u,\"acquires\":%u,\"writes\":%u,"
-                    "\"aborts\":%u,\"audio\":%d,\"torque\":%d,\"delay\":%u}\n",
+                    "\"aborts\":%u,\"audio\":%d,\"torque\":%d,\"delay\":%u,\"leadFrames\":%u}\n",
                     opens, closes, torqueOn, torqueOff, poses, yaw, pitch, emotion, acquires, writes, aborts,
-                    audio, torque, delay);
+                    audio, torque, delay, audio ? submitted - played : 0);
         std::fflush(stdout);
     }
 };
@@ -138,8 +151,10 @@ int main(int argc, char** argv) {
             event(SC_CLOSE);
         else if (cmd.rfind("advance ", 0) == 0) {
             auto count = std::stoi(cmd.substr(8));
-            while (count-- > 0)
+            while (count-- > 0) {
+                host.played = std::min(host.submitted, host.played + 882);
                 event(SC_TIMER);
+            }
         } else if (cmd.rfind("text ", 0) == 0 || cmd.rfind("binary ", 0) == 0) {
             auto start = cmd.find(' ') + 1;
             const auto s = cmd.substr(start);

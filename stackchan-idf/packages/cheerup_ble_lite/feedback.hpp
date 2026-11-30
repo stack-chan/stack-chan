@@ -39,15 +39,26 @@ struct Playback {
     void pump(StackchanContext& ctx) {
         if (!clip.bytes)
             return;
-        unsigned bytes = clip.size - offset;
-        if (bytes > sizeof(chunk.samples))
-            bytes = sizeof(chunk.samples);
-        detail::copy(chunk.samples, clip.bytes + offset, bytes);
-        if (ctx.audio.speaker.write(chunk, bytes / 2).isErr()) {
-            stop(ctx, false);
-            return;
+        constexpr uint32_t leadFrames = 44100 * 80 / 1000;
+        auto stats = ctx.audio.speaker.runtime.playbackStats();
+        uint32_t target = offset / 2 + 2 * 882;
+        if (stats.isOk()) {
+            auto meter = stats.value();
+            const uint32_t played = meter.output_sample_rate
+                ? uint32_t(uint64_t(meter.output_frames) * 44100 / meter.output_sample_rate) : 0;
+            target = played + leadFrames;
         }
-        offset += bytes;
+        while (offset < clip.size && offset / 2 < target) {
+            unsigned bytes = clip.size - offset;
+            if (bytes > sizeof(chunk.samples))
+                bytes = sizeof(chunk.samples);
+            detail::copy(chunk.samples, clip.bytes + offset, bytes);
+            if (ctx.audio.speaker.write(chunk, bytes / 2).isErr()) {
+                stop(ctx, false);
+                return;
+            }
+            offset += bytes;
+        }
         if (offset == clip.size)
             stop(ctx, true);
     }

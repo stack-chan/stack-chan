@@ -64,6 +64,32 @@ int main(int argc, char **argv) {
     assert((actual == Frame{}));
     assert(!drawHandAnimation(surface, "missing", 0));
     assert(!drawEmoticon(surface, "missing", 0));
+    const EffectRect region{10, 20, 50, 60};
+    bool animated = false;
+    for (unsigned t = 0; t < 1450; t += 100) {
+        actual.fill(0);
+        assert(drawEmoticon(surface, "sleepy", t, 0xffff, region));
+        bool visible = false;
+        for (int y = 0; y < height; ++y)
+            for (int x = 0; x < width; ++x)
+                if (actual[y * width + x]) {
+                    assert(x >= 10 && x < 60 && y >= 20 && y < 80);
+                    visible = true;
+                }
+        assert(visible);
+        if (t && actual != tiled)
+            animated = true;
+        tiled = actual;
+        actual.fill(0);
+        for (int y = 0; y < height; y += 8)
+            assert(drawEmoticon({actual.data() + y * width, width, 8, width, 0, y}, "sleepy", t, 0xffff,
+                                region));
+        assert(actual == tiled);
+    }
+    assert(animated);
+    assert(!drawEmoticon(surface, "sleepy", 0, 0xffff, EffectRect{-1, 0, 10, 10}));
+    assert(!drawEmoticon(surface, "sleepy", 0, 0xffff, EffectRect{310, 0, 20, 5}));
+    assert(!drawEmoticon(surface, "sleepy", 0, 0xffff, EffectRect{0, 0, 0, 10}));
     assert(!drawHandProp(surface, "missing", 0));
     using stackchan::Emotion;
     auto face = [&](Emotion emotion, float open) {

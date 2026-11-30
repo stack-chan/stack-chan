@@ -279,13 +279,39 @@ bool drawHandProp(Surface s, std::string_view name, uint32_t ms, Palette palette
 }
 
 bool drawEmoticon(Surface s, std::string_view name, uint32_t ms, uint16_t primary) {
+    return drawEmoticon(s, name, ms, primary, {});
+}
+bool hasEmoticon(std::string_view name) {
+    for (const auto& pose : iconPoses)
+        if (name == pose.name)
+            return true;
+    return name == "music-notes" || name == "sleepy" || name == "tear" || name == "sweat";
+}
+bool drawEmoticon(Surface s, std::string_view name, uint32_t ms, uint16_t primary,
+                  std::optional<EffectRect> bounds) {
+    if (bounds) {
+        if (!bounds->valid())
+            return false;
+        const int x = std::max(s.originX, int(bounds->left)), y = std::max(s.originY, int(bounds->top));
+        const int right = std::min(s.originX + s.width, int(bounds->left) + bounds->width);
+        const int bottom = std::min(s.originY + s.height, int(bounds->top) + bounds->height);
+        if (right <= x || bottom <= y)
+            return hasEmoticon(name);
+        s = {s.pixels + (y - s.originY) * s.stride + x - s.originX, right - x, bottom - y, s.stride, x, y};
+    }
     if (name == "music-notes") {
         const unsigned tick = ms / 150 * 150 % 1800;
         auto note = [&](int x, int y, unsigned offset, int variant) {
+            if (bounds) {
+                x = bounds->left + x * bounds->width / 320;
+                y = bounds->top + y * bounds->height / 240;
+            }
             const unsigned time = (tick + offset) % 1800;
-            if (time >= 1200) return;
+            if (time >= 1200)
+                return;
             const float progress = time / 1200.f;
-            const int rise = std::lround(30 * progress * (2 - progress));
+            const int rise =
+                std::lround((bounds ? 30.f * bounds->height / 240 : 30.f) * progress * (2 - progress));
             const int top = y - rise;
             const int opacity = std::lround(255 * (1 - progress));
             const auto* mask = musicNotes[variant - 1];
@@ -304,9 +330,12 @@ bool drawEmoticon(Surface s, std::string_view name, uint32_t ms, uint16_t primar
             continue;
         unsigned tick = ms / 64;
         const auto &step = pose.steps[pose.once ? std::min(tick, pose.count - 1) : tick % pose.count];
-        int x = pose.x + (pose.w - step.icon.w) / 2 + step.dx;
+        const int left = bounds ? bounds->left : pose.x, top = bounds ? bounds->top : pose.y;
+        const int width = bounds ? bounds->width : pose.w, height = bounds ? bounds->height : pose.h;
+        int x = left + (width - step.icon.w) / 2 + step.dx;
         auto draw = [&](int dx) {
-            drawIcon(s, step.icon, x + dx, pose.y + step.top, step.alpha, pose.x, pose.y, pose.w, pose.h);
+            drawIcon(s, step.icon, x + dx, top + step.top + (height - pose.h) / 2, step.alpha, left, top,
+                     width, height);
         };
         draw(-pose.spread);
         if (pose.spread)
@@ -319,6 +348,12 @@ bool drawEmoticon(Surface s, std::string_view name, uint32_t ms, uint16_t primar
     unsigned period = bubble ? 1450 : tear ? 1080 : 1280;
     int x = bubble ? 16 : tear ? 60 : 8, y = bubble ? 8 : tear ? 96 : 50;
     int w = bubble ? 60 : tear ? 200 : 64, h = bubble ? 68 : tear ? 66 : 76;
+    if (bounds) {
+        x = bounds->left;
+        y = bounds->top;
+        w = bounds->width;
+        h = bounds->height;
+    }
     for (int i = 0; i < 2; ++i) {
         float p = float((ms % period + i * period / 2) % period) / period;
         int direction = i ? 1 : -1;

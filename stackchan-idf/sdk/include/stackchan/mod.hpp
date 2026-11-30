@@ -1,6 +1,7 @@
 #pragma once
 
 #include "balloon_abi.h"
+#include "effect_abi.h"
 #include "mod_abi.h"
 #include "widget_abi.h"
 #include <stddef.h>
@@ -290,6 +291,17 @@ struct UI {
     Status setFaceMotionEnabled(bool enabled) const { return detail::write(SC_FACE_MOTION, uint32_t(enabled)); }
     Status playHandProp(Text name) const { return detail::text(SC_PROP, name); }
     Status addEffect(Text name) const { return detail::text(SC_EFFECT, name); }
+    Status addEffect(Text name, sc_effect_rect bounds) const {
+        sc_placed_effect effect{bounds, {}};
+        if (!name.data || !name.size || name.size >= sizeof(effect.name))
+            return Status::err(SC_INVALID);
+        for (uint32_t i = 0; i < name.size; ++i) {
+            if (!name.data[i])
+                return Status::err(SC_INVALID);
+            effect.name[i] = name.data[i];
+        }
+        return detail::write(SC_EFFECT_IN_RECT, effect);
+    }
     Status removeEffect() const { return detail::text(SC_EFFECT, {}); }
     Status beginFrameWindow() const {
         return detail::write(SC_FRAME_WINDOW, sc_frame_window{1,0,0,0,0,0});

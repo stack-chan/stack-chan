@@ -1,4 +1,5 @@
 #include "stackchan_mod_installed.hpp"
+#include "../sdk/include/stackchan/effect_abi.h"
 #include "../sdk/include/stackchan/localization_abi.h"
 #include "../sdk/include/stackchan/units_abi.h"
 #include "../sdk/include/stackchan/wifi_setup_abi.h"
@@ -448,6 +449,18 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
     case SC_HAND: return ctx_.ui.setHandAnimation(text) ? SC_OK : SC_INVALID;
     case SC_PROP: return ctx_.ui.playHandProp(text) ? SC_OK : SC_INVALID;
     case SC_EFFECT: return ctx_.ui.addEffect(text) ? SC_OK : SC_INVALID;
+    case SC_EFFECT_IN_RECT: {
+        sc_placed_effect e{};
+        if (!read(data, size, e))
+            return SC_INVALID;
+        const auto* end = static_cast<const char*>(std::memchr(e.name, 0, sizeof(e.name)));
+        if (!end || end == e.name)
+            return SC_INVALID;
+        const auto& b = e.bounds;
+        return ctx_.ui.addEffect(std::string_view(e.name, end - e.name), {b.left, b.top, b.width, b.height})
+                   ? SC_OK
+                   : SC_INVALID;
+    }
     case SC_EMOTION:
         if (!read(data, size, value) || value > unsigned(Emotion::hot)) return SC_INVALID;
         ctx_.face.setEmotion(Emotion(value));

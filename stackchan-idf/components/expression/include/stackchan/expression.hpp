@@ -19,6 +19,16 @@ struct Surface {
 struct Point {
     int16_t x, y;
 };
+struct EffectRect {
+    int16_t left, top, width, height;
+    bool valid() const {
+        return left >= 0 && top >= 0 && width > 0 && height > 0 && int(left) + width <= 320 &&
+               int(top) + height <= 240;
+    }
+};
+bool hasEmoticon(std::string_view name);
+bool drawEmoticon(Surface, std::string_view name, uint32_t elapsedMs, uint16_t primary,
+                  std::optional<EffectRect>);
 struct Palette {
     uint16_t primary = 0xffff, secondary = 0;
 };

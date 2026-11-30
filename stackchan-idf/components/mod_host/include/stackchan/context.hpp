@@ -46,6 +46,7 @@ struct Frame {
     bool customMotion = false;
     float customBreath = 0;
     Animation hand, prop, effect;
+    std::optional<expression::EffectRect> effectBounds;
 };
 
 struct FrameTiming {
@@ -65,15 +66,19 @@ class ExpressionState {
         using namespace std::chrono;
         return duration_cast<microseconds>(steady_clock::now().time_since_epoch()).count();
     }
-    bool select(Animation Frame::* layer, std::string_view name) {
+    bool select(Animation Frame::* layer, std::string_view name,
+                std::optional<expression::EffectRect> bounds = {}) {
         Animation value;
         if (name.size() >= value.name.size() || name.find('\0') != name.npos) return false;
         std::copy(name.begin(), name.end(), value.name.begin());
         value.startMs = nowMs();
         std::lock_guard guard(mutex_);
         frame_.*layer = value;
+        if (layer == &Frame::effect)
+            frame_.effectBounds = bounds;
         return true;
     }
+
 public:
     static uint32_t nowMs() {
         using namespace std::chrono;
@@ -125,6 +130,9 @@ public:
     bool setHandAnimation(std::string_view key) { return select(&Frame::hand, key); }
     bool playHandProp(std::string_view key) { return select(&Frame::prop, key); }
     bool addEffect(std::string_view key) { return select(&Frame::effect, key); }
+    bool addEffect(std::string_view key, expression::EffectRect bounds) {
+        return bounds.valid() && expression::hasEmoticon(key) && select(&Frame::effect, key, bounds);
+    }
     void removeEffect() { select(&Frame::effect, {}); }
     void setEmotion(Emotion emotion) { std::lock_guard guard(mutex_); frame_.emotion = emotion; }
     void setFace(expression::FaceDesign design) { std::lock_guard guard(mutex_); frame_.design = design; frame_.avatar.reset(); }

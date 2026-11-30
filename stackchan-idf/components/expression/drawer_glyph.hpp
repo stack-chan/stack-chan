@@ -1,23 +1,17 @@
 #pragma once
-#include <cstdint>
+#include "ui_glyph.hpp"
+
 namespace stackchan::expression::font {
 extern "C" const uint8_t _binary_drawer_font_bin_start[];
 
-constexpr int glyphRecord = 31;
-inline unsigned word(const uint8_t *p) { return p[0] | unsigned(p[1]) << 8; }
-inline const uint8_t *findGlyph(uint32_t cp) {
-    const uint8_t *drawerFont = _binary_drawer_font_bin_start + 2;
-    int lo = 0, hi = word(_binary_drawer_font_bin_start);
-    while (lo < hi) {
-        int mid = lo + (hi - lo) / 2;
-        const auto *glyph = drawerFont + mid * glyphRecord;
-        if (word(glyph) == cp)
-            return glyph;
-        if (word(glyph) < cp)
-            lo = mid + 1;
-        else
-            hi = mid;
-    }
-    return nullptr;
+inline const uint8_t* noto(uint32_t code) {
+    return lookup(_binary_drawer_font_bin_start, 31, code);
+}
+inline Glyph drawerGlyph(uint32_t code) {
+    if (auto glyph = k8x12(code))
+        return {glyph, 12};
+    if (auto glyph = noto(code))
+        return {glyph, 14};
+    return {k8x12('?'), 12};
 }
 }

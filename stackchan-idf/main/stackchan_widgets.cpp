@@ -74,6 +74,7 @@ struct Display::Projection {
         });
         root = lv_display_get_screen_active(display);
         plain(root);
+        lv_obj_set_style_text_font(root, widgetFont(), LV_PART_MAIN);
         lv_obj_set_style_bg_color(root, lv_color_white(), LV_PART_MAIN);
         lv_obj_set_style_bg_opa(root, LV_OPA_COVER, LV_PART_MAIN);
         return true;
@@ -117,6 +118,8 @@ struct Display::Projection {
                 if (!field || !keyboard || !pointer)
                     return false;
                 lv_obj_set_size(field, n.bounds.width, 26);
+                lv_obj_set_style_text_font(field, widgetFont(), LV_PART_MAIN);
+                lv_obj_set_style_text_font(keyboard, widgetFont(), LV_PART_ITEMS);
                 lv_textarea_set_one_line(field, true);
                 lv_textarea_set_password_mode(field, true);
                 lv_textarea_set_password_show_time(field, 0);

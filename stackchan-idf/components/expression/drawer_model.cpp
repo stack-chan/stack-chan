@@ -85,26 +85,19 @@ void rect(Surface s, int x, int y, int w, int h, uint16_t color) {
     }
 }
 
-using font::findGlyph;
-using font::word;
-void label(Surface s, int x, int y, std::string_view text) {
+void label(Surface s, int x, int y, std::string_view text, uint16_t ink = 0xffff) {
     int y0 = std::max(0, s.originY - y), y1 = std::min(14, s.originY + s.height - y);
     if (y0 >= y1)
         return;
     while (!text.empty()) {
-        auto glyph = findGlyph(nextCodepoint(text));
-        if (!glyph)
-            glyph = findGlyph('?');
-        if (!glyph)
-            return;
-        int advance = glyph[2];
+        auto glyph = font::drawerGlyph(nextCodepoint(text));
+        int advance = glyph.width();
         if (x + advance > right - 12)
             break;
-        for (int row = y0; row < y1; ++row) {
-            uint16_t bits = word(glyph + 3 + row * 2);
+        for (int row = y0; row < std::min(y1, int(glyph.height)); ++row) {
             for (int i = std::max(0, s.originX - x); i < std::min(advance, s.originX + s.width - x); ++i)
-                if (bits & (1u << i))
-                    s.pixels[(y + row - s.originY) * s.stride + x + i - s.originX] = 0xffff;
+                if (glyph.ink(i, row))
+                    s.pixels[(y + row - s.originY) * s.stride + x + i - s.originX] = ink;
         }
         x += advance;
     }
@@ -118,8 +111,7 @@ void contentText(Surface s, std::string_view text) {
         int width = 0;
         while (!text.empty() && text.front() != '\n') {
             auto next = text;
-            const auto *glyph = findGlyph(nextCodepoint(next));
-            int advance = glyph ? glyph[2] : 8;
+            int advance = font::drawerGlyph(nextCodepoint(next)).width();
             if (width + advance > right - 24) break;
             width += advance;
             bytes += text.size() - next.size();
@@ -149,23 +141,14 @@ void drawFaceBar(Surface s, const DrawerSnapshot& state, uint16_t background) {
     }
     int width = 0;
     for (const char c : std::string_view(clock)) {
-        if (auto glyph = findGlyph(c)) width += glyph[2]*2;
+        width += font::drawerGlyph(c).width();
     }
-    int x = (right-width)/2;
-    for (const char c : std::string_view(clock)) {
-        const auto *glyph = findGlyph(c);
-        if (!glyph) continue;
-        for (int row=0; row<14; ++row) {
-            const auto bits = word(glyph+3+row*2);
-            for (int col=0; col<glyph[2]; ++col)
-                if (bits & (1u<<col)) rect(s,x+col*2,8+row*2,2,2,0xffff);
-        }
-        x += glyph[2]*2;
-    }
+    int x = (right - width) / 2;
     const int red = (background >> 11) * 255 / 31;
     const int green = ((background >> 5) & 63) * 255 / 63;
     const int blue = (background & 31) * 255 / 31;
     const uint16_t ink = 299 * red + 587 * green + 114 * blue >= 128000 ? 0x1082 : 0xffff;
+    label(s, x, 16, clock, ink);
     if (state.appCount)
         drawDrawerIcon(s, "apps", {238, 6}, true, ink);
     drawDrawerIcon(s, "menu", {282, 6}, true, ink);

@@ -133,7 +133,7 @@ void MiniCanvas::draw(Surface s) const {
                 else for (int j=0;j<end-x;++j) dst[j]=blend(dst[j],cmd.color,cmd.sprite);
             }
         } else if (cmd.kind==SC_MINI_GLYPH) {
-            const auto* glyph=font::findGlyph(cmd.sprite);
+            const auto* glyph = font::noto(cmd.sprite);
             if (!glyph) continue;
             const int scale=cmd.height/14;
             for(int y=begin;y<limit;++y) {

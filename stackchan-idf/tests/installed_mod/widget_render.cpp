@@ -1,6 +1,6 @@
-#include "../../components/expression/drawer_glyph.hpp"
 #include "../../sdk/include/stackchan/timezone.hpp"
 #include "stackchan_widgets.hpp"
+#include "ui_font_samples.hpp"
 #include <algorithm>
 #include <array>
 #include <cassert>
@@ -53,6 +53,10 @@ void widgetRenderContract() {
     };
     assert(display.draw(drawer, snap, scratch.data(), sizeof(scratch), false, flush));
     const auto ready = lcd;
+    const unsigned readyR[] = {0, 12, 10, 10, 10, 12, 10, 10, 10, 10, 0, 0};
+    for (int y = 0; y < 12; ++y)
+        for (int x = 0; x < 4; ++x)
+            assert(lcd[(132 - 44 + y) * 320 + 150 + x] == ((readyR[y] & (8u >> x)) ? 0x1082 : 0xffff));
     const auto crc = [&] { return crc32(0, reinterpret_cast<const uint8_t*>(lcd.data()), lcd.size() * 2); };
     const auto readyCrc = crc();
     assert(transferred == lcd.size() && lcd[0] == 0xffff && lcd[5 * 320 + 25] == 0xdefb);
@@ -115,25 +119,32 @@ void widgetRenderContract() {
     assert(!drag(widgets::Display::Drag::end, 25));
     assert(!display.button(screen.handle, 160, 80));
     auto label = add(SC_WIDGET_TEXT, 0, {0, 0, 32, 32}, 0x1082, "日");
-    for (const auto& pair : {std::pair{"日", 0x65e5u}, std::pair{"设", 0x8bbeu}}) {
-        std::snprintf(label.text, sizeof(label.text), "%s", pair.first);
+    for (const auto& glyph : fontSamples) {
+        std::snprintf(label.text, sizeof(label.text), "%s", glyph.text);
         assert(drawer.setWidgetLabel(label));
         assert(display.draw(drawer, drawer.snapshot(), scratch.data(), sizeof(scratch), false, flush));
-        auto glyph = expression::font::findGlyph(pair.second);
-        assert(glyph);
         bool matched = false;
-        for (unsigned y = 0; y <= 18; ++y) {
-            for (unsigned x = 0; x + glyph[2] <= 32; ++x) {
+        for (unsigned y = 0; y + glyph.height <= 32; ++y) {
+            for (unsigned x = 0; x + glyph.width <= 32; ++x) {
                 bool same = true;
-                for (unsigned row = 0; row < 14; ++row) {
-                    auto mask = expression::font::word(glyph + 3 + 2 * row);
-                    for (unsigned col = 0; col < glyph[2]; ++col)
-                        same &= (lcd[(y + row) * 320 + x + col] == 0x1082) == bool(mask & (1u << col));
-                }
+                for (unsigned row = 0; row < glyph.height; ++row)
+                    for (unsigned col = 0; col < glyph.width; ++col) {
+                        const bool ink = glyph.rows[row] & (1u << (glyph.width - col - 1));
+                        same &= (lcd[(y + row) * 320 + x + col] == 0x1082) == ink;
+                    }
                 matched |= same;
             }
         }
         assert(matched);
+        auto custom = drawer.snapshot();
+        std::snprintf(custom.view.text, sizeof(custom.view.text), "%s", glyph.text);
+        std::array<uint16_t, 320 * 14> lines{};
+        expression::drawDrawer({lines.data(), 320, 14, 320, 0, 60}, custom);
+        for (unsigned y = 0; y < glyph.height; ++y)
+            for (unsigned x = 0; x < glyph.width; ++x) {
+                const bool ink = glyph.rows[y] & (1u << (glyph.width - x - 1));
+                assert((lines[y * 320 + 12 + x] == 0xffff) == ink);
+            }
     }
     drawer.closeMain(screen.handle);
     assert(drawer.setMain(screen));

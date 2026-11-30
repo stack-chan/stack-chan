@@ -1,29 +1,16 @@
 #include "stackchan/balloon_model.hpp"
+#include "ui_glyph.hpp"
 #include <algorithm>
 #include <cstring>
 #include <string_view>
 
 namespace stackchan::expression {
 namespace {
-extern "C" const uint8_t _binary_balloon_bin_start[];
+using font::_binary_balloon_bin_start;
 constexpr int screenW = 320, screenH = 240, padX = 18, padY = 10, lineH = 12;
-constexpr size_t textureBytes = 408 * 53 / 2, glyphBytes = 15;
-unsigned word(const uint8_t* p) { return unsigned(p[0]) | unsigned(p[1]) << 8; }
-const uint8_t* lookup(uint32_t cp) {
-    const auto* font = _binary_balloon_bin_start + textureBytes;
-    unsigned lo = 0, hi = word(font);
-    while (lo < hi) {
-        const auto mid = (lo + hi) / 2;
-        const auto* glyph = font + 2 + mid * glyphBytes;
-        if (word(glyph) == cp) return glyph;
-        if (word(glyph) < cp) lo = mid + 1;
-        else hi = mid;
-    }
-    return nullptr;
-}
 const uint8_t* glyphFor(uint32_t cp) {
-    const auto* glyph = lookup(cp);
-    return glyph ? glyph : lookup('?');
+    const auto* glyph = font::k8x12(cp);
+    return glyph ? glyph : font::k8x12('?');
 }
 uint32_t decode(std::string_view text, size_t& i) {
     const uint8_t first = text[i++];

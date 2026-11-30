@@ -7,7 +7,7 @@ Status setup(StackchanContext& ctx) {
     if (status.isErr())
         return status;
     const MiniAppDefinition apps[]{
-        {1, "test.camera", "A Camera", SC_MINI_ICON_CAMERA, 0},
+        {1, "test.camera", "A5あ日设东 Camera", SC_MINI_ICON_CAMERA, 0},
         {2, "test.clock", "B Clock", SC_MINI_ICON_CLOCK, 0},
         {3, "test.play", "C Play", SC_MINI_ICON_DEFAULT, 0},
         {4, "test.volume", "D Volume", SC_MINI_ICON_VOLUME, 0},

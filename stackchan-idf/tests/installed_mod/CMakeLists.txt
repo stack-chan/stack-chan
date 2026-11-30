@@ -133,10 +133,13 @@ target_compile_features(mcp_wasm_test PRIVATE cxx_std_20)
 target_include_directories(mcp_wasm_test PRIVATE "${root}/tests/http_server/ports" "${root}/sdk/include"
     "${components}/mod_loader/include" "${root}/.wasm3/source")
 set(web_voice "${root}/../firmware/vendor/stackchan-voice")
-target_sources(mcp_wasm_test PRIVATE "${root}/main/stackchan_dictionary.cpp"
-    "${web_voice}/src/aqk2r_compat.c" "${web_voice}/src/aq_synth.c")
-target_include_directories(mcp_wasm_test PRIVATE "${web_voice}/include")
-target_compile_definitions(mcp_wasm_test PRIVATE STACKCHAN_TEST_DICTIONARY="${web_voice}/data/stackchan-ja.aqd")
+function(with_voice_dictionary target)
+    target_sources(${target} PRIVATE "${root}/main/stackchan_dictionary.cpp"
+        "${web_voice}/src/aqk2r_compat.c" "${web_voice}/src/aq_synth.c")
+    target_include_directories(${target} PRIVATE "${web_voice}/include")
+    target_compile_definitions(${target} PRIVATE STACKCHAN_TEST_DICTIONARY="${web_voice}/data/stackchan-ja.aqd")
+endfunction()
+with_voice_dictionary(mcp_wasm_test)
 target_link_libraries(mcp_wasm_test PRIVATE m3)
 if(MSVC)
     target_compile_options(mcp_wasm_test PRIVATE /UNDEBUG)
@@ -272,6 +275,22 @@ set_tests_properties(package-dynamixel-baud PROPERTIES FIXTURES_SETUP dxl_baud_p
 add_test(NAME dynamixel-baud-uart COMMAND dynamixel_uart_test "${CMAKE_CURRENT_BINARY_DIR}/test-dynamixel-baud.scmod"
     "${root}/packages/dynamixel/original_baud_uart.txt")
 set_tests_properties(dynamixel-baud-uart PROPERTIES FIXTURES_REQUIRED dxl_baud_package)
+
+add_executable(chatgpt_interaction "${root}/packages/chatgpt/interaction_test.cpp" "${components}/mod_loader/mod_loader.cpp")
+with_voice_dictionary(chatgpt_interaction)
+target_compile_features(chatgpt_interaction PRIVATE cxx_std_20)
+target_include_directories(chatgpt_interaction PRIVATE "${components}/mod_loader/include" "${root}/.wasm3/source" "${root}/sdk/include")
+target_link_libraries(chatgpt_interaction PRIVATE m3)
+if(MSVC)
+    target_compile_options(chatgpt_interaction PRIVATE /UNDEBUG)
+else()
+    target_compile_options(chatgpt_interaction PRIVATE -UNDEBUG)
+endif()
+add_test(NAME package-chatgpt COMMAND "${Python3_EXECUTABLE}" "${root}/tools/mod.py" build
+    "${root}/packages/chatgpt/mod.cpp" -o "${CMAKE_CURRENT_BINARY_DIR}/chatgpt.scmod")
+set_tests_properties(package-chatgpt PROPERTIES FIXTURES_SETUP chatgpt_package)
+add_test(NAME chatgpt-interaction COMMAND chatgpt_interaction "${CMAKE_CURRENT_BINARY_DIR}/chatgpt.scmod")
+set_tests_properties(chatgpt-interaction PROPERTIES FIXTURES_REQUIRED chatgpt_package)
 
 if(HTTP_SERVICE_NODE)
     add_executable(responses_text_runner "${root}/tests/responses_text/runner.cpp" "${components}/mod_loader/mod_loader.cpp")

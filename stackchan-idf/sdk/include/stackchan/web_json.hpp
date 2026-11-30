@@ -94,10 +94,10 @@ template <unsigned N> class Buffer {
             append({s.data + start, s.size - start});
         byte('"');
     }
-    bool decode(WebJson value) {
+    bool decode(WebJson value) { return decode(raw(value)); }
+    bool decode(Text s) {
         clear();
-        Text s = raw(value);
-        if (s.size < 2 || s.data[0] != '"')
+        if (!s.data || s.size < 2 || s.data[0] != '"' || s.data[s.size - 1] != '"')
             return false;
         unsigned i = 1;
         auto unit = [&](uint32_t& n) {

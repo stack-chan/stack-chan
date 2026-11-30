@@ -178,7 +178,7 @@ public:
             auto k = p + 1;
             if (!string(p, end_))
                 break;
-            const bool match = fieldMatches(k, p - 1, name, unique);
+            const bool match = fieldMatches(k, p - 1, name, true);
             space(p, end_);
             if (!take(p, end_, ':'))
                 return {};
@@ -197,6 +197,9 @@ public:
 
   public:
     JsonView field(const char* name) const { return lookupField(name, false); }
+    bool identifierEquals(const char* name) const {
+        return name && begin_ && *begin_ == '"' && fieldMatches(begin_ + 1, end_ - 1, name, true);
+    }
     bool identifierEqualsIgnoreCase(const char* name) const {
         return name && begin_ && *begin_ == '"' && fieldMatches(begin_ + 1, end_ - 1, name, true, true);
     }

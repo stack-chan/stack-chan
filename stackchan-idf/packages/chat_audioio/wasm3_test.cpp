@@ -1,0 +1,227 @@
+#include "../../../host/runtime/chat_audioio_wire.hpp"
+#include "../../../host/runtime/websocket_fifo.hpp"
+#include "../../sdk/include/stackchan/balloon_abi.h"
+#include "../../sdk/include/stackchan/drawer_abi.h"
+#include "../../sdk/include/stackchan/preference_abi.h"
+#include "stackchan/mod_loader.hpp"
+#include <array>
+#include <cassert>
+#include <cstdio>
+#include <fstream>
+#include <iterator>
+#include <optional>
+#include <vector>
+using namespace stackchan;
+struct Host {
+    std::array<uint8_t, 128 * 1024> ring;
+    std::array<uint8_t, 32768> message;
+    std::optional<websocket::WorkerInbox> inbox;
+    std::vector<std::string> sent;
+    unsigned drawers{}, reads{}, closes{}, output{}, lastEmotion{}, captureChanges{};
+    uint64_t ms{};
+    bool audio{}, mic{}, ready = true, failOpen{};
+    std::string balloon;
+    void frame(std::string data) {
+        assert(inbox);
+        inbox->fragment(1, true, 0, data.size(), data.data(), data.size());
+    }
+    static int32_t call(void* self, uint32_t op, uint8_t* p, uint32_t n) {
+        auto& h = *static_cast<Host*>(self);
+        auto u32 = [&] {
+            uint32_t x;
+            std::memcpy(&x, p, 4);
+            return x;
+        };
+        switch (op) {
+        case SC_PREF_GET: {
+            sc_preference pref;
+            std::memcpy(&pref, p, sizeof(pref));
+            std::string key(pref.key);
+            std::string value = key == "type" && h.ready ? "openAIRealtime"
+                                : key == "apiKey"        ? "test-local-only"
+                                                         : "";
+            if (value.empty())
+                return SC_UNAVAILABLE;
+            pref.kind = SC_PREF_TEXT;
+            pref.length = value.size();
+            std::memcpy(p, &pref, sizeof(pref));
+            std::memcpy(p + sizeof(pref), value.data(), value.size());
+            break;
+        }
+        case SC_DRAWER_ITEM_ADD:
+            ++h.drawers;
+            break;
+        case SC_DRAWER_REMOVE:
+            --h.drawers;
+            break;
+        case SC_DRAWER_STATE:
+        case SC_SCHEDULE:
+        case SC_MOUTH:
+        case SC_MOTION_LOOK_AWAY:
+        case SC_MOTION_LOOK_AT:
+            break;
+        case SC_VOICE_TIMING: {
+            sc_voice_timing t{};
+            t.now_us = h.ms * 1000;
+            std::memcpy(p, &t, sizeof(t));
+            break;
+        }
+        case SC_WS_WORKER_OPEN: {
+            if (h.failOpen)
+                return SC_IO;
+            sc_ws_worker_open req;
+            std::memcpy(&req, p, sizeof(req));
+            const char* payload = reinterpret_cast<const char*>(p + sizeof(req));
+            assert(std::string_view(payload, req.url_size) ==
+                   "wss://api.openai.com/v1/realtime?model=gpt-realtime-mini");
+            assert(std::string_view(payload + req.url_size, req.headers_size) ==
+                   "Authorization: Bearer test-local-only\r\n");
+            assert(!h.inbox);
+            h.inbox.emplace(h.ring.data(), h.ring.size(), h.message.data(), h.message.size());
+            h.inbox->connected();
+            break;
+        }
+        case SC_WS_WORKER_NEXT:
+            assert(h.inbox);
+            return h.inbox->next(p, n) ? SC_OK : SC_LIMIT;
+        case SC_CHAT_OPENAI_ENCODE:
+            return chat_audioio::openAIEncode(p, n);
+        case SC_CHAT_OPENAI_EVENT:
+            return chat_audioio::openAIEvent(p, n);
+        case SC_WS_CLOSE:
+            assert(h.inbox);
+            h.inbox.reset();
+            ++h.closes;
+            break;
+        case SC_WS_SEND_TEXT:
+            h.sent.emplace_back(reinterpret_cast<char*>(p), n);
+            break;
+        case SC_AUDIO_ACQUIRE:
+            assert(!h.audio);
+            h.audio = true;
+            break;
+        case SC_AUDIO_INPUT:
+            assert(h.audio);
+            h.mic = u32();
+            ++h.captureChanges;
+            break;
+        case SC_AUDIO_STATS: {
+            sc_audio_stats stats{};
+            stats.output_level_q15 = 2000;
+            std::memcpy(p, &stats, sizeof(stats));
+            break;
+        }
+        case SC_AUDIO_VOLUME:
+        case SC_AUDIO_DRAIN:
+            assert(h.audio);
+            break;
+        case SC_AUDIO_ABORT:
+        case SC_AUDIO_RELEASE:
+            h.mic = h.audio = false;
+            break;
+        case SC_AUDIO_READ: {
+            assert(h.audio && h.mic && u32() == 8000);
+            for (unsigned i = 4; i < n; i += 2) {
+                const int16_t sample = i % 4 ? -32768 : 32767;
+                std::memcpy(p + i, &sample, 2);
+            }
+            ++h.reads;
+            break;
+        }
+        case SC_AUDIO_WRITE:
+            assert(h.audio && !h.mic && u32() == 24000);
+            h.output += (n - 4) / 2;
+            break;
+        case SC_BALLOON_SHOW:
+            h.balloon.assign(reinterpret_cast<char*>(p + sizeof(sc_balloon_header)),
+                             n - sizeof(sc_balloon_header));
+            break;
+        case SC_BALLOON_HIDE:
+            h.balloon.clear();
+            break;
+        case SC_EMOTION:
+            h.lastEmotion = u32();
+            break;
+        default:
+            std::fprintf(stderr, "unexpected %u\n", op);
+            return SC_INVALID;
+        }
+        return SC_OK;
+    }
+};
+int main(int argc, char** argv) {
+    assert(argc == 2);
+    Host h;
+    std::ifstream f(argv[1], std::ios::binary);
+    std::vector<uint8_t> bytes{std::istreambuf_iterator<char>(f), {}};
+    mod_loader::Module guest;
+    assert(guest.open(bytes.data() + 20, bytes.size() - 20, Host::call, &h));
+    auto event = [&](unsigned op) {
+        if (!guest.event(op)) {
+            std::fprintf(stderr, "op=%u ms=%lu reads=%u sent=%zu %s\n", op, (unsigned long)h.ms, h.reads,
+                         h.sent.size(), guest.error());
+            std::abort();
+        }
+    };
+    auto tick = [&](unsigned n = 1) {
+        while (n--) {
+            h.ms += 20;
+            event(SC_TIMER);
+        }
+    };
+    auto chat = [&] { event(SC_DRAWER_ACTION_BASE + 1); };
+    h.ready = false;
+    event(SC_CONTEXT_CREATED);
+    assert(h.drawers == 0);
+    h.ready = true;
+    event(SC_CONTEXT_CREATED);
+    assert(h.drawers == 2);
+    h.failOpen = true;
+    chat();
+    assert(!h.audio && !h.inbox);
+    h.failOpen = false;
+    chat();
+    assert(h.audio && !h.mic);
+    h.frame(R"({"type":"session.created"})");
+    h.frame(R"({"type":"session.updated"})");
+    tick(4);
+    assert(h.reads == 1 && h.sent.size() == 2);
+    auto session = JsonView::parse(h.sent[0].data(), h.sent[0].size());
+    assert(session.field("session").field("audio").field("output").field("voice").identifierEquals("marin"));
+    auto input = JsonView::parse(h.sent[1].data(), h.sent[1].size()).field("audio");
+    assert(input.size() == 430 && !std::memcmp(input.data() + 1, "qiqqKqoq", 8));
+    h.frame(R"({"type":"response.created"})");
+    h.frame(R"({"type":"response.output_audio_transcript.delta","delta":"今日は晴れ"})");
+    h.frame(R"({"type":"response.output_audio_transcript.done"})");
+    h.frame(R"({"type":"response.output_audio.delta","delta":"AQACAAMA"})");
+    tick(5);
+    assert(!h.mic && h.output == 3 && h.balloon == "今日は晴れ");
+    h.frame(std::string(R"({"type":"response.output_audio.delta","delta":")") + std::string(32000, 'A') +
+            R"("})");
+    tick(14);
+    assert(h.output == 12003);
+    h.frame(R"({"type":"response.done"})");
+    tick();
+    assert(h.mic);
+    h.frame(
+        R"({"type":"response.output_item.done","item":{"type":"function_call","name":"set_emotion","call_id":"a","arguments":"{\"emotion\":\"happy\"}"}})");
+    tick();
+    assert(h.lastEmotion == 3 && h.sent.back().find("Emotion set to HAPPY") != std::string::npos);
+    h.frame(
+        R"({"type":"response.output_item.done","item":{"type":"function_call","name":"playTone","call_id":"b","arguments":"{}"}})");
+    tick();
+    auto before = h.sent.size();
+    h.ms += 2990;
+    tick();
+    assert(h.sent[before].find("playTone finished") != std::string::npos);
+    h.inbox->finish(false);
+    tick();
+    assert(!h.inbox && !h.audio && h.closes == 1);
+    chat();
+    h.ms += 30001;
+    tick();
+    assert(!h.inbox && !h.audio && h.closes == 2);
+    chat();
+    event(SC_CLOSE);
+    assert(!h.inbox && !h.audio && h.drawers == 0);
+}

@@ -1,4 +1,5 @@
 #include "stackchan_mod_installed.hpp"
+#include "../../host/runtime/chat_audioio_wire.hpp"
 #include "../../host/runtime/dynamixel.hpp"
 #include "../../host/runtime/responses_text.hpp"
 #include "../../host/runtime/rs30x_pan.hpp"
@@ -291,11 +292,16 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
         value=unsigned(ctx_.drawer->locale());
         std::memcpy(data,&value,sizeof(value));
         return SC_OK;
+    case SC_CHAT_OPENAI_ENCODE: return stackchan::chat_audioio::openAIEncode(data,size);
+    case SC_CHAT_OPENAI_EVENT: return stackchan::chat_audioio::openAIEvent(data, size);
     case SC_WS_OPEN:
     case SC_WS_SNAPSHOT:
     case SC_WS_CLOSE:
     case SC_WS_OPEN_MESSAGES:
     case SC_WS_READ_MESSAGE:
+    case SC_WS_WORKER_NEXT:
+    case SC_WS_WORKER_OPEN:
+    case SC_WS_SEND_BINARY:
     case SC_WS_SEND_TEXT:
         if (platform_.websocketCall)
             return platform_.websocketCall(op, data, size);

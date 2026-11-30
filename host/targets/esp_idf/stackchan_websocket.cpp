@@ -1,5 +1,6 @@
 #include "stackchan_websocket.hpp"
 #include "../../../stackchan-idf/sdk/include/stackchan/mod_abi.h"
+#include "../../runtime/websocket_fifo.hpp"
 #include "../../runtime/websocket_messages.hpp"
 #include <esp_crt_bundle.h>
 #include <esp_heap_caps.h>
@@ -16,10 +17,30 @@ class Client {
     std::mutex mutex_;
     Messages messages_;
     char* storage_{};
+    std::unique_ptr<WorkerInbox> worker_;
+    std::unique_ptr<char[]> headers_;
     char url_[SC_WS_URL_LIMIT + 1]{};
     static void event(void* context, esp_event_base_t, int32_t id, void* payload) {
         auto& client = *static_cast<Client*>(context);
         std::lock_guard lock(client.mutex_);
+        if (client.worker_) {
+            auto& inbox = *client.worker_;
+            if (id == WEBSOCKET_EVENT_CONNECTED)
+                inbox.connected();
+            else if (id == WEBSOCKET_EVENT_CLOSED)
+                inbox.finish(true);
+            else if (id == WEBSOCKET_EVENT_DISCONNECTED || id == WEBSOCKET_EVENT_ERROR)
+                inbox.finish(false);
+            else if (id == WEBSOCKET_EVENT_DATA && payload) {
+                const auto& e = *static_cast<esp_websocket_event_data_t*>(payload);
+                if (e.op_code == 8 && e.payload_offset == 0 && e.payload_len <= e.data_len) {
+                    const auto* bytes = reinterpret_cast<const uint8_t*>(e.data_ptr);
+                    inbox.finish(e.data_len >= 2 && bytes && bytes[0] == 3 && bytes[1] == 232);
+                } else if (e.payload_offset >= 0 && e.payload_len >= 0 && e.data_len >= 0)
+                    inbox.fragment(e.op_code, e.fin, e.payload_offset, e.payload_len, e.data_ptr, e.data_len);
+            }
+            return;
+        }
         if (id == WEBSOCKET_EVENT_CONNECTED)
             client.messages_.connected();
         else if (id == WEBSOCKET_EVENT_DISCONNECTED || id == WEBSOCKET_EVENT_CLOSED)
@@ -33,8 +54,27 @@ class Client {
     }
 
   public:
-    bool start(std::string_view url, bool receiveMessages) {
-        if (receiveMessages) {
+    bool start(std::string_view url, bool receiveMessages, bool worker = false,
+               std::string_view headers = {}) {
+        if (worker) {
+            constexpr size_t queueSize = 128 * 1024;
+            auto* bytes = static_cast<uint8_t*>(
+                heap_caps_malloc(queueSize + SC_WS_MESSAGE_LIMIT, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+            storage_ = reinterpret_cast<char*>(bytes);
+            if (!bytes)
+                return false;
+            worker_.reset(new (std::nothrow)
+                              WorkerInbox(bytes, queueSize, bytes + queueSize, SC_WS_MESSAGE_LIMIT));
+            if (!worker_)
+                return false;
+            if (!headers.empty()) {
+                headers_.reset(new (std::nothrow) char[headers.size() + 1]);
+                if (!headers_)
+                    return false;
+                std::memcpy(headers_.get(), headers.data(), headers.size());
+                headers_[headers.size()] = 0;
+            }
+        } else if (receiveMessages) {
             storage_ = static_cast<char*>(
                 heap_caps_malloc(2 * SC_WS_MESSAGE_LIMIT, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
             if (!storage_)
@@ -47,7 +87,9 @@ class Client {
         config.buffer_size = 512;
         config.network_timeout_ms = 2000;
         config.reconnect_timeout_ms = 1000;
-        config.enable_close_reconnect = true;
+        config.enable_close_reconnect = !worker;
+        config.disable_auto_reconnect = worker;
+        config.headers = headers_.get();
         config.crt_bundle_attach = esp_crt_bundle_attach;
         socket_ = esp_websocket_client_init(&config);
         return socket_ &&
@@ -62,10 +104,15 @@ class Client {
         std::lock_guard lock(mutex_);
         return messages_.read(out, size);
     }
-    int32_t send(const char* data, size_t size) {
+    int32_t next(void* data, size_t size) {
+        std::lock_guard lock(mutex_);
+        return !worker_ ? SC_INVALID : worker_->next(data, size) ? SC_OK : SC_LIMIT;
+    }
+    int32_t send(const char* data, size_t size, bool binary) {
         if (!esp_websocket_client_is_connected(socket_))
             return SC_UNAVAILABLE;
-        const int sent = esp_websocket_client_send_text(socket_, data, int(size), pdMS_TO_TICKS(1000));
+        const auto sendFrame = binary ? esp_websocket_client_send_bin : esp_websocket_client_send_text;
+        const int sent = sendFrame(socket_, data, int(size), pdMS_TO_TICKS(1000));
         return sent == int(size) ? SC_OK : SC_IO;
     }
     ~Client() {
@@ -87,6 +134,27 @@ int32_t hostCall(uint32_t op, uint8_t* data, uint32_t size) {
         closeHost();
         return SC_OK;
     }
+    if (op == SC_WS_WORKER_OPEN) {
+        sc_ws_worker_open request{};
+        if (size < sizeof(request))
+            return SC_INVALID;
+        std::memcpy(&request, data, sizeof(request));
+        if (!request.url_size || request.url_size > SC_WS_URL_LIMIT ||
+            request.headers_size > SC_WS_WORKER_HEADER_LIMIT ||
+            size != sizeof(request) + request.url_size + request.headers_size)
+            return SC_INVALID;
+        const auto* text = reinterpret_cast<const char*>(data + sizeof(request));
+        std::string_view url(text, request.url_size), headers(text + request.url_size, request.headers_size);
+        if (!validWorkerHeaders(url, headers))
+            return SC_INVALID;
+        if (active)
+            return SC_BUSY;
+        auto client = std::unique_ptr<Client>(new (std::nothrow) Client);
+        if (!client || !client->start(url, false, true, headers))
+            return SC_IO;
+        active = std::move(client);
+        return SC_OK;
+    }
     if (op == SC_WS_OPEN || op == SC_WS_OPEN_MESSAGES) {
         if (!size || size > SC_WS_URL_LIMIT || std::memchr(data, 0, size))
             return SC_INVALID;
@@ -103,7 +171,9 @@ int32_t hostCall(uint32_t op, uint8_t* data, uint32_t size) {
     }
     if ((op == SC_WS_SNAPSHOT && size != sizeof(sc_ws_snapshot)) ||
         (op == SC_WS_READ_MESSAGE && size < sizeof(sc_ws_message)) ||
-        (op == SC_WS_SEND_TEXT && size > SC_WS_MESSAGE_LIMIT))
+        ((op == SC_WS_WORKER_NEXT) &&
+         (size < sizeof(sc_ws_worker_event) || size > sizeof(sc_ws_worker_event) + SC_WS_MESSAGE_LIMIT)) ||
+        ((op == SC_WS_SEND_TEXT || op == SC_WS_SEND_BINARY) && size > SC_WS_MESSAGE_LIMIT))
         return SC_INVALID;
     if (!active)
         return SC_UNAVAILABLE;
@@ -111,8 +181,10 @@ int32_t hostCall(uint32_t op, uint8_t* data, uint32_t size) {
         return active->copy(data) ? SC_OK : SC_INVALID;
     if (op == SC_WS_READ_MESSAGE)
         return active->read(data, size) ? SC_OK : SC_LIMIT;
-    if (op == SC_WS_SEND_TEXT)
-        return active->send(size ? reinterpret_cast<char*>(data) : "", size);
+    if (op == SC_WS_WORKER_NEXT)
+        return active->next(data, size);
+    if (op == SC_WS_SEND_TEXT || op == SC_WS_SEND_BINARY)
+        return active->send(size ? reinterpret_cast<const char*>(data) : "", size, op == SC_WS_SEND_BINARY);
     return SC_INVALID;
 }
 } // namespace stackchan::websocket

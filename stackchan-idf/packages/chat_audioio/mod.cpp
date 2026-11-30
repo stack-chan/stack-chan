@@ -1,0 +1,303 @@
+#include "openai.hpp"
+#include "presentation.hpp"
+#include "stackchan/drawer.hpp"
+#include "stackchan/json_view.hpp"
+#include "stackchan/preferences.hpp"
+namespace {
+using namespace chat_audioio;
+enum class Phase { offline, connecting, microphone, speaker };
+Phase phase = Phase::offline;
+OpenAiWorker worker;
+Presentation screen;
+websocket::WorkerEvent<SC_WS_MESSAGE_LIMIT> event;
+PreferenceBuffer<4096> instructions;
+PreferenceBuffer<96> voice, model;
+PreferenceBuffer<256> type;
+web::Buffer<128> delayedCall;
+web::Buffer<512> argJson, callName, callId, result;
+voice::MonoPcm<320> capture{8000, {}};
+constexpr unsigned outputChunkBytes = 1920;
+unsigned pcmStart{}, pcmBytes{}, registered{};
+uint32_t deadline{}, toneDue{}, nextLook{}, randomState = 7;
+bool following{}, socketOwned{}, audioOwned{};
+template <size_t N>
+Text pref(const char* key, unsigned length, PreferenceBuffer<N>& out, Text fallback = {}) {
+    auto status = Preference::get("chat", {key, length}, out);
+    return status.isOk() && out.header.kind == SC_PREF_TEXT ? out.text() : fallback;
+}
+template <size_t N, size_t M> Text pref(const char (&key)[M], PreferenceBuffer<N>& out, Text fallback = {}) {
+    return pref(key, M - 1, out, fallback);
+}
+bool eq(Text a, Text b) {
+    if (a.size != b.size)
+        return false;
+    for (unsigned i = 0; i < a.size; ++i)
+        if (a.data[i] != b.data[i])
+            return false;
+    return true;
+}
+uint32_t now(StackchanContext& ctx) {
+    auto reading = ctx.audio.speaker.runtime.timing();
+    return reading.isOk() ? uint32_t(reading.value().now_us / 1000) : 0;
+}
+bool due(uint32_t t, uint32_t goal) {
+    return int32_t(t - goal) >= 0;
+}
+Status shutdownChat(StackchanContext& ctx) {
+    auto& audio = ctx.audio.speaker.runtime;
+    phase = Phase::offline;
+    pcmStart = pcmBytes = 0;
+    delayedCall.clear();
+    if (socketOwned) {
+        websocket::close();
+        socketOwned = false;
+    }
+    if (audioOwned) {
+        audio.abortPlayback();
+        audio.release();
+        audioOwned = false;
+    }
+    screen.stop(ctx);
+    return registered ? ctx.ui.setDrawerButtonState("toggleChat", false) : Status::ok({});
+}
+Status begin(StackchanContext& ctx) {
+    if (!eq(type.text(), "openAIRealtime"))
+        return Status::err(SC_UNAVAILABLE);
+    auto& audio = ctx.audio.speaker.runtime;
+    auto status = audio.acquire({2000, 24000});
+    if (status.isErr()) {
+        ctx.ui.showBalloon("マイクを利用できません");
+        return status;
+    }
+    audioOwned = true;
+    status = audio.setVolume(.5f);
+    if (status.isOk())
+        status = audio.setInputEnabled(false);
+    if (status.isOk()) {
+#ifdef STACKCHAN_CHAT_AUDIOIO_FIXTURE
+        status = websocket::openWorker(STACKCHAN_CHAT_AUDIOIO_FIXTURE);
+#else
+        static PreferenceBuffer<1536> token;
+        auto secret = pref("apiKey", token);
+        auto modelName = pref("modelID", model, "gpt-realtime-mini");
+        web::Buffer<256> url;
+        url.append("wss://api.openai.com/v1/realtime?model=");
+        url.append(modelName);
+        static web::Buffer<SC_WS_WORKER_HEADER_LIMIT> headers;
+        headers.clear();
+        headers.append("Authorization: Bearer ");
+        headers.append(secret);
+        headers.append("\r\n");
+        status = secret.size && headers.good() && url.good()
+                     ? websocket::openWorker(url.text(), headers.text())
+                     : Status::err(SC_INVALID);
+#endif
+    }
+    if (status.isOk()) {
+        socketOwned = true;
+        uint32_t t = now(ctx);
+        deadline = t + 30000;
+        phase = Phase::connecting;
+        status = screen.start(ctx, t);
+        if (status.isOk())
+            status = ctx.ui.setDrawerButtonState("toggleChat", true);
+    }
+    if (status.isErr())
+        shutdownChat(ctx);
+    return status;
+}
+Status tool(StackchanContext& ctx, Text message) {
+    const auto item = JsonView::parse(message.data, message.size);
+    auto decoded = [&](const char* key, auto& dst) {
+        auto field = item.field(key);
+        return dst.decode(Text{field.data(), uint32_t(field.size())});
+    };
+    if (!decoded("call_id", callId) || !decoded("name", callName) || !decoded("arguments", argJson))
+        return Status::err(SC_INVALID);
+    if (eq(callName.text(), "playTone")) {
+        if (delayedCall.text().size)
+            return Status::err(SC_BUSY);
+        delayedCall.clear();
+        delayedCall.append(callId.text());
+        toneDue = now(ctx) + 3000;
+        return Status::ok({});
+    }
+    if (!eq(callName.text(), "set_emotion"))
+        return Status::err(SC_UNAVAILABLE);
+    auto args = argJson.text();
+    auto emotion = JsonView::parse(args.data, args.size).field("emotion");
+    constexpr const char* names[]{"neutral", "angry", "sad", "happy", "sleepy", "doubtful", "cold", "hot"};
+    constexpr const char* upper[]{"NEUTRAL", "ANGRY", "SAD", "HAPPY", "SLEEPY", "DOUBTFUL", "COLD", "HOT"};
+    result.clear();
+    for (unsigned i = 0; i < 8; i++)
+        if (emotion.identifierEqualsIgnoreCase(names[i])) {
+            ctx.face.setEmotion(Emotion(i));
+            result.append("Emotion set to ");
+            unsigned n = 0;
+            while (upper[i][n])
+                ++n;
+            result.append({upper[i], n});
+            return worker.function(callId.text(), result.text());
+        }
+    result.append("Invalid emotion: ");
+    web::Buffer<100> bad;
+    if (bad.decode(Text{emotion.data(), uint32_t(emotion.size())}))
+        result.append(bad.text());
+    else
+        result.append("undefined");
+    return worker.function(callId.text(), result.text());
+}
+Status handle(StackchanContext& ctx) {
+    auto& audio = ctx.audio.speaker.runtime;
+    if (event.header.kind == SC_WS_CLOSED || event.header.kind == SC_WS_FAILED)
+        return Status::err(SC_IO);
+    if (event.header.kind != SC_WS_TEXT)
+        return Status::ok({});
+    static_assert(sizeof(sc_ws_worker_event) == sizeof(sc_chat_event));
+    auto code = detail::call(SC_CHAT_OPENAI_EVENT, &event, sizeof(event.header) + event.header.length);
+    if (code.isErr())
+        return code;
+    Text payload{reinterpret_cast<const char*>(event.bytes), event.header.length};
+    switch (event.header.kind) {
+    case SC_CHAT_CONFIGURE:
+        return worker.configure(pref("instructions", instructions, defaultInstructions),
+                                pref("voiceID", voice, "marin"));
+    case SC_CHAT_READY:
+        phase = Phase::microphone;
+        screen.transcript(ctx, {}, true);
+        return audio.setInputEnabled(true);
+    case SC_CHAT_LISTEN:
+        phase = Phase::speaker;
+        screen.transcript(ctx, {}, true);
+        return audio.setInputEnabled(false);
+    case SC_CHAT_TEXT:
+        return screen.transcript(ctx, payload, true);
+    case SC_CHAT_TEXT_FINAL:
+        return screen.transcript(ctx, {}, false);
+    case SC_CHAT_PCM:
+        pcmStart = 0;
+        pcmBytes = payload.size;
+        return Status::ok({});
+    case SC_CHAT_SPEAK: {
+        auto status = audio.drainPlayback();
+        if (status.isErr())
+            return status;
+        screen.outputLevel(0);
+        screen.transcript(ctx, {}, true);
+        phase = Phase::microphone;
+        return audio.setInputEnabled(true);
+    }
+    case SC_CHAT_CALL:
+        return tool(ctx, payload);
+    case SC_CHAT_FAILED:
+        return Status::err(SC_IO);
+    default:
+        return Status::ok({});
+    }
+}
+Status advance(StackchanContext& ctx, uint32_t t) {
+    if (phase == Phase::connecting && due(t, deadline))
+        return Status::err(SC_IO);
+    if (delayedCall.text().size && due(t, toneDue)) {
+        auto status = worker.function(delayedCall.text(), "playTone finished");
+        delayedCall.clear();
+        if (status.isErr())
+            return status;
+    }
+    if (!pcmBytes) {
+        auto status = event.next();
+        if (status.isErr())
+            return status;
+        if (event.header.kind != SC_WS_IDLE)
+            return handle(ctx);
+    }
+    if (pcmBytes) {
+        unsigned n = pcmBytes > outputChunkBytes ? outputChunkBytes : pcmBytes;
+        auto* packed = reinterpret_cast<uint8_t*>(&event) + sizeof(event.header) + pcmStart - sizeof(sc_pcm);
+        auto status = ctx.audio.speaker.writePacked(24000, packed, n + sizeof(sc_pcm));
+        if (status.isOk()) {
+            pcmStart += n;
+            pcmBytes -= n;
+            auto stats = ctx.audio.speaker.runtime.playbackStats();
+            if (stats.isOk())
+                screen.outputLevel(stats.value().output_level_q15);
+        }
+        return status;
+    }
+    if (phase == Phase::microphone) {
+        auto status = ctx.audio.microphone.read(capture);
+        return status.isOk() ? worker.mic(capture.samples, 320) : status;
+    }
+    return Status::ok({});
+}
+float between(float lo, float hi) {
+    randomState = randomState * 1664525 + 1013904223;
+    return lo + (hi - lo) * float(randomState >> 8) / 16777216.f;
+}
+Status tick(StackchanContext& ctx) {
+    uint32_t t = now(ctx);
+    if (due(t, nextLook)) {
+        nextLook = t + 5000;
+        if (following)
+            ctx.motion.lookAt({between(.4f, 1), between(-.4f, .4f), between(-.02f, .2f)});
+        else
+            ctx.motion.lookAway();
+    }
+    if (phase != Phase::offline) {
+        auto status = advance(ctx, t);
+        if (status.isErr())
+            shutdownChat(ctx);
+        else
+            screen.tick(ctx, t);
+    }
+    return ctx.lifecycle.schedule(phase == Phase::offline ? 100 : 1);
+}
+Status action(StackchanContext& ctx, uint16_t id) {
+    if (id == 1) {
+        if (phase != Phase::offline)
+            return shutdownChat(ctx);
+        begin(ctx);
+        return Status::ok({});
+    }
+    if (id == 2) {
+        following = !following;
+        ctx.ui.setDrawerButtonState("toggleLookAround", following);
+        if (!following)
+            ctx.motion.lookAway();
+    }
+    return Status::ok({});
+}
+Status close(StackchanContext& ctx) {
+    ctx.lifecycle.cancelTimer();
+    shutdownChat(ctx);
+    if (registered >= 2)
+        ctx.ui.removeDrawerButton("toggleLookAround");
+    if (registered >= 1)
+        ctx.ui.removeDrawerButton("toggleChat");
+    registered = 0;
+    following = false;
+    return Status::ok({});
+}
+Status start(StackchanContext& ctx) {
+    auto config = pref("type", type);
+    if (!config.size)
+        return Status::ok({});
+    DrawerItem items[]{{{1, "toggleChat", "Chat", {}}, SC_DRAWER_TOGGLE, false, 0, {}},
+                       {{2, "toggleLookAround", "Look", {}}, SC_DRAWER_TOGGLE, false, 0, {}}};
+    for (auto& it : items) {
+        auto r = ctx.ui.addDrawerItem(it);
+        if (r.isErr()) {
+            close(ctx);
+            return r;
+        }
+        ++registered;
+    }
+    nextLook = now(ctx) + 5000;
+    auto status = ctx.lifecycle.schedule(100);
+    if (status.isErr())
+        close(ctx);
+    return status;
+}
+constexpr Mod mod{.onContextCreated = start, .onClose = close, .onDrawerAction = action, .onTimer = tick};
+} // namespace
+STACKCHAN_MOD(mod)

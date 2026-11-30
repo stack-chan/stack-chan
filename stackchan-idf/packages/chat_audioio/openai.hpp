@@ -1,0 +1,33 @@
+#pragma once
+#include "defaults.hpp"
+#include "stackchan/chat_audioio_abi.h"
+#include "stackchan/web_json.hpp"
+#include "stackchan/websocket.hpp"
+namespace chat_audioio {
+using namespace stackchan;
+class OpenAiWorker {
+    uint32_t eventId_{};
+
+  public:
+    Status encoded(uint32_t kind, Text first, Text second = {}) {
+        static struct {
+            sc_chat_encode h;
+            uint8_t bytes[8192];
+        } packet;
+        if (first.size + second.size > sizeof(packet.bytes))
+            return Status::err(SC_LIMIT);
+        packet.h = {kind, first.size, second.size, ++eventId_, 0};
+        detail::copy(packet.bytes, first.data, first.size);
+        detail::copy(packet.bytes + first.size, second.data, second.size);
+        auto r = detail::call(SC_CHAT_OPENAI_ENCODE, &packet, sizeof(packet));
+        if (r.isErr())
+            return r;
+        return websocket::send({reinterpret_cast<const char*>(packet.bytes), packet.h.written});
+    }
+    Status configure(Text instructions, Text voice) { return encoded(SC_CHAT_CONFIG, instructions, voice); }
+    Status mic(const int16_t* samples, size_t n) {
+        return encoded(SC_CHAT_MIC, {reinterpret_cast<const char*>(samples), uint32_t(n * 2)});
+    }
+    Status function(Text call, Text output) { return encoded(SC_CHAT_TOOL, call, output); }
+};
+} // namespace chat_audioio

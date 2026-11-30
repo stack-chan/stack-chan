@@ -27,6 +27,31 @@ inline Status send(Text text) {
 inline Status snapshot(sc_ws_snapshot& state) {
     return detail::call(SC_WS_SNAPSHOT, &state, sizeof(state));
 }
+inline Status openWorker(Text url, Text headers = {}) {
+    struct Packet {
+        sc_ws_worker_open h;
+        char text[SC_WS_URL_LIMIT + SC_WS_WORKER_HEADER_LIMIT];
+    } packet;
+    if (!url.data || !url.size || url.size > SC_WS_URL_LIMIT || headers.size > SC_WS_WORKER_HEADER_LIMIT ||
+        (headers.size && !headers.data))
+        return Status::err(SC_INVALID);
+    packet.h = {url.size, headers.size};
+    detail::copy(packet.text, url.data, url.size);
+    if (headers.size)
+        detail::copy(packet.text + url.size, headers.data, headers.size);
+    return detail::call(SC_WS_WORKER_OPEN, &packet, sizeof(packet.h) + url.size + headers.size);
+}
+template <size_t N> struct WorkerEvent {
+    static_assert(N && N <= SC_WS_MESSAGE_LIMIT);
+    sc_ws_worker_event header{};
+    uint8_t bytes[N]{};
+    Status next() { return detail::call(SC_WS_WORKER_NEXT, this, sizeof(header) + N); }
+};
+inline Status sendBinary(Bytes payload) {
+    if (payload.size > SC_WS_MESSAGE_LIMIT || (payload.size && !payload.data))
+        return Status::err(SC_INVALID);
+    return detail::call(SC_WS_SEND_BINARY, const_cast<uint8_t*>(payload.data), payload.size);
+}
 inline Status close() {
     return detail::call(SC_WS_CLOSE);
 }

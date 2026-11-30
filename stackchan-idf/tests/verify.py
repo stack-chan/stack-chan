@@ -38,6 +38,7 @@ CASES = {
     ],
     "http-server-mailbox": ["tests/server_mailbox.cpp"],
     "websocket-messages": ["tests/websocket_messages.cpp"],
+    "websocket-worker-fifo": ["tests/websocket_fifo.cpp"],
     "external-servos": [
         "components/robot_io/servo_packets.cpp",
         "components/robot_io/servo_drivers.cpp",

@@ -17,3 +17,15 @@ struct sc_ws_snapshot {
     uint32_t connection, revision, connected, length;
     char text[SC_WS_TEXT_LIMIT];
 };
+
+#define SC_WS_WORKER_OPEN 426u
+#define SC_WS_WORKER_NEXT 427u
+#define SC_WS_SEND_BINARY 428u
+#define SC_WS_WORKER_HEADER_LIMIT 2048u
+enum sc_ws_event_kind { SC_WS_IDLE, SC_WS_CONNECTED, SC_WS_TEXT, SC_WS_BINARY, SC_WS_CLOSED, SC_WS_FAILED };
+struct sc_ws_worker_open {
+    uint32_t url_size, headers_size;
+};
+struct sc_ws_worker_event {
+    uint32_t kind, length;
+};

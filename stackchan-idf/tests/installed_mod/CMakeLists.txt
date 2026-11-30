@@ -321,6 +321,23 @@ set_tests_properties(package-chatgpt PROPERTIES FIXTURES_SETUP chatgpt_package)
 add_test(NAME chatgpt-interaction COMMAND chatgpt_interaction "${CMAKE_CURRENT_BINARY_DIR}/chatgpt.scmod")
 set_tests_properties(chatgpt-interaction PROPERTIES FIXTURES_REQUIRED chatgpt_package)
 
+add_executable(codex_voice_control "${root}/packages/codex_voice/control_test.cpp"
+    "${components}/usb_audio/usb_audio.cpp" "${components}/mod_loader/mod_loader.cpp")
+target_compile_features(codex_voice_control PRIVATE cxx_std_17)
+target_include_directories(codex_voice_control PRIVATE "${components}/usb_audio/include"
+    "${components}/mod_loader/include" "${root}/.wasm3/source" "${root}/sdk/include")
+target_link_libraries(codex_voice_control PRIVATE m3)
+if(MSVC)
+    target_compile_options(codex_voice_control PRIVATE /UNDEBUG)
+else()
+    target_compile_options(codex_voice_control PRIVATE -UNDEBUG)
+endif()
+add_test(NAME package-codex-voice COMMAND "${Python3_EXECUTABLE}" "${root}/tools/mod.py" build
+    "${root}/packages/codex_voice/mod.cpp" -o "${CMAKE_CURRENT_BINARY_DIR}/codex_voice.scmod")
+set_tests_properties(package-codex-voice PROPERTIES FIXTURES_SETUP codex_voice_package)
+add_test(NAME codex-voice-control COMMAND codex_voice_control "${CMAKE_CURRENT_BINARY_DIR}/codex_voice.scmod")
+set_tests_properties(codex-voice-control PROPERTIES FIXTURES_REQUIRED codex_voice_package)
+
 if(HTTP_SERVICE_NODE)
     add_executable(responses_text_runner "${root}/tests/responses_text/runner.cpp" "${components}/mod_loader/mod_loader.cpp")
     target_compile_features(responses_text_runner PRIVATE cxx_std_20)

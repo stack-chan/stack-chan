@@ -9,6 +9,7 @@
 #include "../sdk/include/stackchan/hand_pose_abi.h"
 #include "../sdk/include/stackchan/localization_abi.h"
 #include "../sdk/include/stackchan/peer_abi.h"
+#include "../sdk/include/stackchan/remote_session_abi.h"
 #include "../sdk/include/stackchan/rfid_abi.h"
 #include "../sdk/include/stackchan/stk_ble_abi.h"
 #include "../sdk/include/stackchan/units_abi.h"
@@ -395,6 +396,17 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
         koe_.close();
         return SC_OK;
 #ifdef ESP_PLATFORM
+    case SC_REMOTE_DEACTIVATE:
+        if (size) return SC_INVALID;
+        stackchan::usb::closeDock(active_);
+        return SC_OK;
+    case SC_REMOTE_ACTIVATE:
+    case SC_REMOTE_START:
+    case SC_REMOTE_STOP:
+    case SC_REMOTE_STATUS:
+        if (op == SC_REMOTE_ACTIVATE && audioOwned_)
+            return SC_BUSY;
+        return stackchan::usb::remoteCall(audio, op, data, size);
     case SC_USB_DOCK_START:
         if (size) return SC_INVALID;
         if (audioOwned_) return SC_BUSY;

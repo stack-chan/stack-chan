@@ -23,7 +23,7 @@ struct EventPort {
 class Dock {
   public:
     static constexpr unsigned maxPayload = 4096, header = 20, micBytes = 640;
-    explicit Dock(Audio &audio, EventPort* events = nullptr) : audio_(audio), events_(events) {}
+    explicit Dock(Audio& audio, EventPort* events = nullptr) : audio_(audio), events_(events) {}
     ~Dock() { reset(); }
     Dock(const Dock &) = delete;
     // Incoming transport fragments may be smaller or larger than a protocol frame.
@@ -35,6 +35,7 @@ class Dock {
     unsigned space() const { return sizeof(rx_) - filled_; }
     void consume(unsigned n);
     void reset();
+    void abortAudio() { stop(true); }
     bool sendEventChunk(uint16_t id, uint32_t sequence, uint16_t flags, const uint8_t* bytes, unsigned size);
 
   private:

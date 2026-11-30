@@ -6,7 +6,8 @@ class AudioRuntime;
 }
 namespace stackchan::usb {
 int32_t startDock(voice::AudioRuntime &audio);
+int32_t remoteCall(voice::AudioRuntime& audio, uint32_t op, uint8_t* data, uint32_t size);
 int32_t pollDock();
-void closeDock();
+void closeDock(bool finishRequest = false);
 int readTouchConsole(char *data, unsigned size);
 } // namespace stackchan::usb

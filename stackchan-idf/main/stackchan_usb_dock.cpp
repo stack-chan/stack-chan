@@ -1,10 +1,15 @@
 #include "stackchan_usb_dock.hpp"
+#include "../../host/runtime/remote_conversation.hpp"
+#include "../sdk/include/stackchan/remote_session_abi.h"
 #include "stackchan/usb_audio_wire.hpp"
 #include "stackchan/voice.hpp"
 #include <driver/usb_serial_jtag.h>
 #include <esp_heap_caps.h>
 #include <esp_log.h>
+#include <esp_random.h>
 #include <esp_timer.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
 #if CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG
 #include <hal/usb_serial_jtag_ll.h>
 #endif
@@ -18,11 +23,12 @@ namespace {
 bool ok(voice::Status status) { return !std::holds_alternative<voice::Failure>(status); }
 class BoardAudio final : public Audio {
     voice::AudioRuntime &runtime_;
+    bool enabled_ = true;
 
   public:
     explicit BoardAudio(voice::AudioRuntime &runtime) : runtime_(runtime) {}
     bool begin(bool mic) override {
-        if (!ok(runtime_.acquire({300, 12288})))
+        if (!enabled_ || !ok(runtime_.acquire({300, 12288})))
             return false;
         if (!ok(runtime_.setInputEnabled(mic))) {
             runtime_.abortPlayback();
@@ -35,16 +41,23 @@ class BoardAudio final : public Audio {
         return ok(runtime_.write({rate, 1}, samples, n));
     }
     bool finish(bool abort) override { return ok(abort ? runtime_.abortPlayback() : runtime_.release()); }
+    void disable() { enabled_ = false; }
 };
 struct Active {
-    explicit Active(voice::AudioRuntime &runtime) : audio(runtime), dock(audio) {}
+    Active(voice::AudioRuntime& runtime, bool remote)
+        : audio(runtime), control(esp_random()), dock(audio, remote ? &control : nullptr),
+          remoteEnabled(remote) {}
     BoardAudio audio;
+    RemoteControl control;
     Dock dock;
+    bool remoteEnabled;
+    uint32_t retiring{};
     bool installed{}, connected{};
     vprintf_like_t previousLog{};
     int64_t stalledSince{};
 };
 Active *active;
+uint32_t retirementGeneration{};
 std::mutex consoleLock;
 int quiet(const char *, va_list) { return 0; }
 } // namespace
@@ -61,14 +74,27 @@ int readTouchConsole(char *data, unsigned size) {
     return ::read(STDIN_FILENO, data, size);
 #endif
 }
-int32_t startDock(voice::AudioRuntime &audio) {
+static void destroyDock() {
+    active->dock.reset();
+    if (active->installed) {
+        usb_serial_jtag_wait_tx_done(pdMS_TO_TICKS(100));
+        usb_serial_jtag_driver_uninstall();
+    }
+    esp_log_set_vprintf(active->previousLog);
+    active->~Active();
+    heap_caps_free(active);
+    active = nullptr;
+}
+static int32_t start(voice::AudioRuntime& audio, bool remote) {
     std::lock_guard lock(consoleLock);
+    if (active && active->retiring)
+        destroyDock();
     if (active)
         return SC_BUSY;
     void *storage = heap_caps_malloc(sizeof(Active), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (!storage)
         return SC_LIMIT;
-    auto *state = new (storage) Active(audio);
+    auto* state = new (storage) Active(audio, remote);
     state->installed = !usb_serial_jtag_is_driver_installed();
     if (state->installed) {
         usb_serial_jtag_driver_config_t cfg{};
@@ -84,10 +110,37 @@ int32_t startDock(voice::AudioRuntime &audio) {
     active = state;
     return SC_OK;
 }
-int32_t pollDock() {
+int32_t startDock(voice::AudioRuntime& audio) {
+    return start(audio, false);
+}
+int32_t remoteCall(voice::AudioRuntime& audio, uint32_t op, uint8_t* data, uint32_t size) {
+    if (op == SC_REMOTE_ACTIVATE)
+        return size ? SC_INVALID : start(audio, true);
+    std::lock_guard lock(consoleLock);
+    if (!active || active->retiring || !active->remoteEnabled)
+        return SC_UNAVAILABLE;
+    if (size != sizeof(sc_remote_status))
+        return SC_INVALID;
+    auto& control = active->control;
+    if (op == SC_REMOTE_START || op == SC_REMOTE_STOP)
+        control.request(op == SC_REMOTE_START ? conversation::Operation::start
+                                              : conversation::Operation::stop,
+                        esp_timer_get_time() / 1000);
+    sc_remote_status view{};
+    view.state = static_cast<uint32_t>(control.session().state());
+    view.transport = static_cast<uint32_t>(control.session().transport());
+    if (control.session().lastRequest())
+        control.requestId(view.request_id);
+    std::snprintf(view.error, sizeof(view.error), "%s", control.session().error().c_str());
+    std::memcpy(data, &view, sizeof(view));
+    return SC_OK;
+}
+static int32_t poll() {
     auto *s = active;
     if (!s)
         return SC_UNAVAILABLE;
+    if (s->remoteEnabled)
+        s->control.pump(s->dock, esp_timer_get_time() / 1000);
     if (!usb_serial_jtag_is_connected()) {
         if (s->connected)
             s->dock.reset();
@@ -128,18 +181,43 @@ int32_t pollDock() {
     }
     return SC_OK;
 }
-void closeDock() {
+int32_t pollDock() {
     std::lock_guard lock(consoleLock);
-    if (!active)
-        return;
-    active->dock.reset();
-    if (active->installed) {
-        usb_serial_jtag_wait_tx_done(pdMS_TO_TICKS(100));
-        usb_serial_jtag_driver_uninstall();
+    return active && !active->retiring ? poll() : SC_UNAVAILABLE;
+}
+static void finishStop(void* arg) {
+    const auto generation = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(arg));
+    for (;;) {
+        {
+            std::lock_guard lock(consoleLock);
+            if (!active || active->retiring != generation)
+                break;
+            if (poll() != SC_OK || !active->control.session().pending()) {
+                destroyDock();
+                break;
+            }
+        }
+        vTaskDelay(pdMS_TO_TICKS(10) ? pdMS_TO_TICKS(10) : 1);
     }
-    esp_log_set_vprintf(active->previousLog);
-    active->~Active();
-    heap_caps_free(active);
-    active = nullptr;
+    vTaskDelete(nullptr);
+}
+void closeDock(bool finishRequest) {
+    std::lock_guard lock(consoleLock);
+    if (!active || active->retiring)
+        return;
+    if (finishRequest && active->remoteEnabled && active->control.session().lastRequest()) {
+        active->audio.disable();
+        active->dock.abortAudio();
+        active->control.request(conversation::Operation::stop, esp_timer_get_time() / 1000);
+        if (!++retirementGeneration)
+            ++retirementGeneration;
+        active->retiring = retirementGeneration;
+        if (active->control.session().pending() &&
+            xTaskCreate(finishStop, "dock-stop", 6144, reinterpret_cast<void*>(uintptr_t(retirementGeneration)),
+                        3, nullptr) == pdPASS)
+            return;
+        poll();
+    }
+    destroyDock();
 }
 } // namespace stackchan::usb

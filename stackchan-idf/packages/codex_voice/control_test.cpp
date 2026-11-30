@@ -1,0 +1,127 @@
+#include "../../../host/runtime/remote_conversation.hpp"
+#include "stackchan/drawer_abi.h"
+#include "stackchan/input_abi.h"
+#include "stackchan/mod_loader.hpp"
+#include "stackchan/remote_session_abi.h"
+#include <cassert>
+#include <fstream>
+#include <iterator>
+#include <vector>
+
+using namespace stackchan;
+struct Silent final : usb::Audio {
+    bool begin(bool) override { return false; }
+    bool read(int16_t*, unsigned) override { return false; }
+    bool write(const int16_t*, unsigned, unsigned) override { return false; }
+    bool finish(bool) override { return true; }
+};
+struct Host {
+    Silent audio;
+    usb::RemoteControl control{12345};
+    usb::Dock dock{audio, &control};
+    uint64_t now{};
+    bool toggle{}, mounted{}, listening{};
+    int swipe{-1};
+    static int32_t call(void* self, uint32_t op, uint8_t* data, uint32_t n) {
+        auto& h = *static_cast<Host*>(self);
+        switch (op) {
+        case SC_REMOTE_ACTIVATE: return SC_OK;
+        case SC_REMOTE_DEACTIVATE:
+            h.control.request(conversation::Operation::stop, h.now);
+            return SC_OK;
+        case SC_REMOTE_START:
+        case SC_REMOTE_STOP:
+        case SC_REMOTE_STATUS: {
+            if (op != SC_REMOTE_STATUS)
+                h.control.request(op == SC_REMOTE_START ? conversation::Operation::start : conversation::Operation::stop, h.now);
+            assert(n == sizeof(sc_remote_status));
+            auto* view = reinterpret_cast<sc_remote_status*>(data);
+            view->state = static_cast<unsigned>(h.control.session().state());
+            return SC_OK;
+        }
+        case SC_USB_DOCK_POLL: h.control.pump(h.dock,h.now); h.dock.pump(false); return SC_OK;
+        case SC_DRAWER_ITEM_ADD: {
+            const auto& item = *reinterpret_cast<sc_drawer_item*>(data);
+            assert(item.kind == SC_DRAWER_TOGGLE && std::string_view(item.button.label) == "Codex会話");
+            h.mounted = true;
+            return SC_OK;
+        }
+        case SC_DRAWER_REMOVE: h.mounted = false; return SC_OK;
+        case SC_DRAWER_STATE: h.toggle = reinterpret_cast<sc_drawer_toggle*>(data)->active; return SC_OK;
+        case SC_INPUT_CAPS: *reinterpret_cast<sc_input_caps*>(data) = {SC_TOUCH_PANEL, 0}; return SC_OK;
+        case SC_INPUT_LISTEN: h.listening = reinterpret_cast<sc_input_command*>(data)->enabled; return SC_OK;
+        case SC_INPUT_NEXT: {
+            auto* e = reinterpret_cast<sc_input_event*>(data);
+            *e = {};
+            if (h.swipe >= 0) {
+                e->kind = SC_TOUCH_PANEL;
+                e->code = h.swipe;
+                h.swipe = -1;
+            }
+            return SC_OK;
+        }
+        case SC_BALLOON_HIDE:
+        case SC_SCHEDULE: return SC_OK;
+        default: return SC_UNAVAILABLE;
+        }
+    }
+    void input(uint8_t type, uint16_t flags, uint16_t id, uint32_t sequence, std::string_view payload) {
+        uint8_t frame[usb::Dock::maxPayload + 24]{0x43,0x53,2,type};
+        auto put = [&](unsigned pos,uint32_t value,unsigned count) {
+            for (unsigned i=0;i<count;++i) frame[pos+i]=uint8_t(value>>(i*8));
+        };
+        assert(payload.size()<=usb::Dock::maxPayload);
+        put(4,flags,2); put(6,id,2); put(8,sequence,4); put(16,payload.size(),4);
+        std::memcpy(frame+20,payload.data(),payload.size());
+        put(20+payload.size(),usb::crc(frame,20+payload.size()),4);
+        assert(dock.accept(frame,24+payload.size())==24+payload.size());
+        dock.pump(false);
+    }
+    std::string take() {
+        assert(dock.pending()>=24);
+        std::string msg(reinterpret_cast<const char*>(dock.output()+20),dock.pending()-24);
+        dock.consume(dock.pending());
+        return msg;
+    }
+};
+int main(int argc,char** argv) {
+    assert(argc==2);
+    std::ifstream file(argv[1],std::ios::binary);
+    std::vector<uint8_t> bytes{std::istreambuf_iterator<char>(file),{}};
+    Host h;
+    mod_loader::Module guest;
+    assert(bytes.size()>20 && guest.open(bytes.data()+20,bytes.size()-20,Host::call,&h));
+    assert(guest.event(SC_CONTEXT_CREATED) && h.mounted && h.listening);
+    assert(guest.event(SC_DRAWER_ACTION_BASE+1) && h.toggle);
+    h.input(0,1,0,0,std::string_view("\0\x10\0\0\x3f\x06\0\0",8));
+    auto hello = h.take();
+    assert(hello.size()==8 && hello[5]==6);
+    auto tick=[&] { assert(guest.event(SC_TIMER)); };
+    tick();
+    auto start=h.take();
+    assert(start.find("conversation.start")!=std::string::npos);
+    h.now=2000;
+    tick();
+    assert(h.take()==start);
+    const std::string result=R"({"schema":"stackchan.event.v1","type":"conversation.result","requestId":"conversation-00003039-1","success":true,"state":"listening"})";
+    h.input(6,1,17,0,result.substr(0,44));
+    h.input(6,2,17,1,result.substr(44));
+    tick();
+    assert(h.control.session().state()==conversation::RemoteState::listening && h.toggle);
+    h.swipe=SC_BACKWARD_SWIPE;
+    assert(guest.event(SC_INPUT_CHANGED));
+    tick();
+    auto stop=h.take();
+    assert(!h.toggle && stop.find("backwardSwipe")!=std::string::npos);
+    h.input(6,3,18,0,result);
+    assert(h.control.session().state()==conversation::RemoteState::standby);
+    h.now=12000;
+    tick();
+    assert(h.control.session().state()==conversation::RemoteState::blocked && !h.dock.pending());
+    assert(guest.event(SC_CLOSE) && !h.mounted && !h.listening);
+    h.control.pump(h.dock, h.now);
+    const auto finalStop = h.take();
+    assert(finalStop.find("conversation.stop") != std::string::npos);
+    h.control.pump(h.dock, h.now + 2000);
+    assert(h.take() == finalStop);
+}

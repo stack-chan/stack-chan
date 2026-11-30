@@ -5,6 +5,7 @@
 #include "drawer_abi.h"
 #include "effect_abi.h"
 #include "mod_abi.h"
+#include "remote_session_abi.h"
 #include "widget_abi.h"
 #include <stddef.h>
 
@@ -449,6 +450,16 @@ struct Speaker {
 struct ConversationCapability {
     Status say(Text text) const { return detail::text(SC_SAY, text); }
 };
+struct RemoteConversationSession {
+    Status activate() const { return detail::call(SC_REMOTE_ACTIVATE); }
+    Status deactivate() const { return detail::call(SC_REMOTE_DEACTIVATE); }
+    Result<sc_remote_status> requestStart() const { return detail::read<sc_remote_status>(SC_REMOTE_START); }
+    Result<sc_remote_status> requestStop() const { return detail::read<sc_remote_status>(SC_REMOTE_STOP); }
+    Result<sc_remote_status> status() const { return detail::read<sc_remote_status>(SC_REMOTE_STATUS); }
+};
+struct Conversation : ConversationCapability {
+    RemoteConversationSession remoteSession;
+};
 struct Audio : ConversationCapability { voice::Microphone microphone; voice::Speaker speaker; };
 
 // Each caller supplies storage large enough for its request. The host owns one
@@ -456,8 +467,8 @@ struct Audio : ConversationCapability { voice::Microphone microphone; voice::Spe
 struct Http {
     enum class Channel : uint8_t { primary, secondary };
     Channel channel = Channel::primary;
-    enum class Method : uint32_t { get, post };
-    enum class Timeout : uint32_t { perOperation, total45Seconds = SC_HTTP_DEADLINE_45S };
+    enum class Method : uint8_t { get, post };
+    enum class Timeout : uint16_t { perOperation, total45Seconds = SC_HTTP_DEADLINE_45S };
     template<size_t N> struct Request { sc_http_open header; uint8_t data[N]; };
     template<size_t N> struct Chunk { sc_http_read header; uint8_t data[N]; };
 
@@ -571,7 +582,7 @@ struct StackchanContext {
     UI ui;
     Face face;
     Audio audio;
-    ConversationCapability conversation;
+    Conversation conversation;
     Motion motion;
     Lighting lighting;
     Power power;

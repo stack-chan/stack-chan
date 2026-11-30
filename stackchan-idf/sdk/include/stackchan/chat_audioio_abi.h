@@ -18,7 +18,8 @@ enum sc_chat_action {
     SC_CHAT_CALL,
     SC_CHAT_FAILED,
     SC_CHAT_CALL_LIST,
-    SC_CHAT_BATCH
+    SC_CHAT_BATCH,
+    SC_CHAT_REPLY
 };
 struct sc_chat_event {
     uint32_t kind, length;
@@ -40,7 +41,12 @@ enum sc_chat_encode_kind {
     SC_GEMINI_CONFIG,
     SC_GEMINI_MIC,
     SC_GEMINI_MIC_OLD,
-    SC_GEMINI_TOOL
+    SC_GEMINI_TOOL,
+    SC_HUME_CONFIG,
+    SC_HUME_MIC,
+    SC_HUME_TOOL,
+    SC_ELEVEN_MIC,
+    SC_ELEVEN_TOOL
 };
 struct sc_chat_encode {
     uint32_t kind, first, second, sequence, written;
@@ -49,3 +55,6 @@ struct sc_chat_encode {
 #define SC_CHAT_DEEPGRAM_PARSE 0x100u
 
 #define SC_CHAT_GEMINI_PARSE 0x101u
+
+#define SC_CHAT_HUME_PARSE 0x102u
+#define SC_CHAT_ELEVEN_PARSE 0x103u

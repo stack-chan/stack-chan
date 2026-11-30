@@ -5,11 +5,34 @@
 #include "stackchan/websocket.hpp"
 namespace chat_audioio {
 using namespace stackchan;
-class OpenAiWorker {
+enum class Service : uint8_t { openAI, deepgram, gemini, hume, elevenLabs };
+class ConversationWorker {
     uint32_t eventId_{};
 
   public:
-    bool deepgram{}, gemini{}, oldGemini{};
+    Service service{Service::openAI};
+    bool oldGemini{};
+    bool providerAgent() const { return service == Service::hume || service == Service::elevenLabs; }
+    uint32_t rateOut() const {
+        switch (service) {
+        case Service::hume:
+            return 48000;
+        case Service::deepgram:
+        case Service::elevenLabs:
+            return 16000;
+        default:
+            return 24000;
+        }
+    }
+    uint32_t rateIn() const {
+        return service == Service::gemini ? 24000 : service == Service::elevenLabs ? 16000 : 8000;
+    }
+    uint32_t flags() const {
+        return service == Service::deepgram ? SC_WS_DEEPGRAM_PCM
+               : service == Service::openAI ? SC_WS_OPENAI_PCM
+                                            : 0u;
+    }
+    bool objectArgs() const { return providerAgent() || service == Service::gemini; }
     Status encoded(uint32_t kind, Text first, Text second = {}) {
         static struct {
             sc_chat_encode h;
@@ -29,15 +52,19 @@ class OpenAiWorker {
     }
     Status configure(Text instructions, Text voice) { return encoded(SC_CHAT_CONFIG, instructions, voice); }
     Status mic(const int16_t* samples, size_t n) {
-        return encoded(gemini     ? (oldGemini ? SC_GEMINI_MIC_OLD : SC_GEMINI_MIC)
-                       : deepgram ? SC_DEEPGRAM_MIC
-                                  : SC_CHAT_MIC,
+        return encoded(service == Service::elevenLabs ? SC_ELEVEN_MIC
+                       : service == Service::hume     ? SC_HUME_MIC
+                       : service == Service::gemini   ? (oldGemini ? SC_GEMINI_MIC_OLD : SC_GEMINI_MIC)
+                       : service == Service::deepgram ? SC_DEEPGRAM_MIC
+                                                      : SC_CHAT_MIC,
                        {reinterpret_cast<const char*>(samples), uint32_t(n * 2)});
     }
     Status function(Text call, Text output, bool tone = false) {
-        return encoded(gemini     ? SC_GEMINI_TOOL
-                       : deepgram ? (tone ? SC_DEEPGRAM_TONE : SC_DEEPGRAM_EMOTION)
-                                  : SC_CHAT_TOOL,
+        return encoded(service == Service::elevenLabs ? SC_ELEVEN_TOOL
+                       : service == Service::hume     ? SC_HUME_TOOL
+                       : service == Service::gemini   ? SC_GEMINI_TOOL
+                       : service == Service::deepgram ? (tone ? SC_DEEPGRAM_TONE : SC_DEEPGRAM_EMOTION)
+                                                      : SC_CHAT_TOOL,
                        call, output);
     }
 };

@@ -44,3 +44,13 @@ if (process.argv[6]) {
     assert.deepEqual(JSON.parse(readFileSync(actualPath+'.gemini','utf8')), JSON.parse(JSON.stringify({setup:model.setup})))
     console.log('Original Gemini Live setup agrees on model, voice, prompt, transcriptions and function declarations')
 }
+if (process.argv[7]) {
+    const source=readFileSync(process.argv[7],'utf8').replace(/^import .*;?$/gm,'').replace('export default class HumeAIEVIModel','class HumeAIEVIModel')
+    const model=runInNewContext(source+';new HumeAIEVIModel({inputSampleRate:8000})',{
+        ChatWebSocketWorker: class {}, Object:{freeze:x=>x}, Uint8Array,
+        ArrayBuffer:{fromString:s=>new TextEncoder().encode(s).buffer}, config:{}
+    })
+    model.configure({instructions,voiceID:'marin',functions:JSON.parse(JSON.stringify(pristineFunctions))})
+    assert.deepEqual(JSON.parse(readFileSync(actualPath+'.hume','utf8')),JSON.parse(JSON.stringify(model.session)))
+    console.log('Original Hume session agrees on linear PCM format, instructions and serialized tool definitions')
+}

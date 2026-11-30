@@ -138,6 +138,89 @@ inline int32_t geminiEvent(JsonView root, uint8_t* packet, uint32_t capacity) {
     }
     return actions.write(packet, capacity);
 }
+inline int32_t agentEvent(JsonView root, bool hume, uint8_t* packet, uint32_t capacity) {
+    WorkerActions actions;
+    const auto type = root.field("type");
+    if (type.identifierEquals("error"))
+        actions.push(SC_CHAT_FAILED);
+    else if (hume && type.identifierEquals("chat_metadata")) {
+        actions.push(SC_CHAT_CONFIGURE);
+        actions.push(SC_CHAT_READY);
+    } else if (!hume && type.identifierEquals("conversation_initiation_metadata"))
+        actions.push(SC_CHAT_READY);
+    else if ((hume && type.identifierEquals("audio_output")) || (!hume && type.identifierEquals("audio"))) {
+        auto field = hume ? root.field("data") : root.field("audio_event").field("audio_base_64");
+        std::string encoded;
+        if (!responses::decode(responses::raw(field), encoded))
+            return SC_INVALID;
+        std::string samples(encoded.size(), 0);
+        uint32_t n = 0;
+        if (!pcm(encoded, reinterpret_cast<uint8_t*>(samples.data()), n))
+            return SC_INVALID;
+        unsigned prefix = hume ? 44 : 0;
+        if (n < prefix)
+            return SC_INVALID;
+        actions.push(SC_CHAT_LISTEN);
+        if (!actions.push(SC_CHAT_PCM, std::string_view(samples.data() + prefix, n - prefix)))
+            return SC_LIMIT;
+    } else if (hume && type.identifierEquals("assistant_end"))
+        actions.push(SC_CHAT_SPEAK);
+    else if (!hume && type.identifierEquals("ping")) {
+        auto id = root.field("ping_event").field("event_id");
+        int number;
+        if (!id.integer(number))
+            return SC_INVALID;
+        std::string pong = R"({"type":"pong","event_id":)";
+        pong.append(id.data(), id.size());
+        pong += '}';
+        if (!actions.push(SC_CHAT_REPLY, pong) || !actions.push(SC_CHAT_SPEAK))
+            return SC_LIMIT;
+    } else if ((hume && type.identifierEquals("assistant_message") &&
+                root.field("message").field("role").identifierEquals("assistant")) ||
+               (!hume && type.identifierEquals("agent_response"))) {
+        auto field = hume ? root.field("message").field("content")
+                          : root.field("agent_response_event").field("agent_response");
+        std::string value;
+        if (!responses::decode(responses::raw(field), value))
+            return SC_INVALID;
+        if (!actions.push(SC_CHAT_TEXT_FINAL, value))
+            return SC_LIMIT;
+    } else if (hume && type.identifierEquals("tool_call")) {
+        actions.push(SC_CHAT_LISTEN);
+        auto id = root.field("tool_call_id"), name = root.field("name"), args = root.field("parameters");
+        std::string decoded;
+        if (!responses::string(id) || !responses::string(name) ||
+            !responses::decode(responses::raw(args), decoded))
+            return SC_INVALID;
+        auto arguments = responses::parse(decoded);
+        if (!arguments.valid())
+            return SC_INVALID;
+        std::string call = R"({"id":)";
+        call += responses::raw(id);
+        call += R"(,"name":)";
+        call += responses::raw(name);
+        call += R"(,"args":)";
+        call += responses::raw(arguments);
+        call += '}';
+        if (!actions.push(SC_CHAT_CALL, call))
+            return SC_LIMIT;
+    } else if (!hume && type.identifierEquals("client_tool_call")) {
+        auto tool = root.field("client_tool_call"), id = tool.field("tool_call_id"),
+             name = tool.field("tool_name"), args = tool.field("parameters");
+        if (!responses::string(id) || !responses::string(name) || !args.valid())
+            return SC_INVALID;
+        std::string call = R"({"id":)";
+        call += responses::raw(id);
+        call += R"(,"name":)";
+        call += responses::raw(name);
+        call += R"(,"args":)";
+        call += responses::raw(args);
+        call += '}';
+        if (!actions.push(SC_CHAT_CALL, call))
+            return SC_LIMIT;
+    }
+    return actions.write(packet, capacity);
+}
 inline int32_t openAIEvent(uint8_t* data, uint32_t size) {
     if (size < sizeof(sc_chat_event) || size > sizeof(sc_chat_event) + SC_WS_MESSAGE_LIMIT)
         return SC_INVALID;
@@ -148,6 +231,8 @@ inline int32_t openAIEvent(uint8_t* data, uint32_t size) {
     auto type = object.field("type");
     sc_chat_event request{}, out{};
     std::memcpy(&request, data, sizeof(request));
+    if (request.kind == SC_CHAT_HUME_PARSE || request.kind == SC_CHAT_ELEVEN_PARSE)
+        return agentEvent(object, request.kind == SC_CHAT_HUME_PARSE, data, size - sizeof(request));
     if (request.kind == SC_CHAT_GEMINI_PARSE)
         return geminiEvent(object, data, size - sizeof(request));
     if (request.kind == SC_CHAT_DEEPGRAM_PARSE) {
@@ -241,18 +326,56 @@ inline int32_t openAIEncode(uint8_t* packet, uint32_t n) {
         out += R"(}]},"tools":{"functionDeclarations":)";
         out += declarations;
         out += R"(},"inputAudioTranscription":{},"outputAudioTranscription":{}}})";
+    } else if (h.kind == SC_HUME_CONFIG) {
+        out =
+            R"({"type":"session_settings","audio":{"channels":1,"encoding":"linear16","sample_rate":8000},"system_prompt":)";
+        responses::quote(out, {payload, h.first});
+        out += R"(,"tools":[)";
+        auto tools = responses::parse(declarations);
+        for (unsigned i = 0;; ++i) {
+            auto tool = tools.at(i);
+            if (!tool.valid())
+                break;
+            if (i)
+                out += ',';
+            out += R"({"type":"function","name":)";
+            out += responses::raw(tool.field("name"));
+            out += R"(,"description":)";
+            out += responses::raw(tool.field("description"));
+            out += R"(,"parameters":)";
+            responses::quote(out, responses::raw(tool.field("parameters")));
+            out += '}';
+        }
+        out += "]}";
+    } else if (h.kind == SC_HUME_TOOL || h.kind == SC_ELEVEN_TOOL) {
+        bool hume = h.kind == SC_HUME_TOOL;
+        out = hume ? R"({"type":"tool_response","tool_call_id":)"
+                   : R"({"type":"client_tool_result","tool_call_id":)";
+        responses::quote(out, {payload, h.first});
+        out += hume ? R"(,"content":)" : R"(,"result":)";
+        std::string json;
+        responses::quote(json, {payload + h.first, h.second});
+        responses::quote(out, json);
+        if (!hume)
+            out += R"(,"is_error":false)";
+        out += '}';
     } else if (h.kind == SC_GEMINI_TOOL) {
         out = R"({"toolResponse":{"functionResponses":[{"id":)";
         responses::quote(out, {payload, h.first});
         out += R"(,"response":{"output":)";
         responses::quote(out, {payload + h.first, h.second});
         out += "}}]}}";
-    } else if (h.kind == SC_GEMINI_MIC || h.kind == SC_GEMINI_MIC_OLD) {
+    } else if (h.kind == SC_GEMINI_MIC || h.kind == SC_GEMINI_MIC_OLD || h.kind == SC_HUME_MIC ||
+               h.kind == SC_ELEVEN_MIC) {
         if (h.second || h.first % 2)
             return SC_INVALID;
         out = h.kind == SC_GEMINI_MIC
                   ? R"({"realtimeInput":{"audio":{"mimeType":"audio/pcm;rate=24000","data":")"
                   : R"({"realtimeInput":{"mediaChunks":[{"mimeType":"audio/pcm;rate=24000","data":")";
+        if (h.kind == SC_HUME_MIC)
+            out = R"({"type":"audio_input","data":")";
+        if (h.kind == SC_ELEVEN_MIC)
+            out = R"({"user_audio_chunk":")";
         constexpr char alphabet[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
         const auto* input = reinterpret_cast<const uint8_t*>(payload);
         for (uint32_t i = 0; i < h.first; i += 3) {
@@ -266,7 +389,9 @@ inline int32_t openAIEncode(uint8_t* packet, uint32_t n) {
             out += i + 1 < h.first ? alphabet[(bits >> 6) & 63] : '=';
             out += i + 2 < h.first ? alphabet[bits & 63] : '=';
         }
-        out += h.kind == SC_GEMINI_MIC ? R"("}}})" : R"("}]}})";
+        out += h.kind == SC_HUME_MIC || h.kind == SC_ELEVEN_MIC ? R"("})"
+               : h.kind == SC_GEMINI_MIC                        ? R"("}}})"
+                                                                : R"("}]}})";
     } else if (h.kind == SC_DEEPGRAM_CONFIG) {
         std::string_view options(payload + h.first, h.second);
         auto field = [&] {

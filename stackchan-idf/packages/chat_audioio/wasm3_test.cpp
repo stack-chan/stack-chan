@@ -23,7 +23,7 @@ struct Host {
     unsigned drawers{}, reads{}, closes{}, output{}, lastEmotion{}, captureChanges{};
     uint64_t ms{};
     bool audio{}, mic{}, ready = true, failOpen{};
-    bool deepgram{}, gemini{};
+    bool deepgram{}, gemini{}, hume{}, eleven{}, provideId{};
     std::string binary, balloon;
     void frame(std::string data) {
         assert(inbox);
@@ -41,11 +41,14 @@ struct Host {
             sc_preference pref;
             std::memcpy(&pref, p, sizeof(pref));
             std::string key(pref.key);
-            std::string value = key == "type" && h.ready           ? "openAIRealtime"
-                                : key == "specifier" && h.gemini   ? "googleGeminiLive"
-                                : key == "specifier" && h.deepgram ? "deepgramAgent"
-                                : key == "apiKey"                  ? "test-local-only"
-                                                                   : "";
+            std::string value = key == "type" && h.ready                                 ? "openAIRealtime"
+                                : key == "specifier" && h.hume                           ? "humeAIEVI"
+                                : key == "specifier" && h.eleven                         ? "elevenLabsAgent"
+                                : (key == "agentID" || key == "configID") && h.provideId ? "local-id"
+                                : key == "specifier" && h.gemini                         ? "googleGeminiLive"
+                                : key == "specifier" && h.deepgram                       ? "deepgramAgent"
+                                : key == "apiKey"                                        ? "test-local-only"
+                                                                                         : "";
             if (value.empty())
                 return SC_UNAVAILABLE;
             pref.kind = SC_PREF_TEXT;
@@ -78,17 +81,23 @@ struct Host {
             sc_ws_worker_open req;
             std::memcpy(&req, p, sizeof(req));
             auto flags = req.url_size & (SC_WS_OPENAI_PCM | SC_WS_DEEPGRAM_PCM);
-            assert(flags == (h.gemini ? 0u : h.deepgram ? SC_WS_DEEPGRAM_PCM : SC_WS_OPENAI_PCM));
+            assert(flags == (h.hume || h.eleven || h.gemini ? 0u
+                             : h.deepgram                   ? SC_WS_DEEPGRAM_PCM
+                                                            : SC_WS_OPENAI_PCM));
             req.url_size &= ~flags;
             const char* payload = reinterpret_cast<const char*>(p + sizeof(req));
             assert(std::string_view(payload, req.url_size) ==
-                   (h.gemini     ? "wss://generativelanguage.googleapis.com/ws/"
+                   (h.hume       ? "wss://api.hume.ai/v0/evi/chat?api_key=test-local-only&config_id=local-id"
+                    : h.eleven   ? "wss://api.elevenlabs.io/v1/convai/conversation?agent_id=local-id"
+                    : h.gemini   ? "wss://generativelanguage.googleapis.com/ws/"
                                    "google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?"
                                    "key=test-local-only"
                     : h.deepgram ? "wss://agent.deepgram.com/v1/agent/converse"
                                  : "wss://api.openai.com/v1/realtime?model=gpt-realtime-mini"));
             assert(std::string_view(payload + req.url_size, req.headers_size) ==
-                   (h.gemini     ? ""
+                   (h.hume       ? "X-Hume-Api-Key: test-local-only\r\n"
+                    : h.eleven   ? "xi-api-key: test-local-only\r\n"
+                    : h.gemini   ? ""
                     : h.deepgram ? "Authorization: Token test-local-only\r\n"
                                  : "Authorization: Bearer test-local-only\r\n"));
             assert(!h.inbox);
@@ -98,7 +107,7 @@ struct Host {
             if (h.deepgram)
                 h.inbox->processText(chat_audioio::DeepgramPcmStream::text, &h.deepgramPcm,
                                      chat_audioio::DeepgramPcmStream::binary);
-            else if (!h.gemini)
+            else if (!h.gemini && !h.hume && !h.eleven)
                 h.inbox->processText(chat_audioio::OpenAiPcmStream::visit, &h.openAiPcm);
             h.inbox->connected();
             break;
@@ -145,7 +154,7 @@ struct Host {
             h.mic = h.audio = false;
             break;
         case SC_AUDIO_READ: {
-            assert(h.audio && h.mic && u32() == (h.gemini ? 24000u : 8000u));
+            assert(h.audio && h.mic && u32() == (h.eleven ? 16000u : h.gemini ? 24000u : 8000u));
             for (unsigned i = 4; i < n; i += 2) {
                 const int16_t sample = i % 4 ? -32768 : 32767;
                 std::memcpy(p + i, &sample, 2);
@@ -154,7 +163,7 @@ struct Host {
             break;
         }
         case SC_AUDIO_WRITE:
-            assert(h.audio && !h.mic && u32() == (h.deepgram ? 16000 : 24000));
+            assert(h.audio && !h.mic && u32() == (h.hume ? 48000 : h.eleven || h.deepgram ? 16000 : 24000));
             h.output += (n - 4) / 2;
             break;
         case SC_BALLOON_SHOW:
@@ -334,4 +343,51 @@ int main(int argc, char** argv) {
     tick(2);
     assert(!h.audio && !h.inbox);
     event(SC_CLOSE);
+    h.gemini = false;
+    for (bool hume : {true, false}) {
+        h.hume = hume;
+        h.eleven = !hume;
+        h.provideId = false;
+        event(SC_CONTEXT_CREATED);
+        chat();
+        assert(!h.audio && !h.inbox);
+        h.provideId = true;
+        chat();
+        tick();
+        h.frame(hume ? R"({"type":"chat_metadata"})" : R"({"type":"conversation_initiation_metadata"})");
+        tick(3);
+        assert(h.mic);
+        if (hume && argc == 3)
+            std::ofstream(std::string(argv[2]) + ".hume") << h.sent.back();
+        tick();
+        assert(h.sent.back().find(hume ? "audio_input" : "user_audio_chunk") != std::string::npos);
+        auto beforeAudio = h.output;
+        std::string wav(64, 'A');
+        h.frame(hume ? std::string(R"({"type":"audio_output","data":")") + wav + R"("})"
+                     : R"({"type":"audio","audio_event":{"audio_base_64":"AQACAAMA"}})");
+        tick(6);
+        assert(!h.mic && h.output == beforeAudio + (hume ? 2 : 3));
+        h.frame(hume ? R"({"type":"assistant_message","message":{"role":"assistant","content":"晴れ"}})"
+                     : R"({"type":"agent_response","agent_response_event":{"agent_response":"晴れ"}})");
+        tick(2);
+        assert(h.balloon == "晴れ");
+        h.frame(
+            hume
+                ? R"({"type":"tool_call","tool_call_id":"f","name":"set_emotion","parameters":"{\"emotion\":\"sad\"}"})"
+                : R"({"type":"client_tool_call","client_tool_call":{"tool_call_id":"f","tool_name":"set_emotion","parameters":{"emotion":"sad"}}})");
+        tick(4);
+        assert(h.lastEmotion == 2 &&
+               h.sent.back().find(hume ? "tool_response" : "client_tool_result") != std::string::npos);
+        h.frame(hume ? R"({"type":"assistant_end"})" : R"({"type":"ping","ping_event":{"event_id":37}})");
+        if (!hume) {
+            tick(2);
+            assert(h.sent.back() == R"({"type":"pong","event_id":37})");
+        }
+        tick(22);
+        assert(h.mic && h.output == beforeAudio + (hume ? 12002 : 4003));
+        h.inbox->finish(true);
+        tick();
+        assert(!h.audio && !h.inbox);
+        event(SC_CLOSE);
+    }
 }

@@ -99,6 +99,16 @@ class QualityGateTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("missing from the native test build", result.stderr)
 
+    def test_portable_core_keeps_changed_line_checks_after_a_move(self):
+        core = self.repo / "core/expression/avds/probe.c"
+        core.parent.mkdir(parents=True)
+        self.git("mv", str(self.cpp), str(core))
+        self.assertEqual(self.gate("--only", "format").returncode, 0)
+        core.write_text(core.read_text().replace("return 1", "return sizeof(sizeof(int))"))
+        result = self.gate("--only", "tidy")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("bugprone-sizeof-expression", result.stdout + result.stderr)
+
     def test_format_new_file_and_changed_lines(self):
         self.py.write_text(self.py.read_text().replace("return 1", "return [1,2]"))
         new = self.root / "packages/probe/new.hpp"

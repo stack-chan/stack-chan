@@ -1,0 +1,10 @@
+{
+  "include": ["$(MODDABLE)/modules/commodetto/outline/manifest.json"],
+  "modules": {
+    "avatar-dsl/native": "./native",
+    "avds-engine": "../../../../../../../core/expression/avds/avds-engine",
+    "avds-render": "../../../../../../../core/expression/avds/avds-render",
+    "avds-outline": "./avds-outline"
+  },
+  "preload": ["avatar-dsl/native"]
+}

@@ -13,20 +13,41 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def expected():
     source = ROOT / "components/expression"
+    avds = ROOT.parent / "core/expression/avds"
     with tempfile.TemporaryDirectory() as tmp:
         objects = []
         for name in ["avds-engine", "avds-render"]:
             obj = Path(tmp) / (name + ".o")
-            subprocess.run(["gcc", "-O2", "-ffp-contract=off", "-c", source / "avds" / (name + ".c"), "-o", obj], check=True)
+            subprocess.run(
+                ["gcc", "-O2", "-ffp-contract=off", "-c", avds / (name + ".c"), "-o", obj],
+                check=True,
+            )
             objects.append(obj)
         exe = Path(tmp) / ("avds.exe" if os.name == "nt" else "avds")
-        subprocess.run(["g++", "-std=c++17", "-O2", "-I", source / "include", source / "avatar.cpp",
-                        source / "tests/avds.cpp", *objects, "-o", exe], check=True)
+        subprocess.run(
+            [
+                "g++",
+                "-std=c++17",
+                "-O2",
+                "-I",
+                source / "include",
+                "-I",
+                avds,
+                source / "avatar.cpp",
+                source / "tests/avds.cpp",
+                *objects,
+                "-o",
+                exe,
+            ],
+            check=True,
+        )
         raw = subprocess.check_output([exe])
+        clipped = subprocess.check_output([exe, avds / "tests/clipped-rectangles.avbc"])
+        assert len(clipped) == 320 * 240 * 2 and zlib.crc32(clipped) == 0x04DFFEC8
     size = 320*196*2
     assert len(raw) == size*3
     checksums = [zlib.crc32(raw[i:i+size]) for i in range(0,len(raw),size)]
-    assert len(set(checksums)) == 3
+    assert checksums == [0x15649440, 0xE154B819, 0xE00D0A70]
     return checksums
 
 

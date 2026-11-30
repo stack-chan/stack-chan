@@ -15,6 +15,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 REPO = ROOT.parent
+CORE_AVDS = REPO / "core/expression/avds"
 CPP = {".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx"}
 HEADERS = {".h", ".hh", ".hpp", ".hxx"}
 # yxml is a vendored parser with an upstream license and retained source formatting.
@@ -34,8 +35,9 @@ def paths(output):
 
 def selection(base, whole):
     prefix = ROOT.name + "/"
-    files = paths(git("ls-files", "-z", "--", prefix))
-    untracked = set(paths(git("ls-files", "--others", "--exclude-standard", "-z", "--", prefix)))
+    roots = (prefix, CORE_AVDS.relative_to(REPO))
+    files = paths(git("ls-files", "-z", "--", *roots))
+    untracked = set(paths(git("ls-files", "--others", "--exclude-standard", "-z", "--", *roots)))
     files.extend(untracked)
     if not whole:
         # Existing sources start participating when the gate is first added, even when
@@ -60,9 +62,16 @@ def selection(base, whole):
                 base = parent.stdout.strip()
         base = git("rev-parse", "--verify", "--end-of-options", base + "^{tree}").decode().strip()
         changed = set(
-            paths(git("diff", "--name-only", "--diff-filter=ACMRT", "-z", base, "--", prefix))
+            paths(git("diff", "--name-only", "--diff-filter=ACMRT", "-z", base, "--", *roots))
         )
         files = sorted(changed | untracked)
+        renamed = git(
+            "diff", "--find-renames", "--diff-filter=R", "--name-status", "-z", base, "--", *roots
+        ).split(b"\0")
+        origins = {
+            REPO / os.fsdecode(new): os.fsdecode(old)
+            for old, new in zip(renamed[1::3], renamed[2::3], strict=True)
+        }
     result = {}
     for path in sorted(set(files)):
         if not path.is_file() or path.suffix not in CPP | {".py"} or VENDORED in path.parents:
@@ -72,6 +81,7 @@ def selection(base, whole):
             continue
         output = git(
             "diff",
+            "--find-renames",
             "-U0",
             "--no-color",
             "--no-ext-diff",
@@ -79,6 +89,7 @@ def selection(base, whole):
             base,
             "--",
             path.relative_to(REPO),
+            *([origins[path]] if path in origins else []),
         )
         spans = []
         for start, count in re.findall(rb"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@", output, re.M):
@@ -155,6 +166,8 @@ def format_cpp(path, spans, binary, fix):
 
 
 def is_guest(path):
+    if path.is_relative_to(CORE_AVDS):
+        return False
     relative = path.relative_to(ROOT)
     if relative.parts[0] == "tests":
         if path.name == "mod.cpp":
@@ -173,6 +186,8 @@ def is_guest(path):
 
 
 def is_hardware(path):
+    if path.is_relative_to(CORE_AVDS):
+        return False
     rel = path.relative_to(ROOT)
     return path.is_relative_to(SOFTAP_FIXTURE) or (
         rel.parts[0] in ("components", "main", "mods", "optional", "extensions")
@@ -305,7 +320,10 @@ def portable_command(path):
 
 
 def tidy_cpp(path, spans, tidy, database, native):
-    if is_hardware(path):
+    if path.is_relative_to(CORE_AVDS):
+        language, standard = ("c", "c11") if path.suffix in {".c", ".h"} else ("c++", "c++17")
+        cwd, flags = CORE_AVDS, ["-std=" + standard, "-x", language, *host_target_flags()]
+    elif is_hardware(path):
         cwd, flags = hardware_command(path, database)
     elif path in native and not is_guest(path):
         cwd, args = native[path]
@@ -428,7 +446,10 @@ def main():
         if any(p.is_relative_to(SOFTAP_FIXTURE) for p in cpp):
             database.update(compilation_database(args.build_dir.resolve() / "softap"))
         needs_native = any(
-            path.suffix not in HEADERS and not is_guest(path) and not is_hardware(path)
+            path.suffix not in HEADERS
+            and not path.is_relative_to(CORE_AVDS)
+            and not is_guest(path)
+            and not is_hardware(path)
             for path in cpp
         )
         native = (

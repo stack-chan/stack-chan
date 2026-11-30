@@ -1,6 +1,6 @@
 #include "stackchan/avatar.hpp"
 extern "C" {
-#include "avds/avds-render.h"
+#include "avds-render.h"
 }
 #include <algorithm>
 #include <new>

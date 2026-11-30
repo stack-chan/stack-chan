@@ -7,6 +7,7 @@ add_subdirectory("${components}/speech/tests" speech)
 find_package(ZLIB REQUIRED)
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 set(expression "${components}/expression")
+set(avds "${root}/../core/expression/avds")
 set(assets "${expression}/sprites.bin" "${expression}/face_masks.bin" "${expression}/drawer_font.bin")
 list(APPEND assets "${expression}/balloon.bin")
 set(embedded "${CMAKE_CURRENT_BINARY_DIR}/embedded_assets.c")
@@ -19,7 +20,8 @@ add_executable(installed_mod_test "${root}/main/stackchan_mp3.cpp" "${root}/main
 target_compile_definitions(installed_mod_test PRIVATE STACKCHAN_TEST_DICTIONARY="${root}/../firmware/vendor/stackchan-voice/data/stackchan-ja.aqd")
 target_compile_features(installed_mod_test PRIVATE cxx_std_20)
 target_sources(installed_mod_test PRIVATE "${expression}/image_avatar.cpp" "${expression}/balloon.cpp" "${expression}/avatar.cpp"
-    "${expression}/avds/avds-engine.c" "${expression}/avds/avds-render.c")
+    "${avds}/avds-engine.c" "${avds}/avds-render.c")
+target_include_directories(installed_mod_test PRIVATE "${avds}")
 target_include_directories(installed_mod_test PRIVATE "${root}/.dr_libs" "${root}/../firmware/vendor/stackchan-voice/include" ports "${root}/main"
     "${components}/mod_loader/include" "${components}/mod_host/include" "${components}/voice/include"
     "${components}/speech/include" "${components}/expression/include" "${components}/robot_io/include"

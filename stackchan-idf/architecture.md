@@ -4,7 +4,7 @@ ESP-IDF、Linux、Moddableで、姿勢補間、表情の時間変化、会話タ
 
 ## 現在の実装から何を引き継ぐか
 
-C++版の[顔描画エンジン](components/expression/avds/)にあるAVDSのエンジンとレンダラのCソースは、移植元のModdable版と同じ内容である。両ビルドから同じファイルを参照するところから始められる。[ロボットI/O](components/robot_io/include/stackchan/robot_io.hpp)には姿勢を扱う `Motion` と `Pose` があり、[サーボ通信](components/robot_io/servo_drivers.hpp)は `Wire` を介する。一方、姿勢操作のヘッダには基板からデバイスを開く `open(board::Board&)` もある。この組み立てをターゲットの起動入口へ移す。
+ESP-IDF と Moddable は[共通の AVDS エンジンとレンダラ](../core/expression/avds/)をビルドする。[ロボットI/O](components/robot_io/include/stackchan/robot_io.hpp)には姿勢を扱う `Motion` と `Pose` があり、[サーボ通信](components/robot_io/servo_drivers.hpp)は `Wire` を介する。一方、姿勢操作のヘッダには基板からデバイスを開く `open(board::Board&)` もある。この組み立てをターゲットの起動入口へ移す。
 
 ## 依存の向きと配置
 

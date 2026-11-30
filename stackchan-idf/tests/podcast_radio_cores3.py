@@ -17,6 +17,7 @@ from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parents[1]
 STATION = "/groovesalad-128-mp3"
+SECOND_STATION = "/dronezone-128-mp3"
 TRACK = "/episode.mp3"
 RELEASE = r"voice-render: lease_us=.*?submitted=(\d+) output=(\d+) peak=(\d+) underruns=(\d+)"
 FACE = r"ui-lcd: presented screen=0 bar=1 drawer=0"
@@ -80,6 +81,7 @@ def prepare(folder, origin, compiler):
 class Stream:
     def __init__(self):
         self.sent = 0
+        self.started = self.last_write = None
         self.cut = threading.Event()
 
 
@@ -113,7 +115,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         feed = self.server
-        if self.path not in ("/feed.xml", TRACK, STATION):
+        if self.path not in ("/feed.xml", TRACK, STATION, SECOND_STATION):
             self.send_error(404)
             return
         stream = Stream()
@@ -133,11 +135,16 @@ class Handler(BaseHTTPRequestHandler):
                     return
                 chunk = body[offset : offset + 2048]
                 self.wfile.write(chunk)
+                now = time.monotonic()
                 with feed.cv:
+                    if stream.started is None:
+                        stream.started = now
+                    stream.last_write = now
                     stream.sent += len(chunk)
                     feed.cv.notify_all()
                 if not xml:
-                    stream.cut.wait(0.128)
+                    due = stream.started + stream.sent / 16000
+                    stream.cut.wait(max(0, due - time.monotonic()))
         except OSError:
             return
 
@@ -177,6 +184,8 @@ class Console:
                 for key in (
                     "ui-lcd:",
                     "ui-touch:",
+                    "ui-panel:",
+                    "ui-heap:",
                     "voice-render: lease_us=",
                     "mod-boot:",
                     "Wi-Fi address",
@@ -203,6 +212,35 @@ class Console:
             f"{action}: submitted={submitted} output={output} peak={peak} underruns={underruns}",
             flush=True,
         )
+        return underruns
+
+    def heap(self, phase):
+        mark = len(self.lines)
+        self.port.write(b"proof 0 0\n")
+        row = self.wait(r"ui-heap: free=(\d+) largest=(\d+)", start=mark)
+        print(f"{phase}: internal free={row[1]} largest={row[2]}", flush=True)
+
+    def panel(self, page, rows):
+        deadline = time.monotonic() + 6
+        while time.monotonic() < deadline:
+            mark = len(self.lines)
+            self.port.write(b"panel 0 0\n")
+            row = self.wait(
+                r"ui-panel: crc=\w+ pixels=\d+ edge=(\d+) page=(-?\d+) rows=(\d+)", start=mark
+            )
+            if tuple(map(int, row.groups())) == (160, page, rows):
+                return
+        raise AssertionError(f"Drawer did not present page {page} with {rows} rows")
+
+    def choose_station(self, option):
+        self.tap(298, 22)
+        self.panel(-1, 1)
+        self.tap(220, 22)
+        self.panel(0, 10)
+        mark = len(self.lines)
+        self.tap(220, 66 + 44 * option)
+        self.panel(-1, 1)
+        return mark
 
 
 def podcast(c, feed):
@@ -256,17 +294,17 @@ def radio(c, feed):
     c.release(mark, "WebRadio interrupted HTTP response")
     feed.progress(STATION, 1, 32768)
     c.tap(100, 120, FACE)
-    opened = r"ui-lcd: presented screen=0 .*drawer=1"
-    c.tap(298, 22, opened)
-    time.sleep(0.35)
-    c.tap(220, 22)
-    # The root action replaces the buttons and reopens the drawer.
-    time.sleep(0.45)
-    mark = len(c.lines)
-    c.tap(220, 22)
-    c.release(mark, "WebRadio reconnect and drawer stop")
+    mark = c.choose_station(2)
+    c.release(mark, "WebRadio reconnect and change to Drone Zone")
+    feed.progress(SECOND_STATION, minimum=32768)
+    c.tap(100, 120, FACE)
+    mark = c.choose_station(0)
+    assert c.release(mark, "WebRadio drawer stop") == 0
     with feed.cv:
-        if feed.cv.wait_for(lambda: len(feed.streams[STATION]) > 2, 2.5):
+        if feed.cv.wait_for(
+            lambda: len(feed.streams[STATION]) > 2 or len(feed.streams[SECOND_STATION]) > 1,
+            2.5,
+        ):
             raise RuntimeError("WebRadio reconnected after an explicit stop")
 
 
@@ -276,24 +314,47 @@ def radio_stats(c, feed, cut):
     c.tap(254, 22, r"ui-lcd: presented screen=1")
     mark = len(c.lines)
     c.tap(120, 74, r"screen=2 .*id=radio-stats")
+    c.tap(100, 150, r"view=audio probe busy")
+    c.heap("radio streaming")
+    mark = len(c.lines)
+    c.tap(100, 150)
+    first_underruns = None
     while True:
         row = c.wait(r"view=audio O=(\d+) U=(\d+)", start=mark)
         mark = len(c.lines)
         output, underruns = map(int, row.groups())
         print(f"regular stream: output={output} underruns={underruns}", flush=True)
-        if output >= 240000:
+        if first_underruns is None:
+            first_underruns = underruns
+        if output >= 480000:
             break
+    print(f"startup={first_underruns} regular delta={underruns - first_underruns}", flush=True)
+    with feed.cv:
+        elapsed = first.last_write - first.started
+        kbps = (first.sent - 2048) * 8 / elapsed / 1000
+    print(f"fixture delivery: {kbps:.2f} kbps over {elapsed:.2f}s", flush=True)
+    assert 126 <= kbps <= 130, "fixture did not sustain the intended 128 kbps"
     if cut:
         first.cut.set()
-        c.release(mark, "measured HTTP cut")
+        terminal = c.release(mark, "measured HTTP cut")
     else:
         c.tap(22, 22, FACE)
-        c.tap(298, 22, r"screen=0 .*drawer=1")
-        time.sleep(0.35)
-        c.tap(220, 22)
-        time.sleep(0.45)
-        c.tap(220, 22)
-        c.release(mark, "measured drawer stop")
+        mark = c.choose_station(0)
+        terminal = c.release(mark, "measured drawer stop")
+        c.heap("radio stopped")
+        c.tap(100, 120, FACE)
+        c.tap(254, 22, r"ui-lcd: presented screen=1")
+        c.tap(120, 74, r"screen=2 .*id=radio-stats")
+        c.tap(100, 150, r"view=audio probe ready")
+        c.heap("second audio owner")
+        mark = len(c.lines)
+        c.tap(22, 22, FACE)
+        c.release(mark, "second audio owner release")
+        c.heap("second audio owner released")
+    print(f"terminal delta={terminal - underruns}", flush=True)
+    assert underruns == 0, "regular WebRadio playback underrun"
+    if not cut:
+        assert terminal == 0, "WebRadio stop underrun"
 
 
 def main():

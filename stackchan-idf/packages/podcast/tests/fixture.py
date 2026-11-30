@@ -23,9 +23,28 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         folder = Path(tmp)
         audio = folder / "clip.mp3"
-        subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i",
-                        "sine=frequency=440:duration=3", "-ar", "44100", "-c:a", "libmp3lame",
-                        "-write_xing", "0", str(audio)], check=True)
+        subprocess.run(
+            [
+                "ffmpeg",
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=440:duration=3",
+                "-ar",
+                "44100",
+                "-c:a",
+                "libmp3lame",
+                "-b:a",
+                "128k",
+                "-write_xing",
+                "0",
+                str(audio),
+            ],
+            check=True,
+        )
         server = http.server.ThreadingHTTPServer((args.bind, args.port),
             partial(http.server.SimpleHTTPRequestHandler, directory=str(folder)))
         base = f"http://{args.bind}:{server.server_port}/"

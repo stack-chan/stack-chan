@@ -1,15 +1,17 @@
+#include "../../../components/voice/playback_buffer.hpp"
+#include "stackchan/drawer_abi.h"
 #include "stackchan/mod_loader.hpp"
-#include "stackchan_mp3.hpp"
 #include "stackchan/preference_abi.h"
-#include <arpa/inet.h>
-#include <sys/socket.h>
-#include <unistd.h>
+#include "stackchan_mp3.hpp"
 #include <algorithm>
+#include <arpa/inet.h>
 #include <cassert>
 #include <cstring>
 #include <fstream>
 #include <iterator>
 #include <string>
+#include <sys/socket.h>
+#include <unistd.h>
 #include <vector>
 
 namespace {
@@ -18,7 +20,49 @@ struct Host {
     int port;
     std::vector<uint8_t> body;
     std::vector<std::string> paths;
-    std::vector<sc_drawer_button> buttons;
+    std::vector<sc_drawer_option> options;
+    sc_drawer_selection selection{};
+    stackchan::voice::PlaybackBuffer playback;
+    unsigned now{}, remaining{}, fraction{}, gaps{}, played{}, sessionSamples{};
+    bool running{}, radio{}, otherOwner{}, shortResponse{};
+    unsigned denied{};
+    void advance(unsigned until) {
+        for (; now < until; ++now) {
+            if (!running)
+                continue;
+            fraction += 44100;
+            unsigned needed = fraction / 1000;
+            fraction %= 1000;
+            while (needed) {
+                if (!remaining) {
+                    playback.retire(0);
+                    if (!playback.ready()) {
+                        ++gaps;
+                        running = false;
+                        break;
+                    }
+                    remaining = playback.next().count;
+                    playback.submitted();
+                }
+                const auto take = std::min(remaining, needed);
+                remaining -= take;
+                needed -= take;
+                played += take;
+            }
+        }
+    }
+    void write(const int16_t* data, unsigned frames) {
+        sessionSamples += frames;
+        while (frames) {
+            auto n = playback.append(data, frames);
+            frames -= n;
+            data += n;
+            if (playback.prefilled())
+                running = true;
+            if (frames)
+                advance(now + 1);
+        }
+    }
     std::string view;
     size_t cursor{},samples{};
     bool http{},leased{},timer{},registered{};
@@ -50,20 +94,76 @@ int32_t call(void* state,uint32_t op,uint8_t* bytes,uint32_t size) {
     case SC_MINI_APP_SET_VIEW: {
         sc_mini_app_view v;std::memcpy(&v,bytes,sizeof(v));h.view=v.text;return SC_OK;
     }
-    case SC_DRAWER_SET: h.buttons.resize(size/sizeof(sc_drawer_button));std::memcpy(h.buttons.data(),bytes,size);return SC_OK;
+    case SC_DRAWER_ITEM_ADD: {
+        sc_drawer_item item;
+        std::memcpy(&item, bytes, sizeof(item));
+        assert(item.kind == SC_DRAWER_CHOICE && !strcmp(item.value, "groovesalad") &&
+               !strcmp(item.button.key, "web-radio:station"));
+        assert(size == sizeof(item) + item.count * sizeof(sc_drawer_option));
+        h.options.resize(item.count);
+        std::memcpy(h.options.data(), bytes + sizeof(item), size - sizeof(item));
+        return SC_OK;
+    }
+    case SC_DRAWER_SELECTION_READ:
+        std::memcpy(bytes, &h.selection, sizeof(h.selection));
+        return SC_OK;
     case SC_EFFECT: case SC_DRAWER_OPEN: case SC_BALLOON_HIDE: case SC_BALLOON_SHOW: return SC_OK;
     case SC_SCHEDULE: h.timer=true;return SC_OK;
-    case SC_AUDIO_ACQUIRE: assert(!h.leased);h.leased=true;return SC_OK;
-    case SC_AUDIO_RELEASE: assert(h.leased);h.leased=false;return SC_OK;
+    case SC_AUDIO_ACQUIRE: {
+        if (h.otherOwner) {
+            ++h.denied;
+            return SC_BUSY;
+        }
+        assert(!h.leased);
+        h.leased = true;
+        if (h.radio) {
+            sc_budget b;
+            std::memcpy(&b, bytes, sizeof(b));
+            assert(h.playback.open(std::min<unsigned>(unsigned(b.milliseconds) * 44100 / 1000, b.bytes / 2)));
+            h.now = h.fraction = h.played = h.remaining = h.sessionSamples = 0;
+            h.running = false;
+        }
+        return SC_OK;
+    }
+    case SC_AUDIO_RELEASE:
+        assert(h.leased);
+        h.leased = false;
+        if (h.radio) {
+            h.playback.seal();
+            h.running = true;
+            while (h.played < h.sessionSamples)
+                h.advance(h.now + 1);
+            assert(h.played == h.sessionSamples);
+            h.playback.close();
+        }
+        return SC_OK;
     case SC_AUDIO_VOLUME: return SC_OK;
     case SC_HTTP_OPEN: {
         assert(!h.http);sc_http_open r;std::memcpy(&r,bytes,sizeof(r));
         r.status=h.get({reinterpret_cast<char*>(bytes+sizeof(r)),r.url_size})?200:404;
+        if (h.shortResponse) {
+            // Keep the complete ID3v2 tag and the first complete MPEG frame.
+            const auto& bytes = h.body;
+            assert(bytes.size() > 10 && !std::memcmp(bytes.data(), "ID3", 3));
+            size_t offset = 10;
+            size_t tagSize = 0;
+            for (unsigned i = 6; i < 10; ++i)
+                tagSize = 128 * tagSize + bytes[i];
+            offset += tagSize;
+            assert(bytes[offset] == 255 && (bytes[offset + 2] >> 4) == 9);
+            h.body.resize(offset + 417 + ((bytes[offset + 2] >> 1) & 1));
+        }
         std::memcpy(bytes,&r,sizeof(r));h.http=true;return SC_OK;
     }
     case SC_HTTP_READ: {
         assert(h.http);
+        if (h.radio) {
+            unsigned packet = h.cursor / 2048;
+            h.advance(packet * 128 + (packet % 4 == 3 ? 96 : 0));
+        }
         size_t n=std::min({size-sizeof(sc_http_read),size_t(193),h.body.size()-h.cursor});
+        if (h.radio)
+            n = std::min(n, 2048 - h.cursor % 2048);
         sc_http_read read{uint32_t(n)};std::memcpy(bytes,&read,sizeof(read));
         if(n) std::memcpy(bytes+sizeof(read),h.body.data()+h.cursor,n);
         h.cursor+=n;return SC_OK;
@@ -74,7 +174,13 @@ int32_t call(void* state,uint32_t op,uint8_t* bytes,uint32_t size) {
     case SC_MP3_FEED: return h.mp3.feed(bytes,size);
     case SC_MP3_PUMP: {
         sc_media_frame f;std::memcpy(&f,bytes,sizeof(f));const int16_t* pcm{};
-        auto code=h.mp3.next(f,pcm);if(pcm && !f.discard){assert(h.leased);h.samples+=f.frames;}
+        auto code = h.mp3.next(f, pcm);
+        if (pcm && !f.discard) {
+            assert(h.leased);
+            h.samples += f.frames;
+            if (h.radio)
+                h.write(pcm, f.frames);
+        }
         std::memcpy(bytes,&f,sizeof(f));return code;
     }
     default: return SC_UNAVAILABLE;
@@ -85,10 +191,19 @@ int main(int argc,char** argv) {
     assert(argc==4);
     std::ifstream input(argv[1],std::ios::binary);
     std::vector<uint8_t> wasm{std::istreambuf_iterator<char>(input),{}};
-    Host host{};host.port=std::stoi(argv[2]);stackchan::mod_loader::Module mod;
+    Host host{};
+    host.port = std::stoi(argv[2]);
+    host.radio = std::string(argv[3]) == "web_radio";
+    stackchan::mod_loader::Module mod;
     assert(mod.open(wasm.data(),wasm.size(),call,&host));
     auto event=[&](uint32_t kind){if(!mod.event(kind)){fprintf(stderr,"event %u: %s\n",kind,mod.error());abort();}};
-    auto tick=[&]{assert(host.timer);host.timer=false;event(SC_TIMER);};
+    auto tick = [&] {
+        assert(host.timer);
+        host.timer = false;
+        if (host.radio)
+            host.advance(host.now + 2);
+        event(SC_TIMER);
+    };
     auto tap=[&](unsigned x,unsigned y){event(SC_MINI_APP_TOUCH_BASE+(x<<8)+y);};
     event(SC_LAUNCH);event(SC_CONTEXT_CREATED);
     if(std::string(argv[3])=="podcast") {
@@ -109,15 +224,40 @@ int main(int argc,char** argv) {
         event(SC_MINI_APP_CREATE_BASE+1);
         tap(245,94);assert(!host.leased && !host.http);
     } else {
-        assert(host.buttons.size()==1);
-        while(!host.samples) tick();
+        assert(host.options.size() == 9 && !strcmp(host.options[0].value, "off"));
+        auto select = [&](unsigned i) {
+            host.selection.action_id = 1;
+            static_assert(sizeof(host.selection.value) == sizeof(host.options[i].value));
+            memcpy(host.selection.value, host.options[i].value, sizeof(host.selection.value));
+            event(SC_DRAWER_SELECTION_BASE + 1);
+        };
+        while (host.samples < 90000)
+            tick();
         assert(host.paths.back()=="/groovesalad-128-mp3");
-        event(SC_DRAWER_ACTION_BASE+1);assert(host.buttons.size()==9);
-        event(SC_DRAWER_ACTION_BASE+11);
+        fprintf(stderr, "128 kbps paced playback gaps=%u\n", host.gaps);
+        assert(host.gaps == 0);
+        select(2);
         auto first=host.samples;while(host.samples==first) tick();
         assert(host.paths.back()=="/dronezone-128-mp3");
-        event(SC_DRAWER_ACTION_BASE+1);event(SC_DRAWER_ACTION_BASE+2);
+        select(0);
         assert(!host.leased && !host.http);
+        host.otherOwner = true;
+        select(2);
+        tick();
+        assert(host.denied == 1 && !host.leased && !host.http);
+        host.otherOwner = false;
+        host.shortResponse = true;
+        first = host.samples;
+        select(2);
+        do {
+            tick();
+        } while (host.http || host.samples == first);
+        assert(!host.leased && host.played == 1152);
+        assert(host.timer);
+        tick();
+        assert(host.http && host.leased);
+        select(0);
+        assert(!host.http && !host.leased);
     }
     event(SC_CLOSE);
 }

@@ -8,6 +8,8 @@
 
 namespace {
 bool monitoring{};
+bool probeOwned{};
+bool showProbe{};
 uint32_t lastGroup{};
 
 void decimal(char* destination, uint32_t value, unsigned width) {
@@ -18,6 +20,8 @@ void decimal(char* destination, uint32_t value, unsigned width) {
 }
 Status monitor(StackchanContext& ctx, uint16_t) {
     monitoring = true;
+    if (showProbe)
+        return Status::ok({});
     const auto result = ctx.audio.speaker.runtime.playbackStats();
     if (result.isErr())
         return Status::ok({});
@@ -31,8 +35,30 @@ Status monitor(StackchanContext& ctx, uint16_t) {
     decimal(snapshot.text + 19, stats.underruns, 5);
     return ctx.ui.miniApps.setView(snapshot);
 }
-Status leave(StackchanContext&, uint16_t) {
+Status probe(StackchanContext& ctx, uint16_t, uint16_t) {
+    if (showProbe) {
+        showProbe = false;
+        return monitor(ctx, 1);
+    }
+    showProbe = true;
+    auto& speaker = ctx.audio.speaker;
+    auto acquired = speaker.runtime.acquire({250, 8192});
+    if (acquired.isErr())
+        return acquired.error() == SC_BUSY ? ctx.ui.miniApps.setView({1, "audio probe busy", {}}) : acquired;
+    probeOwned = true;
+    static voice::MonoPcm<320> pcm{16000, {}};
+    for (unsigned i = 0; i < 320; ++i)
+        pcm.samples[i] = (i / 16) % 2 ? 512 : -512;
+    auto written = speaker.write(pcm);
+    return written.isErr() ? written : ctx.ui.miniApps.setView({1, "audio probe ready", {}});
+}
+Status leave(StackchanContext& ctx, uint16_t) {
     monitoring = false;
+    showProbe = false;
+    if (probeOwned) {
+        probeOwned = false;
+        return ctx.audio.speaker.runtime.release();
+    }
     return Status::ok({});
 }
 Status startMonitor(StackchanContext& ctx) {
@@ -51,6 +77,7 @@ constexpr Mod observed = [] {
     result.onTimer = tickMonitor;
     result.onMiniAppCreate = monitor;
     result.onMiniAppDispose = leave;
+    result.onMiniAppTouch = probe;
     return result;
 }();
 } // namespace

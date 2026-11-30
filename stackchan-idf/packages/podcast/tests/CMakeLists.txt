@@ -8,6 +8,7 @@ target_compile_features(interaction PRIVATE cxx_std_17)
 target_compile_options(interaction PRIVATE -UNDEBUG)
 target_include_directories(interaction PRIVATE "${root}/main" "${root}/.dr_libs" "${root}/sdk/include" "${root}/components/mod_loader/include")
 target_link_libraries(interaction PRIVATE m3)
+target_include_directories(interaction PRIVATE "${root}/components/voice")
 
 enable_testing()
 add_executable(feed feed.cpp ../xml/yxml.c)

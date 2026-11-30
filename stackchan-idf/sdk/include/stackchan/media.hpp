@@ -15,6 +15,9 @@ struct Progress {
     double position, duration;
     bool estimated, seekable;
 };
+struct LivePrebuffer {
+    uint8_t bytes[8 * SC_MEDIA_CHUNK];
+};
 class MediaPlayer {
     Http http_;
     voice::Speaker speaker_;
@@ -27,6 +30,9 @@ class MediaPlayer {
     bool reconnect_{}, httpOpen_{}, decoder_{}, leased_{};
     double position_{}, duration_{}, seekTo_{}, decoded_{};
     float volume_ = 1;
+    LivePrebuffer* prebuffer_{};
+    uint32_t filled_{}, consumed_{};
+    bool priming_{}, inputEnded_{};
     static Status command(unsigned op, void* data = nullptr, uint32_t size = 0) {
         int code = stackchan_call(op, data, size);
         return code == SC_OK ? Status::ok({}) : Status::err(static_cast<sc_status>(code));
@@ -48,7 +54,30 @@ class MediaPlayer {
         leased_ = true;
         return speaker_.runtime.setVolume(volume_);
     }
+    Status prime() {
+        auto chunk = http_.read(input_);
+        if (chunk.isErr())
+            return Status::err(chunk.error());
+        const auto bytes = chunk.value();
+        __builtin_memcpy(prebuffer_->bytes + filled_, bytes.data, bytes.size);
+        filled_ += bytes.size;
+        inputEnded_ = !bytes.size;
+        priming_ = !inputEnded_ && sizeof(prebuffer_->bytes) - filled_ >= SC_MEDIA_CHUNK;
+        return Status::ok({});
+    }
+    Result<Bytes> readCompressed() {
+        if (consumed_ == filled_)
+            return inputEnded_ ? Result<Bytes>::ok({}) : http_.read(input_);
+        const uint32_t remaining = filled_ - consumed_;
+        const uint32_t count = remaining < SC_MEDIA_CHUNK ? remaining : SC_MEDIA_CHUNK;
+        Bytes slice{prebuffer_->bytes + consumed_, count};
+        consumed_ += count;
+        return Result<Bytes>::ok(slice);
+    }
     Status connect() {
+        filled_ = consumed_ = 0;
+        priming_ = mode_ == Mode::live && prebuffer_;
+        inputEnded_ = false;
         auto started = command(SC_MP3_OPEN);
         if (started.isErr()) return started;
         decoder_ = true;
@@ -69,6 +98,7 @@ class MediaPlayer {
     }
 public:
     MediaPlayer() = default;
+    constexpr explicit MediaPlayer(LivePrebuffer& buffer) : url_{}, prebuffer_(&buffer) {}
     MediaPlayer(const MediaPlayer&) = delete;
     State state() const { return state_; }
     Progress progress() const { return {position_, duration_, true, mode_ == Mode::finite && length_ != 0}; }
@@ -136,14 +166,19 @@ public:
             return Next::ok(1);
         }
         if (state_ != State::buffering && state_ != State::playing) return Next::ok(0);
+        if (priming_) {
+            const auto primed = prime();
+            return primed.isErr() ? fail(primed.error()) : Next::ok(1);
+        }
         for (unsigned work = 0; work < 6; ++work) {
             sc_media_frame frame{0,0,0,uint32_t(decoded_ < seekTo_)};
             auto got = command(SC_MP3_PUMP, &frame, sizeof(frame));
             if (got.isErr()) return fail(got.error());
             if (frame.state == SC_MEDIA_NEED_INPUT) {
-                auto chunk = http_.read(input_);
+                auto chunk = readCompressed();
                 if (chunk.isErr()) return fail(chunk.error());
-                auto fed = command(SC_MP3_FEED, input_.data, chunk.value().size);
+                const auto bytes = chunk.value();
+                auto fed = command(SC_MP3_FEED, const_cast<uint8_t*>(bytes.data), bytes.size);
                 if (fed.isErr()) return fail(fed.error());
             } else if (frame.state == SC_MEDIA_FRAME) {
                 if (!frame.sample_rate) return fail(SC_IO);

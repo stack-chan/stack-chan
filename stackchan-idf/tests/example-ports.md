@@ -33,7 +33,7 @@ PC 欄の「ゲスト」はビルドした WebAssembly の実行、「描画」�
 | stackchan_minigames | stackchan_minigames | ゲストから JUMP/CATCH の2件を選択、終了・再入場 | CoreS3 で2ゲームの一覧・起動・入力・戻る |
 | unit_temperature | unit_temperature | ゲストで SHT3x の値、CRC の部分的失敗、未接続 | 実物の温湿度ユニットとの照合は未確認 |
 | voice_path_check | voice_path_check | ゲストで PTT 2ターン、各段階の中断・再開・失敗 | LAN 版。直接プロバイダ、WebRTC、WebSocket worker、XiaoZhi は残る。lan_dialogue の実機結果は別 |
-| web_radio | web_radio | ローカル HTTP と wasm3 で選局・再生 | COM12 で128 kbpsの配信を受信、切断後の再接続と Drawer からの停止を確認。通常受信中にもアンダーランが発生。外部配信元の継続受信は未確認 |
+| web_radio | web_radio | ローカル HTTP と wasm3 で選局・再生 | COM12 で約128 kbpsの試験配信を受信。Drawer から選局・停止し、切断後に同じ局へ再接続した。3回の再生でアンダーランは0回。外部配信元の継続受信は未確認 |
 
 ビルド手順は [SDK のパッケージツール](../tools/mod.py)にある。`media_player` はパッケージ付属の `build.py` で URL を指定し、`minimal_voice` と `voice_path_check` は [サービス接続先を定めるビルダー](../packages/https_pcm/build.py)を使う。`podcast` は `packages/podcast/xml/yxml.c` もリンクする。ビルド成果物とシリアルポートのポート名だけでは操作成功を判定していない。
 

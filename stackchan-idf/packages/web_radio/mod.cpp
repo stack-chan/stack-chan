@@ -25,8 +25,11 @@ constexpr Station stations[] = {
 #endif
     }
 };
-media::MediaPlayer player;
-constexpr unsigned menu = 1, off = 2, first = 10;
+media::LivePrebuffer prebuffer;
+media::MediaPlayer player(prebuffer);
+constexpr unsigned menu = 1;
+DrawerChoices<9> choices{{{menu, "web-radio:station", "ラジオ", {}}, SC_DRAWER_CHOICE, 0, 9, "groovesalad"},
+                         {{"off", "ラジオ停止", 0, 0}}};
 bool pending = true, notes{};
 void syncNotes(StackchanContext& ctx) {
     bool playing=player.state()==media::State::playing;
@@ -36,18 +39,12 @@ void syncNotes(StackchanContext& ctx) {
 }
 size_t length(const char* p) { size_t n=0; while (p[n]) ++n; return n; }
 Status rootMenu(StackchanContext& ctx) {
-    DrawerButton root{menu, "radio", "ラジオ", {}};
-    return ctx.ui.setDrawerButtons(&root,1);
-}
-Status options(StackchanContext& ctx) {
-    DrawerButton entries[9]{{off,"radio-stop","ラジオ停止",{}}};
     for (unsigned i=0; i<8; ++i) {
-        auto& e=entries[i+1];
-        e.action_id=first+i;
-        detail::copy(e.key,stations[i].key,length(stations[i].key));
+        auto& e = choices.options[i + 1];
+        detail::copy(e.value, stations[i].key, length(stations[i].key));
         detail::copy(e.label,stations[i].label,length(stations[i].label));
     }
-    return ctx.ui.setDrawerButtons(entries).andThen([&](Unit){return ctx.ui.openDrawer();});
+    return ctx.ui.addDrawerItem(choices);
 }
 float gain() {
     PreferenceBuffer<16> saved{};
@@ -67,18 +64,21 @@ Status select(StackchanContext& ctx, unsigned station) {
 Status setup(StackchanContext& ctx) {
     return rootMenu(ctx).andThen([&](Unit){return ctx.lifecycle.schedule(1);});
 }
-Status action(StackchanContext& ctx,uint16_t id) {
-    if (id == menu) return options(ctx);
-    auto menuStatus = rootMenu(ctx);
-    if (menuStatus.isErr()) return menuStatus;
-    if (id == off) {
+Status action(StackchanContext& ctx, uint16_t id, Text value) {
+    if (id != menu)
+        return Status::err(SC_INVALID);
+    if (value.size == 3 && !__builtin_memcmp(value.data, "off", 3)) {
         pending=false;
         auto done=player.stop();
         syncNotes(ctx);
         ctx.ui.hideBalloon();
         return done;
     }
-    return id>=first && id<first+8 ? select(ctx,id-first) : Status::err(SC_INVALID);
+    for (unsigned i = 0; i < 8; ++i)
+        if (value.size == length(stations[i].key) &&
+            !__builtin_memcmp(value.data, stations[i].key, value.size))
+            return select(ctx, i);
+    return Status::err(SC_INVALID);
 }
 Status pump(StackchanContext& ctx) {
     if (pending) {
@@ -102,6 +102,6 @@ Status close(StackchanContext& ctx) {
     syncNotes(ctx);
     return stopped;
 }
-constexpr Mod mod{nullptr,setup,nullptr,close,action,pump};
+constexpr Mod mod{.onContextCreated = setup, .onClose = close, .onTimer = pump, .onDrawerSelection = action};
 }
 STACKCHAN_MOD(mod)

@@ -126,6 +126,9 @@ endif()
 
 add_test(NAME widget-session-events COMMAND "${Python3_EXECUTABLE}"
     "${CMAKE_CURRENT_LIST_DIR}/widget_sessions.py" "$<TARGET_FILE:installed_mod_test>")
+target_sources(installed_mod_test PRIVATE drawer_choices.cpp)
+add_test(NAME drawer-choices COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_LIST_DIR}/widget_sessions.py" "$<TARGET_FILE:installed_mod_test>" --drawer-choices)
 
 add_executable(drawer_screen_test "${root}/packages/drawer_screen/wasm3_test.cpp"
     "${components}/mod_loader/mod_loader.cpp")

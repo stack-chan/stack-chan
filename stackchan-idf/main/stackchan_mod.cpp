@@ -211,6 +211,8 @@ void renderTask(void* data) {
         bool down = display.getTouch(&x, &y) != 0;
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
         bool proofRequested = false, refreshEdge = false;
+        bool panelRequested = false;
+        unsigned panelPixels = 0;
         uint32_t proofCrc = 0;
         if (!down && testCoordinates) {
             TouchCommand command;
@@ -219,6 +221,8 @@ void renderTask(void* data) {
             } else if (xQueueReceive(testCoordinates, &command, 0) == pdTRUE) {
                 if (command.phase == TouchCommand::proof) {
                     proofRequested = true;
+                } else if (command.phase == TouchCommand::panel) {
+                    panelRequested = true;
                 } else if (command.phase == TouchCommand::wifiFixture) {
                     stackchan_wifi_fixture(command.x != 0);
                     int visible = -1;
@@ -455,6 +459,14 @@ void renderTask(void* data) {
             expression::drawDrawer(surface, menu, frame.secondary);
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
             captureEdge(surface);
+            if (panelRequested) {
+                for (int row = 0; row < stripHeight; ++row)
+                    proofCrc = esp_rom_crc32_le(proofCrc,
+                                                reinterpret_cast<const uint8_t*>(pixels.data() + row * width +
+                                                                                 expression::drawerOpenX),
+                                                (width - expression::drawerOpenX) * sizeof(uint16_t));
+                panelPixels += stripHeight * (width - expression::drawerOpenX);
+            }
             if (proofRequested && y + stripHeight > 44) {
                 const int offset = std::max(0, 44 - y) * width;
                 proofCrc =
@@ -466,7 +478,8 @@ void renderTask(void* data) {
 #endif
             bool forceTransfer = false;
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
-            forceTransfer = proofRequested || edgeMode != 2 || (watchY >= y && watchY < y + stripHeight);
+            forceTransfer = proofRequested || panelRequested || edgeMode != 2 ||
+                            (watchY >= y && watchY < y + stripHeight);
 #endif
             auto& previous = solidBands[y / rows];
             const bool solid =
@@ -498,6 +511,10 @@ void renderTask(void* data) {
                      unsigned(ms-frame.effect.startMs), int(menu.appBarVisible), unsigned(frame.design),
                      motion.left.x, motion.left.y, motion.right.x, motion.right.y);
         }
+        if (panelRequested)
+            ESP_LOGI("ui-panel", "crc=%08x pixels=%u edge=%d page=%d rows=%u scroll=%d",
+                     static_cast<unsigned>(proofCrc), panelPixels, menu.drawerEdge, menu.drawerPage,
+                     expression::drawerRowCount(menu), menu.scroll);
         if (watchX >= 0 && lastPixel != watchedPixel) {
             ESP_LOGI("ui-pixel", "presented x=%d y=%d rgb565=%04x", watchX, watchY, unsigned(watchedPixel));
             lastPixel = watchedPixel;

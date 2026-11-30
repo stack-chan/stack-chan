@@ -2,8 +2,6 @@
 #include "stackchan/mod.hpp"
 namespace default_behavior {
 using namespace stackchan;
-constexpr Emotion emotions[]{Emotion::happy, Emotion::angry,  Emotion::sad,
-                             Emotion::hot,   Emotion::sleepy, Emotion::neutral};
 inline Text effect(Emotion mood) {
     switch (mood) {
     case Emotion::happy:

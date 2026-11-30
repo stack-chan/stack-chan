@@ -1,6 +1,7 @@
 #pragma once
 
 #include "balloon_abi.h"
+#include "drawer_abi.h"
 #include "effect_abi.h"
 #include "mod_abi.h"
 #include "widget_abi.h"
@@ -154,6 +155,12 @@ enum class Eye : uint32_t { left, right };
 enum class Theme : uint8_t { primary, secondary };
 enum class NetworkState : uint32_t { connecting, connected, skipped, failed };
 using DrawerButton = sc_drawer_button;
+using DrawerItem = sc_drawer_item;
+using DrawerOption = sc_drawer_option;
+template <size_t N> struct DrawerChoices {
+    DrawerItem item;
+    DrawerOption options[N];
+};
 using MiniAppDefinition = sc_mini_app;
 using MiniAppView = sc_mini_app_view;
 template<size_t N> struct MiniAppCanvas {
@@ -283,6 +290,16 @@ struct UI {
         return setDrawerButtons(buttons,N);
     }
     Status addDrawerButton(const DrawerButton& button) const;
+    Status addDrawerItem(const DrawerItem& item) const {
+        return detail::call(SC_DRAWER_ITEM_ADD, const_cast<DrawerItem*>(&item), sizeof(item));
+    }
+    template <size_t N> Status addDrawerItem(const DrawerChoices<N>& choices) const {
+        static_assert(N <= SC_DRAWER_OPTION_LIMIT);
+        if (choices.item.count != N)
+            return Status::err(SC_INVALID);
+        return detail::call(SC_DRAWER_ITEM_ADD, const_cast<DrawerChoices<N>*>(&choices), sizeof(choices));
+    }
+    Status setDrawerButtonState(Text key, bool active) const;
     Status removeDrawerButton(Text key) const;
     Status openDrawer() const;
     Status closeDrawer() const;
@@ -543,9 +560,24 @@ struct Mod {
     Status (*onMiniAppTouch)(StackchanContext&, uint16_t x, uint16_t y) = nullptr;
     Status (*onMiniAppFrame)(StackchanContext&, uint16_t) = nullptr;
     Status (*onMiniAppTouchBegin)(StackchanContext&, uint16_t x, uint16_t y) = nullptr;
+    Status (*onDrawerSelection)(StackchanContext&, uint16_t, Text) = nullptr;
 };
 inline sc_status dispatch(Mod mod, uint32_t event) {
     static StackchanContext ctx;
+    if (event > SC_DRAWER_SELECTION_BASE && event <= SC_DRAWER_SELECTION_BASE + SC_DRAWER_TOKEN_LIMIT) {
+        if (!mod.onDrawerSelection)
+            return SC_OK;
+        sc_drawer_selection selection{event - SC_DRAWER_SELECTION_BASE, 0, {}};
+        auto received = detail::call(SC_DRAWER_SELECTION_READ, &selection, sizeof(selection));
+        if (received.isErr())
+            return received.error() == SC_UNAVAILABLE ? SC_OK : received.error();
+        unsigned length = 0;
+        while (length < sizeof(selection.value) && selection.value[length])
+            ++length;
+        if (length == sizeof(selection.value))
+            return SC_INVALID;
+        return mod.onDrawerSelection(ctx, selection.action_id, {selection.value, length}).error();
+    }
     if (event == SC_PEER_READY) { peer_detail::receive(); return SC_OK; }
     if (event == SC_INPUT_CHANGED) return ctx.input.dispatch().error();
     if (event==SC_CLOSE) detail::shutdownMain();

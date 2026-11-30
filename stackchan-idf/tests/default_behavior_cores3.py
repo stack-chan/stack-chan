@@ -5,6 +5,7 @@ import re
 import time
 
 import serial
+from drawer_screen_cores3 import Console
 from esptool.reset import HardReset
 from expression_cores3 import reference
 from face_cores3 import frame
@@ -54,24 +55,79 @@ def startup(port):
             return
 
 
+class Drawer(Console):
+    def tap(self, x, y):
+        self.send(f"tap {x} {y}")
+        self.wait(rf"ui-touch: release x={x} y={y} event=\d+")
+
+    def panel(self, page, edge=160):
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            self.send("panel 0 0")
+            m = self.wait(
+                r"ui-panel: crc=(\w+) pixels=(\d+) edge=(\d+) page=(-?\d+) rows=(\d+) scroll=(\d+)"
+            )
+            if int(m[3]) == edge and int(m[4]) == page and int(m[2]) == 160 * 240:
+                return m[1], int(m[5]), int(m[6])
+        raise AssertionError(f"Drawer page {page} at edge {edge}, last {m[0]}")
+
+    def scroll(self, start, end):
+        self.send(f"down 225 {start}")
+        self.send(f"move 225 {end}")
+        self.send(f"up 225 {end}")
+        self.wait(rf"ui-touch: release x=225 y={end} event=\d+")
+
+    def open(self):
+        self.tap(120, 160)
+        self.tap(300, 22)
+        self.panel(-1)
+
+    def close(self):
+        self.tap(60, 110)
+        self.panel(-1, 321)
+
+    def pick(self, page, row_y, index):
+        self.tap(225, row_y)
+        _, count, offset = self.panel(page)
+        assert index + 1 < count
+        y = 44 * (index + 1) + 22
+        if y >= 240:
+            self.scroll(205, 55)
+            _, _, offset = self.panel(page)
+        self.tap(225, y - offset)
+        return self.panel(-1)[0]
+
+
 def select(port, index):
-    def tap(x, y):
-        port.write(f"tap {x} {y}\n".encode())
+    drawer = Drawer(port)
+    drawer.open()
+    drawer.pick(0, 24, index)
+    drawer.close()
 
-    def presented(screen, drawer):
-        for line in events(port, 5):
-            m = SCREEN.search(line)
-            if m and int(m[2]) == screen and int(m[4]) == drawer:
-                print(line, flush=True)
-                return
 
-    tap(120, 160)  # Reveal the AppBar even after its inactivity timer.
-    tap(300, 22)
-    presented(0, 1)
-    tap(225, 22)  # First 44-pixel Drawer row opens the face selector.
-    presented(3, 0)
-    tap(100, 66 + 18 * index)
-    presented(0, 0)
+def other_controls(port):
+    drawer = Drawer(port)
+    drawer.open()
+    initial, count, scroll = drawer.panel(-1)
+    assert scroll == 0
+    drawer.tap(225, 24)
+    drawer.panel(0)
+    drawer.tap(225, 22)  # Back returns to the same list and selected value.
+    assert drawer.panel(-1)[0] == initial
+    hand_y = 2 * 52 + 2 * 44 + 22
+    drawer.pick(4, hand_y, 2)
+    drawer.close()
+    drawer.send("proof 0 0")
+    drawer.wait(r"ui-proof: .* hand=clap ")
+    drawer.open()
+    drawer.pick(4, hand_y, 0)
+    for _ in range(3):
+        drawer.scroll(215, 25)
+    light = drawer.panel(-1)[0]
+    dark = drawer.pick(count - 1, 215, 1)
+    assert dark != light
+    assert drawer.pick(count - 1, 215, 0) == light
+    drawer.close()
 
 
 def proof(port, oracle, expected=None):
@@ -79,8 +135,7 @@ def proof(port, oracle, expected=None):
     for line in events(port, 5):
         if "ui-proof:" in line:
             design = int(re.search(r"\bdesign=(\d+)", line)[1])
-            emotion = int(re.search(r"\bemotion=(\d+)", line)[1])
-            result = frame(port, oracle, design if expected is None else expected, emotion, None)
+            result = frame(port, oracle, design if expected is None else expected, None, None)
             print(f"Presented design={result['design']} LCD CRC={result['crc']}", flush=True)
             return int(result["design"])
 
@@ -105,13 +160,15 @@ def main():
             raise AssertionError(
                 f"Initial design {initial} cannot be restored via the default face list"
             )
-        if initial == 2:
-            select(port, 0)
-            proof(port, oracle, 0)
-        select(port, 1)
-        proof(port, oracle, 2)
-        select(port, FACE_ROWS.index(initial))
-        proof(port, oracle, initial)
+        try:
+            for index, design in enumerate(FACE_ROWS):
+                if design != initial:
+                    select(port, index)
+                    proof(port, oracle, design)
+        finally:
+            select(port, FACE_ROWS.index(initial))
+            proof(port, oracle, initial)
+        other_controls(port)
 
 
 if __name__ == "__main__":

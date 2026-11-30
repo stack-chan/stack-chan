@@ -155,6 +155,13 @@ int main(int argc, char** argv) {
     context.drawer = &drawer;
     static unsigned targetReleases;
     InstalledMod mod(context, {nullptr, [] { ++targetReleases; }});
+    if (argc == 3 && std::strcmp(argv[1], "--drawer-choices") == 0) {
+        select(argv[2]);
+        assert(mod.start() == mod_loader::Installed::loaded);
+        extern void drawerChoicesContract(InstalledMod&, expression::DrawerModel&);
+        drawerChoicesContract(mod, drawer);
+        return 0;
+    }
 #if STACKCHAN_TEST_WIDGET_RENDER
     if (argc == 3 && std::strcmp(argv[1], "--timeline-session") == 0) {
         select(argv[2]);

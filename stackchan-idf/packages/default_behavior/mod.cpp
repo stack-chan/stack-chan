@@ -29,7 +29,7 @@ enum Action : uint16_t {
 };
 // An 8-bit tag changes the guest instructions without shrinking the deployed package.
 // NOLINTNEXTLINE(performance-enum-size)
-enum class Screen : int32_t { none, splash, choice, preview, settings, languages, volume, timezones, wifi };
+enum class Screen : int32_t { none, splash, preview, settings, languages, volume, timezones, wifi };
 constexpr DrawerButton buttons[3][12]{
     {
         {face, "toggleFace", "顔", ""},
@@ -74,15 +74,12 @@ constexpr DrawerButton buttons[3][12]{
         {color, "toggleColor", "配色", ""},
     },
 };
-constexpr Text faces[]{"simple", "dog", "image", "jitome", "deal-with-it"};
-constexpr Text hands[]{"none", "rock-paper-scissors", "clap", "thinking"};
 
 StackchanContext* robot;
 
 Screen screen;
 unsigned language;
 MainScreenHandle mounted;
-Action choosing;
 SettingsRows settingsRows;
 VolumeSettings volumeSettings;
 ZoneSettings zones;
@@ -92,7 +89,7 @@ bool reopenWifi{};
 AudioTest audio;
 Reactions motion;
 uint32_t now{}, hideAt{}, previewAt{};
-unsigned faceIndex{}, emotionIndex = 5, handIndex{}, colorIndex{};
+unsigned faceIndex{}, emotionIndex{}, handIndex{}, colorIndex{};
 bool openSettings{}, restoreSplash{};
 bool speechVisible, lighting, booted, closing, switching;
 void setPair(unsigned mode) {
@@ -104,15 +101,15 @@ void setPair(unsigned mode) {
 void apply(Action action, unsigned i) {
     switch (action) {
     case face:
-        if (robot->ui.setFace(faces[i]).isOk())
+        if (robot->ui.setFace(faceOptions[i].value).isOk())
             faceIndex = i;
         break;
     case emotion:
         emotionIndex = i;
-        motion.select(*robot, emotions[i]);
+        motion.select(*robot, static_cast<Emotion>(emotionOptions[i].value.data[0] - '0'));
         break;
     case hand:
-        if (robot->ui.setHandAnimation(i ? hands[i] : Text{}).isOk())
+        if (robot->ui.setHandAnimation(i ? handOptions[i].value : Text{}).isOk())
             handIndex = i;
         break;
     case color:
@@ -122,18 +119,52 @@ void apply(Action action, unsigned i) {
         break;
     }
 }
-struct Options {
-    Text title;
-    unsigned count;
-};
-Options options(Action a) {
-    if (a == face)
-        return {faceList[language][faceIndex], 5};
-    if (a == emotion)
-        return {moodList[language][emotionIndex], 6};
-    if (a == hand)
-        return {handList[language][handIndex], 4};
-    return {colorList[language][colorIndex], 2};
+Status addButton(const DrawerButton& b) {
+    auto& ui = robot->ui;
+    switch (b.action_id) {
+    case face:
+        return registerChoices(ui, b, faceOptions, language, faceIndex);
+    case emotion:
+        return registerChoices(ui, b, emotionOptions, language, emotionIndex);
+    case hand:
+        return registerChoices(ui, b, handOptions, language, handIndex);
+    case color:
+        return registerChoices(ui, b, colorOptions, language, colorIndex, SC_DRAWER_SWATCH);
+    case balloon:
+    case look:
+    case led:
+        return ui.addDrawerItem(DrawerItem{b, SC_DRAWER_TOGGLE, false, 0, {}});
+    default:
+        return ui.addDrawerButton(b);
+    }
+}
+template <size_t N> void selectOption(Action action, Text value, const ChoiceOption (&options)[N]) {
+    for (unsigned i = 0; i < N; ++i) {
+        if (value.size == options[i].value.size &&
+            !__builtin_memcmp(value.data, options[i].value.data, value.size)) {
+            apply(action, i);
+            return;
+        }
+    }
+}
+Status selection(StackchanContext&, uint16_t action, Text value) {
+    if (booted) {
+        switch (action) {
+        case face:
+            selectOption(face, value, faceOptions);
+            break;
+        case emotion:
+            selectOption(emotion, value, emotionOptions);
+            break;
+        case hand:
+            selectOption(hand, value, handOptions);
+            break;
+        case color:
+            selectOption(color, value, colorOptions);
+            break;
+        }
+    }
+    return Status::ok({});
 }
 Status beginBoot();
 Status splash();
@@ -314,11 +345,6 @@ void settingsTap(void*, MainScreenHandle view, WidgetHandle tapped) {
         }
     }
 }
-Status choice(Action action) {
-    robot->ui.closeDrawer();
-    choosing = action;
-    return show(Screen::choice, options(action).title);
-}
 Status splash() {
     constexpr Text titles[]{"ｽﾀｯｸﾁｬﾝ\n\n設定\n\n起動", "Stack-chan\n\nSettings\n\nStart",
                             "Stack-chan\n\n设置\n\n启动"};
@@ -401,13 +427,9 @@ Status action(StackchanContext& ctx, uint16_t id) {
     if (!booted)
         return Status::ok({});
     switch (id) {
-    case face:
-    case emotion:
-    case color:
-    case hand:
-        return choice(Action(id));
     case balloon:
         speechVisible = !speechVisible;
+        ctx.ui.setDrawerButtonState("toggleSpeech", speechVisible);
         hideAt = 0;
         return speechVisible ? ctx.ui.showBalloon("Hello from Stack-chan") : ctx.ui.hideBalloon();
     case speak:
@@ -418,14 +440,17 @@ Status action(StackchanContext& ctx, uint16_t id) {
         return cameraPreview();
     case look:
         motion.toggleFollow(ctx);
+        ctx.ui.setDrawerButtonState("toggleLookAround", motion.following());
         hideAt = now + 1000;
         break;
     case servo:
         motion.servo(ctx, now);
+        ctx.ui.setDrawerButtonState("toggleLookAround", motion.following());
         break;
     case led:
         if (lighting ? ctx.lighting.lightOff().isOk() : ctx.lighting.lightRainbow().isOk())
             lighting = !lighting;
+        ctx.ui.setDrawerButtonState("toggleLED", lighting);
         break;
     case tone:
     case record:
@@ -456,32 +481,25 @@ Status beginBoot() {
         return Status::ok({});
     dismiss();
     booted = true;
+    PreferenceBuffer<48> pref;
+    if (Preference::get("ui", "type", pref).isOk() && pref.header.kind == SC_PREF_TEXT)
+        selectOption(face, pref.text(), faceOptions);
     auto cameraOK = robot->camera.available(), headOK = robot->lighting.led.head.available();
     for (const auto& b : buttons[language]) {
         if (b.action_id == camera && (cameraOK.isErr() || !cameraOK.value()))
             continue;
         if (b.action_id == led && (headOK.isErr() || !headOK.value()))
             continue;
-        auto added = robot->ui.addDrawerButton(b);
+        auto added = addButton(b);
         if (added.isErr())
             return added;
     }
-    initStep = 1;
+    initStep = 2;
     return robot->lifecycle.schedule(1);
 }
 Status initialize() {
     auto& inputs = robot->input;
     switch (initStep++) {
-    case 1: {
-        PreferenceBuffer<48> pref;
-        if (Preference::get("ui", "type", pref).isOk() && pref.header.kind == SC_PREF_TEXT)
-            for (unsigned i = 0; i < 5; ++i) {
-                auto v = pref.text();
-                if (v.size == faces[i].size && !__builtin_memcmp(v.data, faces[i].data, v.size))
-                    apply(face, i);
-            }
-        break;
-    }
     case 2:
         robot->ui.setHandAnimation({});
         break;
@@ -506,15 +524,7 @@ Status initialize() {
     return robot->lifecycle.schedule(initStep ? 1 : 20);
 }
 void touchScreen(void*, MainScreenHandle, uint16_t, uint16_t y) {
-    if (screen == Screen::choice) {
-        if (y < 12)
-            return;
-        auto row = (y - 12) / 18;
-        if (row >= options(choosing).count)
-            return;
-        apply(choosing, row);
-        dismiss();
-    } else if (screen == Screen::preview)
+    if (screen == Screen::preview)
         dismiss();
     else if (screen == Screen::splash) {
         if (y >= 42 && y < 76) {
@@ -546,6 +556,7 @@ void processButtons(StackchanContext& ctx) {
     } else if (buttonBits & 4) {
         buttonBits &= ~4u;
         setPair(1 - colorIndex);
+        addButton(buttons[language][color - 1]);
     }
 }
 void processMessages(StackchanContext& ctx) {
@@ -619,6 +630,12 @@ Status close(StackchanContext& ctx) {
     booted = false;
     return Status::ok({});
 }
-constexpr Mod behavior{nullptr, context, nullptr, close, action, tick};
+constexpr Mod behavior{.onLaunch = nullptr,
+                       .onContextCreated = context,
+                       .onTouchEnded = nullptr,
+                       .onClose = close,
+                       .onDrawerAction = action,
+                       .onTimer = tick,
+                       .onDrawerSelection = selection};
 } // namespace
 STACKCHAN_MOD(behavior)

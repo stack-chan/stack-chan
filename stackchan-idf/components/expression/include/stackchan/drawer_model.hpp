@@ -2,6 +2,7 @@
 #include "../../../../sdk/include/stackchan/mod_abi.h"
 #include "../../../../sdk/include/stackchan/widget_abi.h"
 #include "stackchan/animation_timelines.hpp"
+#include "stackchan/drawer_items.hpp"
 #include "stackchan/expression.hpp"
 #include "stackchan/localization.hpp"
 #include "stackchan/mini_canvas.hpp"
@@ -30,6 +31,8 @@ struct DrawerSnapshot {
     int drawerFrom = drawerHiddenX;
     uint64_t drawerStartedMs{};
     std::array<sc_drawer_button, 16> buttons{};
+    std::array<DrawerItemState, 16> items{};
+    int drawerPage = -1;
     std::array<sc_mini_app, 8> apps{};
     sc_mini_app_view view{};
     MiniCanvas canvas;
@@ -45,6 +48,8 @@ struct DrawerSnapshot {
     bool appBarVisible = true;
     bool fullScreen = false;
 };
+unsigned drawerRowCount(const DrawerSnapshot& state);
+int drawerRowHeight(const DrawerSnapshot& state, unsigned row);
 struct DrawerHit {
     bool consumed;
     uint16_t actionId;
@@ -70,6 +75,11 @@ class DrawerModel {
     enum class Target { face, menu, apps, back, drawer, launcher, content };
     Target downTarget_ = Target::face;
     uint32_t downId_ = 0;
+    uint32_t nextDrawerToken_ = 1;
+    int drawerRootScroll_ = 0;
+    unsigned drawerSlot(const char* key) const;
+    void replaceDrawerButton(unsigned row, const sc_drawer_button& button);
+    void activateDrawerRow(unsigned row, DrawerHit& hit);
     bool touching_ = false, dragged_ = false, clockStarted_ = false;
     uint64_t now_ = 0, hideAt_ = 0;
     Target target(int x, int y) const;
@@ -98,6 +108,9 @@ class DrawerModel {
     bool widgetButton(uint32_t session, uint16_t id) const;
     bool setDrawerButtons(const void *data, size_t size);
     bool addDrawerButton(const void *data, size_t size);
+    int32_t addDrawerItem(const void* data, size_t size);
+    bool setDrawerButtonState(const sc_drawer_toggle& update);
+    bool readDrawerSelection(sc_drawer_selection& result) const;
     bool removeDrawerButton(std::string_view key);
     void openDrawer();
     void closeDrawer();

@@ -62,6 +62,11 @@ bool read(const uint8_t* data, uint32_t size, T& value) {
 
 void InstalledMod::touchEnded(uint32_t event,uint32_t mainSession) {
     if (!active_) return;
+    if (event > SC_DRAWER_SELECTION_BASE && event <= SC_DRAWER_SELECTION_BASE + SC_DRAWER_TOKEN_LIMIT) {
+        sc_drawer_selection selection{event - SC_DRAWER_SELECTION_BASE, 0, {}};
+        if (!ctx_.drawer || !ctx_.drawer->readDrawerSelection(selection))
+            return;
+    }
     if (event == SC_INPUT_CHANGED && (!ctx_.inputDevices || !ctx_.inputDevices->pending())) return;
     expression::DrawerModel::CanvasCallback canvas;
     const auto main = ui::routeMainEvent(event, mainSession, ctx_.drawer);
@@ -838,6 +843,25 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
         if (!ctx_.balloon) return SC_UNAVAILABLE;
         ctx_.balloon->hide();
         return SC_OK;
+    case SC_DRAWER_ITEM_ADD:
+        if (!ctx_.drawer)
+            return SC_UNAVAILABLE;
+        return ctx_.drawer->addDrawerItem(data, size);
+    case SC_DRAWER_STATE: {
+        sc_drawer_toggle state{};
+        if (!read(data, size, state))
+            return SC_INVALID;
+        return ctx_.drawer && ctx_.drawer->setDrawerButtonState(state) ? SC_OK : SC_UNAVAILABLE;
+    }
+    case SC_DRAWER_SELECTION_READ: {
+        sc_drawer_selection selection{};
+        if (!read(data, size, selection))
+            return SC_INVALID;
+        if (!ctx_.drawer || !ctx_.drawer->readDrawerSelection(selection))
+            return SC_UNAVAILABLE;
+        std::memcpy(data, &selection, sizeof(selection));
+        return SC_OK;
+    }
     case SC_DRAWER_SET:
     case SC_DRAWER_ADD:
     case SC_DRAWER_REMOVE:

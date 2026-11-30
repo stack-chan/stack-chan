@@ -11,6 +11,9 @@ sys.path.insert(0, str(root / "tools"))
 timeline = "--timeline" in sys.argv[2:]
 fixture = "timeline_mod.cpp" if timeline else "widget_session_mod.cpp"
 mode = "--timeline-session" if timeline else "--widget-sessions"
+if "--drawer-choices" in sys.argv[2:]:
+    fixture = "drawer_choices_mod.cpp"
+    mode = "--drawer-choices"
 
 with tempfile.TemporaryDirectory() as tmp:
     package = Path(tmp) / "widgets.scmod"

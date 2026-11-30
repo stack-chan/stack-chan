@@ -7,7 +7,23 @@
 namespace stackchan::expression {
 namespace {
 constexpr int right = 320, height = 240, rowHeight = 44;
-int maxScroll(unsigned n) { return std::max(0, int(n) * rowHeight - height); }
+int maxDrawerScroll(const DrawerSnapshot& state) {
+    int bottom = 0;
+    for (unsigned row = 0; row < drawerRowCount(state); ++row)
+        bottom += drawerRowHeight(state, row);
+    return std::max(0, bottom - height);
+}
+int drawerRowAt(const DrawerSnapshot& state, int y) {
+    int offset = y + state.scroll;
+    if (y < 0 || y >= height)
+        return -1;
+    for (unsigned row = 0; row < drawerRowCount(state); ++row) {
+        offset -= drawerRowHeight(state, row);
+        if (offset < 0)
+            return int(row);
+    }
+    return -1;
+}
 
 uint32_t nextCodepoint(std::string_view &text) {
     unsigned first = uint8_t(text.front());
@@ -85,14 +101,15 @@ void rect(Surface s, int x, int y, int w, int h, uint16_t color) {
     }
 }
 
-void label(Surface s, int x, int y, std::string_view text, uint16_t ink = 0xffff) {
+void label(Surface s, int x, int y, std::string_view text, uint16_t ink = 0xffff,
+           int textRight = right - 12) {
     int y0 = std::max(0, s.originY - y), y1 = std::min(14, s.originY + s.height - y);
     if (y0 >= y1)
         return;
     while (!text.empty()) {
         auto glyph = font::drawerGlyph(nextCodepoint(text));
         int advance = glyph.width();
-        if (x + advance > right - 12)
+        if (x + advance > textRight)
             break;
         for (int row = y0; row < std::min(y1, int(glyph.height)); ++row) {
             for (int i = std::max(0, s.originX - x); i < std::min(advance, s.originX + s.width - x); ++i)
@@ -200,6 +217,18 @@ void drawScreen(Surface s, const DrawerSnapshot& state, uint16_t faceBackground)
 }
 } // namespace
 
+unsigned drawerRowCount(const DrawerSnapshot& state) {
+    return state.drawerPage < 0 ? state.count : 1u + state.items[state.drawerPage].spec->count;
+}
+int drawerRowHeight(const DrawerSnapshot& state, unsigned row) {
+    if (state.drawerPage < 0) {
+        const auto& spec = state.items[row].spec;
+        if (spec && spec->kind != SC_DRAWER_TOGGLE)
+            return 52;
+    }
+    return rowHeight;
+}
+
 bool DrawerModel::setDrawerButtons(const void *data, size_t size) {
     if (size % sizeof(sc_drawer_button) || size / sizeof(sc_drawer_button) > state_.buttons.size() ||
         (!data && size))
@@ -223,6 +252,8 @@ bool DrawerModel::setDrawerButtons(const void *data, size_t size) {
     if (size)
         std::memcpy(state_.buttons.data(), data, size);
     state_.count = count;
+    state_.items = {};
+    state_.drawerPage = -1;
     state_.scroll = 0;
     state_.pressed = -1;
     return true;
@@ -235,16 +266,101 @@ bool DrawerModel::addDrawerButton(const void *data, size_t size) {
     if (!valid(b))
         return false;
     std::lock_guard guard(lock_);
-    for (unsigned i = 0; i < state_.count; ++i)
-        if (!std::strcmp(state_.buttons[i].key, b.key)) {
-            state_.buttons[i] = b;
-            state_.pressed = -1;
+    const auto row = drawerSlot(b.key);
+    if (row == state_.buttons.size())
+        return false;
+    state_.items[row] = {};
+    replaceDrawerButton(row, b);
+    return true;
+}
+unsigned DrawerModel::drawerSlot(const char* key) const {
+    unsigned row = 0;
+    while (row < state_.count && std::strcmp(state_.buttons[row].key, key))
+        ++row;
+    return row;
+}
+void DrawerModel::replaceDrawerButton(unsigned row, const sc_drawer_button& button) {
+    if (state_.drawerPage == int(row)) {
+        state_.drawerPage = -1;
+        state_.scroll = drawerRootScroll_;
+    }
+    state_.buttons[row] = button;
+    if (row == state_.count)
+        ++state_.count;
+    state_.scroll = std::min(state_.scroll, maxDrawerScroll(state_));
+    state_.pressed = -1;
+}
+int32_t DrawerModel::addDrawerItem(const void* data, size_t size) {
+    sc_drawer_item item{};
+    if (!data || size < sizeof(item))
+        return SC_INVALID;
+    std::memcpy(&item, data, sizeof(item));
+    if (!valid(item.button) || item.kind < SC_DRAWER_TOGGLE || item.kind > SC_DRAWER_SWATCH ||
+        item.active > 1 || !validString(item.value, true) ||
+        (item.kind == SC_DRAWER_TOGGLE && (item.count || item.value[0])) ||
+        item.count > SC_DRAWER_OPTION_LIMIT || size != sizeof(item) + item.count * sizeof(sc_drawer_option))
+        return SC_INVALID;
+    std::unique_ptr<DrawerOptions> spec(new (std::nothrow) DrawerOptions);
+    if (!spec)
+        return SC_LIMIT;
+    int selected = -1;
+    if (item.count) {
+        spec->options.reset(new (std::nothrow) sc_drawer_option[item.count]);
+        if (!spec->options)
+            return SC_LIMIT;
+        std::memcpy(spec->options.get(), static_cast<const uint8_t*>(data) + sizeof(item),
+                    size - sizeof(item));
+        for (unsigned i = 0; i < item.count; ++i) {
+            const auto& option = spec->options[i];
+            if (!validString(option.value) || !validString(option.label) || option.has_color > 1)
+                return SC_INVALID;
+            for (unsigned j = 0; j < i; ++j)
+                if (!std::strcmp(option.value, spec->options[j].value))
+                    return SC_INVALID;
+            if (!std::strcmp(item.value, option.value))
+                selected = int(i);
+        }
+    }
+    std::lock_guard guard(lock_);
+    const auto row = drawerSlot(item.button.key);
+    if (row == state_.buttons.size() || SC_DRAWER_TOKEN_LIMIT + 1u - nextDrawerToken_ < item.count)
+        return SC_LIMIT;
+    spec->count = item.count;
+    spec->kind = item.kind;
+    spec->token = nextDrawerToken_;
+    auto& stored = state_.items[row];
+    stored.spec.adopt(std::move(spec));
+    stored.active = item.active != 0;
+    stored.selected = selected;
+    replaceDrawerButton(row, item.button);
+    nextDrawerToken_ += item.count;
+    return SC_OK;
+}
+bool DrawerModel::setDrawerButtonState(const sc_drawer_toggle& update) {
+    if (update.active > 1 || !validString(update.key))
+        return false;
+    std::lock_guard guard(lock_);
+    for (unsigned i = 0; i < state_.count; ++i) {
+        auto& item = state_.items[i];
+        if (item.spec && item.spec->kind == SC_DRAWER_TOGGLE &&
+            !std::strcmp(state_.buttons[i].key, update.key)) {
+            item.active = update.active != 0;
             return true;
         }
-    if (state_.count == state_.buttons.size())
-        return false;
-    state_.buttons[state_.count++] = b;
-    return true;
+    }
+    return false;
+}
+bool DrawerModel::readDrawerSelection(sc_drawer_selection& result) const {
+    std::lock_guard guard(lock_);
+    for (unsigned i = 0; i < state_.count; ++i) {
+        const auto& spec = state_.items[i].spec;
+        if (spec && result.token >= spec->token && result.token - spec->token < spec->count) {
+            result.action_id = uint16_t(state_.buttons[i].action_id);
+            std::memcpy(result.value, spec->options[result.token - spec->token].value, sizeof(result.value));
+            return true;
+        }
+    }
+    return false;
 }
 bool DrawerModel::removeDrawerButton(std::string_view key) {
     std::lock_guard guard(lock_);
@@ -254,8 +370,15 @@ bool DrawerModel::removeDrawerButton(std::string_view key) {
         if (state_.buttons[i].key == key) {
             std::move(state_.buttons.begin() + i + 1, state_.buttons.begin() + state_.count,
                       state_.buttons.begin() + i);
-            --state_.count;
-            state_.scroll = std::min(state_.scroll, maxScroll(state_.count));
+            if (state_.drawerPage == int(i)) {
+                state_.drawerPage = -1;
+                state_.scroll = drawerRootScroll_;
+            } else if (state_.drawerPage > int(i))
+                --state_.drawerPage;
+            std::move(state_.items.begin() + i + 1, state_.items.begin() + state_.count,
+                      state_.items.begin() + i);
+            state_.items[--state_.count] = {};
+            state_.scroll = std::min(state_.scroll, maxDrawerScroll(state_));
             state_.pressed = -1;
             break;
         }
@@ -643,6 +766,8 @@ uint16_t DrawerModel::activeMiniApp() const {
 void DrawerModel::reset() {
     std::lock_guard guard(lock_);
     state_.count = state_.appCount = 0;
+    state_.items = {};
+    state_.drawerPage = -1;
     state_.pressed = -1;
     state_.scroll = state_.listScroll = 0;
     touching_ = false;
@@ -698,12 +823,11 @@ DrawerHit DrawerModel::touchBegin(int x,int y) {
         state_.listPressed = launcherRow(x,y);
         if (state_.listPressed >= 0) downId_ = state_.apps[state_.listPressed].handle;
     }
-    const int row = (y + state_.scroll) / rowHeight;
-    state_.pressed = downTarget_ == Target::drawer && state_.opened && x >= state_.drawerEdge && x < right &&
-                             y >= 0 && y < height && row < int(state_.count)
-                         ? row
+    state_.pressed = downTarget_ == Target::drawer && state_.opened && x >= state_.drawerEdge && x < right
+                         ? drawerRowAt(state_, y)
                          : -1;
-    if (state_.pressed >= 0) downId_ = state_.buttons[state_.pressed].action_id;
+    if (state_.pressed >= 0)
+        downId_ = 1;
     DrawerHit hit{downTarget_!=Target::face,0};
     if (downTarget_==Target::content && !state_.mainSession && state_.canvas.visible() && x>=0 && x<right && y>=44 && y<height)
         hit.event = SC_MINI_APP_TOUCH_BEGIN_BASE + (uint32_t(x)<<8) + uint32_t(y-44);
@@ -717,13 +841,32 @@ void DrawerModel::moved(int x,int y) {
     }
     if (std::abs(y-downY_) < 8) return;
     if (downTarget_ == Target::drawer && state_.opened && downX_ >= state_.drawerEdge)
-        state_.scroll = std::clamp(scrollStart_+downY_-y,0,maxScroll(state_.count));
+        state_.scroll = std::clamp(scrollStart_ + downY_ - y, 0, maxDrawerScroll(state_));
     if (downTarget_ == Target::launcher && downY_ >= 52 && state_.screen == ScreenKind::launcher)
         state_.listScroll = std::clamp(scrollStart_+downY_-y,0,std::max(0,int(state_.appCount)*rowHeight-180));
 }
 void DrawerModel::touchMove(int x,int y) {
     std::lock_guard guard(lock_);
     moved(x,y);
+}
+void DrawerModel::activateDrawerRow(unsigned row, DrawerHit& hit) {
+    if (state_.drawerPage >= 0) {
+        auto& item = state_.items[state_.drawerPage];
+        if (row) {
+            item.selected = int(row - 1);
+            hit.event = SC_DRAWER_SELECTION_BASE + item.spec->token + row - 1;
+        }
+        state_.drawerPage = -1;
+        state_.scroll = std::min(drawerRootScroll_, maxDrawerScroll(state_));
+    } else {
+        const auto& item = state_.items[row];
+        if (item.spec && item.spec->kind != SC_DRAWER_TOGGLE) {
+            drawerRootScroll_ = state_.scroll;
+            state_.drawerPage = int(row);
+            state_.scroll = 0;
+        } else
+            hit.actionId = uint16_t(state_.buttons[row].action_id);
+    }
 }
 DrawerHit DrawerModel::touchEnd(int x,int y) {
     std::lock_guard guard(lock_);
@@ -742,9 +885,8 @@ DrawerHit DrawerModel::touchEnd(int x,int y) {
                 moveDrawer(false);
                 reveal();
             } else if (state_.pressed >= 0 && x >= state_.drawerEdge && x < right && y >= 0 && y < height &&
-                       state_.pressed == (y + state_.scroll) / rowHeight &&
-                       state_.buttons[state_.pressed].action_id == downId_)
-                hit.actionId = uint16_t(downId_);
+                       state_.pressed == drawerRowAt(state_, y))
+                activateDrawerRow(unsigned(state_.pressed), hit);
             break;
         case Target::apps:
             if (state_.mainSession) { hit.event=SC_MAIN_CHANGED; returnToFace(); }
@@ -799,17 +941,64 @@ void drawDrawerOverlay(Surface s, const DrawerSnapshot& state) {
         return;
     constexpr uint16_t background = 0x2125, pressed = 0x31a7, border = 0x4a8b;
     rect(s, left, 0, right - left, height, background);
-    for (unsigned i = 0; i < state.count; ++i) {
-        int y = int(i) * rowHeight - state.scroll;
-        if (y + rowHeight <= s.originY || y >= s.originY + s.height)
+    auto text = [&](int x, int y, std::string_view value) {
+        label(s, left + x, y, value, 0xffff, left + right - drawerOpenX - 12);
+    };
+    auto valueText = [&](int x, int y, std::string_view value, bool choiceMark) {
+        std::array<char, sizeof(sc_drawer_option::label) + 3> bytes{};
+        char* out = bytes.data();
+        if (choiceMark) {
+            *out++ = '>';
+            *out++ = ' ';
+        }
+        out = std::copy(value.begin(), value.end(), out);
+        if (!choiceMark)
+            out = std::copy_n("  >", 3, out);
+        text(x, y, {bytes.data(), size_t(out - bytes.data())});
+    };
+    int bottom = -state.scroll;
+    for (unsigned i = 0; i < drawerRowCount(state); ++i) {
+        const int y = bottom;
+        bottom += drawerRowHeight(state, i);
+        if (bottom <= s.originY || y >= s.originY + s.height)
             continue;
-        if (int(i) == state.pressed)
-            rect(s, left, y, right - left, rowHeight, pressed);
-        rect(s, left, y + rowHeight - 1, right - left, 1, int(i) == state.pressed ? border : pressed);
-        const auto &b = state.buttons[i];
-        if (b.icon[0])
-            drawDrawerIcon(s, b.icon, {int16_t(left + 4), int16_t(y + 6)});
-        label(s, left + (b.icon[0] ? 36 : 12), y + 16, b.label);
+        const bool submenu = state.drawerPage >= 0;
+        const auto& item = state.items[submenu ? unsigned(state.drawerPage) : i];
+        const bool highlighted = submenu ? i && int(i - 1) == item.selected : int(i) == state.pressed;
+        if (highlighted)
+            rect(s, left, y, right - left, bottom - y, pressed);
+        rect(s, left, bottom - 1, right - left, 1, highlighted ? border : pressed);
+        if (submenu) {
+            if (!i) {
+                drawDrawerIcon(s, "back", {int16_t(left + 6), int16_t(y + 6)});
+                continue;
+            }
+            const auto& option = item.spec->options[i - 1];
+            const int x = option.has_color ? 38 : 12;
+            if (option.has_color)
+                rect(s, left + 12, y + 14, 16, 16, option.color);
+            if (highlighted)
+                valueText(x, y + 16, option.label, true);
+            else
+                text(x, y + 16, option.label);
+            continue;
+        }
+        const auto& button = state.buttons[i];
+        if (item.spec && (item.spec->kind == SC_DRAWER_CHOICE || item.spec->kind == SC_DRAWER_SWATCH)) {
+            text(12, y + 8, button.label);
+            const bool swatch = item.spec->kind == SC_DRAWER_SWATCH;
+            const auto* option = item.selected >= 0 ? &item.spec->options[item.selected] : nullptr;
+            if (swatch && option && option->has_color)
+                rect(s, left + 12, y + 27, 16, 16, option->color);
+            valueText(swatch ? 36 : 20, y + 30, option ? option->label : "", false);
+        } else {
+            const bool toggle = item.spec && item.spec->kind == SC_DRAWER_TOGGLE;
+            if (toggle)
+                rect(s, left + 12, y + 14, 16, 16, item.active ? 0x464f : 0x632d);
+            else if (button.icon[0])
+                drawDrawerIcon(s, button.icon, {int16_t(left + 4), int16_t(y + 6)});
+            text(toggle || button.icon[0] ? 36 : 12, y + 16, button.label);
+        }
     }
 }
 } // namespace stackchan::expression

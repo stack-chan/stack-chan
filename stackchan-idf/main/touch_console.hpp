@@ -6,7 +6,20 @@
 
 namespace stackchan {
 struct TouchCommand {
-    enum Phase : uint8_t { tap, down, move, up, watch, proof, defer, again, edge, zone, wifiFixture } phase;
+    enum Phase : uint8_t {
+        tap,
+        down,
+        move,
+        up,
+        watch,
+        proof,
+        defer,
+        again,
+        edge,
+        zone,
+        wifiFixture,
+        panel
+    } phase;
     int x, y;
 };
 
@@ -37,6 +50,8 @@ private:
         else if (!std::strcmp(verb, "up")) command.phase = TouchCommand::up;
         else if (!std::strcmp(verb, "watch")) command.phase = TouchCommand::watch;
         else if (!std::strcmp(verb, "proof")) command.phase = TouchCommand::proof;
+        else if (!std::strcmp(verb, "panel") && x == 0 && y == 0)
+            command.phase = TouchCommand::panel;
         else if (!std::strcmp(verb, "defer"))
             command.phase = TouchCommand::defer;
         else if (!std::strcmp(verb, "again") && x == 0 && y == 0)

@@ -1,3 +1,4 @@
+#include "drawer_kinds_pixels.hpp"
 #include "stackchan/drawer_model.hpp"
 #include <algorithm>
 #include <array>
@@ -137,6 +138,11 @@ static void testDrawerTransition() {
     assert(edge() == 320);
 }
 int main() {
+    DrawerModel kinds;
+    kinds.tick(0);
+    kinds.openDrawer();
+    projectDrawer(kinds, drawerOpenX, drawerOpenX, 180);
+    test::drawerKindsPixels(kinds);
     testDrawerTransition();
     testCanvas();
     DrawerModel menu;

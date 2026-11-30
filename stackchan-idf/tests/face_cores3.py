@@ -9,11 +9,13 @@ from expression_cores3 import receive, reference
 
 def frame(port, oracle, design, emotion, gaze):
     deadline = time.monotonic() + 6
+    observed = None
     while time.monotonic() < deadline:
         port.write(b"proof 0 0\n")
         line = receive(port, "ui-proof:", 3)
         fields = dict(re.findall(r"(\w+)=([^\s]+)", line))
-        if int(fields["design"]) != design or int(fields["emotion"]) != emotion:
+        observed = (fields["design"], fields["emotion"], fields["lx"], fields["rx"])
+        if int(fields["design"]) != design or (emotion is not None and int(fields["emotion"]) != emotion):
             continue
         if gaze is not None and (float(fields["lx"]), float(fields["rx"])) != (gaze, -gaze):
             continue
@@ -25,7 +27,7 @@ def frame(port, oracle, design, emotion, gaze):
         if int(fields["crc"], 16) != int(expected, 16):
             raise AssertionError(f"{line}\nExpected {expected}")
         return fields
-    raise TimeoutError(f"Face {design}, emotion {emotion}, gaze {gaze}")
+    raise TimeoutError(f"Face {design}, emotion {emotion}, gaze {gaze}; last design/emotion/gaze {observed}")
 
 
 def main():

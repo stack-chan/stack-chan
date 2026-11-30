@@ -56,6 +56,8 @@ python tools/mod.py install build/packages/voice_echo.scmod --port PORT
 
 [drawer_screen](packages/drawer_screen/mod.cpp) は Drawer にボタンを登録し、`ctx.ui.setMain` で画面を開く。画面ハンドルからコンテナ、ラベル、ボタンを作成し、親ハンドルで階層を指定する。タップは画面の `onTap` に届く。`screen.schedule` で登録したタイマーと子ウィジェットはその画面の寿命に従い、画面を閉じると `onClose` が呼ばれる。
 
+Drawer に選択肢や色見本を置くには、各選択肢の値・表示名と初期値を `DrawerChoices<N>` に入れ、`ctx.ui.addDrawerItem` で登録する。選択すると MOD の `onDrawerSelection` にアクション ID と選んだ値が届く。「戻る」で選択を取り消した場合は呼ばれない。トグルは `onDrawerAction` で操作を受け取り、MOD が状態を変更した時点で `ctx.ui.setDrawerButtonState` を呼ぶと表示に反映される。[通常の SDK だけで登録する例](tests/drawer_kinds/mod.cpp)
+
 AppBar の下に開く画面の描画領域は 320×196。設定のように LCD 全体を使う場合は、最初に `screen.screenBackground(color)` を呼ぶと、描画とタッチの原点が LCD 左上になり、320×240 を使用できる。
 
 `screen.actionButton(parent, bounds)` は半径6 pxの角丸ボタンを作る。押下中は背景色が変わり、指が開始位置から縦か横に8 pxを超えて動くとタップが取り消される。`screen.slider(parent, bounds, percent)` はドラッグに追従し、`onSlide` で途中の値と指を離したときの値を区別できる。音量設定では途中の値を表示し、指を離したときに確定する。[音量設定の実装](packages/default_behavior/volume_settings.hpp)

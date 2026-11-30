@@ -1,5 +1,6 @@
 #include "../../sdk/include/stackchan/balloon_abi.h"
 #include "../../sdk/include/stackchan/camera_abi.h"
+#include "../../sdk/include/stackchan/drawer_abi.h"
 #include "../../sdk/include/stackchan/input_abi.h"
 #include "../../sdk/include/stackchan/localization_abi.h"
 #include "../../sdk/include/stackchan/mod_abi.h"
@@ -28,12 +29,15 @@ struct Host {
     unsigned locale = SC_EN;
     sc_wifi_status wifi{};
     unsigned joins{};
-    std::string savedLanguage, savedVolume, savedZone;
+    std::string savedLanguage, savedVolume, savedZone, savedFace;
     bool busy{}, preview{}, leased{};
     unsigned previewFrames{}, previews{}, aborts{}, volumeWrites{};
     std::vector<sc_widget> nodes;
     std::string screen, balloon, effect, face, hand, said;
     std::map<std::string, unsigned> actions;
+    std::map<std::string, sc_drawer_item> items;
+    std::map<std::string, std::vector<sc_drawer_option>> options;
+    sc_drawer_selection selection{};
     sc_input_event input{};
     static int32_t call(void* self, uint32_t op, uint8_t* data, uint32_t n) {
         return static_cast<Host*>(self)->process(op, data, n);
@@ -195,8 +199,44 @@ struct Host {
             actions[b.key] = b.action_id;
             break;
         }
+        case SC_DRAWER_ITEM_ADD: {
+            sc_drawer_item item{};
+            assert(n >= sizeof(item));
+            std::memcpy(&item, data, sizeof(item));
+            assert(n == sizeof(item) + item.count * sizeof(sc_drawer_option));
+            auto key = std::string(item.button.key);
+            actions[key] = item.button.action_id;
+            items[key] = item;
+            auto& choices = options[key];
+            choices.resize(item.count);
+            if (item.count)
+                std::memcpy(choices.data(), data + sizeof(item), item.count * sizeof(sc_drawer_option));
+            break;
+        }
+        case SC_DRAWER_STATE: {
+            sc_drawer_toggle update{};
+            assert(n == sizeof(update));
+            std::memcpy(&update, data, n);
+            assert(items.at(update.key).kind == SC_DRAWER_TOGGLE);
+            items.at(update.key).active = update.active;
+            break;
+        }
+        case SC_DRAWER_SELECTION_READ:
+            if (!selection.token || get() != selection.token)
+                return SC_UNAVAILABLE;
+            assert(n == sizeof(selection));
+            std::memcpy(data, &selection, n);
+            selection = {};
+            break;
         case SC_PREF_GET: {
             auto& pref = *reinterpret_cast<sc_preference*>(data);
+            if (std::string(pref.domain) == "ui" && std::string(pref.key) == "type" && !savedFace.empty()) {
+                assert(n >= sizeof(pref) + savedFace.size() + 1);
+                pref.kind = SC_PREF_TEXT;
+                pref.length = savedFace.size();
+                std::memcpy(data + sizeof(pref), savedFace.c_str(), savedFace.size() + 1);
+                break;
+            }
             if (std::string(pref.domain) == "time") {
                 assert(std::string(pref.key) == "timezone" && n >= sizeof(pref) + savedZone.size() + 1);
                 pref.kind = savedZone.empty() ? SC_PREF_MISSING : SC_PREF_TEXT;
@@ -381,6 +421,13 @@ int main(int argc, char** argv) {
         }
     };
     auto action = [&](const char* key) { run(SC_DRAWER_ACTION_BASE + h.actions.at(key)); };
+    unsigned token = 0;
+    auto select = [&](const char* key, const char* value) {
+        h.selection = {++token, static_cast<uint16_t>(h.actions.at(key)), {}};
+        std::snprintf(h.selection.value, sizeof(h.selection.value), "%s", value);
+        run(SC_DRAWER_SELECTION_BASE + token);
+        assert(!h.selection.token && !h.session);
+    };
     auto tap = [&](unsigned y) { run(SC_MAIN_TOUCH_BASE + (30 << 8) + y); };
     auto ticks = [&](unsigned n) {
         while (n--)
@@ -592,24 +639,34 @@ int main(int argc, char** argv) {
     assert(h.delay == 3000 && h.session && h.screen.find("Settings") != std::string::npos);
     ticks(8);
     assert(!h.session && h.actions.size() == 12 && h.delay == 20);
-    action("toggleFace");
-    tap(12 + 18);
+    assert(h.items.at("toggleFace").kind == SC_DRAWER_CHOICE);
+    assert(std::string(h.items.at("toggleFace").value) == "simple" && h.options.at("toggleFace").size() == 5);
+    assert(std::string(h.options.at("toggleFace")[1].label) == "Dog");
+    assert(std::string(h.items.at("cycleEmotion").value) == "0" && h.options.at("cycleEmotion").size() == 6);
+    assert(std::string(h.options.at("cycleEmotion").front().label) == "Neutral");
+    assert(std::string(h.items.at("handAnimation").value) == "none" &&
+           h.options.at("handAnimation").size() == 4);
+    assert(h.items.at("toggleColor").kind == SC_DRAWER_SWATCH && h.options.at("toggleColor").size() == 2);
+    assert(std::string(h.items.at("toggleColor").value) == "light");
+    assert(h.options.at("toggleColor")[0].has_color && h.options.at("toggleColor")[0].color == 0xffff);
+    assert(h.options.at("toggleColor")[1].has_color && h.options.at("toggleColor")[1].color == 0);
+    select("toggleFace", "dog");
+    select("toggleFace", "unknown");
+    run(SC_DRAWER_SELECTION_BASE + token);
     assert(h.face == "dog" && !h.session);
-    action("cycleEmotion");
-    tap(12);
+    select("cycleEmotion", "3");
     assert(h.mood == 3 && h.effect == "heart");
     h.input = {SC_IMU, SC_SHAKE};
     run(SC_INPUT_CHANGED);
     assert(h.mood == 7);
     ticks(250);
     assert(h.mood == 3);
-    action("handAnimation");
-    tap(12 + 36);
+    select("handAnimation", "clap");
     assert(h.hand == "clap");
     action("toggleSpeech");
-    assert(h.balloon == "Hello from Stack-chan");
+    assert(h.balloon == "Hello from Stack-chan" && h.items.at("toggleSpeech").active);
     action("toggleSpeech");
-    assert(h.balloon.empty());
+    assert(h.balloon.empty() && !h.items.at("toggleSpeech").active);
     action("speakStackchan");
     assert(!h.said.empty());
     action("cameraPreview");
@@ -627,21 +684,22 @@ int main(int argc, char** argv) {
     ticks(203);
     assert(h.reads == 100 && h.writes == 120 && h.released == 2);
     action("toggleLED");
+    assert(h.items.at("toggleLED").active);
     action("toggleLED");
+    assert(!h.items.at("toggleLED").active);
     assert(h.rainbows == 1 && h.off == 1);
-    action("toggleColor");
-    tap(36);
+    select("toggleColor", "dark");
     assert(h.colors == 2);
     h.input = {SC_BUTTON, SC_BUTTON_C, 0, 0, 0, 1};
     run(SC_INPUT_CHANGED);
     ticks(1);
-    assert(h.colors == 4);
+    assert(h.colors == 4 && std::string(h.items.at("toggleColor").value) == "light");
     h.input = {SC_BUTTON, SC_BUTTON_A, 0, 0, 0, 1};
     run(SC_INPUT_CHANGED);
     ticks(2);
-    assert(h.torque);
+    assert(h.torque && h.items.at("toggleLookAround").active);
     action("toggleLookAround");
-    assert(!h.torque);
+    assert(!h.torque && !h.items.at("toggleLookAround").active);
     h.input = {SC_TOUCH_PANEL, SC_FORWARD_SWIPE, 500};
     run(SC_INPUT_CHANGED);
     h.input = {SC_TOUCH_PANEL, SC_BACKWARD_SWIPE, 900};
@@ -653,6 +711,7 @@ int main(int argc, char** argv) {
     const auto savedTimezone = h.savedZone;
     h = Host{};
     h.savedZone = savedTimezone;
+    h.savedFace = "jitome";
     h.head = h.camera = false;
     assert(mod.open(package.data() + 20, package.size() - 20, Host::call, &h));
     run(SC_LAUNCH);
@@ -671,6 +730,7 @@ int main(int argc, char** argv) {
     tap(92);
     ticks(8);
     assert(h.actions.size() == 10 && !h.actions.count("toggleLED") && !h.actions.count("cameraPreview"));
+    assert(h.face == "jitome" && std::string(h.items.at("toggleFace").value) == "jitome");
     run(SC_CLOSE);
     std::puts("PASS 17 timezones, bounded scroll, cancellation, Delhi UTC+05:30, save and restart");
     std::puts("PASS ordinary default behavior SCMOD: launch, menu, expression, inputs, camera, servo, 880Hz "

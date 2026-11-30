@@ -12,14 +12,14 @@ set(embedded "${CMAKE_CURRENT_BINARY_DIR}/embedded_assets.c")
 add_custom_command(OUTPUT "${embedded}"
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/embed.py" "${embedded}" ${assets}
     DEPENDS ${assets} "${CMAKE_CURRENT_LIST_DIR}/embed.py" VERBATIM)
-add_executable(installed_mod_test "${root}/main/stackchan_dictionary.cpp" "${root}/../firmware/vendor/stackchan-voice/src/aqk2r_compat.c" "${root}/../firmware/vendor/stackchan-voice/src/aq_synth.c" "${embedded}" "${expression}/drawer_model.cpp" "${expression}/localization.cpp" "${expression}/mini_canvas.cpp" "${expression}/expression.cpp" "${expression}/face_design.cpp" harness.cpp lighting.cpp "${root}/main/stackchan_mod_installed.cpp"
+add_executable(installed_mod_test "${root}/main/stackchan_mp3.cpp" "${root}/main/stackchan_dictionary.cpp" "${root}/../firmware/vendor/stackchan-voice/src/aqk2r_compat.c" "${root}/../firmware/vendor/stackchan-voice/src/aq_synth.c" "${embedded}" "${expression}/drawer_model.cpp" "${expression}/localization.cpp" "${expression}/mini_canvas.cpp" "${expression}/expression.cpp" "${expression}/face_design.cpp" harness.cpp lighting.cpp "${root}/main/stackchan_mod_installed.cpp"
     "${components}/mod_loader/mod_loader.cpp" "${components}/voice/voice.cpp"
     "${components}/speech/formant_tts.cpp")
 target_compile_definitions(installed_mod_test PRIVATE STACKCHAN_TEST_DICTIONARY="${root}/../firmware/vendor/stackchan-voice/data/stackchan-ja.aqd")
 target_compile_features(installed_mod_test PRIVATE cxx_std_20)
 target_sources(installed_mod_test PRIVATE "${expression}/image_avatar.cpp" "${expression}/balloon.cpp" "${expression}/avatar.cpp"
     "${expression}/avds/avds-engine.c" "${expression}/avds/avds-render.c")
-target_include_directories(installed_mod_test PRIVATE "${root}/../firmware/vendor/stackchan-voice/include" ports "${root}/main"
+target_include_directories(installed_mod_test PRIVATE "${root}/.dr_libs" "${root}/../firmware/vendor/stackchan-voice/include" ports "${root}/main"
     "${components}/mod_loader/include" "${components}/mod_host/include" "${components}/voice/include"
     "${components}/speech/include" "${components}/expression/include" "${components}/robot_io/include"
     "${root}/sdk/include")

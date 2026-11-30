@@ -6,6 +6,7 @@
 #include <chrono>
 #include <memory>
 #include "stackchan_koe.hpp"
+#include "stackchan_mp3.hpp"
 
 class InstalledMod {
 public:
@@ -31,6 +32,7 @@ private:
     std::unique_ptr<int16_t[]> pcmScratch_;
     size_t pcmCapacity_{};
     KoeSynth koe_;
+    ModMp3 mp3_;
     std::optional<std::chrono::steady_clock::time_point> timer_;
     std::optional<std::chrono::steady_clock::time_point> frameTimer_;
     uint16_t guestMiniApp_{};

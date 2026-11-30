@@ -6,3 +6,4 @@
 /dependencies.lock
 /.wasm3/
 __pycache__/
+/.dr_libs/

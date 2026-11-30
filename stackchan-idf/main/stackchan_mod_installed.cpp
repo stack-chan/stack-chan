@@ -157,6 +157,7 @@ void InstalledMod::release() {
     motionInterval_=0;
     motionTick_=false;
     koe_.close();
+    mp3_.close();
     frameTimer_.reset();
     guestMiniApp_ = 0;
     disposeRequested_ = false;
@@ -497,8 +498,10 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
 #endif
         auto result = status(audio.release());
 #if CONFIG_STACKCHAN_TRACE_PLAYBACK_RENDER
-        ESP_LOGI("voice-render", "lease_us=%lld read_us=%lld write_us=%lld drain_us=%lld",
-            esp_timer_get_time() - transferStartUs, readUs, writeUs, esp_timer_get_time() - drainStart);
+        const auto measured = audio.playbackStats();
+        ESP_LOGI("voice-render", "lease_us=%lld read_us=%lld write_us=%lld drain_us=%lld submitted=%u output=%u peak=%u underruns=%u",
+            esp_timer_get_time() - transferStartUs, readUs, writeUs, esp_timer_get_time() - drainStart,
+            unsigned(measured.submittedFrames), unsigned(measured.outputFrames), unsigned(measured.peakLevelQ15), unsigned(measured.underruns));
 #endif
         return result;
     }
@@ -556,6 +559,25 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
         if (op == SC_LIGHT_BLINK)
             return ctx_.lighting->lightBlink("head",light.r,light.g,light.b,light.duration_ms,light.index,light.count) ? SC_OK : SC_IO;
         return ctx_.lighting->lightOn("head",light.r,light.g,light.b,light.duration_ms,light.index,light.count) ? SC_OK : SC_IO;
+    }
+    case SC_MP3_OPEN:
+        if (size) return SC_INVALID;
+        return mp3_.open();
+    case SC_MP3_FEED: return mp3_.feed(data, size);
+    case SC_MP3_CLOSE:
+        if (size) return SC_INVALID;
+        mp3_.close();
+        return SC_OK;
+    case SC_MP3_PUMP: {
+        sc_media_frame frame{};
+        if (!audioOwned_) return SC_UNAVAILABLE;
+        if (!read(data, size, frame) || frame.discard > 1) return SC_INVALID;
+        const int16_t* samples{};
+        auto code = mp3_.next(frame, samples);
+        if (code == SC_OK && samples && !frame.discard)
+            code = status(ctx_.audio.speaker.write({frame.sample_rate, 1}, samples, frame.frames));
+        if (code == SC_OK) std::memcpy(data, &frame, sizeof(frame));
+        return code;
     }
     case SC_HTTP_OPEN: return http_.open(data,size);
     case SC_HTTP_READ: {

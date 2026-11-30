@@ -26,6 +26,8 @@ def checkout(directory, url, revision):
 def prepare():
     checkout(BASE.parent / ".wasm3", "https://github.com/wasm3/wasm3.git",
              "28ecb9af6d2040e474a70f7cb7f43666740141fb")
+    checkout(BASE.parent / ".dr_libs", "https://github.com/mackron/dr_libs.git",
+             "dfbebc36e7a17a0f9511798c1bd77d96f0e74413")
     checkout(BASE, URL, REVISION)
     git(BASE, "submodule", "update", "--init", "--depth=1", check=True)
     unified = BASE / "components/M5Unified"

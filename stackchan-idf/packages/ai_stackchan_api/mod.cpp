@@ -189,8 +189,16 @@ Status start(StackchanContext& ctx) {
     for (auto path : post)
         server.route(SC_POST, path, handle);
 #ifdef STACKCHAN_AI_LAN_FIXTURE
-    server.route(SC_GET, "/__fixture",
-                 [](StackchanContext&, const Request&) { return Response::text(providerUrl); });
+    server.route(SC_GET, "/__fixture", [](StackchanContext& ctx, const Request& request) {
+        if (equal(request.uri, "/__fixture?audio=1")) {
+            auto measured = ctx.audio.speaker.runtime.playbackStats();
+            if (measured.isErr()) return Response::text("No playback statistics", 503);
+            static sc_audio_stats report;
+            report = measured.value();
+            return Response::text({reinterpret_cast<const char*>(&report), sizeof(report)});
+        }
+        return Response::text(providerUrl);
+    });
 #endif
     auto opened = server.openWithBusyReply(8080, SC_POST, "/chat", "お話中です");
     if (opened.isErr()) {

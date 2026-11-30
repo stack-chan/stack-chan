@@ -7,3 +7,14 @@ Install one MOD at a time on a CoreS3 with Wi-Fi, the Stack-chan voice dictionar
 * To exercise chat, build the credential-free LAN variant with `python tests/http_server/device.py build-fixture --bind PC -o ai-local.scmod`. Install that package and run `python tests/http_server/device.py concurrent --board BOARD --bind PC`. The board needs access to TCP port 8517 on the PC. The test checks the board's fixture endpoint before sending chat. The PC holds a Responses-compatible reply while sending a duplicate chat to the board. Both the normal and HTTP 503 trials must return one busy reply and call the provider once. A third independent chat must succeed.
 
 The Japanese test sentence is 「今日は晴れです。テストします。」. The native wasm3 test runs the actual dictionary, synthesizer and guest, then checks for nonzero PCM and release of the speaker lease. The device HTTP test checks the reply after on-device playback. Neither test measures sound acoustically. The PC provider returns a fixed sentence. This validates response decoding and playback independently of an external account, model and TLS service.
+
+## CoreS3 measurements
+
+On December 1, 2026, the ESP-IDF 5.5.2 host and separately installed wasm3 MODs ran on one CoreS3 over Wi-Fi. The normal MCP and AI packages both completed the mixed Japanese speech test above. MCP checked the Bearer challenge and authenticated tool calls. AI checked the 200 and 501 routes. The following mixer readings came from the LAN fixture variant running the same chat, dictionary and speaker code. The user-facing response to each overlapping request was HTTP 200 with お話中です.
+
+| Provider result | Spoken phrase | Submitted frames at 24 kHz | Mixer frames at 48 kHz | Peak Q15 | Underruns | Longest gap | Busy reply | Provider calls |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 200 | 今日は晴れです。テストします。 | 54,099 | 108,198 | 252 | 0 | 0 µs | 60 ms | 1 |
+| 503 | わかりません！ | 21,699 | 43,398 | 232 | 0 | 0 µs | 201 ms | 1 |
+
+The next independent chat succeeded after the 503. The fixture requested playback statistics after each primary request finished. The tests used an on-device dictionary and synthesizer for every utterance. The PC supplied a fixed Responses-compatible message or an HTTP 503. No external API or microphone took part. The timing is for one LAN run per provider outcome.

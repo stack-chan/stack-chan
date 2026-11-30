@@ -1,16 +1,17 @@
 """Exercise the board over the local LAN. The fixture build uses a credential-free local provider."""
 
 import argparse
-import http.client
 import ipaddress
 import json
 import os
+import struct
 import subprocess
 import sys
 import tempfile
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlencode
@@ -47,12 +48,13 @@ def build(bind, output):
         )
 
 
-def http(board, method, path, body=None, headers=None):
-    client = http.client.HTTPConnection(board, 8080, timeout=30)
+def http(board, method, path, body=None, headers=None, binary=False):
+    client = HTTPConnection(board, 8080, timeout=30)
     try:
         client.request(method, path, body=body, headers=headers or {})
         response = client.getresponse()
-        return response.status, response.read().decode()
+        body = response.read()
+        return response.status, body if binary else body.decode()
     finally:
         client.close()
 
@@ -161,9 +163,13 @@ def concurrent(board, bind):
                 finally:
                     release.set()
                 assert primary.result() == (200, "問題が発生しました" if failure else PHRASE)
-                print(
-                    f"provider={'503' if failure else '200'}; duplicate={elapsed}ms; provider_calls=1"
-                )
+                status, report = http(board, "GET", "/__fixture?audio=1", binary=True)
+                assert status == 200
+                submitted, output, rate, underruns, gap, level, peak = struct.unpack("<7I", report)
+                print(f"speaker: submitted={submitted}, output={output} at {rate}Hz, "
+                      f"peak_q15={peak}, underruns={underruns}, longest_gap_us={gap}")
+                assert submitted and output and rate and peak
+                print(f"provider={'503' if failure else '200'}; duplicate={elapsed}ms; provider_calls=1")
             failure = False
             assert form(board, "/chat", text="復帰") == (200, PHRASE)
             print("next chat passed")

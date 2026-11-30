@@ -84,7 +84,8 @@ struct Host {
             return SC_OK;
         }
         if (op == SC_AUDIO_ACQUIRE) {
-            assert(!h.speakerOwned);
+            if (h.speakerOwned)
+                return SC_BUSY;
             h.speakerOwned = true;
             return SC_OK;
         }
@@ -161,10 +162,22 @@ int main(int argc, char** argv) {
         rpc(R"({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"set_emotion","arguments":{"emotion":"HAPPY"}}})")
             .find("HAPPY") != std::string::npos);
     assert(host.emotion == 3);
-    assert(
-        rpc(R"({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"say_message","arguments":{"message":"こんにちは"}}})")
-            .find("こんにちは") != std::string::npos);
+    const char* speak = R"({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"say_message","arguments":{"message":"こんにちは"}}})";
+    assert(rpc(speak).find("こんにちは") != std::string::npos);
     assert(host.spoken == "こんにちは" && host.audibleBlocks && !host.speakerOwned);
+    host.speakerOwned = true;
+    assert(rpc(speak).find("Error speaking message") != std::string::npos);
+    assert(host.speakerOwned);
+    host.speakerOwned = false;
+    struct Phrase { sc_koe_options options; char text[sizeof("こんにちは")]; };
+    Phrase owned{{100, 0, 0}, "こんにちは"};
+    assert(host.synth.start(reinterpret_cast<uint8_t*>(&owned), sizeof(owned.options) + sizeof(owned.text) - 1, true) == SC_OK);
+    assert(rpc(speak).find("Error speaking message") != std::string::npos);
+    assert(!host.speakerOwned);
+    int16_t sample;
+    assert(host.synth.read24(reinterpret_cast<uint8_t*>(&sample), sizeof(sample)) == 1);
+    host.synth.close();
+    assert(rpc(speak).find("こんにちは") != std::string::npos);
     event(SC_CLOSE);
     assert(listeners.empty());
     guest.close();

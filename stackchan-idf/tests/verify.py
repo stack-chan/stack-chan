@@ -15,6 +15,7 @@ VOICE = COMPONENTS / "voice/voice.cpp"
 CASES = {
     "neck-targets": ["../core/motion/neck_trajectory.cpp", "../core/motion/tests/targets.cpp"],
     "sht3x": ["packages/unit_temperature/test.cpp"],
+    "rfid-type2": ["packages/rfid/protocol_test.cpp"],
     "unitv2-gaze": ["-Isdk/include", "packages/face_tracker/tracking_test.cpp"],
     "camera-pixels": ["packages/camera_check/pixels_test.cpp"],
     "input-gestures": ["packages/input_check/gestures_test.cpp"],

@@ -3,6 +3,7 @@ idf_component_register(SRCS stackchan_mod_server.cpp stackchan_timelines.cpp sta
 target_sources(${COMPONENT_LIB} PRIVATE thumbnail.cpp stackchan_artwork.cpp)
 target_compile_features(${COMPONENT_LIB} PUBLIC cxx_std_20)
 target_sources(${COMPONENT_LIB} PRIVATE "../../host/targets/esp_idf/stackchan_websocket.cpp")
+target_sources(${COMPONENT_LIB} PRIVATE "../../host/targets/esp_idf/stackchan_nus.cpp" "../../host/targets/esp_idf/stackchan_stk_ble.cpp")
 target_sources(${COMPONENT_LIB} PRIVATE "../../host/targets/esp_idf/stackchan_ble.cpp" "../../host/targets/esp_idf/stackchan_beacon.cpp")
 idf_component_optional_requires(PRIVATE bt)
 target_sources(${COMPONENT_LIB} PRIVATE "../../host/targets/esp_idf/stackchan_rfid.cpp")

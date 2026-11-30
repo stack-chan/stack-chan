@@ -8,6 +8,7 @@
 #include "../sdk/include/stackchan/localization_abi.h"
 #include "../sdk/include/stackchan/peer_abi.h"
 #include "../sdk/include/stackchan/rfid_abi.h"
+#include "../sdk/include/stackchan/stk_ble_abi.h"
 #include "../sdk/include/stackchan/units_abi.h"
 #include "../sdk/include/stackchan/websocket_abi.h"
 #include "../sdk/include/stackchan/wifi_setup_abi.h"
@@ -295,6 +296,10 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
         if (platform_.websocketCall)
             return platform_.websocketCall(op, data, size);
         return SC_UNAVAILABLE;
+    case SC_STK_BLE_OPEN:
+    case SC_STK_BLE_READ:
+    case SC_STK_BLE_CLOSE:
+        return platform_.stkCall ? platform_.stkCall(op, data, size) : SC_UNAVAILABLE;
     case SC_BEACON_ADVERTISE:
     case SC_BEACON_SCAN:
     case SC_BEACON_NEXT:

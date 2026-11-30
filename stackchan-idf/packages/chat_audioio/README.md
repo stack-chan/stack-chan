@@ -13,4 +13,17 @@ The December 1, 2026 trial used an ESP-IDF 5.5.2 host with `CONFIG_STACKCHAN_SER
 
 The worker released the speaker on both exits. The fixture observed no unsolicited reconnect during a one-second observation window. The electrical mixer signal establishes playback through the board audio pipeline. No external microphone measured its acoustic output. No hosted provider or real API key participated.
 
-To repeat the test, install Python packages `pyserial`, `esptool` and `websockets==15.0.1`. From `stackchan-idf`, run `python packages/chat_audioio/tests/cores3.py build-fixture --bind PC_LAN_IP -o chat-test.scmod`. Install this package on the diagnostic host, then run `python packages/chat_audioio/tests/cores3.py run --port DEVICE_PORT --bind PC_LAN_IP`. The PC must accept TCP port 8517 on the same LAN. The fixture writes the three test preferences `chat.type`, `chat.instructions` and `chat.voiceID`. Save the previous settings before testing when using a configured board.
+To repeat the test, install Python packages `pyserial`, `esptool` and `websockets==15.0.1`. From `stackchan-idf`, run `python packages/chat_audioio/tests/cores3.py build-fixture --bind PC_LAN_IP -o chat-test.scmod`. Install this package on the diagnostic host, then run `python packages/chat_audioio/tests/cores3.py run --port DEVICE_PORT --bind PC_LAN_IP`. The PC must accept TCP port 8517 on the same LAN. The fixture writes the test preferences `chat.type`, `chat.specifier`, `chat.instructions` and `chat.voiceID`. Save the previous settings before testing when using a configured board.
+
+## Playback boundary on CoreS3
+
+On December 1, 2026, an ESP-IDF 5.5.2 CoreS3 with servo output disabled connected to local OpenAI and Deepgram protocol fixtures. Each peer sent a 440 Hz test signal. The guest reported its first successful submission to the speaker, and the hardware mixer reported its final output count at 48 kHz.
+
+| Protocol | Last input length observed without submission | First submission | Signal + 250 ms silence (source frames) | Output frames | Peak (Q15) | Underruns |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| OpenAI, partial Base64 scalar at 24 kHz | 11,997 decoded bytes | 12,000 decoded bytes, before the WebSocket FIN | 7,200 + 6,000 | 26,400 | 295 | 0 |
+| Deepgram, consecutive binary messages at 16 kHz | 7,998 bytes | 8,000 bytes | 4,960 + 4,000 | 26,880 | 295 | 0 |
+
+The fixture waited 220 ms below each threshold. For each protocol the board returned to capture, accepted a manual restart after a provider error, and closed its audio lease on a clean peer close. The PC received 1,600 A-law microphone samples on each connection. These checks count samples in the digital pipeline. They did not measure room sound or call a hosted provider. After both tests the operator verified the six original flash regions and the original conversation package at generation 47.
+
+To reproduce a row, pass `--threshold openai` or `--threshold deepgram` to both `build-fixture` and `run` in the commands above. Install the matching fixture package before each run. The extra WebSocket message reporting the speaker sample count belongs to the test package.

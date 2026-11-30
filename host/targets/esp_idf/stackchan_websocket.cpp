@@ -121,8 +121,22 @@ class Client {
         return messages_.read(out, size);
     }
     int32_t next(void* data, size_t size) {
-        std::lock_guard lock(mutex_);
-        return !worker_ ? SC_INVALID : worker_->next(data, size) ? SC_OK : SC_LIMIT;
+        {
+            std::lock_guard lock(mutex_);
+            if (!worker_)
+                return SC_INVALID;
+            if (!worker_->next(data, size))
+                return SC_LIMIT;
+        }
+        sc_ws_worker_event frame{};
+        std::memcpy(&frame, data, sizeof(frame));
+        if (frame.kind == SC_WS_CONNECTED) {
+            // A Pong wakes IDF's parent TCP poll when the upgrade already buffered the server greeting.
+            if (esp_websocket_client_send_with_opcode(socket_, WS_TRANSPORT_OPCODES_PING, nullptr, 0,
+                                                      pdMS_TO_TICKS(1000)) < 0)
+                return SC_IO;
+        }
+        return SC_OK;
     }
     int32_t send(const char* data, size_t size, bool binary) {
         if (!esp_websocket_client_is_connected(socket_))

@@ -94,6 +94,103 @@ def send(peer, kind, **fields):
     peer.send(json.dumps({"type": kind, **fields}, ensure_ascii=False))
 
 
+def measure_threshold(peer, trial, args):
+    deepgram = args.threshold == "deepgram"
+    send(peer, "Welcome" if deepgram else "session.created")
+    config = json.loads(peer.recv(timeout=10))
+    assert config["type"] == ("Settings" if deepgram else "session.update")
+    send(peer, "SettingsApplied" if deepgram else "session.updated")
+    count = 0
+    codes = set()
+    for _ in range(5):
+        frame = peer.recv(timeout=7)
+        chunk = frame if deepgram else base64.b64decode(json.loads(frame)["audio"], validate=True)
+        assert len(chunk) == 320
+        codes.update(chunk)
+        count += len(chunk)
+    print(
+        f"trial={trial + 1} mic_8000_samples={count} distinct_alaw_codes={len(codes)}", flush=True
+    )
+    assert count == 1600
+    if trial:
+        k = len(lines)
+        peer.close(1000)
+        wait("voice-render: lease_us=", k)
+        return
+    rate = 16000 if deepgram else 24000
+
+    def samples(frames):
+        return struct.pack(
+            f"<{frames}h",
+            *[int(3600 * math.sin(2 * math.pi * 440 * j / rate)) for j in range(frames)],
+        )
+
+    def ack(timeout):
+        until = time.monotonic() + timeout
+        while (left := until - time.monotonic()) > 0:
+            try:
+                data = peer.recv(timeout=left)
+            except TimeoutError:
+                return False
+            if isinstance(data, str) and json.loads(data).get("fixture") == "submitted":
+                return True
+        return False
+
+    send(peer, "AgentStartedSpeaking" if deepgram else "response.created")
+    if deepgram:
+        pcm = samples(4960)
+        peer.send(pcm[:7998])
+        assert not ack(0.22), "released binary before 250ms"
+        peer.send(pcm[7998:8000])
+        assert ack(4), "held binary after threshold"
+        peer.send(pcm[8000:])
+        send(peer, "ConversationText", role="assistant", content="こんにちは")
+        send(peer, "AgentAudioDone")
+        expected = 4960 + 4000
+    else:
+        encoded = base64.b64encode(samples(7200)).decode()
+
+        def parts():
+            yield '{"type":"response.output_audio.delta","delta":"' + encoded[:15996]
+            assert not ack(0.22), "released incomplete scalar before 250ms"
+            yield encoded[15996:16000]
+            assert ack(4), "held partial scalar past 250ms"
+            yield encoded[16000:] + '"}'
+
+        peer.send(parts())
+        send(peer, "response.output_audio_transcript.delta", delta="こんにちは")
+        send(peer, "response.output_audio_transcript.done")
+        send(peer, "response.done")
+        expected = 7200 + 6000
+    until = time.monotonic() + 10
+    while time.monotonic() < until:
+        data = peer.recv(timeout=10)
+        if (deepgram and isinstance(data, bytes)) or (
+            not deepgram
+            and isinstance(data, str)
+            and json.loads(data).get("type") == "input_audio_buffer.append"
+        ):
+            break
+    else:
+        raise RuntimeError("microphone did not resume after playback")
+    send(
+        peer,
+        "Error" if deepgram else "error",
+        description="local fixture",
+        error={"message": "local fixture"},
+    )
+    k = wait(
+        r"voice-render: lease_us=.*submitted=(\d+) output=(\d+) peak=(\d+) underruns=(\d+)",
+        timeout=20,
+    )
+    submitted, output, peak, gaps = map(int, k.groups())
+    print(
+        f"{args.threshold} cutoff=250ms submitted={submitted} expected={expected} output={output} peak={peak} underruns={gaps}",
+        flush=True,
+    )
+    assert submitted == expected and abs(output - expected * 48000 / rate) <= 2 and peak > 0
+
+
 def run(args):
     import serial
     from esptool.reset import HardReset
@@ -130,6 +227,19 @@ def run(args):
                     tap(280, 22)
                     for trial in range(2):
                         peer = peer_queue.get(timeout=15)
+                        if args.threshold:
+                            measure_threshold(peer, trial, args)
+                            if not trial:
+                                peer.close()
+                                try:
+                                    unexpected = peer_queue.get(timeout=1)
+                                except queue.Empty:
+                                    pass
+                                else:
+                                    unexpected.close()
+                                    raise AssertionError("unsolicited reconnect")
+                                tap(280, 22)
+                            continue
                         send(peer, "session.created")
                         config = json.loads(peer.recv(timeout=10))
                         assert (
@@ -215,7 +325,7 @@ def run(args):
                             raise AssertionError("unsolicited reconnect")
                         tap(280, 22)
                     print(
-                        "PASS CoreS3 drawer, actual borrowed capture/playback, fragmented WebSocket, tool, release, manual restart and peer close",
+                        "PASS CoreS3 drawer, microphone capture, playback, manual restart and peer close",
                         flush=True,
                     )
                 finally:
@@ -236,6 +346,14 @@ def private_ip(value):
 
 
 def build(args):
+    provider = "deepgramAgent" if args.threshold == "deepgram" else "openAIRealtime"
+    ack = (
+        "auto rc=stackchan::dispatch(def,e);static bool notified{};if(!socketOwned||phase!=Phase::speaker)notified=false;"
+        "if(e==SC_TIMER&&rc==SC_OK&&!notified&&phase==Phase::speaker){auto stats=stackchan::voice::AudioRuntime{}.playbackStats();"
+        'if(stats.isOk()&&stats.value().submitted_frames){notified=true;stackchan::websocket::send(R"({"fixture":"submitted"})");}}return rc;'
+        if args.threshold
+        else "return stackchan::dispatch(def,e);"
+    )
     root = Path(__file__).resolve().parents[3]
     with tempfile.TemporaryDirectory() as directory:
         source = Path(directory) / "fixture.cpp"
@@ -245,7 +363,13 @@ def build(args):
             "#undef STACKCHAN_MOD\n"
             '#define STACKCHAN_MOD(def) extern "C" __attribute__((export_name("stackchan_abi_version"))) int32_t stackchan_abi_version(){return 1;} '
             'extern "C" __attribute__((export_name("stackchan_event"))) int32_t stackchan_event(uint32_t e){if(e==SC_CONTEXT_CREATED){using namespace stackchan;static PreferenceBuffer<2048> v;'
-            'if(Preference::setText("chat","type","openAIRealtime",v).isErr() || Preference::setText("chat","instructions",chat_audioio::defaultInstructions,v).isErr() || Preference::setText("chat","voiceID","marin",v).isErr())return SC_IO;}return stackchan::dispatch(def,e);}\n'
+            'if(Preference::setText("chat","type","'
+            + provider
+            + '",v).isErr() || Preference::setText("chat","specifier","'
+            + provider
+            + '",v).isErr() || Preference::setText("chat","instructions",chat_audioio::defaultInstructions,v).isErr() || Preference::setText("chat","voiceID","marin",v).isErr())return SC_IO;}'
+            + ack
+            + "}\n"
             f'#define STACKCHAN_CHAT_AUDIOIO_FIXTURE "ws://{args.bind}:8517/realtime-fixture"\n'
             f'#include "{(root / "packages/chat_audioio/mod.cpp").as_posix()}"\n',
             encoding="utf-8",
@@ -270,6 +394,11 @@ if __name__ == "__main__":
     modes = parser.add_subparsers(dest="mode", required=True)
     for name in ("build-fixture", "run"):
         mode = modes.add_parser(name)
+        mode.add_argument(
+            "--threshold",
+            choices=["openai", "deepgram"],
+            help="Measure the first PCM submission and the 250 ms tail",
+        )
         mode.add_argument("--bind", required=True, type=private_ip)
         if name == "run":
             mode.add_argument("--port", required=True)

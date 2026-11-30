@@ -284,13 +284,52 @@ struct Motion {
     Status setTorque(bool on) const { return detail::write(SC_TORQUE, uint32_t(on)); }
     Status setPose(sc_pose pose) const { return detail::write(SC_POSE, pose); }
 };
+struct Led {
+    bool known = true;
+    Result<bool> available() const {
+        if (!known) return Result<bool>::ok(false);
+        return detail::read<uint32_t>(SC_LIGHT_PRESENT).map([](uint32_t n) { return n != 0; });
+    }
+    Status on(uint8_t r, uint8_t g, uint8_t b, uint32_t ms=0, int32_t i=0, int32_t n=12) const {
+        return send(SC_LIGHT_ON, {r,g,b,0,ms,i,n});
+    }
+    Status off(int32_t i=0, int32_t n=12) const { return send(SC_LIGHT_OFF, {0,0,0,0,0,i,n}); }
+    Status blink(uint8_t r, uint8_t g, uint8_t b, uint32_t ms, int32_t i=0, int32_t n=12) const {
+        return send(SC_LIGHT_BLINK, {r,g,b,0,ms,i,n});
+    }
+    Status rainbow(int32_t i=0, int32_t n=12) const { return send(SC_LIGHT_RAINBOW, {0,0,0,0,0,i,n}); }
+private:
+    Status send(sc_operation op, sc_light value) const {
+        return known ? detail::write(op, value) : Status::err(SC_UNAVAILABLE);
+    }
+};
 struct Lighting {
-    Status lightOn(uint8_t r, uint8_t g, uint8_t b, uint32_t ms=0, int32_t index=0, int32_t count=12) const {
-        return detail::write(SC_LIGHT_ON, sc_light{r,g,b,0,ms,index,count});
+    struct Leds {
+        Led head;
+        Led operator[](Text name) const {
+            return {name.data && name.size == 4 && name.data[0] == 'h' && name.data[1] == 'e' &&
+                    name.data[2] == 'a' && name.data[3] == 'd'};
+        }
+    } led;
+    Status lightOn(uint8_t r, uint8_t g, uint8_t b, uint32_t ms=0, int32_t i=0, int32_t n=12) const {
+        return led.head.on(r,g,b,ms,i,n);
     }
-    Status lightOff(int32_t index=0, int32_t count=12) const {
-        return detail::write(SC_LIGHT_OFF, sc_light{0,0,0,0,0,index,count});
+    Status lightOff(int32_t i=0, int32_t n=12) const { return led.head.off(i,n); }
+    Status lightBlink(uint8_t r, uint8_t g, uint8_t b, uint32_t ms, int32_t i=0, int32_t n=12) const {
+        return led.head.blink(r,g,b,ms,i,n);
     }
+    Status lightRainbow(int32_t i=0, int32_t n=12) const { return led.head.rainbow(i,n); }
+    Status lightOn(Text name, uint8_t r, uint8_t g, uint8_t b, uint32_t ms=0, int32_t i=0, int32_t n=12) const {
+        return led[name].on(r,g,b,ms,i,n);
+    }
+    Status lightOff(Text name, int32_t i=0, int32_t n=12) const { return led[name].off(i,n); }
+    Status lightBlink(Text name, uint8_t r, uint8_t g, uint8_t b, uint32_t ms, int32_t i=0, int32_t n=12) const {
+        return led[name].blink(r,g,b,ms,i,n);
+    }
+    Status lightRainbow(Text name, int32_t i=0, int32_t n=12) const { return led[name].rainbow(i,n); }
+};
+struct Power {
+    Result<uint32_t> readBatteryLevel() const { return detail::read<uint32_t>(SC_BATTERY_LEVEL); }
 };
 
 namespace voice {
@@ -435,6 +474,7 @@ struct StackchanContext {
     ConversationCapability conversation;
     Motion motion;
     Lighting lighting;
+    Power power;
     Connectivity connectivity;
     Lifecycle lifecycle;
 };

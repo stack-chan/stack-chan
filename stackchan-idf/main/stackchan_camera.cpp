@@ -1,4 +1,5 @@
 #include "stackchan_camera.hpp"
+#include "stackchan/board_bus.hpp"
 #include "camera_pixels.hpp"
 #include <board/camera_gc0308.hpp>
 #include <esp_heap_caps.h>
@@ -188,6 +189,6 @@ public:
     }
 };
 }
-std::mutex& boardBus() { static std::mutex mutex; return mutex; }
+std::mutex& boardBus() { return board::peripheralBus(); }
 Port& device(bool present) { static Device device(present); return device; }
 }

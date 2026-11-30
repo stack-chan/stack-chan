@@ -37,7 +37,7 @@ private:
     bool motionTick_{};
     stackchan::expression::DrawerModel::CanvasCallback *callbackCanvas_{};
     bool disposeRequested_{};
-    bool available_{}, active_{}, closeRequested_{}, audioOwned_{}, torqueOwned_{}, lightsOwned_{};
+    bool available_{}, active_{}, closeRequested_{}, audioOwned_{}, torqueOwned_{}, lightsOwned_{}, lightsTrace_{};
 #if CONFIG_STACKCHAN_TRACE_PLAYBACK_RENDER
     bool sawCapture_{}, traceDialogue_{};
     uint32_t timerSerial_{};

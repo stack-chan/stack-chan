@@ -11,6 +11,7 @@
 #include <freertos/queue.h>
 #include <board/board.hpp>
 #include "../.upstream/main/battery.hpp"
+#include <M5Unified.h>
 #include <esp_log.h>
 #include <esp_random.h>
 #include <esp_timer.h>
@@ -120,6 +121,7 @@ void renderTask(void* data) {
         std::lock_guard lock(camera::boardBus());
         return board.has_battery() && battery.begin();
     }();
+    const bool hasAxp = M5.Power.getType() == m5::Power_Class::pmic_axp2101;
     int batteryPercent = -1;
     int64_t nextBatteryMs = 0, nextClockMs = 0;
     display.setSwapBytes(true);
@@ -148,10 +150,14 @@ void renderTask(void* data) {
         const int64_t nowMs = esp_timer_get_time() / 1000;
         drawer.tick(nowMs);
         if (nowMs >= nextClockMs) {
-            if (hasBattery && nowMs >= nextBatteryMs) {
-                const auto reading = battery.read();
-                batteryPercent = reading && std::isfinite(reading->voltage) && reading->voltage > 0
-                    ? app::battery_percent_from_voltage(reading->voltage) : -1;
+            if ((hasAxp || hasBattery) && nowMs >= nextBatteryMs) {
+                if (hasAxp) {
+                    batteryPercent = M5.Power.Axp2101.getBatState() ? M5.Power.Axp2101.getBatteryLevel() : -1;
+                } else {
+                    const auto reading = battery.read();
+                    batteryPercent = reading && std::isfinite(reading->voltage) && reading->voltage > 0
+                        ? app::battery_percent_from_voltage(reading->voltage) : -1;
+                }
                 nextBatteryMs = nowMs + 60000;
             }
             const auto now = std::time(nullptr);

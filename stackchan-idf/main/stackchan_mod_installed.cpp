@@ -160,6 +160,8 @@ void InstalledMod::release() {
     if (lightsOwned_) ctx_.lighting->lightOff("head");
     pcmScratch_.reset();
     pcmCapacity_ = 0;
+    if (lightsTrace_) ctx_.lighting->enableTrace(false);
+    lightsTrace_ = false;
     audioOwned_ = torqueOwned_ = lightsOwned_ = false;
     ctx_.ui.reset();
     avatars_ = {};
@@ -481,13 +483,37 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
         if (!ctx_.motion) return SC_UNAVAILABLE;
         return ctx_.motion->setPose({{p.yaw,p.pitch,p.roll}},p.seconds) ? SC_OK : SC_IO;
     }
+    case SC_BATTERY_LEVEL: {
+        if (size != sizeof(uint32_t)) return SC_INVALID;
+        const auto level = ctx_.drawer ? ctx_.drawer->batteryPercent() : -1;
+        if (level < 0 || level > 100) return SC_UNAVAILABLE;
+        const auto percent = uint32_t(level);
+        std::memcpy(data, &percent, size);
+        return SC_OK;
+    }
+    case SC_LIGHT_PRESENT:
+        if (size != sizeof(value)) return SC_INVALID;
+        value = ctx_.lighting != nullptr;
+        std::memcpy(data, &value, size);
+        return SC_OK;
+    case SC_LIGHT_TRACE:
+        if (!read(data,size,value) || value > 1) return SC_INVALID;
+        if (!ctx_.lighting || !ctx_.lighting->enableTrace(value != 0)) return SC_UNAVAILABLE;
+        lightsTrace_ = value != 0;
+        return SC_OK;
     case SC_LIGHT_ON:
-    case SC_LIGHT_OFF: {
-        sc_light light;
+    case SC_LIGHT_OFF:
+    case SC_LIGHT_BLINK:
+    case SC_LIGHT_RAINBOW: {
+        sc_light light{};
         if (!read(data,size,light)) return SC_INVALID;
         if (!ctx_.lighting) return SC_UNAVAILABLE;
         if (op == SC_LIGHT_OFF) return ctx_.lighting->lightOff("head",light.index,light.count) ? SC_OK : SC_IO;
         lightsOwned_ = true;
+        if (op == SC_LIGHT_RAINBOW)
+            return ctx_.lighting->lightRainbow("head",light.index,light.count) ? SC_OK : SC_IO;
+        if (op == SC_LIGHT_BLINK)
+            return ctx_.lighting->lightBlink("head",light.r,light.g,light.b,light.duration_ms,light.index,light.count) ? SC_OK : SC_IO;
         return ctx_.lighting->lightOn("head",light.r,light.g,light.b,light.duration_ms,light.index,light.count) ? SC_OK : SC_IO;
     }
     case SC_HTTP_OPEN: return http_.open(data,size);

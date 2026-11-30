@@ -92,6 +92,8 @@ int32_t ModHttpStream::open(uint8_t*, uint32_t) { assert(false && "unexpected ne
 int32_t ModHttpStream::read(uint8_t*, uint32_t) { assert(false && "unexpected network read"); return SC_UNAVAILABLE; }
 void ModHttpStream::close() {}
 
+void lightingContracts(InstalledMod&, stackchan::StackchanContext&);
+
 int main(int argc, char** argv) {
     assert(argc >= 3 && argc <= 8);
     ExpressionState scene;
@@ -103,6 +105,11 @@ int main(int argc, char** argv) {
     context.motion = &interrupt;
     context.drawer = &drawer;
     InstalledMod mod(context);
+    if (argc == 3 && std::strcmp(argv[1], "--lighting-check") == 0) {
+        select(argv[2]);
+        lightingContracts(mod, context);
+        return 0;
+    }
     assert(mod.start() == mod_loader::Installed::empty);
     if (argc==5 && std::strcmp(argv[1],"--avatars")==0) {
         for (int i=2;i<=3;++i) {

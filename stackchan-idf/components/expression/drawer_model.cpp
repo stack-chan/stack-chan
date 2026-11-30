@@ -304,6 +304,10 @@ void DrawerModel::tick(uint64_t ms) {
         state_.appBarVisible = false;
     }
 }
+int DrawerModel::batteryPercent() const {
+    std::lock_guard guard(lock_);
+    return state_.batteryPercent;
+}
 void DrawerModel::setStatus(int hour, int minute, int batteryPercent) {
     std::lock_guard guard(lock_);
     state_.hour = hour >= 0 && hour < 24 ? hour : -1;

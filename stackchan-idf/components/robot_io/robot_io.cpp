@@ -1,4 +1,5 @@
 #include "stackchan/robot_io.hpp"
+#include "stackchan/board_bus.hpp"
 #include "geometry.hpp"
 #include <M5Unified.h>
 #include <board/board.hpp>
@@ -26,8 +27,10 @@ class BaseMotion final : public Motion {
     bool powerOn() {
         if (powered_)
             return true;
-        if (!board_.set_servo_power(true))
-            return false;
+        {
+            std::lock_guard bus(board::peripheralBus());
+            if (!board_.set_servo_power(true)) return false;
+        }
         powered_ = true;
         vTaskDelay(pdMS_TO_TICKS(100));
         return true;
@@ -48,6 +51,7 @@ class BaseMotion final : public Motion {
             return true;
         auto yawOff = yaw_.enable_torque(false);
         auto pitchOff = pitch_.enable_torque(false);
+        std::lock_guard bus(board::peripheralBus());
         bool off = bool(board_.set_servo_power(false));
         powered_ = !off;
         return !enabled && yawOff && pitchOff && off;
@@ -91,14 +95,28 @@ class HeadLighting final : public Lighting {
     static constexpr Rgb rainbowColors[] = {{255, 0, 0}, {255, 128, 0}, {255, 255, 0},
                                             {0, 255, 0}, {0, 64, 255},  {96, 0, 255}};
 
+#if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
+    bool trace_{};
+#endif
     bool show(bool enabled) {
+        uint16_t first = 0;
+        std::lock_guard bus(board::peripheralBus());
         for (int i = range_.start; i < range_.end; ++i) {
             Rgb rgb = mode_ == LightMode::rainbow ? rainbowColors[(i + phase_) % 6]
                       : enabled                   ? color_
                                                   : Rgb{};
             strip_.set(i, rgb.r, rgb.g, rgb.b);
+            if (i == range_.start) first = board::Py32Expander::rgb565(rgb.r, rgb.g, rgb.b);
         }
-        return bool(strip_.show());
+        const bool refreshed = bool(strip_.show());
+#if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
+        if (trace_ && refreshed)
+            ESP_LOGI("led-proof", "mode=%u phase=%d first=%04x start=%d end=%d",
+                     unsigned(mode_), phase_, unsigned(first), range_.start, range_.end);
+#else
+        (void)first;
+#endif
+        return refreshed;
     }
     void run() {
         for (;;) {
@@ -151,6 +169,7 @@ class HeadLighting final : public Lighting {
         // The shipped M5 base routes "head" to PY32 pin 13; Board::led_strip() drives the optional cat ears.
         constexpr uint8_t driveHigh = 0x14, pin = 13;
         uint8_t drive{};
+        std::unique_lock bus(board::peripheralBus());
         auto &i2c = m5::In_I2C;
         if (!expander_.set_direction(pin, true) || !expander_.set_pull_up(pin, true) ||
             !i2c.readRegister(expander_.address(), driveHigh, &drive, 1, expander_.kI2cFreq) ||
@@ -158,11 +177,22 @@ class HeadLighting final : public Lighting {
                                 expander_.kI2cFreq) ||
             !expander_.set_led_count(12))
             return false;
+        bus.unlock();
         vTaskDelay(pdMS_TO_TICKS(200));
+        bus.lock();
         if (!strip_.show())
             return false;
         return xTaskCreate([](void *p) { static_cast<HeadLighting *>(p)->run(); }, "stackchan-led", 3072,
                            this, 2, &task_) == pdPASS;
+    }
+    bool enableTrace(bool enabled) override {
+#if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
+        std::lock_guard guard(lock_);
+        trace_ = enabled;
+        return true;
+#else
+        return false;
+#endif
     }
     bool lightOn(std::string_view n, uint8_t r, uint8_t g, uint8_t b, uint32_t duration, int i,
                  int count) override {
@@ -192,7 +222,10 @@ Capabilities open(board::Board &board) {
             static BaseMotion motion(board, std::move(*bus));
             result.motion = &motion;
         }
-        auto expander = board::Py32Expander::probe();
+        auto expander = [] {
+            std::lock_guard bus(board::peripheralBus());
+            return board::Py32Expander::probe();
+        }();
         if (expander) {
             static HeadLighting lights(*expander);
             if (lights.begin())

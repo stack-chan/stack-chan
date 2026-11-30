@@ -31,6 +31,7 @@ class Lighting {
     virtual bool lightBlink(std::string_view name, uint8_t r, uint8_t g, uint8_t b, uint32_t durationMs,
                             int index = 0, int count = 12) = 0;
     virtual bool lightRainbow(std::string_view name, int index = 0, int count = 12) = 0;
+    virtual bool enableTrace(bool) { return false; }
     virtual ~Lighting() = default;
 };
 struct Capabilities {

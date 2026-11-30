@@ -51,6 +51,7 @@ class DrawerModel {
     void closeDrawer();
     void tick(uint64_t monotonicMs);
     void setStatus(int hour, int minute, int batteryPercent);
+    int batteryPercent() const;
     bool registerMiniApp(const void *data, size_t size);
     bool unregisterMiniApp(std::string_view id);
     bool setMiniAppView(const void *data, size_t size);

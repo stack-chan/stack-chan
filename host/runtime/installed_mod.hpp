@@ -16,6 +16,7 @@ struct ModPlatform {
     int32_t (*dnsCall)(uint32_t, uint8_t*, uint32_t){};
     bool (*dnsActive)(){};
     void (*dnsPoll)(){};
+    int32_t (*beaconCall)(uint32_t, uint8_t*, uint32_t){};
     int32_t (*rfidCall)(uint32_t, uint8_t*, uint32_t){};
 };
 class InstalledMod {

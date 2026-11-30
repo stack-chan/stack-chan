@@ -1,5 +1,9 @@
 cmake_minimum_required(VERSION 3.22)
 
+if(NOT DEFINED SDKCONFIG_DEFAULTS AND NOT DEFINED ENV{SDKCONFIG_DEFAULTS})
+    set(SDKCONFIG_DEFAULTS sdkconfig.defaults sdkconfig.beacon.defaults)
+endif()
+
 set(IDF_TARGET esp32s3 CACHE STRING "M5Stack CoreS3 target")
 if(NOT IDF_TARGET STREQUAL "esp32s3")
     message(FATAL_ERROR "The CoreS3 host requires IDF_TARGET=esp32s3")

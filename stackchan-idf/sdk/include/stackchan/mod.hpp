@@ -484,10 +484,12 @@ struct Http {
     Status close() const { return detail::call(SC_HTTP_CLOSE); }
 };
 } // namespace stackchan
+#include "beacon.hpp"
 #include "dnssd.hpp"
 #include "local_peer.hpp"
 namespace stackchan {
 struct Connectivity {
+    Beacon beacon;
     DnsSd dnssd;
     LocalPeer localPeer;
     Http http;

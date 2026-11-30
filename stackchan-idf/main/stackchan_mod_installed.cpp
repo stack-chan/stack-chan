@@ -1,6 +1,7 @@
 #include "stackchan_mod_installed.hpp"
 #include "../../host/runtime/dynamixel.hpp"
 #include "../../host/runtime/rs30x_pan.hpp"
+#include "../sdk/include/stackchan/beacon_abi.h"
 #include "../sdk/include/stackchan/dnssd_abi.h"
 #include "../sdk/include/stackchan/effect_abi.h"
 #include "../sdk/include/stackchan/localization_abi.h"
@@ -282,6 +283,13 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
         value=unsigned(ctx_.drawer->locale());
         std::memcpy(data,&value,sizeof(value));
         return SC_OK;
+    case SC_BEACON_ADVERTISE:
+    case SC_BEACON_SCAN:
+    case SC_BEACON_NEXT:
+    case SC_BEACON_CLOSE:
+        if (platform_.beaconCall)
+            return platform_.beaconCall(op, data, size);
+        return SC_UNAVAILABLE;
     case SC_LOCALE_SET:
         if (!ctx_.drawer) return SC_UNAVAILABLE;
         ctx_.drawer->setLocale(expression::normalizeLocale(text));

@@ -1,4 +1,5 @@
 #include "mod_platform.hpp"
+#include "stackchan_beacon.hpp"
 #include "stackchan_dnssd.hpp"
 #include "stackchan_peer.hpp"
 #include "stackchan_rfid.hpp"
@@ -19,6 +20,7 @@ ModPlatform espIdfModPlatform() {
                 stackchan::usb::closeDock();
                 stackchan::rfid::close();
                 stackchan::dnssd::closeHost();
+                stackchan::ble::closeBeacon();
                 stackchan::peer::hostClose();
                 stackchan_wifi_close();
             },
@@ -29,5 +31,6 @@ ModPlatform espIdfModPlatform() {
             stackchan::dnssd::hostCall,
             stackchan::dnssd::active,
             stackchan::dnssd::poll,
+            stackchan::ble::beaconCall,
             stackchan::rfid::operation};
 }

@@ -2,14 +2,17 @@
 
 移植元は `feat/mod-hand-prop-gestures` の `c8fc50f1`。43ディレクトリのうち、42件に実行用の入口があり、`provider-dialogues` は他の MOD が使うモジュール集である。
 
-2026年12月1日時点で、元の42件中29件を独立した `.scmod` にビルドできた。各 MOD の対応機能と実機試験の範囲を以下に示す。調べたローカルの初回・更新用 ZIP の同梱 MOD はどちらも `default-behavior.scmod` で、各 example をまとめた配布物は確認できていない。
+2026年12月1日時点で、元の42件中32件を独立した `.scmod` にビルドできた。各 MOD の対応機能と実機試験の範囲を以下に示す。調べたローカルの初回・更新用 ZIP の同梱 MOD はどちらも `default-behavior.scmod` で、各 example をまとめた配布物は確認できていない。
 
-## ビルドできた29件
+## ビルドできた32件
 
 PC 欄の「ゲスト」はビルドした WebAssembly の実行、「描画」はレンダラや画素の参照試験を表す。空欄相当の「未確認」は、この MOD を対象にした成功記録を確認できなかった範囲。実機の個別条件は[移植検証記録](port-status.md)にある。
 
 | 元 example | C++ パッケージ | PC で確認した範囲 | 実機で確認した範囲・残件 |
 |---|---|---|---|
+| dynamixel | dynamixel | [移植元の UART 記録](../packages/dynamixel/README.md)と起動・タイマー更新の34フレーム、通信速度設定の4フレームが一致 | 外部 DYNAMIXEL を接続した実動作は未確認 |
+| beacon_advertiser | beacon_advertiser | 実ゲストの広告更新と終了、パケットと BLE の所有権 | COM6 の Drawer から Hello、Bye、Hello を送信し、再起動後に Bye を送信 |
+| beacon_scanner | beacon_scanner | 実ゲストの受信と発話要求 | COM12 が4回の操作を各1回受信。同一広告を2秒間繰り返しても再通知は0回。逆方向の通信と音声の聴取は未確認。[2台の試験記録](../packages/beacon_advertiser/README.md) |
 | calibration | calibration | 起動、A/B押下時のオフセット保存、1秒ごとの読み取り、C押下の500 ms後のトルク解除。元例と模擬サーボへのレジスタ操作20件が一致 | 実サーボの EEPROM 保存は未確認 |
 | setup_rs30x | setup_rs30x | A押下でパン軸に −10° と +10° を交互に指定。元ドライバーと UART の全バイトが一致。解放・別ボタン・他ドライバーでは送信なし | RS30X を接続した動作は未確認 |
 | mimic_main | mimic_main | 実ゲストと mDNS マルチキャストで名前の取得、姿勢の公開、重複名処理 | COM12 の実エンコーダー値を読み取り、トルクを解除したまま COM6 へ送信 |
@@ -42,7 +45,7 @@ PC 欄の「ゲスト」はビルドした WebAssembly の実行、「描画」�
 
 ビルド手順は [SDK のパッケージツール](../tools/mod.py)にある。`media_player` はパッケージ付属の `build.py` で URL を指定し、`minimal_voice` と `voice_path_check` は [サービス接続先を定めるビルダー](../packages/https_pcm/build.py)を使う。`podcast` は `packages/podcast/xml/yxml.c` もリンクする。ビルド成果物とシリアルポートのポート名だけでは操作成功を判定していない。
 
-## 通常ゲストが未統合の13件
+## 通常ゲストが未統合の10件
 
 各行とも配布用ゲストの PC・実機完了は未確認。試作や下位機能で確認できる範囲を併記する。
 
@@ -50,14 +53,11 @@ PC 欄の「ゲスト」はビルドした WebAssembly の実行、「描画」�
 |---|---|
 | ai_stackchan | PTT と会話履歴を扱う元 MOD が未統合。LAN 会話は別 MOD |
 | ai_stackchan_api | HTTP サーバーと API MOD の試作あり。通常ホストへ統合しクライアントからルートを確認する必要がある |
-| beacon_advertiser | 広告ゲストとパケット試験の試作あり。NimBLE を他の BLE 機能と共存させて実機検証 |
-| beacon_scanner | スキャンゲストと試作あり。広告進入・退出を実際の相手で検証 |
 | chat_audioio | 顔と画面表示の試作あり。ChatAudioIO の worker、音声入出力と接続状態を含む通常 MOD は未統合 |
 | chatgpt | WebSocket の文字起こし入力、履歴、返答の文分割・送信・読み上げが未統合 |
 | cheerup_ble_lite | BLE 受信・姿勢と発話の試作あり。対応端末との実機試験が残る |
 | cheerup_ws | 元の WebSocket 姿勢データ、接続・切断、発話を扱う通常 MOD が未統合 |
 | codex_voice | 専用の接続・返答・中断処理を含む通常 MOD が未統合 |
-| dynamixel | 低レベルの通信ドライバと元例の起動時シーケンス、ボタン操作、個体設定は別。通常 MOD は未統合 |
 | mcp | HTTP/MCP サーバー試作あり。配布用通常ゲストとホストの統合、クライアントでの確認が残る |
 | mediapipe_ble | BLE の検出値を顔に反映する試作あり。入力を送る実機との照合が残る |
 | openai_live_webrtc | シグナリング・音声トランスポートの試作あり。実サービス・実音声を含む通常 MOD は未統合 |

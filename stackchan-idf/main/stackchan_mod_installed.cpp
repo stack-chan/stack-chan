@@ -125,7 +125,13 @@ void InstalledMod::touchEnded(uint32_t event,uint32_t mainSession) {
     if (!active_) return;
     if (event == SC_INPUT_CHANGED && (!ctx_.inputDevices || !ctx_.inputDevices->pending())) return;
     expression::DrawerModel::CanvasCallback canvas;
-    if (event >= SC_MAIN_TOUCH_BASE && event < SC_MAIN_TOUCH_BASE+(320u<<8)) {
+    if (event == SC_WIDGET_TIMEOUT || (event > SC_WIDGET_TAP_BASE && event <= SC_WIDGET_TAP_END)) {
+        if (!ctx_.drawer || !mainSession || mainSession != ctx_.drawer->currentMain())
+            return;
+        if (event != SC_WIDGET_TIMEOUT &&
+            !ctx_.drawer->widgetButton(mainSession, uint16_t(event - SC_WIDGET_TAP_BASE)))
+            return;
+    } else if (event >= SC_MAIN_TOUCH_BASE && event < SC_MAIN_TOUCH_BASE + (320u << 8)) {
         if (!ctx_.drawer || !mainSession || mainSession!=ctx_.drawer->currentMain()) return;
     } else if (event == SC_MAIN_CHANGED) {
         // The guest reconciles its close hook with the screen currently mounted.
@@ -167,6 +173,9 @@ void InstalledMod::disposeMiniApp() {
 }
 std::optional<uint32_t> InstalledMod::timerDelayMs() const {
     auto next = timer_;
+    if (widgetTimer_ && ctx_.drawer && widgetTimerSession_ == ctx_.drawer->currentMain() &&
+        (!next || *widgetTimer_ < *next))
+        next = widgetTimer_;
     if (motionTimer_ && (!next || *motionTimer_ < *next)) next = motionTimer_;
     if (frameTimer_ && (!next || *frameTimer_ < *next)) next = frameTimer_;
     if (!active_ || !next) return {};
@@ -175,6 +184,12 @@ std::optional<uint32_t> InstalledMod::timerDelayMs() const {
 }
 
 void InstalledMod::fireTimer() {
+    if (widgetTimer_ && (!ctx_.drawer || widgetTimerSession_ != ctx_.drawer->currentMain()))
+        widgetTimer_.reset();
+    if (active_ && widgetTimer_ && *widgetTimer_ <= std::chrono::steady_clock::now()) {
+        widgetTimer_.reset();
+        touchEnded(SC_WIDGET_TIMEOUT, widgetTimerSession_);
+    }
     if (active_ && timer_ && *timer_ <= std::chrono::steady_clock::now()) {
         timer_.reset();
 #if CONFIG_STACKCHAN_TRACE_PLAYBACK_RENDER
@@ -216,6 +231,8 @@ void InstalledMod::release(bool discardPlayback) {
 #ifdef ESP_PLATFORM
     stackchan::usb::closeDock();
 #endif
+    widgetTimer_.reset();
+    widgetTimerSession_ = 0;
     motionTimer_.reset();
     motionInterval_=0;
     motionTick_=false;
@@ -715,6 +732,29 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
         else frameTimer_.reset();
         return SC_OK;
     }
+    case SC_WIDGET_CREATE:
+    case SC_WIDGET_LABEL: {
+        sc_widget item;
+        if (!ctx_.drawer || !read(data, size, item))
+            return SC_INVALID;
+        if (op == SC_WIDGET_LABEL)
+            return ctx_.drawer->setWidgetLabel(item) ? SC_OK : SC_INVALID;
+        auto status = ctx_.drawer->createWidget(item);
+        if (status == SC_OK)
+            std::memcpy(data, &item, sizeof(item));
+        return status;
+    }
+    case SC_WIDGET_SCHEDULE: {
+        sc_widget_delay delay;
+        if (!ctx_.drawer || !read(data, size, delay) || !delay.session ||
+            delay.session != ctx_.drawer->currentMain())
+            return SC_INVALID;
+        widgetTimer_.reset();
+        widgetTimerSession_ = delay.session;
+        if (delay.ms)
+            widgetTimer_ = std::chrono::steady_clock::now() + std::chrono::milliseconds(delay.ms);
+        return SC_OK;
+    }
     case SC_MAIN_CURRENT:
     case SC_MAIN_CLOSE:
     case SC_MAIN_SHOW_FACE:
@@ -745,6 +785,8 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
             std::memcpy(&value,data,sizeof(value));
             if (!ctx_.drawer->setMainCanvas(value,op==SC_MAIN_SPRITE,data+sizeof(value),size-sizeof(value))) return SC_INVALID;
         }
+        if (widgetTimer_ && widgetTimerSession_ != ctx_.drawer->currentMain())
+            widgetTimer_.reset();
         if (guestMiniApp_ && ctx_.drawer->activeMiniApp()!=guestMiniApp_) disposeRequested_=true;
         return SC_OK;
     }

@@ -9,8 +9,59 @@ template<size_t W,size_t H> struct MainSprite {
     uint32_t session{};
     MiniAppSprite<W,H> sprite;
 };
+using WidgetRect = sc_widget_rect;
+struct WidgetHandle {
+    uint32_t session{};
+    uint16_t id{};
+};
 struct MainScreenHandle {
     uint32_t session{};
+    Result<WidgetHandle> container(WidgetHandle parent, WidgetRect bounds,
+                                   uint16_t background = 0xffff) const {
+        return createNode(parent, bounds, SC_WIDGET_CONTAINER, background, {});
+    }
+    Result<WidgetHandle> button(WidgetHandle parent, WidgetRect bounds, uint16_t background = 0xdefb) const {
+        return createNode(parent, bounds, SC_WIDGET_BUTTON, background, {});
+    }
+    Result<WidgetHandle> label(WidgetHandle parent, WidgetRect bounds, Text text,
+                               uint16_t foreground = 0x1082) const {
+        return createNode(parent, bounds, SC_WIDGET_TEXT, foreground, text);
+    }
+    Status setLabel(WidgetHandle node, Text text) const {
+        sc_widget item{};
+        if (node.session != session || !node.id || text.size >= sizeof(item.text) ||
+            (text.size && !text.data))
+            return Status::err(SC_INVALID);
+        item.session = session;
+        item.id = node.id;
+        detail::copy(item.text, text.data, text.size);
+        return detail::write(static_cast<sc_operation>(SC_WIDGET_LABEL), item);
+    }
+    Status schedule(uint32_t delayMs) const {
+        return detail::write(static_cast<sc_operation>(SC_WIDGET_SCHEDULE),
+                             sc_widget_delay{session, delayMs});
+    }
+
+  private:
+    Result<WidgetHandle> createNode(WidgetHandle parent, WidgetRect bounds, uint16_t kind, uint16_t color,
+                                    Text text) const {
+        sc_widget item{};
+        if ((parent.id && parent.session != session) || (!parent.id && parent.session) ||
+            text.size >= sizeof(item.text) || (text.size && !text.data))
+            return Result<WidgetHandle>::err(SC_INVALID);
+        item.session = session;
+        item.parent = parent.id;
+        item.kind = kind;
+        item.color = color;
+        item.bounds = bounds;
+        detail::copy(item.text, text.data, text.size);
+        auto result = detail::call(static_cast<sc_operation>(SC_WIDGET_CREATE), &item, sizeof(item));
+        if (result.isErr())
+            return Result<WidgetHandle>::err(result.error());
+        return Result<WidgetHandle>::ok({session, item.id});
+    }
+
+  public:
     Status close() const;
     Status setText(Text text) const {
         sc_mini_app_view view{};
@@ -41,6 +92,8 @@ struct MainScreen {
     void (*onHide)(void*){};
     void (*onClose)(void*){};
     void (*onTouch)(void*,MainScreenHandle,uint16_t x,uint16_t y){};
+    void (*onTap)(void*, MainScreenHandle, WidgetHandle){};
+    void (*onTimeout)(void*, MainScreenHandle){};
 };
 namespace detail {
 struct ScreenBinding { MainScreen hooks; MainScreenHandle handle; };

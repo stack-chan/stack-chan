@@ -125,6 +125,13 @@ void ModHttpStream::close() {}
 void lightingContracts(InstalledMod&, stackchan::StackchanContext&);
 
 int main(int argc, char** argv) {
+#if STACKCHAN_TEST_WIDGET_RENDER
+    if (argc == 2 && std::strcmp(argv[1], "--widget-render") == 0) {
+        extern void widgetRenderContract();
+        widgetRenderContract();
+        return 0;
+    }
+#endif
     assert(argc >= 3 && argc <= 8);
     ExpressionState scene;
     std::atomic<NetworkState> network{NetworkState::skipped};
@@ -135,6 +142,37 @@ int main(int argc, char** argv) {
     context.motion = &interrupt;
     context.drawer = &drawer;
     InstalledMod mod(context);
+    if (argc == 3 && std::strcmp(argv[1], "--widget-sessions") == 0) {
+        select(argv[2]);
+        assert(mod.start() == mod_loader::Installed::loaded);
+        auto currentLabel = [&] {
+            const auto screen = drawer.snapshot();
+            expression::WidgetTree tree{};
+            assert(drawer.copyWidgets(screen.mainSession, screen.widgetRevision, tree) && tree.count == 2);
+            return std::string(tree.nodes[0].text);
+        };
+        auto first = drawer.currentMain();
+        mod.touchEnded(SC_WIDGET_TAP_BASE + 1, first);
+        assert(currentLabel() == "Ready");
+        mod.touchEnded(SC_WIDGET_TAP_BASE + 2, first);
+        assert(currentLabel() == "Hello!" && mod.timerDelayMs());
+        mod.touchEnded();
+        const auto second = drawer.currentMain();
+        assert(second != first && currentLabel() == "Ready" && !mod.timerDelayMs());
+        mod.touchEnded(SC_WIDGET_TAP_BASE + 2, first);
+        mod.touchEnded(SC_WIDGET_TIMEOUT, first);
+        assert(currentLabel() == "Ready");
+        std::this_thread::sleep_for(std::chrono::milliseconds(60));
+        mod.fireTimer();
+        assert(currentLabel() == "Ready");
+        mod.touchEnded(SC_WIDGET_TAP_BASE + 2, second);
+        assert(currentLabel() == "Hello!");
+        std::this_thread::sleep_for(std::chrono::milliseconds(60));
+        mod.fireTimer();
+        assert(currentLabel() == "Elapsed" && !mod.timerDelayMs());
+        mod.close();
+        return 0;
+    }
     if (argc == 8 && std::strcmp(argv[1], "--boot-slots") == 0) {
         expression::BalloonModel balloon;
         context.balloon = &balloon;

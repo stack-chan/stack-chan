@@ -1,0 +1,21 @@
+#pragma once
+#include <stdint.h>
+enum { SC_WIDGET_CREATE = 370, SC_WIDGET_LABEL, SC_WIDGET_SCHEDULE };
+enum { SC_WIDGET_CONTAINER = 1, SC_WIDGET_TEXT, SC_WIDGET_BUTTON, SC_WIDGET_LIMIT = 16 };
+enum {
+    SC_WIDGET_TAP_BASE = 0x73000000,
+    SC_WIDGET_TAP_END = SC_WIDGET_TAP_BASE + 16,
+    SC_WIDGET_TIMEOUT = 0x73010000
+};
+struct sc_widget_rect {
+    int16_t x, y, width, height;
+};
+struct sc_widget {
+    uint32_t session;
+    uint16_t id, parent, kind, color;
+    sc_widget_rect bounds;
+    char text[64];
+};
+struct sc_widget_delay {
+    uint32_t session, ms;
+};

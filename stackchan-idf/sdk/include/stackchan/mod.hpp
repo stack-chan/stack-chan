@@ -1,7 +1,8 @@
 #pragma once
 
-#include "mod_abi.h"
 #include "balloon_abi.h"
+#include "mod_abi.h"
+#include "widget_abi.h"
 #include <stddef.h>
 
 extern "C" __attribute__((import_module("stackchan"), import_name("call")))
@@ -525,6 +526,20 @@ inline sc_status dispatch(Mod mod, uint32_t event) {
     static StackchanContext ctx;
     if (event == SC_INPUT_CHANGED) return ctx.input.dispatch().error();
     if (event==SC_CLOSE) detail::shutdownMain();
+    if ((event > SC_WIDGET_TAP_BASE && event <= SC_WIDGET_TAP_END) || event == SC_WIDGET_TIMEOUT) {
+        detail::reconcileMain();
+        const auto screen = detail::mainScreen;
+        if (!screen.handle.session)
+            return SC_OK;
+        if (event == SC_WIDGET_TIMEOUT) {
+            if (screen.hooks.onTimeout)
+                screen.hooks.onTimeout(screen.hooks.user, screen.handle);
+        } else if (screen.hooks.onTap) {
+            screen.hooks.onTap(screen.hooks.user, screen.handle,
+                               {screen.handle.session, uint16_t(event - SC_WIDGET_TAP_BASE)});
+        }
+        return SC_OK;
+    }
     if (event==SC_MAIN_CHANGED || (event>=SC_MAIN_TOUCH_BASE && event<SC_MAIN_TOUCH_BASE+(320u<<8))) {
         detail::reconcileMain();
         const auto screen=detail::mainScreen;

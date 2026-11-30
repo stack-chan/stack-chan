@@ -1,0 +1,29 @@
+#pragma once
+#include "stackchan/drawer_model.hpp"
+#include <memory>
+
+namespace stackchan::widgets {
+using Flush = void (*)(void*, expression::Surface);
+class Display {
+  public:
+    Display();
+    ~Display();
+    Display(const Display&) = delete;
+    Display& operator=(const Display&) = delete;
+    void reset();
+    bool draw(expression::DrawerModel&, const expression::DrawerSnapshot&, uint16_t* pixels, size_t bytes,
+              bool invalidate, void* output, Flush flush);
+    template <class F>
+    bool draw(expression::DrawerModel& model, const expression::DrawerSnapshot& screen, uint16_t* buffer,
+              size_t bytes, bool force, F& output) {
+        return draw(model, screen, buffer, bytes, force, &output,
+                    [](void* value, expression::Surface s) { (*static_cast<F*>(value))(s); });
+    }
+    uint16_t button(uint32_t session, int x, int y) const;
+    uint32_t session() const;
+
+  private:
+    struct Projection;
+    std::unique_ptr<Projection> view_;
+};
+} // namespace stackchan::widgets

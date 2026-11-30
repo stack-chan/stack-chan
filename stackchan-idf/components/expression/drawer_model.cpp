@@ -277,6 +277,8 @@ void DrawerModel::reveal() {
 }
 void DrawerModel::returnToFace() {
     state_.mainSession = 0;
+    state_.widgetRevision = 0;
+    widgets_.reset();
     state_.screen = ScreenKind::face;
     state_.opened = false;
     state_.activeHandle = 0;
@@ -405,6 +407,52 @@ uint32_t DrawerModel::currentMain() const {
 void DrawerModel::closeMain(uint32_t session) {
     std::lock_guard guard(lock_);
     if (session && session==state_.mainSession) returnToFace();
+}
+int32_t DrawerModel::createWidget(sc_widget& n) {
+    std::lock_guard guard(lock_);
+    if (!n.session || n.session != state_.mainSession || n.id || n.kind < SC_WIDGET_CONTAINER ||
+        n.kind > SC_WIDGET_BUTTON || n.bounds.width <= 0 || n.bounds.height <= 0 || n.bounds.width > 320 ||
+        n.bounds.height > 196 || !validString(n.text, true, true) || (n.kind != SC_WIDGET_TEXT && n.text[0]))
+        return SC_INVALID;
+    const unsigned count = widgets_ ? widgets_->count : 0;
+    if (n.parent > count || (n.parent && widgets_->nodes[n.parent - 1].kind == SC_WIDGET_TEXT))
+        return SC_INVALID;
+    if (count == SC_WIDGET_LIMIT)
+        return SC_LIMIT;
+    if (!widgets_)
+        widgets_.reset(new (std::nothrow) WidgetTree);
+    if (!widgets_)
+        return SC_LIMIT;
+    n.id = uint16_t(++widgets_->count);
+    widgets_->nodes[count] = n;
+    ++state_.widgetRevision;
+    return SC_OK;
+}
+bool DrawerModel::setWidgetLabel(const sc_widget& n) {
+    std::lock_guard guard(lock_);
+    if (!widgets_ || n.session != state_.mainSession || !n.id || n.id > widgets_->count ||
+        !validString(n.text, true, true))
+        return false;
+    auto& label = widgets_->nodes[n.id - 1];
+    if (label.kind != SC_WIDGET_TEXT)
+        return false;
+    if (std::strcmp(label.text, n.text)) {
+        std::memcpy(label.text, n.text, sizeof(n.text));
+        ++state_.widgetRevision;
+    }
+    return true;
+}
+bool DrawerModel::copyWidgets(uint32_t session, uint32_t revision, WidgetTree& out) const {
+    std::lock_guard guard(lock_);
+    if (!widgets_ || session != state_.mainSession || revision != state_.widgetRevision)
+        return false;
+    out = *widgets_;
+    return true;
+}
+bool DrawerModel::widgetButton(uint32_t session, uint16_t id) const {
+    std::lock_guard guard(lock_);
+    return widgets_ && session == state_.mainSession && id && id <= widgets_->count &&
+           widgets_->nodes[id - 1].kind == SC_WIDGET_BUTTON;
 }
 bool DrawerModel::setMainText(const sc_mini_app_view& view) {
     if (!validString(view.text,true,true)) return false;
@@ -569,6 +617,9 @@ DrawerHit DrawerModel::touchEnd(int x,int y) {
 }
 void drawDrawer(Surface s, const DrawerSnapshot &state) {
     drawScreen(s,state);
+    drawDrawerOverlay(s, state);
+}
+void drawDrawerOverlay(Surface s, const DrawerSnapshot& state) {
     if (!state.opened)
         return;
     constexpr uint16_t background = 0x2125, pressed = 0x31a7, border = 0x4a8b;

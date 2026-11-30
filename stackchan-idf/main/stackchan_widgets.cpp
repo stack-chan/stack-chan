@@ -1,0 +1,153 @@
+#include "stackchan_widgets.hpp"
+#include <cstring>
+#include <lvgl.h>
+#include <new>
+namespace stackchan::widgets {
+namespace {
+lv_color_t color(uint16_t value) {
+    unsigned r = value >> 11, g = (value >> 5) & 63, b = value & 31;
+    return lv_color_make((r << 3) | (r >> 2), (g << 2) | (g >> 4), (b << 3) | (b >> 2));
+}
+void plain(lv_obj_t* obj) {
+    lv_obj_remove_style_all(obj);
+    lv_obj_set_scrollable(obj, false);
+    lv_obj_set_clickable(obj, false);
+}
+} // namespace
+struct Display::Projection {
+    lv_display_t* display{};
+    lv_obj_t* root{};
+    std::array<lv_obj_t*, SC_WIDGET_LIMIT> objects{}, labels{};
+    expression::WidgetTree tree{};
+    unsigned used{};
+    uint32_t session{}, revision{};
+    bool initialized{}, overlay{};
+    void* output{};
+    Flush flush{};
+    ~Projection() {
+        if (display)
+            lv_display_delete(display);
+        if (initialized)
+            lv_deinit();
+    }
+    bool start(uint16_t* pixels, size_t bytes) {
+        initialized = !lv_is_initialized();
+        if (initialized)
+            lv_init();
+        display = lv_display_create(320, 196);
+        if (!display)
+            return false;
+        lv_display_set_color_format(display, LV_COLOR_FORMAT_RGB565);
+        lv_display_set_buffers(display, pixels, nullptr, bytes, LV_DISPLAY_RENDER_MODE_PARTIAL);
+        lv_display_set_user_data(display, this);
+        lv_display_set_flush_cb(display, [](lv_display_t* d, const lv_area_t* a, uint8_t* data) {
+            auto& self = *static_cast<Projection*>(lv_display_get_user_data(d));
+            const int width = lv_area_get_width(a);
+            const int stride = int(lv_draw_buf_width_to_stride(width, LV_COLOR_FORMAT_RGB565) / 2);
+            const int height = lv_area_get_height(a);
+            auto* pixels = reinterpret_cast<uint16_t*>(data);
+            if (stride == width) {
+                self.flush(self.output, {pixels, width, height, width, a->x1, a->y1 + 44});
+            } else {
+                for (int y = 0; y < height; ++y)
+                    self.flush(self.output, {pixels + y * stride, width, 1, width, a->x1, a->y1 + 44 + y});
+            }
+            lv_display_flush_ready(d);
+        });
+        root = lv_display_get_screen_active(display);
+        plain(root);
+        lv_obj_set_style_bg_color(root, lv_color_white(), LV_PART_MAIN);
+        lv_obj_set_style_bg_opa(root, LV_OPA_COVER, LV_PART_MAIN);
+        return true;
+    }
+    bool sync() {
+        for (unsigned i = 0; i < tree.count; i++) {
+            const auto& n = tree.nodes[i];
+            if (i < used) {
+                if (labels[i] && std::strcmp(lv_label_get_text(labels[i]), n.text))
+                    lv_label_set_text(labels[i], n.text);
+                continue;
+            }
+            auto parent = n.parent ? objects[n.parent - 1] : root;
+            auto obj = n.kind == SC_WIDGET_BUTTON ? lv_button_create(parent) : lv_obj_create(parent);
+            if (!obj)
+                return false;
+            objects[i] = obj;
+            plain(obj);
+            lv_obj_set_pos(obj, n.bounds.x, n.bounds.y);
+            lv_obj_set_size(obj, n.bounds.width, n.bounds.height);
+            if (n.kind == SC_WIDGET_TEXT) {
+                auto label = lv_label_create(obj);
+                if (!label)
+                    return false;
+                labels[i] = label;
+                lv_label_set_text(label, n.text);
+                lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_CLIP);
+                lv_obj_set_width(label, n.bounds.width);
+                lv_obj_set_style_text_color(label, color(n.color), LV_PART_MAIN);
+                lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
+                lv_obj_center(label);
+            } else {
+                lv_obj_set_style_bg_color(obj, color(n.color), LV_PART_MAIN);
+                lv_obj_set_style_bg_opa(obj, LV_OPA_COVER, LV_PART_MAIN);
+                if (n.kind == SC_WIDGET_BUTTON) {
+                    lv_obj_set_clickable(obj, true);
+                    lv_obj_set_user_data(obj, reinterpret_cast<void*>(uintptr_t(n.id)));
+                }
+            }
+            ++used;
+        }
+        lv_obj_update_layout(root);
+        return true;
+    }
+};
+Display::Display() = default;
+Display::~Display() = default;
+void Display::reset() {
+    view_.reset();
+}
+uint32_t Display::session() const {
+    return view_ ? view_->session : 0;
+}
+uint16_t Display::button(uint32_t owner, int x, int y) const {
+    if (!view_ || view_->session != owner || x < 0 || x >= 320 || y < 0 || y >= 196)
+        return 0;
+    lv_point_t p{x, y};
+    auto obj = lv_indev_search_obj(view_->root, &p);
+    return obj ? uint16_t(reinterpret_cast<uintptr_t>(lv_obj_get_user_data(obj))) : 0;
+}
+bool Display::draw(expression::DrawerModel& model, const expression::DrawerSnapshot& screen, uint16_t* pixels,
+                   size_t bytes, bool invalidate, void* output, Flush flush) {
+    if (!screen.mainSession || !screen.widgetRevision || !flush)
+        return false;
+    if (!view_ || view_->session != screen.mainSession) {
+        reset();
+        view_.reset(new (std::nothrow) Projection);
+        if (!view_ || !view_->start(pixels, bytes)) {
+            reset();
+            return false;
+        }
+        view_->session = screen.mainSession;
+        invalidate = true;
+    }
+    auto& v = *view_;
+    if (v.revision != screen.widgetRevision) {
+        if (!model.copyWidgets(screen.mainSession, screen.widgetRevision, v.tree))
+            return false;
+        if (!v.sync()) {
+            reset();
+            return false;
+        }
+        v.revision = screen.widgetRevision;
+    }
+    if (invalidate || v.overlay || screen.opened)
+        lv_obj_invalidate(v.root);
+    v.overlay = screen.opened;
+    v.output = output;
+    v.flush = flush;
+    lv_refr_now(v.display);
+    v.output = nullptr;
+    v.flush = nullptr;
+    return true;
+}
+} // namespace stackchan::widgets

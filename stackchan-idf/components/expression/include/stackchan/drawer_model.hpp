@@ -1,14 +1,20 @@
 #pragma once
 #include "../../../../sdk/include/stackchan/mod_abi.h"
+#include "../../../../sdk/include/stackchan/widget_abi.h"
 #include "stackchan/expression.hpp"
-#include "stackchan/mini_canvas.hpp"
 #include "stackchan/localization.hpp"
+#include "stackchan/mini_canvas.hpp"
 #include <array>
 #include <cstddef>
+#include <memory>
 #include <mutex>
 
 namespace stackchan::expression {
 enum class ScreenKind { face, launcher, app, main };
+struct WidgetTree {
+    std::array<sc_widget, SC_WIDGET_LIMIT> nodes{};
+    uint16_t count{};
+};
 struct DrawerSnapshot {
     std::array<sc_drawer_button, 16> buttons{};
     std::array<sc_mini_app, 8> apps{};
@@ -17,7 +23,7 @@ struct DrawerSnapshot {
     unsigned count = 0;
     unsigned appCount = 0;
     uint16_t activeHandle = 0;
-    uint32_t mainSession = 0;
+    uint32_t mainSession = 0, widgetRevision = 0;
     Locale locale = Locale::ja;
     ScreenKind screen = ScreenKind::face;
     int scroll = 0, pressed = -1, listScroll = 0, listPressed = -1;
@@ -33,6 +39,7 @@ struct DrawerHit {
 class DrawerModel {
     mutable std::mutex lock_;
     DrawerSnapshot state_;
+    std::unique_ptr<WidgetTree> widgets_;
     uint32_t canvasSession_ = 0, nextMain_ = 1;
     int downX_ = 0, downY_ = 0, scrollStart_ = 0;
     enum class Target { face, menu, apps, back, drawer, launcher, content };
@@ -47,6 +54,10 @@ class DrawerModel {
     void moved(int x, int y);
 
   public:
+    int32_t createWidget(sc_widget& node);
+    bool setWidgetLabel(const sc_widget& node);
+    bool copyWidgets(uint32_t session, uint32_t revision, WidgetTree& out) const;
+    bool widgetButton(uint32_t session, uint16_t id) const;
     bool setDrawerButtons(const void *data, size_t size);
     bool addDrawerButton(const void *data, size_t size);
     bool removeDrawerButton(std::string_view key);
@@ -80,5 +91,6 @@ class DrawerModel {
     void touchMove(int x, int y);
     DrawerHit touchEnd(int x, int y);
 };
+void drawDrawerOverlay(Surface, const DrawerSnapshot&);
 void drawDrawer(Surface surface, const DrawerSnapshot &state);
 } // namespace stackchan::expression

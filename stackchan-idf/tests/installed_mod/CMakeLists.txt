@@ -58,3 +58,33 @@ add_test(NAME package-default-behavior COMMAND "${Python3_EXECUTABLE}" "${root}/
 set_tests_properties(package-default-behavior PROPERTIES FIXTURES_SETUP default_package)
 add_test(NAME default-behavior COMMAND default_behavior_test "${default_package}")
 set_tests_properties(default-behavior PROPERTIES FIXTURES_REQUIRED default_package)
+
+if(STACKCHAN_LVGL_SOURCE)
+    set(LV_CONF_SKIP ON CACHE BOOL "" FORCE)
+    set(LV_BUILD_USE_KCONFIG OFF CACHE BOOL "" FORCE)
+    add_subdirectory("${STACKCHAN_LVGL_SOURCE}" lvgl EXCLUDE_FROM_ALL)
+    target_sources(installed_mod_test PRIVATE widget_render.cpp "${root}/main/stackchan_widgets.cpp")
+    target_compile_definitions(installed_mod_test PRIVATE STACKCHAN_TEST_WIDGET_RENDER=1)
+    target_link_libraries(installed_mod_test PRIVATE lvgl::lvgl)
+    add_test(NAME widget-projection COMMAND installed_mod_test --widget-render)
+endif()
+
+add_test(NAME widget-session-events COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_LIST_DIR}/widget_sessions.py" "$<TARGET_FILE:installed_mod_test>")
+
+add_executable(drawer_screen_test "${root}/packages/drawer_screen/wasm3_test.cpp"
+    "${components}/mod_loader/mod_loader.cpp")
+target_compile_features(drawer_screen_test PRIVATE cxx_std_17)
+target_include_directories(drawer_screen_test PRIVATE "${components}/mod_loader/include" "${root}/.wasm3/source")
+target_link_libraries(drawer_screen_test PRIVATE m3)
+if(MSVC)
+    target_compile_options(drawer_screen_test PRIVATE /UNDEBUG)
+else()
+    target_compile_options(drawer_screen_test PRIVATE -UNDEBUG)
+endif()
+set(drawer_package "${CMAKE_CURRENT_BINARY_DIR}/drawer-screen.scmod")
+add_test(NAME package-drawer-screen COMMAND "${Python3_EXECUTABLE}" "${root}/tools/mod.py"
+    build "${root}/packages/drawer_screen/mod.cpp" -o "${drawer_package}")
+set_tests_properties(package-drawer-screen PROPERTIES FIXTURES_SETUP drawer_package)
+add_test(NAME drawer-screen COMMAND drawer_screen_test "${drawer_package}")
+set_tests_properties(drawer-screen PROPERTIES FIXTURES_REQUIRED drawer_package)

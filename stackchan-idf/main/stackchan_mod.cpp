@@ -10,6 +10,7 @@
 #include "stackchan_inputs.hpp"
 #include "stackchan_mod_installed.hpp"
 #include "stackchan_units.hpp"
+#include "stackchan_widgets.hpp"
 #include <M5Unified.h>
 #include <board/board.hpp>
 #include <cmath>
@@ -22,10 +23,11 @@
 #include <freertos/task.h>
 #include <nvs.h>
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
-#include "touch_console.hpp"
 #include "stackchan_usb_dock.hpp"
-#include <fcntl.h>
+#include "touch_console.hpp"
+#include <esp_heap_caps.h>
 #include <esp_rom_crc.h>
+#include <fcntl.h>
 #include <unistd.h>
 #endif
 
@@ -38,7 +40,7 @@ std::atomic<NetworkState> network{NetworkState::connecting};
 
 // A strip is small enough for internal RAM, independent of PSRAM or DMA availability.
 constexpr int width = 320, height = 240, rows = 30;
-std::array<uint16_t, width * rows> pixels;
+alignas(16) std::array<uint16_t, width * rows> pixels;
 struct InputEvent { uint32_t code, mainSession; };
 QueueHandle_t inputs;
 std::atomic<bool> modReady{false};
@@ -142,6 +144,8 @@ void renderTask(void* data) {
     int lastX = 0, lastY = 0;
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
     bool testPressed = false, releaseTap = false;
+    bool deferTap = false;
+    InputEvent deferredTap{};
     int testX = 0, testY = 0;
     int watchX = -1, watchY = -1, lastPixel = -1;
     uint16_t watchedPixel{};
@@ -149,6 +153,8 @@ void renderTask(void* data) {
     bool lastAppBar = false, lastDrawer = false;
     std::array<char, 41> lastTitle{};
 #endif
+    widgets::Display widgetDisplay;
+    uint16_t pressedWidget = 0;
     BlinkMotion blink;
     expression::Saccade saccade(esp_random(), ExpressionState::nowMs());
     static expression::BalloonLayout balloonFrame;
@@ -189,6 +195,11 @@ void renderTask(void* data) {
             } else if (xQueueReceive(testCoordinates, &command, 0) == pdTRUE) {
                 if (command.phase == TouchCommand::proof) {
                     proofRequested = true;
+                } else if (command.phase == TouchCommand::again) {
+                    if (deferredTap.mainSession && xQueueSend(inputs, &deferredTap, 0) == pdTRUE) {
+                        ESP_LOGI("ui-replay", "queued session=%lu", (unsigned long)deferredTap.mainSession);
+                        deferredTap = {};
+                    }
                 } else if (command.phase == TouchCommand::watch) {
                     watchX = command.x;
                     watchY = command.y;
@@ -196,9 +207,11 @@ void renderTask(void* data) {
                 } else {
                     testX = command.x;
                     testY = command.y;
-                    if (command.phase == TouchCommand::tap || command.phase == TouchCommand::down) {
+                    if (command.phase == TouchCommand::tap || command.phase == TouchCommand::down ||
+                        command.phase == TouchCommand::defer) {
                         testPressed = true;
-                        releaseTap = command.phase == TouchCommand::tap;
+                        releaseTap = command.phase != TouchCommand::down;
+                        deferTap = command.phase == TouchCommand::defer;
                     } else if (command.phase == TouchCommand::up) {
                         if (testPressed) { lastX = testX; lastY = testY; }
                         testPressed = false;
@@ -219,6 +232,7 @@ void renderTask(void* data) {
             lastY = y;
             if (pressed) drawer.touchMove(x,y);
             else {
+                pressedWidget = widgetDisplay.button(widgetDisplay.session(), x, y - 44);
                 const auto hit = drawer.touchBegin(x,y);
                 InputEvent input{hit.event,hit.mainSession};
                 if (hit.event && xQueueSend(inputs, &input, 0) != pdTRUE)
@@ -229,13 +243,29 @@ void renderTask(void* data) {
             if (touch.event || touch.actionId || !touch.consumed) {
                 uint32_t event = touch.event ? touch.event :
                     (touch.actionId ? SC_DRAWER_ACTION_BASE + touch.actionId : SC_TOUCH_ENDED);
+                if (widgetDisplay.session() && touch.mainSession == widgetDisplay.session() &&
+                    event >= SC_MAIN_TOUCH_BASE && event < SC_MAIN_TOUCH_BASE + (320u << 8)) {
+                    const auto button = widgetDisplay.button(touch.mainSession, lastX, lastY - 44);
+                    event = button && button == pressedWidget ? SC_WIDGET_TAP_BASE + button : 0;
+                }
                 InputEvent input{event,touch.mainSession};
-                if (xQueueSend(inputs, &input, 0) != pdTRUE) ESP_LOGW("stackchan", "UI event queue full");
+#if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
+                if (deferTap && event && input.mainSession) {
+                    deferredTap = input;
+                    ESP_LOGI("ui-replay", "held session=%lu", (unsigned long)input.mainSession);
+                } else
+#endif
+                    if (event && xQueueSend(inputs, &input, 0) != pdTRUE)
+                    ESP_LOGW("stackchan", "UI event queue full");
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
                 ESP_LOGI("ui-touch","release x=%d y=%d event=%lu",lastX,lastY,(unsigned long)event);
 #endif
             }
         }
+#if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
+        if (!down)
+            deferTap = false;
+#endif
         pressed = down;
         auto frame = scene.snapshot();
         auto menu = drawer.snapshot();
@@ -259,9 +289,33 @@ void renderTask(void* data) {
         const bool customReady = frame.avatar && frame.avatar->prepare(frame.emotion, frame.leftEye*eyelid,
             frame.rightEye*eyelid, mouth, avatarPalette, motion, ms-frame.avatarStart);
         display.startWrite();
-        for (int y=0; y<height; y+=rows) {
+        bool widgetFrame = false;
+        if (menu.mainSession && menu.widgetRevision) {
+            bool force = false;
+#if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
+            force = proofRequested || (lastPixel < 0 && watchY >= 44);
+#endif
+            auto flushWidgets = [&](expression::Surface band) {
+                expression::drawDrawerOverlay(band, menu);
+#if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
+                if (proofRequested)
+                    proofCrc = esp_rom_crc32_le(proofCrc, reinterpret_cast<const uint8_t*>(band.pixels),
+                                                band.width * band.height * 2);
+                if (watchX >= band.originX && watchX < band.originX + band.width && watchY >= band.originY &&
+                    watchY < band.originY + band.height)
+                    watchedPixel = band.pixels[(watchY - band.originY) * band.stride + watchX - band.originX];
+#endif
+                display.pushImage(band.originX, band.originY, band.width, band.height, band.pixels);
+            };
+            widgetFrame =
+                widgetDisplay.draw(drawer, menu, pixels.data(), sizeof(pixels), force, flushWidgets);
+        } else if (widgetDisplay.session())
+            widgetDisplay.reset();
+        const int endY = widgetFrame ? 44 : height;
+        for (int y = 0; y < endY; y += rows) {
+            const int stripHeight = std::min(rows, endY - y);
             pixels.fill(frame.secondary);
-            expression::Surface surface{pixels.data(),width,rows,width,0,y};
+            expression::Surface surface{pixels.data(), width, stripHeight, width, 0, y};
             expression::Palette palette{frame.primary,frame.secondary};
             if (customReady) frame.avatar->draw(surface);
             else expression::drawFaceDesign(surface, frame.design, frame.emotion, frame.leftEye * eyelid, frame.rightEye * eyelid,
@@ -273,20 +327,24 @@ void renderTask(void* data) {
                 expression::drawBalloon(surface, balloonFrame, palette);
             expression::drawDrawer(surface,menu);
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
-            if (proofRequested && y + rows > 44) {
+            if (proofRequested && y + stripHeight > 44) {
                 const int offset = std::max(0, 44 - y) * width;
-                proofCrc = esp_rom_crc32_le(proofCrc, reinterpret_cast<const uint8_t*>(pixels.data() + offset),
-                                            (width * rows - offset) * sizeof(uint16_t));
+                proofCrc =
+                    esp_rom_crc32_le(proofCrc, reinterpret_cast<const uint8_t*>(pixels.data() + offset),
+                                     (width * stripHeight - offset) * sizeof(uint16_t));
             }
-            if (watchY >= y && watchY < y + rows)
+            if (watchY >= y && watchY < y + stripHeight)
                 watchedPixel = pixels[(watchY - y) * width + watchX];
 #endif
-            display.pushImage(0, y, width, rows, pixels.data());
+            display.pushImage(0, y, width, stripHeight, pixels.data());
         }
         display.endWrite();
         bus.unlock();
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
         if (proofRequested) {
+            constexpr auto caps = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
+            ESP_LOGI("ui-heap", "free=%u largest=%u", unsigned(heap_caps_get_free_size(caps)),
+                     unsigned(heap_caps_get_largest_free_block(caps)));
             ESP_LOGI("ui-proof", "crc=%08x emotion=%u eyeL=%.9g eyeR=%.9g mouth=%.9g breath=%d hand=%s handMs=%u prop=%s propMs=%u effect=%s effectMs=%u bar=%d design=%u lx=%.9g ly=%.9g rx=%.9g ry=%.9g",
                      unsigned(proofCrc), unsigned(frame.emotion), frame.leftEye * eyelid, frame.rightEye * eyelid,
                      mouth, int(motion.breathOffset), frame.hand.key().empty() ? "-" : frame.hand.name.data(),

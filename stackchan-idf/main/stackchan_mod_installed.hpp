@@ -36,6 +36,8 @@ private:
     std::optional<std::chrono::steady_clock::time_point> timer_;
     std::optional<std::chrono::steady_clock::time_point> frameTimer_;
     uint16_t guestMiniApp_{};
+    uint32_t widgetTimerSession_{};
+    std::optional<std::chrono::steady_clock::time_point> widgetTimer_;
     uint32_t motionInterval_{};
     std::optional<std::chrono::steady_clock::time_point> motionTimer_;
     bool motionTick_{};

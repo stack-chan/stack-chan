@@ -1,4 +1,5 @@
-"""Follow the custom screen through its drawer, message timer, launcher, MiniApp and face."""
+"""Exercise tests/main_screen_fixture/mod.cpp through the drawer, launcher, MiniApp and face."""
+
 import argparse
 import serial
 from esptool.reset import HardReset

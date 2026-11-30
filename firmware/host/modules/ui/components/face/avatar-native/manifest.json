@@ -4,7 +4,8 @@
     "avatar-dsl/native": "./native",
     "avds-engine": "../../../../../../../core/expression/avds/avds-engine",
     "avds-render": "../../../../../../../core/expression/avds/avds-render",
-    "avds-outline": "./avds-outline"
+    "avds-outline": "../../../../../../../core/expression/avds/avds-outline",
+    "avds-raster": "../../../../../../../core/expression/avds/avds-raster"
   },
   "preload": ["avatar-dsl/native"]
 }

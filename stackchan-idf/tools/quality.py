@@ -19,7 +19,7 @@ CORE_AVDS = REPO / "core/expression/avds"
 CPP = {".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx"}
 HEADERS = {".h", ".hh", ".hpp", ".hxx"}
 # yxml is a vendored parser with an upstream license and retained source formatting.
-VENDORED = ROOT / "packages/podcast/xml"
+VENDORED = (ROOT / "packages/podcast/xml", CORE_AVDS / "vendor/freetype")
 RUFF = "0.17.6"
 ESP_LLVM = "19.1.2"
 SOFTAP_FIXTURE = ROOT / "tests/fixtures/wifi_softap"
@@ -74,7 +74,11 @@ def selection(base, whole):
         }
     result = {}
     for path in sorted(set(files)):
-        if not path.is_file() or path.suffix not in CPP | {".py"} or VENDORED in path.parents:
+        if (
+            not path.is_file()
+            or path.suffix not in CPP | {".py"}
+            or any(parent in path.parents for parent in VENDORED)
+        ):
             continue
         if whole or path in untracked:
             result[path] = []
@@ -322,7 +326,10 @@ def portable_command(path):
 def tidy_cpp(path, spans, tidy, database, native):
     if path.is_relative_to(CORE_AVDS):
         language, standard = ("c", "c11") if path.suffix in {".c", ".h"} else ("c++", "c++17")
-        cwd, flags = CORE_AVDS, ["-std=" + standard, "-x", language, *host_target_flags()]
+        cwd, flags = (
+            CORE_AVDS,
+            ["-std=" + standard, "-x", language, "-I" + str(CORE_AVDS), *host_target_flags()],
+        )
     elif is_hardware(path):
         cwd, flags = hardware_command(path, database)
     elif path in native and not is_guest(path):

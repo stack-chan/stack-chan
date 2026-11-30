@@ -1,14 +1,45 @@
 """Verify LCD transfer CRCs for the three original MOD-supplied AVDS presets."""
 import argparse
-from pathlib import Path
+import json
 import os
 import re
+import struct
 import subprocess
 import tempfile
 import time
 import zlib
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def check_presets(avds, exe, engine, tmp):
+    oracle = Path(tmp) / ("avds-vm.exe" if os.name == "nt" else "avds-vm")
+    subprocess.run(
+        ["gcc", "-I", avds, avds / "tests/native-engine.c", engine, "-lm", "-o", oracle],
+        check=True,
+    )
+    for name in ("default_face", "aokko_face", "omega_mouth"):
+        packet = (avds / "tests" / (name + ".golden")).read_bytes()
+        length, count = struct.unpack_from("<2I", packet)
+        context = packet[8:172]
+        bytecode = packet[172 : 172 + length]
+        source = ROOT / "packages/avatar_dsl" / (name + ".inc")
+        assert bytecode == bytes(map(int, re.findall(r"\d+", source.read_text()))), name
+        data = struct.pack("<3I", length, 50000, 96) + context + bytecode
+        result = json.loads(subprocess.check_output([oracle], input=data))
+        assert result["error"] == 0 and len(result["commands"]) == count, name
+        offset = 172 + length
+        for command in result["commands"]:
+            assert tuple(command) == struct.unpack_from("<8i", packet, offset), name
+            offset += 32
+        path = Path(tmp) / (name + ".avbc")
+        path.write_bytes(bytecode)
+        frame = subprocess.check_output([exe, path])
+        expected = b"".join(
+            struct.pack("<H", color) * n for n, color in struct.iter_unpack("<IH", packet[offset:])
+        )
+        assert len(frame) == 320 * 240 * 2 and frame == expected, name
 
 
 def expected():
@@ -16,7 +47,7 @@ def expected():
     avds = ROOT.parent / "core/expression/avds"
     with tempfile.TemporaryDirectory() as tmp:
         objects = []
-        for name in ["avds-engine", "avds-render"]:
+        for name in ["avds-engine", "avds-render", "avds-raster", "avds-raster-standalone"]:
             obj = Path(tmp) / (name + ".o")
             subprocess.run(
                 ["gcc", "-O2", "-ffp-contract=off", "-c", avds / (name + ".c"), "-o", obj],
@@ -42,12 +73,13 @@ def expected():
             check=True,
         )
         raw = subprocess.check_output([exe])
+        check_presets(avds, exe, objects[0], tmp)
         clipped = subprocess.check_output([exe, avds / "tests/clipped-rectangles.avbc"])
         assert len(clipped) == 320 * 240 * 2 and zlib.crc32(clipped) == 0x04DFFEC8
     size = 320*196*2
     assert len(raw) == size*3
     checksums = [zlib.crc32(raw[i:i+size]) for i in range(0,len(raw),size)]
-    assert checksums == [0x15649440, 0xE154B819, 0xE00D0A70]
+    assert checksums == [0x4FAC2222, 0x97572F6D, 0xA4111B61]
     return checksums
 
 

@@ -22,6 +22,7 @@ target_compile_features(installed_mod_test PRIVATE cxx_std_20)
 target_sources(installed_mod_test PRIVATE "${expression}/image_avatar.cpp" "${expression}/balloon.cpp" "${expression}/avatar.cpp"
     "${avds}/avds-engine.c" "${avds}/avds-render.c")
 target_include_directories(installed_mod_test PRIVATE "${avds}")
+target_sources(installed_mod_test PRIVATE "${avds}/avds-raster.c" "${avds}/avds-raster-standalone.c")
 target_include_directories(installed_mod_test PRIVATE "${root}/.dr_libs" "${root}/../firmware/vendor/stackchan-voice/include" ports "${root}/main"
     "${components}/mod_loader/include" "${components}/mod_host/include" "${components}/voice/include"
     "${components}/speech/include" "${components}/expression/include" "${components}/robot_io/include"

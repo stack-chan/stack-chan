@@ -9,6 +9,7 @@
 #include "avds-engine.h"
 #include "avds-render.h"
 #include "avds-outline.h"
+#include "avds-raster.h"
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -23,6 +24,7 @@
 typedef union { double alignment; uint8_t bytes[PocoOutlineByteLength(13,1)]; } AvdsOutline;
 typedef struct {
  AvdsProgram *program, *safe;
+ FT_Raster raster;
  AvdsVM vm;
  float state[AVDS_CONTEXT], context[AVDS_CONTEXT], safeContext[AVDS_CONTEXT], lastContext[AVDS_CONTEXT];
  int32_t commands[AVDS_COMMANDS][AVDS_STRIDE];
@@ -232,6 +234,44 @@ static void submitMarker(Poco poco, AvdsFaceState *state, uint8_t after,
  PocoDrawExternal(poco,rasterMarker,(uint8_t*)&marker,sizeof(marker),x,y,right-x,bottom-y);
 }
 #endif
+#if kCommodettoBitmapRGB565LE == kPocoPixelFormat
+typedef struct {
+ FT_Raster raster;
+ PocoOutline outline;
+ int x,y;
+ uint16_t color;
+} AvdsPocoBand;
+static void paintBand(Poco poco,uint8_t *refcon,PocoPixel *dst,PocoDimension w,PocoDimension h,uint8_t phase) {
+ AvdsPocoBand band;
+ memcpy(&band,refcon,sizeof(band));
+ FT_Vector *points=(FT_Vector *)(band.outline+1);
+ unsigned short count=band.outline->n_points;
+ unsigned short *contour=(unsigned short *)(points+count);
+ avds_raster_shape(band.raster,(AvdsRgb565Band){dst,band.x,band.y,w,h,poco->rowBytes/2},
+                   points,(unsigned char *)(contour+1),count,band.color);
+ band.y+=h;
+ memcpy(refcon,&band,sizeof(band));
+ (void)phase;
+}
+static void submitShape(Poco poco,FT_Raster raster,PocoOutline outline,uint16_t color,int dx,int dy) {
+#if (90 == kPocoRotation)
+ int tx=dx; dx=-dy; dy=tx;
+#elif (180 == kPocoRotation)
+ dx=-dx; dy=-dy;
+#elif (270 == kPocoRotation)
+ int tx=dx; dx=dy; dy=-tx;
+#endif
+ int x=outline->xMin+dx, y=outline->yMin+dy;
+ int right=x+outline->w, bottom=y+outline->h;
+ if (x<poco->x) x=poco->x;
+ if (y<poco->y) y=poco->y;
+ if (right>poco->xMax) right=poco->xMax;
+ if (bottom>poco->yMax) bottom=poco->yMax;
+ if (right<=x || bottom<=y) return;
+ AvdsPocoBand band={raster,outline,x-dx,y-dy,color};
+ PocoDrawExternal(poco,paintBand,(uint8_t *)&band,sizeof(band),x,y,right-x,bottom-y);
+}
+#endif
 static void drawAux(void *it, PiuView *view, PiuCoordinate x, PiuCoordinate y, PiuDimension w, PiuDimension h) {
  AvdsFace *self=it; AvdsFaceState *s=(*self)->engine;
  if (!s || s->disposed || !s->hasFrame) return;
@@ -260,7 +300,11 @@ static void drawAux(void *it, PiuView *view, PiuCoordinate x, PiuCoordinate y, P
    PocoDimension bw=p->bounds.w,bh=p->bounds.h;
    rotateCoordinatesAndDimensions(poco->width,poco->height,bx,by,bw,bh);
    o->xMin=bx; o->yMin=by; o->w=bw; o->h=bh; o->cboxValid=1;
+#if kCommodettoBitmapRGB565LE == kPocoPixelFormat
+   submitShape(poco,s->raster,o,(uint16_t)s->commands[p->command][7],x,y);
+#else
    PocoOutlineFill(poco,color(poco,(uint16_t)s->commands[p->command][7]),255,o,x,y);
+#endif
   }
   if (poco->stackDepth!=depth) PocoClipPop(poco);
  }
@@ -288,7 +332,7 @@ static void avatarUnbind(void *it, PiuApplication *app, PiuView *view) { avatarS
 static void avatarShown(void *it, PiuBoolean show) { PiuContentShown(it,show); avatarSync(it); }
 static void avatarDestroy(void *it) {
  AvdsFace s=it;
- if (s->engine) { avds_program_delete(s->engine->program); avds_program_delete(s->engine->safe); free(s->engine); faceAllocations--; }
+ if (s->engine) { avds_raster_close(s->engine->raster); avds_program_delete(s->engine->program); avds_program_delete(s->engine->safe); free(s->engine); faceAllocations--; }
 }
 static const PiuDispatchRecord dispatch={"AvatarNative",avatarBind,PiuContentCascade,avatarDraw,
  PiuContentFitHorizontally,PiuContentFitVertically,PiuContentHit,avatarIdle,PiuContentInvalidate,
@@ -313,6 +357,10 @@ void xs_avds_face_initialize(xsMachine *the) {
  if (memcmp(s->state,s->safeContext,3*sizeof(float))) xsRangeError("AVDS: fallback geometry");
  budgets(the,xsArg(4),xsArg(5),&s->instructions,&s->draws);
  AvdsError e; s->safe=readProgram(the,xsArg(1),&e); if (!s->safe) xsUnknownError("AVDS: invalid safe program");
+#if kCommodettoBitmapRGB565LE == kPocoPixelFormat
+ s->raster=avds_raster_open(PocoOutlineFTMemory());
+ if (!s->raster) xsUnknownError("AVDS: raster memory");
+#endif
  s->program=readProgram(the,xsArg(0),&s->error);
  if (s->error) s->failures++;
  s->enabled=1; s->stateBreath=xsmcToBoolean(xsArg(6)); evaluate(self); avatarSync(self);

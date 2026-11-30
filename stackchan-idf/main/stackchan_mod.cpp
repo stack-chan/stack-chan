@@ -374,6 +374,8 @@ void renderTask(void* data) {
                     event >= SC_MAIN_TOUCH_BASE && event < SC_MAIN_TOUCH_BASE + (320u << 8)) {
                     event = !scrolled && releasedButton ? SC_WIDGET_TAP_BASE + releasedButton : 0;
                 }
+                if (widgetDisplay.deferPasswordSubmit(touch.mainSession, event))
+                    event = 0;
                 InputEvent input{event,touch.mainSession};
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
                 if (deferTap && event && input.mainSession) {
@@ -490,6 +492,11 @@ void renderTask(void* data) {
             previous = solid ? int32_t(frame.secondary) : -1;
         }
         display.endWrite();
+        if (const auto event = widgetDisplay.completedPasswordSubmit()) {
+            InputEvent input{event, widgetDisplay.session()};
+            if (xQueueSend(inputs, &input, 0) == pdTRUE)
+                widgetDisplay.acknowledgePasswordSubmit();
+        }
         bus.unlock();
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
         if (edgeMode != 2) {

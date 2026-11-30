@@ -1,5 +1,6 @@
 #include "stackchan_widgets.hpp"
 #include "stackchan_lvgl.hpp"
+#include "stackchan_password_keys.hpp"
 #include "stackchan_widget_font.hpp"
 #include "stackchan_widget_round_rect.hpp"
 #include "stackchan_widget_slider.hpp"
@@ -60,9 +61,11 @@ struct Display::Projection {
     expression::WidgetTree tree{};
     expression::DrawerModel* model{};
     lv_obj_t *field{}, *keyboard{};
+    PasswordKeys passwordKeys;
     lv_indev_t* pointer{};
     lv_point_t keyPoint{};
     uint16_t keyNode{};
+    uint32_t submitEvent{};
     bool keyDown{}, keyCaptured{}, keyReady{};
     unsigned used{};
     int scrollX{}, scrollY{};
@@ -197,12 +200,17 @@ struct Display::Projection {
                 pointer = lv_indev_create();
                 if (!field || !keyboard || !pointer)
                     return false;
-                lv_obj_set_size(field, n.bounds.width, 26);
+                lv_obj_remove_style_all(keyboard);
+                lv_obj_remove_style_all(field);
+                lv_obj_set_style_bg_color(field, lv_color_white(), 0);
+                lv_obj_set_style_bg_opa(field, LV_OPA_COVER, 0);
+                lv_obj_set_style_text_color(field, lv_color_black(), 0);
+                lv_obj_set_pos(field, 12, 0);
                 lv_obj_set_style_text_font(field, widgetFont(), LV_PART_MAIN);
-                lv_obj_set_style_text_font(keyboard, widgetFont(), LV_PART_ITEMS);
                 lv_textarea_set_one_line(field, true);
+                lv_obj_set_size(field, n.bounds.width - 24, 20);
                 lv_textarea_set_password_mode(field, true);
-                lv_textarea_set_password_show_time(field, 0);
+                lv_textarea_set_password_show_time(field, 500);
                 lv_textarea_set_password_bullet(field, "*");
                 static constexpr auto printable = [] {
                     std::array<char, 96> chars{};
@@ -212,9 +220,10 @@ struct Display::Projection {
                 }();
                 lv_textarea_set_accepted_chars(field, printable.data());
                 lv_textarea_set_max_length(field, 64);
-                lv_obj_align(keyboard, LV_ALIGN_TOP_LEFT, 0, 26);
-                lv_obj_set_size(keyboard, n.bounds.width, n.bounds.height - 26);
+                lv_obj_align(keyboard, LV_ALIGN_TOP_LEFT, 0, 24);
+                lv_obj_set_size(keyboard, n.bounds.width, n.bounds.height - 24);
                 lv_keyboard_set_textarea(keyboard, field);
+                passwordKeys.mount(keyboard, field);
                 lv_indev_set_type(pointer, LV_INDEV_TYPE_POINTER);
                 lv_indev_set_display(pointer, display);
                 lv_indev_set_mode(pointer, LV_INDEV_MODE_EVENT);
@@ -441,6 +450,25 @@ bool Display::keyboardPointer(bool down, int x, int y, bool enabled, uint16_t& c
     }
     return true;
 }
+bool Display::deferPasswordSubmit(uint32_t owner, uint32_t event) {
+    if (!view_ || !view_->keyNode || view_->session != owner)
+        return false;
+    const auto confirm = view_->tree.nodes[view_->keyNode - 1].color;
+    if (event != SC_WIDGET_TAP_BASE + view_->keyNode && (!confirm || event != SC_WIDGET_TAP_BASE + confirm))
+        return false;
+    if (!view_->submitEvent && !view_->passwordKeys.dismissed()) {
+        view_->submitEvent = event;
+        view_->passwordKeys.dismiss();
+    }
+    return true;
+}
+uint32_t Display::completedPasswordSubmit() const {
+    return view_ && view_->passwordKeys.dismissed() ? view_->submitEvent : 0;
+}
+void Display::acknowledgePasswordSubmit() {
+    if (view_)
+        view_->submitEvent = 0;
+}
 bool Display::draw(expression::DrawerModel& model, const expression::DrawerSnapshot& screen, uint16_t* pixels,
                    size_t bytes, bool invalidate, void* output, Flush flush) {
     const bool launcher = screen.screen == expression::ScreenKind::launcher;
@@ -483,6 +511,7 @@ bool Display::draw(expression::DrawerModel& model, const expression::DrawerSnaps
         }
         v.revision = screen.widgetRevision;
     }
+    v.passwordKeys.tick();
     if (invalidate || v.drawerEdge != screen.drawerEdge)
         lv_obj_invalidate(v.root);
     v.drawerEdge = screen.drawerEdge;

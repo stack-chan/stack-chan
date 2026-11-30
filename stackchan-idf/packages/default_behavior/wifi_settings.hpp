@@ -204,17 +204,37 @@ class WifiSettings {
             } else if (page_ == Page::list)
                 r = list(v, i, n);
             else if (page_ == Page::password) {
-                if (n == 3)
-                    r = button(v, {}, {280, 0, 40, 40}, primary_, "check");
-                else if (n == 4)
+                if (n == 3) {
+                    auto check = v.actionButton({}, {280, 0, 40, 40},
+                                                MainScreenHandle::ButtonAppearance::plain, 0x2125, "check");
+                    if (check.isErr())
+                        return Status::err(check.error());
+                    primary_ = check.value();
+                } else if (n == 4)
                     r = Status::ok({});
                 else if (n == 5) {
-                    unsigned len = 0;
-                    while (len < 32 && selectedAp_.name[len])
+                    char name[33]{};
+                    unsigned len = 0, characters = 0, clipped = 0;
+                    while (len < 32 && selectedAp_.name[len]) {
+                        auto c = static_cast<unsigned char>(selectedAp_.name[len]);
+                        if ((c & 0xc0) != 0x80) {
+                            if (characters == 27)
+                                clipped = len;
+                            characters += c >= 0xf0 ? 2 : 1;
+                        }
+                        name[len] = selectedAp_.name[len];
                         ++len;
-                    r = label(v, {}, {12, 40, 296, 12}, {selectedAp_.name, len});
+                    }
+                    if (characters > 30) {
+                        len = clipped;
+                        for (unsigned j = 0; j < 3; ++j)
+                            name[len++] = '.';
+                    }
+                    r = v.leftLabel({}, {12, 40, 296, 12}, {name, len}, 0xbe19).map([](WidgetHandle) {
+                        return Unit{};
+                    });
                 } else {
-                    auto field = v.passwordKeyboard({}, {0, 52, 320, 188});
+                    auto field = v.passwordKeyboard({}, {0, 52, 320, 188}, primary_);
                     if (field.isErr())
                         return Status::err(field.error());
                     keyboard_ = field.value();

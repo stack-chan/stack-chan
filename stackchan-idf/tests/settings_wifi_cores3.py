@@ -60,7 +60,7 @@ def choose(c, index, count):
         visible = int(state[1])
         if 126 <= visible < 240:
             tap(c, 160, visible)
-            time.sleep(0.55)
+            time.sleep(1.15)
             c.send("wftst 1 0")
             c.wait("ui-wifi-fixture: visible=-1 password=1")
             return
@@ -77,9 +77,10 @@ def submit(c, secret):
     # The lab fixture uses lowercase letters in the first QWERTY row.
     keys = "qwertyuiop"
     for ch in secret:
-        x = round((7 + keys.index(ch) * 4) * 320 / 52)
-        c.send(f"tap {x} 98")
-        time.sleep(0.18)
+        x = 20 + 31 * keys.index(ch)
+        for _ in range(2):
+            c.send(f"tap {x} 98")
+            time.sleep(0.55)
     tap(c, 298, 20)
 
 

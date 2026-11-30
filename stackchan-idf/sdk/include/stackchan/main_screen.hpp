@@ -77,8 +77,11 @@ struct MainScreenHandle {
         detail::copy(item.text, caption.data, caption.size);
         return detail::write(SC_WIDGET_LABEL, item);
     }
-    Result<WidgetHandle> passwordKeyboard(WidgetHandle parent, WidgetRect bounds) const {
-        return createNode(parent, bounds, SC_WIDGET_PASSWORD, 0, {});
+    Result<WidgetHandle> passwordKeyboard(WidgetHandle parent, WidgetRect bounds,
+                                          WidgetHandle confirm = {}) const {
+        if (confirm.id && confirm.session != session)
+            return Result<WidgetHandle>::err(SC_INVALID);
+        return createNode(parent, bounds, SC_WIDGET_PASSWORD, confirm.id, {});
     }
     Result<WidgetHandle> slider(WidgetHandle parent, WidgetRect bounds, uint16_t percent) const {
         return createNode(parent, bounds, SC_WIDGET_SLIDER, percent, {});

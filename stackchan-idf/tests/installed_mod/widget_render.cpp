@@ -1,12 +1,16 @@
 #include "../../sdk/include/stackchan/timezone.hpp"
+#include "stackchan_password_keys.hpp"
 #include "stackchan_widgets.hpp"
 #include "ui_font_samples.hpp"
 #include <algorithm>
 #include <array>
 #include <cassert>
+#include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
+#include <thread>
+#include <vector>
 #include <zlib.h>
 using namespace stackchan;
 
@@ -17,8 +21,10 @@ void settingsFrame(const char* path, const char* locale, const char* output) {
     assert(model.setMain(screen));
     std::ifstream input(path, std::ios::binary);
     sc_widget node;
+    bool password = false;
     while (input.read(reinterpret_cast<char*>(&node), sizeof(node))) {
         const auto id = node.id;
+        password |= node.kind == SC_WIDGET_PASSWORD;
         node.session = screen.handle;
         node.id = 0;
         assert(model.createWidget(node) == SC_OK && node.id == id);
@@ -32,6 +38,10 @@ void settingsFrame(const char* path, const char* locale, const char* output) {
             std::copy_n(s.pixels + y * s.stride, s.width, lcd.data() + (s.originY + y) * 320 + s.originX);
     };
     assert(display.draw(model, model.snapshot(), scratch.data(), sizeof(scratch), true, flush));
+    if (password) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(980));
+        assert(display.draw(model, model.snapshot(), scratch.data(), sizeof(scratch), false, flush));
+    }
     std::ofstream file(output, std::ios::binary);
     file.write(reinterpret_cast<const char*>(lcd.data()), sizeof(lcd));
     assert(file.good());
@@ -118,8 +128,8 @@ void widgetRenderContract() {
     expression::DrawerModel drawer;
     constexpr int64_t utc = 1704139200; // 2024-01-01 20:00 UTC
     auto checkClock = [&](const char* id, int hour, int minute) {
-        auto city = timezone::index(id, std::strlen(id));
-        const auto wall = timezone::clock(utc, timezone::cities[city].minutes);
+        auto city = stackchan::timezone::index(id, std::strlen(id));
+        const auto wall = stackchan::timezone::clock(utc, stackchan::timezone::cities[city].minutes);
         drawer.setStatus(wall.hour, wall.minute, 60);
         const auto status = drawer.snapshot();
         assert(status.hour == hour && status.minute == minute);
@@ -128,7 +138,7 @@ void widgetRenderContract() {
     checkClock("honolulu", 10, 0);
     checkClock("london", 20, 0);
     checkClock("unrecognized", 5, 0);
-    assert(timezone::clock(0, 330).hour == -1);
+    assert(stackchan::timezone::clock(0, 330).hour == -1);
     widgets::Display display;
     std::array<uint16_t, 320 * 30> scratch;
     std::array<uint16_t, 320 * 196> lcd{};
@@ -291,35 +301,137 @@ void widgetRenderContract() {
     }
     drawer.closeMain(screen.handle);
     assert(drawer.setMain(screen));
-    auto key = add(SC_WIDGET_PASSWORD, 0, {0, 56, 320, 140}, 0, "");
-    assert(display.draw(drawer, drawer.snapshot(), scratch.data(), sizeof(scratch), false, flush));
+    const auto submit = add(SC_WIDGET_PLAIN_BUTTON, 0, {260, 185, 40, 10}, 0x2125, "");
+    auto key = add(SC_WIDGET_PASSWORD, 0, {0, 0, 320, 188}, submit.id, "");
+    auto draw = [&] {
+        assert(display.draw(drawer, drawer.snapshot(), scratch.data(), sizeof(scratch), false, flush));
+    };
+    auto settle = [&](unsigned ms) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+        draw();
+    };
+    auto checkKeys = [&](uint32_t expected, bool expanded = false) {
+        std::vector<uint16_t> keys(lcd.begin() + 24 * 320, lcd.begin() + 188 * 320);
+        for (int row = 0; row < 3; ++row) {
+            const int width = expanded ? 40 : 28;
+            for (int col = 0; col < (row == 1 ? 9 : 10); ++col) {
+                const int left = (row == 1 ? 22 : 6) + (expanded ? 3 : 0) + col * (width + 3);
+                for (int y = 7 + row * 40; y < 37 + row * 40; ++y) {
+                    int x = std::clamp(left + 2, 0, 320), end = std::clamp(left + width - 2, 0, 320);
+                    std::fill(keys.begin() + 320 * y + x, keys.begin() + 320 * y + end, 0);
+                }
+            }
+        }
+        if (!expanded)
+            for (int y = 127; y < 157; ++y)
+                std::fill(keys.begin() + 320 * y + 275, keys.begin() + 320 * y + 311, 0);
+        auto actual = crc32(0, reinterpret_cast<const Bytef*>(keys.data()), keys.size() * sizeof(uint16_t));
+        std::printf("XS keyboard non-text pixels expected=%08x got=%08lx\n", expected, actual);
+        assert(actual == expected);
+    };
     auto press = [&](int x, int y) {
         uint16_t ready{};
         assert(display.keyboardPointer(true, x, y, true, ready));
         assert(display.keyboardPointer(false, x, y, true, ready));
+        draw();
         return ready;
     };
-    press(45, 94);
+    auto enterFirst = [&] {
+        assert(!press(20, 46));
+        settle(205);
+        assert(!press(25, 46));
+        settle(205);
+    };
     char privateText[65]{};
-    assert(drawer.takePassword(screen.handle, key.id, privateText) && privateText[0] && !privateText[1]);
-    assert(display.draw(drawer, drawer.snapshot(), scratch.data(), sizeof(scratch), false, flush));
-    const auto typed = lcd;
+    draw();
+    // Row coordinates captured by seeking the original XS timeline on a 320x240 display.
+    constexpr int positions[][5] = {
+        {0, 244, 448, 652, 856},  {55, 172, 376, 580, 784}, {110, 121, 325, 529, 733},
+        {165, 90, 294, 498, 702}, {220, 80, 284, 488, 692}, {250, 80, 284, 488, 692},
+        {360, 80, 161, 365, 569}, {470, 80, 120, 324, 528}, {500, 80, 120, 324, 528},
+        {610, 80, 120, 201, 405}, {720, 80, 120, 160, 364}, {750, 80, 120, 160, 364},
+        {860, 80, 120, 160, 241}, {970, 80, 120, 160, 200}};
+    for (const auto& at : positions)
+        for (unsigned row = 0; row < 4; ++row)
+            assert(80 + 40 * int(row) + widgets::PasswordKeys::rowOffset(row, at[0], 164) == at[1 + row]);
+    const int top = 0;
+    auto field = [&] {
+        return std::vector<uint16_t>(lcd.begin() + top * 320, lcd.begin() + (top + 20) * 320);
+    };
+    settle(1000);
+    checkKeys(0xcddc99e5);
+    const auto blank = field();
+    // Stable key interiors and separators sampled from the original XS password screen.
+    for (int row = 0; row < 3; ++row) {
+        int left = row == 1 ? 22 : 6;
+        for (int col = 0; col < (row == 1 ? 9 : 10); ++col) {
+            int x = left + 31 * col, y = 28 + 40 * row;
+            assert(lcd[(y + 4) * 320 + x + 5] == 0xdedb);
+            assert(lcd[(y + 4) * 320 + x + 28] == 0x5acb);
+        }
+    }
+    for (int x : {12, 55, 236, 279})
+        assert(lcd[154 * 320 + x] == 0x9cd3);
+    assert(lcd[154 * 320 + 110] == 0xdedb);
+    enterFirst();
+    assert(drawer.takePassword(screen.handle, key.id, privateText) && std::string(privateText) == "q");
+    const auto revealed = field();
+    settle(330);
+    const auto masked = field();
+    assert(revealed != blank && masked != revealed && masked != blank);
+    press(250, 166);
+    assert(field() == blank);
+    press(26, 166);
+    checkKeys(0x6ac22143);
+    enterFirst();
+    assert(drawer.takePassword(screen.handle, key.id, privateText) && std::string(privateText) == "Q");
+    settle(330);
+    assert(field() == masked);
+    press(74, 166);
+    checkKeys(0x879d7232);
+    enterFirst();
+    press(160, 166);
+    press(250, 166);
+    assert(drawer.takePassword(screen.handle, key.id, privateText) && std::string(privateText) == "Q1");
+    press(20, 46);
+    settle(205);
+    assert(!press(292, 166));
+    settle(205);
+    assert(press(292, 166) == key.id);
+    press(74, 166);
+    for (int i = 0; i < 10; ++i) {
+        const int x = 20 + 31 * i;
+        press(x, 46);
+        settle(205);
+        if (!i)
+            checkKeys(0xcc52318d, true);
+        press(x, 46);
+        settle(205);
+    }
+    assert(drawer.takePassword(screen.handle, key.id, privateText) &&
+           std::string(privateText) == "Q1qwertyuiop");
+    const auto done = SC_WIDGET_TAP_BASE + submit.id;
+    assert(!display.deferPasswordSubmit(screen.handle + 1, done));
+    assert(display.deferPasswordSubmit(screen.handle, done));
+    assert(display.deferPasswordSubmit(screen.handle, SC_WIDGET_TAP_BASE + key.id));
+    settle(475);
+    assert(!display.completedPasswordSubmit());
+    settle(525);
+    assert(display.completedPasswordSubmit() == uint32_t(done));
+    display.acknowledgePasswordSubmit();
+    assert(display.deferPasswordSubmit(screen.handle, done));
+    assert(!display.completedPasswordSubmit());
     drawer.closeMain(screen.handle);
     assert(!drawer.takePassword(screen.handle, key.id, privateText));
     assert(drawer.setMain(screen));
-    key = add(SC_WIDGET_PASSWORD, 0, {0, 56, 320, 140}, 0, "");
-    assert(display.draw(drawer, drawer.snapshot(), scratch.data(), sizeof(scratch), false, flush));
-    press(76, 94);
-    assert(display.draw(drawer, drawer.snapshot(), scratch.data(), sizeof(scratch), false, flush));
-    assert(std::equal(typed.begin() + 320 * 56, typed.begin() + 320 * 82, lcd.begin() + 320 * 56));
-    assert(press(297, 181) == key.id);
-    assert(drawer.takePassword(screen.handle, key.id, privateText) && privateText[0] == 'w');
+    key = add(SC_WIDGET_PASSWORD, 0, {0, 0, 320, 188}, 0, "");
+    draw();
+    settle(200);
+    assert(display.deferPasswordSubmit(screen.handle, SC_WIDGET_TAP_BASE + key.id));
     drawer.closeMain(screen.handle);
     assert(drawer.setMain(screen));
-    key = add(SC_WIDGET_PASSWORD, 0, {0, 56, 320, 140}, 0, "");
-    assert(display.draw(drawer, drawer.snapshot(), scratch.data(), sizeof(scratch), false, flush));
-    for (unsigned i = 0; i < 10; ++i)
-        press(((7 + 4 * i) * 320 + 26) / 52, 94);
-    assert(drawer.takePassword(screen.handle, key.id, privateText) &&
-           !std::strcmp(privateText, "qwertyuiop"));
+    add(SC_WIDGET_CONTAINER, 0, {0, 0, 320, 188}, 0, "");
+    draw();
+    settle(300);
+    assert(!display.completedPasswordSubmit());
 }

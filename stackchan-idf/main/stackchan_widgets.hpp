@@ -23,6 +23,9 @@ class Display {
     enum class Drag : uint8_t { begin, move, end };
     uint32_t slide(Drag, int x, int y, bool enabled);
     bool keyboardPointer(bool down, int x, int y, bool enabled, uint16_t& confirm);
+    bool deferPasswordSubmit(uint32_t session, uint32_t event);
+    uint32_t completedPasswordSubmit() const;
+    void acknowledgePasswordSubmit();
     uint16_t button(uint32_t session, int x, int y) const;
     uint16_t buttonPointer(Drag phase, int x, int y, bool enabled);
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE

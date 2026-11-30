@@ -624,7 +624,8 @@ int32_t DrawerModel::createWidget(sc_widget& n) {
     if (!widgets_)
         return SC_LIMIT;
     if (n.kind == SC_WIDGET_PASSWORD) {
-        if (password_ || n.bounds.width < 160 || n.bounds.height < 90)
+        if (password_ || n.bounds.width < 160 || n.bounds.height < 90 || n.color > count ||
+            (n.color && !sc_widget_is_button(widgets_->nodes[n.color - 1].kind)))
             return SC_INVALID;
         password_.reset(new (std::nothrow) Password);
         if (!password_)

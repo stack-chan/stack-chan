@@ -26,7 +26,7 @@ bash stackchan-idf/tests/formal/verify.sh controls
 
 The first command runs the production checks and native replay. At the sync commit it exits 1 for the finding below. Exit 0 means all properties passed. A solver error or disagreement with the native replay requires investigation. Both commands print a fresh evidence directory with full logs. Set `TMPDIR` to an existing persistent directory to retain evidence across OS restarts.
 
-The control command mutates temporary copies and exits 0 only after observing the five named violations. Run the production check again after the controls. Production sources remain intact.
+The control command mutates temporary copies and exits 0 only after observing each named violation. Run the production check again after the controls.
 
 ## What the checks cover
 
@@ -38,6 +38,7 @@ The original resource checks come from `65c1d4fb`. The screen check was exercise
 | Camera frame | `stackchan-idf/sdk/include/stackchan/mod.hpp`, `Camera::capture` and `Frame::close` | One captured token. The first release may succeed or fail before taking effect. Failure must retain the token for one retry. After success, closing again must send no release. |
 | Scope rollback | Same SDK header, `ModScope<1>::acquire`, `own`, `close` | Two attempted acquisitions, one slot. A failed acquisition leaves no extra live resource, preserves the earlier lease, and repeated close does not release it twice. |
 | Closed scope | Same functions | The model can close the scope between acquisitions. Check the candidate contract that a successful acquisition returns a live resource. The native replay uses the public API and a real Linux file descriptor. |
+| RFID overwrite | `host/drivers/rfid/type2.hpp`, `writeTestUri` | A writable Type 2 tag starts with one text record. Any one four-byte page write can fail before taking effect or lose its acknowledgment after taking effect. Readers can see the old record, an empty NDEF, or the complete URI. A retry with working I/O must publish the complete URI. The model assumes atomic page writes. |
 | Replacement screen | `main/main_event.hpp` routes the same owner-tagged events as `InstalledMod::touchEnded`. SDK `setMain`, `close`, `dispatch` and `setText` run their production implementations. | Close and reopen, retry one failed open, then deliver three touch, button or timer events from either session. A current-screen query or text write can fail. Stale events must leave the new callbacks and text unchanged. Current events must reach the correct callback, including when its write fails. |
 
 ESBMC checks serialized calls. The loop unwind bounds are 330 for the audio guest and 4 for the camera and scope harnesses. The audio and camera harnesses substitute the host ABI at `stackchan_call`; the capacity and closed-scope checks execute the SDK scope itself with user-provided resource callbacks. These checks do not establish FreeRTOS interleaving safety, driver timing, or recovery from a device failure that takes effect before returning an error.

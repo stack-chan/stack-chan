@@ -43,6 +43,7 @@ case "${1:-check}" in
         check audio audio_preview.cpp 330 || exit $?
         check camera camera_frame.cpp 4 || exit $?
         check rollback scope.cpp 4 || exit $?
+        check rfid rfid_write.cpp 34 || exit $?
         check screen screen_session.cpp 4 || exit $?
         check late-acquire scope.cpp 4 -DCHECK_LATE_ACQUIRE || status=$?
         "${CXX:-c++}" -std=c++17 -Wno-attributes -I "$project/sdk/include" \
@@ -60,10 +61,12 @@ case "${1:-check}" in
         clean=$project
         scratch=$(mktemp -d)
         trap 'rm -rf -- "$scratch"' EXIT
-        project=$scratch
+        project=$scratch/stackchan-idf
         mkdir -p "$project/packages/default_behavior" "$project/sdk" "$project/tests" "$project/main"
         cp "$clean/main/main_event.hpp" "$project/main/"
         cp -R "$clean/sdk/include" "$project/sdk/"
+        mkdir -p "$scratch/host/drivers/rfid"
+        cp "$clean/../host/drivers/rfid/type2.hpp" "$scratch/host/drivers/rfid/"
         cp -R "$here" "$project/tests/formal"
         header=packages/default_behavior/volume_settings.hpp
         cp "$clean/$header" "$project/$header"
@@ -76,6 +79,7 @@ edits = [
     ("packages/default_behavior/volume_settings.hpp", "if (playing_)\n            ctx.audio.speaker.runtime.abortPlayback();", "ctx.audio.speaker.runtime.abortPlayback();"),
     ("sdk/include/stackchan/mod.hpp", "if (status.isOk()) info.token = 0;", "info.token = 0;"),
     ("sdk/include/stackchan/mod.hpp", "            cleanup(opened.value());", "            /* rollback omitted */"),
+    ("../host/drivers/rfid/type2.hpp", "if (!tag.writePage(4, empty))", "if (false)"),
 ]
 for filename, old, new in edits:
     path = root / filename
@@ -96,6 +100,7 @@ PY
         expect_violation audio-control 'Conversation can still record' audio_preview.cpp 330
         expect_violation camera-control 'Failed close must retain' camera_frame.cpp 4
         expect_violation rollback-control '!second.live' scope.cpp 4
+        expect_violation rfid-control 'previous || empty || completeUri' rfid_write.cpp 34
         for event in touch timer 'pixel scroll' 'slider release'; do
             python3 - "$clean/main/main_event.hpp" "$project/main/main_event.hpp" "$event" <<'PY'
 from pathlib import Path
@@ -115,7 +120,7 @@ target.write_text(text.replace(old, changed))
 PY
             expect_violation "screen-$event-control" "Stale $event reached replacement" screen_session.cpp 4
         done
-        echo 'Detected all seven injected defects.'
+        echo 'Detected all eight injected defects.'
         ;;
     *) echo "Usage: $0 [check|controls]" >&2; exit 2 ;;
 esac

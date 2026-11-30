@@ -1,0 +1,24 @@
+#pragma once
+#include "mod.hpp"
+#include "koe_abi.h"
+
+namespace stackchan::voice {
+class StackchanVoice {
+public:
+    Status setKoe(Text text, uint16_t speed = 100, bool cute = false) const {
+        if (!text.data || !text.size || text.size > SC_KOE_MAX_TEXT) return Status::err(SC_INVALID);
+        struct Packet { sc_koe_options options; char text[SC_KOE_MAX_TEXT]; };
+        Packet packet;
+        packet.options = {speed, uint8_t(cute), 0};
+        detail::copy(packet.text, text.data, text.size);
+        auto code = stackchan_call(SC_KOE_START, &packet, sizeof(packet.options) + text.size);
+        return code == SC_OK ? Status::ok({}) : Status::err(static_cast<sc_status>(code));
+    }
+    Result<uint32_t> read(MonoPcm<SC_KOE_FRAME>& frame) const {
+        frame.sampleRate = SC_KOE_RATE;
+        auto n = stackchan_call(SC_KOE_READ, frame.samples, sizeof(frame.samples));
+        return n < 0 ? Result<uint32_t>::err(static_cast<sc_status>(n)) : Result<uint32_t>::ok(n);
+    }
+    void close() const { stackchan_call(SC_KOE_CLOSE, nullptr, 0); }
+};
+}

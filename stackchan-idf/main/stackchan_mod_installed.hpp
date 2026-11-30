@@ -5,6 +5,7 @@
 #include "stackchan/drawer_model.hpp"
 #include <chrono>
 #include <memory>
+#include "stackchan_koe.hpp"
 
 class InstalledMod {
 public:
@@ -29,6 +30,7 @@ private:
     ModHttpStream http_;
     std::unique_ptr<int16_t[]> pcmScratch_;
     size_t pcmCapacity_{};
+    KoeSynth koe_;
     std::optional<std::chrono::steady_clock::time_point> timer_;
     std::optional<std::chrono::steady_clock::time_point> frameTimer_;
     uint16_t guestMiniApp_{};

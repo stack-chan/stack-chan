@@ -156,6 +156,7 @@ void InstalledMod::release() {
     motionTimer_.reset();
     motionInterval_=0;
     motionTick_=false;
+    koe_.close();
     frameTimer_.reset();
     guestMiniApp_ = 0;
     disposeRequested_ = false;
@@ -296,6 +297,12 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
     case SC_INPUT_CAPS: case SC_INPUT_LISTEN: case SC_INPUT_RUN:
     case SC_INPUT_CONFIGURE_PANEL: case SC_INPUT_PANEL_SAMPLE: case SC_INPUT_NEXT: case SC_INPUT_TEST_COUNTS:
         return ctx_.inputDevices ? ctx_.inputDevices->call(op, data, size) : SC_UNAVAILABLE;
+    case SC_KOE_START: return koe_.start(data, size);
+    case SC_KOE_READ: return koe_.read(data, size);
+    case SC_KOE_CLOSE:
+        if (size) return SC_INVALID;
+        koe_.close();
+        return SC_OK;
     case SC_HAND: return ctx_.ui.setHandAnimation(text) ? SC_OK : SC_INVALID;
     case SC_PROP: return ctx_.ui.playHandProp(text) ? SC_OK : SC_INVALID;
     case SC_EFFECT: return ctx_.ui.addEffect(text) ? SC_OK : SC_INVALID;

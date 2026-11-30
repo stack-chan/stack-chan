@@ -125,7 +125,7 @@ Status start(StackchanContext &ctx) {
     timing = {};
     outcome = SC_OK;
     pipeline = new (pipelineStorage) Pipeline(Pipeline::create(
-        {ctx.audio.microphone, ctx.audio.speaker, backend, {375, 12000}, false, history.view(), {}}));
+        {ctx.audio.microphone, ctx.audio.speaker, backend, {750, 24000}, false, history.view(), {}}));
     auto volume = pipeline->setVolume(.75f);
     if (volume.isErr())
         return volume;

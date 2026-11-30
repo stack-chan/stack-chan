@@ -4,6 +4,7 @@
 #include "stackchan_mod_http.hpp"
 #include "stackchan/drawer_model.hpp"
 #include <chrono>
+#include <memory>
 
 class InstalledMod {
 public:
@@ -26,6 +27,8 @@ private:
     struct RegisteredAvatar { std::array<char, 40> name{}; std::shared_ptr<stackchan::expression::Avatar> avatar; };
     std::array<RegisteredAvatar, 4> avatars_{};
     ModHttpStream http_;
+    std::unique_ptr<int16_t[]> pcmScratch_;
+    size_t pcmCapacity_{};
     std::optional<std::chrono::steady_clock::time_point> timer_;
     std::optional<std::chrono::steady_clock::time_point> frameTimer_;
     uint16_t guestMiniApp_{};

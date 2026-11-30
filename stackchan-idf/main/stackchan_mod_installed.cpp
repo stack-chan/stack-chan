@@ -158,6 +158,8 @@ void InstalledMod::release() {
     if (audioOwned_) ctx_.audio.speaker.runtime.release();
     if (torqueOwned_) ctx_.motion->setTorque(false);
     if (lightsOwned_) ctx_.lighting->lightOff("head");
+    pcmScratch_.reset();
+    pcmCapacity_ = 0;
     audioOwned_ = torqueOwned_ = lightsOwned_ = false;
     ctx_.ui.reset();
     avatars_ = {};
@@ -202,16 +204,20 @@ int32_t InstalledMod::transfer(bool record, uint8_t* data, uint32_t size) {
     std::memcpy(&header, data, sizeof(header));
     size_t count = (size - sizeof(header)) / sizeof(int16_t);
     // A guest may place the header or samples at any byte offset.
-    std::unique_ptr<int16_t[]> pcm(new (std::nothrow) int16_t[count]);
-    if (!pcm) return SC_LIMIT;
+    if (count > pcmCapacity_) {
+        std::unique_ptr<int16_t[]> larger(new (std::nothrow) int16_t[count]);
+        if (!larger) return SC_LIMIT;
+        pcmScratch_ = std::move(larger);
+        pcmCapacity_ = count;
+    }
     auto* samples = data + sizeof(header);
     auto format = voice::PcmFormat{header.sample_rate, 1};
     if (!record) {
-        std::memcpy(pcm.get(), samples, count * sizeof(int16_t));
-        return status(ctx_.audio.speaker.write(format, pcm.get(), count));
+        std::memcpy(pcmScratch_.get(), samples, count * sizeof(int16_t));
+        return status(ctx_.audio.speaker.write(format, pcmScratch_.get(), count));
     }
-    auto result = status(ctx_.audio.microphone.read(format, pcm.get(), count));
-    if (result == SC_OK) std::memcpy(samples, pcm.get(), count * sizeof(int16_t));
+    auto result = status(ctx_.audio.microphone.read(format, pcmScratch_.get(), count));
+    if (result == SC_OK) std::memcpy(samples, pcmScratch_.get(), count * sizeof(int16_t));
     return result;
 }
 
@@ -451,6 +457,8 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
         if (size) return SC_INVALID;
         if (!audioOwned_) return SC_OK;
         audioOwned_ = false;
+        pcmScratch_.reset();
+        pcmCapacity_ = 0;
 #if CONFIG_STACKCHAN_TRACE_PLAYBACK_RENDER
         auto drainStart = esp_timer_get_time();
 #endif

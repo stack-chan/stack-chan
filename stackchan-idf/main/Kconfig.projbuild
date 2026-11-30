@@ -24,3 +24,11 @@ config STACKCHAN_TEST_TOUCH_CONSOLE
         Accept tap, down, move or up followed by pixel coordinates on a line.
         The watch command reports changes in the RGB565 value sent to the LCD
         at one coordinate. Use for hardware UI testing.
+
+config STACKCHAN_SERVO_DRIVER
+    string "Servo driver (board, preferences, m5stackchan, scservo, rs30x, dynamixel, pwm, none)"
+    default "board"
+    help
+        board retains the locked M5 base profile and disables servos on other boards.
+        preferences reads the driver.type string at boot. Explicit external drivers
+        use the driver NVS namespace for the UART, IDs or PWM pins and calibration.

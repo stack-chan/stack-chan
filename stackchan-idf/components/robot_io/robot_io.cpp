@@ -1,6 +1,7 @@
 #include "stackchan/robot_io.hpp"
 #include "stackchan/board_bus.hpp"
 #include "geometry.hpp"
+#include "external_servos.hpp"
 #include <M5Unified.h>
 #include <board/board.hpp>
 #include <board/io_expander_py32.hpp>
@@ -212,16 +213,21 @@ class HeadLighting final : public Lighting {
 } // namespace
 
 Capabilities open(board::Board &board) {
-    if (board.kind() != board::BoardKind::M5Base)
-        return {};
     static Capabilities caps = [&] {
         Capabilities result;
-        auto cfg = board.servo_bus_config();
-        auto bus = ScsBus::create({cfg.uart, cfg.tx, cfg.rx, cfg.baud, 20, cfg.echo_cancel});
-        if (bus) {
-            static BaseMotion motion(board, std::move(*bus));
-            result.motion = &motion;
+        const auto config = servo::configuration(board);
+        if (config.driver == servo::Driver::board && board.kind() == board::BoardKind::M5Base) {
+            auto cfg = board.servo_bus_config();
+            auto bus = ScsBus::create({cfg.uart, cfg.tx, cfg.rx, cfg.baud, 20, cfg.echo_cancel});
+            if (bus) {
+                static BaseMotion motion(board, std::move(*bus));
+                result.motion = &motion;
+            }
+        } else {
+            result.motion = servo::openExternal(config);
         }
+        if (!result.motion) ESP_LOGW("stackchan", "Selected servo driver unavailable");
+        if (board.kind() != board::BoardKind::M5Base) return result;
         auto expander = [] {
             std::lock_guard bus(board::peripheralBus());
             return board::Py32Expander::probe();

@@ -20,6 +20,7 @@ class Motion {
     virtual bool setTorque(bool enabled) = 0;
     virtual bool setPose(Pose pose, double seconds = .5) = 0;
     virtual std::optional<Pose> getPose() = 0;
+    virtual void detach() { setTorque(false); }
     virtual ~Motion() = default;
 };
 

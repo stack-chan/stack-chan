@@ -165,7 +165,8 @@ void InstalledMod::release() {
     if (ctx_.camera) ctx_.camera->stop();
     if (ctx_.inputDevices) ctx_.inputDevices->reset();
     if (audioOwned_) ctx_.audio.speaker.runtime.release();
-    if (torqueOwned_) ctx_.motion->setTorque(false);
+    if (torqueOwned_ || poseOwned_) ctx_.motion->detach();
+    poseOwned_ = false;
     if (lightsOwned_) ctx_.lighting->lightOff("head");
     pcmScratch_.reset();
     pcmCapacity_ = 0;
@@ -502,6 +503,7 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
         sc_pose p;
         if (!read(data,size,p)) return SC_INVALID;
         if (!ctx_.motion) return SC_UNAVAILABLE;
+        poseOwned_ = true;
         return ctx_.motion->setPose({{p.yaw,p.pitch,p.roll}},p.seconds) ? SC_OK : SC_IO;
     }
     case SC_BATTERY_LEVEL: {
@@ -522,6 +524,15 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
         if (!ctx_.lighting || !ctx_.lighting->enableTrace(value != 0)) return SC_UNAVAILABLE;
         lightsTrace_ = value != 0;
         return SC_OK;
+    case SC_MOTION_GET_POSE: {
+        if (size != sizeof(sc_pose)) return SC_INVALID;
+        if (!ctx_.motion) return SC_UNAVAILABLE;
+        auto pose = ctx_.motion->getPose();
+        if (!pose) return SC_IO;
+        sc_pose value{float(pose->rotation.y),float(pose->rotation.p),float(pose->rotation.r),0};
+        std::memcpy(data, &value, sizeof(value));
+        return SC_OK;
+    }
     case SC_LIGHT_ON:
     case SC_LIGHT_OFF:
     case SC_LIGHT_BLINK:

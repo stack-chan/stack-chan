@@ -11,7 +11,7 @@ PC 欄の「ゲスト」はビルドした WebAssembly の実行、「描画」�
 | 元 example | C++ パッケージ | PC で確認した範囲 | 実機で確認した範囲・残件 |
 |---|---|---|---|
 | ai_stackchan | ai_stackchan | 通常ゲストを wasm3 で実行。タッチと物理 A ボタンの各入口で14往復し、直近12ターンの履歴、押し直しによる中断、日本語のカメラツール結果を照合 | COM12 と LAN の HTTPS 試験サーバーで PTT を2往復。マイク、表情、実画像を使うツール、音声出力と Drawer の終了操作を確認。外部プロバイダーと聴感は未確認。[操作と試験条件](../packages/ai_stackchan/README.md) |
-| chat_audioio | chat_audioio | OpenAI Realtime、Deepgram、Gemini Live、Hume、ElevenLabs の5形式を実 WASM で検証。指定 ID の利用、管理処理の明示的な有効化、失敗時の音声解放を確認 | COM12 と LAN の試験用プロバイダーで5形式を確認。Gemini・Hume・ElevenLabs は各1,600サンプルを入力し、合成音の出力は各17,760フレーム（48 kHz）、アンダーラン0回。外部サービス接続・室内音声の明瞭度は未確認。[音声 I/O 実機試験](../packages/chat_audioio/README.md) |
+| chat_audioio | chat_audioio | OpenAI Realtime、Deepgram、Gemini Live、Hume、ElevenLabs の5形式を実 WASM で検証。指定 ID の利用、管理処理の明示的な有効化、失敗時の音声解放を確認 | COM12 と LAN の試験用プロバイダーで5形式を確認。Gemini・Hume・ElevenLabs は各1,600サンプルを入力し、合成音の出力は各17,760フレーム（48 kHz）、アンダーラン0回。Humeは48 kHzの分割音声を10回再生し、各50,400フレーム、アンダーラン0回。外部サービス接続・室内音声の明瞭度は未確認。[音声 I/O 実機試験](../packages/chat_audioio/README.md) |
 | codex_voice | codex_voice | USB EVENT 対向、通常ゲスト、Drawer と頭部スワイプからの開始・停止、要求 ID を保つ再試行、古い応答の棄却を確認 | COM6・COM12 と PC の USB 接続で開始要求の 2.000 秒後の再送、分割応答、失敗後の再開、セッション終了時の停止要求の再送を確認。両機でタスク表示の4フレームが原版と一致。Android Dock との音声・承認操作は未確認。[実機試験](remote_dock/README.md) |
 | chatgpt | chatgpt | 実ゲストと模擬 WebSocket ピアで、文字起こしの入力、返答の文分割・送信順、実辞書による音声合成、失敗後の再受付、A/B/C ボタンと視線を確認 | COM12 の実 WebSocket で text／binary の3入力を受信。ローカル Responses の503後に次ターンが成功し、失敗行を含む履歴と4文の辞書音声を照合。全4文でアンダーラン0。外部プロバイダは未確認。[試験方法と実測](chatgpt_hil/README.md) |
 | cheerup_ble_lite | cheerup_ble_lite | 実ゲストで原版 WAV の PCM と接続・切断・後片付け | COM6 の実 BLE 書込で表情が切り替わり、3回の歓声すべてで音声アンダーラン0。サーボは無効。[測定結果](../packages/mediapipe_ble/README.md) |

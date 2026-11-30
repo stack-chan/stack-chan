@@ -92,7 +92,7 @@ class Client {
         std::memcpy(url_, url.data(), url.size());
         esp_websocket_client_config_t config{};
         config.uri = url_;
-        config.buffer_size = 512;
+        config.buffer_size = pcm == SC_WS_HUME_PCM ? 4096 : 512;
         config.network_timeout_ms = 2000;
         config.reconnect_timeout_ms = 1000;
         config.enable_close_reconnect = !worker;

@@ -132,6 +132,70 @@ public:
         } while (take(p, end_, ','));
         return {};
     }
+    template <class F> bool elements(F visit) const {
+        if (!begin_ || *begin_ != '[')
+            return false;
+        const char* p = begin_ + 1;
+        space(p, end_);
+        if (p != end_ && *p == ']')
+            return true;
+        do {
+            space(p, end_);
+            const char* b = p;
+            if (!value(p, end_, 0) || !visit(JsonView(b, p)))
+                return false;
+            space(p, end_);
+        } while (take(p, end_, ','));
+        return p != end_ && *p == ']';
+    }
+    template <class Visitor> static bool visitObject(const char* data, size_t size, Visitor& visitor) {
+        if (!data || !size)
+            return false;
+        auto* end = data + size;
+        auto* p = data;
+        space(p, end);
+        unsigned nodes = 0;
+        auto descend = [&](auto& self, unsigned parent, JsonView key, unsigned depth) -> bool {
+            space(p, end);
+            if (p == end || depth > 8 || ++nodes > 32)
+                return false;
+            if (*p != '{' && *p != '[') {
+                const char* start = p;
+                if (!value(p, end, depth) || p - start > 64)
+                    return false;
+                return visitor.scalar(parent, key, JsonView(start, p));
+            }
+            bool object = *p++ == '{';
+            char close = object ? '}' : ']';
+            unsigned scope = visitor.enter(parent, key, object);
+            if (!scope)
+                return false;
+            space(p, end);
+            if (take(p, end, close))
+                return visitor.leave(scope);
+            do {
+                space(p, end);
+                JsonView name;
+                if (object) {
+                    auto* start = p;
+                    if (!string(p, end) || p - start > 64)
+                        return false;
+                    name = JsonView(start, p);
+                    space(p, end);
+                    if (!take(p, end, ':'))
+                        return false;
+                }
+                if (!self(self, scope, name, depth + 1))
+                    return false;
+                space(p, end);
+            } while (take(p, end, ','));
+            return take(p, end, close) && visitor.leave(scope);
+        };
+        if (p == end || *p != '{' || !descend(descend, 0, {}, 0))
+            return false;
+        space(p, end);
+        return p == end;
+    }
     static JsonView parse(const char *b, size_t n) {
         if (!b || !n)
             return {};

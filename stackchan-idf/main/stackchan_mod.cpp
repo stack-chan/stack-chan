@@ -453,6 +453,7 @@ void renderTask(void* data) {
             else expression::drawFaceDesign(surface, frame.design, frame.emotion, frame.leftEye * eyelid, frame.rightEye * eyelid,
                                  mouth, palette, motion);
             expression::drawHandAnimation(surface,frame.hand.key(),ms-frame.hand.startMs,palette);
+            expression::drawHandPose(surface, frame.trackedHands, palette);
             expression::drawHandProp(surface,frame.prop.key(),ms-frame.prop.startMs,palette);
             expression::drawEmoticon(surface, frame.effect.key(), ms - frame.effect.startMs, frame.primary,
                                      frame.effectBounds);

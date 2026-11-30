@@ -79,6 +79,7 @@ void InstalledMod::release(bool discardPlayback) {
     if (!ownsRuntime_)
         return;
     ownsRuntime_ = false;
+    ctx_.ui.setHandPose({});
     if (ctx_.drawer)
         ctx_.drawer->timelines.disposeOwner(animation::Owner::mod);
     if (platform_.release)

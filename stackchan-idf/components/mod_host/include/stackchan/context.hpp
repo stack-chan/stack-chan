@@ -46,6 +46,7 @@ struct Frame {
     bool customMotion = false;
     float customBreath = 0;
     Animation hand, prop, effect;
+    expression::HandPairState trackedHands;
     std::optional<expression::EffectRect> effectBounds;
 };
 
@@ -127,6 +128,10 @@ public:
         motionPose_.reset();
     }
     void applyMotion(MotionPose pose) { std::lock_guard guard(mutex_); motionPose_=pose; }
+    void setHandPose(expression::HandPairState hands) {
+        std::lock_guard guard(mutex_);
+        frame_.trackedHands = hands;
+    }
     bool setHandAnimation(std::string_view key) { return select(&Frame::hand, key); }
     bool playHandProp(std::string_view key) { return select(&Frame::prop, key); }
     bool addEffect(std::string_view key) { return select(&Frame::effect, key); }

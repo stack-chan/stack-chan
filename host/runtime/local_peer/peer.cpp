@@ -77,7 +77,7 @@ int Session::open(const sc_peer_open& o, Address self, uint32_t seed) {
     if (active_ || !bounded(o.service) || !*o.service || !bounded(o.name) || !bounded(o.key) ||
         (*o.key && std::strlen(o.key) < 16))
         return SC_PEER_INVALID;
-    if (o.transport > 1)
+    if (o.transport > 2)
         return SC_PEER_NOT_SUPPORTED;
     active_ = true;
     keyed_ = *o.key;
@@ -100,7 +100,7 @@ void Session::close() {
         return;
     active_ = false;
     waitingId_ = used_ = head_ = 0;
-    acked_ = false;
+    acked_ = unavailable_ = false;
     for (auto& p : peers_)
         if (*p.info.id) {
             radio_.remove(p.address);
@@ -230,15 +230,19 @@ int Session::send(sc_peer_message& m, bool all) {
     }
     waitingId_ = id;
     waitingPeer_ = p->address;
-    acked_ = false;
+    acked_ = unavailable_ = false;
     for (m.attempts = 1; m.attempts <= 3; ++m.attempts) {
         transmit(waitingPeer_, 3, 1, id, text.get());
-        changed_.wait_for(lock, std::chrono::milliseconds(250), [&] { return !active_ || acked_; });
-        if (!active_ || acked_)
+        changed_.wait_for(lock, std::chrono::milliseconds(250),
+                          [&] { return !active_ || acked_ || unavailable_; });
+        if (!active_ || acked_ || unavailable_)
             break;
     }
     waitingId_ = 0;
-    return !active_ ? SC_PEER_CLOSED : acked_ ? SC_PEER_RESULT_OK : SC_PEER_TIMEOUT;
+    return !active_       ? SC_PEER_CLOSED
+           : unavailable_ ? SC_PEER_UNAVAILABLE
+           : acked_       ? SC_PEER_RESULT_OK
+                          : SC_PEER_TIMEOUT;
 }
 int Session::next(sc_peer_message& out) {
     std::lock_guard guard(lock_);
@@ -250,6 +254,21 @@ int Session::next(sc_peer_message& out) {
     head_ = (head_ + 1) % inbox_.size();
     --used_;
     return SC_PEER_RESULT_OK;
+}
+void Session::disconnected(Address address) {
+    std::lock_guard guard(lock_);
+    for (auto& p : peers_)
+        if (p.address == address)
+            p = {};
+    for (auto& f : fragments_)
+        if (f.sender == address)
+            f.until = 0;
+    for (auto& d : delivered_)
+        if (d.sender == address)
+            d.until = 0;
+    if (waitingId_ && waitingPeer_ == address)
+        unavailable_ = true;
+    changed_.notify_all();
 }
 bool Session::ready() {
     std::lock_guard guard(lock_);

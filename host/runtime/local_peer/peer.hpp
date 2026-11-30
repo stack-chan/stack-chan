@@ -27,6 +27,7 @@ class Session {
     int send(sc_peer_message&, bool all);
     int next(sc_peer_message&);
     bool ready();
+    void disconnected(Address);
     void receive(Address sender, const uint8_t* data, size_t size, bool secure, uint64_t now);
 
   private:
@@ -55,7 +56,7 @@ class Session {
     Address self_{}, waitingPeer_{};
     char service_[65]{}, name_[33]{};
     uint32_t hash_{}, nextId_{}, waitingId_{};
-    bool acked_{};
+    bool acked_{}, unavailable_{};
     std::array<Peer, 19> peers_{};
     std::array<Partial, 8> fragments_{};
     std::array<Delivery, 64> delivered_{};

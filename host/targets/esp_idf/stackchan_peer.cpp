@@ -10,9 +10,9 @@
 #include "freertos/queue.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
-#include "local_peer/peer.hpp"
 #include "mbedtls/md.h"
 #include "mbedtls/sha256.h"
+#include "peer_endpoint.hpp"
 #include <algorithm>
 #include <atomic>
 #include <cstring>
@@ -51,7 +51,7 @@ bool derive(const char* domain, const char* pass, uint8_t (&out)[32]) {
     explicit_bzero(input, sizeof(input));
     return !error;
 }
-class EspNow final : public Radio {
+class EspNow final : public Endpoint {
     uint8_t lmk_[32]{}, auth_[32]{};
     bool keyed_{}, nowInit_{}, radioHeld_{};
     QueueHandle_t queue_{};
@@ -94,7 +94,6 @@ class EspNow final : public Radio {
     }
 
   public:
-    Session session{*this};
     bool add(Address address) override {
         if (esp_now_is_peer_exist(address.data()))
             return true;
@@ -116,7 +115,7 @@ class EspNow final : public Radio {
         std::memcpy(frame + length, digest, 16);
         return esp_now_send(a.data(), frame, length + 16) == ESP_OK;
     }
-    int start(const sc_peer_open& o) {
+    int start(const sc_peer_open& o) override {
         if (o.transport > 1)
             return SC_PEER_NOT_SUPPORTED;
         if (!std::memchr(o.service, 0, sizeof(o.service)) || !*o.service ||
@@ -175,7 +174,7 @@ class EspNow final : public Radio {
         explicit_bzero(auth_, sizeof(auth_));
     }
 };
-std::unique_ptr<EspNow> active;
+std::unique_ptr<Endpoint> active;
 } // namespace
 bool hostOpen() {
     return bool(active);
@@ -203,7 +202,8 @@ int32_t hostCall(uint32_t op, uint8_t* bytes, uint32_t size) {
             return SC_PEER_INVALID;
         sc_peer_open options;
         std::memcpy(&options, bytes, size);
-        auto obj = std::unique_ptr<EspNow>(new (std::nothrow) EspNow);
+        auto obj =
+            options.transport == 2 ? makeBleEndpoint() : std::unique_ptr<Endpoint>(new (std::nothrow) EspNow);
         int result = obj ? obj->start(options) : SC_PEER_TRANSPORT;
         explicit_bzero(&options, sizeof(options));
         if (!result)

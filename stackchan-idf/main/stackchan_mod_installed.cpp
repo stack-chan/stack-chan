@@ -5,6 +5,7 @@
 #include "../sdk/include/stackchan/beacon_abi.h"
 #include "../sdk/include/stackchan/dnssd_abi.h"
 #include "../sdk/include/stackchan/effect_abi.h"
+#include "../sdk/include/stackchan/hand_pose_abi.h"
 #include "../sdk/include/stackchan/localization_abi.h"
 #include "../sdk/include/stackchan/peer_abi.h"
 #include "../sdk/include/stackchan/rfid_abi.h"
@@ -401,6 +402,27 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
         stackchan_wifi_close();
         return SC_OK;
 #endif
+    case SC_HAND_PAIR: {
+        sc_hand_pair packet{};
+        if (!read(data, size, packet))
+            return SC_INVALID;
+        expression::HandPairState hands{};
+        auto decode = [](const sc_hand_pose& p, auto& out) {
+            if (p.visible > 1 || p.reserved || p.shape > 4 || p.eighth_turns > 7)
+                return false;
+            if (p.visible) {
+                if (p.x < 0 || p.x >= 320 || p.y < 0 || p.y >= 240)
+                    return false;
+                out = expression::HandState{
+                    static_cast<expression::HandShape>(p.shape), {p.x, p.y}, p.eighth_turns * 0.78539816339f};
+            }
+            return true;
+        };
+        if (!decode(packet.left, hands.left) || !decode(packet.right, hands.right))
+            return SC_INVALID;
+        ctx_.ui.setHandPose(hands);
+        return SC_OK;
+    }
     case SC_HAND: return ctx_.ui.setHandAnimation(text) ? SC_OK : SC_INVALID;
     case SC_PROP: return ctx_.ui.playHandProp(text) ? SC_OK : SC_INVALID;
     case SC_EFFECT: return ctx_.ui.addEffect(text) ? SC_OK : SC_INVALID;

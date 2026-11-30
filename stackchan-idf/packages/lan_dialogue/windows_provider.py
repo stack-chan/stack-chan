@@ -1,12 +1,8 @@
 """Local HTTPS gateway for Japanese Whisper, LM Studio chat, and Windows Haruka."""
 import argparse
-from array import array
-from contextlib import closing
 import hashlib
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import io
 import json
-from pathlib import Path
 import ssl
 import struct
 import subprocess
@@ -14,10 +10,16 @@ import sys
 import threading
 import time
 import urllib.request
-from urllib.parse import urlsplit
 import uuid
 import wave
 import zlib
+from array import array
+from contextlib import closing
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from stimulus_window import IgnoredCapture
 
 PACKAGES = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PACKAGES / "live_tts"))
@@ -127,9 +129,17 @@ class State:
         self.args = args
         self.lock = threading.Lock()
         self.parts = {}
+        from render_fixture import Fixture
+
+        self.fixture = Fixture(args.render_fixture) if args.render_fixture else None
         self.turn = 0
         self.stt_turn = 0
         self.recognizer = ReazonSpeech(args.reazonspeech) if args.reazonspeech else None
+        from stimulus_window import CaptureGate
+
+        self.gate = (
+            CaptureGate(self.fixture, args.evidence_dir, self.recognizer) if self.fixture else None
+        )
         self.model_lock = threading.Lock()
         self.model_api = urlsplit(args.llm)._replace(path="/api/v1/models",query="",fragment="").geturl()
         if args.evidence_dir:
@@ -250,7 +260,11 @@ class Handler(BaseHTTPRequestHandler):
                             state.emit("input_alignment", turn=stt_turn, **compare(stimulus.read_bytes(),pcm))
                         except (ImportError,ValueError) as problem:
                             state.emit("input_alignment_unavailable",turn=stt_turn,reason=str(problem))
-                text, metrics = transcribe(pcm, args.stt, state.recognizer)
+                text, metrics = (
+                    state.gate.recognize(peer, pcm)
+                    if state.gate
+                    else transcribe(pcm, args.stt, state.recognizer)
+                )
                 state.emit("transcribed", peer=peer, text=text, elapsed_ms=round(1000*(time.monotonic()-start)), **metrics)
             elif self.path == "/respond":
                 if args.keep_model_loaded:
@@ -258,9 +272,17 @@ class Handler(BaseHTTPRequestHandler):
                 messages = (unpack_messages(body) if self.headers.get_content_type()=="application/octet-stream"
                             else json.loads(body)["messages"])
                 try:
-                    text, metrics = respond(messages, args)
+                    text, metrics = (
+                        state.fixture.respond(messages)
+                        if state.fixture
+                        else respond(messages, args)
+                    )
                 except urllib.error.HTTPError as error:
-                    if not args.keep_model_loaded or error.code not in (400,404,503) or state.model_loaded():
+                    if (
+                        not args.keep_model_loaded
+                        or error.code not in (400, 404, 503)
+                        or state.model_loaded()
+                    ):
                         raise
                     state.ensure_model()
                     text, metrics = respond(messages, args)
@@ -284,14 +306,22 @@ class Handler(BaseHTTPRequestHandler):
                         report["response_us"] = report["first_output_us"] - report["last_voiced_us"]
                 else:
                     report = json.loads(body)
-                state.emit("dialogue_report", peer=peer, report=report)
+                state.emit(
+                    "dialogue_report",
+                    peer=peer,
+                    report=report,
+                    **(state.gate.tags(peer) if state.gate else {}),
+                )
                 return self.reply(204)
             return self.reply(200,text)
-        except (ValueError,KeyError,AttributeError,TypeError) as error:
-            state.emit("invalid_request",path=self.path,reason=str(error))
+        except IgnoredCapture as error:
+            state.emit("fixture_ignored", peer=peer, attempt=error.attempt, reason=str(error))
+            self.reply(422)
+        except (ValueError, KeyError, AttributeError, TypeError) as error:
+            state.emit("invalid_request", path=self.path, reason=str(error))
             self.reply(422)
         except (OSError, RuntimeError, subprocess.SubprocessError) as error:
-            state.emit("provider_error",path=self.path,reason=str(error))
+            state.emit("provider_error", path=self.path, reason=str(error))
             if not self.streaming:
                 self.reply(503)
 
@@ -321,7 +351,9 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(f"{len(chunk):x}\r\n".encode()+chunk+b"\r\n")
             sent += len(chunk)
             crc = zlib.crc32(chunk,crc)
-        with closing(synthesize(parts)) as waveforms:
+
+        source = state.fixture.waveforms(text) if state.fixture else synthesize(parts)
+        with closing(source) as waveforms:
             for pcm,_ in waveforms:
                 if not generated:
                     self.send_response(200)
@@ -350,7 +382,9 @@ class Handler(BaseHTTPRequestHandler):
             (evidence/f"reply-{turn}.pcm").write_bytes(reference)
             info["source_sha256"] = hashlib.sha256(reference).hexdigest()
             (evidence/f"reply-{turn}.json").write_text(json.dumps(info,ensure_ascii=False),encoding="utf8")
-        state.emit("tts_done", **info)
+        state.emit(
+            "tts_done", **info, **(state.gate.tags(self.client_address[0]) if state.gate else {})
+        )
 
 
 class Service(ThreadingHTTPServer):
@@ -370,10 +404,19 @@ def main():
     parser.add_argument("--model",default="qwen3-4b-instruct-2507")
     parser.add_argument("--keep-model-loaded",action="store_true",help="Check LM Studio model residency and reload after eviction")
     parser.add_argument("--lmstudio-cpu",metavar="LMS_EXE",help="Use the local LM Studio CLI to load the model on CPU")
+    parser.add_argument(
+        "--render-fixture",
+        type=Path,
+        help="Replay prepared PC stimulus and response for renderer benchmarks",
+    )
     parser.add_argument("--evidence-dir",type=Path)
     parser.add_argument("--show-text",action="store_true",help="Print transcripts and replies to the console")
     parser.add_argument("--modes",default="clean")
     args = parser.parse_args()
+    if args.render_fixture and (
+        args.keep_model_loaded or not args.evidence_dir or args.modes != "clean"
+    ):
+        parser.error("renderer fixtures require an evidence directory and clean PCM")
     if any(m not in ("clean","pilot") for m in args.modes.split(",")):
         parser.error("modes must be clean or pilot")
     tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)

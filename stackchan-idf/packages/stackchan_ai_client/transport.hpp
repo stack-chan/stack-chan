@@ -1,5 +1,5 @@
 #pragma once
-#include <stackchan/json_view.hpp>
+#include "response_text.hpp"
 #include <stackchan/web_json.hpp>
 #include <stackchan/websocket.hpp>
 
@@ -27,15 +27,14 @@ inline Status open(Lane lane, Text origin, Text token) {
     const bool tls = origin.size > 8 && __builtin_memcmp(origin.data, "https://", 8) == 0;
     if (!tls && !(origin.size > 7 && __builtin_memcmp(origin.data, "http://", 7) == 0))
         return Status::err(SC_INVALID);
-    for (uint32_t i = 0; i < token.size; ++i)
-        if (static_cast<unsigned char>(token.data[i]) < 33 || token.data[i] == 127)
-            return Status::err(SC_INVALID);
+    if (!validHeaderToken(token))
+        return Status::err(SC_INVALID);
 
-    web::Buffer<SC_WS_URL_LIMIT> url;
+    web::Buffer<SC_WS_URL_LIMIT> url{web::ReserveBuffer{}};
     url.append(origin);
     url.append(lane == Lane::control ? Text("/device/v1/ws-tickets")
                                      : Text("/device/v1/ensemble/ws-tickets"));
-    web::Buffer<2048> authorization;
+    web::Buffer<2048> authorization{web::ReserveBuffer{}};
     authorization.append("Bearer ");
     authorization.append(token);
     if (!url.good() || !authorization.good())
@@ -46,7 +45,7 @@ inline Status open(Lane lane, Text origin, Text token) {
     if (opened.isErr())
         return Status::err(opened.error());
     ticketUnauthorized = opened.value() == 401;
-    web::Buffer<1024> response;
+    web::Buffer<1024> response{web::ReserveBuffer{}};
     auto result = Status::ok({});
     if (opened.value() < 200 || opened.value() >= 300) {
         result = Status::err(SC_IO);
@@ -69,9 +68,9 @@ inline Status open(Lane lane, Text origin, Text token) {
     if (!response.good())
         return Status::err(SC_LIMIT);
     auto slice = response.text();
-    auto field = JsonView::parse(slice.data, slice.size).field("ticket");
-    web::Buffer<SC_WS_URL_LIMIT> ticket;
-    if (!ticket.decode(Text(field.data(), uint32_t(field.size()))) || !ticket.text().size)
+    auto field = web::WebJson::parse(slice.data, slice.size).field("ticket");
+    web::Buffer<SC_WS_URL_LIMIT> ticket{web::ReserveBuffer{}};
+    if (!ticket.decode(field) || !ticket.text().size)
         return Status::err(SC_INVALID);
 
     url.clear();

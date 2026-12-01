@@ -565,3 +565,13 @@ add_test(NAME package-stackchan-ai-client COMMAND "${Python3_EXECUTABLE}" "${roo
 set_tests_properties(package-stackchan-ai-client PROPERTIES FIXTURES_SETUP ai_client_guest)
 add_test(NAME registration-qr COMMAND registration_qr_test "${ai_client_package}")
 set_tests_properties(registration-qr PROPERTIES FIXTURES_REQUIRED ai_client_guest)
+
+if(UNIX AND HTTP_SERVICE_NODE)
+    add_executable(ai_client_wasm3 "${ai_client}/tests/wasm3_bridge.cpp" "${components}/mod_loader/mod_loader.cpp")
+    target_compile_features(ai_client_wasm3 PRIVATE cxx_std_17)
+    target_include_directories(ai_client_wasm3 PRIVATE "${root}/main" "${components}/mod_loader/include" "${root}/sdk/include" "${root}/.wasm3/source")
+    target_link_libraries(ai_client_wasm3 PRIVATE m3)
+    add_test(NAME ai-client-wasm3 COMMAND "${Python3_EXECUTABLE}" "${ai_client}/tests/wasm3_bridge.py"
+        $<TARGET_FILE:ai_client_wasm3> "${HTTP_SERVICE_NODE}" "${ai_client_package}")
+    set_tests_properties(ai-client-wasm3 PROPERTIES FIXTURES_REQUIRED ai_client_guest TIMEOUT 90)
+endif()

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
+import { playbackStress } from './playback_stress.mjs'
 import { Host, packageModule } from './host.mjs'
-import { attempt, sessionId } from './hub.mjs'
+import { agent, attempt, sessionId } from './hub.mjs'
 
 const [productionPath] = process.argv.slice(2)
 assert.ok(productionPath, 'node test.mjs production.scmod')
@@ -175,5 +176,26 @@ expired.boot(production)
 expired.until(() => expired.hub.authorizations === 2, 'expired activation replaced')
 assert.equal(expired.hub.polls, 0)
 expired.event(2)
+
+const large = new Host()
+large.hub.token = 'fixture-token.'.padEnd(1024, 't')
+large.hub.ticketLength = 120
+large.hub.agents = [
+  {id: 'other', metadata: {description: 'x'.repeat(17 * 1024)}},
+  {id: agent, isDefault: true},
+]
+large.boot(production)
+large.until(() => large.hub.channels.has('control'), 'large configuration and opaque control ticket')
+assert.equal(large.event(1), 0)
+assert.equal(large.balloon, agent)
+large.hub.openSession()
+large.until(() => large.hub.channels.has('ensemble'), 'opaque ensemble ticket')
+large.event(2)
+large.boot(production)
+large.until(() => large.hub.channels.has('control'), 'reuse full-size access token')
+assert.equal(large.hub.authorizations, 1)
+large.event(2)
+
+playbackStress(production)
 
 console.log('Production .scmod passed registration, configuration, concurrent workers, playback, drain/ACK and cancellation against the PC mock Hub.')

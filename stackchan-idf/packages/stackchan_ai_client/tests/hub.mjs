@@ -28,6 +28,7 @@ export class Hub {
   tickets = new Map()
   channels = new Map()
   ticketId = 0
+  ticketLength = 0
   valid = true
   origin = origin
   hardware = hardware
@@ -69,7 +70,7 @@ export class Hub {
     }
     assert.equal(method, 1)
     assert.ok(['/device/v1/ws-tickets', '/device/v1/ensemble/ws-tickets'].includes(path), path)
-    const ticket = 'fixture+' + ++this.ticketId + '/='
+    const ticket = ('fixture+' + ++this.ticketId + '/=').padEnd(this.ticketLength, 'x')
     this.tickets.set(ticket, path.replace('ws-tickets', 'ws'))
     return [201, {ticket}]
   }
@@ -112,7 +113,7 @@ export class Hub {
     if (msg.type === 'heartbeat') this.text(lane, {type: 'heartbeat.ack'})
     if (msg.type !== 'ensemble.playback.ack') return
     assert.equal(lane, 'ensemble')
-    assert.deepEqual(msg, {type: 'ensemble.playback.ack', ...attempt(msg.sequence), status: 'played'})
+    assert.deepEqual(msg, {type: 'ensemble.playback.ack', ...(this.expectedAttempt ?? attempt(msg.sequence)), status: 'played'})
     this.completed.add(msg.sequence)
   }
 }

@@ -19,12 +19,12 @@ To run the registration regression with the firmware loader and patched wasm3, p
 ```sh
 python3 prepare.py
 cmake -S tests/installed_mod -B build/native
-cmake --build build/native --target registration_qr_test --parallel
-ctest --test-dir build/native -R "^registration-qr$" --output-on-failure
+cmake --build build/native --target registration_qr_test ai_client_wasm3 --parallel
+ctest --test-dir build/native -R "^(registration-qr|ai-client-wasm3)$" --output-on-failure
 node packages/stackchan_ai_client/tests/test.mjs build/native/stackchan-ai-client.scmod
 ```
 
-The registration fixture checks 48-byte and 255-byte activation URIs, requiring four sprites and one main-screen submission within the firmware event gas budget. To inspect the submitted images, run `build/native/registration_qr_test build/native/stackchan-ai-client.scmod build/native/qr-`. This writes `qr-48.pgm` and `qr-255.pgm` under `build/native`. The playback fixture fails the first ACK send after drain and retries both the end message and the entire delivery on a fresh connection.
+The registration fixture checks 48-byte and 255-byte activation URIs, requiring four sprites and one main-screen submission within the firmware event gas budget. To inspect the submitted images, run `build/native/registration_qr_test build/native/stackchan-ai-client.scmod build/native/qr-`. This writes `qr-48.pgm` and `qr-255.pgm` under `build/native`. The full wasm3 fixture drives the same simulated Hub and audio ports at the timer cadence requested by the guest. It uses the production JSON selector and the production loader’s per-event gas limit. The playback fixture fails the first ACK send after drain and retries both the end message and the entire delivery on a fresh connection.
 
 ## Register a dedicated test device
 

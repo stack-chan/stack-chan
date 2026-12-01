@@ -1,5 +1,7 @@
 #pragma once
 
+#include "response_json.hpp"
+#include "response_text.hpp"
 #include <stackchan/json_view.hpp>
 #include <stackchan/preferences.hpp>
 #include <stackchan/web_json.hpp>
@@ -15,15 +17,18 @@ class Registration {
         idle,
         load,
         authorize,
-        parseAuthorization,
         readAuthorization,
-        finishAuthorization,
+        readCache,
+        readToken,
+        readConfig,
+        saveToken,
+        receive,
         poll,
         config,
         ready,
         revoke
     };
-    Phase phase_ = Phase::idle;
+    Phase phase_ = Phase::idle, responsePhase_ = Phase::idle;
     Buffer<256> origin_, verification_;
     Buffer<128> hardware_, device_, agent_, deviceCode_;
     Buffer<64> userCode_;
@@ -35,10 +40,13 @@ class Registration {
     stackchan::PreferenceBuffer<2048> pref_;
     uint32_t authorizedAt_{}, deadline_{}, due_{}, interval_{}, delay_{};
     bool waiting_{};
-    Json authorization_;
-    struct AuthorizationFields {
-        Json device, code, uri, expires, interval;
-    } fields_;
+    ResponseJson reader_;
+    Text fields_[5]{};
+    int httpStatus_{};
+    bool duplicate_{}, choseAgent_{}, choseDefault_{}, currentDefault_{};
+    Text currentId_, chosenId_;
+
+    static Json json(Text raw) { return Json::parse(raw.data, raw.size); }
 
     static bool reached(uint32_t now, uint32_t at) { return int32_t(now - at) >= 0; }
     static bool equal(Text a, Text b) {
@@ -47,34 +55,6 @@ class Registration {
         for (unsigned i = 0; i < a.size; ++i)
             if (a.data[i] != b.data[i])
                 return false;
-        return true;
-    }
-    template <unsigned N> static bool field(Json object, const char* name, Buffer<N>& out) {
-        return decode(object.uniqueAsciiIdentifier(name), out);
-    }
-    template <unsigned N> static bool decode(Json v, Buffer<N>& out) {
-        // JsonView has already validated the literal. Plain strings can use
-        // the SDK bulk copy instead of appending and checking each byte twice.
-        if (v.size() >= 2 && v.data()[0] == '"') {
-            unsigned i = 1;
-            for (; i + 1 < v.size(); ++i) {
-                if (v.data()[i] == 127)
-                    return false;
-                if (v.data()[i] == '\\')
-                    break;
-            }
-            if (i + 1 == v.size()) {
-                out.clear();
-                out.append({v.data() + 1, uint32_t(v.size() - 2)});
-                return out.good() && out.text().size;
-            }
-        }
-        if (!out.decode(Text{v.data(), uint32_t(v.size())}) || !out.text().size)
-            return false;
-        for (unsigned i = 0; i < out.text().size; ++i) {
-            if (static_cast<unsigned char>(out.text().data[i]) < 32 || out.text().data[i] == 127)
-                return false;
-        }
         return true;
     }
     template <unsigned N> static void formValue(Buffer<N>& out, Text value) {
@@ -112,115 +92,150 @@ class Registration {
         phase_ = Phase::authorize;
         if (pref_.header.kind != SC_PREF_TEXT || pref_.header.length >= sizeof(pref_.data))
             return;
-        Json cache = Json::parse(pref_.text().data, pref_.text().size);
-        Buffer<256> origin;
-        Buffer<128> hardware;
-        if (field(cache, "origin", origin) && equal(origin.text(), origin_.text()) &&
-            field(cache, "hardware", hardware) && equal(hardware.text(), hardware_.text()) &&
-            field(cache, "token", token_) && field(cache, "device", device_))
+        startRead(Phase::readCache, pref_.text());
+    }
+    void finishCache(bool valid) {
+        phase_ = Phase::authorize;
+        Buffer<256> origin{stackchan::web::ReserveBuffer{}};
+        Buffer<128> hardware{stackchan::web::ReserveBuffer{}};
+        if (valid && decodeIdentifier(fields_[0], origin) && equal(origin.text(), origin_.text()) &&
+            decodeIdentifier(fields_[1], hardware) && equal(hardware.text(), hardware_.text()) &&
+            decodeIdentifier(fields_[2], token_) && decodeIdentifier(fields_[3], device_))
             phase_ = Phase::config;
         else
             forget();
     }
     bool save() {
-        Buffer<2047> record;
+        Buffer<2047> record{stackchan::web::ReserveBuffer{}};
         record.append("{\"origin\":");
-        record.quote(origin_.text());
+        quoteIdentifier(record, origin_.text());
         record.append(",\"hardware\":");
-        record.quote(hardware_.text());
+        quoteIdentifier(record, hardware_.text());
         record.append(",\"token\":");
-        record.quote(token_.text());
+        quoteIdentifier(record, token_.text());
         record.append(",\"device\":");
-        record.quote(device_.text());
+        quoteIdentifier(record, device_.text());
         record.byte('}');
         return record.good() &&
                stackchan::Preference::setText("scAiHub", "credential", record.text(), pref_).isOk();
     }
-    int request(Text path, Text form = {}) {
-        Buffer<384> url;
+    void request(Phase reply, uint32_t now, Text path, Text form = {}) {
+        Buffer<384> url{stackchan::web::ReserveBuffer{}};
         url.append(origin_.text());
         url.append(path);
-        Buffer<1040> auth;
+        Buffer<1040> auth{stackchan::web::ReserveBuffer{}};
         if (!form.size) {
             auth.append("Bearer ");
             auth.append(token_.text());
         }
         response_.clear();
-        if (!url.good() || !auth.good())
-            return 0;
-        auto opened = http_.open(request_, form.size ? Http::Method::post : Http::Method::get, url.text(),
-                                 form.size ? Text{"application/x-www-form-urlencoded"} : Text{}, auth.text(),
-                                 {reinterpret_cast<const uint8_t*>(form.data), form.size});
-        if (opened.isErr())
-            return 0;
-        int status = opened.value();
-        for (;;) {
-            auto chunk = http_.read(chunk_);
-            if (chunk.isErr()) {
-                if (status != 401)
-                    status = 0;
-                break;
-            }
-            auto bytes = chunk.value();
-            if (!bytes.size)
-                break;
-            response_.append({reinterpret_cast<const char*>(bytes.data), bytes.size});
-            if (!response_.good()) {
-                if (status != 401)
-                    status = 0;
-                break;
+        responsePhase_ = reply;
+        httpStatus_ = 0;
+        if (url.good() && auth.good()) {
+            auto opened = http_.open(request_, form.size ? Http::Method::post : Http::Method::get, url.text(),
+                                     form.size ? Text{"application/x-www-form-urlencoded"} : Text{},
+                                     auth.text(), {reinterpret_cast<const uint8_t*>(form.data), form.size});
+            if (opened.isOk()) {
+                httpStatus_ = opened.value();
+                phase_ = Phase::receive;
+                return;
             }
         }
-        http_.close();
-        return status;
+        finishResponse(now);
     }
-    Json body() const { return Json::parse(response_.text().data, response_.text().size); }
+    void receive(uint32_t now) {
+        auto chunk = http_.read(chunk_);
+        if (chunk.isOk() && chunk.value().size) {
+            auto bytes = chunk.value();
+            response_.append({reinterpret_cast<const char*>(bytes.data), bytes.size});
+            if (response_.good())
+                return;
+        }
+        if ((chunk.isErr() || !response_.good()) && httpStatus_ != 401)
+            httpStatus_ = 0;
+        http_.close();
+        finishResponse(now);
+    }
+    void finishResponse(uint32_t now) {
+        if (responsePhase_ == Phase::readAuthorization && httpStatus_ != 200)
+            retryAuthorization(now);
+        else if (responsePhase_ == Phase::readConfig && httpStatus_ == 401) {
+            phase_ = Phase::config;
+            revoke();
+        } else if (responsePhase_ == Phase::readConfig && httpStatus_ != 200) {
+            phase_ = Phase::config;
+            wait(now, 5000);
+        } else
+            startRead(responsePhase_, response_.text());
+    }
+    void startRead(Phase phase, Text body) {
+        phase_ = phase;
+        reader_.begin(body);
+        for (auto& field : fields_)
+            field = {};
+        duplicate_ = choseAgent_ = choseDefault_ = currentDefault_ = false;
+        currentId_ = chosenId_ = {};
+    }
     void authorize(uint32_t now) {
-        Buffer<1024> form;
+        Buffer<1024> form{stackchan::web::ReserveBuffer{}};
         form.append("client_id=stackchan-ai-firmware&scope=device%3Aconnect&hardware_id=");
         formValue(form, hardware_.text());
         form.append("&device_name=Stack-chan&firmware_version=1.0&capabilities=");
         formValue(form, "{\"audioOutput\":\"audio/opus;rate=24000;frame_duration=20\",\"websocket\":true}");
-        const int status = request("/device/v1/oauth/device_authorization", form.text());
-        if (status == 200) {
-            authorizedAt_ = now;
-            phase_ = Phase::parseAuthorization;
-        } else
-            retryAuthorization(now);
+        authorizedAt_ = now;
+        request(Phase::readAuthorization, now, "/device/v1/oauth/device_authorization", form.text());
     }
     void retryAuthorization(uint32_t now) {
         dismiss();
         phase_ = Phase::authorize;
         wait(now, 5000);
     }
-    bool readAuthorization() {
-        fields_ = {};
-        return authorization_.members([&](Json name, Json value) {
-            Json* field = nullptr;
-            if (name.identifierEquals("device_code"))
-                field = &fields_.device;
-            else if (name.identifierEquals("user_code"))
-                field = &fields_.code;
-            else if (name.identifierEquals("verification_uri_complete"))
-                field = &fields_.uri;
-            else if (name.identifierEquals("expires_in"))
-                field = &fields_.expires;
-            else if (name.identifierEquals("interval"))
-                field = &fields_.interval;
-            if (field) {
-                if (field->valid())
-                    return false;
-                *field = value;
+    void collect(unsigned depth, Text key, Text value) {
+        if (phase_ == Phase::readConfig && depth >= 2 && depth <= 3 && reader_.array(2) &&
+            ResponseJson::named(reader_.key(1), "agents")) {
+            if (depth == 3 && !reader_.array(3)) {
+                if (ResponseJson::named(key, "id"))
+                    currentId_ = currentId_.data ? Text{"null"} : value;
+                else if (ResponseJson::named(key, "isDefault"))
+                    currentDefault_ = value.size == 4 && !__builtin_memcmp(value.data, "true", 4);
             }
-            return true;
-        });
+            if (depth == 2) {
+                if (!choseAgent_ || (!choseDefault_ && currentDefault_)) {
+                    choseAgent_ = true;
+                    choseDefault_ = currentDefault_;
+                    chosenId_ = currentId_;
+                }
+                currentId_ = {};
+                currentDefault_ = false;
+            }
+            return;
+        }
+        if (depth != 1 || key.size > 152)
+            return;
+        static constexpr const char* cache[]{"origin", "hardware", "token", "device", nullptr};
+        static constexpr const char* authorization[]{"device_code", "user_code", "verification_uri_complete",
+                                                     "expires_in",  "interval",  nullptr};
+        static constexpr const char* token[]{"access_token", "device_id", "error", nullptr};
+        static constexpr const char* config[]{"agents", nullptr};
+        auto names = phase_ == Phase::readCache           ? cache
+                     : phase_ == Phase::readAuthorization ? authorization
+                     : phase_ == Phase::readToken         ? token
+                                                          : config;
+        Json name = json(key);
+        for (unsigned i = 0; names[i]; ++i)
+            if (name.identifierEquals(names[i])) {
+                if (fields_[i].data)
+                    duplicate_ = true;
+                fields_[i] = value;
+                return;
+            }
     }
-    void finishAuthorization(uint32_t now) {
+    void finishAuthorization(bool valid, uint32_t now) {
         int seconds{}, interval{};
-        if (decode(fields_.device, deviceCode_) && decode(fields_.code, userCode_) &&
-            decode(fields_.uri, verification_) && fields_.expires.integer(seconds) &&
-            fields_.interval.integer(interval) && seconds > 0 && seconds <= INT32_MAX / 1000 &&
-            interval > 0 && interval <= INT32_MAX / 1000) {
+        if (valid && decodeIdentifier(fields_[0], deviceCode_) && decodeIdentifier(fields_[1], userCode_) &&
+            decodeIdentifier(fields_[2], verification_) && fields_[3].size <= 11 && fields_[4].size <= 11 &&
+            json(fields_[3]).integer(seconds) && json(fields_[4]).integer(interval) && seconds > 0 &&
+            seconds <= INT32_MAX / 1000 && interval > 0 && interval <= INT32_MAX / 1000) {
             deadline_ = authorizedAt_ + seconds * 1000u;
             interval_ = delay_ = interval * 1000u;
             wait(authorizedAt_, interval_);
@@ -230,26 +245,22 @@ class Registration {
         }
     }
     void poll(uint32_t now) {
-        Buffer<768> form;
+        Buffer<768> form{stackchan::web::ReserveBuffer{}};
         form.append("grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Adevice_code&client_id=stackchan-"
                     "ai-firmware&device_code=");
         formValue(form, deviceCode_.text());
-        int status = request("/device/v1/oauth/token", form.text());
-        auto json = body();
-        if (status == 200 && field(json, "access_token", token_) && field(json, "device_id", device_)) {
-            if (save()) {
-                dismiss();
-                phase_ = Phase::config;
-                return;
-            }
-            forget();
-            phase_ = Phase::authorize;
-            wait(now, 5000);
+        request(Phase::readToken, now, "/device/v1/oauth/token", form.text());
+    }
+    void finishToken(bool valid, uint32_t now) {
+        phase_ = Phase::poll;
+        if (valid && httpStatus_ == 200 && decodeIdentifier(fields_[0], token_) &&
+            decodeIdentifier(fields_[1], device_)) {
+            phase_ = Phase::saveToken;
             return;
         }
         token_.clear();
         device_.clear();
-        auto error = json.field("error");
+        auto error = valid && fields_[2].size <= 152 ? json(fields_[2]) : Json{};
         if (error.identifierEquals("expired_token") || error.identifierEquals("invalid_grant") ||
             error.identifierEquals("access_denied")) {
             dismiss();
@@ -267,36 +278,42 @@ class Registration {
             delay_ = delay_ < 15000 ? delay_ * 2 : (interval_ > 30000 ? interval_ : 30000);
         wait(now, delay_);
     }
-    void config(uint32_t now) {
-        const int status = request("/device/v1/config");
-        if (status == 401) {
-            revoke();
+    void finishConfig(bool valid, uint32_t now) {
+        if (valid && fields_[0].size && fields_[0].data[0] == '[' &&
+            (!choseAgent_ || decodeIdentifier(chosenId_, agent_))) {
+            if (!choseAgent_)
+                agent_.clear();
+            phase_ = Phase::ready;
+        } else {
+            phase_ = Phase::config;
+            wait(now, 5000);
+        }
+    }
+    void advanceRead(uint32_t now) {
+        auto result =
+            reader_.advance([&](unsigned depth, Text key, Text value) { collect(depth, key, value); });
+        if (result == ResponseJson::Result::more)
             return;
-        }
-        if (status == 200) {
-            Json choice;
-            bool haveDefault = false;
-            auto agents = body().field("agents");
-            if (agents.elements([&](Json row) {
-                    if (!choice.valid() || (!haveDefault && row.field("isDefault").equals("true"))) {
-                        choice = row;
-                        haveDefault = row.field("isDefault").equals("true");
-                    }
-                    return true;
-                })) {
-                if (!choice.valid() || field(choice, "id", agent_)) {
-                    if (!choice.valid())
-                        agent_.clear();
-                    phase_ = Phase::ready;
-                    return;
-                }
-            }
-        }
-        wait(now, 5000);
+        bool valid = result == ResponseJson::Result::done && !duplicate_;
+        if (phase_ == Phase::readCache)
+            finishCache(valid);
+        else if (phase_ == Phase::readAuthorization)
+            finishAuthorization(valid, now);
+        else if (phase_ == Phase::readToken)
+            finishToken(valid, now);
+        else
+            finishConfig(valid, now);
     }
 
   public:
+    void cancelRequest() {
+        if (phase_ == Phase::receive) {
+            http_.close();
+            phase_ = Phase::idle;
+        }
+    }
     bool begin(Text baseUrl, Text hardwareId) {
+        cancelRequest();
         forget();
         origin_.clear();
         hardware_.clear();
@@ -328,18 +345,19 @@ class Registration {
         }
     }
     void revoke() {
+        cancelRequest();
         forget();
         waiting_ = false;
         phase_ = Phase::revoke;
     }
-    void tick(uint32_t now, bool drawing) {
+    bool tick(uint32_t now, bool drawing) {
         if (phase_ == Phase::poll && reached(now, deadline_)) {
             dismiss();
             phase_ = Phase::authorize;
             waiting_ = false;
         }
         if ((phase_ == Phase::poll && drawing) || (waiting_ && !reached(now, due_)))
-            return;
+            return false;
         waiting_ = false;
         switch (phase_) {
         case Phase::load:
@@ -350,24 +368,29 @@ class Registration {
         case Phase::authorize:
             authorize(now);
             break;
-        case Phase::parseAuthorization:
-            authorization_ = body();
-            phase_ = Phase::readAuthorization;
+        case Phase::receive:
+            receive(now);
             break;
+        case Phase::readCache:
         case Phase::readAuthorization:
-            if (readAuthorization())
-                phase_ = Phase::finishAuthorization;
-            else
-                retryAuthorization(now);
+        case Phase::readToken:
+        case Phase::readConfig:
+            advanceRead(now);
             break;
-        case Phase::finishAuthorization:
-            finishAuthorization(now);
+        case Phase::saveToken:
+            if (save()) {
+                dismiss();
+                phase_ = Phase::config;
+            } else {
+                forget();
+                retryAuthorization(now);
+            }
             break;
         case Phase::poll:
             poll(now);
             break;
         case Phase::config:
-            config(now);
+            request(Phase::readConfig, now, "/device/v1/config");
             break;
         case Phase::revoke:
             if (stackchan::Preference::remove("scAiHub", "credential").isOk())
@@ -376,8 +399,9 @@ class Registration {
                 wait(now, 5000);
             break;
         default:
-            break;
+            return false;
         }
+        return true;
     }
     bool ready() const { return phase_ == Phase::ready; }
     Text deviceId() const { return device_.text(); }

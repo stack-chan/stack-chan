@@ -1,6 +1,7 @@
+import { selectJson } from '../../../tests/select_json.mjs'
 import assert from 'node:assert/strict'
 import { crc32 } from 'node:zlib'
-import { readFileSync } from 'node:fs'
+import { readFileSync, readSync, writeSync } from 'node:fs'
 import { Hub, origin, hardware, opus, decode } from './hub.mjs'
 
 export function packageModule(path) {
@@ -9,7 +10,45 @@ export function packageModule(path) {
   assert.equal(pkg.readUInt32LE(4), pkg.length - 20)
   assert.equal(pkg.readUInt32LE(8), crc32(pkg.subarray(20)))
   assert.equal(pkg.readUInt32LE(16), crc32(pkg.subarray(0, 16)))
-  return new WebAssembly.Module(pkg.subarray(20))
+  if (process.env.STACKCHAN_TEST_WASM3_FD) {
+    const fd = Number(process.env.STACKCHAN_TEST_WASM3_FD)
+    return dispatch => event => wasm3Event(fd, event, dispatch)
+  }
+  const module = new WebAssembly.Module(pkg.subarray(20))
+  return dispatch => {
+    const instance = new WebAssembly.Instance(module, {stackchan: {call: (op, addr, len) =>
+      dispatch(op, Buffer.from(instance.exports.memory.buffer, addr, len))}})
+    assert.equal(instance.exports.stackchan_abi_version(), 1)
+    return event => instance.exports.stackchan_event(event)
+  }
+}
+
+function wasm3Event(fd, event, dispatch) {
+  const read = size => {
+    const bytes = Buffer.alloc(size)
+    for (let pos = 0; pos < size;) {
+      const count = readSync(fd, bytes, pos, size - pos)
+      if (!count) throw new Error(`wasm3 closed the ABI channel during event ${event}`)
+      pos += count
+    }
+    return bytes
+  }
+  const write = bytes => {
+    for (let pos = 0; pos < bytes.length;)
+      pos += writeSync(fd, bytes, pos, bytes.length - pos)
+  }
+  const word = Buffer.alloc(4)
+  word.writeUInt32LE(event)
+  write(word)
+  while (true) {
+    const header = read(8)
+    const op = header.readUInt32LE(), size = header.readUInt32LE(4)
+    if (op === 0xffffffff) return size
+    const bytes = read(size)
+    word.writeInt32LE(dispatch(op, bytes))
+    write(word)
+    write(bytes)
+  }
 }
 
 const OK = 0, UNAVAILABLE = -2, BUSY = -3, LIMIT = -5
@@ -38,25 +77,25 @@ export class Host {
   boot(module) {
     assert.equal(this.handles.size, 0, 'previous guest released its workers')
     this.hub.channels.clear()
-    this.instance = new WebAssembly.Instance(module, {stackchan: {call: (op, addr, len) => {
+    this.event = module((op, bytes) => {
       this.ops.add(op)
-      const bytes = Buffer.from(this.instance.exports.memory.buffer, addr, len)
       return this.call(op, bytes)
-    }}})
-    assert.equal(this.instance.exports.stackchan_abi_version(), 1)
+    })
     this.event(0)
     this.event(3)
   }
 
-  event(event) { return this.instance.exports.stackchan_event(event) }
-
-  tick(ms = 100) {
+  tick(ms = this.scheduled) {
     this.now += ms
     this.event(4)
   }
 
-  until(test, message, maxTicks = 600) {
-    for (let i = 0; !test() && i < maxTicks; ++i) this.tick()
+  until(test, message, maxTicks = 3000) {
+    try {
+      for (let i = 0; !test() && i < maxTicks; ++i) this.tick()
+    } catch (cause) {
+      throw new Error(message + ' at ' + this.now + 'ms; last HTTP request ' + this.hub.requests.at(-1), {cause})
+    }
     assert.ok(test(), message + ' at ' + this.now + 'ms; requests ' + this.hub.requests.slice(-6))
   }
 
@@ -148,6 +187,15 @@ export class Host {
     if (op >= 21 && op <= 23) return this.http(op, b)
     if (op === 550) return this.connection(b)
     switch (op) {
+      case 225: {
+        const source = b.toString('utf8', 80)
+        const mode = b.readUInt32LE()
+        const key = mode === 1 ? cstring(b.subarray(16, 80)) : b.readUInt32LE(4)
+        const span = selectJson(source, mode, key)
+        b.writeUInt32LE(span ? Buffer.byteLength(source.slice(0, span.start)) : 0, 8)
+        b.writeUInt32LE(span ? Buffer.byteLength(source.slice(span.start, span.end)) : 0, 12)
+        return OK
+      }
       case 8: b.writeUInt32LE(1); return OK
       case 11: assert.ok(!this.ownsAudio); this.ownsAudio = true; return OK
       case 12: case 13: assert.ok(this.ownsAudio); return OK

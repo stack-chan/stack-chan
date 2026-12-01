@@ -8,6 +8,7 @@ namespace {
 using namespace stackchan;
 using hub::Lane;
 using web::Buffer;
+using web::WebJson;
 hub::Platform& platform() {
     static hub::Platform instance;
     return instance;
@@ -26,9 +27,11 @@ bool same(Text a, Text b) {
 bool due(uint32_t now, uint32_t time) {
     return int32_t(now - time) >= 0;
 }
-template <unsigned N> bool field(Buffer<N>& out, JsonView value, const char* name) {
-    auto json = value.field(name);
-    return out.decode(Text{json.data(), uint32_t(json.size())}) && out.text().size;
+bool is(WebJson value, Text expected) {
+    return same(value.raw(), expected);
+}
+template <unsigned N> bool field(Buffer<N>& out, WebJson value) {
+    return out.decode(value) && out.text().size;
 }
 void dropEnsemble() {
     if (ensembleOpen)
@@ -72,33 +75,32 @@ bool heartbeat(uint32_t now) {
                                     "\"configurationNotifications\":true}")
         .isOk();
 }
-bool controlMessage(JsonView msg, uint32_t now) {
+bool controlMessage(WebJson msg, uint32_t now) {
     auto type = msg.field("type");
-    if (type.equals("\"heartbeat.ack\"") || type.equals("\"configuration.changed\"") ||
-        type.equals("\"ready\"")) {
-        if (type.equals("\"heartbeat.ack\""))
+    if (is(type, "\"heartbeat.ack\"") || is(type, "\"configuration.changed\"") || is(type, "\"ready\"")) {
+        if (is(type, "\"heartbeat.ack\""))
             heartbeatPending = false;
         Buffer<128> revision;
-        if (field(revision, msg, "configRevision") && !same(appliedRevision.text(), revision.text())) {
+        if (field(revision, msg.field("configRevision")) && !same(appliedRevision.text(), revision.text())) {
             configRequest = revision;
             registration.refresh();
         }
         return true;
     }
-    const bool opening = type.equals("\"conversation.audio.open\"");
-    const bool closing = type.equals("\"conversation.audio.close\"");
-    const bool stopping = type.equals("\"conversation.audio.stop\"");
+    const bool opening = is(type, "\"conversation.audio.open\"");
+    const bool closing = is(type, "\"conversation.audio.close\"");
+    const bool stopping = is(type, "\"conversation.audio.stop\"");
     if (!opening && !closing && !stopping)
         return true;
     Buffer<128> id, request, agent;
-    if (!field(request, msg, "requestId"))
+    if (!field(request, msg.field("requestId")))
         return true;
-    if (!field(id, msg, "sessionId"))
+    if (!field(id, msg.field("sessionId")))
         return reply(request.text(), false);
     bool matches = same(id.text(), session.text());
     if (stopping)
         return reply(request.text(), matches && playback.interrupt(msg));
-    bool downstream = msg.field("direction").equals("\"downstream\"");
+    bool downstream = is(msg.field("direction"), "\"downstream\"");
     if (closing) {
         if (matches && downstream) {
             if (!settle(false))
@@ -107,7 +109,8 @@ bool controlMessage(JsonView msg, uint32_t now) {
         }
         return reply(request.text(), !matches || downstream);
     }
-    if (!downstream || (msg.field("agentId").valid() && !field(agent, msg, "agentId")))
+    auto assigned = msg.field("agentId");
+    if (!downstream || (assigned.data() && !field(agent, assigned)))
         return reply(request.text(), false);
     if (matches)
         return reply(request.text(), ensembleReady && same(sessionAgent.text(), agent.text()));
@@ -123,52 +126,51 @@ bool controlMessage(JsonView msg, uint32_t now) {
     ensembleRetry = now;
     return true;
 }
-bool pump(Lane lane, uint32_t now, bool& idle) {
-    for (unsigned i = 0; i < 16; ++i) {
-        if (hub::next(lane, frame).isErr() || frame.header.length > sizeof(frame.bytes))
+bool receiveOne(Lane lane, uint32_t now, bool& idle) {
+    if (hub::next(lane, frame).isErr() || frame.header.length > sizeof(frame.bytes))
+        return false;
+    switch (frame.header.kind) {
+    case SC_WS_IDLE:
+        idle = true;
+        return true;
+    case SC_WS_CONNECTED:
+        if (lane == Lane::control && !heartbeat(now))
             return false;
-        switch (frame.header.kind) {
-        case SC_WS_IDLE:
-            idle = true;
-            return true;
-        case SC_WS_CONNECTED:
-            if (lane == Lane::control && !heartbeat(now))
-                return false;
-            break;
-        case SC_WS_BINARY:
-            if (lane != Lane::ensemble || !ensembleReady)
-                return false;
-            playback.binary({frame.bytes, frame.header.length});
-            break;
-        case SC_WS_TEXT: {
-            auto json = JsonView::parse(reinterpret_cast<char*>(frame.bytes), frame.header.length);
-            if (!json.valid())
-                return false;
-            if (lane == Lane::control) {
-                if (!controlMessage(json, now))
-                    return false;
-            } else if (json.field("type").equals("\"ensemble.playback.ready\"")) {
-                Buffer<128> device;
-                if (!json.field("protocolVersion").equals("1") || !field(device, json, "deviceId") ||
-                    !same(device.text(), registration.deviceId()))
-                    return false;
-                ensembleReady = true;
-                if (!settle(true)) {
-                    dropControl();
-                    return false;
-                }
-            } else if (!ensembleReady || !playback.message(json))
-                return false;
-            break;
-        }
-        default:
+        break;
+    case SC_WS_BINARY:
+        if (lane != Lane::ensemble || !ensembleReady)
             return false;
+        playback.binary({frame.bytes, frame.header.length});
+        break;
+    case SC_WS_TEXT: {
+        auto json = WebJson::parse(reinterpret_cast<char*>(frame.bytes), frame.header.length);
+        if (!json.data())
+            return false;
+        if (lane == Lane::control) {
+            return controlMessage(json, now);
         }
+        const bool ready = is(json.field("type"), "\"ensemble.playback.ready\"");
+        if (ready) {
+            Buffer<128> device;
+            if (!is(json.field("protocolVersion"), "1") || !field(device, json.field("deviceId")) ||
+                !same(device.text(), registration.deviceId()))
+                return false;
+            ensembleReady = true;
+            if (!settle(true)) {
+                dropControl();
+                return false;
+            }
+        } else if (!ensembleReady || !playback.message(json))
+            return false;
+        break;
+    }
+    default:
+        return false;
     }
     return true;
 }
 void update(uint32_t now) {
-    registration.tick(now, platform().drawing());
+    const bool registrationWorked = registration.tick(now, platform().drawing());
     Text uri = registration.verificationUri();
     // Registration clears the old challenge before requesting a replacement.
     if (bool(uri.size) != showingRegistration) {
@@ -183,6 +185,9 @@ void update(uint32_t now) {
             dropControl();
         return;
     }
+    // Keep registration work and connection work in separate metered events.
+    if (registrationWorked || platform().drawing())
+        return;
     if (!controlOpen) {
         if (!registration.ready() || !due(now, controlRetry))
             return;
@@ -194,6 +199,7 @@ void update(uint32_t now) {
             return;
         }
         heartbeatDue = now + 20000;
+        return;
     }
     if (registration.ready() && configRequest.text().size) {
         Buffer<512> msg;
@@ -206,14 +212,22 @@ void update(uint32_t now) {
         }
         appliedRevision = configRequest;
         configRequest.clear();
+        return;
     }
     bool controlIdle = false;
-    if (!pump(Lane::control, now, controlIdle) ||
-        (due(now, heartbeatDue) && (heartbeatPending || !heartbeat(now)))) {
+    if (!receiveOne(Lane::control, now, controlIdle)) {
         dropControl();
         controlRetry = now + 1000;
         return;
     }
+    if (due(now, heartbeatDue)) {
+        if (heartbeatPending || !heartbeat(now)) {
+            dropControl();
+            controlRetry = now + 1000;
+        }
+        return;
+    }
+    // Give queued control messages priority over audio and receipt publication.
     if (!controlIdle || !session.text().size)
         return;
     if (openRequest.text().size && due(now, openDeadline)) {
@@ -233,11 +247,11 @@ void update(uint32_t now) {
                 dropControl();
                 registration.revoke();
             }
-            return;
         }
+        return;
     }
     bool idle = false;
-    if (!pump(Lane::ensemble, now, idle) || (idle && !playback.poll())) {
+    if (!receiveOne(Lane::ensemble, now, idle) || (idle && !playback.poll())) {
         dropEnsemble();
         ensembleRetry = now + 1000;
         return;
@@ -270,6 +284,7 @@ Status showAssignment(StackchanContext& ctx) {
     return ctx.showBalloon(agent.size ? agent : Text{"No agent assigned"});
 }
 Status stop(StackchanContext& ctx) {
+    registration.cancelRequest();
     dropControl();
     platform().hideRegistration();
     showingRegistration = false;

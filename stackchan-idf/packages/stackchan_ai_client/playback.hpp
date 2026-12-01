@@ -1,4 +1,5 @@
 #pragma once
+#include "response_text.hpp"
 #include <stackchan/json_view.hpp>
 #include <stackchan/opus.hpp>
 #include <stackchan/web_json.hpp>
@@ -7,16 +8,58 @@ namespace stackchan_ai {
 class Playback {
     using Text = stackchan::Text;
     using Json = stackchan::JsonView;
+    using WebJson = stackchan::web::WebJson;
     template <unsigned N> using Buffer = stackchan::web::Buffer<N>;
 
     static bool equal(Text a, Text b) {
-        return a.size == b.size && (!a.size || !__builtin_memcmp(a.data, b.data, a.size));
+        if (a.size != b.size)
+            return false;
+        unsigned i = 0;
+        for (; i + 8 <= a.size; i += 8) {
+            uint64_t left, right;
+            __builtin_memcpy(&left, a.data + i, sizeof(left));
+            __builtin_memcpy(&right, b.data + i, sizeof(right));
+            if (left != right)
+                return false;
+        }
+        return i == a.size || !__builtin_memcmp(a.data + i, b.data + i, a.size - i);
     }
-    static Text raw(Json value) { return {value.data(), static_cast<uint32_t>(value.size())}; }
+    static Json scalar(WebJson event, const char* key) {
+        auto value = event.field(key).raw();
+        // The longest protocol discriminator fits even with every ASCII byte escaped as Unicode.
+        return value.size <= 160 ? Json::parse(value.data, value.size) : Json{};
+    }
+    template <unsigned N> static bool decodeId(Buffer<N>& out, WebJson value) {
+        const auto text = value.raw();
+        if (text.size < 3 || text.size > 6 * N + 2 || text.data[0] != '"')
+            return false;
+        // The selector has validated the JSON. Plain strings can be copied as one span.
+        const Text content{text.data + 1, text.size - 2};
+        if (!hub::plainJsonText(content))
+            return out.decode(text);
+        out.clear();
+        out.append(content);
+        return out.good();
+    }
+    static bool sequenceNumber(Text raw, int& out) {
+        if (!raw.size || raw.size > 10)
+            return false;
+        unsigned value = 0;
+        for (unsigned i = 0; i < raw.size; ++i) {
+            unsigned digit = static_cast<unsigned>(raw.data[i] - '0');
+            if (digit > 9 || value > INT_MAX / 10 || (value == INT_MAX / 10 && digit > INT_MAX % 10))
+                return false;
+            value = value * 10 + digit;
+        }
+        out = static_cast<int>(value);
+        return out > 0;
+    }
     struct Attempt {
         Buffer<128> turn;
         Buffer<256> token;
         int sequence{};
+        constexpr Attempt() = default;
+        explicit Attempt(stackchan::web::ReserveBuffer reserve) : turn(reserve), token(reserve) {}
         bool matches(const Attempt& other) const {
             return sequence && sequence == other.sequence && equal(turn.text(), other.turn.text()) &&
                    equal(token.text(), other.token.text());
@@ -40,12 +83,13 @@ class Playback {
     sc_opus_decode frame_{};
     stackchan::voice::MonoPcm<480> pcm_{24000, {}};
 
-    bool readId(Json event, Attempt& id) const {
-        Buffer<128> session;
-        return session.decode(raw(event.field("sessionId"))) && session_.text().size &&
-               equal(session.text(), session_.text()) && event.field("sequence").integer(id.sequence) &&
-               id.sequence > 0 && id.turn.decode(raw(event.field("turnId"))) && id.turn.text().size &&
-               id.token.decode(raw(event.field("deliveryAttemptToken"))) && id.token.text().size;
+    bool readId(WebJson event, Attempt& id) const {
+        Buffer<128> session{stackchan::web::ReserveBuffer{}};
+        return decodeId(session, event.field("sessionId")) && session_.text().size &&
+               equal(session.text(), session_.text()) &&
+               sequenceNumber(event.field("sequence").raw(), id.sequence) &&
+               decodeId(id.turn, event.field("turnId")) &&
+               decodeId(id.token, event.field("deliveryAttemptToken"));
     }
     void closePlayer(bool abort) {
         if (audioOwned_) {
@@ -73,11 +117,11 @@ class Playback {
     void makeAck(const Attempt& id, const char* error) {
         ack_.clear();
         ack_.append("{\"type\":\"ensemble.playback.ack\",\"sessionId\":");
-        ack_.quote(session_.text());
+        hub::quoteIdentifier(ack_, session_.text());
         ack_.append(",\"turnId\":");
-        ack_.quote(id.turn.text());
+        hub::quoteIdentifier(ack_, id.turn.text());
         ack_.append(",\"deliveryAttemptToken\":");
-        ack_.quote(id.token.text());
+        hub::quoteIdentifier(ack_, id.token.text());
         ack_.append(",\"sequence\":");
         char digits[10];
         unsigned n = 0;
@@ -117,8 +161,8 @@ class Playback {
         count_ = next_ = 0;
         stoppedThrough_ = 0;
     }
-    bool interrupt(Json event) {
-        Attempt id;
+    bool interrupt(WebJson event) {
+        Attempt id{stackchan::web::ReserveBuffer{}};
         if (!readId(event, id))
             return false;
         if (active_.sequence == id.sequence && !active_.matches(id))
@@ -129,16 +173,15 @@ class Playback {
             discard();
         return true;
     }
-    bool message(Json event) {
-        Attempt id;
+    bool message(WebJson event) {
+        Attempt id{stackchan::web::ReserveBuffer{}};
         if (!readId(event, id))
             return false;
-        auto type = event.field("type");
+        auto type = scalar(event, "type");
         if (type.identifierEquals("ensemble.playback.start")) {
-            int rate, ms;
-            if (!event.field("contentType").identifierEquals("audio/opus") ||
-                !event.field("sampleRate").integer(rate) || rate != 24000 ||
-                !event.field("frameDurationMs").integer(ms) || ms != 20)
+            if (!scalar(event, "contentType").identifierEquals("audio/opus") ||
+                !equal(event.field("sampleRate").raw(), "24000") ||
+                !equal(event.field("frameDurationMs").raw(), "20"))
                 return false;
             if (id.sequence <= stoppedThrough_) {
                 receiving_ = false;
@@ -146,7 +189,7 @@ class Playback {
             }
             if (active_.sequence)
                 return false;
-            active_ = id;
+            stackchan::detail::copy(&active_, &id, sizeof(id));
             receiving_ = true;
             codecOwned_ = stackchan::opus::open(24000, 20).isOk();
             if (!codecOwned_)
@@ -210,7 +253,9 @@ class Playback {
         makeAck(active_, error_);
         if (!ack_.good())
             return false;
-        history_[next_] = {active_, error_};
+        auto& receipt = history_[next_];
+        stackchan::detail::copy(&receipt.id, &active_, sizeof(active_));
+        receipt.error = error_;
         next_ = (next_ + 1) % 64;
         if (count_ < 64)
             ++count_;

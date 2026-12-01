@@ -77,7 +77,7 @@ jobs:
           apt-get install -y --no-install-recommends clang lld libopus0
           source "$IDF_PATH/export.sh"
           export PATH="/usr/lib/llvm-18/bin:$PATH"
-          cmake --build build/quality/native --target websocket_probe installed_mod_test registration_qr_test --parallel 4
+          cmake --build build/quality/native --target websocket_probe installed_mod_test registration_qr_test ai_client_wasm3 --parallel 4
           ctest --test-dir build/quality/native --output-on-failure \
-            -R '^(websocket-connections|installed-websocket-lifecycle|registration-qr)$'
+            -R '^(websocket-connections|installed-websocket-lifecycle|registration-qr|ai-client-wasm3)$'
           node packages/stackchan_ai_client/tests/test.mjs build/quality/native/stackchan-ai-client.scmod

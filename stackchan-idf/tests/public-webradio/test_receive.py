@@ -36,28 +36,31 @@ class ReceptionTests(unittest.TestCase):
     def test_delayed_headers_cannot_satisfy_reception_window(self):
         for chunks in ([b""], [b"a", b"b", b""]):
             with self.subTest(chunks=chunks):
-                connection, body = self.connection(chunks)
-                clock = [0]
+                self.assert_delayed_headers_rejected(chunks)
 
-                def headers():
-                    clock[0] += 40
-                    return closing(body)
+    def assert_delayed_headers_rejected(self, chunks):
+        connection, body = self.connection(chunks)
+        clock = [0]
 
-                def read(size):
-                    clock[0] += 1
-                    return next(blocks)
+        def headers():
+            clock[0] += 40
+            return closing(body)
 
-                blocks = iter(chunks)
-                connection.getresponse.side_effect = headers
-                body.read1.side_effect = read
-                with (
-                    patch.object(receive.http.client, "HTTPConnection", return_value=connection),
-                    patch.object(receive.time, "monotonic", side_effect=lambda: clock[0]),
-                    self.assertRaises(EOFError),
-                ):
-                    receive.receive(1)
-                body.close.assert_called_once()
-                connection.close.assert_called_once()
+        def read(size):
+            clock[0] += 1
+            return next(blocks)
+
+        blocks = iter(chunks)
+        connection.getresponse.side_effect = headers
+        body.read1.side_effect = read
+        with (
+            patch.object(receive.http.client, "HTTPConnection", return_value=connection),
+            patch.object(receive.time, "monotonic", side_effect=lambda: clock[0]),
+            self.assertRaises(EOFError),
+        ):
+            receive.receive(1)
+        body.close.assert_called_once()
+        connection.close.assert_called_once()
 
 
 if __name__ == "__main__":

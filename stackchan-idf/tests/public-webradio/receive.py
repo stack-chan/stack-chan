@@ -1,11 +1,14 @@
 """Receive the production Radio Paradise stream twice, closing only our own socket."""
+
 import http.client
 import time
 from contextlib import closing
 
 
 def receive(attempt):
-    with closing(http.client.HTTPConnection("stream-tx1.radioparadise.com", timeout=10)) as connection:
+    with closing(
+        http.client.HTTPConnection("stream-tx1.radioparadise.com", timeout=10)
+    ) as connection:
         connection.request("GET", "/mp3-128")
         with connection.getresponse() as response:
             print(attempt, response.status, response.getheader("Content-Type"), flush=True)

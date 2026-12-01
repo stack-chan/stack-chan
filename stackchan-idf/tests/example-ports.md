@@ -31,7 +31,7 @@ PC 欄の「ゲスト」はビルドした WebAssembly の実行、「描画」�
 | face | face | 通常ゲストを wasm3 で起動し、タイマーイベント39回を入力。背景色18色を原版の HSL→RGB565 の結果と比較し、4表情と吹き出しの文・座標、眠気エモーティコンの位置・解除、周期の折り返し、終了時の消去を確認 | COM12 で原版の表情、吹き出し、位置付きエモーティコンを画素照合 |
 | face_tracker | face_tracker | ゲストで UnitV2 応答と視線更新 | COM12 と LAN の UnitV2 互換 fixture。実物 UnitV2 は未確認 |
 | hand_props | hand_props | 通常ゲストを wasm3 に読み込み、原版と同じ顔タップで全14種の選択・周回・解除・再起動を照合。原版 XS の全64コマと各アニメーションの周回後の先頭コマが、320×240 の全画素で一致した。[再現手順](#hand_props-の-pc-試験) | COM12 への導入記録あり。14種の個別画素比較は別の expression_gallery MOD で実施 |
-| hello_balloon | hello_balloon | 通常ゲストを wasm3 で起動。挨拶の全文を照合し、顔タップ後の表示保持と終了時の消去を確認 | COM6 の通常版で「Hello from a MOD!」の文字と空白を識別する76画素が、顔タップ前後とも一致。[実機操作](hello_balloon_cores3.py)。COM12 では別の試験用ギャラリーで日本語の折返し・置換・消去を確認 |
+| hello_balloon | hello_balloon | 通常ゲストを wasm3 で起動。挨拶の全文を照合し、顔タップ後の表示保持と終了時の消去を確認 | COM6・COM12 の通常版で「Hello from a MOD!」の文字と空白を識別する76画素が、顔タップ前後とも一致。[実機操作](hello_balloon_cores3.py)。COM12 では別の試験用ギャラリーで日本語の折返し・置換・消去を確認 |
 | image_avatar_lite | image_avatar_lite | 元 PNG を合成した参照画素 | COM12 で4表情、口とまぶたの転送画素を照合 |
 | light | light | wasm3 で物理 A/B/C、Drawer、両者混在、失敗時の片付け | COM6・COM12 で Drawer と頭部 LED 12個への更新 ACK。COM12 は赤・緑・消灯・虹・青・赤の順で照合。発光の目視と物理 A/B/C は未確認 |
 | lip_sync | lip_sync | ゲストでマイク入力と口の応答 | COM12 で静音・検査音・停止時の口の開き |
@@ -45,8 +45,8 @@ PC 欄の「ゲスト」はビルドした WebAssembly の実行、「描画」�
 | minimal_voice | minimal_voice | 実wasm3で2ターン・履歴・失敗時の解放。CoreS3でResponses/Speechを2往復 | [実機記録と再現手順](../packages/minimal_voice/README.md)。外部OpenAIへの接続は未測定 |
 | monologue | monologue | 通常ゲストの無作為選択で原版30台詞、順送りの検査用ゲストで同じ30台詞を照合。実辞書によるネイティブ合成を基準に使用 | COM12 で同じ MOD の選択順を固定し、30件の出力長が個別に基準と一致。24 kHz で計1,610,970サンプル、48 kHz で3,221,940出力フレーム。ピーク156～619、アンダーラン0回。[台詞別の実測](../packages/monologue/cores3-results.tsv) |
 | openai_live_webrtc | openai_live_webrtc | 原版JS 30件、signaling・実Wasm 3件、PC間のTLS/DTLS-SRTP・双方向Opus・ordered SCTP 2件が合格 | COM12でローカル対向との双方向Opus、口パク、ミュート・解除、終了を確認。実サービス未接続。Decisions による表情変更と終了時の復帰を確認。WakeNetの合言葉で実機の会話開始を確認 |
-| podcast | podcast | 単体の実 WASM が `podcast` だけを登録。英語・日本語のプレーヤーと一覧を原版の画素と照合。ローカル HTTP で RSS、選曲、再生・一時停止・再開、画像の代替・取消を確認 | 旧単体版は COM12 で RSS 取得、顔に戻った後の再生、途中停止、回線切断、再生再開、自然終了を確認。4回ともアンダーラン0回。新しい単体版の実機表示と外部番組の到達性は未確認 |
-| stackchan_catch | stackchan_catch | wasm3 で操作・得点・失敗・再開 | COM6 の単体版で得点0→1→2→3、3ミスで終了、中央タップで再開し顔へ復帰。[実機操作](catch_cores3.py) |
+| podcast | podcast | 単体の実 WASM が `podcast` だけを登録。英語・日本語のプレーヤーと一覧を原版の画素と照合。ローカル HTTP で RSS、選曲、再生・一時停止・再開、画像の代替・取消を確認 | 旧単体版は COM12 で RSS 取得、顔に戻った後の再生、途中停止、回線切断、再生再開、自然終了を確認。4回ともアンダーラン0回。新単体版でもCOM12の画像表示・再入場・停止・切断・自然終了を確認。公開番組の到達性は未確認 |
+| stackchan_catch | stackchan_catch | wasm3 で操作・得点・失敗・再開 | COM6・COM12 の単体版で得点0→1→2→3、3ミスで終了、中央タップで再開し顔へ復帰。[実機操作](catch_cores3.py) |
 | stackchan_minigames | stackchan_minigames | ゲストから JUMP/CATCH の2件を選択、終了・再入場 | CoreS3 で2ゲームの一覧・起動・入力・戻る |
 | unit_temperature | unit_temperature | ゲストで SHT3x の値、CRC の部分的失敗、未接続 | 実物の温湿度ユニットとの照合は未確認 |
 | voice_path_check | voice_path_check | 直接 Responses・Chat Completions の実ゲストで6ターン、4ターン履歴の入れ替え、中断、期限切れ。WebSocket 5形式と XiaoZhi v1 は接続・録音・再生・終了を確認。WebRTC の client は128発話断片・8,192 UTF-16単位の履歴でも実行予算内 | COM12 と LAN の HTTPS 対向で直接2形式を各2往復。前の問答本文を保持し、各形式96,000出力フレーム。WebSocket 5形式も各2往復で各72,000出力フレーム、再生中19.93～20.01 FPS、最長57.470 ms。XiaoZhi は上り6パケットを独立に復号し、下り37,440出力フレーム。これらの経路はアンダーラン0回。WebRTC の none・hosted・client は実マイク検査音を順に30・24・17パケットで検出し、Drawer で停止。client は重複委譲に対し独立 HTTPS 要求・対応する返信が各1件。WebRTC の音切れと FPS、全方式の聴取・公開サービス接続は未検証。[直接接続・WebRTC](../packages/voice_path_check/tests/README.md)・[WebSocket](../packages/voice_path_check/websocket/README.md)・[XiaoZhi](xiaozhi/README.md) |

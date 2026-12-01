@@ -1,5 +1,7 @@
 # Stack-chan の ESP-IDF ホストと C++ MOD
 
+[担当別の残件と受け入れ条件](tests/remaining-tasks.md)・[実機移植台帳](tests/port-status.md)・[42件の example 対応表](tests/example-ports.md)
+
 CoreS3 用のホストが LCD、タッチ、音声デバイス、Wi-Fi を所有する。MOD は C++ ソースを wasm32 にコンパイルし、単独の `.scmod` ファイルとして配布する。ホストはフラッシュ上の MOD を wasm3 で実行する。利用者はホストのビルド環境を用意せずに、ESP-IDF のパーティション書き込みツールで MOD を交換できる。
 
 ESP-IDF、Linux、Moddableで実装を共有する方針と、機能ごとの検証順は[共通コアとターゲットの移植設計](architecture.md)にまとめた。

@@ -1,4 +1,4 @@
-#include "../../main/input_gestures.hpp"
+#include "../../../main/input_gestures.hpp"
 #include <iostream>
 #include <string>
 
@@ -15,11 +15,12 @@ int main() {
             event = panel.update(sample, ticks);
         } else if (source == "imu") {
             event = imu.update(x, y, z, ticks);
-        } else return 1;
+        } else
+            return 1;
         if (event.kind)
-            std::cout << event.ticks << ' ' << event.kind << ' ' << event.code << ' '
-                      << event.has_tap << ' ' << event.duration_ms << ' '
-                      << event.max_movement << ' ' << event.tap_position << ' ' << event.position << ' ' << event.intensity << '\n';
+            std::cout << event.ticks << ' ' << event.kind << ' ' << event.code << ' ' << event.has_tap << ' '
+                      << event.duration_ms << ' ' << event.max_movement << ' ' << event.tap_position << ' '
+                      << event.position << ' ' << event.intensity << '\n';
     }
     return std::cin.eof() ? 0 : 1;
 }

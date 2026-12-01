@@ -99,7 +99,7 @@ try {
     for (let i=0; i<40; i++) sample('imu', 0, i%2 ? 14 : 9, 0, 100)
   }
   const binary = join(dir, process.platform === 'win32' ? 'replay.exe' : 'replay')
-  execFileSync('g++', ['-std=c++17', resolve(import.meta.dirname, 'replay.cpp'), '-o', binary])
+  execFileSync('g++', ['-std=c++17', resolve(import.meta.dirname, 'tests/replay.cpp'), '-o', binary])
   const actual = execFileSync(binary, {input: rows.join('\n')+'\n', encoding:'utf8'}).trim().split(/\r?\n/)
   assert.deepEqual(actual, expected)
   console.log(rows.length + (capture ? ' captured samples, ' : ' synthetic samples, ') + actual.length + ' matching events')

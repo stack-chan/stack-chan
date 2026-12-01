@@ -60,8 +60,9 @@ class Device final : public Port {
         for (unsigned i = 0; i < sample_.count; ++i)
             sample_.channels[i] = (registers[i / 4] >> (2 * (i % 4))) & 3;
 #if CONFIG_STACKCHAN_TEST_INPUT_CAPTURE
-        if (capture_) ESP_LOGI("physical-input", "panel %u %u %u %u", unsigned(ticks),
-                              sample_.channels[0], sample_.channels[1], sample_.channels[2]);
+        if (capture_)
+            ESP_LOGI("physical-input", "panel %u %u %u %u", unsigned(ticks), sample_.channels[0],
+                     sample_.channels[1], sample_.channels[2]);
 #endif
         append(gestures_.update(sample_, ticks));
     }
@@ -128,7 +129,8 @@ public:
                 ++counts_.imu;
                 constexpr float gravity = 9.80665f;
 #if CONFIG_STACKCHAN_TEST_INPUT_CAPTURE
-                if (capture_) ESP_LOGI("physical-input", "imu %u %.9g %.9g %.9g", unsigned(ticks), x, y, z);
+                if (capture_)
+                    ESP_LOGI("physical-input", "imu %u %.9g %.9g %.9g", unsigned(ticks), x, y, z);
 #endif
                 append(motions_.update(z * gravity, x * gravity, y * gravity, ticks));
             }
@@ -160,9 +162,11 @@ public:
 #if CONFIG_STACKCHAN_TEST_INPUT_CAPTURE
         case SC_INPUT_TEST_CAPTURE: {
             uint32_t enable;
-            if (size != sizeof(enable)) return SC_INVALID;
+            if (size != sizeof(enable))
+                return SC_INVALID;
             std::memcpy(&enable, data, size);
-            if (enable > 1) return SC_INVALID;
+            if (enable > 1)
+                return SC_INVALID;
             capture_ = enable;
             if (capture_) {
                 gestures_ = {};
@@ -174,12 +178,14 @@ public:
             return SC_OK;
         }
         case SC_INPUT_TEST_DELIVERED: {
-            if (!capture_ || size != sizeof(sc_input_event)) return SC_INVALID;
+            if (!capture_ || size != sizeof(sc_input_event))
+                return SC_INVALID;
             sc_input_event e;
             std::memcpy(&e, data, size);
             ESP_LOGI("physical-input", "event %u %u %u %u %u %u %d %d %u %lld", unsigned(e.ticks),
                      unsigned(e.kind), unsigned(e.code), unsigned(e.has_tap), unsigned(e.duration_ms),
-                     unsigned(e.max_movement), int(e.tap_position), int(e.position), unsigned(e.intensity), (long long)(esp_timer_get_time() / 1000));
+                     unsigned(e.max_movement), int(e.tap_position), int(e.position), unsigned(e.intensity),
+                     (long long)(esp_timer_get_time() / 1000));
             return SC_OK;
         }
 #endif

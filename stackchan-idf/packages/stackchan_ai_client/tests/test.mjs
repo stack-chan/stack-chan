@@ -140,6 +140,9 @@ host.until(() => hub.authorizations > oldAuth, 'revocation invalidates persisted
 assert.ok(!hub.channels.size)
 assert.equal(host.ownsAudio, false)
 assert.ok(!hub.completed.has(6))
+host.balloon = undefined
+assert.equal(host.event(1), 0)
+assert.equal(host.balloon, undefined, 'revocation removes the former assignment')
 hub.valid = true
 host.until(ready, 'control after fresh authorization')
 session()

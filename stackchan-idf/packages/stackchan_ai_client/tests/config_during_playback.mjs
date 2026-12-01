@@ -85,7 +85,20 @@ export function configDuringPlayback(module) {
   host.until(() => hub.configs > previousFetches, 'stale snapshot fetched for delayed revision')
   hub.configRevision = 'delayed'
   hub.agents = settings('delayed')
-  host.until(() => configAck('delayed'), 'delayed revision eventually acknowledged')
+  let hiddenAssignment = false
+  for (let i = 0; i < 1000 && !configAck('delayed'); ++i) {
+    host.tick()
+    host.balloon = undefined
+    assert.equal(host.event(1), 0)
+    assert.notEqual(host.balloon, 'stale-snapshot', 'tap never reveals the stale response')
+    if (!configAck('delayed')) {
+      hiddenAssignment ||= host.balloon === undefined
+      if (host.balloon !== undefined)
+        assert.equal(host.balloon, 'long-run', 'tap preserves the published assignment until the requested revision applies')
+    }
+  }
+  assert.ok(configAck('delayed'), 'delayed revision eventually acknowledged')
+  assert.equal(hiddenAssignment, false, 'pending refresh keeps the current assignment visible')
   assert.equal(configAck('stale-snapshot'), false, 'no ACK for an unrequested revision')
   assert.equal(hub.fetchedRevisions.at(-1), 'delayed', 'stale snapshot cannot satisfy the newer notification')
   assert.equal(host.event(1), 0)
@@ -122,6 +135,8 @@ export function configDuringPlayback(module) {
   assert.equal(hub.channels.size, 0)
   assert.equal(host.ownsAudio, false)
   assert.equal(configAck('disconnected-refresh'), false)
+  assert.equal(host.event(1), 0)
+  assert.equal(host.balloon, 'stop-refresh', 'disconnect discards the unverified candidate')
   assert.ok(!hub.completed.has(disconnected.sequence))
   assert.equal(host.event(2), 0)
   assert.equal(host.body, undefined)

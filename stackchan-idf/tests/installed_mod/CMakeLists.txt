@@ -318,6 +318,14 @@ add_test(NAME hand-props-guest COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_
     $<TARGET_FILE:installed_mod_test> --hand-props "${hand_props_package}")
 set_tests_properties(hand-props-guest PROPERTIES FIXTURES_REQUIRED hand_props_package)
 
+set(localized_drawer_package "${CMAKE_CURRENT_BINARY_DIR}/localized-drawer.scmod")
+add_test(NAME package-localized-drawer COMMAND "${Python3_EXECUTABLE}" "${root}/tools/mod.py"
+    build "${root}/packages/localized_drawer/mod.cpp" -o "${localized_drawer_package}")
+set_tests_properties(package-localized-drawer PROPERTIES FIXTURES_SETUP localized_drawer_package)
+add_test(NAME localized-drawer-guest COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/run.py"
+    $<TARGET_FILE:installed_mod_test> --localized-drawer "${localized_drawer_package}")
+set_tests_properties(localized-drawer-guest PROPERTIES FIXTURES_REQUIRED localized_drawer_package)
+
 add_executable(package_policy "${root}/../core/mod/package.cpp" "${root}/../core/mod/tests/package.cpp")
 target_compile_features(package_policy PRIVATE cxx_std_17)
 if(MSVC)

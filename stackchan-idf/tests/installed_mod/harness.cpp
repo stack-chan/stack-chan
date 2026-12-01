@@ -172,6 +172,28 @@ int main(int argc, char** argv) {
     context.drawer = &drawer;
     static unsigned targetReleases;
     InstalledMod mod(context, {nullptr, [] { ++targetReleases; }});
+    if (argc == 3 && std::strcmp(argv[1], "--localized-drawer") == 0) {
+        select(argv[2]);
+        const sc_drawer_button existing{9, "existing", "Existing", ""};
+        constexpr std::array<std::string_view, 3> labels{"言語", "Language", "语言"};
+        for (unsigned i = 0; i < labels.size(); ++i) {
+            const auto locale = static_cast<expression::Locale>(i);
+            drawer.setLocale(locale);
+            assert(drawer.setDrawerButtons(&existing, sizeof(existing)));
+            assert(mod.start() == mod_loader::Installed::loaded);
+            const auto state = drawer.snapshot();
+            assert(state.count == 2 && std::string_view(state.buttons[0].key) == "existing");
+            assert(std::string_view(state.buttons[1].key) == "localized-drawer:language");
+            assert(std::string_view(state.buttons[1].label) == labels[i]);
+            mod.touchEnded();
+            assert(drawer.locale() == locale && drawer.snapshot().appCount == 0);
+            drawer.openDrawer();
+            mod.touchEnded(SC_DRAWER_ACTION_BASE + state.buttons[1].action_id);
+            assert(!drawer.snapshot().opened);
+            mod.close();
+        }
+        return 0;
+    }
     if (argc == 3 && std::strcmp(argv[1], "--hand-props") == 0) {
         select(argv[2]);
         hand_props_test::XsFrames xs(std::getenv("STACKCHAN_HAND_PROP_XS_FRAMES"));

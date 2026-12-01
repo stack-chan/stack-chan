@@ -36,7 +36,7 @@ PC 欄の「ゲスト」はビルドした WebAssembly の実行、「描画」�
 | light | light | wasm3 で物理 A/B/C、Drawer、両者混在、失敗時の片付け | COM6・COM12 で Drawer と頭部 LED 12個への更新 ACK。COM12 は赤・緑・消灯・虹・青・赤の順で照合。発光の目視と物理 A/B/C は未確認 |
 | lip_sync | lip_sync | ゲストでマイク入力と口の応答 | COM12 で静音・検査音・停止時の口の開き |
 | local_peer_hello | local_peer_hello | 2つの wasm3 ゲストで探索、ACK、吹き出し、停止 | COM6・COM12 の ESP-NOW で役割を交代し、両方向各3通の連番を LCD 転送画素で照合。受信停止後7秒間の表示維持と無線解放を確認。原版と同じ Drawer の「停止・送信・受信」に移した後も、両機の送受信表示と停止を[2台試験](local_peer_hello_cores3.py)で再確認 |
-| localized_drawer | localized_drawer | 個別ゲストの PC 試験は未確認 | COM12 で3言語の Drawer ラベルと数値入り本文 |
+| localized_drawer | localized_drawer | 実 wasm3 とホストの Drawer で検証。既存の項目を保って日本語・英語・簡体字の「言語」ボタンを1個追加し、選択で閉じる。原版と同じく顔を押しても言語は変わらず、MiniApp の追加は0件 | COM12 では以前の検証用ゲストで3言語のラベルと数値入り本文を確認。通常ゲストへ戻した版の実機試験は未実施 |
 | look_around | look_around | ゲストで向きの変更・停止 | このゲストによる実角度測定は未確認 |
 | m5stackchan_smoke | m5stackchan_smoke | wasm3 で7段階の中断、姿勢・タイマー・LED の失敗、旧イベント | 専用ゲストと実サーボ・LED を組み合わせた一連の結果は未確認 |
 | media_player | media_player | 日本語・英語の Podcast、エピソード一覧、ラジオ、放送局一覧を XS と LVGL で照合し、アプリ領域の全501,760画素が一致。実ゲストの改ページ、選択、音量変更、5秒ごとの見回し要求を確認 | COM12 で日英8画面の描画、改ページと戻る、再生中の RSS 取得、選局、音声の切替と停止を確認。首の実移動は未確認。[測定値](#com12-での-media_player-検証)・[実機試験](media_suite_cores3.py) |

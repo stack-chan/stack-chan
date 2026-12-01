@@ -2,7 +2,6 @@
 
 import argparse
 import contextlib
-import re
 import time
 
 import serial

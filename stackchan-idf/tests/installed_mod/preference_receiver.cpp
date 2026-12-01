@@ -39,6 +39,15 @@ int main() {
     receiver.connect(3);
     assert(receive(3, 300103, change) && changes == 3);
 
+    // A reopened settings screen can see the same connection ID before the fragment timeout.
+    assert(receive(3, 300104, prefix));
+    receiver.close();
+    receiver.open(300105);
+    receiver.connect(3);
+    assert(receive(3, 300106, suffix) && changes == 3);
+    receiver.connect(3);
+    assert(receive(3, 300107, change) && changes == 4);
+
     using namespace std::literals;
     constexpr auto batch =
         R"({"_batch":{"tts.port":false,"unknown":1,"ui.language":"en","tts.volume":0.5,"ui.language":"ja"}})"sv;

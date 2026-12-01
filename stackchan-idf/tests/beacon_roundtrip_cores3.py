@@ -80,7 +80,7 @@ def trial(args):
                         raise RuntimeError(f"{dev.port} did not boot its {role} MOD")
                 faults.extend(pair(devices[sender].port, devices[receiver].port, check_audio=True))
             if faults:
-                raise AssertionError(f"Greeting playback faults: {faults}")
+                raise AssertionError(f"Beacon trial faults: {faults}")
         finally:
             preserve.recover(devices, backups, firmware, mod)
 

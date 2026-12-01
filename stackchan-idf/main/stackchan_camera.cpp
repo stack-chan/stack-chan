@@ -2,6 +2,7 @@
 #include "stackchan/board_bus.hpp"
 #include "camera_pixels.hpp"
 #include <board/camera_gc0308.hpp>
+#include <M5Unified.h>
 #include <esp_heap_caps.h>
 #if CONFIG_STACKCHAN_CAMERA_ENABLED
 #include <img_converters.h>
@@ -54,6 +55,18 @@ class Device final : public Port {
     Jpeg jpeg_;
     sc_camera_options requested_{};
     uint32_t sequence_{}, token_{}, length_{};
+    bool busNeedsRestore_{};
+
+    sc_status restoreBus() {
+        if (busNeedsRestore_ && !m5::In_I2C.begin()) return SC_IO;
+        busNeedsRestore_ = false;
+        return SC_OK;
+    }
+    sc_status endSensor() {
+        auto ended = sensor_.end();
+        auto restored = restoreBus();
+        return ended ? restored : mapError(ended.error());
+    }
 
     void dropFrame() {
         frame_.reset();
@@ -109,14 +122,18 @@ public:
         }
         if (token_) return SC_BUSY;
         std::lock_guard lock(boardBus());
-        if (auto ended = sensor_.end(); !ended) return mapError(ended.error());
+        if (auto ended = endSensor(); ended != SC_OK) return ended;
+        busNeedsRestore_ = true;
         auto opened = sensor_.begin(CameraPixelFormat::Rgb565, large ? CameraFrameSize::Vga : CameraFrameSize::Qvga);
-        if (!opened) return mapError(opened.error());
+        if (!opened) {
+            auto restored = restoreBus();
+            return restored == SC_OK ? mapError(opened.error()) : restored;
+        }
         if (pattern_) {
             auto enabled = sensor_.set_colorbar(true);
             if (!enabled) {
-                (void)sensor_.end();
-                return mapError(enabled.error());
+                auto ended = endSensor();
+                return ended == SC_OK ? mapError(enabled.error()) : ended;
             }
         }
         requested_ = options;
@@ -170,9 +187,9 @@ public:
             auto cleared = sensor_.set_colorbar(false);
             if (!cleared) status = mapError(cleared.error());
         }
-        auto r = sensor_.end();
+        auto ended = endSensor();
         pattern_ = false;
-        return r ? status : mapError(r.error());
+        return ended == SC_OK ? status : ended;
     }
     sc_status testPattern(bool enabled) override {
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE

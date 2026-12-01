@@ -28,3 +28,11 @@ python packages/podcast/tests/fixture.py --host /tmp/media-tests/interaction --o
 ```
 
 The Podcast XML tokenizer is yxml from commit `66507906673bc6159d5d620414479954c9c21c24`. Its MIT notice is included in both source files. The local includes accommodate the freestanding MOD compiler. [Yxml](https://dev.yorhel.nl/yxml)
+
+To repeat the four-MOD hardware trial, build fixtures on a PC with ffmpeg and the WASM toolchain. The default fixture address is the Windows hotspot gateway, `192.168.137.1`. On Windows, pass the CoreS3 diagnostic build directory, a prior DPAPI backup of that board, and the USB Wi-Fi provisioning image. The runner verifies a fresh backup, installs Podcast, UI Playground, hello_balloon and CATCH in sequence, then checks all six original flash regions and the original generation-47 boot. The hotspot's temporary network settings are part of that restoration. The startup log prints the new backup path for recovery after a power interruption.
+
+```sh
+python tests/miniapps_acceptance_cores3.py prepare build/miniapp-fixtures
+python tests/miniapps_acceptance_cores3.py run build/miniapp-fixtures --port COM12 --build DIAGNOSTIC_BUILD --previous BOARD_BACKUP --provision PROVISION_APP.bin
+python tests/miniapps_acceptance_cores3.py restore NEW_BACKUP --port COM12
+```

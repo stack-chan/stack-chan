@@ -31,7 +31,7 @@ PC 欄の「ゲスト」はビルドした WebAssembly の実行、「描画」�
 | face | face | 通常ゲストを wasm3 で起動し、タイマーイベント39回を入力。背景色18色を原版の HSL→RGB565 の結果と比較し、4表情と吹き出しの文・座標、眠気エモーティコンの位置・解除、周期の折り返し、終了時の消去を確認 | COM12 で原版の表情、吹き出し、位置付きエモーティコンを画素照合 |
 | face_tracker | face_tracker | ゲストで UnitV2 応答と視線更新 | COM12 と LAN の UnitV2 互換 fixture。実物 UnitV2 は未確認 |
 | hand_props | hand_props | 通常ゲストを wasm3 に読み込み、原版と同じ顔タップで全14種の選択・周回・解除・再起動を照合。原版 XS の全64コマと各アニメーションの周回後の先頭コマが、320×240 の全画素で一致した。[再現手順](#hand_props-の-pc-試験) | COM12 への導入記録あり。14種の個別画素比較は別の expression_gallery MOD で実施 |
-| hello_balloon | hello_balloon | 通常ゲストを wasm3 で起動。挨拶の全文を照合し、顔タップ後の表示保持と終了時の消去を確認 | COM12 で日本語の折返し・置換・消去を確認したゲストは試験用ギャラリーとして保存。挨拶だけを表示する通常ゲストの実機確認は残る |
+| hello_balloon | hello_balloon | 通常ゲストを wasm3 で起動。挨拶の全文を照合し、顔タップ後の表示保持と終了時の消去を確認 | COM6 の通常版で「Hello from a MOD!」の文字と空白を識別する76画素が、顔タップ前後とも一致。[実機操作](hello_balloon_cores3.py)。COM12 では別の試験用ギャラリーで日本語の折返し・置換・消去を確認 |
 | image_avatar_lite | image_avatar_lite | 元 PNG を合成した参照画素 | COM12 で4表情、口とまぶたの転送画素を照合 |
 | light | light | wasm3 で物理 A/B/C、Drawer、両者混在、失敗時の片付け | COM6・COM12 で Drawer と頭部 LED 12個への更新 ACK。COM12 は赤・緑・消灯・虹・青・赤の順で照合。発光の目視と物理 A/B/C は未確認 |
 | lip_sync | lip_sync | ゲストでマイク入力と口の応答 | COM12 で静音・検査音・停止時の口の開き |
@@ -41,7 +41,7 @@ PC 欄の「ゲスト」はビルドした WebAssembly の実行、「描画」�
 | m5stackchan_smoke | m5stackchan_smoke | wasm3 で7段階の中断、姿勢・タイマー・LED の失敗、旧イベント | 専用ゲストと実サーボ・LED を組み合わせた一連の結果は未確認 |
 | media_player | media_player | 日本語・英語の Podcast、エピソード一覧、ラジオ、放送局一覧を XS と LVGL で照合し、アプリ領域の全501,760画素が一致。実ゲストの改ページ、選択、音量変更、5秒ごとの見回し要求を確認 | COM12 で日英8画面の描画、改ページと戻る、再生中の RSS 取得、選局、音声の切替と停止を確認。首の実移動は未確認。[測定値](#com12-での-media_player-検証)・[実機試験](media_suite_cores3.py) |
 | mini_app_sample | stackchan_jump | ゲームロジック、2ゲームのゲストから JUMP 起動・タッチ | COM6・COM12 で離陸・着地・戻る・再起動。元の名称は「ｽﾀｯｸﾁｬﾝ JUMP」 |
-| mini_app_ui_sample | mini_app_ui_sample | 実 wasm3 で選択・トーストの期限・About・Exit を操作。k8x12 に置き換えた原版 XS と LVGL の表示領域320×196画素を初期・About 押下・トースト・期限後・ダイアログの5状態で照合。[比較試験](../packages/mini_app_ui_sample/pixels.py) | 旧 Canvas 版で Forest 選択、About の開閉、顔への復帰を確認 |
+| mini_app_ui_sample | mini_app_ui_sample | 実 wasm3 で選択・トーストの期限・About・Exit を操作。k8x12 に置き換えた原版 XS と LVGL の表示領域320×196画素を初期・About 押下・トースト・期限後・ダイアログの5状態で照合。[比較試験](../packages/mini_app_ui_sample/pixels.py) | COM6 の LVGL 版で Forest 選択、トースト消去、About の押下色とドラッグ取消、ダイアログ外のタップの無効化、Close の押下色と Exit による顔への復帰を確認。[実機操作](ui_playground_cores3.py) |
 | minimal_voice | minimal_voice | 実wasm3で2ターン・履歴・失敗時の解放。CoreS3でResponses/Speechを2往復 | [実機記録と再現手順](../packages/minimal_voice/README.md)。外部OpenAIへの接続は未測定 |
 | monologue | monologue | 通常ゲストの無作為選択で原版30台詞、順送りの検査用ゲストで同じ30台詞を照合。実辞書によるネイティブ合成を基準に使用 | COM12 で同じ MOD の選択順を固定し、30件の出力長が個別に基準と一致。24 kHz で計1,610,970サンプル、48 kHz で3,221,940出力フレーム。ピーク156～619、アンダーラン0回。[台詞別の実測](../packages/monologue/cores3-results.tsv) |
 | openai_live_webrtc | openai_live_webrtc | 原版JS 30件、signaling・実Wasm 3件、PC間のTLS/DTLS-SRTP・双方向Opus・ordered SCTP 2件が合格 | COM12でローカル対向との双方向Opus、口パク、ミュート・解除、終了を確認。実サービス未接続。Decisions による表情変更と終了時の復帰を確認。WakeNetの合言葉で実機の会話開始を確認 |

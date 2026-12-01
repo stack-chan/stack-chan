@@ -63,6 +63,8 @@ AppBar の下に開く画面の描画領域は 320×196。設定のように LCD
 `screen.actionButton(parent, bounds)` は半径6 pxの角丸ボタンを作る。押下中は背景色が変わり、指が開始位置から縦か横に8 pxを超えて動くとタップが取り消される。`screen.slider(parent, bounds, percent)` はドラッグに追従し、`onSlide` で途中の値と指を離したときの値を区別できる。音量設定では途中の値を表示し、指を離したときに確定する。[音量設定の実装](packages/default_behavior/volume_settings.hpp)
 
 [timeline_motion](packages/timeline_motion/mod.cpp) は `screen.createTimeline(20)` で Timeline を作り、`bindX` で矩形と結び付け、`to(252, 180, TimelineCurve::quadEaseOut)` で滑らかに移動する。再生中の `to` は表示中の値から開始する。複数区間を組み合わせる場合は `play` に [TimelineStep](sdk/include/stackchan/timeline.hpp) の配列を渡す。各区間でレーン、開始オフセットと所要時間（ms）、イージング、終了値を指定し、必要に応じて開始値を設定する。画面を閉じると、その画面から作った Timeline のハンドルも失効する。
+`screen.styledBox(parent, bounds, background, style, caption, button)` は k8x12 の文字を含む矩形を1ウィジェットとして作る。`style` で文字・枠・押下時の背景色（RGB565）、枠の幅、背景の不透明度（0〜255）、左揃えと左余白を指定できる。`button` を有効にすると `onTap` にそのハンドルが届く。[UI Playground の使用例](packages/mini_app_ui_sample/mod.cpp)
+
 ## 実装と互換性
 
 | 領域 | 移植内容 |

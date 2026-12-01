@@ -1,7 +1,3 @@
-if(NOT STACKCHAN_ENABLE_WAKENET)
-    idf_component_register()
-    return()
-endif()
 idf_component_register(SRCS "detector.c" PRIV_INCLUDE_DIRS "../../../abi/include" PRIV_REQUIRES espressif__esp-sr esp_rom heap)
 idf_component_get_property(vendor espressif__esp-sr COMPONENT_DIR)
 find_program(STACKCHAN_NODE node REQUIRED)

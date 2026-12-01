@@ -7,7 +7,7 @@
 
 namespace stackchan::voice {
 
-enum class Failure {
+enum class Failure : uint8_t {
     unsupported_capability,
     device_busy,
     cancelled,
@@ -20,7 +20,9 @@ enum class Failure {
 };
 template <class T> using Outcome = std::variant<T, Failure>;
 using Status = Outcome<std::monostate>;
-inline Status success() { return std::monostate{}; }
+inline Status success() {
+    return std::monostate{};
+}
 
 struct PcmFormat {
     uint32_t sampleRate;
@@ -34,7 +36,7 @@ Outcome<size_t> capacity(MediaBudget budget, PcmFormat format);
 float pcmLevel(const uint8_t* bytes, size_t size);
 
 struct AudioLevel {
-    enum class Direction { input, output } direction;
+    enum class Direction : uint8_t { input, output } direction;
     float value;
 };
 using LevelListener = std::function<void(AudioLevel)>;

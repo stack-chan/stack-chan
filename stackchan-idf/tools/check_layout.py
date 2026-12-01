@@ -88,11 +88,7 @@ def check_includes(
                     )
 
 
-def check_invariants() -> list[str]:
-    errors: list[str] = []
-    roots = include_roots()
-
-    # 1) core/ must not include abi/, host/, or stackchan-idf/.
+def check_core_boundary(roots: list[Path], errors: list[str]) -> None:
     check_includes(
         iter_cpp_files(REPO / "core"),
         (REPO / "abi", REPO / "host", ROOT),
@@ -101,7 +97,8 @@ def check_invariants() -> list[str]:
         errors,
     )
 
-    # 2) abi/ must not include core/, host/, or stackchan-idf/, and only contain *_abi.h files.
+
+def check_abi_boundary(roots: list[Path], errors: list[str]) -> None:
     abi_dir = REPO / "abi"
     if abi_dir.exists():
         for path in sorted(abi_dir.rglob("*")):
@@ -115,8 +112,8 @@ def check_invariants() -> list[str]:
         errors,
     )
 
-    # 3) host/ must not include stackchan-idf/main/ or stackchan-idf/sdk/;
-    #    host/runtime/ must not use ESP_PLATFORM guards.
+
+def check_host_boundary(roots: list[Path], errors: list[str]) -> None:
     host_files = [
         p for sub in ("drivers", "runtime", "targets") for p in iter_cpp_files(REPO / "host" / sub)
     ]
@@ -132,7 +129,8 @@ def check_invariants() -> list[str]:
         if ESP_PLATFORM_RE.search(text):
             errors.append(f"host/runtime ESP_PLATFORM guard: {path.relative_to(REPO)}")
 
-    # 4) Production sources in components/ (excluding tests/) and main/ must not include sdk/.
+
+def check_production_sdk_boundary(roots: list[Path], errors: list[str]) -> None:
     prod_files = list(iter_cpp_files(ROOT / "components", exclude_tests=True)) + list(
         iter_cpp_files(ROOT / "main")
     )
@@ -144,7 +142,8 @@ def check_invariants() -> list[str]:
         errors,
     )
 
-    # 5) sdk/core/ must not include sdk/providers/.
+
+def check_sdk_layer_boundary(roots: list[Path], errors: list[str]) -> None:
     check_includes(
         iter_cpp_files(ROOT / "sdk/core"),
         (ROOT / "sdk/providers",),
@@ -153,7 +152,8 @@ def check_invariants() -> list[str]:
         errors,
     )
 
-    # 6) Header filename collisions across public/runtime header roots.
+
+def check_header_collisions(errors: list[str]) -> None:
     collision_roots = (
         REPO / "core/include/stackchan",
         REPO / "abi/include/stackchan",
@@ -173,7 +173,8 @@ def check_invariants() -> list[str]:
             joined = ", ".join(str(p.relative_to(REPO)) for p in paths)
             errors.append(f"header collision ({name}): {joined}")
 
-    # 7) Package categories, no obsolete dirs, no misplaced top-level files in tests/.
+
+def check_directory_structure(errors: list[str]) -> None:
     allowed_packages = {"default_behavior", "examples", "probes", "shared"}
     packages_dir = ROOT / "packages"
     if packages_dir.is_dir():
@@ -192,7 +193,8 @@ def check_invariants() -> list[str]:
             for stray in sorted(tests_dir.glob(pattern)):
                 errors.append(f"misplaced top-level test file: {stray.relative_to(REPO)}")
 
-    # 8) Relative Markdown links in primary docs and READMEs must resolve on disk.
+
+def check_markdown_links(errors: list[str]) -> None:
     md_files = sorted(
         {
             ROOT / "README.md",
@@ -218,6 +220,18 @@ def check_invariants() -> list[str]:
             if not (md.parent / rel_part).resolve().exists():
                 errors.append(f"broken markdown link in {md.relative_to(REPO)}: {raw}")
 
+
+def check_invariants() -> list[str]:
+    errors: list[str] = []
+    roots = include_roots()
+    check_core_boundary(roots, errors)
+    check_abi_boundary(roots, errors)
+    check_host_boundary(roots, errors)
+    check_production_sdk_boundary(roots, errors)
+    check_sdk_layer_boundary(roots, errors)
+    check_header_collisions(errors)
+    check_directory_structure(errors)
+    check_markdown_links(errors)
     return errors
 
 

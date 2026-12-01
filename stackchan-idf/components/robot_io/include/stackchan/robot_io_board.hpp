@@ -7,4 +7,4 @@ class Board;
 }
 namespace stackchan::robot_io {
 Capabilities open(board::Board& board);
-} // namespace stackchan::robot_io
+}

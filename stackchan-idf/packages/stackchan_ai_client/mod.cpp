@@ -185,7 +185,7 @@ void serviceConfig(uint32_t now) {
             dropControl();
         return;
     }
-    const auto revision = registration.configRevision();
+    const auto revision = registration.candidateRevision();
     if (!same(revision, configRefresh.text()) && (!revision.size || !same(revision, configRequest.text()))) {
         // The Hub may have superseded the response before the request ran.
         const bool newerRequest =
@@ -201,7 +201,12 @@ void serviceConfig(uint32_t now) {
     msg.append("{\"type\":\"configuration.ack\",\"configRevision\":");
     hub::quoteIdentifier(msg, revision);
     msg.byte('}');
-    if (!msg.good() || hub::send(Lane::control, msg.text()).isErr()) {
+    if (!msg.good()) {
+        dropControl();
+        return;
+    }
+    registration.applyConfig();
+    if (hub::send(Lane::control, msg.text()).isErr()) {
         dropControl();
         return;
     }
@@ -339,7 +344,7 @@ Status tick(StackchanContext& ctx) {
     return ctx.lifecycle.schedule(20);
 }
 Status showAssignment(StackchanContext& ctx) {
-    if (!registration.ready())
+    if (!registration.hasConfig())
         return Status::ok({});
     auto agent = registration.agentId();
     return ctx.showBalloon(agent.size ? agent : Text{"No agent assigned"});

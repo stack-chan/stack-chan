@@ -30,7 +30,8 @@ class Registration {
     };
     Phase phase_ = Phase::idle, responsePhase_ = Phase::idle;
     Buffer<256> origin_, verification_;
-    Buffer<128> hardware_, device_, agent_, deviceCode_, configRevision_;
+    Buffer<128> hardware_, device_, agent_, deviceCode_;
+    Buffer<128> candidateAgent_, candidateRevision_;
     Buffer<64> userCode_;
     Buffer<1024> token_;
     Http http_;
@@ -39,7 +40,7 @@ class Registration {
     Buffer<32768> response_;
     stackchan::PreferenceBuffer<2048> pref_;
     uint32_t authorizedAt_{}, deadline_{}, due_{}, interval_{}, delay_{};
-    bool waiting_{};
+    bool waiting_{}, hasConfig_{};
     ResponseJson reader_;
     Text fields_[5]{};
     int httpStatus_{};
@@ -84,7 +85,8 @@ class Registration {
         token_.clear();
         device_.clear();
         agent_.clear();
-        configRevision_.clear();
+        hasConfig_ = false;
+        clearCandidate();
         dismiss();
     }
     void load() {
@@ -281,15 +283,20 @@ class Registration {
             delay_ = delay_ < 15000 ? delay_ * 2 : (interval_ > 30000 ? interval_ : 30000);
         wait(now, delay_);
     }
+    void clearCandidate() {
+        candidateAgent_.clear();
+        candidateRevision_.clear();
+    }
     void finishConfig(bool valid, uint32_t now) {
+        clearCandidate();
         if (valid && fields_[0].size && fields_[0].data[0] == '[' &&
-            (!choseAgent_ || decodeIdentifier(chosenId_, agent_))) {
-            if (!choseAgent_)
-                agent_.clear();
-            if (!decodeIdentifier(fields_[1], configRevision_))
-                configRevision_.clear();
+            decodeIdentifier(fields_[1], candidateRevision_) &&
+            (!choseAgent_ || decodeIdentifier(chosenId_, candidateAgent_))) {
+            if (!hasConfig_)
+                applyConfig();
             phase_ = Phase::ready;
         } else {
+            clearCandidate();
             phase_ = Phase::config;
             wait(now, 5000);
         }
@@ -345,6 +352,7 @@ class Registration {
     }
     bool requestOpen() const { return phase_ == Phase::receive; }
     void cancelRefresh() {
+        clearCandidate();
         if (phase_ == Phase::config || phase_ == Phase::readConfig ||
             (phase_ == Phase::receive && responsePhase_ == Phase::readConfig)) {
             cancelRequest();
@@ -353,6 +361,7 @@ class Registration {
         }
     }
     void refresh(uint32_t now, uint32_t delay = 0) {
+        clearCandidate();
         phase_ = Phase::config;
         wait(now, delay);
     }
@@ -419,7 +428,13 @@ class Registration {
     Text deviceId() const { return device_.text(); }
     Text token() const { return token_.text(); }
     Text agentId() const { return agent_.text(); }
-    Text configRevision() const { return configRevision_.text(); }
+    bool hasConfig() const { return hasConfig_; }
+    Text candidateRevision() const { return candidateRevision_.text(); }
+    void applyConfig() {
+        agent_.clear();
+        agent_.append(candidateAgent_.text());
+        hasConfig_ = true;
+    }
     Text verificationUri() const { return verification_.text(); }
     Text userCode() const { return userCode_.text(); }
 };

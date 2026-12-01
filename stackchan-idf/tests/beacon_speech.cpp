@@ -6,6 +6,7 @@
 #include "stackchan/speech.hpp"
 
 #include <cassert>
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
@@ -15,7 +16,7 @@
 using namespace stackchan;
 
 namespace {
-enum class Path { reject, noOutput, render };
+enum class Path : std::uint8_t { reject, noOutput, render };
 
 struct Probe : voice::test::Runtime {
     sc_beacon packet{};
@@ -24,7 +25,8 @@ struct Probe : voice::test::Runtime {
     voice::PlaybackMeter meter;
 
     voice::Status acquire(voice::MediaBudget budget, voice::LevelListener notify) override {
-        if (path == Path::reject) return voice::Failure::device_busy;
+        if (path == Path::reject)
+            return voice::Failure::device_busy;
         meter.arm(0);
         return Runtime::acquire(budget, notify);
     }
@@ -32,7 +34,8 @@ struct Probe : voice::test::Runtime {
     voice::Status write(voice::PcmFormat format, const int16_t* pcm, size_t count) override {
         assert(leases == 1);
         meter.submitted(count);
-        if (path == Path::render) meter.feed(pcm, count, format.channels, format.sampleRate, 0);
+        if (path == Path::render)
+            meter.feed(pcm, count, format.channels, format.sampleRate, 0);
         return voice::success();
     }
 
@@ -40,7 +43,8 @@ struct Probe : voice::test::Runtime {
         auto& p = *static_cast<Probe*>(user);
         switch (op) {
         case SC_BEACON_NEXT:
-            if (p.delivered) return SC_BUSY;
+            if (p.delivered)
+                return SC_BUSY;
             assert(size == sizeof(p.packet));
             std::memcpy(data, &p.packet, size);
             p.delivered = true;
@@ -56,10 +60,11 @@ struct Probe : voice::test::Runtime {
             assert((stats.submittedFrames > 0) == accepted);
             assert((stats.peakLevelQ15 > 0) == (p.path == Path::render));
             assert(stats.outputFrames == (p.path == Path::render ? stats.submittedFrames : 0));
-            std::printf("major=%u minor=%u say=%s submitted=%u output=%u peak=%u\n",
-                        unsigned(p.packet.major), unsigned(p.packet.minor), accepted ? "ok" : "busy",
-                        stats.submittedFrames, stats.outputFrames, stats.peakLevelQ15);
-            if (!accepted) assert(std::get<voice::Failure>(result) == voice::Failure::device_busy);
+            std::printf("major=%u minor=%u say=%s submitted=%u output=%u peak=%u\n", unsigned(p.packet.major),
+                        unsigned(p.packet.minor), accepted ? "ok" : "busy", stats.submittedFrames,
+                        stats.outputFrames, stats.peakLevelQ15);
+            if (!accepted)
+                assert(std::get<voice::Failure>(result) == voice::Failure::device_busy);
             return accepted ? SC_OK : SC_BUSY;
         }
         case SC_BEACON_SCAN:
@@ -71,7 +76,7 @@ struct Probe : voice::test::Runtime {
         }
     }
 };
-}
+} // namespace
 
 int main(int argc, char** argv) {
     assert(argc == 2);

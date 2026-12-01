@@ -19,7 +19,7 @@ int main() {
         if (event.kind)
             std::cout << event.ticks << ' ' << event.kind << ' ' << event.code << ' '
                       << event.has_tap << ' ' << event.duration_ms << ' '
-                      << event.max_movement << ' ' << event.tap_position << '\n';
+                      << event.max_movement << ' ' << event.tap_position << ' ' << event.position << ' ' << event.intensity << '\n';
     }
     return std::cin.eof() ? 0 : 1;
 }

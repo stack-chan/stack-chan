@@ -456,6 +456,7 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
         return ctx_.camera ? ctx_.camera->testPattern(value != 0) : SC_UNAVAILABLE;
     case SC_INPUT_CAPS: case SC_INPUT_LISTEN: case SC_INPUT_RUN:
     case SC_INPUT_CONFIGURE_PANEL: case SC_INPUT_PANEL_SAMPLE: case SC_INPUT_NEXT: case SC_INPUT_TEST_COUNTS:
+    case SC_INPUT_TEST_CAPTURE: case SC_INPUT_TEST_DELIVERED:
         return ctx_.inputDevices ? ctx_.inputDevices->call(op, data, size) : SC_UNAVAILABLE;
     case SC_KOE_READ24: return koe_.read24(data, size);
     case SC_KOE_TEXT: return koe_.start(data, size, true);

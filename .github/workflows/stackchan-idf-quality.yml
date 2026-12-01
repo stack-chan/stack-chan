@@ -67,6 +67,8 @@ jobs:
       - name: Install the pinned tools and run the local gate
         working-directory: stackchan-idf
         run: |
+          apt-get update
+          apt-get install -y --no-install-recommends zlib1g-dev
           python "$IDF_PATH/tools/idf_tools.py" install esp-clang
           source "$IDF_PATH/export.sh"
           python -m pip install -r tools/requirements-quality.txt

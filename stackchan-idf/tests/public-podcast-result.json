@@ -1,0 +1,30 @@
+{
+  "utc": "2026-12-01T04:05:24.680703+00:00",
+  "show": "ugo Robotics Radio",
+  "title": "#53_Cross Talk\uff1a\uff11\u5468\u5e74\u8a18\u5ff5\uff5cugo Robotics Radio\u306e1\u5e74\u632f\u308a\u8fd4\u308a\u56de",
+  "guid": "dbcec964-3f76-4445-b8d8-0476d2bf9103",
+  "rss": {
+    "status": 200,
+    "hops": [],
+    "bytes": 168120,
+    "sha256": "2478bb689337cb7f72423c51b0cb32bbfdbb7d518717d332577bcb823f6f2d7f"
+  },
+  "artwork": {
+    "status": 200,
+    "hops": [],
+    "bytes": 1140416,
+    "sha256": "0922b96930989d11fc25d3832f1d5d163927d865ce0593f4cf8c105af0c0a730"
+  },
+  "audio_prefix": {
+    "content_range": "bytes 0-524287/36465603",
+    "status": 206,
+    "hops": [
+      [
+        302,
+        "d3ctxlq1ktw2nl.cloudfront.net"
+      ]
+    ],
+    "bytes": 524288,
+    "sha256": "5529ad00685c02558c46376f73f9af07a4cbc5b59515d16bcd9d4efbceaf252c"
+  }
+}

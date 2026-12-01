@@ -24,15 +24,17 @@ struct Caption {
     unsigned size{};
     Text text() const { return {bytes, size}; }
     void add(Text value) {
-        for (unsigned i = 0; i < value.size;) {
-            const auto first = static_cast<uint8_t>(value.data[i]);
+        unsigned accepted = 0;
+        while (accepted < value.size) {
+            const auto first = static_cast<uint8_t>(value.data[accepted]);
             unsigned width = first < 128 ? 1 : first < 224 ? 2 : first < 240 ? 3 : 4;
-            if (i + width > value.size || size + width >= sizeof(bytes))
+            if (accepted + width > value.size || size + accepted + width >= sizeof(bytes))
                 break;
-            detail::copy(bytes + size, value.data + i, width);
-            size += width;
-            i += width;
+            accepted += width;
         }
+        if (accepted)
+            detail::copy(bytes + size, value.data, accepted);
+        size += accepted;
     }
     void number(unsigned value, unsigned padding = 1) {
         char digits[10];

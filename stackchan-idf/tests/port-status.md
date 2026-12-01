@@ -308,3 +308,13 @@ COM12で通常MOD `f635f31e1c741b3d055f0cd1ac69852e4e88944bf653a3fed941673685bf1
 同じゲストのBLE設定画面で、切断前の不完全な電文を再接続後に破棄した。完全な電文を送ると音量38%の通知を受け、LCDのつまみと再起動後の値が一致した。試験後はfactory、両MODスロット、NVS、PHY、音声辞書の6領域を直前の内容と照合し、会話MODの世代47が起動した。[BLEとLCDの実機試験](preference_ble_cores3.py)
 
 Linuxでは、描画完了後に余分なタイマーを受けても同じ状態を保つゲスト `31fc053906c152026a33dbefa85412b9229fa975d57b68dc9efe07945c5c0afc`をwasm3で実行した。並べ替えとスクロール、70バイトのファイル名、確認・取消、検証失敗と書き込み失敗からの再試行、成功後の二重書き込み防止を模擬SDで確認した。3言語で起動・SD空・SD異常と設定4画面の計21画面をLVGLで照合した。実カードからの導入結果は本台帳の「SD カードからの MOD 更新」に記載した。[実ゲストの操作試験](../packages/default_behavior/wasm3_test.cpp)・[描画試験](installed_mod/settings_pixels.py)
+
+### Public Podcast on the PC
+
+On 2026-12-01, NucBox WSL fetched the default ugo Robotics Radio RSS (168,120 bytes) and episode 53 artwork (1,140,416 bytes). Its MP3 enclosure redirected once (302) to CloudFront, which returned a 524,288-byte prefix (206). FFmpeg decoded one 64×64 RGB thumbnail and three seconds of mono PCM at 16 kHz. [Measured response sizes, hashes and episode GUID](public-podcast-result.json).
+
+From the repository root with Python 3 and FFmpeg on PATH, rerun the measured episode with the command below. Omit the GUID to probe the newest MP3. The public feed can rotate. The PC probe measures network access and decoding. The 2026-12-02 COM12 trial of candidate `0d0b77e9` verified eight artwork pixels, audible speaker output, and the stopped screen 22.680 seconds after Play. Restoration remains pending. [COM12 trial and recovery instructions](public-podcast-com12.md).
+
+```sh
+python3 stackchan-idf/tests/public_podcast.py --guid dbcec964-3f76-4445-b8d8-0476d2bf9103
+```

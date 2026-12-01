@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import json
+import re
 import subprocess
 import urllib.request
 import xml.etree.ElementTree as ET
@@ -26,10 +27,23 @@ def fetch(url, limit, sample=False):
     opener = urllib.request.build_opener(redirects)
     headers = {"Range": f"bytes=0-{limit - 1}"} if sample else {}
     with opener.open(urllib.request.Request(url, headers=headers), timeout=30) as response:
-        data = response.read(limit if sample else limit + 1)
+        data = response.read(limit + 1)
+        metadata = {}
+        if sample:
+            if not redirects.hops:
+                raise ValueError("Audio enclosure did not redirect")
+            if response.status != 206:
+                raise ValueError(f"Expected HTTP 206 for audio, got {response.status}")
+            content_range = response.headers.get("Content-Range", "")
+            match = re.fullmatch(r"bytes 0-(\d+)/(\d+|\*)", content_range, re.I)
+            if not match or int(match[1]) != limit - 1 or len(data) != limit:
+                raise ValueError(f"Invalid audio range {content_range!r} for {len(data)} bytes")
+            if match[2] != "*" and int(match[2]) < limit:
+                raise ValueError(f"Invalid total size in {content_range!r}")
+            metadata["content_range"] = content_range
         if len(data) > limit:
             raise ValueError(f"Resource exceeds {limit} bytes")
-        return data, response.url, dict(status=response.status, hops=redirects.hops,
+        return data, response.url, dict(**metadata, status=response.status, hops=redirects.hops,
                                        bytes=len(data), sha256=hashlib.sha256(data).hexdigest())
 
 
@@ -54,8 +68,6 @@ def main():
                                 input=data, capture_output=True, check=True).stdout
         if len(output) != length or not any(output):
             raise ValueError(f"Unexpected decoded output ({len(output)} bytes)")
-    if not any(resource["hops"] for resource in (rss, art, episode)):
-        raise ValueError("No real redirect observed")
     print(json.dumps(dict(utc=datetime.now(timezone.utc).isoformat(), show=channel.findtext("title"),
                           title=item.findtext("title"), guid=item.findtext("guid"), rss=rss,
                           artwork=art, audio_prefix=episode), indent=2))

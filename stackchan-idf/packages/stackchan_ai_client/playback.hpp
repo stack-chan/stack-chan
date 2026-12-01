@@ -35,7 +35,6 @@ class Playback {
     Receipt history_[64]{};
     unsigned count_{}, next_{};
     Buffer<3584> ack_;
-    bool activeAck_{};
 
     stackchan::voice::Speaker speaker_;
     sc_opus_decode frame_{};
@@ -111,7 +110,6 @@ class Playback {
     void disconnect() {
         discard();
         ack_.clear();
-        activeAck_ = false;
     }
     void stop() {
         disconnect();
@@ -127,13 +125,8 @@ class Playback {
             return false;
         if (id.sequence > stoppedThrough_)
             stoppedThrough_ = id.sequence;
-        if (active_.matches(id)) {
+        if (active_.matches(id))
             discard();
-            if (activeAck_) {
-                ack_.clear();
-                activeAck_ = false;
-            }
-        }
         return true;
     }
     bool message(Json event) {
@@ -215,22 +208,18 @@ class Playback {
             return true;
         }
         makeAck(active_, error_);
-        activeAck_ = true;
-        return ack_.good();
+        if (!ack_.good())
+            return false;
+        history_[next_] = {active_, error_};
+        next_ = (next_ + 1) % 64;
+        if (count_ < 64)
+            ++count_;
+        if (active_.sequence > stoppedThrough_)
+            stoppedThrough_ = active_.sequence;
+        discard();
+        return true;
     }
     Text ack() const { return ack_.text(); }
-    void sent() {
-        if (activeAck_) {
-            history_[next_] = {active_, error_};
-            next_ = (next_ + 1) % 64;
-            if (count_ < 64)
-                ++count_;
-            if (active_.sequence > stoppedThrough_)
-                stoppedThrough_ = active_.sequence;
-            discard();
-            activeAck_ = false;
-        }
-        ack_.clear();
-    }
+    void sent() { ack_.clear(); }
 };
 } // namespace stackchan_ai

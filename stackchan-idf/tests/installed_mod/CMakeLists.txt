@@ -326,6 +326,15 @@ add_test(NAME localized-drawer-guest COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CU
     $<TARGET_FILE:installed_mod_test> --localized-drawer "${localized_drawer_package}")
 set_tests_properties(localized-drawer-guest PROPERTIES FIXTURES_REQUIRED localized_drawer_package)
 
+target_sources(installed_mod_test PRIVATE face_guest.cpp)
+set(face_package "${CMAKE_CURRENT_BINARY_DIR}/face.scmod")
+add_test(NAME package-face COMMAND "${Python3_EXECUTABLE}" "${root}/tools/mod.py"
+    build "${root}/packages/face/mod.cpp" -o "${face_package}")
+set_tests_properties(package-face PROPERTIES FIXTURES_SETUP face_package)
+add_test(NAME face-guest COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/run.py"
+    $<TARGET_FILE:installed_mod_test> --face "${face_package}")
+set_tests_properties(face-guest PROPERTIES FIXTURES_REQUIRED face_package)
+
 add_executable(package_policy "${root}/../core/mod/package.cpp" "${root}/../core/mod/tests/package.cpp")
 target_compile_features(package_policy PRIVATE cxx_std_17)
 if(MSVC)

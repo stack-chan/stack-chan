@@ -172,6 +172,14 @@ int main(int argc, char** argv) {
     context.drawer = &drawer;
     static unsigned targetReleases;
     InstalledMod mod(context, {nullptr, [] { ++targetReleases; }});
+    if (argc == 3 && std::strcmp(argv[1], "--face") == 0) {
+        expression::BalloonModel balloon;
+        context.balloon = &balloon;
+        select(argv[2]);
+        extern void verifyFaceGuest(InstalledMod&, ExpressionState&, expression::BalloonModel&);
+        verifyFaceGuest(mod, scene, balloon);
+        return 0;
+    }
     if (argc == 3 && std::strcmp(argv[1], "--localized-drawer") == 0) {
         select(argv[2]);
         const sc_drawer_button existing{9, "existing", "Existing", ""};

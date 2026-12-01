@@ -28,7 +28,7 @@ PC 欄の「ゲスト」はビルドした WebAssembly の実行、「描画」�
 | mimic_follow | mimic_follow | 実ゲストが姿勢 TXT を解釈して100 msの目標を生成 | COM6 で姿勢の受信と目標生成を確認。位置合わせの追従誤差で両軸を停止し、元 MOD の100 ms指令による実移動は未検証。[実測記録](mimic_pair_hil/RESULTS.md) |
 | avatar-dsl | avatar_dsl | XS と Linux の共通エンジンでクリップ・描画を画素照合 | COM12 で3顔と再登録を照合。任意のユーザー定義の網羅は対象外 |
 | drawer_screen | drawer_screen | wasm3 で Ready／Hello!、戻る、タイマー破棄、再表示 | COM12 で LCD CRC と旧イベント破棄 |
-| face | face | 個別ゲストの PC 試験は未確認 | COM12 で原版の表情、吹き出し、位置付きエモーティコンを画素照合 |
+| face | face | 通常ゲストを wasm3 で起動し、タイマーイベント39回を入力。背景色18色を原版の HSL→RGB565 の結果と比較し、4表情と吹き出しの文・座標、眠気エモーティコンの位置・解除、周期の折り返し、終了時の消去を確認 | COM12 で原版の表情、吹き出し、位置付きエモーティコンを画素照合 |
 | face_tracker | face_tracker | ゲストで UnitV2 応答と視線更新 | COM12 と LAN の UnitV2 互換 fixture。実物 UnitV2 は未確認 |
 | hand_props | hand_props | 通常ゲストを wasm3 に読み込み、原版と同じ顔タップで全14種の選択・周回・解除・再起動を照合。原版 XS の全64コマと各アニメーションの周回後の先頭コマが、320×240 の全画素で一致した。[再現手順](#hand_props-の-pc-試験) | COM12 への導入記録あり。14種の個別画素比較は別の expression_gallery MOD で実施 |
 | hello_balloon | hello_balloon | 描画・文字境界の参照試験 | COM12 で表示、折返し、置換、消去 |

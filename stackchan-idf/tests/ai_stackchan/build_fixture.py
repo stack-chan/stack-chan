@@ -31,7 +31,7 @@ with tempfile.TemporaryDirectory() as directory:
     source = Path(directory) / "fixture.cpp"
     source.write_text(
         f'#define {macro} "https://{args.bind}:{args.http_port}"\n'
-        f'#include "{(root / "packages" / args.example / "mod.cpp").as_posix()}"\n',
+        f'#include "{(root / "packages/examples" / args.example / "mod.cpp").as_posix()}"\n',
         encoding="utf-8",
     )
     subprocess.run(

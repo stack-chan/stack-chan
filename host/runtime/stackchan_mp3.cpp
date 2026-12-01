@@ -6,9 +6,6 @@
 #include <algorithm>
 #include <cstring>
 #include <new>
-#ifdef ESP_PLATFORM
-#include <esp_heap_caps.h>
-#endif
 
 struct ModMp3::Decoder {
     drmp3dec mp3{};
@@ -21,23 +18,26 @@ struct ModMp3::Decoder {
 };
 int32_t ModMp3::open() {
     if (decoder_) return SC_BUSY;
-#ifdef ESP_PLATFORM
-    void* storage = heap_caps_malloc(sizeof(Decoder), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    if (storage) decoder_ = new(storage) Decoder;
-#else
-    decoder_ = new(std::nothrow) Decoder;
-#endif
+    if (alloc_ && free_) {
+        if (void* storage = alloc_(sizeof(Decoder)))
+            decoder_ = new (storage) Decoder;
+    } else {
+        decoder_ = new (std::nothrow) Decoder;
+    }
     if (!decoder_) return SC_LIMIT;
     drmp3dec_init(&decoder_->mp3);
     return SC_OK;
 }
 void ModMp3::close() {
-#ifdef ESP_PLATFORM
-    if (decoder_) { decoder_->~Decoder(); heap_caps_free(decoder_); }
-#else
-    delete decoder_;
-#endif
-    decoder_ = nullptr;
+    if (decoder_) {
+        if (alloc_ && free_) {
+            decoder_->~Decoder();
+            free_(decoder_);
+        } else {
+            delete decoder_;
+        }
+        decoder_ = nullptr;
+    }
 }
 int32_t ModMp3::feed(const uint8_t* input, uint32_t size) {
     if (!decoder_ || decoder_->eof) return SC_UNAVAILABLE;

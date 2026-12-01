@@ -12,6 +12,7 @@ import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
+sys.path.insert(0, str(Path(__file__).resolve().parent / "hil"))
 import mod_update_cores3 as scenario
 from mod_update_cores3 import firmware, mod
 

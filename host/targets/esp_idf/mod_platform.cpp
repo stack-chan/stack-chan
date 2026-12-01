@@ -14,6 +14,7 @@
 #include "stackchan_usb_dock.hpp"
 #include "stackchan_websocket.hpp"
 #include <driver/usb_serial_jtag.h>
+#include <esp_heap_caps.h>
 #include <esp_log.h>
 #include <esp_rom_sys.h>
 #include <esp_system.h>
@@ -100,5 +101,7 @@ ModPlatform espIdfModPlatform() {
                 ESP_LOGI(tag, "%s", line);
         },
         []() -> unsigned { return uxTaskGetStackHighWaterMark(nullptr); },
+        [](size_t bytes) -> void* { return heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT); },
+        [](void* ptr) { heap_caps_free(ptr); },
     };
 }

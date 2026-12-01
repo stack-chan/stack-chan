@@ -11,7 +11,7 @@ On COM12, both mounts and scans of the existing card's `/mods` directory succeed
 For the device probe, apply `stackchan-idf/tests/sd_card/fixture.patch` in a disposable checkout and build a host with the touch console enabled and the servo driver set to `none`. The probe attempts to list the card twice and reads the first matching file if present. It logs result codes and byte counts. Run the following from `stackchan-idf` on Windows with the original host image and MOD available for restoration.
 
 ```sh
-python packages/voice_path_check/tests/trial.py --port COM12 --table partition-table.bin \
+python packages/examples/voice_path_check/tests/trial.py --port COM12 --table partition-table.bin \
   --original-host original.bin --original-mod original.scmod --host fixture.bin \
   --sdkconfig fixture.sdkconfig --package test.scmod -- tests/sd_card/cores3.py
 ```

@@ -11,7 +11,7 @@ In a separate checkout, apply `tests/startup_wifi/fixture.patch` from the reposi
 Build the normal default-behavior package from the same source. From `stackchan-idf`, run:
 
 ```sh
-python packages/voice_path_check/tests/trial.py --port COM12 --check-wifi --table partition-table.bin \
+python packages/examples/voice_path_check/tests/trial.py --port COM12 --check-wifi --table partition-table.bin \
   --original-host original.bin --original-mod original.scmod --host fixture.bin \
   --sdkconfig fixture.sdkconfig --package default-behavior.scmod -- \
   tests/startup_wifi/cores3.py --bind <pc-ip> --device <robot-ip>

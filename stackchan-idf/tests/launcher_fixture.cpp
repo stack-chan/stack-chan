@@ -1,4 +1,4 @@
-#include "../packages/stackchan_jump/jump.hpp"
+#include "../packages/examples/stackchan_jump/jump.hpp"
 
 namespace {
 using namespace stackchan;

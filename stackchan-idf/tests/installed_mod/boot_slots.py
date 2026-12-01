@@ -24,7 +24,7 @@ def main():
             ("bad-close", "STACKCHAN_BAD_CLOSE"),
             ("bad-abi", "STACKCHAN_BAD_ABI"),
         ):
-            source = ROOT / "packages/hand_props/mod.cpp"
+            source = ROOT / "packages/examples/hand_props/mod.cpp"
             if mode is not None:
                 fixture = ROOT / "tests/installed_mod/boot_failure.cpp"
                 source = work / (name + ".cpp")

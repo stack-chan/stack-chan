@@ -21,7 +21,7 @@ def load(name, file):
 
 
 def exercise(port, captions=False):
-    wire = load("dock_wire", ROOT / "packages/usb_audio/verify.py")
+    wire = load("dock_wire", ROOT / "packages/probes/usb_audio/verify.py")
     peer = wire.Peer(SimpleNamespace(port=port))
     try:
         peer.write(wire.frame(flags=1, data=struct.pack("<II", 4096, 0x63F)))

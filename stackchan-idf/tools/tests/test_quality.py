@@ -19,11 +19,11 @@ class QualityGateTest(unittest.TestCase):
         self.repo = Path(temporary.name)
         self.root = self.repo / "stackchan-idf"
         (self.root / "tools").mkdir(parents=True)
-        (self.root / "packages/probe").mkdir(parents=True)
+        (self.root / "packages/probes/probe").mkdir(parents=True)
         for f in (".clang-tidy", ".clang-format", "ruff.toml", "tools/quality.py"):
             shutil.copy(SOURCE / f, self.root / f)
         self.py = self.root / "tools/example.py"
-        self.cpp = self.root / "packages/probe/mod.cpp"
+        self.cpp = self.root / "packages/probes/probe/mod.cpp"
         self.py.write_text("old_value   =    1\n\n\ndef result():\n    return 1\n", encoding="utf8")
         self.cpp.write_text(
             "int old( ){return 0;}\n\nunsigned result() {\n    return 1;\n}\n", encoding="utf8"
@@ -145,7 +145,7 @@ class QualityGateTest(unittest.TestCase):
         self.assertIn("missing from the native test build", result.stderr)
 
     def test_podcast_fixture_header_uses_artwork_target(self):
-        tests = self.root / "packages/podcast/tests"
+        tests = self.root / "packages/examples/podcast/tests"
         fixture = tests / "artwork_fixture"
         fixture.mkdir(parents=True)
         (fixture / "probe.hpp").write_text(
@@ -182,7 +182,7 @@ class QualityGateTest(unittest.TestCase):
 
     def test_format_new_file_and_changed_lines(self):
         self.py.write_text(self.py.read_text().replace("return 1", "return [1,2]"))
-        new = self.root / "packages/probe/new.hpp"
+        new = self.root / "packages/probes/probe/new.hpp"
         new.write_text("inline int value( ){return 1;}\n")
         self.assertNotEqual(self.gate("--only", "format").returncode, 0)
         self.assertEqual(self.gate("--fix-format").returncode, 0)

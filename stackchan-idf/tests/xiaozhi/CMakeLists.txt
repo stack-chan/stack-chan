@@ -7,7 +7,7 @@ if(MSVC)
 else()
     target_compile_options(xiaozhi_wasm3 PRIVATE -UNDEBUG)
 endif()
-add_test(NAME package-xiaozhi COMMAND "${Python3_EXECUTABLE}" "${root}/packages/voice_path_check/build.py"
+add_test(NAME package-xiaozhi COMMAND "${Python3_EXECUTABLE}" "${root}/packages/examples/voice_path_check/build.py"
     "${CMAKE_CURRENT_LIST_DIR}/fixture.json" -o "${CMAKE_CURRENT_BINARY_DIR}/xiaozhi.scmod")
 set_tests_properties(package-xiaozhi PROPERTIES FIXTURES_SETUP xiaozhi_guest)
 add_test(NAME xiaozhi-wasm3 COMMAND xiaozhi_wasm3 "${CMAKE_CURRENT_BINARY_DIR}/xiaozhi.scmod")

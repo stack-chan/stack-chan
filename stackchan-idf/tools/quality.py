@@ -22,12 +22,12 @@ HOST = REPO / "host"
 CPP = {".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx"}
 HEADERS = {".h", ".hh", ".hpp", ".hxx"}
 # yxml is a vendored parser with an upstream license and retained source formatting.
-VENDORED = (ROOT / "packages/podcast/xml", CORE_AVDS / "vendor/freetype")
+VENDORED = (ROOT / "packages/examples/podcast/xml", CORE_AVDS / "vendor/freetype")
 RUFF = "0.17.6"
 ESP_LLVM = "19.1.2"
 NECK_REGISTERS = ROOT / "tests/mimic_pair_hil/registers"
 SOFTAP_FIXTURE = ROOT / "tests/fixtures/wifi_softap"
-PODCAST_TESTS = ROOT / "packages/podcast/tests"
+PODCAST_TESTS = ROOT / "packages/examples/podcast/tests"
 
 
 def git(*args):
@@ -343,7 +343,7 @@ def portable_command(path):
             HOST / "runtime",
             HOST / "targets/esp_idf",
             ROOT / "tests/installed_mod/ports",
-            ROOT / "components/mod_loader/tests/esp",
+            ROOT / "tests/stubs/esp_idf",
             ROOT / ".wasm3/source",
             ROOT / ".dr_libs",
             REPO / "firmware/vendor/stackchan-voice/include",

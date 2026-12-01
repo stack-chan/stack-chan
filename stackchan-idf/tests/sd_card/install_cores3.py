@@ -14,7 +14,7 @@ from esptool.reset import HardReset
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1] / "tools"))
 sys.path.insert(0, str(HERE.parent / "mimic_pair_hil"))
-sys.path.insert(0, str(HERE.parent))
+sys.path.insert(0, str(HERE.parent / "hil"))
 
 NAME = "PortCheck20261201.scmod"
 

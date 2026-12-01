@@ -41,11 +41,13 @@ struct ModPlatform {
     int32_t (*sampleTemperature)(void*, uint32_t){};
     void (*log)(int, const char*, const char*){};
     unsigned (*stackHighWaterMark)(){};
+    void* (*allocDecoder)(size_t){};
+    void (*freeDecoder)(void*){};
 };
 class InstalledMod {
   public:
     explicit InstalledMod(stackchan::StackchanContext& context, ModPlatform platform = {})
-        : ctx_(context), platform_(platform) {}
+        : ctx_(context), platform_(platform), mp3_(platform.allocDecoder, platform.freeDecoder) {}
     ~InstalledMod() { close(); }
     stackchan::mod_loader::Installed start();
     void touchEnded(uint32_t event = SC_TOUCH_ENDED, uint32_t mainSession = 0);

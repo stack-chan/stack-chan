@@ -1,4 +1,4 @@
-#include "../../packages/ai_stackchan/presentation.hpp"
+#include "../../packages/examples/ai_stackchan/presentation.hpp"
 #include <cassert>
 
 struct Ui {

@@ -23,11 +23,41 @@ void plain(lv_obj_t* obj) {
 void disableAction(lv_obj_t* obj, const sc_widget& node) {
     lv_obj_set_clickable(obj, false);
     lv_obj_remove_state(obj, LV_STATE_PRESSED);
-    if (node.text[0]) {
+    if (node.kind != SC_WIDGET_STYLED_BUTTON && node.text[0]) {
         auto* icon = lv_obj_get_child(obj, 0);
         lv_obj_set_style_image_recolor(icon, color(0xbe19), LV_PART_MAIN);
         lv_obj_set_style_image_recolor_opa(icon, LV_OPA_COVER, LV_PART_MAIN);
     }
+}
+bool styledBox(lv_obj_t* obj, const sc_widget& node) {
+    sc_widget_box_caption box;
+    std::memcpy(&box, node.text, sizeof(box));
+    const auto& style = box.style;
+    lv_obj_set_style_bg_color(obj, color(node.color), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(obj, style.opacity, LV_PART_MAIN);
+    lv_obj_set_style_border_width(obj, style.border_width, LV_PART_MAIN);
+    lv_obj_set_style_border_color(obj, color(style.border), LV_PART_MAIN);
+    if (node.kind == SC_WIDGET_STYLED_BUTTON) {
+        lv_obj_set_clickable(obj, true);
+        lv_obj_set_style_bg_color(obj, color(style.pressed), LV_STATE_PRESSED);
+    }
+    if (!box.caption[0])
+        return true;
+    auto* label = lv_label_create(obj);
+    if (!label)
+        return false;
+    lv_obj_set_clickable(label, false);
+    lv_obj_set_style_text_font(label, widgetFont(), LV_PART_MAIN);
+    lv_obj_set_style_text_color(label, color(style.foreground), LV_PART_MAIN);
+    lv_label_set_text(label, box.caption);
+    lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_CLIP);
+    if (style.left_aligned) {
+        lv_obj_set_width(label, node.bounds.width - style.inset - style.border_width);
+        lv_obj_align(label, LV_ALIGN_LEFT_MID, style.inset - style.border_width, 0);
+    } else {
+        lv_obj_center(label);
+    }
+    return true;
 }
 void drawLevel(lv_event_t* event) {
     auto* obj = static_cast<lv_obj_t*>(lv_event_get_target(event));
@@ -205,7 +235,15 @@ struct Display::Projection {
             plain(obj);
             lv_obj_set_pos(obj, n.bounds.x, n.bounds.y);
             lv_obj_set_size(obj, n.bounds.width, n.bounds.height);
-            if (sc_widget_is_label(n.kind) || n.kind == SC_WIDGET_LEVEL_ROW) {
+            if (n.kind == SC_WIDGET_STYLED_BOX || n.kind == SC_WIDGET_STYLED_BUTTON) {
+                if (!styledBox(obj, n))
+                    return false;
+                if (n.kind == SC_WIDGET_STYLED_BUTTON) {
+                    lv_obj_set_user_data(obj, &tree.nodes[i]);
+                    if (tree.disabledButtons & (1u << i))
+                        disableAction(obj, n);
+                }
+            } else if (sc_widget_is_label(n.kind) || n.kind == SC_WIDGET_LEVEL_ROW) {
                 auto label = lv_label_create(obj);
                 if (!label)
                     return false;

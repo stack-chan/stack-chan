@@ -143,9 +143,10 @@ void lightingContracts(InstalledMod&, stackchan::StackchanContext&);
 
 int main(int argc, char** argv) {
 #if STACKCHAN_TEST_WIDGET_RENDER
-    if (argc == 5 && std::strcmp(argv[1], "--settings-frame") == 0) {
-        extern void settingsFrame(const char*, const char*, const char*);
-        settingsFrame(argv[2], argv[3], argv[4]);
+    if ((argc == 5 || argc == 7) && std::strcmp(argv[1], "--settings-frame") == 0) {
+        extern void settingsFrame(const char*, const char*, const char*, int, int);
+        settingsFrame(argv[2], argv[3], argv[4], argc == 7 ? std::atoi(argv[5]) : -1,
+                      argc == 7 ? std::atoi(argv[6]) : -1);
         return 0;
     }
     if (argc == 2 && std::strcmp(argv[1], "--timeline-render") == 0) {
@@ -280,6 +281,47 @@ int main(int argc, char** argv) {
         return 0;
     }
 #endif
+    if (argc == 3 && std::strcmp(argv[1], "--playground") == 0) {
+        select(argv[2]);
+        assert(mod.start() == mod_loader::Installed::loaded);
+        drawer.openMiniAppLauncher();
+        drawer.touchBegin(120, 74);
+        mod.touchEnded(drawer.touchEnd(120, 74).event);
+        auto findCaption = [&](const char* wanted, int timeoutMs = 600) {
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
+            while (std::chrono::steady_clock::now() < deadline) {
+                mod.fireTimer();
+                const auto state = drawer.snapshot();
+                expression::WidgetTree tree{};
+                if (drawer.copyWidgets(state.mainSession, state.widgetRevision, tree)) {
+                    for (unsigned i = 0; i < tree.count; ++i) {
+                        sc_widget_box_caption box;
+                        std::memcpy(&box, tree.nodes[i].text, sizeof(box));
+                        if (std::strcmp(box.caption, wanted) == 0)
+                            return tree.nodes[i].id;
+                    }
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+            assert(false && "Playground failed to present the requested label");
+            return uint16_t{};
+        };
+        auto tap = [&](const char* caption) {
+            const auto id = findCaption(caption);
+            mod.touchEnded(SC_WIDGET_TAP_BASE + id, drawer.currentMain());
+        };
+        tap("Forest");
+        findCaption("Forest selected");
+        findCaption("Choose a theme color", 2200);
+        tap("About");
+        findCaption("Choices, overlay, and toast.");
+        tap("Exit");
+        tap("Close");
+        tap("Exit");
+        assert(!drawer.activeMiniApp());
+        mod.close();
+        return 0;
+    }
     if (argc == 3 && std::strcmp(argv[1], "--widget-sessions") == 0) {
         select(argv[2]);
         assert(mod.start() == mod_loader::Installed::loaded);

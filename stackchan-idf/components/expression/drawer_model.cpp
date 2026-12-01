@@ -670,6 +670,16 @@ int32_t DrawerModel::createWidget(sc_widget& n) {
     if (image && (n.bounds.width != thumbnail::width || n.bounds.height != thumbnail::width))
         return SC_INVALID;
     const bool stencil = n.kind == SC_WIDGET_STENCIL;
+    const bool styled = n.kind == SC_WIDGET_STYLED_BUTTON || n.kind == SC_WIDGET_STYLED_BOX;
+    if (styled) {
+        sc_widget_box_caption box;
+        static_assert(sizeof(box) == sizeof(n.text));
+        std::memcpy(&box, n.text, sizeof(box));
+        if (!validString(box.caption, true) || box.style.left_aligned > 1 ||
+            box.style.border_width * 2 > std::min(n.bounds.width, n.bounds.height) ||
+            box.style.inset >= n.bounds.width)
+            return SC_INVALID;
+    }
     const bool seek = n.kind == SC_WIDGET_SEEK || n.kind == SC_WIDGET_SEEK_DISABLED;
     if (seek && (n.color > 100 || n.bounds.width <= 16 || n.bounds.height < 22))
         return SC_INVALID;
@@ -693,15 +703,15 @@ int32_t DrawerModel::createWidget(sc_widget& n) {
         return SC_INVALID;
     if (!n.session || n.session != state_.mainSession || n.id || n.kind < SC_WIDGET_CONTAINER ||
         (n.kind > SC_WIDGET_PASSWORD && !sc_widget_is_button(n.kind) && !background && !label && !icon &&
-         !image && !stencil && !seek) ||
+         !image && !stencil && !seek && !styled) ||
         (n.kind == SC_WIDGET_SLIDER && (n.color > 100 || n.bounds.width <= 24)) || n.bounds.width <= 0 ||
         n.bounds.height <= 0 || n.bounds.width > 320 ||
         n.bounds.height > (background || state_.fullScreen ? 240 : 196) ||
-        (!stencil && !validString(n.text, true, true)))
+        (!stencil && !styled && !validString(n.text, true, true)))
         return SC_INVALID;
     const bool namedIcon =
         icon || (n.kind >= SC_WIDGET_ACTION_BUTTON && n.kind <= SC_WIDGET_PLAIN_BUTTON && n.text[0]);
-    if (namedIcon ? !hasDrawerIcon(n.text) : (!label && !levelRow && !stencil && n.text[0]))
+    if (namedIcon ? !hasDrawerIcon(n.text) : (!label && !levelRow && !stencil && !styled && n.text[0]))
         return SC_INVALID;
     const unsigned count = widgets_ ? widgets_->count : 0;
     if (n.parent > count || (n.parent && sc_widget_is_label(widgets_->nodes[n.parent - 1].kind)))

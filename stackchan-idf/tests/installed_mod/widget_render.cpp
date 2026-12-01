@@ -17,7 +17,7 @@
 #include <zlib.h>
 using namespace stackchan;
 
-void settingsFrame(const char* path, const char* locale, const char* output) {
+void settingsFrame(const char* path, const char* locale, const char* output, int pressX, int pressY) {
     expression::DrawerModel model;
     model.setLocale(expression::normalizeLocale(locale));
     sc_mini_app_view screen{};
@@ -58,6 +58,11 @@ void settingsFrame(const char* path, const char* locale, const char* output) {
     if (password) {
         std::this_thread::sleep_for(std::chrono::milliseconds(980));
         assert(display.draw(model, model.snapshot(), scratch.data(), sizeof(scratch), false, flush));
+    }
+    if (pressX >= 0 && pressY >= 0) {
+        assert(display.button(screen.handle, pressX, pressY));
+        display.buttonPointer(widgets::Display::Drag::begin, pressX, pressY, true);
+        assert(display.draw(model, model.snapshot(), scratch.data(), sizeof(scratch), true, flush));
     }
     std::ofstream file(output, std::ios::binary);
     file.write(reinterpret_cast<const char*>(lcd.data()), sizeof(lcd));

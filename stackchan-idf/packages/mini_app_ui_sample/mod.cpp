@@ -2,150 +2,161 @@
 
 namespace {
 using namespace stackchan;
-constexpr uint16_t handle = 0x55;
-constexpr uint16_t color(uint32_t rgb) {
-    return ((rgb >> 19) << 11) | (((rgb >> 10) & 63) << 5) | ((rgb >> 3) & 31);
+constexpr uint16_t app = 0x55;
+constexpr uint16_t rgb(uint32_t n) {
+    return uint16_t(((n >> 8) & 0xf800) | ((n >> 5) & 0x7e0) | ((n >> 3) & 0x1f));
 }
-constexpr uint16_t title = color(0x0f172a), body = color(0x475569), blue = color(0x2563eb),
-                   line = color(0xcbd5e1), white = 0xffff;
-constexpr Text choices[]{"Ocean", "Forest", "Sunset"};
-enum Target { none, ocean, forest, sunset, about, exitApp, helpClose };
-unsigned selected;
-Target pressed;
-bool help, notice, active;
-MiniAppCanvas<128> canvas;
-struct Button {
-    Target target;
-    int x, y;
+constexpr uint16_t background = rgb(0xf8fafc), ink = rgb(0x0f172a), muted = rgb(0x475569),
+                   blue = rgb(0x2563eb), border = rgb(0xcbd5e1), secondary = rgb(0xe2e8f0);
+constexpr Text labels[]{"Ocean", "Forest", "Sunset"};
+constexpr Text messages[]{"Ocean selected", "Forest selected", "Sunset selected"};
+constexpr uint16_t dimmed(uint16_t value) {
+    constexpr unsigned alpha = 0xcc >> 3;
+    auto channel = [=](unsigned shift, unsigned mask) {
+        const unsigned source = (ink >> shift) & mask;
+        const unsigned backdrop = (value >> shift) & mask;
+        return ((source * alpha + backdrop * (31 - alpha) + 15) / 31) << shift;
+    };
+    return uint16_t(channel(11, 31) | channel(5, 63) | channel(0, 31));
+}
+enum class Action { none, ocean, forest, sunset, about, exit, close };
+struct Node {
+    WidgetRect bounds;
+    uint16_t color;
+    sc_widget_box_style style;
     Text label;
-    bool secondary;
+    Action action{};
 };
-constexpr Button buttons[] = {{about, 12, 164, "About", false},
-                              {exitApp, 128, 164, "Exit", true},
-                              {helpClose, 174, 120, "Close", true}};
-template<unsigned N> struct Commands {
-    sc_mini_draw items[N]{};
-    unsigned count{};
-    constexpr void rect(int x,int y,int w,int h,uint16_t rgb,uint8_t opacity=255) {
-        items[count++]={SC_MINI_RECT,opacity,int16_t(x),int16_t(y),uint16_t(w),uint16_t(h),rgb};
+
+constexpr sc_widget_box_style lettering(uint16_t foreground, bool left = false) {
+    return {foreground, 0, 0, 0, 255, uint8_t(left), 0};
+}
+constexpr Node button(WidgetRect rect, Text label, Action action, bool primary = false) {
+    const auto fill = primary ? blue : secondary;
+    auto style = lettering(primary ? 0xffff : ink);
+    style.pressed = primary ? rgb(0x1d4ed8) : border;
+    return {rect, fill, style, label, action};
+}
+StackchanContext* context;
+MainScreenHandle screen;
+unsigned selected, built;
+bool help, notice;
+Action actions[SC_WIDGET_LIMIT + 1]{};
+Node node(unsigned i) {
+    if (i >= 4 && i < 7) {
+        const unsigned row = i - 4;
+        const bool chosen = row == selected;
+        const uint16_t fill = chosen ? rgb(0xeff6ff) : 0xffff;
+        return {{12, int16_t(68 + 30 * row), 296, 30},
+                fill,
+                {ink, chosen ? blue : border, fill, uint8_t(chosen ? 2 : 1), 255, 1, 28},
+                labels[row],
+                Action(unsigned(Action::ocean) + row)};
     }
-    constexpr void label(int x,int y,Text text,uint16_t rgb) {
-        for(unsigned i=0;i<text.size;++i,x+=8) if(text.data[i]!=' ')
-            items[count++]={SC_MINI_GLYPH,uint8_t(text.data[i]),int16_t(x),int16_t(y),14,14,rgb};
+    switch (i) {
+    case 0:
+        return {{0, 0, 320, 196}, background, lettering(ink), {}};
+    case 1:
+        return {{12, 6, 296, 24}, background, lettering(ink, true), "UI Playground"};
+    case 2:
+        return {{12, 30, 296, 28},
+                notice ? rgb(0x0f172c) : background,
+                lettering(notice ? 0xffff : muted, !notice),
+                notice ? messages[selected] : Text{"Choose a theme color"}};
+    case 3:
+        return {{12, 62, 296, 1}, border, lettering(ink), {}};
+    case 7:
+        return {{20, int16_t(77 + 30 * selected), 12, 12}, blue, lettering(ink), {}};
+    case 8:
+        return button({12, 164, 108, 30}, "About", Action::about, true);
+    case 9:
+        return button({128, 164, 108, 30}, "Exit", Action::exit);
+    case 10:
+        return {{0, 0, 320, 196}, ink, {0, 0, ink, 0, 0, 0, 0}, {}};
+    case 11:
+        return {{24, 36, 272, 124}, 0xffff, lettering(ink), {}};
+    case 12:
+        return {{38, 46, 244, 24}, 0xffff, lettering(ink, true), "UI Playground"};
+    case 13:
+        return {{38, 76, 244, 36}, 0xffff, lettering(muted, true), "Choices, overlay, and toast."};
+    default:
+        return button({174, 120, 108, 30}, "Close", Action::close);
     }
-    void append() const {
-        detail::copy(canvas.commands+canvas.header.count,items,count*sizeof(sc_mini_draw));
-        canvas.header.count+=count;
+}
+void build(void*, MainScreenHandle view) {
+    if (view.session != screen.session)
+        return;
+    auto n = node(built);
+    if (help && built < 10) {
+        n.color = dimmed(n.color);
+        n.style.foreground = dimmed(n.style.foreground);
+        n.style.border = dimmed(n.style.border);
+        n.style.pressed = n.color;
     }
-};
-constexpr Commands<64> contents(unsigned selected,bool notice) {
-    Commands<64> c;
-    c.label(12,11,"UI Playground",title);
-    if(notice) {
-        c.rect(12,30,296,28,color(0x0f172c));
-        const auto choice=choices[selected];
-        int x=160-int(choice.size+9)*4;
-        c.label(x,37,choice,white);c.label(x+int(choice.size+1)*8,37,"selected",white);
-    } else c.label(12,37,"Choose a theme color",body);
-    c.rect(12,62,296,1,line);
-    for(unsigned i=0;i<3;++i) {
-        int y=68+i*30,border=i==selected ? 2 : 1;
-        c.rect(12,y,296,30,i==selected ? blue : line);
-        c.rect(12+border,y+border,296-border*2,30-border*2,i==selected ? color(0xeff6ff) : white);
-        if(i==selected) c.rect(20,y+9,12,12,blue);
-        c.label(40,y+8,choices[i],title);
+    auto widget =
+        view.styledBox({}, n.bounds, n.color, n.style, n.label, n.action != Action::none || built == 10);
+    if (widget.isErr())
+        return;
+    actions[widget.value().id] = n.action;
+    if (++built < (help ? 15u : 10u))
+        view.schedule(1);
+}
+void tapped(void*, MainScreenHandle, WidgetHandle);
+Status paint() {
+    auto opened = context->ui.miniApps.openWidgets(app, {.onTap = tapped, .onTimeout = build});
+    if (opened.isErr())
+        return Status::err(opened.error());
+    screen = opened.value();
+    built = 0;
+    return screen.schedule(1);
+}
+void tapped(void*, MainScreenHandle view, WidgetHandle widget) {
+    if (!context || screen.session != view.session || widget.id > built)
+        return;
+    const auto action = actions[widget.id];
+    if (help) {
+        if (action != Action::close)
+            return;
+        help = false;
+    } else if (action == Action::about) {
+        help = true;
+    } else if (action == Action::exit) {
+        context->ui.miniApps.close();
+        return;
+    } else if (action >= Action::ocean && action <= Action::sunset) {
+        selected = unsigned(action) - unsigned(Action::ocean);
+        notice = true;
+        context->ui.miniApps.scheduleFrame(app, 1400);
+    } else {
+        return;
     }
-    return c;
+    paint();
 }
-constexpr Commands<8> makeButton(unsigned index,bool down) {
-    Commands<8> c;
-    const auto& b=buttons[index];
-    auto fill=b.secondary ? (down ? line : color(0xe2e8f0)) : (down ? color(0x1d4ed8) : blue);
-    c.rect(b.x,b.y,108,30,fill);
-    c.label(b.x+54-int(b.label.size)*4,b.y+8,b.label,b.secondary ? title : white);
-    return c;
+Status setup(StackchanContext& ctx) {
+    return ctx.ui.miniApps.registerApp({app, "sample.ui-playground", "UI Playground", 1, 0});
 }
-constexpr Commands<48> makeOverlay() {
-    Commands<48> c;
-    c.rect(0,0,320,196,title,204);c.rect(24,36,272,124,white);
-    c.label(38,51,"UI Playground",title);c.label(38,87,"Choices, overlay, and toast.",body);
-    return c;
-}
-constexpr Commands<64> screens[3][2]{
-    {contents(0,false),contents(0,true)},{contents(1,false),contents(1,true)},{contents(2,false),contents(2,true)}
-};
-constexpr Commands<8> controls[3][2]{
-    {makeButton(0,false),makeButton(0,true)}, {makeButton(1,false),makeButton(1,true)},
-    {makeButton(2,false),makeButton(2,true)}
-};
-constexpr auto overlay=makeOverlay();
-static_assert(screens[1][0].count+controls[0][0].count+controls[1][0].count+overlay.count+controls[2][0].count<=128);
-Status paint(StackchanContext& ctx) {
-    canvas.clear(handle,color(0xf8fafc));
-    screens[selected][notice].append();
-    controls[0][pressed==about].append();controls[1][pressed==exitApp].append();
-    if(help) {overlay.append();controls[2][pressed==helpClose].append();}
-    return ctx.ui.miniApps.present(canvas);
-}
-Target hit(unsigned x, unsigned y) {
-    for (auto &b : buttons) {
-        if ((b.target == helpClose) != help)
-            continue;
-        if (x >= unsigned(b.x) && x < unsigned(b.x + 108) && y >= unsigned(b.y) && y < unsigned(b.y + 30))
-            return b.target;
-    }
-    if (!help && x >= 12 && x < 308 && y >= 68 && y < 158)
-        return Target(ocean + (y - 68) / 30);
-    return none;
-}
-Status setup(StackchanContext &ctx) {
-    return ctx.ui.miniApps.registerApp({handle, "sample.ui-playground", "UI Playground", 1, 0});
-}
-Status create(StackchanContext &ctx, uint16_t id) {
-    if (id != handle)
+Status create(StackchanContext& ctx, uint16_t id) {
+    if (id != app)
         return Status::err(SC_INVALID);
-    active = true;
+    context = &ctx;
     selected = 0;
-    help = notice = false;
-    pressed = none;
-    return paint(ctx);
+    notice = help = false;
+    return paint();
 }
-Status dispose(StackchanContext &, uint16_t id) {
-    if (id == handle)
-        active = false;
+Status dispose(StackchanContext&, uint16_t) {
+    context = nullptr;
+    screen = {};
     return Status::ok({});
 }
-Status begin(StackchanContext &ctx, uint16_t x, uint16_t y) {
-    if (!active)
-        return Status::ok({});
-    pressed = hit(x, y);
-    return pressed >= about ? paint(ctx) : Status::ok({});
-}
-Status end(StackchanContext &ctx, uint16_t x, uint16_t y) {
-    if (!active)
-        return Status::ok({});
-    auto target = hit(x, y);
-    auto began = pressed;
-    pressed = none;
-    if (target == none || target != began)
-        return began >= about ? paint(ctx) : Status::ok({});
-    if (target == exitApp)
-        return ctx.ui.miniApps.close();
-    if (target == about || target == helpClose) {
-        help = target == about;
-        return paint(ctx);
-    }
-    selected = unsigned(target - ocean);
-    notice = true;
-    auto result = paint(ctx);
-    return result.isErr() ? result : ctx.ui.miniApps.scheduleFrame(handle, 1400);
-}
-Status frame(StackchanContext &ctx, uint16_t id) {
-    if (id != handle || !active || !notice)
+Status elapsed(StackchanContext&, uint16_t id) {
+    if (id != app || !context || !notice)
         return Status::ok({});
     notice = false;
-    return paint(ctx);
+    return paint();
 }
-constexpr Mod mod{nullptr, setup, nullptr, nullptr, nullptr, nullptr, create, dispose, end, frame, begin};
+constexpr Mod mod{.onContextCreated = setup,
+                  .onMiniAppCreate = create,
+                  .onMiniAppDispose = dispose,
+                  .onMiniAppFrame = elapsed};
 } // namespace
 STACKCHAN_MOD(mod)

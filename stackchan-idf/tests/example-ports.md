@@ -41,7 +41,7 @@ PC 欄の「ゲスト」はビルドした WebAssembly の実行、「描画」�
 | m5stackchan_smoke | m5stackchan_smoke | wasm3 で7段階の中断、姿勢・タイマー・LED の失敗、旧イベント | 専用ゲストと実サーボ・LED を組み合わせた一連の結果は未確認 |
 | media_player | media_player | 日本語・英語の Podcast、エピソード一覧、ラジオ、放送局一覧を XS と LVGL で照合し、アプリ領域の全501,760画素が一致。実ゲストの改ページ、選択、音量変更、5秒ごとの見回し要求を確認 | COM12 で日英8画面の描画、改ページと戻る、再生中の RSS 取得、選局、音声の切替と停止を確認。首の実移動は未確認。[測定値](#com12-での-media_player-検証)・[実機試験](media_suite_cores3.py) |
 | mini_app_sample | stackchan_jump | ゲームロジック、2ゲームのゲストから JUMP 起動・タッチ | COM6・COM12 で離陸・着地・戻る・再起動。元の名称は「ｽﾀｯｸﾁｬﾝ JUMP」 |
-| mini_app_ui_sample | mini_app_ui_sample | ゲストで選択、About、トースト、Exit | 実機で Forest 選択と About 開閉、顔に戻る操作 |
+| mini_app_ui_sample | mini_app_ui_sample | 実 wasm3 で選択・トーストの期限・About・Exit を操作。k8x12 に置き換えた原版 XS と LVGL の表示領域320×196画素を初期・About 押下・トースト・期限後・ダイアログの5状態で照合。[比較試験](../packages/mini_app_ui_sample/pixels.py) | 旧 Canvas 版で Forest 選択、About の開閉、顔への復帰を確認 |
 | minimal_voice | minimal_voice | 実wasm3で2ターン・履歴・失敗時の解放。CoreS3でResponses/Speechを2往復 | [実機記録と再現手順](../packages/minimal_voice/README.md)。外部OpenAIへの接続は未測定 |
 | monologue | monologue | 通常ゲストの無作為選択で原版30台詞、順送りの検査用ゲストで同じ30台詞を照合。実辞書によるネイティブ合成を基準に使用 | COM12 で同じ MOD の選択順を固定し、30件の出力長が個別に基準と一致。24 kHz で計1,610,970サンプル、48 kHz で3,221,940出力フレーム。ピーク156～619、アンダーラン0回。[台詞別の実測](../packages/monologue/cores3-results.tsv) |
 | openai_live_webrtc | openai_live_webrtc | 原版JS 30件、signaling・実Wasm 3件、PC間のTLS/DTLS-SRTP・双方向Opus・ordered SCTP 2件が合格 | COM12でローカル対向との双方向Opus、口パク、ミュート・解除、終了を確認。実サービス未接続。Decisions による表情変更と終了時の復帰を確認。WakeNetの合言葉で実機の会話開始を確認 |

@@ -281,6 +281,10 @@ add_executable(drawer_screen_test "${root}/packages/drawer_screen/wasm3_test.cpp
     "${components}/mod_loader/mod_loader.cpp")
 target_compile_features(drawer_screen_test PRIVATE cxx_std_17)
 target_include_directories(drawer_screen_test PRIVATE "${components}/mod_loader/include" "${root}/.wasm3/source")
+    if(HTTP_SERVICE_NODE)
+        add_test(NAME playground-pixels COMMAND "${Python3_EXECUTABLE}"
+            "${root}/packages/mini_app_ui_sample/pixels.py" "$<TARGET_FILE:installed_mod_test>" "${HTTP_SERVICE_NODE}")
+    endif()
 target_link_libraries(drawer_screen_test PRIVATE m3)
 if(MSVC)
     target_compile_options(drawer_screen_test PRIVATE /UNDEBUG)

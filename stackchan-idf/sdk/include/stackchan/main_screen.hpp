@@ -58,6 +58,15 @@ struct MainScreenHandle {
     Result<WidgetHandle> brandLabel(WidgetHandle parent, WidgetRect bounds, Text text) const {
         return createNode(parent, bounds, SC_WIDGET_BRAND_TEXT, 0xffff, text);
     }
+    Result<WidgetHandle> styledBox(WidgetHandle parent, WidgetRect bounds, uint16_t background,
+                                   sc_widget_box_style style, Text caption = {}, bool button = false) const {
+        sc_widget_box_caption box{style, {}};
+        if (caption.size >= sizeof(box.caption) || (caption.size && !caption.data))
+            return Result<WidgetHandle>::err(SC_INVALID);
+        detail::copy(box.caption, caption.data, caption.size);
+        return createNode(parent, bounds, button ? SC_WIDGET_STYLED_BUTTON : SC_WIDGET_STYLED_BOX, background,
+                          {reinterpret_cast<const char*>(&box), uint32_t(sizeof(style)) + caption.size});
+    }
     Result<WidgetHandle> leftLabel(WidgetHandle parent, WidgetRect bounds, Text text,
                                    uint16_t foreground = 0xffff) const {
         return createNode(parent, bounds, SC_WIDGET_LEFT_TEXT, foreground, text);

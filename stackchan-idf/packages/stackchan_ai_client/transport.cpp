@@ -6,7 +6,7 @@ stackchan::websocket::Connection control, ensemble;
 stackchan::websocket::Connection& connection(Lane lane) {
     return lane == Lane::control ? control : ensemble;
 }
-}
+} // namespace
 
 Status openWorker(Lane lane, Text url) {
     return connection(lane).open(url);

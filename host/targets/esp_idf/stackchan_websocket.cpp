@@ -101,9 +101,11 @@ class Client {
         config.headers = headers_.get();
         config.crt_bundle_attach = esp_crt_bundle_attach;
         socket_ = esp_websocket_client_init(&config);
+        // ESP-IDF echoes this opaque cookie. A pointer to a retired Client could be reused.
+        // NOLINTNEXTLINE(performance-no-int-to-ptr)
+        auto* cookie = reinterpret_cast<void*>(uintptr_t(id));
         return socket_ &&
-               esp_websocket_register_events(socket_, WEBSOCKET_EVENT_ANY, dispatch,
-                                             reinterpret_cast<void*>(uintptr_t(id))) == ESP_OK &&
+               esp_websocket_register_events(socket_, WEBSOCKET_EVENT_ANY, dispatch, cookie) == ESP_OK &&
                esp_websocket_client_start(socket_) == ESP_OK;
     }
     bool copy(void* out) {

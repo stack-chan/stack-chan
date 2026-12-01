@@ -46,7 +46,8 @@ endif()
 enable_testing()
 target_sources(installed_mod_test PRIVATE websocket_release.cpp
     "${root}/../host/targets/esp_idf/stackchan_websocket.cpp")
-target_include_directories(installed_mod_test PRIVATE "${root}/../host/targets/esp_idf" ../websocket_connections/ports)
+target_include_directories(installed_mod_test BEFORE PRIVATE ../websocket_connections/ports)
+target_include_directories(installed_mod_test PRIVATE "${root}/../host/targets/esp_idf")
 set(websocket_guest "${CMAKE_CURRENT_BINARY_DIR}/websocket-lifecycle.scmod")
 add_test(NAME package-websocket-lifecycle COMMAND "${Python3_EXECUTABLE}" "${root}/tools/mod.py" build
     "${CMAKE_CURRENT_LIST_DIR}/websocket_lifecycle_mod.cpp" -o "${websocket_guest}")

@@ -27,7 +27,7 @@ struct esp_websocket_event_data_t {
     const char* data_ptr;
     bool fin;
 };
-enum {
+enum : std::uint8_t {
     ESP_OK,
     WEBSOCKET_EVENT_ANY,
     WEBSOCKET_EVENT_CONNECTED,

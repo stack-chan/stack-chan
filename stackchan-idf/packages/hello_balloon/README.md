@@ -1,10 +1,17 @@
 # 会話の吹き出し
 
-起動時に移植元の `hello_balloon` と同じ「Hello from a MOD!」を表示する。顔をタップすると日本語への切り替え、同じ場所での本文更新、2行表示とその更新、幅を狭めた折り返し、消去を順に試せる。最後にもう一度タップすると最初の吹き出しに戻る。
+起動時に移植元の `hello_balloon` と同じ「Hello from a MOD!」を表示する。顔をタップした後もこの挨拶を表示する。
 
 ```sh
 python tools/mod.py build packages/hello_balloon/mod.cpp -o build/packages/hello_balloon.scmod
 python tools/mod.py install build/packages/hello_balloon.scmod --port COM12
+```
+
+日本語への切り替え、本文更新、2行表示、自動折り返し、消去は試験用 MOD で確認できる。
+
+```sh
+python tools/mod.py build tests/fixtures/balloon_gallery/mod.cpp -o build/packages/balloon-gallery.scmod
+python tools/mod.py install build/packages/balloon-gallery.scmod --port COM12
 python tests/balloon_cores3.py --port COM12
 ```
 

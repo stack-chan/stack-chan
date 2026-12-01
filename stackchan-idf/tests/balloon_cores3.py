@@ -1,4 +1,4 @@
-"""Exercise hello_balloon through guest touch events and completed CoreS3 LCD transfers."""
+"""Exercise the balloon gallery fixture through guest touch events and CoreS3 LCD transfers."""
 import argparse
 import serial
 from esptool.reset import HardReset

@@ -31,7 +31,7 @@ PC 欄の「ゲスト」はビルドした WebAssembly の実行、「描画」�
 | face | face | 通常ゲストを wasm3 で起動し、タイマーイベント39回を入力。背景色18色を原版の HSL→RGB565 の結果と比較し、4表情と吹き出しの文・座標、眠気エモーティコンの位置・解除、周期の折り返し、終了時の消去を確認 | COM12 で原版の表情、吹き出し、位置付きエモーティコンを画素照合 |
 | face_tracker | face_tracker | ゲストで UnitV2 応答と視線更新 | COM12 と LAN の UnitV2 互換 fixture。実物 UnitV2 は未確認 |
 | hand_props | hand_props | 通常ゲストを wasm3 に読み込み、原版と同じ顔タップで全14種の選択・周回・解除・再起動を照合。原版 XS の全64コマと各アニメーションの周回後の先頭コマが、320×240 の全画素で一致した。[再現手順](#hand_props-の-pc-試験) | COM12 への導入記録あり。14種の個別画素比較は別の expression_gallery MOD で実施 |
-| hello_balloon | hello_balloon | 描画・文字境界の参照試験 | COM12 で表示、折返し、置換、消去 |
+| hello_balloon | hello_balloon | 通常ゲストを wasm3 で起動。挨拶の全文を照合し、顔タップ後の表示保持と終了時の消去を確認 | COM12 で日本語の折返し・置換・消去を確認したゲストは試験用ギャラリーとして保存。挨拶だけを表示する通常ゲストの実機確認は残る |
 | image_avatar_lite | image_avatar_lite | 元 PNG を合成した参照画素 | COM12 で4表情、口とまぶたの転送画素を照合 |
 | light | light | wasm3 で物理 A/B/C、Drawer、両者混在、失敗時の片付け | COM6・COM12 で Drawer と頭部 LED 12個への更新 ACK。COM12 は赤・緑・消灯・虹・青・赤の順で照合。発光の目視と物理 A/B/C は未確認 |
 | lip_sync | lip_sync | ゲストでマイク入力と口の応答 | COM12 で静音・検査音・停止時の口の開き |

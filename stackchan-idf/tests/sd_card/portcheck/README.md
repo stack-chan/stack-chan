@@ -1,6 +1,6 @@
 # One-file CoreS3 SD install trial
 
-The seed and cleanup firmware accept USB console commands for one file, `/mods/PortCheck20261201.scmod`. Each image embeds the generation-zero package built from the ordinary `hello_balloon` MOD. Booting or querying either image leaves the card untouched. The production build does not include this fixture.
+The seed and cleanup firmware accept USB console commands for one file, `/mods/PortCheck20261201.scmod`. Each image embeds the generation-zero balloon gallery test package. Booting or querying either image leaves the card untouched. The production build does not include this fixture.
 
 ## Build
 
@@ -8,7 +8,7 @@ Run the following with ESP-IDF 5.5.2 and a wasm32 C++ toolchain on PATH. Set `CH
 
 ```sh
 cd "$CHECKOUT/stackchan-idf"
-python3 tools/mod.py build packages/hello_balloon/mod.cpp -o "$OUT/PortCheck20261201.scmod"
+python3 tools/mod.py build tests/fixtures/balloon_gallery/mod.cpp -o "$OUT/PortCheck20261201.scmod"
 python3 "$FIXTURE/contract.py" "$OUT/PortCheck20261201.scmod"
 for mode in seed cleanup; do
   python3 "$FIXTURE/install.py" "$CHECKOUT" "$OUT/PortCheck20261201.scmod" "$mode"

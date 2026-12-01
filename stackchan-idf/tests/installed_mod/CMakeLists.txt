@@ -318,6 +318,14 @@ add_test(NAME hand-props-guest COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_
     $<TARGET_FILE:installed_mod_test> --hand-props "${hand_props_package}")
 set_tests_properties(hand-props-guest PROPERTIES FIXTURES_REQUIRED hand_props_package)
 
+set(hello_balloon_package "${CMAKE_CURRENT_BINARY_DIR}/hello-balloon.scmod")
+add_test(NAME package-hello-balloon COMMAND "${Python3_EXECUTABLE}" "${root}/tools/mod.py"
+    build "${root}/packages/hello_balloon/mod.cpp" -o "${hello_balloon_package}")
+set_tests_properties(package-hello-balloon PROPERTIES FIXTURES_SETUP hello_balloon_package)
+add_test(NAME hello-balloon-guest COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/run.py"
+    $<TARGET_FILE:installed_mod_test> --hello-balloon "${hello_balloon_package}")
+set_tests_properties(hello-balloon-guest PROPERTIES FIXTURES_REQUIRED hello_balloon_package)
+
 set(localized_drawer_package "${CMAKE_CURRENT_BINARY_DIR}/localized-drawer.scmod")
 add_test(NAME package-localized-drawer COMMAND "${Python3_EXECUTABLE}" "${root}/tools/mod.py"
     build "${root}/packages/localized_drawer/mod.cpp" -o "${localized_drawer_package}")

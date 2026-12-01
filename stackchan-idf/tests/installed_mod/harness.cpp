@@ -172,6 +172,26 @@ int main(int argc, char** argv) {
     context.drawer = &drawer;
     static unsigned targetReleases;
     InstalledMod mod(context, {nullptr, [] { ++targetReleases; }});
+    if (argc == 3 && std::strcmp(argv[1], "--hello-balloon") == 0) {
+        expression::BalloonModel balloon;
+        expression::BalloonLayout layout{};
+        uint64_t revision{};
+        context.balloon = &balloon;
+        select(argv[2]);
+        assert(mod.start() == mod_loader::Installed::loaded);
+        balloon.snapshot(revision, layout);
+        assert(layout.lineCount == 1);
+        auto line = layout.lines[0];
+        assert(std::string_view(layout.text.data() + line.begin, line.end - line.begin) == "Hello from a MOD!");
+        auto initial = revision;
+        mod.touchEnded();
+        balloon.snapshot(revision, layout);
+        assert(revision == initial && !mod.timerDelayMs());
+        mod.close();
+        balloon.snapshot(revision, layout);
+        assert(!layout.width);
+        return 0;
+    }
     if (argc == 3 && std::strcmp(argv[1], "--face") == 0) {
         expression::BalloonModel balloon;
         context.balloon = &balloon;

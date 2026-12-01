@@ -147,6 +147,18 @@ class FixtureHttpTest(unittest.TestCase):
                 "turn": 1,
             }
             self.assertEqual(measure(fixture, sent, report)["fps"], 40)
+            mixed = dict(report, output_rate=48000, output_frames=7200)
+            self.assertEqual(measure(fixture, sent, mixed)["first_frame_after_output_ms"], 1)
+            for change in (
+                {"submitted_frames": 2399},
+                {"output_frames": 0},
+                {"output_frames": 7199},
+                {"output_frames": 7201},
+                {"output_rate": 0},
+                {"reply_first_frame_us": 48000},
+            ):
+                with self.subTest(change=change), self.assertRaises(ValueError):
+                    measure(fixture, sent, mixed | change)
             self.assertEqual(sent["emitted_crc32"], zlib.crc32(fixture.reply))
             report["pcm_bytes"] -= 2
             with self.assertRaises(ValueError):

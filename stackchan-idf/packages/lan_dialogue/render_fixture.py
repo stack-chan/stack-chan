@@ -238,12 +238,28 @@ def measure(fixture, sent, r):
         or r["first_output_us"] <= r["last_voiced_us"]
     ):
         raise ValueError("device report did not cover the complete fixture reply")
+    samples = len(fixture.reply) // 2  # The fixture is mono PCM16.
+    if r["submitted_frames"] != samples:
+        raise ValueError(f"submitted {r['submitted_frames']} of {samples} PCM frames")
+    rate = r["output_rate"]
+    if rate <= 0:
+        raise ValueError("missing mixer output sample rate")
+    whole, fraction = divmod(samples * rate, RATE)
+    if not whole <= r["output_frames"] <= whole + bool(fraction):
+        raise ValueError(
+            f"mixer produced {r['output_frames']} frames at {rate} Hz "
+            f"for {samples} input frames at {RATE} Hz"
+        )
+    first_draw = r["reply_first_frame_us"] - r["first_output_us"]
+    if first_draw < 0:
+        raise ValueError("reply frame timestamp precedes first audio output")
     return {
         "turn": r["turn"],
         "fps": (r["reply_frames"] - 1)
         * 1e6
         / (r["reply_last_frame_us"] - r["reply_first_frame_us"]),
         "max_frame_ms": r["reply_max_frame_gap_us"] / 1000,
+        "first_frame_after_output_ms": first_draw / 1000,
         "latency_ms": (r["first_output_us"] - r["last_voiced_us"]) / 1000,
         "underruns": r["underruns"],
         "max_audio_gap_ms": r["longest_gap_us"] / 1000,

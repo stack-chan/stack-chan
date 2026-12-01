@@ -16,13 +16,34 @@ struct Peer {
     bool exchange(Op op, int ticks) {
         trace.push_back(op);
         switch (op) {
-        case Op::Identify: if (!identity) return false; break;
-        case Op::TorqueOff: if (torque) return false; break;
-        case Op::Position: if (position != ticks) return false; break;
-        case Op::VerifyLimits: if (!capsVerified) return false; break;
-        case Op::StageGoal: assert(!torque && ticks == 637); goal = ticks; break;
-        case Op::VerifyGoal: if (goal != ticks) return false; break;
-        case Op::Enable: assert(goal == 637); torque = true; break;
+        case Op::Identify:
+            if (!identity)
+                return false;
+            break;
+        case Op::TorqueOff:
+            if (torque)
+                return false;
+            break;
+        case Op::Position:
+            if (position != ticks)
+                return false;
+            break;
+        case Op::VerifyLimits:
+            if (!capsVerified)
+                return false;
+            break;
+        case Op::StageGoal:
+            assert(!torque && ticks == 637);
+            goal = ticks;
+            break;
+        case Op::VerifyGoal:
+            if (goal != ticks)
+                return false;
+            break;
+        case Op::Enable:
+            assert(goal == 637);
+            torque = true;
+            break;
         case Op::ObserveBoundedMove:
             assert(torque && goal == ticks);
             for (int elapsed = 0; position < goal; elapsed += sampleMs) {
@@ -31,8 +52,13 @@ struct Peer {
                 position += speed;
             }
             break;
-        case Op::Disable: torque = false; break;
-        case Op::VerifyStopped: if (torque || position != 637) return false; break;
+        case Op::Disable:
+            torque = false;
+            break;
+        case Op::VerifyStopped:
+            if (torque || position != 637)
+                return false;
+            break;
         }
         return static_cast<int>(trace.size()) != failAfter;
     }
@@ -43,8 +69,9 @@ struct Peer {
 };
 
 int main() {
-    const std::vector<Op> sequence{Op::Identify, Op::TorqueOff, Op::Position, Op::VerifyLimits,
-        Op::StageGoal, Op::VerifyGoal, Op::Enable, Op::ObserveBoundedMove, Op::Disable, Op::VerifyStopped};
+    const std::vector<Op> sequence{Op::Identify,  Op::TorqueOff,    Op::Position, Op::VerifyLimits,
+                                   Op::StageGoal, Op::VerifyGoal,   Op::Enable,   Op::ObserveBoundedMove,
+                                   Op::Disable,   Op::VerifyStopped};
     Peer success;
     assert(success.run() == Result::Finished && success.trace == sequence);
     Peer belowStart;
@@ -71,9 +98,12 @@ int main() {
     }
     for (int fault = 0; fault < 3; ++fault) {
         Peer p;
-        if (fault == 0) p.sampleMs = 11;
-        if (fault == 1) p.speed = 2;
-        if (fault == 2) p.load = 2;
+        if (fault == 0)
+            p.sampleMs = 11;
+        if (fault == 1)
+            p.speed = 2;
+        if (fault == 2)
+            p.load = 2;
         assert(p.run() == Result::Aborted && p.torque);
     }
     for (int n = 1; n <= static_cast<int>(sequence.size()); ++n) {

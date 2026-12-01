@@ -23,6 +23,7 @@ Http http;
 media::Get feedGet;
 Http::Request<2048> request{};
 Http::Chunk<32> chunk{};
+unsigned chunkSize{}, chunkOffset{};
 unsigned show{}, episode{};
 bool fetching{}, playbackError{}, notes{};
 bool (*otherSourcePlaying)(){};
@@ -50,6 +51,7 @@ Status load(StackchanContext& ctx) {
     feedGet.reset();
     player.stop();
     feed.reset();
+    chunkSize = chunkOffset = 0;
     episode = 0;
     fetch = Fetch::start;
     playbackError = false;
@@ -69,15 +71,34 @@ uint32_t advance(StackchanContext& ctx) {
             return 1;
         fetching = status.isOk();
         fetch = fetching && status.value() == 200 ? Fetch::loading : Fetch::failed;
-        if (fetch == Fetch::loading && !feed.base(feedGet.current(shows[show].url).data))
-            fetch = Fetch::failed;
+        if (fetch == Fetch::loading) {
+            feed.startBase(feedGet.current(shows[show].url).data);
+            return 1;
+        }
     }
     if (fetch == Fetch::loading) {
-        auto bytes = http.read(chunk);
-        if (bytes.isOk() && !bytes.value().size)
-            fetch = feed.finish() ? Fetch::ready : Fetch::failed;
-        else if (bytes.isErr() || !feed.push(bytes.value().data, bytes.value().size))
-            fetch = Fetch::failed;
+        if (feed.pending()) {
+            if (!feed.advance())
+                fetch = Fetch::failed;
+        } else {
+            if (chunkOffset == chunkSize) {
+                auto bytes = http.read(chunk);
+                if (bytes.isErr())
+                    fetch = Fetch::failed;
+                else if (!bytes.value().size)
+                    fetch = feed.finish() ? Fetch::ready : Fetch::failed;
+                else {
+                    chunkSize = bytes.value().size;
+                    chunkOffset = 0;
+                }
+            }
+            if (fetch == Fetch::loading) {
+                unsigned consumed;
+                if (!feed.consume(chunk.data + chunkOffset, chunkSize - chunkOffset, consumed))
+                    fetch = Fetch::failed;
+                chunkOffset += consumed;
+            }
+        }
         if (fetch == Fetch::loading)
             return 1;
     }

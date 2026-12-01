@@ -85,6 +85,27 @@ def main():
             + "</channel></rss>",
             encoding="utf8",
         )
+        # A live station must stay open during the RSS test. Keep the finite
+        # Podcast clip short because its exact decoded length is asserted.
+        radio = folder / "radio.mp3"
+        subprocess.run(
+            [
+                "ffmpeg",
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-stream_loop",
+                "7",
+                "-i",
+                str(audio),
+                "-c:a",
+                "copy",
+                "-write_xing",
+                "0",
+                str(radio),
+            ],
+            check=True,
+        )
         for station in (
             "groovesalad",
             "dronezone",
@@ -94,8 +115,8 @@ def main():
             "beatblender",
             "indiepop",
         ):
-            os.link(audio, folder / f"{station}-128-mp3")
-        os.link(audio, folder / "mp3-128")
+            os.link(radio, folder / f"{station}-128-mp3")
+        os.link(radio, folder / "mp3-128")
         for package, define, url in (
             ("podcast", "STACKCHAN_PODCAST_FEED", base + "feed.xml"),
             ("web_radio", "STACKCHAN_RADIO_FIXTURE", base),
@@ -158,10 +179,52 @@ def main():
                     check=True,
                     timeout=60,
                 )
+            verify_rss_limits(args.host, folder, server.server_port)
         finally:
             server.shutdown()
             server.server_close()
             worker.join()
+
+
+def verify_rss_limits(host, folder, port):
+    start = '<rss version="2.0" xmlns:itunes="urn:itunes"><channel>'
+    end = "</channel></rss>"
+
+    def reference(length, suffix, dot_segments=80):
+        # Dot segments and percent escapes exercise normalization near the URL limits.
+        prefix = "https://example.test/" + "a/%2e%2e/" * dot_segments
+        return prefix + "x" * (length - len(prefix) - len(suffix)) + suffix
+
+    # Select the longest legal normalized artwork URL. The remaining episodes
+    # fill the artwork pool and compare URLs with long common prefixes.
+    artwork_base = "https://example.test/" + "x" * 2022
+    entries = []
+    for i in range(21):
+        audio = reference(1023, f"{i:02d}.mp3", dot_segments=80 if i else 0)
+        artwork = artwork_base + f"{i:04d}"
+        entries.append(
+            f"<item><title>Long URL episode {i}</title>"
+            f'<enclosure url="{audio}"/><itunes:image href="{artwork}"/></item>'
+        )
+    # An enclosure which overflows its field is skipped. An invalid image URL
+    # must not prevent a later valid item or the channel fallback from loading.
+    ignored = (
+        f'<item><enclosure url="{reference(1024, ".mp3")}"/></item>'
+        '<item><enclosure url="relative.mp3"/><itunes:image href="file:///bad"/></item>'
+    )
+    channel_art = '<itunes:image href="./fallback.jpg"/>'
+    good = start + channel_art + entries[0] + ignored + "".join(entries[1:]) + end
+    # Use the exact feed-size limit and one byte beyond it.
+    good = good.replace(end, " " * (256 * 1024 - len(good)) + end)
+    rss = folder / "feed.xml"
+    for document, case in (
+        (good, "podcast_rss_limit"),
+        (good + " ", "podcast_rss_error"),
+        (start + entries[0] + "</rss>", "podcast_rss_error"),
+        (start + entries[0], "podcast_rss_error"),
+    ):
+        rss.write_text(document, encoding="utf-8")
+        subprocess.run([host, folder / "podcast.wasm", str(port), case], check=True, timeout=30)
 
 
 def compare_frames(renderer, folder, locale, podcast_only=False):

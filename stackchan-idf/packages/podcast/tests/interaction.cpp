@@ -363,7 +363,9 @@ int main(int argc,char** argv) {
     Host secondary{};
     secondary.port = host.port;
     const std::string package(argv[3]);
-    const bool standalone = package == "podcast" || package == "podcast_artwork";
+    const bool rssReady = package == "podcast_rss_limit";
+    const bool rssFailed = package == "podcast_rss_error";
+    const bool standalone = package == "podcast" || package == "podcast_artwork" || rssReady || rssFailed;
     bool art = package == "media_artwork" || package == "podcast_artwork";
     bool suite = art || std::string(argv[3]) == "media_player";
     if (suite || standalone)
@@ -421,6 +423,39 @@ int main(int argc,char** argv) {
         assert((host.apps == std::vector<std::string>{"podcast"}));
         assert(host.paths.empty() && secondary.paths.empty() && host.volumeTitle.empty() &&
                host.drawerItems == 0 && !host.looks && !host.torques && !host.saved);
+    }
+    if (rssReady || rssFailed) {
+        event(SC_MINI_APP_CREATE_BASE + 1);
+        unsigned ticks = 0;
+        while ((secondary.body.empty() || secondary.http) && ticks < 25000) {
+            ++ticks;
+            tick();
+        }
+        assert(!secondary.http && ticks < 25000);
+        finishFrame();
+
+        if (rssReady) {
+            assert(secondary.cursor == secondary.body.size());
+            assert(host.images.size() == 1 && host.images.front().size() == 2047);
+            tap(160, 65);
+            finishFrame();
+            assert(std::any_of(host.widgets.begin(), host.widgets.end(), [](const sc_widget& w) {
+                return std::strstr(w.text, "Long URL episode") != nullptr;
+            }));
+            tap(160, 85);
+            while (host.images.size() == 1 && ++ticks < 25000)
+                tick();
+            assert(host.images.size() == 2 &&
+                   host.images.back() == "http://127.0.0.1:" + std::to_string(host.port) + "/fallback.jpg");
+        } else {
+            assert(host.images.empty());
+            assert(std::any_of(host.widgets.begin(), host.widgets.end(), [](const sc_widget& w) {
+                return sc_widget_is_button(w.kind) && w.bounds.x == 260 && w.bounds.y == 34;
+            }));
+        }
+        assert(!host.leased && !host.looks && !host.torques);
+        event(SC_CLOSE);
+        return 0;
     }
     if (art) {
         const auto origin = "http://127.0.0.1:" + std::to_string(host.port);

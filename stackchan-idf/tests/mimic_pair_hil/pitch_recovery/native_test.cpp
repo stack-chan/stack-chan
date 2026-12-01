@@ -47,6 +47,15 @@ int main() {
         Op::StageGoal, Op::VerifyGoal, Op::Enable, Op::ObserveBoundedMove, Op::Disable, Op::VerifyStopped};
     Peer success;
     assert(success.run() == Result::Finished && success.trace == sequence);
+    Peer belowStart;
+    belowStart.position = 606;
+    belowStart.goal = 800;
+    belowStart.torque = false;
+    assert(belowStart.run() == Result::Aborted);
+    const std::vector<Op> rejectedTrace{Op::Identify, Op::TorqueOff, Op::Position};
+    assert(belowStart.trace == rejectedTrace);
+    assert(belowStart.position == 606 && belowStart.goal == 800 && !belowStart.torque);
+
     for (int flags = 0; flags < 7; ++flags) {
         Peer p;
         assert(p.run({bool(flags & 1), bool(flags & 2), bool(flags & 4)}) == Result::Inhibited);

@@ -2,6 +2,7 @@
 #include <cassert>
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -11,6 +12,7 @@ struct Socket {
     Handler handler{};
     void* context{};
     bool destroyed{};
+    std::function<void()> drainCallback;
     std::string url;
     std::vector<std::pair<int, std::string>> sent;
     void emit(int kind, void* data = nullptr) { handler(context, nullptr, kind, data); }
@@ -55,6 +57,8 @@ inline int esp_websocket_client_start(Socket* s) {
 }
 inline void esp_websocket_client_destroy(Socket* s) {
     assert(!s->destroyed);
+    if (s->drainCallback)
+        s->drainCallback();
     s->destroyed = true;
 }
 inline bool esp_websocket_client_is_connected(Socket* s) {

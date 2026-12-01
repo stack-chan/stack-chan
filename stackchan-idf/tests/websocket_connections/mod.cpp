@@ -48,6 +48,12 @@ extern "C" int stackchan_event(unsigned phase) {
                  legacy.next().isOk() && legacy.header.kind == SC_WS_CONNECTED && close().isOk() &&
                  payload.sendBinary(playback, 1).isOk() && control.open("ws://fixture/final").isOk());
     }
+    case 6:
+        return control.open("ws://fixture/control").error();
+    case 7:
+        return !(playback.open("ws://fixture/playback").error() == SC_IO && !playback.id);
+    case 8:
+        return playback.open("ws://fixture/playback").error();
     default:
         return SC_IO;
     }

@@ -16,7 +16,7 @@ hub::Registration registration;
 stackchan_ai::Playback playback;
 hub::Event frame;
 Buffer<128> session, sessionAgent, openRequest, configRequest, appliedRevision;
-Buffer<512> shownUri;
+bool showingRegistration{};
 bool controlOpen{}, ensembleOpen{}, ensembleReady{}, heartbeatPending{};
 uint32_t controlRetry{}, ensembleRetry{}, heartbeatDue{}, openDeadline{};
 
@@ -168,16 +168,15 @@ bool pump(Lane lane, uint32_t now, bool& idle) {
     return true;
 }
 void update(uint32_t now) {
-    registration.tick(now);
+    registration.tick(now, platform().drawing());
     Text uri = registration.verificationUri();
-    if (!same(uri, shownUri.text())) {
-        if (!uri.size) {
-            platform().hideRegistration();
-            shownUri.clear();
-        } else if (platform().showRegistration(uri, registration.userCode())) {
-            shownUri.clear();
-            shownUri.append(uri);
-        }
+    // Registration clears the old challenge before requesting a replacement.
+    if (bool(uri.size) != showingRegistration) {
+        showingRegistration = uri.size != 0;
+        platform().beginRegistration(uri);
+    } else if (platform().drawing() && !platform().drawRegistration(uri, registration.userCode())) {
+        platform().hideRegistration();
+        showingRegistration = false;
     }
     if (!registration.token().size) {
         if (controlOpen)
@@ -273,7 +272,7 @@ Status showAssignment(StackchanContext& ctx) {
 Status stop(StackchanContext& ctx) {
     dropControl();
     platform().hideRegistration();
-    shownUri.clear();
+    showingRegistration = false;
     return ctx.lifecycle.cancelTimer();
 }
 } // namespace

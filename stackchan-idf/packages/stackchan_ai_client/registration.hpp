@@ -11,7 +11,18 @@ class Registration {
     using Http = stackchan::Http;
     using Json = stackchan::JsonView;
     template <unsigned N> using Buffer = stackchan::web::Buffer<N>;
-    enum class Phase : uint8_t { idle, load, authorize, poll, config, ready, revoke };
+    enum class Phase : uint8_t {
+        idle,
+        load,
+        authorize,
+        parseAuthorization,
+        readAuthorization,
+        finishAuthorization,
+        poll,
+        config,
+        ready,
+        revoke
+    };
     Phase phase_ = Phase::idle;
     Buffer<256> origin_, verification_;
     Buffer<128> hardware_, device_, agent_, deviceCode_;
@@ -22,8 +33,12 @@ class Registration {
     Http::Chunk<1024> chunk_{};
     Buffer<32768> response_;
     stackchan::PreferenceBuffer<2048> pref_;
-    uint32_t deadline_{}, due_{}, interval_{}, delay_{};
+    uint32_t authorizedAt_{}, deadline_{}, due_{}, interval_{}, delay_{};
     bool waiting_{};
+    Json authorization_;
+    struct AuthorizationFields {
+        Json device, code, uri, expires, interval;
+    } fields_;
 
     static bool reached(uint32_t now, uint32_t at) { return int32_t(now - at) >= 0; }
     static bool equal(Text a, Text b) {
@@ -35,7 +50,25 @@ class Registration {
         return true;
     }
     template <unsigned N> static bool field(Json object, const char* name, Buffer<N>& out) {
-        const auto v = object.uniqueAsciiIdentifier(name);
+        return decode(object.uniqueAsciiIdentifier(name), out);
+    }
+    template <unsigned N> static bool decode(Json v, Buffer<N>& out) {
+        // JsonView has already validated the literal. Plain strings can use
+        // the SDK bulk copy instead of appending and checking each byte twice.
+        if (v.size() >= 2 && v.data()[0] == '"') {
+            unsigned i = 1;
+            for (; i + 1 < v.size(); ++i) {
+                if (v.data()[i] == 127)
+                    return false;
+                if (v.data()[i] == '\\')
+                    break;
+            }
+            if (i + 1 == v.size()) {
+                out.clear();
+                out.append({v.data() + 1, uint32_t(v.size() - 2)});
+                return out.good() && out.text().size;
+            }
+        }
         if (!out.decode(Text{v.data(), uint32_t(v.size())}) || !out.text().size)
             return false;
         for (unsigned i = 0; i < out.text().size; ++i) {
@@ -149,19 +182,51 @@ class Registration {
         form.append("&device_name=Stack-chan&firmware_version=1.0&capabilities=");
         formValue(form, "{\"audioOutput\":\"audio/opus;rate=24000;frame_duration=20\",\"websocket\":true}");
         const int status = request("/device/v1/oauth/device_authorization", form.text());
+        if (status == 200) {
+            authorizedAt_ = now;
+            phase_ = Phase::parseAuthorization;
+        } else
+            retryAuthorization(now);
+    }
+    void retryAuthorization(uint32_t now) {
+        dismiss();
+        phase_ = Phase::authorize;
+        wait(now, 5000);
+    }
+    bool readAuthorization() {
+        fields_ = {};
+        return authorization_.members([&](Json name, Json value) {
+            Json* field = nullptr;
+            if (name.identifierEquals("device_code"))
+                field = &fields_.device;
+            else if (name.identifierEquals("user_code"))
+                field = &fields_.code;
+            else if (name.identifierEquals("verification_uri_complete"))
+                field = &fields_.uri;
+            else if (name.identifierEquals("expires_in"))
+                field = &fields_.expires;
+            else if (name.identifierEquals("interval"))
+                field = &fields_.interval;
+            if (field) {
+                if (field->valid())
+                    return false;
+                *field = value;
+            }
+            return true;
+        });
+    }
+    void finishAuthorization(uint32_t now) {
         int seconds{}, interval{};
-        auto json = body();
-        if (status == 200 && field(json, "device_code", deviceCode_) && field(json, "user_code", userCode_) &&
-            field(json, "verification_uri_complete", verification_) &&
-            json.field("expires_in").integer(seconds) && json.field("interval").integer(interval) &&
-            seconds > 0 && seconds <= INT32_MAX / 1000 && interval > 0 && interval <= INT32_MAX / 1000) {
-            deadline_ = now + seconds * 1000u;
+        if (decode(fields_.device, deviceCode_) && decode(fields_.code, userCode_) &&
+            decode(fields_.uri, verification_) && fields_.expires.integer(seconds) &&
+            fields_.interval.integer(interval) && seconds > 0 && seconds <= INT32_MAX / 1000 &&
+            interval > 0 && interval <= INT32_MAX / 1000) {
+            deadline_ = authorizedAt_ + seconds * 1000u;
             interval_ = delay_ = interval * 1000u;
-            wait(now, interval_);
+            wait(authorizedAt_, interval_);
             phase_ = Phase::poll;
         } else {
-            dismiss();
-            wait(now, 5000);
+            retryAuthorization(now);
         }
     }
     void poll(uint32_t now) {
@@ -267,13 +332,13 @@ class Registration {
         waiting_ = false;
         phase_ = Phase::revoke;
     }
-    void tick(uint32_t now) {
+    void tick(uint32_t now, bool drawing) {
         if (phase_ == Phase::poll && reached(now, deadline_)) {
             dismiss();
             phase_ = Phase::authorize;
             waiting_ = false;
         }
-        if (waiting_ && !reached(now, due_))
+        if ((phase_ == Phase::poll && drawing) || (waiting_ && !reached(now, due_)))
             return;
         waiting_ = false;
         switch (phase_) {
@@ -284,6 +349,19 @@ class Registration {
             break;
         case Phase::authorize:
             authorize(now);
+            break;
+        case Phase::parseAuthorization:
+            authorization_ = body();
+            phase_ = Phase::readAuthorization;
+            break;
+        case Phase::readAuthorization:
+            if (readAuthorization())
+                phase_ = Phase::finishAuthorization;
+            else
+                retryAuthorization(now);
+            break;
+        case Phase::finishAuthorization:
+            finishAuthorization(now);
             break;
         case Phase::poll:
             poll(now);

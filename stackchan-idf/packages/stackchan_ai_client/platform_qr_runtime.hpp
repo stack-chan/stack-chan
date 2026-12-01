@@ -17,7 +17,7 @@ inline const char* find(const char* text, int ch) {
         ++text;
     return *text == ch ? text : nullptr;
 }
-template <class T> inline T magnitude(T value) {
+template <class T> constexpr T magnitude(T value) {
     return value < 0 ? -value : value;
 }
 } // namespace hub::qr_runtime

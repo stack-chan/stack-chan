@@ -55,19 +55,19 @@
 testable void appendBitsToBuffer(unsigned int val, int numBits, uint8_t buffer[], int *bitLen);
 
 testable void addEccAndInterleave(uint8_t data[], int version, enum qrcodegen_Ecc ecl, uint8_t result[]);
-testable int getNumDataCodewords(int version, enum qrcodegen_Ecc ecl);
-testable int getNumRawDataModules(int ver);
+testable constexpr int getNumDataCodewords(int version, enum qrcodegen_Ecc ecl);
+testable constexpr int getNumRawDataModules(int ver);
 
-testable void reedSolomonComputeDivisor(int degree, uint8_t result[]);
+testable constexpr void reedSolomonComputeDivisor(int degree, uint8_t result[]);
 testable void reedSolomonComputeRemainder(const uint8_t data[], int dataLen,
 	const uint8_t generator[], int degree, uint8_t result[]);
-testable uint8_t reedSolomonMultiply(uint8_t x, uint8_t y);
+testable constexpr uint8_t reedSolomonMultiply(uint8_t x, uint8_t y);
 
-testable void initializeFunctionModules(int version, uint8_t qrcode[]);
-static void drawLightFunctionModules(uint8_t qrcode[], int version);
-static void drawFormatBits(enum qrcodegen_Ecc ecl, enum qrcodegen_Mask mask, uint8_t qrcode[]);
-testable int getAlignmentPatternPositions(int version, uint8_t result[7]);
-static void fillRectangle(int left, int top, int width, int height, uint8_t qrcode[]);
+testable constexpr void initializeFunctionModules(int version, uint8_t qrcode[]);
+static constexpr void drawLightFunctionModules(uint8_t qrcode[], int version);
+static constexpr void drawFormatBits(enum qrcodegen_Ecc ecl, enum qrcodegen_Mask mask, uint8_t qrcode[]);
+testable constexpr int getAlignmentPatternPositions(int version, uint8_t result[7]);
+static constexpr void fillRectangle(int left, int top, int width, int height, uint8_t qrcode[]);
 
 static void drawCodewords(const uint8_t data[], int dataLen, uint8_t qrcode[]);
 static void applyMask(const uint8_t functionModules[], uint8_t qrcode[], enum qrcodegen_Mask mask);
@@ -76,10 +76,10 @@ static int finderPenaltyCountPatterns(const int runHistory[7], int qrsize);
 static int finderPenaltyTerminateAndCount(bool currentRunColor, int currentRunLength, int runHistory[7], int qrsize);
 static void finderPenaltyAddHistory(int currentRunLength, int runHistory[7], int qrsize);
 
-testable bool getModuleBounded(const uint8_t qrcode[], int x, int y);
-testable void setModuleBounded(uint8_t qrcode[], int x, int y, bool isDark);
-testable void setModuleUnbounded(uint8_t qrcode[], int x, int y, bool isDark);
-static bool getBit(int x, int i);
+testable constexpr bool getModuleBounded(const uint8_t qrcode[], int x, int y);
+testable constexpr void setModuleBounded(uint8_t qrcode[], int x, int y, bool isDark);
+testable constexpr void setModuleUnbounded(uint8_t qrcode[], int x, int y, bool isDark);
+static constexpr bool getBit(int x, int i);
 
 testable int calcSegmentBitLength(enum qrcodegen_Mode mode, size_t numChars);
 testable int getTotalBits(const struct qrcodegen_Segment segs[], size_t len, int version);
@@ -94,7 +94,7 @@ static int numCharCountBits(enum qrcodegen_Mode mode, int version);
 static const char *ALPHANUMERIC_CHARSET = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ $%*+-./:";
 
 // For generating error correction codes.
-testable const int8_t ECC_CODEWORDS_PER_BLOCK[4][41] = {
+testable constexpr int8_t ECC_CODEWORDS_PER_BLOCK[4][41] = {
 	// Version: (note that index 0 is for padding, and is set to an illegal value)
 	//0,  1,  2,  3,  4,  5,  6,  7,  8,  9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40    Error correction level
 	{-1,  7, 10, 15, 20, 26, 18, 20, 24, 30, 18, 20, 24, 26, 30, 22, 24, 28, 30, 28, 28, 28, 28, 30, 30, 26, 28, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30},  // Low
@@ -106,7 +106,7 @@ testable const int8_t ECC_CODEWORDS_PER_BLOCK[4][41] = {
 #define qrcodegen_REED_SOLOMON_DEGREE_MAX 30  // Based on the table above
 
 // For generating error correction codes.
-testable const int8_t NUM_ERROR_CORRECTION_BLOCKS[4][41] = {
+testable constexpr int8_t NUM_ERROR_CORRECTION_BLOCKS[4][41] = {
 	// Version: (note that index 0 is for padding, and is set to an illegal value)
 	//0, 1, 2, 3, 4, 5, 6, 7, 8, 9,10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40    Error correction level
 	{-1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 4,  4,  4,  4,  4,  6,  6,  6,  6,  7,  8,  8,  9,  9, 10, 12, 12, 12, 13, 14, 15, 16, 17, 18, 19, 19, 20, 21, 22, 24, 25},  // Low
@@ -324,7 +324,7 @@ testable void addEccAndInterleave(uint8_t data[], int version, enum qrcodegen_Ec
 
 // Returns the number of 8-bit codewords that can be used for storing data (not ECC),
 // for the given version number and error correction level. The result is in the range [9, 2956].
-testable int getNumDataCodewords(int version, enum qrcodegen_Ecc ecl) {
+testable constexpr int getNumDataCodewords(int version, enum qrcodegen_Ecc ecl) {
 	int v = version, e = (int)ecl;
 	assert(0 <= e && e < 4);
 	return getNumRawDataModules(v) / 8
@@ -336,7 +336,7 @@ testable int getNumDataCodewords(int version, enum qrcodegen_Ecc ecl) {
 // Returns the number of data bits that can be stored in a QR Code of the given version number, after
 // all function modules are excluded. This includes remainder bits, so it might not be a multiple of 8.
 // The result is in the range [208, 29648]. This could be implemented as a 40-entry lookup table.
-testable int getNumRawDataModules(int ver) {
+testable constexpr int getNumRawDataModules(int ver) {
 	assert(qrcodegen_VERSION_MIN <= ver && ver <= qrcodegen_VERSION_MAX);
 	int result = (16 * ver + 128) * ver + 64;
 	if (ver >= 2) {
@@ -355,11 +355,12 @@ testable int getNumRawDataModules(int ver) {
 
 // Computes a Reed-Solomon ECC generator polynomial for the given degree, storing in result[0 : degree].
 // This could be implemented as a lookup table over all possible parameter values, instead of as an algorithm.
-testable void reedSolomonComputeDivisor(int degree, uint8_t result[]) {
+testable constexpr void reedSolomonComputeDivisor(int degree, uint8_t result[]) {
 	assert(1 <= degree && degree <= qrcodegen_REED_SOLOMON_DEGREE_MAX);
 	// Polynomial coefficients are stored from highest to lowest power, excluding the leading term which is always 1.
 	// For example the polynomial x^3 + 255x^2 + 8x + 93 is stored as the uint8 array {255, 8, 93}.
-	memset(result, 0, (size_t)degree * sizeof(result[0]));
+	for (int i = 0; i < degree; i++)
+		result[i] = 0;
 	result[degree - 1] = 1;  // Start off with the monomial x^0
 
 	// Compute the product polynomial (x - r^0) * (x - r^1) * (x - r^2) * ... * (x - r^{degree-1}),
@@ -399,7 +400,7 @@ testable void reedSolomonComputeRemainder(const uint8_t data[], int dataLen,
 
 // Returns the product of the two given field elements modulo GF(2^8/0x11D).
 // All inputs are valid. This could be implemented as a 256*256 lookup table.
-testable uint8_t reedSolomonMultiply(uint8_t x, uint8_t y) {
+testable constexpr uint8_t reedSolomonMultiply(uint8_t x, uint8_t y) {
 	// Russian peasant multiplication
 	uint8_t z = 0;
 	for (int i = 7; i >= 0; i--) {
@@ -415,10 +416,11 @@ testable uint8_t reedSolomonMultiply(uint8_t x, uint8_t y) {
 
 // Clears the given QR Code grid with light modules for the given
 // version's size, then marks every function module as dark.
-testable void initializeFunctionModules(int version, uint8_t qrcode[]) {
+testable constexpr void initializeFunctionModules(int version, uint8_t qrcode[]) {
 	// Initialize QR Code
 	int qrsize = version * 4 + 17;
-	memset(qrcode, 0, (size_t)((qrsize * qrsize + 7) / 8 + 1) * sizeof(qrcode[0]));
+	for (int i = 0; i < (qrsize * qrsize + 7) / 8 + 1; i++)
+		qrcode[i] = 0;
 	qrcode[0] = (uint8_t)qrsize;
 
 	// Fill horizontal and vertical timing patterns
@@ -431,7 +433,7 @@ testable void initializeFunctionModules(int version, uint8_t qrcode[]) {
 	fillRectangle(0, qrsize - 8, 9, 8, qrcode);
 
 	// Fill numerous alignment patterns
-	uint8_t alignPatPos[7];
+	uint8_t alignPatPos[7] = {};
 	int numAlign = getAlignmentPatternPositions(version, alignPatPos);
 	for (int i = 0; i < numAlign; i++) {
 		for (int j = 0; j < numAlign; j++) {
@@ -452,9 +454,9 @@ testable void initializeFunctionModules(int version, uint8_t qrcode[]) {
 // Draws light function modules and possibly some dark modules onto the given QR Code, without changing
 // non-function modules. This does not draw the format bits. This requires all function modules to be previously
 // marked dark (namely by initializeFunctionModules()), because this may skip redrawing dark function modules.
-static void drawLightFunctionModules(uint8_t qrcode[], int version) {
+static constexpr void drawLightFunctionModules(uint8_t qrcode[], int version) {
 	// Draw horizontal and vertical timing patterns
-	int qrsize = qrcodegen_getSize(qrcode);
+	int qrsize = qrcode[0];
 	for (int i = 7; i < qrsize - 7; i += 2) {
 		setModuleBounded(qrcode, 6, i, false);
 		setModuleBounded(qrcode, i, 6, false);
@@ -475,7 +477,7 @@ static void drawLightFunctionModules(uint8_t qrcode[], int version) {
 	}
 
 	// Draw numerous alignment patterns
-	uint8_t alignPatPos[7];
+	uint8_t alignPatPos[7] = {};
 	int numAlign = getAlignmentPatternPositions(version, alignPatPos);
 	for (int i = 0; i < numAlign; i++) {
 		for (int j = 0; j < numAlign; j++) {
@@ -513,10 +515,10 @@ static void drawLightFunctionModules(uint8_t qrcode[], int version) {
 // Draws two copies of the format bits (with its own error correction code) based
 // on the given mask and error correction level. This always draws all modules of
 // the format bits, unlike drawLightFunctionModules() which might skip dark modules.
-static void drawFormatBits(enum qrcodegen_Ecc ecl, enum qrcodegen_Mask mask, uint8_t qrcode[]) {
+static constexpr void drawFormatBits(enum qrcodegen_Ecc ecl, enum qrcodegen_Mask mask, uint8_t qrcode[]) {
 	// Calculate error correction code and pack bits
 	assert(0 <= (int)mask && (int)mask <= 7);
-	static const int table[] = {1, 0, 3, 2};
+	constexpr int table[] = {1, 0, 3, 2};
 	int data = table[(int)ecl] << 3 | (int)mask;  // errCorrLvl is uint2, mask is uint3
 	int rem = data;
 	for (int i = 0; i < 10; i++)
@@ -534,7 +536,7 @@ static void drawFormatBits(enum qrcodegen_Ecc ecl, enum qrcodegen_Mask mask, uin
 		setModuleBounded(qrcode, 14 - i, 8, getBit(bits, i));
 
 	// Draw second copy
-	int qrsize = qrcodegen_getSize(qrcode);
+	int qrsize = qrcode[0];
 	for (int i = 0; i < 8; i++)
 		setModuleBounded(qrcode, qrsize - 1 - i, 8, getBit(bits, i));
 	for (int i = 8; i < 15; i++)
@@ -547,7 +549,7 @@ static void drawFormatBits(enum qrcodegen_Ecc ecl, enum qrcodegen_Mask mask, uin
 // for this version number, returning the length of the list (in the range [0,7]).
 // Each position is in the range [0,177), and are used on both the x and y axes.
 // This could be implemented as lookup table of 40 variable-length lists of unsigned bytes.
-testable int getAlignmentPatternPositions(int version, uint8_t result[7]) {
+testable constexpr int getAlignmentPatternPositions(int version, uint8_t result[7]) {
 	if (version == 1)
 		return 0;
 	int numAlign = version / 7 + 2;
@@ -561,7 +563,7 @@ testable int getAlignmentPatternPositions(int version, uint8_t result[7]) {
 
 
 // Sets every module in the range [left : left + width] * [top : top + height] to dark.
-static void fillRectangle(int left, int top, int width, int height, uint8_t qrcode[]) {
+static constexpr void fillRectangle(int left, int top, int width, int height, uint8_t qrcode[]) {
 	for (int dy = 0; dy < height; dy++) {
 		for (int dx = 0; dx < width; dx++)
 			setModuleBounded(qrcode, left + dx, top + dy, true);
@@ -767,7 +769,7 @@ bool qrcodegen_getModule(const uint8_t qrcode[], int x, int y) {
 
 
 // Returns the color of the module at the given coordinates, which must be in bounds.
-testable bool getModuleBounded(const uint8_t qrcode[], int x, int y) {
+testable constexpr bool getModuleBounded(const uint8_t qrcode[], int x, int y) {
 	int qrsize = qrcode[0];
 	assert(21 <= qrsize && qrsize <= 177 && 0 <= x && x < qrsize && 0 <= y && y < qrsize);
 	int index = y * qrsize + x;
@@ -776,7 +778,7 @@ testable bool getModuleBounded(const uint8_t qrcode[], int x, int y) {
 
 
 // Sets the color of the module at the given coordinates, which must be in bounds.
-testable void setModuleBounded(uint8_t qrcode[], int x, int y, bool isDark) {
+testable constexpr void setModuleBounded(uint8_t qrcode[], int x, int y, bool isDark) {
 	int qrsize = qrcode[0];
 	assert(21 <= qrsize && qrsize <= 177 && 0 <= x && x < qrsize && 0 <= y && y < qrsize);
 	int index = y * qrsize + x;
@@ -790,7 +792,7 @@ testable void setModuleBounded(uint8_t qrcode[], int x, int y, bool isDark) {
 
 
 // Sets the color of the module at the given coordinates, doing nothing if out of bounds.
-testable void setModuleUnbounded(uint8_t qrcode[], int x, int y, bool isDark) {
+testable constexpr void setModuleUnbounded(uint8_t qrcode[], int x, int y, bool isDark) {
 	int qrsize = qrcode[0];
 	if (0 <= x && x < qrsize && 0 <= y && y < qrsize)
 		setModuleBounded(qrcode, x, y, isDark);
@@ -798,7 +800,7 @@ testable void setModuleUnbounded(uint8_t qrcode[], int x, int y, bool isDark) {
 
 
 // Returns true iff the i'th bit of x is set to 1. Requires x >= 0 and 0 <= i <= 14.
-static bool getBit(int x, int i) {
+static constexpr bool getBit(int x, int i) {
 	return ((x >> i) & 1) != 0;
 }
 

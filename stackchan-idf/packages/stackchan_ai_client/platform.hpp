@@ -1,15 +1,7 @@
 #pragma once
 #include <stackchan/preferences.hpp>
 
-// Project Nayuki QR Code generator v1.8.0, commit 720f62bddb7226106071d4728c292cb1df519ceb.
-// The freestanding guest uses its own memory functions in place of libc.
-#include "platform_qrcodegen.inc"
-#undef strlen
-#undef strchr
-#undef abs
-#undef labs
-#undef assert
-#undef testable
+#include "registration_qr.hpp"
 
 namespace hub {
 class Platform {
@@ -19,8 +11,10 @@ class Platform {
     stackchan::MainScreenHandle screen_;
     stackchan::MainSprite<60, 60> tile_;
     stackchan::MainCanvas<65> frame_;
-    uint8_t data_[qrcodegen_BUFFER_LEN_FOR_VERSION(10)];
-    uint8_t qr_[sizeof(data_)];
+    qr::Encoder qr_;
+    enum class Draw : uint8_t { idle, prepare, parity, tiles };
+    Draw draw_ = Draw::idle;
+    unsigned slot_{}, row_{};
 
     template <size_t N> bool read(Text key, stackchan::PreferenceBuffer<N>& buffer) {
         return stackchan::Preference::get("stackchanAI", key, buffer).isOk() &&
@@ -45,47 +39,61 @@ class Platform {
     Text origin() const { return base_.text(); }
     Text hardwareId() const { return hardware_.text(); }
 
-    bool showRegistration(Text uri, Text userCode) {
-        if (!uri.data || !uri.size || uri.size > sizeof(data_) || userCode.size > 64)
-            return false;
-        stackchan::detail::copy(data_, uri.data, uri.size);
-        if (!qrcodegen_encodeBinary(data_, uri.size, qr_, qrcodegen_Ecc_LOW, 1, 10, qrcodegen_Mask_AUTO,
-                                    true))
-            return false;
+    bool drawing() const { return draw_ != Draw::idle; }
+    void beginRegistration(Text uri) {
         hideRegistration();
-        auto screen = stackchan::UI{}.setMain({});
-        if (screen.isErr())
-            return false;
-        screen_ = screen.value();
-        const int modules = qrcodegen_getSize(qr_);
-        const int scale = 120 / modules;
-        const int offset = (120 - modules * scale) / 2;
-        frame_.canvas.clear(1, 0xffff);
-        for (int slot = 0; slot < 4; ++slot) {
-            int left = slot % 2 * 60, top = slot / 2 * 60;
-            tile_.sprite.header = {1, uint8_t(slot), 0, 60, 60, 0xf81f};
-            for (int y = 0; y < 60; ++y) {
-                for (int x = 0; x < 60; ++x) {
-                    int px = x + left - offset, py = y + top - offset;
-                    bool dark = px >= 0 && py >= 0 && qrcodegen_getModule(qr_, px / scale, py / scale);
-                    tile_.sprite.pixels[y * 60 + x] = dark ? 0 : 0xffff;
-                }
-            }
-            if (screen_.setSprite(tile_).isErr()) {
-                hideRegistration();
+        if (!uri.size || uri.size > 256)
+            return;
+        draw_ = Draw::prepare;
+    }
+    bool drawRegistration(Text uri, Text userCode) {
+        if (draw_ == Draw::prepare) {
+            qr_.begin(uri.data, uri.size);
+            slot_ = row_ = 0;
+            draw_ = Draw::parity;
+            return true;
+        }
+        if (draw_ == Draw::parity) {
+            if (!qr_.advanceParity())
+                return true;
+            auto screen = stackchan::UI{}.setMain({});
+            if (screen.isErr())
                 return false;
+            screen_ = screen.value();
+            frame_.canvas.clear(1, 0xffff);
+            draw_ = Draw::tiles;
+            return true;
+        }
+        unsigned left = (slot_ & 1) * 60, top = (slot_ >> 1) * 60;
+        unsigned stop = row_ + 4;
+        for (; row_ < stop; ++row_) {
+            unsigned y = qr_.coordinate(top + row_);
+            auto* pixels = tile_.sprite.pixels + row_ * 60;
+            if (row_ && y == qr_.coordinate(top + row_ - 1)) {
+                stackchan::detail::copy(pixels, pixels - 60, 60 * sizeof(*pixels));
+                continue;
             }
-            frame_.canvas.sprite(slot, 100 + left, 20 + top, 60, 60);
+            for (unsigned i = 0; i < 60; ++i) {
+                unsigned x = qr_.coordinate(left + i);
+                pixels[i] = x != 255 && y != 255 && qr_.dark(x, y) ? 0 : 0xffff;
+            }
         }
-        if (userCode.size > 38 ||
-            frame_.canvas.label(160 - int(userCode.size) * 4, 168, userCode, 0).isErr() ||
-            screen_.present(frame_).isErr()) {
-            hideRegistration();
+        if (row_ < 60)
+            return true;
+        tile_.sprite.header = {1, uint8_t(slot_), 0, 60, 60, 0xf81f};
+        if (screen_.setSprite(tile_).isErr())
             return false;
-        }
-        return true;
+        frame_.canvas.sprite(slot_, 100 + left, 20 + top, 60, 60);
+        row_ = 0;
+        if (++slot_ != 4)
+            return true;
+        draw_ = Draw::idle;
+        return userCode.size <= 38 &&
+               frame_.canvas.label(160 - int(userCode.size) * 4, 168, userCode, 0).isOk() &&
+               screen_.present(frame_).isOk();
     }
     void hideRegistration() {
+        draw_ = Draw::idle;
         if (screen_.session)
             screen_.close();
         screen_ = {};

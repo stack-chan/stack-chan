@@ -14,6 +14,18 @@ node "$pkg/tests/test.mjs" stackchan-ai-client.scmod
 
 The test loads the production package and drives its exported lifecycle. The mock Host routes the public SDK calls by connection ID. The in-process Hub issues synthetic credentials and one-use tickets. The speaker fixture checks decoded PCM and reports drain completion. These checks need no network or device.
 
+To run the registration regression with the firmware loader and patched wasm3, prepare the native dependencies and run the following commands from `stackchan-idf`. Both checks use the package produced by the CTest fixture.
+
+```sh
+python3 prepare.py
+cmake -S tests/installed_mod -B build/native
+cmake --build build/native --target registration_qr_test --parallel
+ctest --test-dir build/native -R "^registration-qr$" --output-on-failure
+node packages/stackchan_ai_client/tests/test.mjs build/native/stackchan-ai-client.scmod
+```
+
+The registration fixture checks 48-byte and 255-byte activation URIs, requiring four sprites and one main-screen submission within the firmware event gas budget. To inspect the submitted images, run `build/native/registration_qr_test build/native/stackchan-ai-client.scmod build/native/qr-`. This writes `qr-48.pgm` and `qr-255.pgm` under `build/native`. The playback fixture fails the first ACK send after drain and retries both the end message and the entire delivery on a fresh connection.
+
 ## Register a dedicated test device
 
 Set the text preferences `stackchanAI/baseUrl` to the trusted Hub HTTPS origin and `stackchanAI/hardwareId` to the stable device identity used for registration (for example, `stackchan:02:00:00:00:00:01` for a fixture). The guest requires these settings before launch. The current public SDK does not expose the device MAC.

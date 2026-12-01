@@ -71,12 +71,13 @@ jobs:
           cmake -S packages/podcast/tests -B build/quality/podcast -G Ninja -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
           python tools/quality.py --base "$QUALITY_BASE"
 
-      - name: Exercise WebSocket MODs with wasm3
+      - name: Exercise WebSocket and AI Hub MODs
         working-directory: stackchan-idf
         run: |
-          apt-get install -y --no-install-recommends clang lld
+          apt-get install -y --no-install-recommends clang lld libopus0
           source "$IDF_PATH/export.sh"
           export PATH="/usr/lib/llvm-18/bin:$PATH"
-          cmake --build build/quality/native --target websocket_probe installed_mod_test --parallel 4
+          cmake --build build/quality/native --target websocket_probe installed_mod_test registration_qr_test --parallel 4
           ctest --test-dir build/quality/native --output-on-failure \
-            -R '^(websocket-connections|installed-websocket-lifecycle)$'
+            -R '^(websocket-connections|installed-websocket-lifecycle|registration-qr)$'
+          node packages/stackchan_ai_client/tests/test.mjs build/quality/native/stackchan-ai-client.scmod

@@ -6,7 +6,7 @@ const bytes = readFileSync(process.argv[2])
 assert.equal(bytes.toString('ascii', 0, 4), 'SCM1')
 const pending = []
 const listeners = new Set(), running = new Set()
-let instance
+let instance, clock
 const line = record => console.log('physical-input: ' + record)
 const imports = { stackchan: { call(op, ptr, size) {
   const words = new Int32Array(instance.exports.memory.buffer, ptr, size / 4)
@@ -31,7 +31,7 @@ const imports = { stackchan: { call(op, ptr, size) {
       break
     case 128: {
       const [kind, code, ticks, pos, intensity, , tap, duration, movement, start] = words
-      line(['event', ticks, kind, code, tap, duration, movement, start, pos, intensity, ticks+1].join(' '))
+      line(['event', ticks, kind, code, tap, duration, movement, start, pos, intensity, clock].join(' '))
       break
     }
     default: throw new Error('unexpected operation ' + op)
@@ -48,6 +48,7 @@ line('imu 200 0 -1 0')
 line('panel 200 0 0 0')
 line('imu 300 0 -1 0')
 pending.push([2,0,100,-100,3], [2,2,150,100,3], [2,1,200], [4,1,300])
+clock = 301
 dispatch(6)
 dispatch(4)
 dispatch(2)

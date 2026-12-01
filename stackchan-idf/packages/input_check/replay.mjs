@@ -33,7 +33,18 @@ try {
   }
   const capture = process.argv[2]
   const delivered = []
+  const modulus = 2 ** 32
+  // Both captures run for 60 seconds. Compare ticks relative to their first sample.
+  let origin
+  function elapsed(value) {
+    assert(Number.isSafeInteger(value) && value >= -(2 ** 31), 'invalid clock tick')
+    return ((value % modulus) - origin + modulus * 2) % modulus
+  }
   if (capture) {
+    const plan = process.argv[3]?.split(',')
+    assert(plan?.length && plan.every(name => [...panelCodes, ...imuCodes].includes(name)),
+      'supply the ordered gesture names from the trial plan')
+    const observed = []
     let session = 'waiting'
     const sources = new Set()
     for (const line of readFileSync(capture, 'utf8').split(/\r?\n/)) {
@@ -49,21 +60,33 @@ try {
       assert(fields.every(value => Number.isFinite(Number(value))))
       if (kind === 'event') {
         assert.equal(fields.length, 10)
-        delivered.push(fields.slice(0,-1).join(' '))
+        const [input, source, code, ...payload] = fields.map(Number)
+        const received = elapsed(payload.pop())
+        const at = elapsed(input)
+        const index = delivered.length
+        const row = [at, source, code, ...payload].join(' ')
+        assert.equal(row, expected[index], 'callback must follow its matching sample')
+        assert(received >= at && received - at <= 500, 'delivery outside 0..500 ms')
+        delivered.push(row)
+        observed.push((source === 2 ? panelCodes : imuCodes)[code])
         continue
       }
       assert(['imu', 'accel', 'panel'].includes(kind))
       assert.equal(fields.length, 4)
       const [t, x, y, z] = fields.map(Number)
+      origin ??= t % modulus
+      const at = elapsed(t)
+      assert(at >= ticks && at <= 60000, 'sample outside ordered capture window')
       sources.add(kind === 'accel' ? 'imu' : kind)
       const accel = v => Math.fround(Math.fround(v) * Math.fround(9.80665))
-      if (kind === 'imu') sample(kind, accel(z), accel(x), accel(y), t-ticks)
-      else sample(kind === 'accel' ? 'imu' : kind, x, y, z, t-ticks)
+      if (kind === 'imu') sample(kind, accel(z), accel(x), accel(y), at-ticks)
+      else sample(kind === 'accel' ? 'imu' : kind, x, y, z, at-ticks)
     }
     assert.equal(session, 'done')
     assert.equal(sources.size, 2)
     assert(expected.length > 0, 'no gestures in trial')
     assert.deepEqual(delivered, expected)
+    assert.deepEqual(observed, plan)
   } else {
     // Every pair of nonzero 3-zone Si12T samples, followed by release.
     for (let a = 1; a < 64; a++) for (let b = 1; b < 64; b++) {

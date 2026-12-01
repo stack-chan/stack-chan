@@ -17,9 +17,11 @@ From the repository root, with Node 24, Git, g++ and wasm32 clang++/wasm-ld:
 ```sh
 python stackchan-idf/tools/mod.py build stackchan-idf/packages/input_capture/mod.cpp -o input-capture.scmod
 node stackchan-idf/packages/input_capture/guest_test.mjs input-capture.scmod > guest.log
-node stackchan-idf/packages/input_check/replay.mjs guest.log
+node stackchan-idf/packages/input_check/replay.mjs guest.log press,forwardSwipe,release,fallenForward
+node stackchan-idf/packages/input_check/capture_test.mjs guest.log press,forwardSwipe,release,fallenForward
 node stackchan-idf/packages/input_capture/original_test.mjs > original.log
-node stackchan-idf/packages/input_check/replay.mjs original.log
+node stackchan-idf/packages/input_check/replay.mjs original.log press,release,fallenForward
+node stackchan-idf/packages/input_check/capture_test.mjs original.log press,release,fallenForward
 ```
 
 On PC the compiled Wasm guest received four callbacks from six mock samples. The patched original polling modules and capture MOD, run with simulated timers and drivers, produced three callbacks from eight samples. Removing the tap release callback caused replay to fail.
@@ -33,7 +35,7 @@ idf.py -B build-input-capture -DSDKCONFIG=build-input-capture/sdkconfig '-DSDKCO
 
 Pair that host with input-capture.scmod. The standard configuration omits the recording code. In a separate original c8fc50f1 worktree apply `git apply /absolute/path/to/input_capture/original/samples.patch` and copy original/mod.js and original/manifest.json into firmware/mods/input-capture/. Build the original CoreS3 host with trace enabled and select this MOD. Install only in the assigned window with servos disabled. Each guest records for 60 seconds from startup. Begin upright and untouched and allow one quiet second before the end for event delivery.
 
-Keep one complete console log per window. Run `node stackchan-idf/packages/input_check/replay.mjs <log>` against each. Panel samples carry tick and three channel intensities. BMI270 samples carry tick and IDF driver x/y/z in g, or the original driver's transformed acceleration in m/s². Replay applies the IDF z/x/y axis order and gravity conversion. Callback rows carry sample tick, source, code, tap flag, duration, movement, tap position, current position, intensity and callback tick (ms). Replay compares the ordered event payloads; the final timestamp records when the observer received each event.
+Keep one complete console log per window. Run `node stackchan-idf/packages/input_check/replay.mjs <log> <ordered-gestures>` against each. Panel samples carry tick and three channel intensities. BMI270 samples carry tick and IDF driver x/y/z in g, or the original driver's transformed acceleration in m/s². Replay applies the IDF z/x/y axis order and gravity conversion. Callback rows carry sample tick, source, code, tap flag, duration, movement, tap position, current position, intensity and callback tick (ms). Before recording, specify the expected gesture names for each operation in trial order (comma-separated, as above). Replay checks the complete sequence, both recognizers’ payloads, and that each callback follows its triggering sample in the log. The final timestamp is the observer clock. The accepted latency is 0–500 ms inclusive, a capture acceptance budget pending board validation. Within a 60-second capture the checker interprets clock differences modulo 2³² ms, including the IDF observer’s full-width tick.
 
 ## Separate SDK/board task for physical A/B/C
 

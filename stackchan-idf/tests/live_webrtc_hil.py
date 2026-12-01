@@ -198,7 +198,7 @@ def run(a):
         "live-" + uuid.uuid4().hex
     )
     folder.parent.mkdir(parents=True, exist_ok=True)
-    peer_script = root / "extensions/live_peer/tests/peer_fixture.py"
+    peer_script = root / "components/live_peer/tests/peer_fixture.py"
     with tempfile.TemporaryFile(mode="w+", encoding="utf8") as log:
         peer = subprocess.Popen(
             [

@@ -1,5 +1,5 @@
+#include "../../../host/runtime/mod_server_json.hpp"
 #include "../../../host/runtime/websocket_fifo.hpp"
-#include "../../main/mod_server_json.hpp"
 #include "stackchan/mod_abi.h"
 #include "stackchan/mod_loader.hpp"
 #include "stackchan/opus_abi.h"

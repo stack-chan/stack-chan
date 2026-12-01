@@ -1,9 +1,9 @@
 #include "esp_partition.h"
 #include "esp_rom_crc.h"
 #include "hand_props.hpp"
+#include "installed_mod.hpp"
 #include "stackchan/balloon_model.hpp"
 #include "stackchan/drawer_model.hpp"
-#include "stackchan_mod_installed.hpp"
 
 #include <cassert>
 #include <fstream>
@@ -126,12 +126,6 @@ int esp_partition_erase_range(const esp_partition_t* part, size_t offset, size_t
     return ESP_OK;
 }
 
-namespace stackchan::unit {
-int32_t sampleTemperature(void*, uint32_t) {
-    return SC_UNAVAILABLE;
-}
-} // namespace stackchan::unit
-
 int32_t ModHttpStream::open(uint8_t*, uint32_t) { assert(false && "unexpected network access"); return SC_UNAVAILABLE; }
 int32_t ModHttpStream::read(uint8_t*, uint32_t) { assert(false && "unexpected network read"); return SC_UNAVAILABLE; }
 int32_t ModHttpStream::redirectTarget(uint8_t*, uint32_t) const {
@@ -166,7 +160,7 @@ int main(int argc, char** argv) {
     ExpressionState scene;
     std::atomic<NetworkState> network{NetworkState::skipped};
     AudioDevice audio;
-    StackchanContext context{scene,scene,{{audio},{audio}},{network}};
+    StackchanContext context{scene, {{audio}, {audio}}, {network}};
     expression::DrawerModel drawer;
     BackDuringCallback interrupt(drawer);
     context.motion = &interrupt;

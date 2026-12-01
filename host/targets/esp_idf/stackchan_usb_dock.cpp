@@ -1,6 +1,6 @@
 #include "stackchan_usb_dock.hpp"
-#include "../../core/conversation/usb_mouth.hpp"
-#include "../../host/runtime/remote_conversation.hpp"
+#include "../../../core/conversation/usb_mouth.hpp"
+#include "../../runtime/remote_conversation.hpp"
 #include "stackchan/audio_runtime.hpp"
 #include "stackchan/remote_session_abi.h"
 #include "stackchan/usb_audio_wire.hpp"

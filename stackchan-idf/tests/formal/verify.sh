@@ -64,12 +64,12 @@ case "${1:-check}" in
         scratch=$(mktemp -d)
         trap 'rm -rf -- "$scratch"' EXIT
         project=$scratch/stackchan-idf
-        mkdir -p "$project/packages/default_behavior" "$project/sdk/core" "$project/tests" "$project/main"
-        cp "$clean/main/main_event.hpp" "$project/main/"
+        mkdir -p "$project/packages/default_behavior" "$project/sdk/core" "$project/tests"
+        mkdir -p "$scratch/host/drivers/rfid" "$scratch/host/runtime"
+        cp "$clean/../host/runtime/main_event.hpp" "$scratch/host/runtime/"
         cp -R "$clean/../abi" "$scratch/"
         cp -R "$clean/../core" "$scratch/"
         cp -R "$clean/sdk/core/include" "$project/sdk/core/"
-        mkdir -p "$scratch/host/drivers/rfid"
         cp "$clean/../host/drivers/rfid/type2.hpp" "$scratch/host/drivers/rfid/"
         cp -R "$here" "$project/tests/formal"
         header=packages/default_behavior/volume_settings.hpp
@@ -124,7 +124,7 @@ PY
         done
         expect_violation rfid-control 'previous || empty || completeUri' rfid_write.cpp 34
         for event in touch timer 'pixel scroll' 'slider release'; do
-            python3 - "$clean/main/main_event.hpp" "$project/main/main_event.hpp" "$event" <<'PY'
+            python3 - "$clean/../host/runtime/main_event.hpp" "$scratch/host/runtime/main_event.hpp" "$event" <<'PY'
 from pathlib import Path
 import sys
 source, target = map(Path, sys.argv[1:3])

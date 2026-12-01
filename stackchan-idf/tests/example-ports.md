@@ -63,7 +63,7 @@ PC 欄の「ゲスト」はビルドした WebAssembly の実行、「描画」�
 
 通常の `openai-live.scmod` をCOM12に入れ、試験ホストではTLS接続先をLAN上のaiortcに固定した。試験中は保存済みトークンを読まず、サーボは `none`。PCのスピーカーから421 Hzを流し、対向からは733 Hzの音と無音を交互に送った。対向は受信した207パケット（48 kHzで198,720サンプル）のうち38パケットで421 Hzを検出した。CoreS3は20 msの入力を211回送信し、48 kHzの下りを323,520サンプル再生経路に渡した。LCDの口開度は0～0.2、再生基準レベルの最大は358だった。
 
-ドロワーからミュートと解除を1回ずつ行い、対応するイベントIDのACKを確認した。終了時はordered SCTPの `session.close` / `session.closed` でアイドルに戻った。6領域のハッシュと元の会話MOD `mod_b` 世代47の起動を復元確認した。再現手順は [Live WebRTC on CoreS3](../extensions/live_peer/README.md) を参照。
+ドロワーからミュートと解除を1回ずつ行い、対応するイベントIDのACKを確認した。終了時はordered SCTPの `session.close` / `session.closed` でアイドルに戻った。6領域のハッシュと元の会話MOD `mod_b` 世代47の起動を復元確認した。再現手順は [Live WebRTC on CoreS3](../components/live_peer/README.md) を参照。
 
 `decisions/mod.cpp` から作成した MOD では、対向が発話 ID に対応する `happy` を返すと LCD に表情 3 が現れ、終了後に標準表情 0 に戻った。サーボは無効にして `gesture: none` を送った。うなずきの 2 段階の角度変更と元のトルク要求への復帰は PC の実 Wasm と模擬ドライバーで検証した。COM12 は 20 ms の入力を 200 回送り、48 kHz の返答を 329,280 サンプル再生経路に渡した。口の開度は 0～0.2、ピークは 358。ミュートと解除、HTTP 201、終了 ACK を確認した。
 

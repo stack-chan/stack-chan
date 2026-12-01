@@ -9,7 +9,7 @@
 | [chatgpt](chatgpt_hil/README.md) | WS 入力3件、Responses の503後に再受付 | 実際の文字起こし送信元から端末の WS に2発話分を送り、転記、実 Responses の回答、辞書音声を順に照合。送信元の認識料金は別計上。 |
 | [minimal_voice](../packages/minimal_voice/README.md) | ローカル Responses / Speech 2往復 | 起動し固定入力 Hello. と What did I just say? の順序、2問目の答え、読み上げ完了を確認。合成中に終了して再起動し、最初の質問から完走。 |
 | [chat_audioio](../packages/chat_audioio/README.md) | WS 5形式。Hume 48 kHz を10回再生、各回 underrun 0 | 下記 WS 5方式を通常 MOD で各1セッション。実マイクから話し、返答終了後の次発話受付と停止後の再接続を確認。 |
-| [openai_live_webrtc](../extensions/live_peer/README.md) | ローカル双方向 Opus、ミュート・解除、終了 | 実 Realtime セッションを手動開始。ミュート中の発話が転記されず、解除後の発話には応答し、終了後に再接続できること。 |
+| [openai_live_webrtc](../components/live_peer/README.md) | ローカル双方向 Opus、ミュート・解除、終了 | 実 Realtime セッションを手動開始。ミュート中の発話が転記されず、解除後の発話には応答し、終了後に再接続できること。 |
 | [voice_path_check](../packages/voice_path_check/README.md) | [HTTPS 2方式・RTC 3方式](../packages/voice_path_check/tests/README.md)、[WS 5方式](../packages/voice_path_check/websocket/README.md)、[XiaoZhi](xiaozhi/README.md) | 下記の各経路で Drawer の Start test → 2往復 → Stop test。停止後、新しいセッションで1往復。 |
 
 ## 方式ごとの実行単位

@@ -222,6 +222,66 @@ class QualityGateTest(unittest.TestCase):
         self.assertNotEqual(bad.returncode, 0)
         self.assertIn("bugprone-sizeof-expression", bad.stdout + bad.stderr)
 
+    def test_host_header_prefers_main_peer_and_unified_components(self):
+        host_esp = self.repo / "host/targets/esp_idf"
+        host_esp.mkdir(parents=True)
+        (self.root / "main").mkdir(parents=True)
+        main_src = self.root / "main/app.cpp"
+        main_src.write_text("int app_ok() { return 0; }\n")
+        (self.root / "main/only_main.hpp").write_text("#pragma once\n")
+        (host_esp / "mdns_socket.cpp").write_text("int mdns_socket() { return 0; }\n")
+        (host_esp / "mod_platform.cpp").write_text('#include "only_main.hpp"\n')
+        header = host_esp / "caption.hpp"
+        header.write_text('#pragma once\n#include "only_main.hpp"\n')
+        live_peer = self.root / "components/live_peer"
+        live_peer.mkdir(parents=True)
+        live_src = live_peer / "live.cpp"
+        live_src.write_text("int live_peer_ok() { return 0; }\n")
+        database = self.root / "build/quality/compile_commands.json"
+        database.parent.mkdir(parents=True)
+        database.write_text(
+            json.dumps(
+                [
+                    {
+                        "directory": str(self.root),
+                        "file": str(main_src),
+                        "arguments": [
+                            "clang++",
+                            "-I" + str(self.root / "main"),
+                            "-c",
+                            str(main_src),
+                        ],
+                    },
+                    {
+                        "directory": str(self.root),
+                        "file": str(host_esp / "mdns_socket.cpp"),
+                        "arguments": ["clang++", "-c", str(host_esp / "mdns_socket.cpp")],
+                    },
+                    {
+                        "directory": str(self.root),
+                        "file": str(host_esp / "mod_platform.cpp"),
+                        "arguments": [
+                            "clang++",
+                            "-I" + str(self.root / "main"),
+                            "-c",
+                            str(host_esp / "mod_platform.cpp"),
+                        ],
+                    },
+                    {
+                        "directory": str(self.root),
+                        "file": str(live_src),
+                        "arguments": ["clang++", "-c", str(live_src)],
+                    },
+                ]
+            )
+        )
+        result = self.gate("--only", "tidy")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        live_src.write_text("int live_peer_bad() { return sizeof(sizeof(int)); }\n")
+        bad = self.gate("--only", "tidy")
+        self.assertNotEqual(bad.returncode, 0)
+        self.assertIn("bugprone-sizeof-expression", bad.stdout + bad.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

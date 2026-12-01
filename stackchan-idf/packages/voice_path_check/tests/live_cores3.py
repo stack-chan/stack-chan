@@ -86,7 +86,7 @@ def exercise(a):
             [
                 sys.executable,
                 "-u",
-                ROOT / "extensions/live_peer/tests/peer_fixture.py",
+                ROOT / "components/live_peer/tests/peer_fixture.py",
                 "--bind",
                 str(a.bind),
                 "--device",

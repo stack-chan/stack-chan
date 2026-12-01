@@ -1,5 +1,5 @@
+#include "../../../host/runtime/stackchan_scs_calibration.hpp"
 #include "../../components/robot_io/servo_drivers.hpp"
-#include "../../main/stackchan_scs_calibration.hpp"
 #include "stackchan/mod.hpp"
 #include <array>
 #include <cassert>

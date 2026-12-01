@@ -1,4 +1,4 @@
-#include "stackchan_mod_installed.hpp"
+#include "installed_mod.hpp"
 #include <cassert>
 #include <cstring>
 #include <thread>

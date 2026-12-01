@@ -111,9 +111,10 @@ int main(int argc, char** argv) {
             assert(host.uart.sent == (scenario == 1 ? 9u : 0u) && host.timers == 0);
         }
         host.uart.cleaning = true;
-        host.motion.closeDynamixel();
+        ServoMaintenance& maintenance = host.motion;
+        maintenance.closeDynamixel();
         const auto releases = host.uart.released;
-        host.motion.closeDynamixel();
+        maintenance.closeDynamixel();
         assert(host.uart.released == releases);
         if (scenario != 2) {
             assert((releases.front() == std::pair<unsigned, unsigned>(1, 64)));

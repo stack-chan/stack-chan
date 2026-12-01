@@ -1,4 +1,4 @@
-#include "stackchan_mod_http.hpp"
+#include "../../host/runtime/stackchan_mod_http.hpp"
 #include "http_deadline.hpp"
 #include "stackchan/http_auth_abi.h"
 #include <cstring>

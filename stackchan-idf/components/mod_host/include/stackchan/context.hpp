@@ -190,12 +190,12 @@ struct Audio {
     voice::Status say(std::string_view kana) const { return speech::say(speaker, kana); }
 };
 struct StackchanContext {
-    ExpressionState& face;
     ExpressionState& ui;
     Audio audio;
     Connectivity connectivity;
     Input input{};
     robot_io::Motion* motion{};
+    robot_io::ServoMaintenance* servoMaintenance{};
     robot_io::Lighting* lighting{};
     ConversationCapability conversation{audio.speaker};
     expression::DrawerModel* drawer{};

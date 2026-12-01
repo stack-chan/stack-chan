@@ -1,4 +1,4 @@
-#include "stackchan_mod_server.hpp"
+#include "../../host/runtime/stackchan_mod_server.hpp"
 #include "mod_server_mailbox.hpp"
 #include "mod_server_pending.hpp"
 #include <cstdio>

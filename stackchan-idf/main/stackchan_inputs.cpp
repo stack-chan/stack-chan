@@ -1,10 +1,10 @@
-#include "stackchan_inputs.hpp"
+#include "../../host/runtime/stackchan_inputs.hpp"
+#include "../../host/runtime/stackchan_camera.hpp"
 #include "input_gestures.hpp"
-#include "stackchan_camera.hpp"
-#include <board/board.hpp>
-#include <board/si12t_touch.hpp>
 #include <M5Unified.h>
 #include <array>
+#include <board/board.hpp>
+#include <board/si12t_touch.hpp>
 #include <cstring>
 #include <mutex>
 

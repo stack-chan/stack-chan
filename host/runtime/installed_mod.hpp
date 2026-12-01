@@ -29,6 +29,18 @@ struct ModPlatform {
     int32_t (*preferenceBleCall)(uint32_t, uint8_t*, uint32_t){};
     int32_t (*sdModsCall)(uint32_t, uint8_t*, uint32_t, unsigned, uint32_t){};
     void (*restart)(){};
+    int32_t (*wifiCall)(uint32_t, uint8_t*, uint32_t, const char*, size_t){};
+    void (*wifiClose)(){};
+    int32_t (*preferenceCall)(uint32_t, uint8_t*, uint32_t){};
+    bool (*usbApprovalTap)(uint32_t, uint32_t){};
+    void (*usbCloseDock)(bool){};
+    int32_t (*usbRemoteCall)(stackchan::voice::AudioRuntime&, stackchan::expression::DrawerModel*, uint32_t,
+                             uint8_t*, uint32_t){};
+    int32_t (*usbStartDock)(stackchan::voice::AudioRuntime&){};
+    int32_t (*usbPollDock)(){};
+    int32_t (*sampleTemperature)(void*, uint32_t){};
+    void (*log)(int, const char*, const char*){};
+    unsigned (*stackHighWaterMark)(){};
 };
 class InstalledMod {
   public:

@@ -4,14 +4,15 @@
 #include "stackchan/scservo_abi.h"
 
 namespace stackchan {
-inline sc_status scsCalibration(robot_io::Motion& motion, sc_scs_request request, double (&values)[4]) {
+inline sc_status scsCalibration(robot_io::ServoMaintenance& maintenance, sc_scs_request request,
+                                double (&values)[4]) {
     using Action = robot_io::ScsAction;
     if (request.axis > 1 || request.action > SC_SCS_CLOCK)
         return SC_INVALID;
     if (request.action == SC_SCS_CLOCK)
         return SC_OK;
     const auto execute = [&](Action action, unsigned axis, double& angle) {
-        const auto ok = motion.scsCalibrate(action, axis, angle);
+        const auto ok = maintenance.scsCalibrate(action, axis, angle);
         return !ok ? SC_UNAVAILABLE : *ok ? SC_OK : SC_IO;
     };
     if (request.action == SC_SCS_POLL) {

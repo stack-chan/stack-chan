@@ -1,4 +1,4 @@
-#include "../../main/sht3x_protocol.hpp"
+#include "../../../host/targets/esp_idf/sht3x_protocol.hpp"
 #include <cassert>
 #include <cstring>
 using namespace stackchan::unit;

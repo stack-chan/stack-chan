@@ -3,9 +3,9 @@
 #include <fcntl.h>
 #include <io.h>
 #endif
-#include "../../main/mod_server_json.hpp"
-#include "../../main/stackchan_koe.hpp"
-#include "../../main/stackchan_mod_server.hpp"
+#include "../../../host/runtime/mod_server_json.hpp"
+#include "../../../host/runtime/stackchan_koe.hpp"
+#include "../../../host/runtime/stackchan_mod_server.hpp"
 #include "stackchan/balloon_abi.h"
 #include "stackchan/drawer_abi.h"
 #include "stackchan/effect_abi.h"

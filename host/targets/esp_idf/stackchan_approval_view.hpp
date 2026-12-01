@@ -1,6 +1,6 @@
 #pragma once
-#include "../../core/conversation/approval_queue.hpp"
-#include "../../core/conversation/approval_text.hpp"
+#include "../../../core/conversation/approval_queue.hpp"
+#include "../../../core/conversation/approval_text.hpp"
 #include "stackchan/drawer_model.hpp"
 #include <cstring>
 

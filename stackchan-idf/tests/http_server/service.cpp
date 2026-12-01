@@ -1,5 +1,5 @@
-#include "../../main/mod_server_json.hpp"
-#include "../../main/stackchan_mod_server.hpp"
+#include "../../../host/runtime/mod_server_json.hpp"
+#include "../../../host/runtime/stackchan_mod_server.hpp"
 #include "stackchan/mcp_server.hpp"
 #include <cassert>
 #include <chrono>

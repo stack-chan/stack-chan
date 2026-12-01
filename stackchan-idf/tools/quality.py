@@ -207,7 +207,7 @@ def is_hardware(path):
         return False
     rel = path.relative_to(ROOT)
     return path.is_relative_to(SOFTAP_FIXTURE) or (
-        rel.parts[0] in ("components", "main", "optional", "extensions")
+        rel.parts[0] in ("components", "main")
         and "tests" not in rel.parts
         and "test" not in path.stem
     )
@@ -250,9 +250,16 @@ def hardware_command(path, database):
     if path.is_relative_to(HOST) and path.suffix in HEADERS:
         source = path.with_suffix(".cpp")
         if source not in database and not source.exists():
-            peers = sorted(p for p in database if p.parent == path.parent and p.suffix == ".cpp")
-            if peers:
-                source = peers[0]
+            main_source = ROOT / "main" / (path.stem + ".cpp")
+            if main_source in database:
+                source = main_source
+            else:
+                peers = sorted(
+                    (p for p in database if p.parent == path.parent and p.suffix == ".cpp"),
+                    key=lambda p: ("-I" + str(ROOT / "main") not in database[p][1], str(p)),
+                )
+                if peers:
+                    source = peers[0]
     if source not in database:
         if path.is_relative_to(HOST):
             raise RuntimeError(
@@ -260,9 +267,7 @@ def hardware_command(path, database):
             )
         rel = path.relative_to(ROOT)
         group = (
-            ROOT.joinpath(*rel.parts[:2])
-            if rel.parts[0] in ("components", "optional", "extensions")
-            else ROOT / rel.parts[0]
+            ROOT.joinpath(*rel.parts[:2]) if rel.parts[0] == "components" else ROOT / rel.parts[0]
         )
         choices = [p for p in database if p.is_relative_to(group)]
         if path.suffix in HEADERS and not choices:
@@ -335,6 +340,8 @@ def portable_command(path):
         flags += host_target_flags()
         paths = [
             ROOT / "main",
+            HOST / "runtime",
+            HOST / "targets/esp_idf",
             ROOT / "tests/installed_mod/ports",
             ROOT / "components/mod_loader/tests/esp",
             ROOT / ".wasm3/source",

@@ -4,9 +4,6 @@
 #include <optional>
 #include <string_view>
 
-namespace stackchan::board {
-class Board;
-}
 namespace stackchan::robot_io {
 struct Rotation {
     double y = 0, p = 0, r = 0;
@@ -31,12 +28,17 @@ class Motion {
     virtual bool setPose(Pose pose, double seconds = .5) = 0;
     virtual std::optional<Pose> getPose() = 0;
     virtual bool beginPoseSensing() { return false; }
+    virtual void detach() { setTorque(false); }
+    virtual ~Motion() = default;
+};
+
+class ServoMaintenance {
+  public:
     virtual Rs30xPan* rs30xPan() { return nullptr; }
     virtual std::optional<bool> dynamixelRegister(uint8_t, uint16_t, int32_t&) { return {}; }
     virtual void closeDynamixel() {}
     virtual std::optional<bool> scsCalibrate(ScsAction, unsigned, double&) { return {}; }
-    virtual void detach() { setTorque(false); }
-    virtual ~Motion() = default;
+    virtual ~ServoMaintenance() = default;
 };
 
 class Lighting {
@@ -52,7 +54,7 @@ class Lighting {
 };
 struct Capabilities {
     Motion *motion = nullptr;
+    ServoMaintenance* servoMaintenance = nullptr;
     Lighting *lighting = nullptr;
 };
-Capabilities open(board::Board &board);
 } // namespace stackchan::robot_io

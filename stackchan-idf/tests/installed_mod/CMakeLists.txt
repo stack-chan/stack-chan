@@ -15,7 +15,7 @@ set(embedded "${CMAKE_CURRENT_BINARY_DIR}/embedded_assets.c")
 add_custom_command(OUTPUT "${embedded}"
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/embed.py" "${embedded}" ${assets}
     DEPENDS ${assets} "${CMAKE_CURRENT_LIST_DIR}/embed.py" VERBATIM)
-add_executable(installed_mod_test "${root}/main/stackchan_mp3.cpp" "${root}/main/stackchan_dictionary.cpp" "${root}/../firmware/vendor/stackchan-voice/src/aqk2r_compat.c" "${root}/../firmware/vendor/stackchan-voice/src/aq_synth.c" "${embedded}" "${expression}/drawer_model.cpp" "${expression}/localization.cpp" "${expression}/mini_canvas.cpp" "${expression}/expression.cpp" "${expression}/face_design.cpp" harness.cpp lighting.cpp "${root}/main/stackchan_mod_installed.cpp"
+add_executable(installed_mod_test "${root}/../host/runtime/stackchan_mp3.cpp" "${root}/main/stackchan_dictionary.cpp" "${root}/../firmware/vendor/stackchan-voice/src/aqk2r_compat.c" "${root}/../firmware/vendor/stackchan-voice/src/aq_synth.c" "${embedded}" "${expression}/drawer_model.cpp" "${expression}/localization.cpp" "${expression}/mini_canvas.cpp" "${expression}/expression.cpp" "${expression}/face_design.cpp" harness.cpp lighting.cpp
     "${components}/mod_loader/mod_loader.cpp" "${components}/voice/voice.cpp"
     "${components}/speech/formant_tts.cpp")
 target_compile_definitions(installed_mod_test PRIVATE STACKCHAN_TEST_DICTIONARY="${root}/../firmware/vendor/stackchan-voice/data/stackchan-ja.aqd")
@@ -25,6 +25,7 @@ target_sources(installed_mod_test PRIVATE "${expression}/image_avatar.cpp" "${ex
 target_include_directories(installed_mod_test PRIVATE "${avds}")
 target_sources(installed_mod_test PRIVATE "${avds}/avds-raster.c" "${avds}/avds-raster-standalone.c")
 target_include_directories(installed_mod_test PRIVATE "${root}/.dr_libs" "${root}/../firmware/vendor/stackchan-voice/include" ports "${root}/main"
+    "${root}/../host/runtime" "${root}/../host/targets/esp_idf"
     "${components}/mod_loader/include" "${components}/mod_host/include" "${components}/voice/include"
     "${components}/speech/include" "${components}/expression/include" "${components}/robot_io/include"
     "${root}/../abi/include" "${root}/../core/include")
@@ -47,7 +48,7 @@ enable_testing()
 set(STACKCHAN_WEBRTC_SOLUTION "${root}/.webrtc" CACHE PATH "ESP WebRTC solution used by the device")
 set(STACKCHAN_LIVE_CJSON "$ENV{IDF_PATH}/components/json/cJSON" CACHE PATH "cJSON source used for the native signaling test")
 if(EXISTS "${STACKCHAN_WEBRTC_SOLUTION}/components/esp_peer/include/esp_peer.h" AND EXISTS "${STACKCHAN_LIVE_CJSON}/cJSON.c")
-    set(live_peer "${root}/extensions/live_peer")
+    set(live_peer "${root}/components/live_peer")
     add_executable(live_signaling "${live_peer}/tests/conversation.cpp" "${live_peer}/live_peer.cpp"
         "${live_peer}/live_conversation.cpp" "${live_peer}/live_signaling.cpp" "${STACKCHAN_LIVE_CJSON}/cJSON.c")
     target_include_directories(live_signaling PRIVATE "${live_peer}/include"
@@ -83,9 +84,9 @@ add_test(NAME package-live COMMAND "${Python3_EXECUTABLE}" "${root}/tools/mod.py
 set_tests_properties(package-live PROPERTIES FIXTURES_SETUP live_package)
 add_test(NAME live-drawer-guest COMMAND live_guest "${CMAKE_CURRENT_BINARY_DIR}/live.scmod")
 set_tests_properties(live-drawer-guest PROPERTIES FIXTURES_REQUIRED live_package)
-add_executable(live_delegations_test "${root}/extensions/live_peer/tests/delegations.cpp")
+add_executable(live_delegations_test "${root}/components/live_peer/tests/delegations.cpp")
 target_compile_features(live_delegations_test PRIVATE cxx_std_17)
-target_include_directories(live_delegations_test PRIVATE "${root}/../abi/include" "${root}/extensions/live_peer/include")
+target_include_directories(live_delegations_test PRIVATE "${root}/../abi/include" "${root}/components/live_peer/include")
 target_compile_options(live_delegations_test PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/UNDEBUG>" "$<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-UNDEBUG>")
 add_test(NAME live-client-delegation COMMAND live_delegations_test)
 if(UNIX)

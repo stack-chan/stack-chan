@@ -1,5 +1,5 @@
 #include "../../../host/runtime/responses_text_host.hpp"
-#include "../../main/stackchan_koe.hpp"
+#include "../../../host/runtime/stackchan_koe.hpp"
 #include "stackchan/input_abi.h"
 #include "stackchan/koe_abi.h"
 #include "stackchan/mod_loader.hpp"

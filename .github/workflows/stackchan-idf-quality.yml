@@ -50,18 +50,7 @@ jobs:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
-          if [[ -n "$MANUAL_BASE" ]]; then
-            base=$(git rev-parse --verify --end-of-options "$MANUAL_BASE^{commit}")
-          elif [[ -n "$PR_BASE" ]]; then
-            base=$(git merge-base HEAD "$PR_BASE")
-          elif [[ -n "$PUSH_BASE" && ! "$PUSH_BASE" =~ ^0+$ ]]; then
-            base=$(git rev-parse --verify --end-of-options "$PUSH_BASE^{commit}")
-          else
-            base=$(git merge-base HEAD "origin/$DEFAULT_BRANCH")
-            if [[ "$base" == "$(git rev-parse HEAD)" ]]; then
-              base=$(git rev-parse --verify --quiet HEAD^ || git hash-object -w -t tree /dev/null)
-            fi
-          fi
+          base=$(bash stackchan-idf/tools/quality-base.sh)
           echo "QUALITY_BASE=$base" >> "$GITHUB_ENV"
 
       - name: Install the pinned tools and run the local gate

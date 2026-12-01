@@ -2,6 +2,18 @@
 #include "stackchan/mod.hpp"
 
 namespace media_suite {
+using namespace stackchan;
+template <size_t N> bool copyLabel(char (&out)[N], Text value) {
+    if (value.size >= N)
+        return false;
+    detail::copy(out, value.data, value.size);
+    out[value.size] = 0;
+    return true;
+}
+bool same(Text a, Text b) {
+    return a.size == b.size && !__builtin_memcmp(a.data, b.data, a.size);
+}
+
 constexpr stackchan::Translation messages[] = {
     {"podcast.title", {"Podcast", "Podcast", "Podcast"}},
     {"podcast.feeds", {"番組", "Shows", "节目"}},

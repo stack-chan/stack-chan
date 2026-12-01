@@ -45,7 +45,7 @@ PC 欄の「ゲスト」はビルドした WebAssembly の実行、「描画」�
 | minimal_voice | minimal_voice | 実wasm3で2ターン・履歴・失敗時の解放。CoreS3でResponses/Speechを2往復 | [実機記録と再現手順](../packages/minimal_voice/README.md)。外部OpenAIへの接続は未測定 |
 | monologue | monologue | 通常ゲストの無作為選択で原版30台詞、順送りの検査用ゲストで同じ30台詞を照合。実辞書によるネイティブ合成を基準に使用 | COM12 で同じ MOD の選択順を固定し、30件の出力長が個別に基準と一致。24 kHz で計1,610,970サンプル、48 kHz で3,221,940出力フレーム。ピーク156～619、アンダーラン0回。[台詞別の実測](../packages/monologue/cores3-results.tsv) |
 | openai_live_webrtc | openai_live_webrtc | 原版JS 30件、signaling・実Wasm 3件、PC間のTLS/DTLS-SRTP・双方向Opus・ordered SCTP 2件が合格 | COM12でローカル対向との双方向Opus、口パク、ミュート・解除、終了を確認。実サービス未接続。Decisions による表情変更と終了時の復帰を確認。WakeNetの合言葉で実機の会話開始を確認 |
-| podcast | podcast | ローカル HTTP と wasm3 で RSS、エピソード選択、再生 | COM12 で RSS 取得、顔に戻った後の再生、途中停止、回線切断、再生再開、自然終了を確認。4回の再生ともアンダーラン0回。外部番組の到達性・アートワーク・自動リダイレクトは未確認 |
+| podcast | podcast | 単体の実 WASM が `podcast` だけを登録。英語・日本語のプレーヤーと一覧を原版の画素と照合。ローカル HTTP で RSS、選曲、再生・一時停止・再開、画像の代替・取消を確認 | 旧単体版は COM12 で RSS 取得、顔に戻った後の再生、途中停止、回線切断、再生再開、自然終了を確認。4回ともアンダーラン0回。新しい単体版の実機表示と外部番組の到達性は未確認 |
 | stackchan_catch | stackchan_catch | wasm3 で操作・得点・失敗・再開 | COM12 で一覧から起動、位置を転送画素で照合、顔に復帰 |
 | stackchan_minigames | stackchan_minigames | ゲストから JUMP/CATCH の2件を選択、終了・再入場 | CoreS3 で2ゲームの一覧・起動・入力・戻る |
 | unit_temperature | unit_temperature | ゲストで SHT3x の値、CRC の部分的失敗、未接続 | 実物の温湿度ユニットとの照合は未確認 |

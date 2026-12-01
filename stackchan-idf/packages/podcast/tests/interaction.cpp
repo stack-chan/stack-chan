@@ -83,9 +83,9 @@ struct Host {
                 advance(now + 1);
         }
     }
-    std::string view;
+    unsigned drawerItems{};
     size_t cursor{},samples{};
-    bool http{},leased{},timer{},registered{};
+    bool http{},leased{},timer{};
     std::string redirectTarget;
     int get(const std::string& url) {
         const auto base = "http://127.0.0.1:" + std::to_string(port);
@@ -249,13 +249,12 @@ int32_t call(void* state,uint32_t op,uint8_t* bytes,uint32_t size) {
         sc_mini_app app;
         memcpy(&app, bytes, sizeof(app));
         h.apps.emplace_back(app.id);
-        h.registered = true;
+        if (std::string(app.id) == "podcast")
+            assert(app.handle == 1 && app.icon == 1 && std::string(app.title) == "Podcast");
         return SC_OK;
     }
-    case SC_MINI_APP_SET_VIEW: {
-        sc_mini_app_view v;std::memcpy(&v,bytes,sizeof(v));h.view=v.text;return SC_OK;
-    }
     case SC_DRAWER_ITEM_ADD: {
+        ++h.drawerItems;
         sc_drawer_item item;
         std::memcpy(&item, bytes, sizeof(item));
         if (h.secondary) {
@@ -363,9 +362,11 @@ int main(int argc,char** argv) {
     host.port = std::stoi(argv[2]);
     Host secondary{};
     secondary.port = host.port;
-    bool art = std::string(argv[3]) == "media_artwork";
+    const std::string package(argv[3]);
+    const bool standalone = package == "podcast" || package == "podcast_artwork";
+    bool art = package == "media_artwork" || package == "podcast_artwork";
     bool suite = art || std::string(argv[3]) == "media_player";
-    if (suite)
+    if (suite || standalone)
         host.secondary = &secondary;
     stackchan::mod_loader::Module mod;
     assert(mod.open(wasm.data(),wasm.size(),call,&host));
@@ -399,7 +400,7 @@ int main(int argc,char** argv) {
         }
     };
     auto tap = [&](unsigned x, unsigned y) {
-        if (!suite) {
+        if (!suite && !standalone) {
             event(SC_MINI_APP_TOUCH_BASE + (x << 8) + y);
             return;
         }
@@ -416,6 +417,11 @@ int main(int argc,char** argv) {
         assert(false && "tap did not hit an enabled LVGL control");
     };
     event(SC_LAUNCH);event(SC_CONTEXT_CREATED);
+    if (standalone) {
+        assert((host.apps == std::vector<std::string>{"podcast"}));
+        assert(host.paths.empty() && secondary.paths.empty() && host.volumeTitle.empty() &&
+               host.drawerItems == 0 && !host.looks && !host.torques && !host.saved);
+    }
     if (art) {
         const auto origin = "http://127.0.0.1:" + std::to_string(host.port);
         event(SC_MINI_APP_CREATE_BASE + 1);
@@ -496,23 +502,24 @@ int main(int argc,char** argv) {
         tap(240, 175);
         assert(!host.leased && !host.http);
     } else if (std::string(argv[3]) == "podcast") {
-        assert(host.registered && host.paths.empty());
         event(SC_MINI_APP_CREATE_BASE+1);
         while(host.timer) tick();
-        assert(host.paths.size()==1 && host.view.find("Episode 1")!=std::string::npos);
-        tap(32,55);assert(host.view.find("Episode 4")!=std::string::npos);
-        tap(270,165);assert(host.view.find("Episode 5")!=std::string::npos);
-        tap(32,20);assert(host.view.find("Episode 5")!=std::string::npos);
-        tap(45,94);
+        assert(secondary.paths.size()==1 && secondary.paths.back()=="/feed.xml");
+        capture("podcast");
+        tap(110,55);
+        capture("episodes");
+        tap(260,175);
+        tap(45,85);
+        tap(45,175);
         while(!host.samples) tick();
         assert(host.paths.back()=="/episode5.mp3");
-        tap(45,94);assert(!host.leased && !host.http);
-        tap(45,94);while(!host.leased) tick();
+        tap(45,175);assert(!host.leased && !host.http);
+        tap(45,175);while(!host.leased) tick();
         event(SC_MINI_APP_DISPOSE_BASE+1);
         auto first=host.samples;while(host.samples==first) tick();
         event(SC_MINI_APP_CREATE_BASE+1);
-        tap(245,94);assert(!host.leased && !host.http);
-        tap(45, 94);
+        tap(245,175);assert(!host.leased && !host.http && secondary.paths.size()==1);
+        tap(45,175);
         host.gaps = 0;
         const auto startSamples = host.samples;
         while (host.timer)
@@ -522,14 +529,14 @@ int main(int argc,char** argv) {
         fprintf(stderr, "finite 128 kbps playback gaps=%u; drained %u samples\n", host.releaseGaps,
                 host.releasedSamples);
         assert(host.releaseGaps == 0);
-        tap(45, 94);
+        tap(45, 175);
         while (host.sessionSamples < 46080 || !host.leased)
             tick();
-        tap(45, 94);
+        tap(45, 175);
         assert(!host.leased);
         const auto beforeResume = host.samples;
         host.gaps = 0;
-        tap(45, 94);
+        tap(45, 175);
         while (host.timer)
             tick();
         assert(host.samples > beforeResume && host.releaseGaps == 0);

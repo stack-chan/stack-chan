@@ -11,17 +11,6 @@ constexpr int levels[]{100, 50, 25, 0};
 constexpr Text levelKeys[]{"media.large", "media.medium", "media.small", "media.mute"};
 constexpr Text levelValues[]{"1", "0.5", "0.25", "0"};
 
-template <size_t N> bool copyLabel(char (&out)[N], Text value) {
-    if (value.size >= N)
-        return false;
-    detail::copy(out, value.data, value.size);
-    out[value.size] = 0;
-    return true;
-}
-bool same(Text a, Text b) {
-    return a.size == b.size && !__builtin_memcmp(a.data, b.data, a.size);
-}
-
 class Controls {
     DrawerChoices<4> choices_{{{volumeAction, "media:volume", {}, {}}, SC_DRAWER_CHOICE, 0, 4, {}}, {}};
     uint64_t nextLookUs_{};

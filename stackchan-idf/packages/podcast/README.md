@@ -8,7 +8,7 @@ python tools/mod.py build packages/web_radio/mod.cpp -o build/radio.scmod
 python tools/mod.py install build/podcast.scmod --port COM12
 ```
 
-Open Podcast from the AppBar. Tap 番組 to choose a show. Tap エピソード for a four-row episode page, 前へ or 次へ to page, and 戻る to leave the list. Select a title and tap 再生. Tap 一時停止 to pause, 再生 to resume, or 停止 to stop. Tap the timeline to seek when the feed supplies a duration. Closing the MiniApp returns to the face while playback and RSS loading continue. The two default feeds are the ones in the original MOD. The feed parser retains up to 20 MP3 items from a 256 KiB RSS 2.0 feed. Its fixed buffers hold up to 1023 bytes per enclosure URL and 127 bytes per title. Artwork and automatic redirection are unsupported.
+Open Podcast from the AppBar. Tap 番組 to choose a show. Tap エピソード for a three-row episode page, 前へ or 次へ to page, and 戻る to leave the list. Select a title and tap 再生. Tap 一時停止 to pause, 再生 to resume, or 停止 to stop. Drag the timeline to seek when playback exposes a seekable duration. Closing the MiniApp returns to the face while playback and RSS loading continue. The two default feeds are the ones in the original MOD. The feed parser retains up to 20 MP3 items from a 256 KiB RSS 2.0 feed. Its fixed buffers hold up to 1023 bytes per enclosure URL and 127 bytes per title. The standalone MOD registers one MiniApp named `podcast`. Its LVGL player and artwork selection are shared with the media-player collection. It follows supported HTTP redirects, tries the selected episode’s artwork first, then the feed artwork, and releases superseded images.
 
 The separate WebRadio MOD waits for network connectivity and starts Groove Salad. Choose ラジオ in the Drawer to select among the original eight stations or ラジオ停止. The face shows floating music notes during playback. Both apps share the HTTP(S) MP3 player.
 
@@ -18,7 +18,7 @@ For a local hardware fixture, pick the Windows Wi-Fi address reachable from the 
 python packages/podcast/tests/fixture.py --bind 192.168.1.10 --port 8000 --output build/media-fixture
 ```
 
-The Linux/WSL host test drives both Wasm3 packages through the same actions, performs HTTP GETs against a loopback server, and checks the decoded sound and resource release:
+The Linux/WSL test runs the standalone Podcast, standalone WebRadio and the media-player collection under wasm3 against a loopback HTTP server. It checks Podcast artwork fallback and cancellation, decoded playback, pause and resume, background playback, and resource release. With `--renderer`, it also compares the English and Japanese Podcast and episode-list frames with the original Piu screens.
 
 ```sh
 cmake -S packages/podcast/tests -B /tmp/media-tests -DCMAKE_BUILD_TYPE=Release

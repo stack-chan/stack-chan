@@ -1,5 +1,5 @@
 #pragma once
-#include "controls.hpp"
+#include "messages.hpp"
 
 namespace media_suite {
 enum class Command : uint8_t {

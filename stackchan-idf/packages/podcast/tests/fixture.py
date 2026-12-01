@@ -129,7 +129,7 @@ def main():
             for package in ("podcast", "web_radio", "media_player"):
                 wasm = folder / f"{package}.wasm"
                 wasm.write_bytes((args.output / f"{package}.scmod").read_bytes()[20:])
-                for locale in ("en", "ja") if package == "media_player" else ("en",):
+                for locale in ("en", "ja") if package != "web_radio" else ("en",):
                     env = os.environ.copy()
                     env["STACKCHAN_MEDIA_LOCALE"] = locale
                     if args.renderer:
@@ -140,8 +140,8 @@ def main():
                         timeout=60,
                         env=env,
                     )
-                    if package == "media_player" and args.renderer:
-                        compare_frames(args.renderer, folder, locale)
+                    if package != "web_radio" and args.renderer:
+                        compare_frames(args.renderer, folder, locale, package == "podcast")
             rss = folder / "feed.xml"
             rss.write_text(
                 rss.read_text()
@@ -149,18 +149,22 @@ def main():
                 .replace("<guid>#1</guid>", "<guid>#1</guid><itunes:image href='first.jpg'/>")
                 .replace("<guid>#2</guid>", "<guid>#2</guid><media:thumbnail url='second.jpg'/>")
             )
-            subprocess.run(
-                [args.host, folder / "media_player.wasm", str(server.server_port), "media_artwork"],
-                check=True,
-                timeout=60,
-            )
+            for package, case in (
+                ("podcast", "podcast_artwork"),
+                ("media_player", "media_artwork"),
+            ):
+                subprocess.run(
+                    [args.host, folder / f"{package}.wasm", str(server.server_port), case],
+                    check=True,
+                    timeout=60,
+                )
         finally:
             server.shutdown()
             server.server_close()
             worker.join()
 
 
-def compare_frames(renderer, folder, locale):
+def compare_frames(renderer, folder, locale, podcast_only=False):
     # Piu createPodcastView / createRadioView, original application content area of 320 x 196.
     reference = {
         "en": (0xC6238B50, 0xA92670A3, 0x777A7948, 0x43950E35),
@@ -169,6 +173,8 @@ def compare_frames(renderer, folder, locale):
     for name, expected in zip(
         ("radio", "stations", "podcast", "episodes"), reference[locale], strict=True
     ):
+        if podcast_only and name in ("radio", "stations"):
+            continue
         image = folder / (name + ".rgb565")
         subprocess.run(
             [renderer, "--settings-frame", folder / (name + ".nodes"), locale, image], check=True

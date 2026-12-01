@@ -21,7 +21,7 @@ SECOND_STATION = "/dronezone-128-mp3"
 TRACK = "/episode.mp3"
 RELEASE = r"voice-render: lease_us=.*?submitted=(\d+) output=(\d+) peak=(\d+) underruns=(\d+)"
 FACE = r"ui-lcd: presented screen=0 bar=1 drawer=0"
-APP = r"ui-lcd: presented screen=2 .*id=stackchan\.podcast"
+APP = r"ui-lcd: presented screen=2 .*id=podcast\b"
 
 
 def prepare(folder, origin, compiler):
@@ -270,18 +270,18 @@ def podcast(c, feed):
 
     enter()
     feed.progress("/feed.xml", minimum=len(feed.rss))
-    # The guest fetches RSS in 32-byte timer events.
-    for attempt in range(5):
+
+    def pixel(x, y, color):
         mark = len(c.lines)
-        c.tap(70, 107)
-        try:
-            c.wait(r"view=Episode 1", timeout=2, start=mark)
-            break
-        except TimeoutError:
-            if attempt == 4:
-                raise
-    c.tap(70, 65, APP + r".*view=番組")
-    c.tap(70, 143)
+        c.port.write(f"watch {x} {y}\n".encode())
+        c.wait(rf"ui-pixel: presented x={x} y={y} rgb565={color:04x}\b", start=mark)
+
+    pixel(305, 114, 0xE75E)
+    c.tap(150, 107)
+    pixel(8, 95, 0xE75E)
+    c.tap(70, 95)
+    pixel(80, 217, 0xFFFF)
+    c.tap(50, 217)
     first = feed.progress(TRACK, minimum=32768)
     c.tap(22, 22, FACE)
     after_back = first.sent
@@ -290,21 +290,21 @@ def podcast(c, feed):
     if any(re.search(RELEASE, line) for line in c.lines):
         raise RuntimeError("Podcast released playback while returning to the face")
     mark = len(c.lines)
-    c.tap(226, 143)
+    c.tap(215, 217)
     finished(mark, "Podcast stop after returning from the face")
-    c.tap(70, 143)
+    c.tap(50, 217)
     second = feed.progress(TRACK, 1, 32768)
     mark = len(c.lines)
     second.cut.set()
     finished(mark, "Podcast interrupted HTTP response")
-    c.tap(70, 143)
+    c.tap(50, 217)
     feed.progress(TRACK, 2, 32768)
     mark = len(c.lines)
-    c.tap(226, 143)
+    c.tap(215, 217)
     finished(mark, "Podcast replay and stop")
     expected = int((feed.folder / "tone.samples").read_text(encoding="ascii"))
     mark = len(c.lines)
-    c.tap(70, 143)
+    c.tap(50, 217)
     last = feed.progress(TRACK, 3, 32768)
     finished(mark, "Podcast natural EOF", timeout=80, expected_samples=expected)
     with feed.cv:

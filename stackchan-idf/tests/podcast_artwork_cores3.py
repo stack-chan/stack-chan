@@ -60,6 +60,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bind", required=True)
     parser.add_argument("--http-port", type=int, default=8517)
+    parser.add_argument("--standalone", action="store_true", help="Expect the single Podcast app")
     parser.add_argument("--port", required=True)
     parser.add_argument(
         "--red-jpeg", required=True, type=Path, help="320x160 red JPEG from thumbnail-source"
@@ -87,7 +88,10 @@ def main():
             HardReset(port, uses_usb=True)()
             console.wait(r"mod-boot: ready slot=mod_[ab] generation=\d+", 45)
             console.wait("Wi-Fi address", 45)
-            console.wait(r"ui-lcd: presented screen=0 bar=0 drawer=0 apps=2", 15)
+            console.wait(
+                rf"ui-lcd: presented screen=0 bar=0 drawer=0 apps={1 if args.standalone else 2}\b",
+                15,
+            )
             console.send("tap 100 120")
             console.wait(media.FACE)
             console.send("tap 254 22")

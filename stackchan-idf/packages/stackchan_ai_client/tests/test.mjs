@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { configDuringPlayback } from './config_during_playback.mjs'
 import { playbackStress } from './playback_stress.mjs'
 import { Host, packageModule } from './host.mjs'
 import { agent, attempt, sessionId } from './hub.mjs'
@@ -33,7 +34,8 @@ assert.equal(hub.configs, 2)
 assert.equal(host.event(1), 0)
 assert.equal(host.balloon, 'agent-default')
 assert.equal(host.draws.length, previousDraws)
-hub.text('control', {type: 'configuration.changed', configRevision: 'new-revision'})
+hub.configRevision = 'new-revision'
+hub.text('control', {type: 'configuration.changed', configRevision: hub.configRevision})
 host.until(() => hub.sent.some(m => m.type === 'configuration.ack' && m.configRevision === 'new-revision'),
   'configuration change acknowledgement')
 assert.equal(hub.configs, 3)
@@ -197,5 +199,6 @@ assert.equal(large.hub.authorizations, 1)
 large.event(2)
 
 playbackStress(production)
+configDuringPlayback(production)
 
 console.log('Production .scmod passed registration, configuration, concurrent workers, playback, drain/ACK and cancellation against the PC mock Hub.')

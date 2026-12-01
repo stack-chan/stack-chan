@@ -239,7 +239,7 @@ export class Host {
       case 512:
         assert.equal(b.readUInt32LE(), opus.length)
         assert.deepEqual(b.subarray(4, 4 + opus.length), opus)
-        this.decoded = decode(b.subarray(4, 4 + opus.length))
+        this.decoded ??= decode(opus)
         this.decoded.copy(b, 1280)
         return 480
       case 513: return OK

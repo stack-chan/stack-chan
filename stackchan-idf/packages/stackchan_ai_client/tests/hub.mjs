@@ -25,6 +25,8 @@ export class Hub {
   polls = 0
   authorizations = 0
   configs = 0
+  configRevision = 'fixture-revision'
+  fetchedRevisions = []
   tickets = new Map()
   channels = new Map()
   ticketId = 0
@@ -66,7 +68,8 @@ export class Hub {
     if (path === '/device/v1/config') {
       assert.equal(method, 0)
       ++this.configs
-      return [200, {agents: this.agents, configRevision: 'fixture-revision'}]
+      this.fetchedRevisions.push(this.configRevision)
+      return [200, {agents: this.agents, configRevision: this.configRevision}]
     }
     assert.equal(method, 1)
     assert.ok(['/device/v1/ws-tickets', '/device/v1/ensemble/ws-tickets'].includes(path), path)

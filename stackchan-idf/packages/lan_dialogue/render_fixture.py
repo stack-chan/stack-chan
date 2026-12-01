@@ -108,6 +108,14 @@ def report_rows(path):
 
 
 def run(args):
+    sys.path.insert(0, str(HERE.parents[1] / "tools"))
+    import firmware
+
+    with firmware.device_lock(args.port):
+        run_locked(args)
+
+
+def run_locked(args):
     import winsound
 
     import serial
@@ -136,7 +144,7 @@ def run(args):
     import firmware
     import mod
 
-    with firmware.device_lock(args.port), firmware.Device(args.port) as device:
+    with firmware.Device(args.port) as device:
         table = firmware.partitions(device.read(firmware.TABLE, firmware.SECTOR))
         device.command("verify_flash", hex(table["factory"].offset), str(args.host_image))
         active = mod.boot_selection(args.port)

@@ -2,6 +2,14 @@
 
 比較には、返答の全 PCM がゲストから投入され、試験音源の長さに相当するフレームがミキサーに出力されたターンを使う。16 kHz の16.1秒の音源なら、投入は257,600フレーム、48 kHzでの出力は772,800フレームになる。転送バイト数が合っていても出力が欠けた場合、測定はエラーで終了する。返答中の描画 FPS と最長フレーム間隔に加え、最初の非ゼロ音声出力から最初の LCD 転送完了までの待ち時間を `first_frame_after_output_ms` に記録する。
 
+Windows の一時ホットスポットを使う場合は、ESP-IDF 5.5.2 で `idf.py -C packages/lan_dialogue/tests/provision -B build/dialogue-provision -DIDF_TARGET=esp32s3 build` を実行する。生成したアプリは試験用 Wi-Fi を USB から1回受け取り、製品と同じ保存処理を実行する。両ホストに同じ LAN 用 CA、描画計測、タッチコンソールを組み込み、ゲートウェイのアクセス先をホットスポットの IPv4 アドレスに合わせる。
+
+```powershell
+python packages/lan_dialogue/tests/hotspot_benchmark.py --port COM12 --address 192.168.137.1 --before $before --after $after --table $table --package $dialogue --drawer-package $drawer --provision build/dialogue-provision/dialogue_test_network.bin --tls $tls --ca $ca --fixture $markedFixture --output $newResultDirectory
+```
+
+ランナーは Windows のホットスポットがオフであることを確かめ、試験中だけ有効な2.4 GHz WPA2接続を作る。音量設定がない個体ではホストの世代によって既定値が変わるため、比較中は `tts.volume` に `0.1` を保存して読み返す。同じ接続と10%の音量で各ホストで3回会話し、同じ Drawer MOD を30回開閉して内部 RAM を測る。終了時にはホットスポットを停止して Windows の保存設定を照合し、COM12 の起動前に退避した6領域と元の起動世代を復元する。
+
 同じ CoreS3、MOD、PC スピーカーの位置と音量、Wi-Fi を使う。両ホストで `CONFIG_STACKCHAN_TRACE_PLAYBACK_RENDER=y` にする。Windows の日本語 Haruka と NumPy を使用する。最初に、全試行で使う質問と返答の WAV を一度だけ作成する。
 
 ```powershell

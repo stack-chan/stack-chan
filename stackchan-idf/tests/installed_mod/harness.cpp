@@ -173,6 +173,13 @@ int main(int argc, char** argv) {
     context.drawer = &drawer;
     static unsigned targetReleases;
     InstalledMod mod(context, {nullptr, [] { ++targetReleases; }});
+    if (argc == 3 && (!std::strcmp(argv[1], "--dynamixel-release") ||
+                      !std::strcmp(argv[1], "--dynamixel-partial"))) {
+        select(argv[2]);
+        extern void dynamixelRelease(InstalledMod&, StackchanContext&, bool);
+        dynamixelRelease(mod, context, !std::strcmp(argv[1], "--dynamixel-partial"));
+        return 0;
+    }
     if (argc == 3 && std::strcmp(argv[1], "--hello-balloon") == 0) {
         expression::BalloonModel balloon;
         expression::BalloonLayout layout{};

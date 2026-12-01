@@ -1,6 +1,7 @@
 """Check tool configuration, changed-line isolation, and real diagnostic failures."""
 
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -53,6 +54,50 @@ class QualityGateTest(unittest.TestCase):
         self.assertNotEqual(errors.returncode, 0)
         self.assertIn("F821", errors.stderr)
         self.assertIn("bugprone-sizeof-expression", errors.stderr)
+
+    def test_new_integration_branch_compares_every_pushed_commit(self):
+        self.git("config", "user.name", "test")
+        self.git("config", "user.email", "test@localhost")
+        self.git("commit", "-qm", "default branch")
+        default = self.git("rev-parse", "HEAD").strip()
+        self.git("update-ref", "refs/remotes/origin/develop", default)
+        source = self.root / "components/mod_loader/installed.cpp"
+        source.parent.mkdir(parents=True)
+        source.write_text("int installed = 1;\n")
+        self.git("add", ".")
+        self.git("commit", "-qm", "integration layout")
+        integration = self.git("rev-parse", "HEAD").strip()
+        self.git("update-ref", "refs/remotes/origin/codex/stackchan-core-layout", integration)
+        source.write_text("int installed = 2;\n")
+        self.git("commit", "-qam", "change unconfigured source")
+        previous = self.git("rev-parse", "HEAD").strip()
+        self.git("commit", "-q", "--allow-empty", "-m", "second pushed commit")
+
+        def select(push="", pr="", manual=""):
+            env = dict(
+                os.environ, PUSH_BASE=push, PR_BASE=pr, MANUAL_BASE=manual, DEFAULT_BRANCH="develop"
+            )
+            return subprocess.check_output(
+                ["bash", SOURCE / "tools/quality-base.sh"], cwd=self.repo, env=env, text=True
+            ).strip()
+
+        zero = "0" * 40
+        self.base = select(push=zero)
+        self.assertEqual(self.base, integration)
+        self.assertEqual(select(pr=integration), integration)
+        self.assertEqual(select(push=previous), previous)
+        self.assertEqual(select(manual=previous), previous)
+        self.assertEqual(select(), default)
+        database = self.root / "build/quality/compile_commands.json"
+        database.parent.mkdir(parents=True)
+        database.write_text("[]")
+        result = self.gate("--only", "tidy")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("installed.cpp has no ESP-IDF compile command", result.stderr)
+
+        self.git("checkout", "-q", "--detach", default)
+        self.git("commit", "-q", "--allow-empty", "-m", "unrelated branch")
+        self.assertEqual(select(push=zero), default)
 
     def test_first_pull_request_checks_changes_since_adoption(self):
         self.git("config", "user.name", "test")

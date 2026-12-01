@@ -43,6 +43,16 @@ struct Host {
     unsigned listCalls{}, writesToSd{}, sdCloses{};
     sc_wifi_status wifi{};
     unsigned joins{};
+    bool prefAvailable{}, pollFails{};
+    unsigned attempts{}, generation{}, active{}, polls{};
+    std::vector<unsigned> closes;
+    sc_pref_ble_status peer{};
+    bool connect(unsigned owner) {
+        if (!active || owner != active)
+            return false;
+        peer.connected = 1;
+        return true;
+    }
     std::string savedLanguage, savedVolume, savedZone, savedFace;
     bool busy{}, preview{}, leased{};
     unsigned previewFrames{}, previews{}, aborts{}, volumeWrites{};
@@ -335,7 +345,25 @@ struct Host {
             break;
         }
         case SC_PREF_BLE_OPEN:
-            return SC_UNAVAILABLE;
+            assert(!active && !n);
+            ++attempts;
+            if (!prefAvailable)
+                return SC_UNAVAILABLE;
+            active = ++generation;
+            peer = {};
+            break;
+        case SC_PREF_BLE_POLL:
+            assert(active && n == sizeof(peer));
+            ++polls;
+            if (pollFails)
+                return SC_IO;
+            std::memcpy(data, &peer, n);
+            break;
+        case SC_PREF_BLE_CLOSE:
+            assert(active && !n);
+            closes.push_back(active);
+            active = 0;
+            break;
         case SC_INPUT_LISTEN:
         case SC_INPUT_RUN:
         case SC_DRAWER_CLOSE:
@@ -570,7 +598,7 @@ int main(int argc, char** argv) {
         save("startup-error");
         return 0;
     }
-    if (argc == 3) {
+    if (argc == 3 && std::string(argv[2]) != "preference-exit") {
         const bool detached = std::string(argv[2]) == "boot-wifi-detached";
         const bool failed = std::string(argv[2]) == "startup-failure";
         const bool behaviorFailed = std::string(argv[2]) == "startup-behavior-failure";
@@ -684,6 +712,39 @@ int main(int argc, char** argv) {
         button(titles[h.locale]);
         ticks(1);
     };
+    if (argc == 3 && std::string(argv[2]) == "preference-exit") {
+        auto leave = [&] {
+            button("<");
+            ticks(1);
+            find("MODs");
+        };
+        splashSettings();
+        find("Wi-Fi Settings");
+        leave();
+        assert(h.attempts == 1 && !h.polls && h.closes.empty());
+        h.prefAvailable = true;
+        for (unsigned owner = 1; owner <= 3; ++owner) {
+            splashSettings();
+            find("Wi-Fi Settings");
+            assert(h.active == owner && !h.peer.connected);
+            assert(!h.connect(owner - 1) && h.connect(owner));
+            auto polls = h.polls;
+            h.pollFails = owner == 2;
+            ticks(1);
+            assert(h.polls == polls + 1);
+            if (h.pollFails)
+                assert(!h.active && h.closes.size() == owner);
+            else
+                assert(h.active == owner && h.closes.size() == owner - 1);
+            leave();
+            assert(!h.active && !h.connect(owner));
+            assert(h.closes.size() == owner && h.closes.back() == owner);
+            h.pollFails = false;
+        }
+        assert(h.attempts == 4);
+        std::puts("4 entries, 1 unavailable, 3 connected sessions, 1 poll failure, closes [1, 2, 3]");
+        return 0;
+    }
     if (argc == 2) {
         auto list = [&] { button("MODs"); };
         run(SC_WIDGET_TIMEOUT);

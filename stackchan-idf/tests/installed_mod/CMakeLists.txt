@@ -255,6 +255,8 @@ add_test(NAME package-default-behavior COMMAND "${Python3_EXECUTABLE}" "${root}/
 set_tests_properties(package-default-behavior PROPERTIES FIXTURES_SETUP default_package)
 add_test(NAME default-behavior COMMAND default_behavior_test "${default_package}")
 set_tests_properties(default-behavior PROPERTIES FIXTURES_REQUIRED default_package)
+add_test(NAME preference-server-exit COMMAND default_behavior_test "${default_package}" preference-exit)
+set_tests_properties(preference-server-exit PROPERTIES FIXTURES_REQUIRED default_package)
 add_test(NAME startup-wifi-screen COMMAND default_behavior_test "${default_package}" boot-wifi)
 set_tests_properties(startup-wifi-screen PROPERTIES FIXTURES_REQUIRED default_package)
 add_test(NAME startup-wifi-detached COMMAND default_behavior_test "${default_package}" boot-wifi-detached)

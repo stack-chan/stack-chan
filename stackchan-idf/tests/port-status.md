@@ -313,7 +313,7 @@ Linuxでは、描画完了後に余分なタイマーを受けても同じ状態
 
 On 2026-12-01, NucBox WSL fetched the default ugo Robotics Radio RSS (168,120 bytes) and episode 53 artwork (1,140,416 bytes). Its MP3 enclosure redirected once (302) to CloudFront, which returned a 524,288-byte prefix (206). FFmpeg decoded one 64×64 RGB thumbnail and three seconds of mono PCM at 16 kHz. [Measured response sizes, hashes and episode GUID](public-podcast-result.json).
 
-From the repository root with Python 3 and FFmpeg on PATH, rerun the measured episode with the command below. Omit the GUID to probe the newest MP3. The public feed can rotate. Verification SHA was c5ea9874. This tests PC network access and decoding. Public playback, artwork display and subsequent restoration on COM12 remain pending.
+From the repository root with Python 3 and FFmpeg on PATH, rerun the measured episode with the command below. Omit the GUID to probe the newest MP3. The public feed can rotate. The PC probe measures network access and decoding. The 2026-12-02 COM12 trial of candidate `0d0b77e9` verified eight artwork pixels, audible speaker output, and the stopped screen 22.680 seconds after Play. Restoration remains pending. [COM12 trial and recovery instructions](public-podcast-com12.md).
 
 ```sh
 python3 stackchan-idf/tests/public_podcast.py --guid dbcec964-3f76-4445-b8d8-0476d2bf9103

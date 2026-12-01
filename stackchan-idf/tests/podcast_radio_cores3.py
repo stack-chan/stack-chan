@@ -276,12 +276,20 @@ def podcast(c, feed):
         c.port.write(f"watch {x} {y}\n".encode())
         c.wait(rf"ui-pixel: presented x={x} y={y} rgb565={color:04x}\b", start=mark)
 
+    def play():
+        pixel(12, 206, 0x231D)
+        c.tap(50, 217)
+
+    def stop():
+        pixel(168, 206, 0x231D)
+        c.tap(215, 217)
+
     pixel(305, 114, 0xE75E)
     c.tap(150, 107)
     pixel(8, 95, 0xE75E)
     c.tap(70, 95)
     pixel(80, 217, 0xFFFF)
-    c.tap(50, 217)
+    play()
     first = feed.progress(TRACK, minimum=32768)
     c.tap(22, 22, FACE)
     after_back = first.sent
@@ -290,21 +298,21 @@ def podcast(c, feed):
     if any(re.search(RELEASE, line) for line in c.lines):
         raise RuntimeError("Podcast released playback while returning to the face")
     mark = len(c.lines)
-    c.tap(215, 217)
+    stop()
     finished(mark, "Podcast stop after returning from the face")
-    c.tap(50, 217)
+    play()
     second = feed.progress(TRACK, 1, 32768)
     mark = len(c.lines)
     second.cut.set()
     finished(mark, "Podcast interrupted HTTP response")
-    c.tap(50, 217)
+    play()
     feed.progress(TRACK, 2, 32768)
     mark = len(c.lines)
-    c.tap(215, 217)
+    stop()
     finished(mark, "Podcast replay and stop")
     expected = int((feed.folder / "tone.samples").read_text(encoding="ascii"))
     mark = len(c.lines)
-    c.tap(50, 217)
+    play()
     last = feed.progress(TRACK, 3, 32768)
     finished(mark, "Podcast natural EOF", timeout=80, expected_samples=expected)
     with feed.cv:

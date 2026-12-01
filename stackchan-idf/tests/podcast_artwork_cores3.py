@@ -86,9 +86,10 @@ def main():
             cleanup.callback(port.close)
             console = Console(port)
             HardReset(port, uses_usb=True)()
-            console.wait(r"mod-boot: ready slot=mod_[ab] generation=\d+", 45)
-            console.wait("Wi-Fi address", 45)
-            console.wait(
+            boot = media.Console(port)
+            boot.wait(r"mod-boot: ready slot=mod_[ab] generation=\d+", 45)
+            boot.wait("Wi-Fi address", 45)
+            boot.wait(
                 rf"ui-lcd: presented screen=0 bar=0 drawer=0 apps={1 if args.standalone else 2}\b",
                 15,
             )

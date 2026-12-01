@@ -8,9 +8,9 @@ const production = packageModule(productionPath)
 const host = new Host(), hub = host.hub
 const acks = () => hub.sent.filter(m => m.type === 'ensemble.playback.ack')
 const ready = () => hub.channels.has('control')
-const session = () => {
+const session = (id = sessionId) => {
   const count = hub.sent.length
-  hub.openSession()
+  hub.openSession(id)
   host.until(() => hub.sent.slice(count).some(m => m.type === 'conversation.audio.ack' && m.ok), 'open session')
 }
 
@@ -60,11 +60,12 @@ function play(sequence) {
 play(1)
 const interrupted = attempt(2)
 hub.start(interrupted)
-host.until(() => host.ownsAudio, 'begin interrupted turn')
-hub.text('control', {type: 'conversation.audio.stop', ...interrupted, requestId: 'stop'})
+host.onDrain = () => hub.text('control', {type: 'conversation.audio.stop', ...interrupted, requestId: 'stop'})
 hub.end(interrupted)
 host.until(() => hub.sent.some(m => m.type === 'conversation.audio.ack' && m.requestId === 'stop' && m.ok),
   'acknowledge interruption')
+host.onDrain = undefined
+hub.end(interrupted)
 host.tick()
 assert.ok(!hub.completed.has(2))
 
@@ -77,15 +78,56 @@ host.until(() => hub.ticketId > ticketBefore && hub.channels.has('ensemble'), 'f
 host.onDrain = undefined
 assert.ok(!hub.completed.has(3))
 play(4)
-hub.start(attempt(5))
+const earlyStop = attempt(5)
+hub.start(earlyStop)
+host.until(() => host.ownsAudio, 'active playback before interruption')
+hub.text('control', {type: 'conversation.audio.stop', ...earlyStop, requestId: 'early-stop'})
+hub.end(earlyStop)
+host.until(() => hub.sent.some(m => m.requestId === 'early-stop' && m.ok), 'stop before drain')
+assert.equal(host.ownsAudio, false)
+assert.ok(!hub.completed.has(5))
+
+hub.start(attempt(6))
 host.until(() => host.ownsAudio, 'active audio before shutdown')
 host.event(2)
 assert.equal(host.ownsAudio, false)
-assert.ok(!hub.completed.has(5))
+assert.ok(!hub.completed.has(6))
 
 host.boot(production)
 host.until(ready, 'control after MOD exit')
 session()
+const lost = attempt(1)
+const beforeLoss = host.writes
+const tickets = hub.ticketId
+host.failNextPlaybackAck = true
+hub.start(lost)
+hub.end(lost)
+host.until(() => !host.failNextPlaybackAck && hub.ticketId > tickets && hub.channels.has('ensemble'),
+  'fresh connection after failed ACK send')
+assert.equal(host.output, beforeLoss + 480)
+const afterLoss = acks().length
+hub.end({...lost, deliveryAttemptToken: 'another-attempt'})
+host.tick()
+assert.equal(acks().length, afterLoss, 'a different attempt token has no receipt')
+hub.end(lost)
+host.until(() => acks().length === afterLoss + 1, 'retry end after lost ACK')
+hub.start(lost)
+hub.end(lost)
+host.until(() => acks().length === afterLoss + 2, 'retry whole delivery after lost ACK')
+assert.deepEqual(acks().at(-1), {type: 'ensemble.playback.ack', ...lost, status: 'played'})
+assert.equal(host.writes, beforeLoss + 480)
+
+session('replacement')
+const afterReplay = acks().length
+hub.end({...lost, sessionId: 'replacement'})
+host.tick()
+assert.equal(acks().length, afterReplay, 'another session cannot inherit the receipt')
+session()
+const beforeNew = acks().length
+hub.start(lost)
+hub.end(lost)
+host.until(() => acks().length === beforeNew + 1, 'fresh session plays reused ID')
+assert.equal(host.writes, beforeLoss + 960)
 hub.start(attempt(6))
 host.until(() => host.ownsAudio, 'active audio before token revocation')
 hub.valid = false
@@ -95,6 +137,13 @@ host.until(() => hub.authorizations > oldAuth, 'revocation invalidates persisted
 assert.ok(!hub.channels.size)
 assert.equal(host.ownsAudio, false)
 assert.ok(!hub.completed.has(6))
+hub.valid = true
+host.until(ready, 'control after fresh authorization')
+session()
+const beforeRetry = acks().length
+hub.end(lost)
+host.tick()
+assert.equal(acks().length, beforeRetry, 'revoked credentials invalidate receipts even for reused IDs')
 host.event(2)
 
 for (const [key, value] of [['baseUrl', 'https://other.invalid'], ['hardwareId', 'stackchan:02:00:00:00:00:ff']]) {

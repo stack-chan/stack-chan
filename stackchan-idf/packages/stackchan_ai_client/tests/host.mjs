@@ -125,7 +125,15 @@ export class Host {
     if (op === 422) { this.hub.channels.delete(lane); return OK }
     const queue = this.hub.channels.get(lane)
     if (!queue) return UNAVAILABLE
-    if (op === 425) { this.hub.send(lane, b.toString()); return OK }
+    if (op === 425) {
+      if (this.failNextPlaybackAck && lane === 'ensemble' &&
+          JSON.parse(b.toString()).type === 'ensemble.playback.ack') {
+        this.failNextPlaybackAck = false
+        return UNAVAILABLE
+      }
+      this.hub.send(lane, b.toString())
+      return OK
+    }
     assert.equal(op, 427)
     const {kind, data = Buffer.alloc(0)} = queue.shift() ?? {kind: 0}
     assert.ok(data.length <= b.length - 8)

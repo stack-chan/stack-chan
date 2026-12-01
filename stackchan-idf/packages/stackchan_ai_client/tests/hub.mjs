@@ -91,9 +91,9 @@ export class Hub {
     this.channels.get(lane).push({kind: 2, data: Buffer.from(JSON.stringify(data))})
   }
 
-  openSession() {
+  openSession(id = sessionId) {
     this.text('control', {type: 'conversation.audio.open', direction: 'downstream',
-      sessionId, agentId: agent, requestId: 'open-' + this.ticketId})
+      sessionId: id, agentId: agent, requestId: 'open-' + this.ticketId})
   }
 
   start(key) {

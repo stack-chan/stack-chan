@@ -1,4 +1,5 @@
 """Probe the standalone Podcast's public ugo feed on a PC with Python and FFmpeg."""
+import argparse
 import hashlib
 import json
 import subprocess
@@ -33,15 +34,18 @@ def fetch(url, limit, sample=False):
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--guid', help='Select a measured episode still present in the feed')
+    guid = parser.parse_args().guid
     feed, base, rss = fetch(FEED, 256 * 1024)
     channel = ET.fromstring(feed).find("channel")
     item = next(i for i in channel.findall("item")
-                if i.find("enclosure") is not None and i.find("enclosure").get("type") == "audio/mpeg")
+                if (guid is None or i.findtext("guid") == guid) and i.find("enclosure") is not None and i.find("enclosure").get("type") == "audio/mpeg")
     cover = item.find(IMAGE)
     if cover is None:
         cover = channel.find(IMAGE)
     artwork = cover.get("href") if cover is not None else channel.findtext("image/url")
-    image, _, art = fetch(urljoin(base, artwork), 8 * 1024 * 1024)
+    image, _, art = fetch(urljoin(base, artwork), 2 * 1024 * 1024)
     audio, _, episode = fetch(urljoin(base, item.find("enclosure").get("url")), 512 * 1024, sample=True)
     for data, options, length in [(image, ["-frames:v", "1", "-vf", "scale=64:64", "-pix_fmt", "rgb24",
                                           "-f", "rawvideo"], 64 * 64 * 3),

@@ -237,6 +237,7 @@ class Playback {
         else
             wrote_ = true;
     }
+    bool completing() const { return ending_ || ack_.text().size; }
     bool poll() {
         if (!ending_ || ack_.text().size)
             return true;

@@ -33,3 +33,5 @@ Set the text preferences `stackchanAI/baseUrl` to the trusted Hub HTTPS origin a
 Launch the production package, scan the displayed QR code, and approve the device at that Hub. The MOD saves the granted device ID and access token together with the origin and hardware ID. Tap the screen after configuration loads to see the default assigned agent ID. A restart with the same settings reuses the registration. A new origin or hardware identity requires a new registration.
 
 The control channel requests a separate playback ticket for a downstream session. Playback matches each receipt to its session, turn, sequence, and delivery-attempt token. The device processes queued control and disconnect events after speaker drain before sending a played receipt. Duplex WebRTC conversations are outside this package.
+
+During a configuration refresh, the control lane still runs first. Each spare playback tick can advance one HTTP or JSON step after handling up to two Opus packets. The device acknowledges only a requested revision it received and applied. The wasm3 scenario streams PCM at the scheduled 20 ms cadence while refreshing configuration and interrupting playback.

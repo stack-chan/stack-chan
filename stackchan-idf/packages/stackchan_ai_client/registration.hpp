@@ -30,7 +30,7 @@ class Registration {
     };
     Phase phase_ = Phase::idle, responsePhase_ = Phase::idle;
     Buffer<256> origin_, verification_;
-    Buffer<128> hardware_, device_, agent_, deviceCode_;
+    Buffer<128> hardware_, device_, agent_, deviceCode_, configRevision_;
     Buffer<64> userCode_;
     Buffer<1024> token_;
     Http http_;
@@ -84,6 +84,7 @@ class Registration {
         token_.clear();
         device_.clear();
         agent_.clear();
+        configRevision_.clear();
         dismiss();
     }
     void load() {
@@ -137,6 +138,11 @@ class Registration {
                                      auth.text(), {reinterpret_cast<const uint8_t*>(form.data), form.size});
             if (opened.isOk()) {
                 httpStatus_ = opened.value();
+                if (reply == Phase::readConfig && httpStatus_ == 401) {
+                    http_.close();
+                    revoke();
+                    return;
+                }
                 phase_ = Phase::receive;
                 return;
             }
@@ -159,10 +165,7 @@ class Registration {
     void finishResponse(uint32_t now) {
         if (responsePhase_ == Phase::readAuthorization && httpStatus_ != 200)
             retryAuthorization(now);
-        else if (responsePhase_ == Phase::readConfig && httpStatus_ == 401) {
-            phase_ = Phase::config;
-            revoke();
-        } else if (responsePhase_ == Phase::readConfig && httpStatus_ != 200) {
+        else if (responsePhase_ == Phase::readConfig && httpStatus_ != 200) {
             phase_ = Phase::config;
             wait(now, 5000);
         } else
@@ -216,7 +219,7 @@ class Registration {
         static constexpr const char* authorization[]{"device_code", "user_code", "verification_uri_complete",
                                                      "expires_in",  "interval",  nullptr};
         static constexpr const char* token[]{"access_token", "device_id", "error", nullptr};
-        static constexpr const char* config[]{"agents", nullptr};
+        static constexpr const char* config[]{"agents", "configRevision", nullptr};
         auto names = phase_ == Phase::readCache           ? cache
                      : phase_ == Phase::readAuthorization ? authorization
                      : phase_ == Phase::readToken         ? token
@@ -283,6 +286,8 @@ class Registration {
             (!choseAgent_ || decodeIdentifier(chosenId_, agent_))) {
             if (!choseAgent_)
                 agent_.clear();
+            if (!decodeIdentifier(fields_[1], configRevision_))
+                configRevision_.clear();
             phase_ = Phase::ready;
         } else {
             phase_ = Phase::config;
@@ -338,11 +343,18 @@ class Registration {
         phase_ = Phase::load;
         return true;
     }
-    void refresh() {
-        if (phase_ == Phase::ready) {
-            phase_ = Phase::config;
+    bool requestOpen() const { return phase_ == Phase::receive; }
+    void cancelRefresh() {
+        if (phase_ == Phase::config || phase_ == Phase::readConfig ||
+            (phase_ == Phase::receive && responsePhase_ == Phase::readConfig)) {
+            cancelRequest();
+            phase_ = Phase::ready;
             waiting_ = false;
         }
+    }
+    void refresh(uint32_t now, uint32_t delay = 0) {
+        phase_ = Phase::config;
+        wait(now, delay);
     }
     void revoke() {
         cancelRequest();
@@ -407,6 +419,7 @@ class Registration {
     Text deviceId() const { return device_.text(); }
     Text token() const { return token_.text(); }
     Text agentId() const { return agent_.text(); }
+    Text configRevision() const { return configRevision_.text(); }
     Text verificationUri() const { return verification_.text(); }
     Text userCode() const { return userCode_.text(); }
 };

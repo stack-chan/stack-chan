@@ -15,9 +15,9 @@ hub::Platform& platform() {
 }
 hub::Registration registration;
 stackchan_ai::Playback playback;
-hub::Event frame;
-Buffer<128> session, sessionAgent, openRequest, configRequest, appliedRevision;
-bool showingRegistration{};
+hub::Event controlFrame, ensembleFrame;
+Buffer<128> session, sessionAgent, openRequest, configRequest, configRefresh, appliedRevision;
+bool showingRegistration{}, ensembleTextPending{};
 bool controlOpen{}, ensembleOpen{}, ensembleReady{}, heartbeatPending{};
 uint32_t controlRetry{}, ensembleRetry{}, heartbeatDue{}, openDeadline{};
 
@@ -36,7 +36,7 @@ template <unsigned N> bool field(Buffer<N>& out, WebJson value) {
 void dropEnsemble() {
     if (ensembleOpen)
         hub::close(Lane::ensemble);
-    ensembleOpen = ensembleReady = false;
+    ensembleOpen = ensembleReady = ensembleTextPending = false;
     playback.disconnect();
 }
 void endSession() {
@@ -52,6 +52,9 @@ void dropControl() {
         hub::close(Lane::control);
     controlOpen = heartbeatPending = false;
     configRequest.clear();
+    if (configRefresh.text().size)
+        registration.cancelRefresh();
+    configRefresh.clear();
     appliedRevision.clear();
 }
 bool reply(Text request, bool ok) {
@@ -83,7 +86,6 @@ bool controlMessage(WebJson msg, uint32_t now) {
         Buffer<128> revision;
         if (field(revision, msg.field("configRevision")) && !same(appliedRevision.text(), revision.text())) {
             configRequest = revision;
-            registration.refresh();
         }
         return true;
     }
@@ -126,12 +128,9 @@ bool controlMessage(WebJson msg, uint32_t now) {
     ensembleRetry = now;
     return true;
 }
-bool receiveOne(Lane lane, uint32_t now, bool& idle) {
-    if (hub::next(lane, frame).isErr() || frame.header.length > sizeof(frame.bytes))
-        return false;
+bool handleFrame(Lane lane, const hub::Event& frame, uint32_t now) {
     switch (frame.header.kind) {
     case SC_WS_IDLE:
-        idle = true;
         return true;
     case SC_WS_CONNECTED:
         if (lane == Lane::control && !heartbeat(now))
@@ -143,7 +142,7 @@ bool receiveOne(Lane lane, uint32_t now, bool& idle) {
         playback.binary({frame.bytes, frame.header.length});
         break;
     case SC_WS_TEXT: {
-        auto json = WebJson::parse(reinterpret_cast<char*>(frame.bytes), frame.header.length);
+        auto json = WebJson::parse(reinterpret_cast<const char*>(frame.bytes), frame.header.length);
         if (!json.data())
             return false;
         if (lane == Lane::control) {
@@ -169,27 +168,98 @@ bool receiveOne(Lane lane, uint32_t now, bool& idle) {
     }
     return true;
 }
-void update(uint32_t now) {
-    const bool registrationWorked = registration.tick(now, platform().drawing());
-    Text uri = registration.verificationUri();
-    // Registration clears the old challenge before requesting a replacement.
-    if (bool(uri.size) != showingRegistration) {
-        showingRegistration = uri.size != 0;
-        platform().beginRegistration(uri);
-    } else if (platform().drawing() && !platform().drawRegistration(uri, registration.userCode())) {
-        platform().hideRegistration();
-        showingRegistration = false;
+bool readFrame(Lane lane, hub::Event& frame) {
+    return hub::next(lane, frame).isOk() && frame.header.length <= sizeof(frame.bytes);
+}
+void serviceConfig(uint32_t now) {
+    if (!configRefresh.text().size) {
+        if (!configRequest.text().size)
+            return;
+        configRefresh = configRequest;
+        configRequest.clear();
+        registration.refresh(now);
     }
-    if (!registration.token().size) {
-        if (controlOpen)
+    if (!registration.ready()) {
+        registration.tick(now, false);
+        if (!registration.token().size)
             dropControl();
         return;
     }
-    // Keep registration work and connection work in separate metered events.
-    if (registrationWorked || platform().drawing())
+    const auto revision = registration.configRevision();
+    if (!same(revision, configRefresh.text()) && (!revision.size || !same(revision, configRequest.text()))) {
+        // The Hub may have superseded the response before the request ran.
+        const bool newerRequest =
+            configRequest.text().size && !same(configRequest.text(), configRefresh.text());
+        if (newerRequest) {
+            configRefresh = configRequest;
+            configRequest.clear();
+        }
+        registration.refresh(now, newerRequest ? 0 : 1000);
         return;
+    }
+    Buffer<512> msg{web::ReserveBuffer{}};
+    msg.append("{\"type\":\"configuration.ack\",\"configRevision\":");
+    hub::quoteIdentifier(msg, revision);
+    msg.byte('}');
+    if (!msg.good() || hub::send(Lane::control, msg.text()).isErr()) {
+        dropControl();
+        return;
+    }
+    appliedRevision.clear();
+    appliedRevision.append(revision);
+    if (same(configRequest.text(), revision))
+        configRequest.clear();
+    configRefresh.clear();
+}
+bool serviceEnsemble(uint32_t now, bool& configBudget) {
+    // A second PCM packet recovers a missed tick. Defer text after writing PCM,
+    // so parsing or replaying a large receipt gets its own metered event.
+    unsigned packets = 0;
+    do {
+        if (!ensembleTextPending && !readFrame(Lane::ensemble, ensembleFrame))
+            return false;
+        ensembleTextPending = false;
+        const auto kind = ensembleFrame.header.kind;
+        if (kind == SC_WS_IDLE) {
+            if (packets || !playback.completing()) {
+                configBudget = true;
+                return true;
+            }
+            if (!playback.poll())
+                return false;
+            if (playback.ack().size) {
+                if (hub::send(Lane::ensemble, playback.ack()).isErr())
+                    return false;
+                playback.sent();
+            }
+            return true;
+        }
+        if (packets && kind == SC_WS_TEXT) {
+            ensembleTextPending = true;
+            configBudget = true;
+            return true;
+        }
+        if (!handleFrame(Lane::ensemble, ensembleFrame, now))
+            return false;
+        if (kind != SC_WS_BINARY)
+            return true;
+    } while (++packets < 2);
+    configBudget = true;
+    return true;
+}
+void update(uint32_t now) {
     if (!controlOpen) {
-        if (!registration.ready() || !due(now, controlRetry))
+        const bool registrationWorked = registration.tick(now, platform().drawing());
+        Text uri = registration.verificationUri();
+        // Registration clears the old challenge before requesting a replacement.
+        if (bool(uri.size) != showingRegistration) {
+            showingRegistration = uri.size != 0;
+            platform().beginRegistration(uri);
+        } else if (platform().drawing() && !platform().drawRegistration(uri, registration.userCode())) {
+            platform().hideRegistration();
+            showingRegistration = false;
+        }
+        if (registrationWorked || platform().drawing() || !registration.ready() || !due(now, controlRetry))
             return;
         controlRetry = now + 1000;
         controlOpen = hub::open(Lane::control, platform().origin(), registration.token()).isOk();
@@ -201,35 +271,16 @@ void update(uint32_t now) {
         heartbeatDue = now + 20000;
         return;
     }
-    if (registration.ready() && configRequest.text().size) {
-        Buffer<512> msg;
-        msg.append("{\"type\":\"configuration.ack\",\"configRevision\":");
-        msg.quote(configRequest.text());
-        msg.byte('}');
-        if (!msg.good() || hub::send(Lane::control, msg.text()).isErr()) {
-            dropControl();
-            return;
-        }
-        appliedRevision = configRequest;
-        configRequest.clear();
-        return;
-    }
-    bool controlIdle = false;
-    if (!receiveOne(Lane::control, now, controlIdle)) {
+    if (!readFrame(Lane::control, controlFrame) || !handleFrame(Lane::control, controlFrame, now)) {
         dropControl();
         controlRetry = now + 1000;
         return;
     }
-    if (due(now, heartbeatDue)) {
-        if (heartbeatPending || !heartbeat(now)) {
-            dropControl();
-            controlRetry = now + 1000;
-        }
+    if (heartbeatPending && due(now, heartbeatDue)) {
+        dropControl();
+        controlRetry = now + 1000;
         return;
     }
-    // Give queued control messages priority over audio and receipt publication.
-    if (!controlIdle || !session.text().size)
-        return;
     if (openRequest.text().size && due(now, openDeadline)) {
         if (!settle(false))
             dropControl();
@@ -237,31 +288,41 @@ void update(uint32_t now) {
             endSession();
         return;
     }
-    if (!ensembleOpen) {
-        if (!due(now, ensembleRetry))
-            return;
-        ensembleRetry = now + 1000;
-        ensembleOpen = hub::open(Lane::ensemble, platform().origin(), registration.token()).isOk();
-        if (!ensembleOpen) {
-            if (hub::unauthorized()) {
-                dropControl();
-                registration.revoke();
-            }
+    if (controlFrame.header.kind != SC_WS_IDLE)
+        return;
+    if (due(now, heartbeatDue)) {
+        if (!heartbeat(now)) {
+            dropControl();
+            controlRetry = now + 1000;
         }
         return;
     }
-    bool idle = false;
-    if (!receiveOne(Lane::ensemble, now, idle) || (idle && !playback.poll())) {
+    if (!session.text().size) {
+        serviceConfig(now);
+        return;
+    }
+    if (!ensembleOpen) {
+        // The SDK's primary HTTP slot is also used for connection tickets.
+        if (registration.requestOpen() || !due(now, ensembleRetry)) {
+            serviceConfig(now);
+            return;
+        }
+        ensembleRetry = now + 1000;
+        ensembleOpen = hub::open(Lane::ensemble, platform().origin(), registration.token()).isOk();
+        if (!ensembleOpen && hub::unauthorized()) {
+            dropControl();
+            registration.revoke();
+        }
+        return;
+    }
+    bool configBudget = false;
+    if (!serviceEnsemble(now, configBudget)) {
         dropEnsemble();
         ensembleRetry = now + 1000;
         return;
     }
-    if (idle && playback.ack().size) {
-        if (hub::send(Lane::ensemble, playback.ack()).isOk())
-            playback.sent();
-        else
-            dropEnsemble();
-    }
+    if (configBudget)
+        serviceConfig(now);
 }
 Status start(StackchanContext& ctx) {
     if (!platform().load() || !registration.begin(platform().origin(), platform().hardwareId()))

@@ -14,7 +14,7 @@ hub::Platform& platform() {
 }
 hub::Registration registration;
 stackchan_ai::Playback playback;
-websocket::WorkerEvent<8192> frame;
+hub::Event frame;
 Buffer<128> session, sessionAgent, openRequest, configRequest, appliedRevision;
 Buffer<512> shownUri;
 bool controlOpen{}, ensembleOpen{}, ensembleReady{}, heartbeatPending{};

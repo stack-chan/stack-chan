@@ -4,10 +4,10 @@
 #include <stackchan/websocket.hpp>
 
 namespace hub {
-enum class Lane { control, ensemble };
+enum class Lane : uint8_t { control, ensemble };
 using stackchan::Status;
 using stackchan::Text;
-using Event = stackchan::websocket::WorkerEvent<8192>;
+using Event = stackchan::websocket::ConnectionEvent<8192>;
 
 Status openWorker(Lane lane, Text url);
 Status next(Lane lane, Event& event);

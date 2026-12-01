@@ -11,7 +11,7 @@ class Registration {
     using Http = stackchan::Http;
     using Json = stackchan::JsonView;
     template <unsigned N> using Buffer = stackchan::web::Buffer<N>;
-    enum class Phase { idle, load, authorize, poll, config, ready, revoke };
+    enum class Phase : uint8_t { idle, load, authorize, poll, config, ready, revoke };
     Phase phase_ = Phase::idle;
     Buffer<256> origin_, verification_;
     Buffer<128> hardware_, device_, agent_, deviceCode_;

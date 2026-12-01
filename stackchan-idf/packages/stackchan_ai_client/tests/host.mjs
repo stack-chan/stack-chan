@@ -31,10 +31,12 @@ export class Host {
   output = 0
   drains = 0
   onDrain
-  socketBusy = 0
+  handles = new Map()
+  nextHandle = 1
   scheduled = 0
 
   boot(module) {
+    assert.equal(this.handles.size, 0, 'previous guest released its workers')
     this.hub.channels.clear()
     this.instance = new WebAssembly.Instance(module, {stackchan: {call: (op, addr, len) => {
       this.ops.add(op)
@@ -100,13 +102,26 @@ export class Host {
     return OK
   }
 
-  websocket(op, b, lane) {
+  connection(packet) {
+    const id = packet.readUInt32LE(0), op = packet.readUInt32LE(4)
+    const body = packet.subarray(8)
     if (op === 426) {
-      const url = b.toString('utf8', 8, 8 + b.readUInt32LE(0))
-      if (this.hub.channels.has(lane)) { ++this.socketBusy; return BUSY }
-      assert.equal(this.hub.open(url), lane)
+      assert.equal(id, 0)
+      if (this.handles.size === 2) return BUSY
+      const url = body.toString('utf8', 8, 8 + body.readUInt32LE(0))
+      const lane = this.hub.open(url)
+      const handle = this.nextHandle++
+      this.handles.set(handle, lane)
+      packet.writeUInt32LE(handle)
       return OK
     }
+    const lane = this.handles.get(id)
+    if (!lane) return UNAVAILABLE
+    if (op === 422) this.handles.delete(id)
+    return this.websocket(op, body, lane)
+  }
+
+  websocket(op, b, lane) {
     if (op === 422) { this.hub.channels.delete(lane); return OK }
     const queue = this.hub.channels.get(lane)
     if (!queue) return UNAVAILABLE
@@ -123,8 +138,7 @@ export class Host {
   call(op, b) {
     if (op >= 90 && op <= 92) return this.preference(op, b)
     if (op >= 21 && op <= 23) return this.http(op, b)
-    if (op >= 422 && op <= 427) return this.websocket(op, b, 'control')
-    if (op >= 1422 && op <= 1427) return this.websocket(op - 1000, b, 'ensemble')
+    if (op === 550) return this.connection(b)
     switch (op) {
       case 8: b.writeUInt32LE(1); return OK
       case 11: assert.ok(!this.ownsAudio); this.ownsAudio = true; return OK

@@ -51,7 +51,7 @@ extern "C" {
 /*
  * The error correction level in a QR Code symbol.
  */
-enum qrcodegen_Ecc {
+enum qrcodegen_Ecc : uint8_t {
     // Must be declared in ascending order of error protection
     // so that an internal qrcodegen function works properly
     qrcodegen_Ecc_LOW = 0,  // The QR Code can tolerate about  7% erroneous codewords
@@ -63,7 +63,7 @@ enum qrcodegen_Ecc {
 /*
  * The mask pattern used in a QR Code symbol.
  */
-enum qrcodegen_Mask {
+enum qrcodegen_Mask : int8_t {
     // A special value to tell the QR Code encoder to
     // automatically select an appropriate mask pattern
     qrcodegen_Mask_AUTO = -1,
@@ -81,7 +81,7 @@ enum qrcodegen_Mask {
 /*
  * Describes how a segment's data bits are interpreted.
  */
-enum qrcodegen_Mode {
+enum qrcodegen_Mode : uint8_t {
     qrcodegen_Mode_NUMERIC = 0x1,
     qrcodegen_Mode_ALPHANUMERIC = 0x2,
     qrcodegen_Mode_BYTE = 0x4,

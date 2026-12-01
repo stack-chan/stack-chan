@@ -2,35 +2,26 @@
 
 namespace hub {
 namespace {
-Lane owner;
-bool active{};
-bool owns(Lane lane) {
-    return active && owner == lane;
+stackchan::websocket::Connection control, ensemble;
+stackchan::websocket::Connection& connection(Lane lane) {
+    return lane == Lane::control ? control : ensemble;
 }
-} // namespace
+}
 
 Status openWorker(Lane lane, Text url) {
-    if (owns(lane))
-        return Status::err(SC_BUSY);
-    auto result = stackchan::websocket::openWorker(url);
-    if (result.isOk()) {
-        owner = lane;
-        active = true;
-    }
-    return result;
+    return connection(lane).open(url);
 }
 Status next(Lane lane, Event& event) {
-    return owns(lane) ? event.next() : Status::err(SC_UNAVAILABLE);
+    return event.next(connection(lane));
 }
 Status send(Lane lane, Text text) {
-    return owns(lane) ? stackchan::websocket::send(text) : Status::err(SC_UNAVAILABLE);
+    static stackchan::websocket::ConnectionPayload<4096> payload;
+    if (text.size > sizeof(payload.bytes))
+        return Status::err(SC_LIMIT);
+    stackchan::detail::copy(payload.bytes, text.data, text.size);
+    return payload.sendText(connection(lane), text.size);
 }
 Status close(Lane lane) {
-    if (!owns(lane))
-        return Status::ok({});
-    auto result = stackchan::websocket::close();
-    if (result.isOk())
-        active = false;
-    return result;
+    return connection(lane).close();
 }
 } // namespace hub

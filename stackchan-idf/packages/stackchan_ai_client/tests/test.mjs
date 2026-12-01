@@ -2,9 +2,9 @@ import assert from 'node:assert/strict'
 import { Host, packageModule } from './host.mjs'
 import { attempt, sessionId } from './hub.mjs'
 
-const [productionPath, fixturePath] = process.argv.slice(2)
-assert.ok(productionPath && fixturePath, 'node test.mjs production.scmod fixture.scmod')
-const production = packageModule(productionPath), fixture = packageModule(fixturePath)
+const [productionPath] = process.argv.slice(2)
+assert.ok(productionPath, 'node test.mjs production.scmod')
+const production = packageModule(productionPath)
 const host = new Host(), hub = host.hub
 const acks = () => hub.sent.filter(m => m.type === 'ensemble.playback.ack')
 const ready = () => hub.channels.has('control')
@@ -15,7 +15,7 @@ const session = () => {
 }
 
 hub.pollErrors.push('authorization_pending', 'slow_down')
-host.boot(fixture)
+host.boot(production)
 host.until(() => hub.polls === 2, 'OAuth polling')
 const delayed = host.now
 host.until(ready, 'registration and config')
@@ -25,7 +25,7 @@ assert.equal(hub.configs, 1)
 assert.equal(hub.authorizations, 1)
 host.event(2)
 const previousDraws = host.draws.length
-host.boot(fixture)
+host.boot(production)
 host.until(ready, 'reuse persisted token')
 assert.equal(hub.authorizations, 1)
 assert.equal(hub.configs, 2)
@@ -83,7 +83,7 @@ host.event(2)
 assert.equal(host.ownsAudio, false)
 assert.ok(!hub.completed.has(5))
 
-host.boot(fixture)
+host.boot(production)
 host.until(ready, 'control after MOD exit')
 session()
 hub.start(attempt(6))
@@ -99,14 +99,14 @@ host.event(2)
 
 for (const [key, value] of [['baseUrl', 'https://other.invalid'], ['hardwareId', 'stackchan:02:00:00:00:00:ff']]) {
   const moved = new Host()
-  moved.boot(fixture)
+  moved.boot(production)
   moved.until(() => moved.hub.channels.has('control'), 'initial credential')
   moved.event(2)
   moved.prefs.set('stackchanAI/' + key, {kind: 3, data: Buffer.from(value)})
   if (key === 'baseUrl') moved.hub.origin = value
   else moved.hub.hardware = value
   moved.hub.requests.length = 0
-  moved.boot(fixture)
+  moved.boot(production)
   moved.until(() => moved.hub.requests.length > 0, 'different credential scope')
   assert.deepEqual(moved.hub.requests, ['/device/v1/oauth/device_authorization'])
   moved.event(2)
@@ -114,7 +114,7 @@ for (const [key, value] of [['baseUrl', 'https://other.invalid'], ['hardwareId',
 
 const unassigned = new Host()
 unassigned.hub.agents = []
-unassigned.boot(fixture)
+unassigned.boot(production)
 unassigned.until(() => unassigned.hub.channels.has('control'), 'empty assignment')
 assert.equal(unassigned.event(1), 0)
 assert.equal(unassigned.balloon, 'No agent assigned')
@@ -122,18 +122,9 @@ unassigned.event(2)
 
 const expired = new Host()
 expired.hub.expiresIn = 1
-expired.boot(fixture)
+expired.boot(production)
 expired.until(() => expired.hub.authorizations === 2, 'expired activation replaced')
 assert.equal(expired.hub.polls, 0)
 expired.event(2)
 
-const stock = new Host()
-stock.boot(production)
-stock.until(() => stock.hub.channels.has('control'), 'stock control open')
-stock.hub.openSession()
-stock.until(() => stock.socketBusy > 0, 'stock second worker hits singleton')
-assert.ok(!stock.hub.channels.has('ensemble'))
-assert.equal(stock.hub.completed.size, 0)
-stock.event(2)
-console.log('PC mock Hub: registration, reboot, config update, Opus host calls, drain/ACK, interrupt, reconnect, expiry and shutdown passed.')
-console.log('Production adapter: singleton mock host returned SC_BUSY on second worker. No playback ACK.')
+console.log('Production .scmod passed registration, configuration, concurrent workers, playback, drain/ACK and cancellation against the PC mock Hub.')

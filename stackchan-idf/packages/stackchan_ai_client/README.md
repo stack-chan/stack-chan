@@ -1,6 +1,6 @@
 # Stack-chan AI Hub client
 
-This independent MOD uses the existing Hub device authorization, configuration, control, and ensemble endpoints. The current ESP-IDF Host permits one WebSocket worker. The package can register and fetch configuration on this ABI. Ensemble playback requires the pending Host and SDK change for two workers.
+This independent MOD uses the existing Hub device authorization, configuration, control, and ensemble endpoints. It requires the addressed WebSocket connections introduced in [SDK PR #853](https://github.com/stack-chan/stack-chan/pull/853) at `0ca308d042044bb89eabcd6911d37da2c9f69d17`. Integrate the SDK first.
 
 ## Build and run the PC checks
 
@@ -9,11 +9,10 @@ From `stackchan-idf`, use a wasm32-capable Clang and wasm-ld. The test also uses
 ```sh
 pkg=packages/stackchan_ai_client
 python3 tools/mod.py build "$pkg/mod.cpp" "$pkg/transport.cpp" -o stackchan-ai-client.scmod
-python3 tools/mod.py build "$pkg/mod.cpp" "$pkg/tests/transport.cpp" -o stackchan-ai-fixture.scmod
-node "$pkg/tests/test.mjs" stackchan-ai-client.scmod stackchan-ai-fixture.scmod
+node "$pkg/tests/test.mjs" stackchan-ai-client.scmod
 ```
 
-The first package uses the public SDK. The second substitutes a second worker in the PC test host. Both enter through the exported MOD lifecycle and call the same registration, UI, control, and playback code. The in-process mock Hub issues synthetic credentials and one-use tickets. The speaker fixture checks the PCM of a 20 ms libopus frame and reports drain completion. These checks need no network or device.
+The test loads the production package and drives its exported lifecycle. The mock Host routes the public SDK calls by connection ID. The in-process Hub issues synthetic credentials and one-use tickets. The speaker fixture checks decoded PCM and reports drain completion. These checks need no network or device.
 
 ## Register a dedicated test device
 

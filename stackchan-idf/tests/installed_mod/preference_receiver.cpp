@@ -39,7 +39,7 @@ int main() {
     receiver.connect(3);
     assert(receive(3, 300103, change) && changes == 3);
 
-    // A reopened settings screen can see the same connection ID before the fragment timeout.
+    // Reconnect may reuse the same ID before the fragment timeout. Only fragment isolation is checked here.
     assert(receive(3, 300104, prefix));
     receiver.close();
     receiver.open(300105);

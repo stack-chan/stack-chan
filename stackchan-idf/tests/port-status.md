@@ -26,7 +26,9 @@ UnitV2 と同じ形式で2か所の顔検出枠を送る LAN 試験サーバー�
 
 USB Audio Dock は COM12 を Android ドックと同じ v2 プロトコルで駆動し、8・16・24 kHz の再生用データとクレジット、16 kHz のマイク入力、CRC エラー後の復帰と停止を確認した。相手は Windows のテストプログラム。Android 端末との接続と音響測定は残っている。
 
-MiniApp の CATCH は COM12 で JUMP と同じ一覧から起動し、中央から左への移動を LCD の画素で照合して顔に戻った。得点、ゲームオーバー、再開は wasm3 で検証した。UI Playground は実機で Forest の選択、About の開閉、Exit での復帰を確認した。Podcast と WebRadio はローカル HTTP サーバーを用いた wasm3 の操作・再生試験を通過した。
+MiniApp の CATCH は COM12 で JUMP と同じ一覧から起動した。COM6 では単体版を一覧から開き、中央をタップして開始し、左のレーンに移動した。原版のタイマーで、開始から5.49秒、9.14秒、14.64秒に1点、2点、3点をLCDで確認し、3回目のミスで16.59秒にゲームオーバーを観測した。左タップで終了画面が残り、中央タップで得点とミスが0に戻り、中央から再開した。顔に戻った後、6領域のSHA-256と元の `mod_b` 世代12の起動を照合した。[CATCH の操作と観測画素](catch_cores3.py)
+
+UI Playground は実機で Forest の選択、About の開閉、Exit での復帰を確認した。Podcast と WebRadio はローカル HTTP サーバーを用いた wasm3 の操作・再生試験を通過した。
 
 COM12 の WebRadio は、元の Drawer と同じ「ラジオ停止」と8局の選択肢を表示する。ローカル MP3 を使い、Groove Salad の再生中に HTTP を切断して同じ局へ再接続し、Drawer で Drone Zone に切り替えて停止した。3回の音声解放時に計測したミキサーのアンダーランはすべて0回だった。停止後2.5秒間の再接続もなかった。
 

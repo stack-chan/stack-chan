@@ -392,7 +392,7 @@ function(servo_example target package)
 endfunction()
 servo_example(rs30x setup_rs30x)
 servo_example(dynamixel dynamixel)
-target_sources(installed_mod_test PRIVATE "${root}/packages/dynamixel/installed_release.cpp"
+target_sources(installed_mod_test PRIVATE dynamixel_release.cpp
     "${components}/robot_io/servo_drivers.cpp" "${components}/robot_io/servo_packets.cpp"
     "${root}/../core/motion/neck_trajectory.cpp")
 target_compile_definitions(installed_mod_test PRIVATE DYNAMIXEL_ORACLE="${root}/packages/dynamixel/original_uart.txt")

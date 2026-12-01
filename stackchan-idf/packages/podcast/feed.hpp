@@ -56,6 +56,7 @@ class Feed {
     Episode item_{};
     stackchan::media::Url base_, resolved_;
     stackchan::media::UrlResolution resolution_;
+    // NOLINTNEXTLINE(performance-enum-size) - Preserve the verified COM12 binary.
     enum class Work {
         idle,
         base,

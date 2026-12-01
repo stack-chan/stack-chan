@@ -14,6 +14,7 @@ struct Url {
 // output must remain valid until the result is ready or invalid.
 class UrlResolution {
   public:
+    // NOLINTNEXTLINE(performance-enum-size) - Preserve the verified COM12 binary.
     enum class Result { pending, ready, invalid };
 
     void start(Url& output, const char* reference, const char* base = nullptr, bool redirect = false) {
@@ -37,6 +38,7 @@ class UrlResolution {
     }
 
   private:
+    // NOLINTNEXTLINE(performance-enum-size) - Preserve the verified COM12 binary.
     enum class Phase { reference, authority, basePath, baseQuery, path, segment, pop, copy, ready, invalid };
     Phase phase_ = Phase::invalid, afterCopy_{};
     Url* output_{};

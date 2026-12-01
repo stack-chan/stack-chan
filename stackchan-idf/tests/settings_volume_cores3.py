@@ -51,6 +51,15 @@ def run(c):
     assert gain == (255 * percent + 50) // 100 and saved == percent and count == 1920
     assert output > 0 and underruns == 0 and discarded == 0, audio.groups()
     assert enter(c) == percent
+    print(
+        f"Volume {initial}% -> draft {percent}% -> reboot {initial}% -> saved {percent}% after reboot; "
+        f"tone submitted {count} frames, output {output}, gain {gain}/255, underruns {underruns}",
+        flush=True,
+    )
+    measure_saved_gain(c, percent)
+
+
+def measure_saved_gain(c, percent):
     HardReset(c.port, uses_usb=True)()
     c.wait(r"mod-boot: ready slot=", 45)
     c.wait(r"ui-lcd: presented screen=0", 7)
@@ -79,8 +88,7 @@ def run(c):
         and gaps == 0
     ), regular.groups()
     print(
-        f"Volume {initial}% -> draft {percent}% -> reboot {initial}% -> saved {percent}% after reboot; "
-        f"tone submitted {count} frames, output {output}, gain {gain}/255, underruns {underruns}; ordinary playback gain {applied}/{baseline}",
+        f"Saved volume={actual}% baseline={baseline} gain={applied} submitted=6400 output={played} underruns={gaps}",
         flush=True,
     )
 

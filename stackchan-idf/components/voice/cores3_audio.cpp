@@ -23,10 +23,10 @@ namespace {
 int savedVolumePercent() {
     nvs_handle_t space{};
     if (nvs_open("tts", NVS_READONLY, &space) != ESP_OK)
-        return 100;
+        return volume::coreS3DefaultPercent;
     char value[64]{};
     size_t bytes = sizeof(value);
-    int percent = 100;
+    int percent = volume::coreS3DefaultPercent;
     if (nvs_get_str(space, "volume", value, &bytes) == ESP_OK && bytes)
         percent = volume::percent(value, bytes - 1);
     else {

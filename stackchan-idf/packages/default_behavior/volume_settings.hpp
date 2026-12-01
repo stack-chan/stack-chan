@@ -7,7 +7,7 @@ namespace default_behavior {
 using namespace stackchan;
 class VolumeSettings {
     WidgetHandle slider_{}, value_{};
-    unsigned saved_{volume::defaultPercent};
+    unsigned saved_{volume::coreS3DefaultPercent};
     bool playing_{}, pending_{};
     voice::MonoPcm<320> tone_{16000, {}};
 
@@ -48,7 +48,7 @@ class VolumeSettings {
     Status build(StackchanContext& ctx, MainScreenHandle view, unsigned step) {
         if (step == 0) {
             PreferenceBuffer<64> pref;
-            saved_ = volume::defaultPercent;
+            saved_ = volume::coreS3DefaultPercent;
             if (Preference::get("tts", "volume", pref).isOk()) {
                 if (pref.header.kind == SC_PREF_TEXT)
                     saved_ = volume::percent(pref.text().data, pref.text().size);

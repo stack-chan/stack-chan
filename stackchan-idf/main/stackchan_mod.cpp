@@ -1,7 +1,8 @@
 #include "../../host/targets/esp_idf/mod_platform.hpp"
+#include "../../host/targets/esp_idf/stackchan_preference_ble.hpp"
 #include "../.upstream/main/battery.hpp"
-#include "../sdk/include/stackchan/timezone.hpp"
 #include "../sdk/include/stackchan/chat_audioio_abi.h"
+#include "../sdk/include/stackchan/timezone.hpp"
 #include "gaze_tracking.hpp"
 #include "stackchan/balloon_model.hpp"
 #include "stackchan/context.hpp"
@@ -14,13 +15,16 @@
 #include "stackchan_face_button.hpp"
 #include "stackchan_inputs.hpp"
 #include "stackchan_mod_installed.hpp"
+#include "stackchan_task_badge.hpp"
 #include "stackchan_timelines.hpp"
 #include "stackchan_units.hpp"
+#include "stackchan_usb_dock.hpp"
 #include "stackchan_widgets.hpp"
 #include <M5Unified.h>
 #include <board/board.hpp>
 #include <cmath>
 #include <ctime>
+#include <esp_heap_caps.h>
 #include <esp_log.h>
 #include <esp_random.h>
 #include <esp_timer.h>
@@ -28,9 +32,6 @@
 #include <freertos/queue.h>
 #include <freertos/task.h>
 #include <nvs.h>
-#include "stackchan_usb_dock.hpp"
-#include "stackchan_task_badge.hpp"
-#include <esp_heap_caps.h>
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
 #include "touch_console.hpp"
 #include <esp_rom_crc.h>
@@ -691,6 +692,7 @@ void renderTask(void* data) {
 void stackchan_mod_start(board::Board& board) {
     stackchan_load_clock_zone();
     stackchan::unit::configure(board.kind()==board::BoardKind::M5Base);
+    stackchan::ble::setPreferenceBoard(board.kind() == board::BoardKind::M5Base);
     inputs = xQueueCreate(16, sizeof(InputEvent));
     if (!inputs) { ESP_LOGE("stackchan", "Input queue allocation failed"); return; }
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE

@@ -1,6 +1,8 @@
 #include "../../../host/runtime/preference_receiver.hpp"
 #include "../../../host/runtime/preference_storage.hpp"
+#include "../../../host/runtime/setup_preferences.hpp"
 #include <cassert>
+#include <map>
 
 int main() {
     stackchan::preferences::Receiver<48> receiver;
@@ -98,4 +100,48 @@ int main() {
     };
     std::string result;
     assert(storage.get({"tts.volume", true}, read, result) == SC_OK && result == R"("0.38")");
+    using namespace stackchan::preferences;
+    auto missing = [](const Key&, std::string&) { return SC_UNAVAILABLE; };
+    auto offline = [](bool, std::string&) { return false; };
+    std::map<std::string, std::string> actual;
+    for (const auto& key : keys) {
+        if (effectiveValue(key, "board", true, missing, offline, result))
+            actual.emplace(key.property, result);
+        assert(readOnly(key.property, "board") == (key.property == "driver.type"sv));
+    }
+    const std::map<std::string, std::string> original{{"driver.type", R"("m5stackchan")"},
+                                                      {"driver.offsetPan", "0"},
+                                                      {"driver.offsetTilt", "0"},
+                                                      {"tts.type", R"("stackchan-voice")"},
+                                                      {"tts.speed", "100"},
+                                                      {"tts.voice", R"("normal")"},
+                                                      {"tts.volume", "0.1"},
+                                                      {"time.timezone", R"("tokyo")"}};
+    assert(actual == original);
+    auto stored = [](const Key&, std::string& out) {
+        out = R"("scservo")";
+        return SC_OK;
+    };
+    const Key type{"driver.type", false};
+    assert(effectiveValue(type, "none", true, stored, offline, result) && result == R"("none")");
+    assert(effectiveValue(type, "preferences", false, missing, offline, result) && result == R"("none")");
+    assert(effectiveValue(type, "preferences", true, stored, offline, result) && result == R"("scservo")");
+    assert(!readOnly("driver.type", "preferences"));
+    auto credentials = [](bool password, std::string& out) {
+        out = password ? "test-only" : "fixture \"AP\"";
+        return true;
+    };
+    assert(effectiveValue({"wifi.ssid", false}, "board", true, stored, credentials, result) &&
+           result == R"("fixture \"AP\"")");
+    assert(effectiveValue({"wifi.password", false}, "board", true, stored, credentials, result) &&
+           result == R"("test-only")");
+    assert(!effectiveValue({"wifi.ssid", false}, "board", true, stored, offline, result));
+    auto migrated = [](const Key& key, std::string& out) {
+        if (key.property != "renderer.type"sv)
+            return SC_UNAVAILABLE;
+        out = R"("simple")";
+        return SC_OK;
+    };
+    assert(effectiveValue({"ui.type", false}, "board", true, migrated, offline, result) &&
+           result == R"("simple")");
 }

@@ -1,6 +1,7 @@
 #pragma once
 #include "wifi_setup.hpp"
 #include <nvs.h>
+#include <string>
 namespace stackchan::wifi {
 class Store {
     struct Space {
@@ -89,6 +90,15 @@ class Store {
 #endif
         }
         return err;
+    }
+    static bool readPreference(bool password, std::string& out) {
+        Credentials value{};
+        if (load(value) == ESP_OK && !value.empty())
+            out = password ? value.password : value.name;
+        else
+            out.clear();
+        wipe(&value, sizeof(value));
+        return !out.empty();
     }
     static bool save(const Credentials& value) {
         Space s;

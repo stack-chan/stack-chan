@@ -1,6 +1,6 @@
 #include "stackchan_preference_ble.hpp"
 #include "../../../stackchan-idf/sdk/include/stackchan/preference_ble_abi.h"
-#include "../../runtime/preference_storage.hpp"
+#include "../../runtime/setup_preferences.hpp"
 #include "esp_heap_caps.h"
 #include "esp_timer.h"
 #include "sdkconfig.h"
@@ -11,6 +11,7 @@
 
 int32_t stackchan_preference_call(uint32_t, uint8_t*, uint32_t);
 bool stackchan_wifi_save_preferences(const char*, const char*);
+bool stackchan_wifi_read_preference(bool password, std::string& value);
 
 namespace stackchan::ble {
 namespace {
@@ -18,6 +19,7 @@ uint64_t now() {
     return esp_timer_get_time() / 1000;
 }
 constexpr unsigned count = sizeof(preferences::keys) / sizeof(preferences::keys[0]);
+bool m5Base{};
 
 class Settings final : public Listener {
     std::mutex mutex_;
@@ -43,15 +45,16 @@ class Settings final : public Listener {
         notifications_ = subscribed ? (uint32_t{1} << count) - 1 : 0;
     }
     static bool locked(std::string_view prop) {
-        return prop == "driver.type" && std::string_view(CONFIG_STACKCHAN_SERVO_DRIVER) != "preferences";
+        return preferences::readOnly(prop, CONFIG_STACKCHAN_SERVO_DRIVER);
     }
     void publish(unsigned index) {
         const auto& key = preferences::keys[index];
         std::string value;
-        if (locked(key.property)) {
-            std::string_view driver = CONFIG_STACKCHAN_SERVO_DRIVER;
-            json::quote(value, driver == "board" ? "m5stackchan" : driver);
-        } else if (storage_.get(key, stackchan_preference_call, value) != SC_OK)
+        auto read = [&](const preferences::Key& selected, std::string& result) {
+            return storage_.get(selected, stackchan_preference_call, result);
+        };
+        if (!preferences::effectiveValue(key, CONFIG_STACKCHAN_SERVO_DRIVER, m5Base, read,
+                                         stackchan_wifi_read_preference, value))
             return;
         std::string message = "{\"prop\":";
         json::quote(message, key.property);
@@ -116,6 +119,9 @@ class Settings final : public Listener {
 std::unique_ptr<Settings> service;
 } // namespace
 
+void setPreferenceBoard(bool base) {
+    m5Base = base;
+}
 void closePreferences() {
     if (service) {
         closeNus(*service);

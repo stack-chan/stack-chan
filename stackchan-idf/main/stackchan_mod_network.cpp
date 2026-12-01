@@ -261,6 +261,10 @@ class Station final : public Port {
         peerRadio_ = true;
         return true;
     }
+    bool readPreference(bool password, std::string& out) {
+        std::lock_guard guard(lock_);
+        return Store::readPreference(password, out);
+    }
     bool savePreferences(const char* ssid, const char* password) {
         std::lock_guard guard(lock_);
         Credentials value{};
@@ -399,6 +403,9 @@ class Station final : public Port {
 Station station;
 } // namespace
 bool stackchan_peer_radio(bool acquire) { return station.peerRadio(acquire); }
+bool stackchan_wifi_read_preference(bool password, std::string& out) {
+    return station.readPreference(password, out);
+}
 bool stackchan_wifi_save_preferences(const char* ssid, const char* password) {
     return station.savePreferences(ssid, password);
 }

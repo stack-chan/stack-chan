@@ -633,6 +633,11 @@ int main(int argc, char** argv) {
     button("<");
     assert(!h.wifi.handle);
     button("Volume");
+    find("Volume: 10%");
+    button("<");
+    ticks(1);
+    h.savedVolume = "0.5";
+    button("Volume");
     find("Volume: 50%");
     auto slider = [&](unsigned percent, bool release) {
         for (auto n : h.nodes)

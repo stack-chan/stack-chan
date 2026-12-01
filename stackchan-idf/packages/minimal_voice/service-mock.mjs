@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import {spawnSync} from 'node:child_process';
+import {fileURLToPath} from 'node:url';
 import {readFile} from 'node:fs/promises';
 import {isDeepStrictEqual} from 'node:util';
 import {runSmoke} from './service-host.mjs';
@@ -82,4 +84,29 @@ await scenario({index: 2, respond() {
     event.response.output[0].content[0].text = 'You asked about the weather.';
     return Buffer.from(JSON.stringify(event));
 }});
+const fixture = fileURLToPath(new URL('./service-encoding-fixture.mjs', import.meta.url));
+function transport(encoding) {
+    return spawnSync(process.execPath, [fixture], {
+        env: encoding === undefined ? {} : {FIXTURE_ENCODING: encoding},
+        input: JSON.stringify({url: speech, key: 'fixture', body: {
+            model: 'tts-1', voice: 'alloy', response_format: 'pcm', input: replies[0],
+        }}),
+    });
+}
+for (const encoding of [undefined, 'IdEnTiTy']) {
+    const result = transport(encoding);
+    assert.equal(result.status, 0);
+    assert.deepEqual(result.stdout, Buffer.from([0, 0]));
+}
+for (const encoding of ['gzip', '', 'identity, identity', 'identity, gzip']) {
+    let result;
+    await scenario({index: 1, respond() {
+        result = transport(encoding);
+        if (result.status !== 0) throw new Error('transport rejected');
+        return result.stdout;
+    }});
+    assert.equal(result.status, 1);
+    assert.equal(result.stdout.length, 0);
+    assert.equal(result.stderr.length, 0);
+}
 console.log('PASS offline minimal_voice service smoke');

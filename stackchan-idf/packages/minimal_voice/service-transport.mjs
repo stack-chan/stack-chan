@@ -58,6 +58,7 @@ async function main() {
         rejectUnauthorized: true,
         signal: AbortSignal.timeout(20000),
         headers: {
+            'accept-encoding': 'identity',
             authorization: 'Bearer ' + key,
             'content-type': 'application/json',
             'content-length': payload.length,
@@ -70,6 +71,8 @@ async function main() {
     });
     try {
         requireTrue(response.statusCode === 200);
+        const encoding = response.headers['content-encoding'];
+        requireTrue(encoding === undefined || encoding.trim().toLowerCase() === 'identity');
         const mime = response.headers['content-type']?.split(';')[0].trim().toLowerCase();
         requireTrue(model ? mime === 'text/event-stream' :
             ['application/octet-stream', 'audio/pcm', 'audio/raw'].includes(mime));

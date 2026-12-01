@@ -54,6 +54,39 @@ python tools/mod.py install build/packages/voice_echo.scmod --port PORT
 
 `hand_props` は画面から指を離すたびに小物を切り替える。`voice_echo` は MOD 自身が会話プロバイダを実装し、タッチをきっかけに録音と再生を行う。音声データはデバイス内で扱う。
 
+## MOD から複数の WebSocket を使う
+
+`<stackchan/websocket.hpp>` の `Connection` を接続ごとに保持する。次の例は制御用と再生用の接続を開く。呼び出しに成功したら、各接続で `SC_WS_CONNECTED` を受け取ってから送信できる。
+
+```cpp
+namespace ws = stackchan::websocket;
+ws::Connection control, playback;
+ws::ConnectionEvent<4096> event;
+ws::ConnectionPayload<256> output;
+
+stackchan::Status openBoth(stackchan::Text controlUrl, stackchan::Text playbackUrl) {
+    auto status = control.open(controlUrl);
+    if (status.isErr())
+        return status;
+    status = playback.open(playbackUrl);
+    if (status.isErr())
+        control.close();
+    return status;
+}
+```
+
+MOD の tick で `event.next(control)` と `event.next(playback)` を呼ぶ。成功時に `event.header.kind` を調べ、`SC_WS_TEXT` と `SC_WS_BINARY` では `event.bytes` から `event.header.length` バイトを読む。同じ受信バッファを使う場合は、次の呼び出し前に内容を処理する。`SC_WS_IDLE` は受信待ちを表す。送りたいバイトを `output.bytes` に書き、`output.sendText(control, length)` または `output.sendBinary(playback, length)` の戻り値を確認する。
+
+`SC_WS_CLOSED` または `SC_WS_FAILED` を受けたら、その接続で `close()` を呼ぶと枠が空く。再接続は同じオブジェクトで `open()` を呼ぶ。古い ID は `SC_UNAVAILABLE` を返す。MOD の終了・失敗時にはホストが残った接続を解放する。
+
+| 上限 | 容量と挙動 |
+| --- | --- |
+| 同時接続 | 既定接続を含めて最大 2 本。満杯のとき `open()` は `SC_BUSY` を返す。既存 MOD は従来の `openWorker()`、`WorkerEvent::next()`、`close()` を使える。 |
+| URL と追加ヘッダー | URL は最大 256 バイト。ヘッダーは最大 2,048 バイトで、`wss://` のみ追加できる。各行を CRLF で終える。 |
+| メッセージ | テキストとバイナリは各 32 KiB まで。受信バッファが小さいと `next()` は `SC_LIMIT` を返す。先頭のメッセージはキューに残るので、大きなバッファで再度読める。 |
+| ホストの受信メモリ | worker 1 本につき PSRAM に 128 KiB のキューと 32 KiB の組み立て領域を確保する。2 本で 320 KiB。接続オブジェクト、ヘッダー、ESP-IDF クライアント、TLS のメモリは別途必要。キューがあふれると、その接続は受信済みイベントを読み出した後に `SC_WS_FAILED` を返す。 |
+| ゲストのバッファ | `ConnectionEvent<N>` と `ConnectionPayload<N>` のデータ領域はそれぞれ N バイト。大きなバッファは上の例のように静的に確保して接続間で再利用できる。 |
+
 ## MOD の画面とアニメーション
 
 [drawer_screen](packages/drawer_screen/mod.cpp) は Drawer にボタンを登録し、`ctx.ui.setMain` で画面を開く。画面ハンドルからコンテナ、ラベル、ボタンを作成し、親ハンドルで階層を指定する。タップは画面の `onTap` に届く。`screen.schedule` で登録したタイマーと子ウィジェットはその画面の寿命に従い、画面を閉じると `onClose` が呼ばれる。

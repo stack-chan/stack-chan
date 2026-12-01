@@ -8,11 +8,16 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
 
 root = Path(__file__).resolve().parents[1]
+repo = next((p for p in root.parents if (p / ".git").exists()), root.parents[2])
 ref = "c8fc50f1f53cf8df222bc977b4f468d64071687c"
 
 
 def asset(path):
-    return subprocess.check_output(["git", "show", ref+":firmware/host/modules/ui/assets/"+path])
+    rel = f"firmware/host/modules/ui/assets/{path}"
+    local = repo / rel
+    if local.is_file():
+        return local.read_bytes()
+    return subprocess.check_output(["git", "show", f"{ref}:{rel}"], cwd=repo)
 
 
 with tempfile.TemporaryDirectory() as tmp:

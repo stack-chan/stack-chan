@@ -78,7 +78,7 @@ AppBar の下に開く画面の描画領域は 320×196。設定のように LCD
 | 通信 | Wi-Fi STA と再接続。別配布の MOD から HTTP/HTTPS の GET・POST、応答の分割読み出しができる。 |
 | 実機 I/O | CoreS3 の M5 ベースでサーボのトルク・姿勢と頭部 LED を操作する。他のベースでは対応機能が異なる。 |
 
-アプリケーションの判断と入出力は分けている。たとえば `mods/minimal_voice/workflow.cpp` は「再生完了を待って次の入力へ進む」「失敗したら中止する」を値と関数で表し、通信やスピーカーの実装は会話プロバイダが受け持つ。
+アプリケーションの判断と入出力は分けている。たとえば `sdk/include/stackchan/voice.hpp` の `ConversationPipeline` は音声リースの管理、発話の投入と再生完了の確認、失敗時の中止を値と関数で表し、通信の実装は会話プロバイダが受け持つ。
 
 C++ ホスト内の音声型は `components/voice/include/stackchan/voice.hpp`、独立配布 MOD 用の音声型は `sdk/include/stackchan/voice.hpp` にある。独立配布 SDK のプロバイダ契約は `sdk/include/stackchan/voice_contracts.hpp` にある。MOD が履歴のメモリを所有し、音声イベントとキャンセルを MOD タスクで処理する。既存の JavaScript MOD、外部の STT・LLM・WebRTC プロバイダ、カメラ、ミニアプリ、独自の画面は個別に移植する必要がある。
 

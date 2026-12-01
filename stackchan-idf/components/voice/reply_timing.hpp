@@ -1,6 +1,7 @@
 #pragma once
 #include "stackchan/voice.hpp"
 #include <algorithm>
+#include <atomic>
 #include <mutex>
 
 namespace stackchan::voice {

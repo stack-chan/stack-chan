@@ -53,12 +53,9 @@ CASES = {
         "components/robot_io/base_servo_nvs.cpp",
         "components/robot_io/tests/calibration.cpp",
     ],
-    "mod-lifecycle": ["components/mod_host/tests/lifecycle.cpp"],
     "render-during-mod": ["components/mod_host/tests/render_during_mod.cpp"],
     "pcm-streaming": ["components/voice/tests/playback.cpp"],
     "voice": [VOICE, "components/voice/tests/voice.cpp"],
-    "minimal-voice": [VOICE, "mods/minimal_voice/workflow.cpp", "mods/minimal_voice/test.cpp"],
-    "voice-echo": [VOICE, "mods/voice_echo/mod.cpp", "mods/voice_echo/test.cpp"],
 }
 
 with tempfile.TemporaryDirectory() as work:

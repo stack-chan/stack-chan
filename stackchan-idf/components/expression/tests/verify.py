@@ -8,7 +8,17 @@ import gzip
 from PIL import Image
 
 root = Path(__file__).resolve().parents[1]
+repo = next((p for p in root.parents if (p / ".git").exists()), root.parents[2])
 revision = "c8fc50f1f53cf8df222bc977b4f468d64071687c"
+
+
+def asset(path):
+    local = repo / path
+    if local.is_file():
+        return local.read_bytes()
+    return subprocess.check_output(["git", "show", f"{revision}:{path}"], cwd=repo)
+
+
 with tempfile.TemporaryDirectory() as temporary:
     directory = Path(temporary)
     # IDF EMBED_FILES supplies this symbol on-device.
@@ -26,8 +36,11 @@ with tempfile.TemporaryDirectory() as temporary:
                 f'.incbin "{(root/"drawer_font.bin").as_posix()}"\n'
                 '.global _binary_drawer_font_bin_end\n_binary_drawer_font_bin_end:\n')
     with asm.open("a") as f:
-        f.write('.global _binary_face_masks_bin_start\n_binary_face_masks_bin_start:\n'
-                f'.incbin "{(root/"face_masks.bin").as_posix()}"\n')
+        f.write(
+            ".global _binary_face_masks_bin_start\n_binary_face_masks_bin_start:\n"
+            f'.incbin "{(root / "face_masks.bin").as_posix()}"\n'
+            '.section .note.GNU-stack,"",@progbits\n'
+        )
     faces = directory / "faces.exe"
     subprocess.run(["g++", "-std=c++17", "-Wall", "-Wextra", "-Werror", "-I",root/"include",
                     root/"expression.cpp", root/"face_design.cpp", root/"tests/faces.cpp", asm, "-o", faces], check=True)
@@ -39,7 +52,7 @@ with tempfile.TemporaryDirectory() as temporary:
              ("eye-left-happy",188,96,28,28,3,0x24384c), ("mouth-normal",120,130,80,32,3,0xdc506e)]
     for name,x,y,w,h,variant,rgb in parts:
         path = "firmware/host/modules/ui/assets/images/faces/image-avatar/stackchan-demo/stackchan-demo-"+name+".png"
-        png = Image.open(BytesIO(subprocess.check_output(["git", "show", revision+":"+path], cwd=root)))
+        png = Image.open(BytesIO(asset(path)))
         alpha = png.convert("RGBA").getchannel("A").crop((variant*w,0,(variant+1)*w,h))
         for j in range(h):
             for i in range(w):
@@ -66,7 +79,7 @@ with tempfile.TemporaryDirectory() as temporary:
               ("outer-mask", 0xffffff), ("inner-mask",0)]
     for layer, rgb in layers:
         path = f"firmware/mods/examples/hand_props/assets/hand-props-{layer}.png"
-        image = Image.open(BytesIO(subprocess.check_output(["git","show",revision+":"+path],cwd=root)))
+        image = Image.open(BytesIO(asset(path)))
         mask = image.convert("RGBA").getchannel("A").crop((273,261,403,331))
         color = ((rgb>>8)&0xf800) | ((rgb>>5)&0x7e0) | ((rgb>>3)&0x1f)
         for y in range(70):
@@ -77,7 +90,7 @@ with tempfile.TemporaryDirectory() as temporary:
         raise AssertionError("play-bongos frame differs from authored layers at 160 ms")
     subprocess.run([exe, actual, "icons"],check=True)
     path = "firmware/host/modules/ui/components/foundation/__tests__/ui-controls/icons.rgba.gz"
-    golden = gzip.decompress(subprocess.check_output(["git","show",revision+":"+path],cwd=root))
+    golden = gzip.decompress(asset(path))
     # The original Piu simulator recorded BGRA after expanding the RGB565 channels.
     expected = array("H", (((r>>3)<<11)|((g>>2)<<5)|(b>>3)
                             for b,g,r,a in zip(golden[::4],golden[1::4],golden[2::4],golden[3::4])))

@@ -206,7 +206,7 @@ def is_hardware(path):
         return False
     rel = path.relative_to(ROOT)
     return path.is_relative_to(SOFTAP_FIXTURE) or (
-        rel.parts[0] in ("components", "main", "mods", "optional", "extensions")
+        rel.parts[0] in ("components", "main", "optional", "extensions")
         and "tests" not in rel.parts
         and "test" not in path.stem
     )
@@ -264,10 +264,7 @@ def hardware_command(path, database):
             else ROOT / rel.parts[0]
         )
         choices = [p for p in database if p.is_relative_to(group)]
-        if rel.parts[0] == "mods":
-            # A native MOD linked into a test or firmware uses the public host component headers.
-            choices = [unit for unit in database if unit.is_relative_to(ROOT / "main")]
-        elif path.suffix in HEADERS and not choices:
+        if path.suffix in HEADERS and not choices:
             # Header-only IDF components have no row. Use the real command of a consumer
             # that has this component's include directory in its search path.
             include_arg = "-I" + str(group / "include")

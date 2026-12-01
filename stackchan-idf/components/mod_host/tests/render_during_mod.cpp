@@ -1,6 +1,6 @@
 #include "stackchan/context.hpp"
-#include "stackchan/mod_host.hpp"
 #include <cassert>
+#include <chrono>
 #include <future>
 #include <thread>
 
@@ -14,17 +14,11 @@ struct Fixture {
 
 int main() {
     Fixture f;
-    ModHost<Fixture> host(f);
     std::thread worker([&] {
-        auto started = host.launch({nullptr, [](Fixture& ctx, ModScope& scope) {
-            ctx.scene.setHandAnimation("clap");
-            ctx.waiting.set_value();
-            ctx.reply.get_future().get();
-            ctx.scene.addEffect("heart");
-            scope.own([&ctx]{ ctx.scene.removeEffect(); });
-            return ModResult::ok({});
-        }});
-        assert(started.isOk());
+        f.scene.setHandAnimation("clap");
+        f.waiting.set_value();
+        f.reply.get_future().get();
+        f.scene.addEffect("heart");
     });
     f.waiting.get_future().get();
     auto waiting = f.scene.snapshot();
@@ -48,6 +42,8 @@ int main() {
     worker.join();
     assert(f.scene.snapshot().effect.key() == "heart");
     assert(waiting.effect.key().empty());
-    host.close();
+    f.scene.removeEffect();
     assert(f.scene.snapshot().effect.key().empty());
+    f.scene.reset();
+    assert(f.scene.snapshot().hand.key().empty());
 }

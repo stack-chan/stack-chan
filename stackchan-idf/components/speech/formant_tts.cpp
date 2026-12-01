@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <new>
+#include <optional>
 
 namespace stackchan::voice {
 Status AudioSource::connect(PcmFormat destination, MediaBudget budget, Consumer consume) {

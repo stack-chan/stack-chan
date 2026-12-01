@@ -195,7 +195,14 @@ int main(int argc, char** argv) {
             assert(std::string_view(state.buttons[1].label) == labels[i]);
             mod.touchEnded();
             assert(drawer.locale() == locale && drawer.snapshot().appCount == 0);
+            assert(drawer.removeDrawerButton(existing.key));
             drawer.openDrawer();
+            auto opened = drawer.snapshot();
+            opened.drawerEdge = expression::drawerOpenX;
+            std::vector<uint16_t> panel(160 * 240);
+            expression::drawDrawerOverlay({panel.data(), 160, 240, 160, 160, 0}, opened);
+            auto crc = esp_rom_crc32_le(0, reinterpret_cast<const uint8_t*>(panel.data()), panel.size() * 2);
+            std::printf("Localized drawer locale=%u rows=%u crc=%08x\n", i, expression::drawerRowCount(opened), crc);
             mod.touchEnded(SC_DRAWER_ACTION_BASE + state.buttons[1].action_id);
             assert(!drawer.snapshot().opened);
             mod.close();

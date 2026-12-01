@@ -320,6 +320,7 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
     case SC_CHAT_PCM_LEVEL: return chat_audioio::pcmLevel(data, size);
     case SC_CHAT_OPENAI_EVENT:
         return stackchan::chat_audioio::openAIEvent(data, size);
+    case SC_WS_CONNECTION_CALL:
     case SC_WS_OPEN:
     case SC_WS_SNAPSHOT:
     case SC_WS_CLOSE:

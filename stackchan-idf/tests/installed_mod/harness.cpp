@@ -171,6 +171,12 @@ int main(int argc, char** argv) {
     BackDuringCallback interrupt(drawer);
     context.motion = &interrupt;
     context.drawer = &drawer;
+    if (argc == 3 && std::strcmp(argv[1], "--websocket-lifecycle") == 0) {
+        select(argv[2]);
+        extern void websocketReleaseContract(StackchanContext&);
+        websocketReleaseContract(context);
+        return 0;
+    }
     static unsigned targetReleases;
     InstalledMod mod(context, {nullptr, [] { ++targetReleases; }});
     if (argc == 3 && std::strcmp(argv[1], "--hello-balloon") == 0) {

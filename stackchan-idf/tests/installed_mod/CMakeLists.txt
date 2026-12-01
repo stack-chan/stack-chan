@@ -44,6 +44,17 @@ else()
 endif()
 
 enable_testing()
+target_sources(installed_mod_test PRIVATE websocket_release.cpp
+    "${root}/../host/targets/esp_idf/stackchan_websocket.cpp")
+target_include_directories(installed_mod_test BEFORE PRIVATE ../websocket_connections/ports)
+target_include_directories(installed_mod_test PRIVATE "${root}/../host/targets/esp_idf")
+set(websocket_guest "${CMAKE_CURRENT_BINARY_DIR}/websocket-lifecycle.scmod")
+add_test(NAME package-websocket-lifecycle COMMAND "${Python3_EXECUTABLE}" "${root}/tools/mod.py" build
+    "${CMAKE_CURRENT_LIST_DIR}/websocket_lifecycle_mod.cpp" -o "${websocket_guest}")
+set_tests_properties(package-websocket-lifecycle PROPERTIES FIXTURES_SETUP websocket_lifecycle)
+add_test(NAME installed-websocket-lifecycle COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/run.py"
+    "$<TARGET_FILE:installed_mod_test>" --websocket-lifecycle "${websocket_guest}")
+set_tests_properties(installed-websocket-lifecycle PROPERTIES FIXTURES_REQUIRED websocket_lifecycle)
 set(STACKCHAN_WEBRTC_SOLUTION "${root}/.webrtc" CACHE PATH "ESP WebRTC solution used by the device")
 set(STACKCHAN_LIVE_CJSON "$ENV{IDF_PATH}/components/json/cJSON" CACHE PATH "cJSON source used for the native signaling test")
 if(EXISTS "${STACKCHAN_WEBRTC_SOLUTION}/components/esp_peer/include/esp_peer.h" AND EXISTS "${STACKCHAN_LIVE_CJSON}/cJSON.c")
@@ -540,3 +551,27 @@ else()
     target_compile_options(preference_receiver_test PRIVATE -UNDEBUG)
 endif()
 add_test(NAME preference-receiver COMMAND preference_receiver_test)
+
+add_subdirectory(../websocket_connections websocket_connections)
+
+set(ai_client "${root}/packages/stackchan_ai_client")
+set(ai_client_package "${CMAKE_CURRENT_BINARY_DIR}/stackchan-ai-client.scmod")
+add_executable(registration_qr_test "${ai_client}/tests/registration_qr.cpp" "${components}/mod_loader/mod_loader.cpp")
+target_compile_features(registration_qr_test PRIVATE cxx_std_17)
+target_include_directories(registration_qr_test PRIVATE "${components}/mod_loader/include" "${root}/sdk/include" "${root}/.wasm3/source")
+target_link_libraries(registration_qr_test PRIVATE m3)
+add_test(NAME package-stackchan-ai-client COMMAND "${Python3_EXECUTABLE}" "${root}/tools/mod.py" build
+    "${ai_client}/mod.cpp" "${ai_client}/transport.cpp" -o "${ai_client_package}")
+set_tests_properties(package-stackchan-ai-client PROPERTIES FIXTURES_SETUP ai_client_guest)
+add_test(NAME registration-qr COMMAND registration_qr_test "${ai_client_package}")
+set_tests_properties(registration-qr PROPERTIES FIXTURES_REQUIRED ai_client_guest)
+
+if(UNIX AND HTTP_SERVICE_NODE)
+    add_executable(ai_client_wasm3 "${ai_client}/tests/wasm3_bridge.cpp" "${components}/mod_loader/mod_loader.cpp")
+    target_compile_features(ai_client_wasm3 PRIVATE cxx_std_17)
+    target_include_directories(ai_client_wasm3 PRIVATE "${root}/main" "${components}/mod_loader/include" "${root}/sdk/include" "${root}/.wasm3/source")
+    target_link_libraries(ai_client_wasm3 PRIVATE m3)
+    add_test(NAME ai-client-wasm3 COMMAND "${Python3_EXECUTABLE}" "${ai_client}/tests/wasm3_bridge.py"
+        $<TARGET_FILE:ai_client_wasm3> "${HTTP_SERVICE_NODE}" "${ai_client_package}")
+    set_tests_properties(ai-client-wasm3 PROPERTIES FIXTURES_REQUIRED ai_client_guest TIMEOUT 90)
+endif()

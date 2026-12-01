@@ -12,7 +12,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from drawer_screen_cores3 import Console
 from settings_touch_geometry_cores3 import BG, PRESSED, SURFACE
 
-
 # Frame CRCs from the production guest and the native LVGL RGB565 renderer.
 FRAMES = {
     "empty": {0x069099D9: "en", 0xEA5B4706: "ja", 0xA1D47EF9: "zh-CN"},
@@ -78,13 +77,35 @@ def run(console, expected):
     )
 
 
+def measure_heap(console, expected, cycles):
+    console.port.reset_input_buffer()
+    HardReset(console.port, uses_usb=True)()
+    console.wait(r"mod-boot: ready slot=", 45)
+    _, brand = console.stable(lambda crc: crc in SPLASH, 1600)
+    for count in range(cycles + 1):
+        console.send("tap 82 206")
+        console.stable(lambda crc: FRAMES[expected].get(crc) == SPLASH[brand], 2500)
+        console.send("tap 20 20")
+        console.stable(lambda crc: crc == brand, 1800)
+        if count in (0, cycles // 2, cycles):
+            console.send("proof 0 0")
+            sample = console.wait(r"ui-heap: free=(\d+) largest=(\d+)")
+            print(
+                f"After warmup + {count} SD cycles: internal free={sample[1]}, largest={sample[2]}",
+                flush=True,
+            )
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", required=True)
     parser.add_argument("--expect", choices=FRAMES, required=True)
+    parser.add_argument("--heap-cycles", type=int, default=0)
     args = parser.parse_args()
     with serial.Serial(port=None, baudrate=115200, timeout=0.15) as uart:
         uart.port = args.port
         uart.rts = uart.dtr = False
         uart.open()
         run(Console(uart), args.expect)
+        if args.heap_cycles > 0:
+            measure_heap(Console(uart), args.expect, args.heap_cycles)

@@ -1,0 +1,37 @@
+#include <algorithm>
+#include <cassert>
+#include <cerrno>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <sys/stat.h>
+#include <unistd.h>
+#define ESP_LOGI(tag, ...)                                                                                   \
+    do {                                                                                                     \
+        std::printf(__VA_ARGS__);                                                                            \
+        std::puts("");                                                                                       \
+    } while (0)
+constexpr int pdPASS = 1;
+void vTaskDelete(void*) {
+}
+int xTaskCreate(void (*fn)(void*), const char*, int, void* arg, int, void*) {
+    fn(arg);
+    return pdPASS;
+}
+namespace stackchan::sd_card {
+constexpr char directory[] = "mods";
+struct Bus {};
+struct Card {
+    bool open() const { return true; }
+};
+} // namespace stackchan::sd_card
+#include "console.hpp"
+#include "fixture.inc"
+
+int main() {
+    using stackchan::sd_card::trial::Line;
+    Line parser;
+    char c;
+    while (std::scanf("%c", &c) == 1)
+        parser.feed(c, true);
+}

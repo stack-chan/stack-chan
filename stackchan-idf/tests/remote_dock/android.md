@@ -35,3 +35,21 @@ The session needs no hotspot, account, paid backend or neck movement.
 6. Restore all six regions and compare readback hashes before boot. Boot the
    original MOD, confirm its generation, saved settings and dictionary. Retain
    the Android traces, measurements and restoration record on the assigned side.
+
+### Which Android app to use
+
+Use the upstream [android-local-voice project and build instructions](https://github.com/meganetaaan/stack-chan-dock/tree/ab30e10aec7ddc2531f9a860ce0accfd5cd0497a/apps/android-local-voice).
+The upstream record includes a debug APK build and previous Motorola razr 50 ultra
+tests. Installation on the available phone still needs confirmation. For a source
+build, provide the Piper Plus AAR and run `./scripts/dev.sh ./gradlew :app:assembleDebug`
+in that project. Stage Whisper, a local LLM, Piper voice and dictionary before the
+session. The app should show CoreS3 USB connected with 16 kHz input and 24 kHz
+output after USB permission. Use its local conversation and JSONL playback trace
+for voice and subtitle checks. Interrupt via the session controls or USB disconnect;
+the app documents no voice barge-in. Setup and model downloads are outside the
+60-minute bench estimate.
+
+The upstream [approval manager](https://github.com/meganetaaan/stack-chan-dock/tree/ab30e10aec7ddc2531f9a860ce0accfd5cd0497a/apps/codex-voice/src/approval)
+belongs to the desktop CLI. An Android synthetic approval sender and deterministic
+tone source are prerequisites for the corresponding steps above; their availability
+in the stock Android app is unverified. If unavailable, record those cases as pending.

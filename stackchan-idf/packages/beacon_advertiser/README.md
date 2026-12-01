@@ -83,3 +83,10 @@ generation 47. For each device the host, both MOD slots, NVS, PHY and voice
 dictionary matched their original SHA-256 values. The PC tests verified the
 local speech requests. This hardware run covered COM6-to-COM12 radio delivery
 and did not measure acoustic output or the reverse direction.
+
+The pair runner records publication, reception and mixer statistics separately.
+A receiver packet log confirms radio reception only. The mixer reports device-wide
+counters and cannot identify a specific guest call to `ctx.audio.say()`. With audio
+checks enabled, the runner observes two more seconds after finding both kinds of
+evidence. Multiple mixer reports within the observation are ambiguous and fail the
+check. Acoustic confirmation still requires a listener or an independent recording.

@@ -32,11 +32,24 @@ class BeaconEvidence(unittest.TestCase):
         self.assertEqual(self.check(self.played, self.packet), [])
 
     def test_silent_mixer_with_publication(self):
-        self.assertEqual(self.check(self.packet, self.silent),
-                         ["COM12 mixer major=2 minor=2: (13200, 0, 0, 0)"])
+        self.assertEqual(
+            self.check(self.packet, self.silent),
+            ["COM12 mixer major=2 minor=2: [(13200, 0, 0, 0)]"],
+        )
+
+    def test_multiple_reports_cannot_hide_silence(self):
+        for lines in (
+            (self.silent, self.played, self.packet),
+            (self.packet, self.silent, self.played),
+            (self.played, self.packet, self.silent),
+        ):
+            with self.subTest(lines=lines):
+                faults = self.check(*lines)
+                self.assertEqual(len(faults), 1)
+                self.assertIn("(13200, 0, 0, 0)", faults[0])
 
     def test_missing_audio_with_publication(self):
-        self.assertEqual(self.check(self.packet), ["COM12 mixer major=2 minor=2: None"])
+        self.assertEqual(self.check(self.packet), ["COM12 mixer major=2 minor=2: []"])
 
     def test_missing_publication_with_audio(self):
         self.assertEqual(self.check(self.played), ["COM12 published: expected (2, 2), saw []"])

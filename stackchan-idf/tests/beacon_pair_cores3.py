@@ -14,7 +14,9 @@ def wait_ready(console, role):
     try:
         console.wait(r"mod-boot: ready slot=", 45)
     except TimeoutError as error:
-        raise TimeoutError(f"{console.port.port} {role}: no MOD ready notification in 45s") from error
+        raise TimeoutError(
+            f"{console.port.port} {role}: no MOD ready notification in 45s"
+        ) from error
 
 
 def open_console(stack, name, role):
@@ -40,8 +42,9 @@ def observe(console, action, major, command, check_audio):
         )
     deadline = time.monotonic() + 20
     packets = []
-    stats = None
-    while not packets or (check_audio and stats is None):
+    reports = []
+    settling = False
+    while True:
         try:
             event = console.wait(pattern, max(0, deadline - time.monotonic()))
         except TimeoutError:
@@ -49,13 +52,20 @@ def observe(console, action, major, command, check_audio):
         print(f"{console.port.port} {event[0]}", flush=True)
         if event["major"] is not None:
             packets.append((int(event["major"]), int(event["minor"])))
-        elif event["samples"] is not None:
-            stats = tuple(int(event[key]) for key in ("samples", "output", "underruns", "discarded"))
+        elif check_audio and event["samples"] is not None:
+            reports.append(
+                tuple(int(event[key]) for key in ("samples", "output", "underruns", "discarded"))
+            )
+        if packets and not check_audio:
+            break
+        if packets and reports and not settling:
+            deadline = time.monotonic() + 2
+            settling = True
     faults = []
     if packets != [(major, command)]:
         faults.append(f"{console.port.port} {action}: expected {(major, command)}, saw {packets}")
-    if check_audio and (stats is None or not all(stats[:2]) or any(stats[2:])):
-        faults.append(f"{console.port.port} mixer major={major} minor={command}: {stats}")
+    if check_audio and (len(reports) != 1 or not all(reports[0][:2]) or any(reports[0][2:])):
+        faults.append(f"{console.port.port} mixer major={major} minor={command}: {reports}")
     return faults
 
 

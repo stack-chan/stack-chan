@@ -56,8 +56,18 @@ class Feed {
     Episode item_{};
     stackchan::media::Url base_, resolved_;
     stackchan::media::UrlResolution resolution_;
-    enum class Work { idle, base, prepareEpisode, resolveEpisode, copyEpisode, dedup, startImage,
-                      resolveImage, findImage, copyImage };
+    enum class Work {
+        idle,
+        base,
+        prepareEpisode,
+        resolveEpisode,
+        copyEpisode,
+        dedup,
+        startImage,
+        resolveImage,
+        findImage,
+        copyImage
+    };
     Work work_{};
     unsigned offset_{}, index_{};
     struct Candidate {
@@ -148,7 +158,8 @@ class Feed {
         case Work::prepareEpisode:
             if (!item_.url.used || item_.url.overflow || item_.guid.overflow || count == 20 ||
                 (!equal(type_.bytes, "audio/mpeg") &&
-                 ((type_.used && !equal(type_.bytes, "application/octet-stream")) || !isMp3(item_.url.bytes)))) {
+                 ((type_.used && !equal(type_.bytes, "application/octet-stream")) ||
+                  !isMp3(item_.url.bytes)))) {
                 work_ = Work::idle;
                 break;
             }
@@ -205,7 +216,8 @@ class Feed {
                 finishImage(0);
                 break;
             }
-            resolution_.start(resolved_, imageUrls_[candidate.slot].bytes, base_.size ? base_.bytes : nullptr);
+            resolution_.start(resolved_, imageUrls_[candidate.slot].bytes,
+                              base_.size ? base_.bytes : nullptr);
             work_ = Work::resolveImage;
             break;
         }
@@ -414,7 +426,9 @@ public:
         } while (offset < size);
         return true;
     }
-    bool finish() const { return !failed_ && !pending() && !depth_ && version_ && channels_==1 &&
-        yxml_eof(const_cast<yxml_t*>(&xml_))==YXML_OK; }
+    bool finish() const {
+        return !failed_ && !pending() && !depth_ && version_ && channels_ == 1 &&
+               yxml_eof(const_cast<yxml_t*>(&xml_)) == YXML_OK;
+    }
 };
 }

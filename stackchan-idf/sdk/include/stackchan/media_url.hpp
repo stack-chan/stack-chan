@@ -31,9 +31,9 @@ class UrlResolution {
     Result advance() {
         for (unsigned i = 0; i < 64 && phase_ != Phase::ready && phase_ != Phase::invalid; ++i)
             step();
-        return phase_ == Phase::ready ? Result::ready
-             : phase_ == Phase::invalid ? Result::invalid
-                                        : Result::pending;
+        return phase_ == Phase::ready     ? Result::ready
+               : phase_ == Phase::invalid ? Result::invalid
+                                          : Result::pending;
     }
 
   private:

@@ -43,6 +43,23 @@ both original slots before installing the guests with their roles swapped.
 Repeat with the port arguments reversed. Restore and verify
 each original host and MOD slot and confirm its boot record.
 
+On Windows, `tests/beacon_roundtrip_cores3.py` automates both directions and
+checks the playback counters for every greeting. The bundle directory contains
+`host.bin`, the matching `sdkconfig` and `partition-table.bin`, and the
+independently built `beacon_advertiser.scmod` and `beacon_scanner.scmod`.
+
+```powershell
+python tests/beacon_roundtrip_cores3.py --first COM12 --second COM6 --bundle $bundle --backup $newBackup
+```
+
+Choose a new backup directory outside the checkout. Both boards are backed up
+with Windows DPAPI before installation. When the roles swap, each device keeps
+its original active slot untouched. The script restores both devices on exit,
+checks the six flash regions and waits for the original MOD at its original
+generation. To resume recovery after interruption, supply the same ports and
+backup path with `--restore`. The mixer counters measure digital playback on
+each device. An acoustic measurement requires a microphone or a listener.
+
 ### CoreS3 results, 2026-12-01
 
 The COM6 advertiser and COM12 scanner ran the independently packaged guests on

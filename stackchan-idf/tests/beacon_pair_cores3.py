@@ -2,6 +2,7 @@
 
 import argparse
 import contextlib
+import re
 import time
 
 import serial
@@ -21,9 +22,29 @@ def open_console(stack, name):
     return console
 
 
-def pair(sender, receiver):
+def playback(console):
+    deadline = time.monotonic() + 20
+    pattern = (
+        r"ui-audio: gain=\d+ volume=\d+ submitted=(\d+) output=(\d+) underruns=(\d+) discarded=(\d+)"
+        r"|beacon: received major=\d+ minor=\d+"
+        r"|beacon-audio: (?:start|alloc) [\w= ]+"
+        r"|(?:i2s_common|i2s_std): [\w ():,-]+"
+    )
+    while True:
+        event = console.wait(pattern, max(0, deadline - time.monotonic()))
+        if not re.match(r"(?:beacon-audio|i2s_common|i2s_std):", event[0]):
+            break
+        print(f"{console.port.port} {event[0]}", flush=True)
+    if event[1] is None:
+        raise AssertionError(f"Unexpected repeated packet before greeting finished: {event[0]}")
+    submitted, output, underruns, discarded = map(int, event.groups())
+    return submitted, output, underruns, discarded
+
+
+def pair(sender, receiver, *, check_audio=False):
     if sender.casefold() == receiver.casefold():
         raise ValueError("Two distinct boards are required")
+    faults = []
     with contextlib.ExitStack() as stack:
         tx = open_console(stack, sender)
         rx = open_console(stack, receiver)
@@ -59,10 +80,22 @@ def pair(sender, receiver):
                 if time.monotonic() >= deadline:
                     raise AssertionError(f"Hello/Bye drawer never presented {panel[0]}")
             tx.send(f"tap 280 {22 + 44 * (command - 1)}")
+            if check_audio:
+                tx_audio = playback(tx)
             tx.wait(rf"beacon: published major={major} minor={command}\b", 20)
             packet = rx.wait(r"beacon: received major=(\d+) minor=(\d+)", 20)
             if (int(packet[1]), int(packet[2])) != (major, command):
                 raise AssertionError(f"Unexpected received packet {packet[0]}")
+            if check_audio:
+                rx_audio = playback(rx)
+                print(
+                    f"greeting major={major} minor={command} submitted/output/underruns/discarded "
+                    f"{sender}={tx_audio} {receiver}={rx_audio}",
+                    flush=True,
+                )
+                for port, stats in ((sender, tx_audio), (receiver, rx_audio)):
+                    if not (stats[0] and stats[1]) or stats[2] or stats[3]:
+                        faults.append((port, major, command, stats))
             try:
                 duplicate = rx.wait(r"beacon: received major=(\d+) minor=(\d+)", 2)
             except TimeoutError:
@@ -70,11 +103,14 @@ def pair(sender, receiver):
             else:
                 raise AssertionError(f"Unexpected repeat {duplicate[0]}")
             print(f"{sender} -> {receiver} major={major} minor={command}", flush=True)
+    return faults
 
 
 if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--sender", required=True)
     cli.add_argument("--receiver", required=True)
+    cli.add_argument("--check-audio", action="store_true")
     args = cli.parse_args()
-    pair(args.sender, args.receiver)
+    if faults := pair(args.sender, args.receiver, check_audio=args.check_audio):
+        raise AssertionError(f"Greeting playback faults: {faults}")

@@ -75,6 +75,8 @@ jobs:
         working-directory: stackchan-idf
         run: |
           apt-get install -y --no-install-recommends clang lld
+          source "$IDF_PATH/export.sh"
+          export PATH="/usr/lib/llvm-18/bin:$PATH"
           cmake --build build/quality/native --target websocket_probe installed_mod_test --parallel 4
           ctest --test-dir build/quality/native --output-on-failure \
             -R '^(websocket-connections|installed-websocket-lifecycle)$'

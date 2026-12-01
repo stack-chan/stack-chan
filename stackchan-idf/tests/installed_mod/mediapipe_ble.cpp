@@ -1,7 +1,7 @@
-#include "../../sdk/include/stackchan/hand_pose_abi.h"
-#include "../../sdk/include/stackchan/mod_abi.h"
-#include "../../sdk/include/stackchan/peer_abi.h"
+#include "stackchan/hand_pose_abi.h"
+#include "stackchan/mod_abi.h"
 #include "stackchan/mod_loader.hpp"
+#include "stackchan/peer_abi.h"
 #include <cassert>
 #include <cmath>
 #include <cstdio>

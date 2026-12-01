@@ -20,9 +20,28 @@ with tempfile.TemporaryDirectory() as tmp:
     subprocess.run([args.ffmpeg, "-hide_banner", "-loglevel", "error", "-i", str(mp3),
                     "-af", "pan=mono|c0=0.5*c0+0.5*c1", "-f", "s16le", str(reference)], check=True)
     exe = work / "player"
-    subprocess.run([args.compiler, "-std=c++17", "-O2", "-I", root / ".dr_libs", "-I", root / "main",
-                    "-I", root / "sdk/include", root / "main/stackchan_mp3.cpp",
-                    Path(__file__).with_name("player.cpp"), "-o", exe], check=True)
+    subprocess.run(
+        [
+            args.compiler,
+            "-std=c++17",
+            "-O2",
+            "-I",
+            root / ".dr_libs",
+            "-I",
+            root / "main",
+            "-I",
+            root.parent / "abi/include",
+            "-I",
+            root.parent / "core/include",
+            "-I",
+            root / "sdk/core/include",
+            root / "main/stackchan_mp3.cpp",
+            Path(__file__).with_name("player.cpp"),
+            "-o",
+            exe,
+        ],
+        check=True,
+    )
     subprocess.run([exe, mp3, output], check=True)
     expected, played = array.array("h"), array.array("h")
     expected.frombytes(reference.read_bytes())

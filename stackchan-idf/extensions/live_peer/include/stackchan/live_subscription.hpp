@@ -1,5 +1,5 @@
 #pragma once
-#include "../../../../sdk/include/stackchan/live_abi.h"
+#include "stackchan/live_abi.h"
 #include <cJSON.h>
 #include <cstring>
 

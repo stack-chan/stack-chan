@@ -11,7 +11,7 @@ endif()
 
 add_executable(smoke_guest_test wasm3_test.cpp "${root}/components/mod_loader/mod_loader.cpp")
 target_compile_features(smoke_guest_test PRIVATE cxx_std_17)
-target_include_directories(smoke_guest_test PRIVATE "${root}/components/mod_loader/include" "${root}/.wasm3/source")
+target_include_directories(smoke_guest_test PRIVATE "${root}/../abi/include" "${root}/components/mod_loader/include" "${root}/.wasm3/source")
 target_link_libraries(smoke_guest_test PRIVATE m3)
 if(MSVC)
     target_compile_options(smoke_guest_test PRIVATE /UNDEBUG)

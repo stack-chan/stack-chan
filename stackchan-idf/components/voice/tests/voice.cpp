@@ -1,4 +1,4 @@
-#include "stackchan/voice.hpp"
+#include "stackchan/audio_runtime.hpp"
 
 #include "../capture_sequence.hpp"
 

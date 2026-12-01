@@ -26,8 +26,25 @@ with tempfile.TemporaryDirectory() as tmp:
     asm.write_text('.section .rodata\n.global _binary_balloon_bin_start\n_binary_balloon_bin_start:\n'
                    f'.incbin "{root/"balloon.bin"}"\n.section .note.GNU-stack,"",@progbits\n')
     exe = tmp/"balloon"
-    subprocess.run(["g++","-std=c++17","-Wall","-Wextra","-O2","-I",root/"include",
-                    root/"balloon.cpp",root/"tests/balloon.cpp",asm,"-o",exe],check=True)
+    subprocess.run(
+        [
+            "g++",
+            "-std=c++17",
+            "-Wall",
+            "-Wextra",
+            "-O2",
+            "-I",
+            root / "include",
+            "-I",
+            repo / "abi/include",
+            root / "balloon.cpp",
+            root / "tests/balloon.cpp",
+            asm,
+            "-o",
+            exe,
+        ],
+        check=True,
+    )
     output=tmp/"frame.raw"
     subprocess.run([exe,output],check=True)
     image=struct.unpack("<76800H",output.read_bytes())

@@ -1,10 +1,11 @@
 #include "../../../host/runtime/chat_audioio_fragments.hpp"
 #include "../../../host/runtime/chat_audioio_wire.hpp"
 #include "../../../host/runtime/websocket_fifo.hpp"
-#include "../../sdk/include/stackchan/balloon_abi.h"
-#include "../../sdk/include/stackchan/drawer_abi.h"
-#include "../../sdk/include/stackchan/preference_abi.h"
+#include "stackchan/balloon_abi.h"
+#include "stackchan/drawer_abi.h"
+#include "stackchan/http_auth_abi.h"
 #include "stackchan/mod_loader.hpp"
+#include "stackchan/preference_abi.h"
 #include <array>
 #include <cassert>
 #include <cstdio>

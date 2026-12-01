@@ -41,9 +41,28 @@ with tempfile.TemporaryDirectory() as temporary:
             f'.incbin "{(root / "face_masks.bin").as_posix()}"\n'
             '.section .note.GNU-stack,"",@progbits\n'
         )
+    abi = repo / "abi/include"
     faces = directory / "faces.exe"
-    subprocess.run(["g++", "-std=c++17", "-Wall", "-Wextra", "-Werror", "-I",root/"include",
-                    root/"expression.cpp", root/"face_design.cpp", root/"tests/faces.cpp", asm, "-o", faces], check=True)
+    subprocess.run(
+        [
+            "g++",
+            "-std=c++17",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-I",
+            root / "include",
+            "-I",
+            abi,
+            root / "expression.cpp",
+            root / "face_design.cpp",
+            root / "tests/faces.cpp",
+            asm,
+            "-o",
+            faces,
+        ],
+        check=True,
+    )
     avatar = directory / "avatar.rgb565"
     subprocess.run([faces, avatar], check=True)
     expected = array("H", [0]) * (320*240)
@@ -65,12 +84,49 @@ with tempfile.TemporaryDirectory() as temporary:
     if expected.tobytes() != avatar.read_bytes():
         raise AssertionError("Stackchan demo avatar differs from the authored happy pack")
     drawer = directory / "drawer.exe"
-    subprocess.run(["g++", "-std=c++17", "-Wall", "-Wextra", "-Werror", "-I",root/"include",
-                    root/"expression.cpp", root/"drawer_model.cpp", root/"localization.cpp", root/"mini_canvas.cpp", root/"tests/drawer.cpp", asm, "-o", drawer], check=True)
+    subprocess.run(
+        [
+            "g++",
+            "-std=c++17",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-I",
+            root / "include",
+            "-I",
+            abi,
+            root / "expression.cpp",
+            root / "drawer_model.cpp",
+            root / "localization.cpp",
+            root / "mini_canvas.cpp",
+            root / "tests/drawer.cpp",
+            asm,
+            "-o",
+            drawer,
+        ],
+        check=True,
+    )
     subprocess.run([drawer], check=True)
     exe = directory / "render.exe"
-    subprocess.run(["g++", "-std=c++17", "-Wall", "-Wextra", "-Werror", "-I",root/"include",
-                    root/"expression.cpp", root/"tests/render.cpp", asm, "-o", exe],check=True)
+    subprocess.run(
+        [
+            "g++",
+            "-std=c++17",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-I",
+            root / "include",
+            "-I",
+            abi,
+            root / "expression.cpp",
+            root / "tests/render.cpp",
+            asm,
+            "-o",
+            exe,
+        ],
+        check=True,
+    )
     subprocess.run([exe],check=True)
     actual = directory / "bongos.rgb565"
     subprocess.run([exe, actual],check=True)

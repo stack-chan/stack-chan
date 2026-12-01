@@ -1,7 +1,7 @@
 #pragma once
-#include "../../stackchan-idf/sdk/include/stackchan/mod_abi.h"
-#include "../../stackchan-idf/sdk/include/stackchan/rs30x_abi.h"
+#include "stackchan/mod_abi.h"
 #include "stackchan/robot_io.hpp"
+#include "stackchan/rs30x_abi.h"
 #include <cmath>
 #include <cstring>
 

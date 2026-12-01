@@ -1,6 +1,6 @@
 #pragma once
 
-#include "stackchan/voice.hpp"
+#include "stackchan/audio_runtime.hpp"
 
 namespace stackchan::voice {
 

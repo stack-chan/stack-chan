@@ -1,7 +1,7 @@
 #pragma once
-#include "../../sdk/include/stackchan/mod_abi.h"
-#include "../../sdk/include/stackchan/opus_abi.h"
 #include "stackchan/live_opus.hpp"
+#include "stackchan/mod_abi.h"
+#include "stackchan/opus_abi.h"
 #include <cstring>
 #include <esp_heap_caps.h>
 #include <new>

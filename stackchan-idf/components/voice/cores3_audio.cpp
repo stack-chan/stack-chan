@@ -1,6 +1,6 @@
 #include "stackchan/cores3_audio.hpp"
 
-#include "../../sdk/include/stackchan/volume.hpp"
+#include "stackchan/volume.hpp"
 #include <M5Unified.h>
 #include <esp_log.h>
 #include <esp_timer.h>

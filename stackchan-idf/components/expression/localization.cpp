@@ -1,6 +1,6 @@
 #include "stackchan/localization.hpp"
-#include "../../sdk/include/stackchan/localization_abi.h"
-#include "../../sdk/include/stackchan/mod_abi.h"
+#include "stackchan/localization_abi.h"
+#include "stackchan/mod_abi.h"
 #include <algorithm>
 #include <array>
 #include <charconv>

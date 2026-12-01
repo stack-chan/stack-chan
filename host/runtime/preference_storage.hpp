@@ -1,9 +1,9 @@
 #pragma once
-#include "../../stackchan-idf/sdk/include/stackchan/mod_abi.h"
-#include "../../stackchan-idf/sdk/include/stackchan/preference_abi.h"
-#include "../../stackchan-idf/sdk/include/stackchan/volume.hpp"
 #include "json_string.hpp"
 #include "preference_receiver.hpp"
+#include "stackchan/mod_abi.h"
+#include "stackchan/preference_abi.h"
+#include "stackchan/volume.hpp"
 
 namespace stackchan::preferences {
 template <size_t Capacity> class Storage {

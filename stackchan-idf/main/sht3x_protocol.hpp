@@ -1,5 +1,5 @@
 #pragma once
-#include "../sdk/include/stackchan/units_abi.h"
+#include "stackchan/units_abi.h"
 namespace stackchan::unit {
 inline bool shtChecksum(const uint8_t* p) {
     uint8_t crc=0xff;

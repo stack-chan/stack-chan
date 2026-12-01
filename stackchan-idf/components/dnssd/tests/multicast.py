@@ -41,6 +41,8 @@ if __name__ == "__main__":
                 "-pthread",
                 "-I",
                 RUNTIME,
+                "-I",
+                RUNTIME.parents[1] / "abi/include",
                 RUNTIME / "dnssd/service.cpp",
                 "-I",
                 RUNTIME.parent / "targets/esp_idf",

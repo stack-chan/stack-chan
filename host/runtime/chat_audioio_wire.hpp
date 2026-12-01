@@ -1,7 +1,7 @@
 #pragma once
-#include "../../stackchan-idf/sdk/include/stackchan/chat_audioio_abi.h"
-#include "../../stackchan-idf/sdk/include/stackchan/websocket_abi.h"
-#include "responses_text.hpp"
+#include "responses_text_host.hpp"
+#include "stackchan/chat_audioio_abi.h"
+#include "stackchan/websocket_abi.h"
 #include <cstring>
 #include <string_view>
 

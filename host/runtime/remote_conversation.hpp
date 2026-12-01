@@ -2,8 +2,8 @@
 #include "../../core/conversation/approval_queue.hpp"
 #include "../../core/conversation/remote_session.hpp"
 #include "../../stackchan-idf/components/usb_audio/include/stackchan/usb_audio_wire.hpp"
-#include "../../stackchan-idf/sdk/include/stackchan/json_view.hpp"
 #include "json_string.hpp"
+#include "stackchan/json_view.hpp"
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>

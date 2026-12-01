@@ -1,6 +1,6 @@
-#include "../../sdk/include/stackchan/mod_abi.h"
-#include "../../sdk/include/stackchan/widget_abi.h"
+#include "stackchan/mod_abi.h"
 #include "stackchan/mod_loader.hpp"
+#include "stackchan/widget_abi.h"
 #include <cassert>
 #include <cstdio>
 #include <fstream>

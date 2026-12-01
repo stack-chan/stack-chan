@@ -10,19 +10,23 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 COMPONENTS = ROOT / "components"
 FLAGS = ["-std=c++17", "-pthread", "-Wall", "-Wextra", "-Werror", "-fno-exceptions", "-fno-rtti"]
-INCLUDES = [f"-I{path}" for path in sorted(COMPONENTS.glob("*/include"))]
+INCLUDES = [
+    "-I../abi/include",
+    "-I../core/include",
+    *(f"-I{path}" for path in sorted(COMPONENTS.glob("*/include"))),
+]
 VOICE = COMPONENTS / "voice/voice.cpp"
 CASES = {
     "neck-targets": ["../core/motion/neck_trajectory.cpp", "../core/motion/tests/targets.cpp"],
     "sht3x": ["packages/unit_temperature/test.cpp"],
     "rfid-type2": ["packages/rfid/protocol_test.cpp"],
-    "unitv2-gaze": ["-Isdk/include", "packages/face_tracker/tracking_test.cpp"],
+    "unitv2-gaze": ["-Isdk/core/include", "packages/face_tracker/tracking_test.cpp"],
     "camera-pixels": ["packages/camera_check/pixels_test.cpp"],
     "input-gestures": ["packages/input_check/gestures_test.cpp"],
     "scservo-calibration-example": [
         "-Wno-attributes",
         "-Wno-missing-field-initializers",
-        "-Isdk/include",
+        "-Isdk/core/include",
         "packages/calibration/test.cpp",
         "packages/calibration/mod.cpp",
         "components/robot_io/servo_drivers.cpp",
@@ -31,7 +35,8 @@ CASES = {
     "http-server-listeners": [
         "-Wno-attributes",
         "-Wno-missing-field-initializers",
-        "-Isdk/include",
+        "-Isdk/core/include",
+        "-Isdk/providers/include",
         "-Itests/http_server/ports",
         "tests/http_server/service.cpp",
         "main/stackchan_mod_server.cpp",
@@ -47,7 +52,6 @@ CASES = {
     ],
     "robot-geometry": ["components/robot_io/tests/conversions.cpp"],
     "base-servo-calibration": [
-        "-Isdk/include",
         "-Icomponents/robot_io/tests/nvs_stub",
         "components/robot_io/base_servo_settings.cpp",
         "components/robot_io/base_servo_nvs.cpp",

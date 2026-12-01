@@ -1,6 +1,6 @@
-#include "../sdk/include/stackchan/mod_abi.h"
-#include "../sdk/include/stackchan/preference_abi.h"
-#include "../sdk/include/stackchan/timezone.hpp"
+#include "stackchan/mod_abi.h"
+#include "stackchan/preference_abi.h"
+#include "stackchan/timezone.hpp"
 #include "stackchan_clock_zone.hpp"
 #include <atomic>
 #include <cstring>

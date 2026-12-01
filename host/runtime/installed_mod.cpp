@@ -1,7 +1,7 @@
 #include "installed_mod.hpp"
-#include "../../stackchan-idf/sdk/include/stackchan/wakeword_abi.h"
 #include "gaze_tracking.hpp"
 #include "stackchan/balloon_model.hpp"
+#include "stackchan/wakeword_abi.h"
 #include "stackchan_camera.hpp"
 #include "stackchan_inputs.hpp"
 #include <cstdio>

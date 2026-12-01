@@ -1,11 +1,11 @@
 #include "stackchan_usb_dock.hpp"
-#include "stackchan_approval_view.hpp"
-#include "../../host/runtime/remote_conversation.hpp"
-#include "../sdk/include/stackchan/remote_session_abi.h"
-#include "stackchan/usb_audio_wire.hpp"
-#include "stackchan_usb_caption.hpp"
 #include "../../core/conversation/usb_mouth.hpp"
-#include "stackchan/voice.hpp"
+#include "../../host/runtime/remote_conversation.hpp"
+#include "stackchan/audio_runtime.hpp"
+#include "stackchan/remote_session_abi.h"
+#include "stackchan/usb_audio_wire.hpp"
+#include "stackchan_approval_view.hpp"
+#include "stackchan_usb_caption.hpp"
 #include <driver/usb_serial_jtag.h>
 #include <esp_heap_caps.h>
 #include <esp_log.h>

@@ -1,7 +1,7 @@
 #include "../../../host/runtime/websocket_messages.hpp"
-#include "../../sdk/include/stackchan/mod_abi.h"
-#include "../../sdk/include/stackchan/preference_abi.h"
+#include "stackchan/mod_abi.h"
 #include "stackchan/mod_loader.hpp"
+#include "stackchan/preference_abi.h"
 #include <algorithm>
 #include <cassert>
 #include <cstdio>

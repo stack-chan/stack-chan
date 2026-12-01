@@ -1,6 +1,6 @@
 #include "stackchan_stk_ble.hpp"
-#include "../../../stackchan-idf/sdk/include/stackchan/mod_abi.h"
-#include "../../../stackchan-idf/sdk/include/stackchan/stk_ble_abi.h"
+#include "stackchan/mod_abi.h"
+#include "stackchan/stk_ble_abi.h"
 #include "stackchan_nus.hpp"
 #include <cstring>
 #include <mutex>

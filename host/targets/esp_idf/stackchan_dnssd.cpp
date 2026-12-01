@@ -1,6 +1,6 @@
 #include "stackchan_dnssd.hpp"
-#include "../../../stackchan-idf/sdk/include/stackchan/mod_abi.h"
 #include "mdns_socket.hpp"
+#include "stackchan/mod_abi.h"
 #include <cstring>
 #include <esp_netif.h>
 #include <esp_random.h>

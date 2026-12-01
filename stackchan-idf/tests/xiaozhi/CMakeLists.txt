@@ -1,5 +1,5 @@
 add_executable(xiaozhi_wasm3 wasm.cpp "${root}/components/mod_loader/mod_loader.cpp")
-target_include_directories(xiaozhi_wasm3 PRIVATE "${root}/components/mod_loader/include" "${root}/.wasm3/source")
+target_include_directories(xiaozhi_wasm3 PRIVATE "${root}/../abi/include" "${root}/../core/include" "${root}/components/mod_loader/include" "${root}/.wasm3/source")
 target_compile_features(xiaozhi_wasm3 PRIVATE cxx_std_20)
 target_link_libraries(xiaozhi_wasm3 PRIVATE m3)
 if(MSVC)

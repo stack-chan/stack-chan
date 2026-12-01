@@ -1,9 +1,9 @@
 #pragma once
+#include "stackchan/balloon_abi.h"
 #include "stackchan/expression.hpp"
-#include "../../../../sdk/include/stackchan/balloon_abi.h"
 #include <array>
-#include <mutex>
 #include <cstddef>
+#include <mutex>
 
 namespace stackchan::expression {
 struct BalloonLine { uint16_t begin, end; int16_t y; };

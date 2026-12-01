@@ -1,11 +1,11 @@
 #include "stackchan_units.hpp"
 #include "sht3x_protocol.hpp"
-#include "../sdk/include/stackchan/mod_abi.h"
 #include "stackchan/board_bus.hpp"
+#include "stackchan/mod_abi.h"
 #include <M5Unified.h>
+#include <cstring>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
-#include <cstring>
 #include <mutex>
 
 namespace stackchan::unit {

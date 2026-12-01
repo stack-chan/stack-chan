@@ -1,5 +1,5 @@
 #pragma once
-#include "../../../../sdk/include/stackchan/timeline_abi.h"
+#include "stackchan/timeline_abi.h"
 #include <algorithm>
 #include <array>
 #include <cstdint>

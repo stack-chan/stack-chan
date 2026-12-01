@@ -1,6 +1,6 @@
 #pragma once
-#include "../sdk/include/stackchan/json_view.hpp"
-#include "../sdk/include/stackchan/server_abi.h"
+#include "stackchan/json_view.hpp"
+#include "stackchan/server_abi.h"
 #include <cstring>
 
 inline int32_t modServerJson(uint8_t* data, uint32_t size) {

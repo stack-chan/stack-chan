@@ -1,11 +1,11 @@
 #include "stackchan/live_host.hpp"
-#include "../../sdk/include/stackchan/live_abi.h"
-#include "../../sdk/include/stackchan/mod_abi.h"
+#include "stackchan/live_abi.h"
 #include "stackchan/live_conversation.hpp"
 #include "stackchan/live_delegations.hpp"
 #include "stackchan/live_duplex.hpp"
 #include "stackchan/live_opus.hpp"
 #include "stackchan/live_subscription.hpp"
+#include "stackchan/mod_abi.h"
 #include <algorithm>
 #include <atomic>
 #include <cJSON.h>

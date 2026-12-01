@@ -1,4 +1,3 @@
-#include "../../sdk/include/stackchan/wakeword_abi.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_rom_crc.h"
@@ -6,6 +5,7 @@
 #include "model-format.h"
 #include "model_path.h"
 #include "pcm-framer.h"
+#include "stackchan/wakeword_abi.h"
 #include <stdatomic.h>
 #include <stdlib.h>
 

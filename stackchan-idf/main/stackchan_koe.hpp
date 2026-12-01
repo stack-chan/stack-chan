@@ -1,7 +1,7 @@
 #pragma once
 #include "aq_synth.h"
-#include "../sdk/include/stackchan/koe_abi.h"
-#include "../sdk/include/stackchan/mod_abi.h"
+#include "stackchan/koe_abi.h"
+#include "stackchan/mod_abi.h"
 #include <cstring>
 
 int32_t stackchan_text_to_koe(const uint8_t* text, size_t size, uint8_t* koe, size_t capacity);

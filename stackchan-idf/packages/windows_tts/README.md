@@ -18,7 +18,7 @@ python packages/live_tts/server.py --bind $ip --directory $sessionDir --modes cl
 
 ## MOD から TTS を使う
 
-[WindowsTts](../../sdk/include/stackchan/windows_tts.hpp) は `voice::TTS` を実装する。MOD は `open` でセッションを作り、`write` に UTF-8 の文章を渡す。`endInput` が保留中の文章を `POST /synthesize` に送る。複数区間を順に扱う場合は `flush` の後でその区間の出力を読み切ってから次の文章を書く。セッションあたり一度に蓄積できる文章は 3,000 バイト。音声名は空、`default`、`Microsoft Haruka Desktop` を受け付ける。
+[WindowsTts](../../sdk/providers/include/stackchan/windows_tts.hpp) は `voice::TTS` を実装する。MOD は `open` でセッションを作り、`write` に UTF-8 の文章を渡す。`endInput` が保留中の文章を `POST /synthesize` に送る。複数区間を順に扱う場合は `flush` の後でその区間の出力を読み切ってから次の文章を書く。セッションあたり一度に蓄積できる文章は 3,000 バイト。音声名は空、`default`、`Microsoft Haruka Desktop` を受け付ける。
 
 サーバーは一つの HTTPS レスポンスから 16 kHz・モノラル・s16le の PCM を返す。`session.output().read` は読み出したサンプル数を返し、区間の終了は 0 で伝える。途中で発話を終了する際は `session.close()` で通信を閉じる。
 

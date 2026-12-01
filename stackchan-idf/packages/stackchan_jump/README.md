@@ -13,7 +13,7 @@ python3 tools/mod.py build packages/stackchan_jump/mod.cpp -o build/packages/sta
 ゲームの移植元は `firmware/mods/examples/mini_app_sample/miniapp.ts`。画像は同じサンプルの `assets/stack-chan.png` の上2段を32×32ピクセル単位で読み、透明色を持つ RGB565 に変換した。画像のライセンスは [LICENSE.mouse-follower](LICENSE.mouse-follower) を参照。
 
 ```sh
-g++ -std=c++17 -O2 -Wno-attributes -Isdk/include packages/stackchan_jump/test.cpp -o /tmp/test-jump
+g++ -std=c++17 -O2 -Wno-attributes -I../abi/include -Isdk/core/include packages/stackchan_jump/test.cpp -o /tmp/test-jump
 /tmp/test-jump
 ```
 

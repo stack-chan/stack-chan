@@ -190,6 +190,38 @@ class QualityGateTest(unittest.TestCase):
         self.assertIn("old_value   =    1", self.py.read_text())
         self.assertIn("return [1, 2]", self.py.read_text())
 
+    def test_abi_and_split_sdk_headers_are_checked_with_new_roots(self):
+        abi = self.repo / "abi/include/stackchan"
+        abi.mkdir(parents=True)
+        (abi / "base_abi.h").write_text(
+            "#pragma once\n#include <stdint.h>\nstruct sc_base { uint32_t v; };\n"
+        )
+        derived = abi / "derived_abi.h"
+        derived.write_text(
+            '#pragma once\n#include "base_abi.h"\nstruct sc_derived { struct sc_base b; };\n'
+        )
+        core = self.repo / "core/include/stackchan"
+        core.mkdir(parents=True)
+        (core / "val.hpp").write_text("#pragma once\ninline int val() { return 1; }\n")
+        sdk_core = self.root / "sdk/core/include/stackchan"
+        sdk_core.mkdir(parents=True)
+        (sdk_core / "mod.hpp").write_text(
+            '#pragma once\n#include "stackchan/derived_abi.h"\n#include "stackchan/val.hpp"\n'
+        )
+        provider = self.root / "sdk/providers/include/stackchan/provider.hpp"
+        provider.parent.mkdir(parents=True)
+        provider.write_text(
+            '#pragma once\n#include "stackchan/mod.hpp"\ninline int use_mod() { return val(); }\n'
+        )
+        result = self.gate("--only", "tidy")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        derived.write_text(
+            '#pragma once\n#include "base_abi.h"\nint bad() { return sizeof(sizeof(int)); }\n'
+        )
+        bad = self.gate("--only", "tidy")
+        self.assertNotEqual(bad.returncode, 0)
+        self.assertIn("bugprone-sizeof-expression", bad.stdout + bad.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

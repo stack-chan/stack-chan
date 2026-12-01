@@ -1,5 +1,5 @@
 #pragma once
-#include "../sdk/include/stackchan/server_abi.h"
+#include "stackchan/server_abi.h"
 #include <chrono>
 #include <cstdio>
 #include <cstring>

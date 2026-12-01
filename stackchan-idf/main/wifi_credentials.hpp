@@ -1,5 +1,5 @@
 #pragma once
-#include "wifi_setup.hpp"
+#include "wifi_setup_session.hpp"
 #include <nvs.h>
 #include <string>
 namespace stackchan::wifi {

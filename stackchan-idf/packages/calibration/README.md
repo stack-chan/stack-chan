@@ -31,7 +31,7 @@ register bus. Its save model records writes made during an explicit unlock. It v
 address, byte order, axis order, failure handling, persistence boundaries and drawer fallback.
 
 ```sh
-g++ -std=c++17 -Wno-attributes -I sdk/include -I components/robot_io/include \
+g++ -std=c++17 -Wno-attributes -I ../abi/include -I sdk/core/include -I components/robot_io/include \
   packages/calibration/test.cpp packages/calibration/mod.cpp components/robot_io/servo_drivers.cpp \
   ../core/motion/neck_trajectory.cpp -o /tmp/calibration-test
 /tmp/calibration-test

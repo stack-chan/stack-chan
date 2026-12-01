@@ -22,8 +22,9 @@ check() {
     local id=$1 source=$2 unwind=$3
     shift 3
     local rc=0
-    "$tool" "$project/tests/formal/$source" -I "$project/sdk/include" --std c++17 \
-        --unwind "$unwind" --timeout 100s "$@" > "$evidence/$id.log" 2>&1 || rc=$?
+    "$tool" "$project/tests/formal/$source" \
+        -I "$project/../abi/include" -I "$project/../core/include" -I "$project/sdk/core/include" \
+        --std c++17 --unwind "$unwind" --timeout 100s "$@" > "$evidence/$id.log" 2>&1 || rc=$?
     if [[ $rc == 0 ]] && grep -qx 'VERIFICATION SUCCESSFUL' "$evidence/$id.log"; then
         echo "PASS $id"
         return 0
@@ -46,7 +47,8 @@ case "${1:-check}" in
         check rfid rfid_write.cpp 34 || exit $?
         check screen screen_session.cpp 4 || exit $?
         check late-acquire scope.cpp 4 -DCHECK_LATE_ACQUIRE || status=$?
-        "${CXX:-c++}" -std=c++17 -Wno-attributes -I "$project/sdk/include" \
+        "${CXX:-c++}" -std=c++17 -Wno-attributes \
+            -I "$project/../abi/include" -I "$project/../core/include" -I "$project/sdk/core/include" \
             "$here/scope_native.cpp" -o "$evidence/scope-native"
         native=0
         "$evidence/scope-native" > "$evidence/native.log" 2>&1 || native=$?
@@ -62,9 +64,11 @@ case "${1:-check}" in
         scratch=$(mktemp -d)
         trap 'rm -rf -- "$scratch"' EXIT
         project=$scratch/stackchan-idf
-        mkdir -p "$project/packages/default_behavior" "$project/sdk" "$project/tests" "$project/main"
+        mkdir -p "$project/packages/default_behavior" "$project/sdk/core" "$project/tests" "$project/main"
         cp "$clean/main/main_event.hpp" "$project/main/"
-        cp -R "$clean/sdk/include" "$project/sdk/"
+        cp -R "$clean/../abi" "$scratch/"
+        cp -R "$clean/../core" "$scratch/"
+        cp -R "$clean/sdk/core/include" "$project/sdk/core/"
         mkdir -p "$scratch/host/drivers/rfid"
         cp "$clean/../host/drivers/rfid/type2.hpp" "$scratch/host/drivers/rfid/"
         cp -R "$here" "$project/tests/formal"
@@ -77,8 +81,8 @@ import sys
 root = Path(sys.argv[1])
 edits = [
     ("packages/default_behavior/volume_settings.hpp", "if (playing_)\n            ctx.audio.speaker.runtime.abortPlayback();", "ctx.audio.speaker.runtime.abortPlayback();"),
-    ("sdk/include/stackchan/mod.hpp", "if (status.isOk()) info.token = 0;", "info.token = 0;"),
-    ("sdk/include/stackchan/mod.hpp", "            cleanup(opened.value());", "            /* rollback omitted */"),
+    ("sdk/core/include/stackchan/mod.hpp", "if (status.isOk()) info.token = 0;", "info.token = 0;"),
+    ("sdk/core/include/stackchan/mod.hpp", "            cleanup(opened.value());", "            /* rollback omitted */"),
     ("../host/drivers/rfid/type2.hpp", "if (!tag.writePage(4, empty))", "if (false)"),
 ]
 for filename, old, new in edits:
@@ -101,7 +105,7 @@ PY
         expect_violation camera-control 'Failed close must retain' camera_frame.cpp 4
         expect_violation rollback-control '!second.live' scope.cpp 4
         for guard in before after; do
-            python3 - "$clean/sdk/include/stackchan/mod.hpp" "$project/sdk/include/stackchan/mod.hpp" "$guard" <<'PY'
+            python3 - "$clean/sdk/core/include/stackchan/mod.hpp" "$project/sdk/core/include/stackchan/mod.hpp" "$guard" <<'PY'
 from pathlib import Path
 import sys
 source, target = map(Path, sys.argv[1:3])

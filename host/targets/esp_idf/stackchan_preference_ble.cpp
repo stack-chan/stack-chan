@@ -1,9 +1,9 @@
 #include "stackchan_preference_ble.hpp"
-#include "../../../stackchan-idf/sdk/include/stackchan/preference_ble_abi.h"
 #include "../../runtime/setup_preferences.hpp"
 #include "esp_heap_caps.h"
 #include "esp_timer.h"
 #include "sdkconfig.h"
+#include "stackchan/preference_ble_abi.h"
 #include "stackchan_nus.hpp"
 #include <memory>
 #include <mutex>

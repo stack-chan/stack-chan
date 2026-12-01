@@ -1,7 +1,7 @@
 #pragma once
-#include "../sdk/include/stackchan/mod_abi.h"
-#include "../sdk/include/stackchan/scservo_abi.h"
+#include "stackchan/mod_abi.h"
 #include "stackchan/robot_io.hpp"
+#include "stackchan/scservo_abi.h"
 
 namespace stackchan {
 inline sc_status scsCalibration(robot_io::Motion& motion, sc_scs_request request, double (&values)[4]) {

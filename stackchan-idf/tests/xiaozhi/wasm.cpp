@@ -1,9 +1,9 @@
 #include "../../../host/runtime/websocket_fifo.hpp"
 #include "../../main/mod_server_json.hpp"
-#include "../../sdk/include/stackchan/mod_abi.h"
-#include "../../sdk/include/stackchan/opus_abi.h"
-#include "../../sdk/include/stackchan/websocket_abi.h"
+#include "stackchan/mod_abi.h"
 #include "stackchan/mod_loader.hpp"
+#include "stackchan/opus_abi.h"
+#include "stackchan/websocket_abi.h"
 #include <cassert>
 #include <cstring>
 #include <deque>

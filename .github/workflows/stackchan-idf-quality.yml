@@ -3,12 +3,14 @@ name: Stack-chan IDF quality
 on:
   push:
     paths:
+      - "abi/**"
       - "core/**"
       - "host/**"
       - "stackchan-idf/**"
       - ".github/workflows/stackchan-idf-quality.yml"
   pull_request:
     paths:
+      - "abi/**"
       - "core/**"
       - "host/**"
       - "stackchan-idf/**"

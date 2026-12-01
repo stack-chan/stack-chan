@@ -1,6 +1,6 @@
 #pragma once
-#include "../sdk/include/stackchan/media_url.hpp"
-#include "../sdk/include/stackchan/mod_abi.h"
+#include "stackchan/media_url.hpp"
+#include "stackchan/mod_abi.h"
 #include <cstdint>
 #include <memory>
 

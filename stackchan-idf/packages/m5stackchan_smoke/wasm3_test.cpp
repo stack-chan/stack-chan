@@ -1,4 +1,4 @@
-#include "../../sdk/include/stackchan/mod_abi.h"
+#include "stackchan/mod_abi.h"
 #include "stackchan/mod_loader.hpp"
 #include <cassert>
 #include <cstdio>

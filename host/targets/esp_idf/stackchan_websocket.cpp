@@ -1,8 +1,8 @@
 #include "stackchan_websocket.hpp"
-#include "../../../stackchan-idf/sdk/include/stackchan/mod_abi.h"
 #include "../../runtime/chat_audioio_fragments.hpp"
 #include "../../runtime/websocket_fifo.hpp"
 #include "../../runtime/websocket_messages.hpp"
+#include "stackchan/mod_abi.h"
 #include <esp_crt_bundle.h>
 #include <esp_heap_caps.h>
 #include <esp_websocket_client.h>

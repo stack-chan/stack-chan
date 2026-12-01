@@ -1,5 +1,5 @@
 #pragma once
-#include "../sdk/include/stackchan/mod_abi.h"
+#include "stackchan/mod_abi.h"
 
 namespace stackchan::board { class Board; }
 namespace stackchan::input {

@@ -15,6 +15,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 REPO = ROOT.parent
+ABI = REPO / "abi"
 CORE = REPO / "core"
 CORE_AVDS = CORE / "expression/avds"
 HOST = REPO / "host"
@@ -39,7 +40,7 @@ def paths(output):
 
 def selection(base, whole):
     prefix = ROOT.name + "/"
-    roots = (prefix, CORE.relative_to(REPO), HOST.relative_to(REPO))
+    roots = (prefix, ABI.relative_to(REPO), CORE.relative_to(REPO), HOST.relative_to(REPO))
     files = paths(git("ls-files", "-z", "--", *roots))
     untracked = set(paths(git("ls-files", "--others", "--exclude-standard", "-z", "--", *roots)))
     files.extend(untracked)
@@ -202,7 +203,7 @@ def is_hardware(path):
         return path.is_relative_to(HOST / "runtime") or path.is_relative_to(
             HOST / "targets/esp_idf"
         )
-    if path.is_relative_to(CORE):
+    if path.is_relative_to(ABI) or path.is_relative_to(CORE):
         return False
     rel = path.relative_to(ROOT)
     return path.is_relative_to(SOFTAP_FIXTURE) or (
@@ -321,7 +322,10 @@ def portable_command(path):
             "-mcpu=mvp",
             "-ffreestanding",
             "-fno-builtin",
-            "-Isdk/include",
+            "-I" + str(CORE / "include"),
+            "-I" + str(ABI / "include"),
+            "-Isdk/core/include",
+            "-Isdk/providers/include",
             '-DSTACKCHAN_PCM_ORIGIN="https://fixture.invalid"',
             '-DSTACKCHAN_MEDIA_URL="https://fixture.invalid/media"',
         ]
@@ -335,21 +339,47 @@ def portable_command(path):
             ROOT / "components/mod_loader/tests/esp",
             ROOT / ".wasm3/source",
             ROOT / ".dr_libs",
-            ROOT.parent / "firmware/vendor/stackchan-voice/include",
+            REPO / "firmware/vendor/stackchan-voice/include",
         ]
         components = sorted((ROOT / "components").glob("*/include"))
         if rel.parts[:2] == ("tests", "http_server"):
             paths.insert(0, ROOT / "tests/http_server/ports")
-        sdk = [ROOT / "sdk/include"]
-        paths += sdk + components if rel.parts[0] == "sdk" else components + sdk
+        shared = [CORE / "include", ABI / "include"]
+        sdk = [ROOT / "sdk/core/include", ROOT / "sdk/providers/include"]
+        include_sdk = rel.parts[0] in ("sdk", "tests", "packages") or "tests" in rel.parts
+        if rel.parts[0] == "sdk":
+            paths += shared + sdk + components
+        else:
+            paths += components + shared + (sdk if include_sdk else [])
         flags += ["-I" + str(p) for p in paths]
     return ROOT, flags
 
 
 def tidy_cpp(path, spans, tidy, database, native):
-    if path.is_relative_to(CORE) or path.is_relative_to(HOST / "drivers"):
+    if path.is_relative_to(ABI):
+        cwd, flags = (
+            path.parent,
+            [
+                "-std=c11",
+                "-x",
+                "c",
+                *host_target_flags(),
+                "-I" + str(ABI / "include"),
+            ],
+        )
+    elif path.is_relative_to(CORE) or path.is_relative_to(HOST / "drivers"):
         language, standard = ("c", "c11") if path.suffix in {".c", ".h"} else ("c++", "c++17")
-        cwd, flags = path.parent, ["-std=" + standard, "-x", language, *host_target_flags()]
+        cwd, flags = (
+            path.parent,
+            [
+                "-std=" + standard,
+                "-x",
+                language,
+                *host_target_flags(),
+                "-I" + str(CORE / "include"),
+                "-I" + str(ABI / "include"),
+            ],
+        )
         if path.is_relative_to(CORE_AVDS):
             flags.append("-I" + str(CORE_AVDS))
     elif is_hardware(path):
@@ -394,9 +424,12 @@ def tidy_cpp(path, spans, tidy, database, native):
         if path.suffix in HEADERS:
             wrapper = Path(folder) / "header.cpp"
             includes = [path]
-            sdk = ROOT / "sdk/include/stackchan"
-            if path.is_relative_to(sdk) and (sdk / "mod.hpp").is_file():
-                includes.insert(0, sdk / "mod.hpp")
+            sdk_mod = ROOT / "sdk/core/include/stackchan/mod.hpp"
+            if (
+                path.is_relative_to(ROOT / "sdk/core/include/stackchan")
+                or path.is_relative_to(ROOT / "sdk/providers/include/stackchan")
+            ) and sdk_mod.is_file():
+                includes.insert(0, sdk_mod)
             wrapper.write_text(
                 "".join("#include " + json.dumps(p.as_posix()) + "\n" for p in includes),
                 encoding="utf8",
@@ -487,6 +520,7 @@ def main():
             database.update(compilation_database(args.build_dir.resolve() / "softap"))
         needs_native = any(
             path.suffix not in HEADERS
+            and not path.is_relative_to(ABI)
             and not path.is_relative_to(CORE)
             and not is_guest(path)
             and not is_hardware(path)

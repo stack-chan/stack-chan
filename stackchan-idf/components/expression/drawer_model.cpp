@@ -1,6 +1,6 @@
 #include "stackchan/drawer_model.hpp"
-#include "../../sdk/include/stackchan/chat_audioio_abi.h"
 #include "drawer_glyph.hpp"
+#include "stackchan/chat_audioio_abi.h"
 #include "stackchan/round_rect.hpp"
 #include <algorithm>
 #include <cmath>

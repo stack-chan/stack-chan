@@ -1,6 +1,6 @@
 #pragma once
-#include "../sdk/include/stackchan/media_abi.h"
-#include "../sdk/include/stackchan/mod_abi.h"
+#include "stackchan/media_abi.h"
+#include "stackchan/mod_abi.h"
 #include <cstdint>
 
 class ModMp3 {

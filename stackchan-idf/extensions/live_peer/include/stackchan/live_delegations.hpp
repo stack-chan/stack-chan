@@ -1,6 +1,6 @@
 #pragma once
 #include "../../../../../host/runtime/json_string.hpp"
-#include "../../../../sdk/include/stackchan/live_abi.h"
+#include "stackchan/live_abi.h"
 #include <algorithm>
 #include <array>
 #include <cmath>

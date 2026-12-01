@@ -23,7 +23,7 @@ diff --git a/host/targets/esp_idf/stackchan_dnssd.cpp b/host/targets/esp_idf/sta
 @@ -1,12 +1,37 @@
  #include "stackchan_dnssd.hpp"
 +#include "../../../stackchan-idf/tests/mimic_pair/radio.hpp"
- #include "../../../stackchan-idf/sdk/include/stackchan/mod_abi.h"
+ #include "stackchan/mod_abi.h"
  #include "mdns_socket.hpp"
  #include <cstring>
  #include <esp_netif.h>

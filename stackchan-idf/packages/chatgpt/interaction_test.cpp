@@ -1,4 +1,4 @@
-#include "../../../host/runtime/responses_text.hpp"
+#include "../../../host/runtime/responses_text_host.hpp"
 #include "../../main/stackchan_koe.hpp"
 #include "stackchan/input_abi.h"
 #include "stackchan/koe_abi.h"

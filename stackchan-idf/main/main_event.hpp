@@ -1,6 +1,6 @@
 #pragma once
-#include "../sdk/include/stackchan/mod_abi.h"
-#include "../sdk/include/stackchan/widget_abi.h"
+#include "stackchan/mod_abi.h"
+#include "stackchan/widget_abi.h"
 
 namespace stackchan::ui {
 enum class MainEvent : uint8_t { unrelated, deliver, discard };

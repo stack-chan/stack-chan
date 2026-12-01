@@ -1,8 +1,8 @@
-#include "../../sdk/include/stackchan/timezone.hpp"
-#include "stackchan_face_button.hpp"
+#include "stackchan/timezone.hpp"
 #include "stackchan_approval_view.hpp"
-#include "stackchan_usb_caption.hpp"
+#include "stackchan_face_button.hpp"
 #include "stackchan_password_keys.hpp"
+#include "stackchan_usb_caption.hpp"
 #include "stackchan_widgets.hpp"
 #include "ui_font_samples.hpp"
 #include <algorithm>

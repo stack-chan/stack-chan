@@ -1,6 +1,6 @@
 #pragma once
-#include "../sdk/include/stackchan/mod_abi.h"
-#include "../sdk/include/stackchan/server_abi.h"
+#include "stackchan/mod_abi.h"
+#include "stackchan/server_abi.h"
 #include <chrono>
 #include <condition_variable>
 #include <cstring>

@@ -1,5 +1,5 @@
 #pragma once
-#include "../sdk/include/stackchan/boot_wifi_abi.h"
+#include "stackchan/boot_wifi_abi.h"
 #include <cstdint>
 
 namespace stackchan::wifi {

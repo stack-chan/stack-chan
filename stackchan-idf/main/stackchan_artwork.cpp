@@ -1,6 +1,6 @@
 #include "stackchan_artwork.hpp"
-#include "../sdk/include/stackchan/media_url.hpp"
 #include "stackchan/drawer_model.hpp"
+#include "stackchan/media_url.hpp"
 #include "thumbnail.hpp"
 #include <atomic>
 #include <cstring>

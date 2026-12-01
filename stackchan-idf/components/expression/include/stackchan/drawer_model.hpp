@@ -1,12 +1,12 @@
 #pragma once
-#include "../../../../sdk/include/stackchan/mod_abi.h"
-#include "../../../../sdk/include/stackchan/widget_abi.h"
 #include "stackchan/animation_timelines.hpp"
 #include "stackchan/drawer_items.hpp"
 #include "stackchan/expression.hpp"
 #include "stackchan/localization.hpp"
 #include "stackchan/mini_canvas.hpp"
+#include "stackchan/mod_abi.h"
 #include "stackchan/thumbnail_image.hpp"
+#include "stackchan/widget_abi.h"
 #include <array>
 #include <cstddef>
 #include <memory>

@@ -1,5 +1,6 @@
 #include "stackchan_mod_http.hpp"
 #include "http_deadline.hpp"
+#include "stackchan/http_auth_abi.h"
 #include <cstring>
 #include <esp_crt_bundle.h>
 #include <esp_http_client.h>

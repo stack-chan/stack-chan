@@ -1,6 +1,6 @@
 #pragma once
-#include "../../stackchan-idf/sdk/include/stackchan/mod_abi.h"
-#include "../../stackchan-idf/sdk/include/stackchan/sd_mods_abi.h"
+#include "stackchan/mod_abi.h"
+#include "stackchan/sd_mods_abi.h"
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>

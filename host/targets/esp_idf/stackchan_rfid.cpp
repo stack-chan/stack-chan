@@ -1,8 +1,8 @@
 #include "stackchan_rfid.hpp"
-#include "../../../stackchan-idf/sdk/include/stackchan/mod_abi.h"
 #include "../../drivers/rfid/st25r3916.hpp"
 #include "../../drivers/rfid/type2.hpp"
 #include "stackchan/board_bus.hpp"
+#include "stackchan/mod_abi.h"
 #include "stackchan_units.hpp"
 #include <M5Unified.h>
 #include <esp_log.h>

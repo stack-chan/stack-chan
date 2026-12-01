@@ -1,5 +1,5 @@
 #pragma once
-#include "stackchan/voice.hpp"
+#include "stackchan/audio_runtime.hpp"
 #include <algorithm>
 #include <atomic>
 #include <mutex>

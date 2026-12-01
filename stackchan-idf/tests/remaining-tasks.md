@@ -12,7 +12,7 @@
 | 首・サーボ | COM12のpitch静止値608が指令下限636より小さい。個体の中立位置と安全な可動域を確定し、うなずき、見回し、mimic_follow、歓声、smokeで実角度・トルク解除を確認。外部PWM、SCServo、RS30X、DYNAMIXELは各対象機で実配線・校正保存を確認。 |
 | 入力・LED | 頭部タッチ・スワイプ、向き・振動・タップ、物理A/B/C、頭部LEDの実発光を実操作で照合。照明の制御ACK・模擬ジェスチャー試験済み。 |
 | 外部センサー・タグ | カメラ映像を使ったMediaPipe BLE、実物のUnitV2とSHT3x、RFID実タグの検出・着脱・読み書きを確認。 |
-| SDK・画面の最終照合 | 対応表42件について公開I/F、所有資源、原版のレイアウト・状態色・操作差を照合。追加の顔定義と対象機の能力差は該当MODに記録。順序依存の解放やキャンセルは必要に応じESBMCで反例を確認。 |
+| SDK・画面の最終照合 | [#841](https://github.com/stack-chan/stack-chan/pull/841) で[42件のSDK契約索引](sdk-contracts.md)を追加し、[BLE設定受信のPC回帰試験](installed_mod/preference_receiver.cpp)で同じ接続IDで再接続しても前回の受信断片を引き継がないことを確認。PreferenceServer と DYNAMIXEL の終了経路は未確認。対応表42件について公開I/F、所有資源、原版のレイアウト・状態色・操作差を照合。追加の顔定義と対象機の能力差は該当MODに記録。順序依存の解放やキャンセルは必要に応じESBMCで反例を確認。 |
 
 完了済みの項目には、A/B起動・復旧、実SDからの導入・後片付け、3言語のlocalized_drawer、Drawer Timeline、顔・手・小物・エモーティコン、日本語吹き出し、k8x12、JUMPの操作試験がある。JUMPのピクセル照合は受け入れ条件から除外した。標準MODの起動Wi-Fiは `62a46ad8` で保存接続の失敗→Offline、一時2.4GHz接続のRetry→時刻同期→顔・DrawerまでCOM12で確認済み。
 ### COM12で完了した4件

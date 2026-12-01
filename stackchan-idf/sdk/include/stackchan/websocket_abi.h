@@ -52,3 +52,12 @@ struct sc_ws_worker_event {
 #define SC_WS_XIAOZHI_V1 0x50000000u
 #define SC_WS_XIAOZHI_HEADER_LIMIT 4608u
 #define SC_WS_CODEC_MASK 0xf0000000u
+
+#define SC_WS_CONNECTION_CALL 550u
+#define SC_WS_CONNECTION_LIMIT 2u
+
+/* Followed by the selected worker operation's original packet. OPEN takes
+   id=0 and returns a new id in place on success. */
+struct sc_ws_connection_call {
+    uint32_t id, operation;
+};

@@ -100,6 +100,7 @@ class Setup {
         return owner_;
     }
     bool owns(uint32_t id) const { return id && owner_ == id; }
+    bool active() const { return owner_ != 0; }
     bool close(uint32_t id) {
         if (!owns(id))
             return false;

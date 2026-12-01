@@ -12,6 +12,7 @@
 #include "stackchan_websocket.hpp"
 #include <driver/usb_serial_jtag.h>
 #include <esp_rom_sys.h>
+#include <esp_system.h>
 #include <freertos/FreeRTOS.h>
 
 void stackchan_wifi_close();
@@ -56,5 +57,8 @@ ModPlatform espIdfModPlatform() {
             stackchan::live::hostCall,
             [](uint32_t op, const uint8_t* data, uint32_t size) -> int32_t {
                 return stackchan_wake_call(op, data, size);
-            }, stackchan::ble::preferenceCall, stackchan::sd_mods::call};
+            },
+            stackchan::ble::preferenceCall,
+            stackchan::sd_mods::call,
+            esp_restart};
 }

@@ -33,7 +33,19 @@ enum Action : uint16_t {
 };
 // An 8-bit tag changes the guest instructions without shrinking the deployed package.
 // NOLINTNEXTLINE(performance-enum-size)
-enum class Screen : int32_t { none, splash, mods, preview, settings, languages, volume, timezones, wifi };
+enum class Screen : int32_t {
+    none,
+    splash,
+    mods,
+    preview,
+    settings,
+    languages,
+    volume,
+    timezones,
+    wifi,
+    network,
+    failure
+};
 constexpr DrawerButton buttons[3][12]{
     {
         {face, "toggleFace", "顔", ""},
@@ -105,6 +117,12 @@ uint32_t now{}, hideAt{}, previewAt{};
 unsigned faceIndex{}, emotionIndex{}, handIndex{}, colorIndex{};
 bool openSettings{}, restoreSplash{}, openMods{};
 StartupMenu startup;
+BootWifi bootWifi{};
+sc_boot_wifi_status bootReport{};
+bool choiceButtons{};
+bool interruptedBoot{};
+bool failedNetwork{}, restartRequested{}, recoveryManager{};
+uint32_t recoveryView{};
 bool speechVisible, lighting, booted, closing, switching;
 void setPair(unsigned mode) {
     colorIndex = mode;
@@ -182,6 +200,15 @@ Status selection(StackchanContext&, uint16_t action, Text value) {
 }
 Status beginBoot();
 Status splash();
+Status checkStartup(Status);
+void releaseChoice() {
+    recoveryView = 0;
+    if (choiceButtons && robot) {
+        robot->input.button.a.onEvent(nullptr);
+        robot->input.button.c.onEvent(nullptr);
+    }
+    choiceButtons = false;
+}
 void closed(void*) {
     auto previous = screen;
     screen = Screen::none;
@@ -191,9 +218,28 @@ void closed(void*) {
         volumeSettings.close(*robot);
     if (closing || switching || !robot)
         return;
+    if (previous == Screen::failure) {
+        robot->input.button.power.onEvent(nullptr);
+        interruptedBoot = true;
+        robot->lifecycle.cancelTimer();
+        return;
+    }
+    if (previous == Screen::network) {
+        interruptedBoot = true;
+        releaseChoice();
+        bootWifi.close();
+        robot->lifecycle.cancelTimer();
+        return;
+    }
 
     if (previous == Screen::mods) {
         SdMods::close();
+        if (recoveryManager) {
+            recoveryManager = false;
+            interruptedBoot = true;
+            robot->lifecycle.cancelTimer();
+            return;
+        }
         restoreSplash = !booted;
         schedule(booted ? 20 : 1);
     } else if (previous == Screen::wifi) {
@@ -218,7 +264,10 @@ Status managerPage();
 void drawStartup(void*, MainScreenHandle view) {
     if (view.session != mounted.session)
         return;
-    auto result = screen == Screen::splash ? startup.splash(view) : startup.manager(view);
+    auto result = screen == Screen::failure   ? startup.failure(view, failedNetwork)
+                  : screen == Screen::network ? startup.network(view, bootReport)
+                  : screen == Screen::splash  ? startup.splash(view)
+                                              : startup.manager(view);
     if (result.isOk())
         return;
     if (screen == Screen::mods && startup.page == StartupMenu::Page::installing) {
@@ -227,7 +276,9 @@ void drawStartup(void*, MainScreenHandle view) {
     } else if (screen == Screen::mods && startup.page == StartupMenu::Page::list) {
         startup.reset(StartupMenu::Page::cardError);
         managerPage();
-    } else
+    } else if (screen == Screen::network || screen == Screen::splash)
+        checkStartup(result);
+    else
         view.close();
 }
 void drawSettings(void*, MainScreenHandle view) {
@@ -257,12 +308,17 @@ Status show(Screen next, Text text) {
         hooks.onTap = settingsTap;
         hooks.onTimeout = drawSettings;
     }
-    if (next == Screen::splash || next == Screen::mods) {
+    if (next == Screen::splash || next == Screen::mods || next == Screen::network ||
+        next == Screen::failure) {
         hooks.onTap = startupTap;
         hooks.onTimeout = drawStartup;
-        if (next == Screen::mods)
+        if (next == Screen::mods || next == Screen::network)
             hooks.onPixelScroll = [](void*, MainScreenHandle view, int pixels) {
-                if (view.session == mounted.session)
+                if (view.session != mounted.session)
+                    return;
+                if (screen == Screen::network)
+                    startup.scrollHost(view, pixels);
+                else
                     startup.scroll(view, pixels);
             };
     }
@@ -391,6 +447,7 @@ void settingsTap(void*, MainScreenHandle view, WidgetHandle tapped) {
     }
 }
 Status splash() {
+    interruptedBoot = false;
     startup.reset(StartupMenu::Page::splash);
     auto result = show(Screen::splash, {});
     if (result.isOk())
@@ -408,10 +465,47 @@ Status enterManager() {
     auto result = managerPage();
     return booted && result.isOk() ? schedule(20) : result;
 }
+void restartStartup(MainScreenHandle view) {
+    if (restartRequested)
+        return;
+    restartRequested = true;
+    if (restartFrom(view).isErr())
+        restartRequested = false;
+}
+void failurePower(const InputEvent& e) {
+    if (!robot || closing || screen != Screen::failure || restartRequested || e.kind != SC_BUTTON ||
+        e.code != SC_BUTTON_POWER || !e.pressed)
+        return;
+    auto current = detail::read<uint32_t>(SC_MAIN_CURRENT);
+    if (current.isErr() || current.value() != mounted.session)
+        return;
+    startup.refresh();
+    if (managerPage().isOk()) {
+        recoveryManager = true;
+        robot->input.button.power.onEvent(nullptr);
+    }
+}
 void startupTap(void*, MainScreenHandle view, WidgetHandle target) {
     if (view.session != mounted.session || !target.id)
         return;
     using Page = StartupMenu::Page;
+    if (screen == Screen::failure) {
+        if (target.id == startup.right.id)
+            restartStartup(view);
+        return;
+    }
+    if (screen == Screen::network) {
+        if (view.session != recoveryView || !bootWifi.id)
+            return;
+        if (target.id != startup.left.id && target.id != startup.right.id)
+            return;
+        auto choice = target.id == startup.left.id ? bootWifi.retry() : bootWifi.offline();
+        if (choice.isOk()) {
+            releaseChoice();
+            schedule(1);
+        }
+        return;
+    }
     if (screen == Screen::splash) {
         if (target.id == startup.left.id)
             enterManager();
@@ -428,7 +522,9 @@ void startupTap(void*, MainScreenHandle view, WidgetHandle target) {
             startup.page == Page::writeFailed) {
             startup.refresh();
             managerPage();
-        } else
+        } else if (recoveryManager)
+            restartStartup(view);
+        else
             view.close();
         return;
     }
@@ -582,6 +678,58 @@ void input(const InputEvent& e) {
         buttonBits |= (1u << e.code);
 }
 unsigned initStep;
+void recoveryButton(const InputEvent& e) {
+    if (!robot || screen != Screen::network || !recoveryView || recoveryView != mounted.session ||
+        e.kind != SC_BUTTON || !e.pressed || int32_t(e.ticks - bootReport.observed_ms) <= 0)
+        return;
+    if (e.code == SC_BUTTON_A || e.code == SC_BUTTON_C) {
+        auto result = e.code == SC_BUTTON_A ? bootWifi.retry() : bootWifi.offline();
+        if (result.isOk()) {
+            releaseChoice();
+            schedule(1);
+        }
+    }
+}
+Status networkBoot() {
+    if (interruptedBoot)
+        return Status::ok({});
+    if (!bootWifi.id) {
+        auto open = BootWifi::open();
+        if (open.isErr())
+            return open.error() == SC_UNAVAILABLE || open.error() == SC_INVALID ? beginBoot()
+                                                                                : Status::err(open.error());
+        bootWifi = open.value();
+    }
+    sc_boot_wifi_status update{};
+    auto result = bootWifi.poll(update);
+    if (result.isErr())
+        return result;
+    if (update.state == SC_BOOT_WIFI_ONLINE || update.state == SC_BOOT_WIFI_SKIPPED) {
+        releaseChoice();
+        bootWifi.close();
+        return beginBoot();
+    }
+    if (screen != Screen::network || update.state != bootReport.state ||
+        update.attempt != bootReport.attempt) {
+        releaseChoice();
+        bootReport = update;
+        startup.reset(StartupMenu::Page::splash);
+        result = show(Screen::network, {});
+        if (result.isOk())
+            result = mounted.schedule(1);
+        if (result.isErr()) {
+            bootWifi.close();
+            return result;
+        }
+        if (update.state == SC_BOOT_WIFI_CHOICE) {
+            recoveryView = mounted.session;
+            choiceButtons = true;
+            robot->input.button.a.onEvent(recoveryButton);
+            robot->input.button.c.onEvent(recoveryButton);
+        }
+    }
+    return schedule(100);
+}
 Status beginBoot() {
     stopServingPreferences();
     if (booted)
@@ -685,7 +833,40 @@ using Task = void (*)(StackchanContext&);
 constexpr Task tasks[]{processPanel,  processButtons, processMessages,
                        processCamera, processMotion,  processAudio};
 
+Status checkStartup(Status result) {
+    if (result.isOk() || !robot || interruptedBoot || closing)
+        return result;
+    const auto generation = mounted.session;
+    auto current = detail::read<uint32_t>(SC_MAIN_CURRENT);
+    if (current.isErr() || current.value() != generation)
+        return Status::ok({});
+    failedNetwork = !booted;
+    releaseChoice();
+    bootWifi.close();
+    robot->lifecycle.cancelTimer();
+    if (booted) {
+        robot->ui.setDrawerButtons(nullptr, 0);
+        robot->input.touchPanel.unsubscribe(input);
+        robot->input.imu.close();
+        robot->input.button.a.onEvent(nullptr);
+        robot->input.button.b.onEvent(nullptr);
+        robot->input.button.c.onEvent(nullptr);
+        robot->input.button.power.onEvent(nullptr);
+        initStep = 0;
+    }
+    current = detail::read<uint32_t>(SC_MAIN_CURRENT);
+    if (current.isErr() || current.value() != generation)
+        return Status::ok({});
+    startup.reset(StartupMenu::Page::splash);
+    restartRequested = false;
+    auto page = show(Screen::failure, {});
+    if (page.isOk())
+        robot->input.button.power.onEvent(failurePower);
+    return page.isErr() ? page : mounted.schedule(1);
+}
 Status tick(StackchanContext& ctx) {
+    if (interruptedBoot || screen == Screen::failure || recoveryManager)
+        return Status::ok({});
     if (openMods) {
         openMods = false;
         return enterManager();
@@ -711,7 +892,7 @@ Status tick(StackchanContext& ctx) {
     if (!booted) {
         if (screen != Screen::settings && screen != Screen::languages && screen != Screen::volume &&
             screen != Screen::timezones && screen != Screen::wifi)
-            return beginBoot();
+            return checkStartup(networkBoot());
         if (!servingPreferences)
             return Status::ok({});
         auto update = preferenceBle::poll();
@@ -742,7 +923,7 @@ Status tick(StackchanContext& ctx) {
         return schedule(50);
     }
     if (initStep)
-        return initialize();
+        return checkStartup(initialize());
     now += 20;
     for (auto process : tasks)
         process(ctx);
@@ -750,6 +931,10 @@ Status tick(StackchanContext& ctx) {
 }
 Status close(StackchanContext& ctx) {
     closing = true;
+    if (screen == Screen::failure)
+        ctx.input.button.power.onEvent(nullptr);
+    releaseChoice();
+    bootWifi.close();
     stopServingPreferences();
     wifiSettings.close();
     releasePreview();

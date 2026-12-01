@@ -1,7 +1,10 @@
+#include "boot_wifi_session.hpp"
 #include "stackchan/context.hpp"
 #include "wifi_credentials.hpp"
+#include <ctime>
 #include <esp_event.h>
 #include <esp_log.h>
+#include <esp_netif_sntp.h>
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
 #include "wifi_fixture.hpp"
 #include <esp_mac.h>
@@ -24,6 +27,67 @@ class Station final : public Port {
     esp_netif_t* netif_{};
     Credentials desired_{};
     Setup setup_{*this};
+    BootSession bootChoice_;
+    bool awaitStart_{}, ownClock_{};
+    bool bootScanning_{};
+    unsigned scansLeft_{};
+    static bool clockReady() {
+        return !CONFIG_STACKCHAN_BOOT_SNTP_SERVER[0] || std::time(nullptr) > 1672722071;
+    }
+    void stopClock() {
+        if (ownClock_) {
+            esp_netif_sntp_deinit();
+            ownClock_ = false;
+        }
+    }
+    void bootAction(BootSession::Action action) {
+        using Action = BootSession::Action;
+        if (action == Action::none)
+            return;
+        auto now = esp_timer_get_time();
+        if (action == Action::connect) {
+            if (*network_ == NetworkState::connected)
+                action = bootChoice_.joined(now, clockReady());
+            else {
+                Credentials saved{};
+                awaitStart_ = true;
+                scansLeft_ = 3;
+                const bool started = Store::load(saved) == ESP_OK && !saved.empty() && route(saved);
+                wipe(&saved, sizeof(saved));
+                if (started)
+                    return;
+                action = bootChoice_.failed(now, SC_BOOT_WIFI_CONNECTION_ERROR);
+            }
+        }
+        if (action == Action::synchronize) {
+            esp_sntp_config_t config = ESP_NETIF_SNTP_DEFAULT_CONFIG(CONFIG_STACKCHAN_BOOT_SNTP_SERVER);
+            auto err = esp_netif_sntp_init(&config);
+            ownClock_ = err == ESP_OK;
+            if (ownClock_ || err == ESP_ERR_INVALID_STATE)
+                return;
+            action = bootChoice_.failed(now, SC_BOOT_WIFI_CLOCK_ERROR);
+        }
+        if (action == Action::stop) {
+            stopClock();
+            awaitStart_ = true;
+            bootScanning_ = false;
+            route({});
+        }
+    }
+    void releaseBoot() {
+        if (!bootChoice_.active())
+            return;
+        const bool resume = bootChoice_.controlsRetry();
+        bootChoice_.close();
+        stopClock();
+        awaitStart_ = false;
+        if (resume) {
+            Credentials saved{};
+            if (Store::load(saved) == ESP_OK)
+                route(saved);
+            wipe(&saved, sizeof(saved));
+        }
+    }
     bool initialized_{}, driver_{}, started_{}, stopping_{}, scanWaiting_{}, scanActive_{}, scanCancelled_{};
     unsigned retryMs_{500};
     bool peerRadio_{};
@@ -36,6 +100,8 @@ class Station final : public Port {
 #endif
     int64_t trialDeadline_{};
     void retry() {
+        if (bootChoice_.controlsRetry())
+            return;
         if (!desired_.empty() && !stopping_) {
             esp_timer_stop(timer_);
             if (esp_timer_start_once(timer_, uint64_t(retryMs_) * 1000) != ESP_OK)
@@ -66,6 +132,8 @@ class Station final : public Port {
             timer.callback = [](void* p) {
                 auto& s = *static_cast<Station*>(p);
                 std::lock_guard guard(s.lock_);
+                if (s.bootChoice_.controlsRetry())
+                    return;
                 if (s.setup_.probing()) {
                     if (!s.stopping_ && s.trialDeadline_ && esp_timer_get_time() >= s.trialDeadline_)
                         s.setup_.lostCandidate();
@@ -105,7 +173,7 @@ class Station final : public Port {
             std::memcpy(config.sta.bssid, fixtureBssid_, sizeof(fixtureBssid_));
         }
 #endif
-        config.sta.failure_retry_cnt = 3;
+        config.sta.failure_retry_cnt = bootChoice_.controlsRetry() ? 0 : 3;
         const auto error = esp_wifi_set_config(WIFI_IF_STA, &config);
         wipe(&config, sizeof(config));
         started_ = error == ESP_OK && esp_wifi_start() == ESP_OK;
@@ -120,11 +188,19 @@ class Station final : public Port {
         scanActive_ = esp_wifi_scan_start(&options, false) == ESP_OK;
         return scanActive_;
     }
+    bool scanStored() {
+        wifi_scan_config_t scan{};
+        scan.ssid = reinterpret_cast<uint8_t*>(desired_.name);
+        --scansLeft_;
+        bootScanning_ = esp_wifi_scan_start(&scan, false) == ESP_OK;
+        return bootScanning_;
+    }
     void event(esp_event_base_t base, int32_t id, void* data) {
         std::lock_guard guard(lock_);
         if (!network_)
             return;
         if (base == WIFI_EVENT && id == WIFI_EVENT_STA_STOP) {
+            bootScanning_ = false;
             started_ = stopping_ = false;
             radioChanged_.notify_all();
             scanActive_ = scanCancelled_ = false;
@@ -137,6 +213,12 @@ class Station final : public Port {
         if (stopping_)
             return;
         if (base == WIFI_EVENT && id == WIFI_EVENT_STA_START) {
+            awaitStart_ = false;
+            if (bootChoice_.controlsRetry() && !desired_.empty() && scansLeft_) {
+                if (!scanStored())
+                    bootAction(bootChoice_.failed(esp_timer_get_time(), SC_BOOT_WIFI_CONNECTION_ERROR));
+                return;
+            }
             if (scanWaiting_) {
                 if (beginScan())
                     return;
@@ -149,10 +231,31 @@ class Station final : public Port {
                     trialDeadline_ = esp_timer_get_time() + 20000000;
                     if (err != ESP_OK || esp_timer_start_once(timer_, 20000000) != ESP_OK)
                         setup_.lostCandidate();
-                } else if (err != ESP_OK)
-                    retry();
+                } else if (err != ESP_OK) {
+                    if (bootChoice_.controlsRetry())
+                        bootAction(bootChoice_.failed(esp_timer_get_time(), SC_BOOT_WIFI_CONNECTION_ERROR));
+                    else
+                        retry();
+                }
             }
         } else if (base == WIFI_EVENT && id == WIFI_EVENT_SCAN_DONE) {
+            if (bootScanning_) {
+                bootScanning_ = false;
+                uint16_t count = 0;
+                auto ok = !static_cast<wifi_event_sta_scan_done_t*>(data)->status &&
+                          esp_wifi_scan_get_ap_num(&count) == ESP_OK;
+                esp_wifi_clear_ap_list();
+                if (ok && count && esp_wifi_connect() == ESP_OK) {
+                    bootChoice_.associating(esp_timer_get_time());
+                    return;
+                }
+                if (ok && !count && scansLeft_ && scanStored())
+                    return;
+                bootAction(bootChoice_.failed(esp_timer_get_time(), ok && !count
+                                                                        ? SC_BOOT_WIFI_NOT_FOUND
+                                                                        : SC_BOOT_WIFI_CONNECTION_ERROR));
+                return;
+            }
             if (!scanActive_)
                 return;
             scanActive_ = false;
@@ -185,10 +288,21 @@ class Station final : public Port {
             if (!desired_.empty() && *network_ != NetworkState::connected)
                 retry();
         } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED && !desired_.empty()) {
+            if (bootChoice_.controlsRetry() && (awaitStart_ || stopping_))
+                return;
             *network_ = NetworkState::connecting;
+            if (bootChoice_.controlsRetry()) {
+                const auto reason = static_cast<wifi_event_sta_disconnected_t*>(data)->reason;
+                bootAction(bootChoice_.failed(esp_timer_get_time(), reason == WIFI_REASON_NO_AP_FOUND
+                                                                        ? SC_BOOT_WIFI_NOT_FOUND
+                                                                        : SC_BOOT_WIFI_CONNECTION_ERROR));
+                return;
+            }
             if (!setup_.lostCandidate())
                 retry();
         } else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP && !desired_.empty()) {
+            if (bootChoice_.controlsRetry() && (awaitStart_ || stopping_))
+                return;
             wifi_ap_record_t ap{};
             if (esp_wifi_sta_get_ap_info(&ap) != ESP_OK ||
                 std::strncmp(reinterpret_cast<char*>(ap.ssid), desired_.name, 32))
@@ -199,6 +313,7 @@ class Station final : public Port {
             retryMs_ = 500;
             esp_timer_stop(timer_);
             setup_.arrived();
+            bootAction(bootChoice_.joined(esp_timer_get_time(), clockReady()));
         }
     }
     bool scan() override {
@@ -306,7 +421,46 @@ class Station final : public Port {
         if (size < sizeof(id))
             return SC_INVALID;
         std::memcpy(&id, data, sizeof(id));
+        if (op >= SC_BOOT_WIFI_OPEN && op <= SC_BOOT_WIFI_CLOSE) {
+            if (op == SC_BOOT_WIFI_OPEN && size == sizeof(id)) {
+                if (setup_.active() || bootChoice_.active())
+                    return SC_BUSY;
+                Credentials saved{};
+                auto err = Store::load(saved);
+                if (err == ESP_OK)
+                    id = bootChoice_.open(!saved.empty());
+                wipe(&saved, sizeof(saved));
+                if (err != ESP_OK)
+                    return SC_IO;
+                std::memcpy(data, &id, sizeof(id));
+                return SC_OK;
+            }
+            if (!bootChoice_.owns(id))
+                return SC_INVALID;
+            if (op == SC_BOOT_WIFI_READ && size == sizeof(sc_boot_wifi_status)) {
+                bootAction(bootChoice_.poll(esp_timer_get_time(), clockReady()));
+                auto report = bootChoice_.snapshot();
+                report.observed_ms = uint32_t(esp_timer_get_time() / 1000);
+                if (report.state == SC_BOOT_WIFI_CHOICE && report.reason == SC_BOOT_WIFI_CLOCK_ERROR)
+                    std::snprintf(report.server, sizeof(report.server), "%s",
+                                  CONFIG_STACKCHAN_BOOT_SNTP_SERVER);
+                std::memcpy(data, &report, sizeof(report));
+                return SC_OK;
+            }
+            if (size != sizeof(id))
+                return SC_INVALID;
+            if (op == SC_BOOT_WIFI_CLOSE) {
+                releaseBoot();
+                return SC_OK;
+            }
+            return (op == SC_BOOT_WIFI_RETRY || op == SC_BOOT_WIFI_OFFLINE) &&
+                           bootChoice_.choose(op == SC_BOOT_WIFI_RETRY)
+                       ? SC_OK
+                       : SC_INVALID;
+        }
         if (op == SC_WIFI_OPEN && size == sizeof(id)) {
+            if (bootChoice_.active())
+                return SC_BUSY;
             id = setup_.open();
             std::memcpy(data, &id, sizeof(id));
             return id ? SC_OK : SC_BUSY;
@@ -398,6 +552,7 @@ class Station final : public Port {
     void release() {
         std::lock_guard guard(lock_);
         setup_.closeOwner();
+        releaseBoot();
     }
 };
 Station station;

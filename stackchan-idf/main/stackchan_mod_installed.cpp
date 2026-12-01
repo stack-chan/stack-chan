@@ -5,6 +5,7 @@
 #include "../../host/runtime/responses_text.hpp"
 #include "../../host/runtime/rs30x_pan.hpp"
 #include "../sdk/include/stackchan/beacon_abi.h"
+#include "../sdk/include/stackchan/boot_wifi_abi.h"
 #include "../sdk/include/stackchan/dnssd_abi.h"
 #include "../sdk/include/stackchan/effect_abi.h"
 #include "../sdk/include/stackchan/hand_pose_abi.h"
@@ -12,11 +13,11 @@
 #include "../sdk/include/stackchan/localization_abi.h"
 #include "../sdk/include/stackchan/opus_abi.h"
 #include "../sdk/include/stackchan/peer_abi.h"
+#include "../sdk/include/stackchan/preference_ble_abi.h"
 #include "../sdk/include/stackchan/remote_session_abi.h"
 #include "../sdk/include/stackchan/rfid_abi.h"
 #include "../sdk/include/stackchan/sd_mods_abi.h"
 #include "../sdk/include/stackchan/stk_ble_abi.h"
-#include "../sdk/include/stackchan/preference_ble_abi.h"
 #include "../sdk/include/stackchan/temporary_motion_abi.h"
 #include "../sdk/include/stackchan/units_abi.h"
 #include "../sdk/include/stackchan/wakeword_abi.h"
@@ -388,6 +389,11 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
         return SC_OK;
 #ifdef ESP_PLATFORM
     case SC_WIFI_OPEN:
+    case SC_BOOT_WIFI_OPEN:
+    case SC_BOOT_WIFI_READ:
+    case SC_BOOT_WIFI_RETRY:
+    case SC_BOOT_WIFI_OFFLINE:
+    case SC_BOOT_WIFI_CLOSE:
     case SC_WIFI_READ:
     case SC_WIFI_ROW:
     case SC_WIFI_SCAN:
@@ -1048,6 +1054,7 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
         return SC_OK;
     }
     case SC_MAIN_CURRENT:
+    case SC_STARTUP_RESTART:
     case SC_MAIN_CLOSE:
     case SC_MAIN_SHOW_FACE:
     case SC_MAIN_OPEN:
@@ -1056,6 +1063,14 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
     case SC_MAIN_CANVAS:
     case SC_MAIN_SPRITE: {
         if (!ctx_.drawer) return SC_UNAVAILABLE;
+        if (op == SC_STARTUP_RESTART) {
+            if (!read(data, size, value) || !value || ctx_.drawer->currentMain() != value)
+                return SC_INVALID;
+            if (!platform_.restart)
+                return SC_UNAVAILABLE;
+            platform_.restart();
+            return SC_OK;
+        }
         if (op==SC_MAIN_CURRENT) {
             if (size!=sizeof(value)) return SC_INVALID;
             value=ctx_.drawer->currentMain();

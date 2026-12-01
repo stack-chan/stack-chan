@@ -48,6 +48,7 @@ def run(a):
             dev.detach()
             mod.boot_selection(a.port)
             raise
+        phy_refresh = False
         try:
             print("Installing fixture host and trial MOD", flush=True)
             preserve.install(dev, record, bundle, "trial", firmware, mod)
@@ -55,16 +56,36 @@ def run(a):
             if tuple(mod.boot_selection(a.port) or ()) != tuple(record["trial"]):
                 raise RuntimeError("The test MOD did not reach ready")
             print("Trial MOD ready", flush=True)
-            subprocess.run([sys.executable, *a.test, "--port", a.port], check=True)
+            child_env = os.environ.copy()
+            if a.check_wifi:
+                child_env["STACKCHAN_HIL_DEVICE_MAC"] = record["chip"]
+            subprocess.run([sys.executable, *a.test, "--port", a.port], check=True, env=child_env)
+            if a.check_wifi:
+                from mod_update_cores3 import wifi_settings
+
+                nvs = preserve.layout(dev, record, firmware)["nvs"]
+                before = preserve.dpapi((folder / "nvs.dpapi").read_bytes(), False)
+                after = dev.read(nvs.offset, nvs.size)
+                if wifi_settings(before) != wifi_settings(after):
+                    raise RuntimeError("Saved Wi-Fi settings changed during the exercise")
+                if before != after and a.nvs_parser_dir:
+                    from sd_card.install_cores3 import check_nvs
+
+                    sys.path.insert(0, str(a.nvs_parser_dir))
+                    check_nvs(before, after)
+                    phy_refresh = True
+                print("Saved Wi-Fi settings verified before restoration", flush=True)
         finally:
             print("Restoring and checking six flash regions", flush=True)
-            preserve.restore(dev, folder, firmware, mod)
+            preserve.restore(dev, folder, firmware, mod, settings_changed=phy_refresh)
 
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--port", required=True)
     p.add_argument("--baseline", type=Path)
+    p.add_argument("--check-wifi", action="store_true")
+    p.add_argument("--nvs-parser-dir", type=Path)
     for name in ("original-host", "original-mod", "table", "sdkconfig", "host", "package"):
         p.add_argument("--" + name, type=Path, required=True)
     p.add_argument("test", nargs=argparse.REMAINDER)

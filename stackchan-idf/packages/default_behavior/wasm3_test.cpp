@@ -7,6 +7,7 @@
 #include "../../sdk/include/stackchan/mod_abi.h"
 #include "../../sdk/include/stackchan/preference_abi.h"
 #include "../../sdk/include/stackchan/widget_abi.h"
+#include "stackchan/boot_wifi_abi.h"
 #include "stackchan/localization.hpp"
 #include "stackchan/mod_loader.hpp"
 #include "stackchan/preference_ble_abi.h"
@@ -24,6 +25,11 @@
 #include <string>
 #include <vector>
 struct Host {
+    bool bootReadError{};
+    bool behaviorStartError{};
+    unsigned restarts{};
+    sc_boot_wifi_status startupNet{0, SC_BOOT_WIFI_SKIPPED, 1, 0, 100, {}};
+    unsigned bootRetries{}, bootOfflines{}, bootCloses{};
     uint32_t session{}, serial{}, delay{}, mood{};
     bool head = true, camera = true;
     unsigned colors{}, rainbows{}, off{}, torque{}, reads{}, writes{}, inputEnabled{}, released{}, captures{},
@@ -59,6 +65,33 @@ struct Host {
         };
         auto text = [&] { return std::string(reinterpret_cast<const char*>(data), n); };
         switch (op) {
+        case SC_BOOT_WIFI_OPEN:
+            startupNet.handle = 99;
+            number(99);
+            break;
+        case SC_BOOT_WIFI_READ:
+            assert(get() == startupNet.handle);
+            if (bootReadError)
+                return SC_IO;
+            std::memcpy(data, &startupNet, sizeof(startupNet));
+            break;
+        case SC_BOOT_WIFI_RETRY:
+            ++bootRetries;
+            startupNet.state = SC_BOOT_WIFI_CONNECTING;
+            startupNet.attempt = 1;
+            break;
+        case SC_BOOT_WIFI_OFFLINE:
+            ++bootOfflines;
+            startupNet.state = SC_BOOT_WIFI_SKIPPED;
+            break;
+        case SC_BOOT_WIFI_CLOSE:
+            ++bootCloses;
+            startupNet.handle = 0;
+            break;
+        case SC_STARTUP_RESTART:
+            assert(get() && get() == session);
+            ++restarts;
+            break;
         case SC_WIFI_OPEN:
             wifi = {123, 1, SC_WIFI_IDLE, 0, 0};
             number(wifi.handle);
@@ -230,6 +263,12 @@ struct Host {
         case SC_LIGHT_PRESENT:
             number(head);
             break;
+        case SC_DRAWER_SET:
+            if (!n) {
+                items.clear();
+                actions.clear();
+            }
+            break;
         case SC_DRAWER_ADD: {
             auto& b = *reinterpret_cast<sc_drawer_button*>(data);
             assert(*b.label);
@@ -237,6 +276,8 @@ struct Host {
             break;
         }
         case SC_DRAWER_ITEM_ADD: {
+            if (behaviorStartError)
+                return SC_BUSY;
             sc_drawer_item item{};
             assert(n >= sizeof(item));
             std::memcpy(&item, data, sizeof(item));
@@ -428,7 +469,7 @@ struct Host {
     }
 };
 int main(int argc, char** argv) {
-    assert(argc == 2 || argc == 4);
+    assert(argc == 2 || argc == 3 || argc == 4 || (argc == 5 && std::string(argv[4]) == "--boot"));
     for (unsigned i = 0; i <= 100; ++i) {
         char value[5];
         auto size = stackchan::volume::format(i, value);
@@ -440,7 +481,7 @@ int main(int argc, char** argv) {
     std::vector<uint8_t> package{std::istreambuf_iterator<char>(file), {}};
     assert(package.size() > 20);
     Host h;
-    if (argc == 4)
+    if (argc >= 4)
         h.locale = unsigned(stackchan::expression::normalizeLocale(argv[3]));
     stackchan::mod_loader::Module mod;
     assert(mod.open(package.data() + 20, package.size() - 20, Host::call, &h));
@@ -499,6 +540,141 @@ int main(int argc, char** argv) {
         assert(n.parent && sc_widget_is_button(h.nodes.at(n.parent - 1).kind));
         run(SC_WIDGET_TAP_BASE + n.parent);
     };
+    auto save = [&](const char* name) {
+        std::ofstream frame(std::filesystem::path(argv[2]) / name, std::ios::binary);
+        frame.write(reinterpret_cast<const char*>(h.nodes.data()), h.nodes.size() * sizeof(sc_widget));
+        assert(frame.good());
+    };
+    if (argc == 5) {
+        h.startupNet.state = SC_BOOT_WIFI_CONNECTING;
+        ticks(1);
+        save("connecting");
+        h.startupNet.state = SC_BOOT_WIFI_CHOICE;
+        h.startupNet.reason = SC_BOOT_WIFI_NOT_FOUND;
+        ticks(1);
+        save("not-found");
+        for (const auto& n : h.nodes) {
+            if (sc_widget_is_button(n.kind) && std::string(n.text) == "retry") {
+                run(SC_WIDGET_TAP_BASE + n.id);
+                break;
+            }
+        }
+        ticks(1);
+        h.startupNet.state = SC_BOOT_WIFI_CHOICE;
+        h.startupNet.reason = SC_BOOT_WIFI_CLOCK_ERROR;
+        std::memcpy(h.startupNet.server, "fixture.invalid", sizeof("fixture.invalid"));
+        ticks(1);
+        save("clock");
+        h.bootReadError = true;
+        ticks(1);
+        save("startup-error");
+        return 0;
+    }
+    if (argc == 3) {
+        const bool detached = std::string(argv[2]) == "boot-wifi-detached";
+        const bool failed = std::string(argv[2]) == "startup-failure";
+        const bool behaviorFailed = std::string(argv[2]) == "startup-behavior-failure";
+        assert(detached || failed || behaviorFailed || std::string(argv[2]) == "boot-wifi");
+        h.startupNet.state = SC_BOOT_WIFI_CONNECTING;
+        ticks(1);
+        find("Connecting to Wi-Fi (1/3)");
+        if (failed || behaviorFailed) {
+            h.bootReadError = failed;
+            if (behaviorFailed) {
+                h.behaviorStartError = true;
+                h.startupNet.state = SC_BOOT_WIFI_ONLINE;
+            }
+            ticks(1);
+            find("Startup failed");
+            find(failed ? "Network connection" : "Behavior startup");
+            find("Error");
+            if (behaviorFailed) {
+                const auto lists = h.listCalls;
+                h.input = {SC_BUTTON, SC_BUTTON_POWER, 0, 0, 0, 1};
+                run(SC_INPUT_CHANGED);
+                ticks(1);
+                assert(h.listCalls == lists + 1);
+                button("<");
+                button("<");
+            } else {
+                button("Restart");
+                button("Restart");
+            }
+            assert(h.restarts == 1 && h.bootCloses == 1);
+            const auto owner = h.session;
+            h.session = ++h.serial;
+            run(SC_MAIN_CHANGED);
+            ticks(2);
+            assert(h.session != owner && h.restarts == 1);
+            return 0;
+        }
+        assert(std::none_of(h.nodes.begin(), h.nodes.end(),
+                            [](const auto& n) { return sc_widget_is_button(n.kind); }));
+        h.startupNet.attempt = 3;
+        ticks(1);
+        find("Connecting to Wi-Fi (3/3)");
+        h.startupNet.state = SC_BOOT_WIFI_CHOICE;
+        h.startupNet.reason = SC_BOOT_WIFI_NOT_FOUND;
+        ticks(1);
+        if (detached) {
+            const auto old = h.session;
+            auto retry = find("Retry");
+            h.session = ++h.serial;
+            assert(h.session != old);
+            run(SC_MAIN_CHANGED);
+            run(SC_WIDGET_TIMEOUT);
+            run(SC_WIDGET_TAP_BASE + retry.parent);
+            ticks(3);
+            assert(h.bootCloses == 1 && !h.bootRetries && !h.bootOfflines && h.session != old);
+            return 0;
+        }
+        button("Retry");
+        assert(h.bootRetries == 1 && !h.bootOfflines);
+        ticks(1);
+        find("Connecting to Wi-Fi (1/3)");
+        h.startupNet.state = SC_BOOT_WIFI_CHOICE;
+        h.startupNet.reason = SC_BOOT_WIFI_CLOCK_ERROR;
+        std::memcpy(h.startupNet.server, "fixture.invalid", sizeof("fixture.invalid"));
+        ticks(1);
+        find("fixture.invalid");
+        button("Retry");
+        ticks(1);
+        h.startupNet.state = SC_BOOT_WIFI_CHOICE;
+        std::string hostname;
+        for (char c = 'a'; c < 'e'; ++c) {
+            if (!hostname.empty())
+                hostname += '.';
+            hostname.append(62, c);
+        }
+        hostname.back() = 'z';
+        assert(hostname.size() < sizeof(h.startupNet.server));
+        std::copy_n(hostname.c_str(), hostname.size() + 1, h.startupNet.server);
+        ticks(1);
+        auto tailY = [&] {
+            for (const auto& n : h.nodes) {
+                const std::string text(n.text);
+                if (sc_widget_is_label(n.kind) && !text.empty() && text.back() == 'z')
+                    return n.bounds.y;
+            }
+            return int16_t(-100);
+        };
+        assert(tailY() == 72);
+        run(SC_WIDGET_PIXEL_SCROLL_ZERO + 110);
+        assert(tailY() == 60);
+        run(SC_WIDGET_PIXEL_SCROLL_ZERO - 110);
+        assert(tailY() == 72);
+        button("Retry");
+        ticks(1);
+        h.startupNet.state = SC_BOOT_WIFI_CHOICE;
+        h.startupNet.reason = SC_BOOT_WIFI_NOT_FOUND;
+        h.startupNet.server[0] = 0;
+        ticks(1);
+        find("Retry");
+        button("Offline");
+        ticks(1);
+        assert(h.bootOfflines == 1 && h.bootCloses == 1 && !h.session);
+        return 0;
+    }
     auto splashSettings = [&] {
         const char* titles[] = {"設定", "Settings", "设置"};
         auto settings = find(titles[h.locale]);
@@ -546,12 +722,6 @@ int main(int argc, char** argv) {
         assert(h.sdCloses == 1 && h.delay == 3000 && h.writesToSd == 2);
     }
     if (argc == 4) {
-        const std::filesystem::path output(argv[2]);
-        auto save = [&](const char* name) {
-            std::ofstream file(output / name, std::ios::binary);
-            file.write(reinterpret_cast<const char*>(h.nodes.data()), h.nodes.size() * sizeof(sc_widget));
-            assert(file.good());
-        };
         auto select = [&](const char* icon) {
             for (const auto& n : h.nodes) {
                 if (sc_widget_is_button(n.kind) && std::strcmp(n.text, icon) == 0) {

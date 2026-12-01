@@ -1,5 +1,6 @@
 #pragma once
 #include "settings_chrome.hpp"
+#include "stackchan/boot_wifi.hpp"
 #include "stackchan/sd_mods.hpp"
 
 namespace default_behavior {
@@ -18,6 +19,10 @@ struct StartupMenu : SettingsHeader {
     unsigned line{}, lineCount{};
     MessageBuffer<256> body{};
     MessageBuffer<96> caption{};
+    static constexpr unsigned textSlots = 7;
+    WidgetHandle textRows[textSlots]{};
+    unsigned paintRow{textSlots};
+    Text hostText{}, heading{};
     I18n strings{};
     static constexpr Translation fileTerms[]{
         {"mods.none", {"/mods にSCMODなし", "No SCMOD files in /mods", "/mods 中没有 SCMOD 文件"}},
@@ -25,7 +30,9 @@ struct StartupMenu : SettingsHeader {
     };
     void reset(Page next) {
         page = next;
-        step = line = 0;
+        step = line = lineCount = 0;
+        remaining = hostText = heading = {};
+        paintRow = textSlots;
         submitted = false;
         back = left = right = region = {};
         for (auto& row : rows)
@@ -81,6 +88,129 @@ struct StartupMenu : SettingsHeader {
         else
             s = action(v, n - 5, right, {164, 184, 148, 44}, "settings", "settings.title");
         return s.isErr() || step == 7 ? s : v.schedule(1);
+    }
+    Status failure(MainScreenHandle v, bool network) {
+        const unsigned n = step++;
+        Status result = Status::ok({});
+        if (!n)
+            result = node(v.screenBackground(0x1082));
+        else if (n == 1 || n == 2) {
+            Text key = n == 1    ? Text("splash.failed")
+                       : network ? Text("splash.phase.network")
+                                 : Text("splash.phase.behavior");
+            auto text = strings.localize(key, caption);
+            result = text.isErr()
+                         ? Status::err(text.error())
+                         : node(v.leftLabel({}, {12, int16_t(n == 1 ? 44 : 72), 296, 28}, text.value()));
+        } else if (n == 3)
+            result = node(v.leftLabel({}, {12, 100, 296, 28}, "Error", 0xbe19));
+        else if (n < 6)
+            result = action(v, n - 4, right, {104, 184, 112, 44}, "retry", "mods.restart");
+        return result.isErr() || step >= 6 ? result : v.schedule(1);
+    }
+    Text visibleHostLine(unsigned slot) const {
+        const unsigned index = unsigned(offset / 12) + slot;
+        if (!index)
+            return heading;
+        if (index > lineCount)
+            return {};
+        auto text = hostText;
+        for (unsigned i = 1; i < index; ++i)
+            nextLine(text);
+        return nextLine(text);
+    }
+    int16_t hostLineTop(unsigned slot) const { return int16_t(int(slot) * 12 - offset % 12); }
+    Status scrollHost(MainScreenHandle v, int pixels) {
+        if (lineCount < 6 || step < 14)
+            return Status::ok({});
+        const int maximum = int(lineCount + 1) * 12 - 72;
+        const int64_t wanted = int64_t(offset) + pixels;
+        const int next = wanted <= 0 ? 0 : wanted >= maximum ? maximum : int(wanted);
+        if (offset == next)
+            return Status::ok({});
+        offset = next;
+        paintRow = 0;
+        return v.schedule(1);
+    }
+    Status longHost(MainScreenHandle v) {
+        if (step >= 14) {
+            if (paintRow == textSlots)
+                return Status::ok({});
+            const auto slot = paintRow++;
+            auto r = v.setScrollChildTop(textRows[slot], hostLineTop(slot));
+            if (r.isOk())
+                r = v.setLabel(textRows[slot], visibleHostLine(slot));
+            return r.isErr() || paintRow == textSlots ? r : v.schedule(1);
+        }
+        const auto n = step++;
+        Status r = Status::ok({});
+        if (!n)
+            r = node(v.screenBackground(0x1082));
+        else if (n == 1)
+            r = node(v.brandLabel({}, {0, 12, 320, 42}, "Stack-chan[・＿・]"));
+        else if (n == 2)
+            r = assign(region, v.scrollRegion({}, {12, 54, 296, 72}, true));
+        else if (n < 3 + textSlots) {
+            const auto slot = n - 3;
+            r = assign(textRows[slot],
+                       v.leftLabel(region, {0, hostLineTop(slot), 296, 12}, visibleHostLine(slot), 0xbe19));
+        } else if (n < 12)
+            r = action(v, n - 10, left, {8, 184, 148, 44}, "retry", "splash.retry");
+        else
+            r = action(v, n - 12, right, {164, 184, 148, 44}, "offline", "splash.offline");
+        return r.isErr() || step == 14 ? r : v.schedule(1);
+    }
+    Status network(MainScreenHandle v, const sc_boot_wifi_status& state) {
+        const bool recovery = state.state == SC_BOOT_WIFI_CHOICE;
+        const bool server = recovery && state.server[0];
+        if (!step && server) {
+            unsigned bytes = 0;
+            while (bytes < sizeof(state.server) && state.server[bytes])
+                ++bytes;
+            remaining = {state.server, bytes};
+            hostText = remaining;
+            auto rest = remaining;
+            while (rest.size) {
+                nextLine(rest);
+                ++lineCount;
+            }
+            if (lineCount > 5) {
+                offset = 0;
+                const auto title = strings.localize("boot.timeSyncFailed", body);
+                if (title.isErr())
+                    return Status::err(title.error());
+                heading = title.value();
+            }
+        }
+        if (server && lineCount > 5)
+            return longHost(v);
+        const unsigned offset = 3 + lineCount;
+        const unsigned limit = recovery ? offset + 4 : 3;
+        if (step >= limit)
+            return Status::ok({});
+        auto n = step++;
+        Status s = Status::ok({});
+        if (n == 0)
+            s = node(v.screenBackground(0x1082));
+        else if (n == 1)
+            s = node(v.brandLabel({}, {0, int16_t(server ? 12 : 66), 320, 42}, "Stack-chan[・＿・]"));
+        else if (n == 2) {
+            Text key = !recovery                                  ? Text("splash.connecting")
+                       : state.reason == SC_BOOT_WIFI_CLOCK_ERROR ? Text("boot.timeSyncFailed")
+                       : state.reason == SC_BOOT_WIFI_NOT_FOUND   ? Text("boot.wifiNotFound")
+                                                                  : Text("boot.wifiFailed");
+            const LocalizationValue values[]{{"attempt", double(state.attempt)}, {"maxAttempts", 3.0}};
+            auto message = strings.localize(key, caption, values, recovery ? 0 : 2);
+            s = message.isErr() ? Status::err(message.error())
+                                : node(v.leftLabel({}, {12, int16_t(server ? 54 : 108), 296, 12},
+                                                   message.value(), 0xbe19));
+        } else if (server && n < offset) {
+            s = node(v.leftLabel({}, {12, int16_t(66 + 12 * line++), 296, 12}, nextLine(remaining), 0xbe19));
+        } else if (n < offset + 2)
+            s = action(v, n - offset, left, {8, 184, 148, 44}, "retry", "splash.retry");
+        else
+            s = action(v, n - offset - 2, right, {164, 184, 148, 44}, "offline", "splash.offline");
+        return s.isErr() || step == limit ? s : v.schedule(1);
     }
     // A sixth row is visible only within the last seven pixels; its caption is outside the viewport.
     unsigned firstPaint() const { return steps + 1 + rowCount + (rowCount == slots ? slots - 1 : rowCount); }

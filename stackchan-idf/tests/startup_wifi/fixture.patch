@@ -1,0 +1,137 @@
+diff --git a/stackchan-idf/main/CMakeLists.txt b/stackchan-idf/main/CMakeLists.txt
+index 3c86492..68da69a 100644
+--- a/stackchan-idf/main/CMakeLists.txt
++++ b/stackchan-idf/main/CMakeLists.txt
+@@ -14,2 +14,4 @@ target_sources(${COMPONENT_LIB} PRIVATE "../../host/targets/esp_idf/sd_mod_manag
+ idf_component_optional_requires(PRIVATE fatfs esp_driver_sdspi)
++idf_component_get_property(startup_fixture_lwip lwip COMPONENT_LIB)
++target_compile_definitions(${startup_fixture_lwip} PRIVATE SNTP_PORT=19123)
+ target_sources(${COMPONENT_LIB} PRIVATE "../../host/runtime/installed_mod.cpp" "../../host/targets/esp_idf/mod_platform.cpp" "../../host/targets/esp_idf/stackchan_peer.cpp" "../../host/targets/esp_idf/stackchan_dnssd.cpp")
+diff --git a/stackchan-idf/main/stackchan_mod.cpp b/stackchan-idf/main/stackchan_mod.cpp
+index f1592dc..1720f0c 100644
+--- a/stackchan-idf/main/stackchan_mod.cpp
++++ b/stackchan-idf/main/stackchan_mod.cpp
+@@ -45,2 +45,3 @@ using namespace stackchan;
+ void stackchan_wifi_fixture(bool);
++bool stackchan_boot_fixture_byte(uint8_t);
+ #endif
+@@ -75,3 +76,4 @@ void consoleTask(void*) {
+         for (int i = 0; i < n; ++i)
+-            if (parser.feed(bytes[i], command) && (modReady.load() || command.phase == TouchCommand::proof ||
++            if (!stackchan_boot_fixture_byte(uint8_t(bytes[i])) &&
++                parser.feed(bytes[i], command) && (modReady.load() || command.phase == TouchCommand::proof ||
+                                                    command.phase == TouchCommand::watch))
+diff --git a/stackchan-idf/main/stackchan_mod_network.cpp b/stackchan-idf/main/stackchan_mod_network.cpp
+index f722b51..e676fe5 100644
+--- a/stackchan-idf/main/stackchan_mod_network.cpp
++++ b/stackchan-idf/main/stackchan_mod_network.cpp
+@@ -30,2 +30,8 @@ class Station final : public Port {
+     BootSession bootChoice_;
++    Credentials temporary_{};
++    bool clockAtGateway_{};
++    char gateway_[16]{};
++    unsigned injectedAttempts_{};
++    int64_t injectAt_{};
++    uint32_t lastState_{UINT32_MAX}, lastAttempt_{};
+     bool awaitStart_{}, ownClock_{};
+@@ -33,4 +39,5 @@ class Station final : public Port {
+     unsigned scansLeft_{};
++    inline static std::atomic<bool> synced_{false};
+     static bool clockReady() {
+-        return !CONFIG_STACKCHAN_BOOT_SNTP_SERVER[0] || std::time(nullptr) > 1672722071;
++        return synced_.load() && std::time(nullptr) > 1672722071;
+     }
+@@ -48,2 +55,9 @@ class Station final : public Port {
+         if (action == Action::connect) {
++            if (injectedAttempts_ < 3) {
++                ++injectedAttempts_;
++                awaitStart_ = true;
++                route({});
++                injectAt_ = now + 700000;
++                return;
++            }
+             if (*network_ == NetworkState::connected)
+@@ -54,3 +68,4 @@ class Station final : public Port {
+                 scansLeft_ = 3;
+-                const bool started = Store::load(saved) == ESP_OK && !saved.empty() && route(saved);
++                const bool loaded = !temporary_.empty() || Store::load(saved) == ESP_OK;
++                const bool started = loaded && route(temporary_.empty() ? saved : temporary_);
+                 wipe(&saved, sizeof(saved));
+@@ -62,3 +77,14 @@ class Station final : public Port {
+         if (action == Action::synchronize) {
+-            esp_sntp_config_t config = ESP_NETIF_SNTP_DEFAULT_CONFIG(CONFIG_STACKCHAN_BOOT_SNTP_SERVER);
++            const char* peer = CONFIG_STACKCHAN_BOOT_SNTP_SERVER;
++            if (clockAtGateway_) {
++                esp_netif_ip_info_t info{};
++                if (esp_netif_get_ip_info(netif_, &info) != ESP_OK || !info.gw.addr ||
++                    !esp_ip4addr_ntoa(&info.gw, gateway_, sizeof(gateway_))) {
++                    bootAction(bootChoice_.failed(now, SC_BOOT_WIFI_CLOCK_ERROR));
++                    return;
++                }
++                peer = gateway_;
++            }
++            esp_sntp_config_t config = ESP_NETIF_SNTP_DEFAULT_CONFIG(peer);
++            config.sync_cb = [](timeval*) { synced_ = true; };
+             auto err = esp_netif_sntp_init(&config);
+@@ -77,2 +103,4 @@ class Station final : public Port {
+     void releaseBoot() {
++        wipe(&temporary_, sizeof(temporary_));
++        clockAtGateway_ = false;
+         if (!bootChoice_.active())
+@@ -440,4 +468,15 @@ class Station final : public Port {
+             if (op == SC_BOOT_WIFI_READ && size == sizeof(sc_boot_wifi_status)) {
++                if (injectAt_ && esp_timer_get_time() >= injectAt_) {
++                    injectAt_ = 0;
++                    bootAction(bootChoice_.failed(esp_timer_get_time(), SC_BOOT_WIFI_NOT_FOUND));
++                }
+                 bootAction(bootChoice_.poll(esp_timer_get_time(), clockReady()));
+                 auto report = bootChoice_.snapshot();
++                if (report.state != lastState_ || report.attempt != lastAttempt_) {
++                    ESP_LOGI("boot-wifi-proof", "state=%lu attempt=%lu injected=%u link=%u clock=%u",
++                             (unsigned long)report.state, (unsigned long)report.attempt, injectedAttempts_,
++                             unsigned(*network_ == NetworkState::connected), unsigned(clockReady()));
++                    lastState_ = report.state;
++                    lastAttempt_ = report.attempt;
++                }
+                 report.observed_ms = uint32_t(esp_timer_get_time() / 1000);
+@@ -525,2 +564,12 @@ class Station final : public Port {
+ #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
++    void useTemporary(const uint8_t* payload, unsigned name, unsigned password, bool gateway) {
++        std::lock_guard guard(lock_);
++        if (bootChoice_.snapshot().state != SC_BOOT_WIFI_CHOICE)
++            return;
++        wipe(&temporary_, sizeof(temporary_));
++        std::memcpy(temporary_.name, payload, name);
++        std::memcpy(temporary_.password, payload + name, password);
++        clockAtGateway_ = gateway;
++        ESP_LOGI("boot-wifi-proof", "volatile profile accepted");
++    }
+     void fixture(bool enabled) {
+@@ -577,2 +626,27 @@ void stackchan_wifi_close() {
+ #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
++bool stackchan_boot_fixture_byte(uint8_t byte) {
++    static int used = -1;
++    static bool gateway{};
++    static uint8_t frame[98]{};
++    if (used < 0) {
++        if (byte != 2 && byte != 3)
++            return false;
++        used = 0;
++        gateway = byte == 3;
++        return true;
++    }
++    frame[used++] = byte;
++    if (used >= 2) {
++        const unsigned n = frame[0], p = frame[1];
++        if (n && n <= 32 && p >= 8 && p <= 64) {
++            if (unsigned(used) < 2 + n + p)
++                return true;
++            if (!std::memchr(frame + 2, 0, n + p))
++                station.useTemporary(frame + 2, n, p, gateway);
++        }
++        stackchan::wifi::wipe(frame, sizeof(frame));
++        used = -1;
++    }
++    return true;
++}
+ void stackchan_wifi_fixture(bool enabled) {

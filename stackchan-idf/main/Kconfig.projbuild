@@ -1,4 +1,10 @@
 menu "Stack-chan Wi-Fi"
+    config STACKCHAN_BOOT_SNTP_SERVER
+        string "Startup clock server"
+        default "pool.ntp.org"
+        help
+            The interactive startup uses this server when the clock has not been set.
+            Leave empty to complete startup after the station obtains an address.
     config STACKCHAN_PEER_OFFLINE_CHANNEL
         int "ESP-NOW offline channel"
         range 1 13

@@ -1,4 +1,5 @@
 """HTTP contract checks for the public Podcast PC probe."""
+
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
@@ -41,8 +42,15 @@ class AudioRangeTest(unittest.TestCase):
                 base = f"http://127.0.0.1:{server.server_port}"
                 _, _, artwork = fetch(base + "/hop/full", 8)
                 self.assertTrue(artwork["hops"])
-                for path in ("/full", "/valid", "/hop/full", "/hop/offset", "/hop/end",
-                             "/hop/short", "/hop/long"):
+                for path in (
+                    "/full",
+                    "/valid",
+                    "/hop/full",
+                    "/hop/offset",
+                    "/hop/end",
+                    "/hop/short",
+                    "/hop/long",
+                ):
                     with self.subTest(path=path), self.assertRaises(ValueError):
                         fetch(base + path, 4, sample=True)
                 data, _, metadata = fetch(base + "/hop/valid", 4, sample=True)

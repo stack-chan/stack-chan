@@ -70,3 +70,11 @@ jobs:
             -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DSTACKCHAN_LVGL_SOURCE="$PWD/managed_components/lvgl__lvgl"
           cmake -S packages/podcast/tests -B build/quality/podcast -G Ninja -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
           python tools/quality.py --base "$QUALITY_BASE"
+
+      - name: Exercise WebSocket MODs with wasm3
+        working-directory: stackchan-idf
+        run: |
+          apt-get install -y --no-install-recommends clang lld
+          cmake --build build/quality/native --target websocket_probe installed_mod_test --parallel 4
+          ctest --test-dir build/quality/native --output-on-failure \
+            -R '^(websocket-connections|installed-websocket-lifecycle)$'

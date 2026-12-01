@@ -4,6 +4,10 @@
 #include <board/board.hpp>
 #include <board/si12t_touch.hpp>
 #include <M5Unified.h>
+#if CONFIG_STACKCHAN_TEST_INPUT_CAPTURE
+#include "esp_log.h"
+#include "esp_timer.h"
+#endif
 #include <array>
 #include <cstring>
 #include <mutex>
@@ -21,6 +25,9 @@ class Device final : public Port {
     MotionRecognizer motions_;
     std::array<sc_input_event, capacity> events_{};
     unsigned count_{}, head_{}, interests_{}, running_{SC_TOUCH_PANEL};
+#if CONFIG_STACKCHAN_TEST_INPUT_CAPTURE
+    bool capture_{};
+#endif
     bool wake_{}, powerDown_{};
     sc_input_counts counts_{};
     uint32_t nextPower_{}, nextPanel_{}, nextImu_{};
@@ -52,6 +59,11 @@ class Device final : public Port {
         sample_.count = config_.channels;
         for (unsigned i = 0; i < sample_.count; ++i)
             sample_.channels[i] = (registers[i / 4] >> (2 * (i % 4))) & 3;
+#if CONFIG_STACKCHAN_TEST_INPUT_CAPTURE
+        if (capture_)
+            ESP_LOGI("physical-input", "panel %u %u %u %u", unsigned(ticks), sample_.channels[0],
+                     sample_.channels[1], sample_.channels[2]);
+#endif
         append(gestures_.update(sample_, ticks));
     }
     bool sensitivity(unsigned type, unsigned level) {
@@ -77,6 +89,9 @@ public:
         sample_ = {};
         gestures_ = {};
         motions_ = {};
+#if CONFIG_STACKCHAN_TEST_INPUT_CAPTURE
+        capture_ = false;
+#endif
         running_ = SC_TOUCH_PANEL;
         interests_ = count_ = head_ = 0;
         wake_ = powerDown_ = false;
@@ -113,6 +128,10 @@ public:
             if (M5.Imu.getAccel(&x, &y, &z)) {
                 ++counts_.imu;
                 constexpr float gravity = 9.80665f;
+#if CONFIG_STACKCHAN_TEST_INPUT_CAPTURE
+                if (capture_)
+                    ESP_LOGI("physical-input", "imu %u %.9g %.9g %.9g", unsigned(ticks), x, y, z);
+#endif
                 append(motions_.update(z * gravity, x * gravity, y * gravity, ticks));
             }
         }
@@ -140,6 +159,36 @@ public:
         }
         std::lock_guard lock(mutex_);
         switch (op) {
+#if CONFIG_STACKCHAN_TEST_INPUT_CAPTURE
+        case SC_INPUT_TEST_CAPTURE: {
+            uint32_t enable;
+            if (size != sizeof(enable))
+                return SC_INVALID;
+            std::memcpy(&enable, data, size);
+            if (enable > 1)
+                return SC_INVALID;
+            capture_ = enable;
+            if (capture_) {
+                gestures_ = {};
+                motions_ = {};
+                forget(SC_TOUCH_PANEL);
+                forget(SC_IMU);
+            }
+            ESP_LOGI("physical-input", "%s", capture_ ? "begin" : "end");
+            return SC_OK;
+        }
+        case SC_INPUT_TEST_DELIVERED: {
+            if (!capture_ || size != sizeof(sc_input_event))
+                return SC_INVALID;
+            sc_input_event e;
+            std::memcpy(&e, data, size);
+            ESP_LOGI("physical-input", "event %u %u %u %u %u %u %d %d %u %lld", unsigned(e.ticks),
+                     unsigned(e.kind), unsigned(e.code), unsigned(e.has_tap), unsigned(e.duration_ms),
+                     unsigned(e.max_movement), int(e.tap_position), int(e.position), unsigned(e.intensity),
+                     (long long)(esp_timer_get_time() / 1000));
+            return SC_OK;
+        }
+#endif
         case SC_INPUT_TEST_COUNTS:
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
             if (size != sizeof(counts_)) return SC_INVALID;

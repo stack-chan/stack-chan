@@ -39,7 +39,14 @@ try {
   const wrapped = tick => (tick - 175) >>> 0
   check(retime(wrapped, wrapped))
   check(retime(wrapped, tick => tick + 2 ** 32 - 175))
-  console.log('9 capture regressions passed')
+  const epoch = 2 ** 32
+  check(retime(identity, tick => tick + 3 * epoch))
+  // On the Wasm fixture the middle callback at sample tick 150 is forwardSwipe.
+  check(retime(identity, (tick, at) => at === 150 ? tick + epoch : tick), /observer outside capture window/)
+  check(retime(identity, (tick, at) => at === 150 ? tick : tick + epoch), /observer outside capture window/)
+  check(retime(identity, (_, at) => 2 * epoch + (at === 150 ? 300 : 301)), /observer clock moved backward|observer outside capture window/)
+  check(retime(identity, (_, at) => at === 150 ? 300 : 301), /observer clock moved backward/)
+  console.log('14 capture regressions passed')
 } finally {
   rmSync(dir, {recursive:true, force:true})
 }

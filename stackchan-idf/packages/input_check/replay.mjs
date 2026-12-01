@@ -37,7 +37,7 @@ try {
   // Both captures run for 60 seconds. Compare ticks relative to their first sample.
   let origin
   function elapsed(value) {
-    assert(Number.isSafeInteger(value) && value >= -(2 ** 31), 'invalid clock tick')
+    assert(Number.isSafeInteger(value) && value >= -(2 ** 31) && value < modulus, 'invalid clock tick')
     return ((value % modulus) - origin + modulus * 2) % modulus
   }
   if (capture) {
@@ -45,6 +45,7 @@ try {
     assert(plan?.length && plan.every(name => [...panelCodes, ...imuCodes].includes(name)),
       'supply the ordered gesture names from the trial plan')
     const observed = []
+    const receipts = []
     let session = 'waiting'
     const sources = new Set()
     for (const line of readFileSync(capture, 'utf8').split(/\r?\n/)) {
@@ -61,12 +62,13 @@ try {
       if (kind === 'event') {
         assert.equal(fields.length, 10)
         const [input, source, code, ...payload] = fields.map(Number)
-        const received = elapsed(payload.pop())
+        const raw = payload.pop()
+        assert(Number.isSafeInteger(raw) && raw >= -(2 ** 31), 'invalid observer tick')
         const at = elapsed(input)
         const index = delivered.length
         const row = [at, source, code, ...payload].join(' ')
         assert.equal(row, expected[index], 'callback must follow its matching sample')
-        assert(received >= at && received - at <= 500, 'delivery outside 0..500 ms')
+        receipts.push({raw, at})
         delivered.push(row)
         observed.push((source === 2 ? panelCodes : imuCodes)[code])
         continue
@@ -87,6 +89,25 @@ try {
     assert(expected.length > 0, 'no gestures in trial')
     assert.deepEqual(delivered, expected)
     assert.deepEqual(observed, plan)
+
+    // Align the observer once. A full-width clock retains its epoch across all callbacks.
+    const fullWidth = receipts.some(({raw}) => raw >= modulus)
+    const first = receipts[0].raw
+    const firstElapsed = elapsed(first % modulus)
+    let previous = 0
+    for (const {raw, at} of receipts) {
+      let received
+      if (fullWidth) {
+        const delta = raw - first
+        assert(raw >= 0 && delta >= 0 && delta <= 60500, 'observer outside capture window')
+        received = firstElapsed + delta
+      } else {
+        received = elapsed(raw)
+      }
+      assert(received >= at && received - at <= 500, 'delivery outside 0..500 ms')
+      assert(received >= previous, 'observer clock moved backward')
+      previous = received
+    }
   } else {
     // Every pair of nonzero 3-zone Si12T samples, followed by release.
     for (let a = 1; a < 64; a++) for (let b = 1; b < 64; b++) {

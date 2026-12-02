@@ -394,6 +394,15 @@ function(servo_example target package)
 endfunction()
 servo_example(rs30x setup_rs30x)
 servo_example(dynamixel dynamixel)
+target_sources(installed_mod_test PRIVATE dynamixel_release.cpp
+    "${components}/robot_io/servo_drivers.cpp" "${components}/robot_io/servo_packets.cpp"
+    "${root}/../core/motion/neck_trajectory.cpp")
+target_compile_definitions(installed_mod_test PRIVATE DYNAMIXEL_ORACLE="${root}/packages/dynamixel/original_uart.txt")
+foreach(mode release partial)
+    add_test(NAME dynamixel-installed-${mode} COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/run.py"
+        $<TARGET_FILE:installed_mod_test> --dynamixel-${mode} "${CMAKE_CURRENT_BINARY_DIR}/dynamixel.scmod")
+    set_tests_properties(dynamixel-installed-${mode} PROPERTIES FIXTURES_REQUIRED dynamixel_package)
+endforeach()
 add_test(NAME package-dynamixel-baud COMMAND "${Python3_EXECUTABLE}" "${root}/tools/mod.py" build
     "${root}/packages/dynamixel/tests/change_baud.cpp" -o "${CMAKE_CURRENT_BINARY_DIR}/test-dynamixel-baud.scmod")
 set_tests_properties(package-dynamixel-baud PROPERTIES FIXTURES_SETUP dxl_baud_package)

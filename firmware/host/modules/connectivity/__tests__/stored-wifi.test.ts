@@ -50,6 +50,7 @@ function installBareSpecifierPackages(): void {
     hasDefaultExport: true,
   })
   writeAliasPackage(hostRoot, 'stackchan-util', resolve(modulesRoot, 'util/stackchan-util.js'))
+  writeAliasPackage(hostRoot, 'localization', resolve(modulesRoot, 'testing/fakes/localization.js'))
   writeAliasPackage(hostRoot, 'boot-network-recovery', resolve(hostRoot, 'app/boot-network-recovery.js'))
   writeAliasPackage(
     hostRoot,
@@ -212,4 +213,45 @@ test('startHostBootServices exposes failed network readiness with a traceable re
     reason: 'authentication failed',
   })
   assert.ok(traces.includes('[network] connection failed: authentication failed\n'))
+})
+
+test('boot Wi-Fi waits once for an authentication response timeout, then resumes the short retry cadence', async () => {
+  const { networkManager } = await setup({ 'wifi.ssid': 'boot-ap', 'wifi.password': 'saved-secret' })
+  const timer = (await import('../../testing/fakes/timer.js')).default
+  const { startHostBootServices } = await import('../../../app/boot-services.js')
+  timer.reset()
+
+  const { connectivity } = startHostBootServices()
+  networkManager.failLastConnection('authentication response timeout')
+  await Promise.resolve()
+  timer.advance(59_999)
+  await Promise.resolve()
+  assert.equal(networkManager.getStartedConnections().length, 1)
+  timer.advance(1)
+  await Promise.resolve()
+  assert.equal(networkManager.getStartedConnections().length, 2)
+
+  networkManager.failLastConnection('authentication response timeout')
+  await Promise.resolve()
+  timer.advance(500)
+  await Promise.resolve()
+  assert.equal(networkManager.getStartedConnections().length, 3)
+  networkManager.completeLastConnection()
+  assert.deepEqual(await connectivity.network.ready, { status: 'connected' })
+})
+
+test('boot Wi-Fi keeps the short retry delay for a rejected password', async () => {
+  const { networkManager } = await setup({ 'wifi.ssid': 'boot-ap', 'wifi.password': 'saved-secret' })
+  const timer = (await import('../../testing/fakes/timer.js')).default
+  const { startHostBootServices } = await import('../../../app/boot-services.js')
+  timer.reset()
+
+  const { connectivity } = startHostBootServices()
+  networkManager.failLastConnection('authentication failed')
+  await Promise.resolve()
+  timer.advance(500)
+  await Promise.resolve()
+  assert.equal(networkManager.getStartedConnections().length, 2)
+  networkManager.completeLastConnection()
+  assert.deepEqual(await connectivity.network.ready, { status: 'connected' })
 })

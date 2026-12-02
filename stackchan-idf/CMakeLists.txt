@@ -24,7 +24,6 @@ set(EXTRA_COMPONENT_DIRS
     "${base}/components/saanotts")
 option(STACKCHAN_ENABLE_WEBRTC "Enable ESP WebRTC live_peer support" ON)
 option(STACKCHAN_ENABLE_WAKENET "Enable WakeNet wakeword detector" ON)
-set(EXCLUDE_COMPONENTS "")
 if(STACKCHAN_ENABLE_WEBRTC)
     set(STACKCHAN_WEBRTC_SOLUTION "${CMAKE_CURRENT_SOURCE_DIR}/.webrtc" CACHE PATH "Checkout of the pinned Espressif WebRTC solution")
     if(NOT STACKCHAN_WEBRTC_SOLUTION)

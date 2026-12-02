@@ -936,13 +936,17 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
         if (size < sizeof(value) || size > 8192 + sizeof(value))
             return SC_INVALID;
         std::memcpy(&value, data, sizeof(value));
-        value = ~value;
-        for (uint32_t i = sizeof(value); i < size; ++i) {
-            value ^= data[i];
-            for (int bit = 0; bit < 8; ++bit)
-                value = (value >> 1) ^ ((value & 1) ? 0xedb88320u : 0);
+        if (platform_.crc32) {
+            value = platform_.crc32(value, data + sizeof(value), size - sizeof(value));
+        } else {
+            value = ~value;
+            for (uint32_t i = sizeof(value); i < size; ++i) {
+                value ^= data[i];
+                for (int bit = 0; bit < 8; ++bit)
+                    value = (value >> 1) ^ ((value & 1) ? 0xedb88320u : 0);
+            }
+            value = ~value;
         }
-        value = ~value;
         std::memcpy(data, &value, sizeof(value));
         return SC_OK;
     case SC_SAY:

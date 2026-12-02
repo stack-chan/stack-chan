@@ -43,6 +43,7 @@ struct ModPlatform {
     unsigned (*stackHighWaterMark)(){};
     void* (*allocDecoder)(size_t){};
     void (*freeDecoder)(void*){};
+    uint32_t (*crc32)(uint32_t, const uint8_t*, uint32_t){};
 };
 class InstalledMod {
   public:

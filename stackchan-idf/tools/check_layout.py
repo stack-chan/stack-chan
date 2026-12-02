@@ -12,8 +12,7 @@ CPP_SUFFIXES = {".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx", ".inc"
 HEADER_SUFFIXES = {".h", ".hh", ".hpp", ".hxx"}
 INCLUDE_RE = re.compile(r'^\s*#\s*include\s*([<"])([^>"]+)[>"]', re.MULTILINE)
 ESP_PLATFORM_RE = re.compile(
-    r"^\s*#\s*(?:ifdef|ifndef)\s+ESP_PLATFORM\b"
-    r"|^\s*#\s*(?:if|elif)\b[^\n]*\bdefined\s*(?:\(\s*ESP_PLATFORM\s*\)|ESP_PLATFORM\b)",
+    r"^\s*#\s*(?:ifdef|ifndef|if|elif)\b[^\n]*\bESP_PLATFORM\b",
     re.MULTILINE,
 )
 MD_LINK_RE = re.compile(r"\[[^\]]*\]\(([^)]+)\)")

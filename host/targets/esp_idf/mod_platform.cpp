@@ -16,6 +16,7 @@
 #include <driver/usb_serial_jtag.h>
 #include <esp_heap_caps.h>
 #include <esp_log.h>
+#include <esp_rom_crc.h>
 #include <esp_rom_sys.h>
 #include <esp_system.h>
 #include <freertos/FreeRTOS.h>
@@ -103,5 +104,6 @@ ModPlatform espIdfModPlatform() {
         []() -> unsigned { return uxTaskGetStackHighWaterMark(nullptr); },
         [](size_t bytes) -> void* { return heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT); },
         [](void* ptr) { heap_caps_free(ptr); },
+        esp_rom_crc32_le,
     };
 }

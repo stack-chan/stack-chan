@@ -20,6 +20,9 @@ def main():
         local = work / "stackchan-idf/tools/mod.py"
         source = work / "guest.cpp"
         source.write_text(
+            '#include "stackchan/mod_abi.h"\n'
+            "static_assert(SC_HTTP_AUTH_ELEVENLABS == 0x200u);\n"
+            "static_assert(SC_HTTP_AUTH_HUME == 0x400u);\n"
             '#include "stackchan/cascaded_conversation.hpp"\n'
             "sc_turn_state turn{};\n"
             "stackchan::Status launch() {\n"

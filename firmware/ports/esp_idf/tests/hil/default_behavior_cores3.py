@@ -43,9 +43,11 @@ def startup(port):
             if ms < last_frame_ms:
                 splash = face = None
             last_frame_ms = ms
-            if screen == 3 and not drawer and splash is None:
+            if splash is None:
+                if screen != 3 or drawer:
+                    raise AssertionError(f"Expected the startup screen in the first LCD frame: {line}")
                 splash = ms
-            if screen == 0 and splash is not None and face is None:
+            if screen == 0 and face is None:
                 face = ms
         if ready and face is not None:
             duration = face - splash
@@ -163,8 +165,8 @@ def main():
         port.port = args.port
         port.dtr = port.rts = False
         port.open()
-        HardReset(port, uses_usb=True)()
         port.reset_input_buffer()
+        HardReset(port, uses_usb=True)()
         startup(port)
         initial = proof(port, oracle)
         if initial not in FACE_ROWS:

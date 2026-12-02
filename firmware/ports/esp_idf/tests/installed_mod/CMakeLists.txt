@@ -286,6 +286,8 @@ if(STACKCHAN_LVGL_SOURCE)
     add_test(NAME timeline-mod COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/widget_sessions.py" "$<TARGET_FILE:installed_mod_test>" --timeline)
     add_test(NAME animation-timeline COMMAND installed_mod_test --timeline-render)
     add_test(NAME widget-projection COMMAND installed_mod_test --widget-render)
+    add_test(NAME startup-first-frame COMMAND installed_mod_test --startup-frame "${default_package}")
+    set_tests_properties(startup-first-frame PROPERTIES FIXTURES_REQUIRED default_package)
     add_test(NAME settings-pixels COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/settings_pixels.py"
         "$<TARGET_FILE:default_behavior_test>" "$<TARGET_FILE:installed_mod_test>" "${default_package}")
     set_tests_properties(settings-pixels PROPERTIES FIXTURES_REQUIRED default_package)

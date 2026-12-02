@@ -222,6 +222,8 @@ void inputTask(void* data) {
 }
 
 void renderTask(void* data) {
+    // The MOD's initial screen and the USB recovery message are both prepared during boot.
+    ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
     auto& board = *static_cast<board::Board*>(data);
     auto& display = board.display();
     app::BatteryMonitor battery;
@@ -234,7 +236,7 @@ void renderTask(void* data) {
     int64_t nextBatteryMs = 0, nextClockMs = 0;
     display.setSwapBytes(true);
     auto wake = xTaskGetTickCount();
-    bool pressed = false, waitForRelease = false;
+    bool pressed = false, waitForRelease = true;
     int lastX = 0, lastY = 0;
     bool drawerPressed = false;
     bool outsideDrawerContact = false;
@@ -929,7 +931,9 @@ void stackchan_mod_start(board::Board& board) {
         nvs_close(uiPreferences);
     }
     constexpr BaseType_t renderCore = portNUM_PROCESSORS > 1 ? 1 : 0;
-    if (xTaskCreatePinnedToCore(renderTask, "stackchan-render", 10240, &board, 2, nullptr, renderCore) != pdPASS) {
+    TaskHandle_t renderer{};
+    if (xTaskCreatePinnedToCore(renderTask, "stackchan-render", 10240, &board, 2, &renderer, renderCore) !=
+        pdPASS) {
         ESP_LOGE("stackchan", "Display task creation failed");
         return;
     }
@@ -952,6 +956,7 @@ void stackchan_mod_start(board::Board& board) {
     context.camera = &camera::device(board::profile_for(board.kind()).has_camera);
     static InstalledMod installed(context, espIdfModPlatform());
     modReady.store(installed.start() == mod_loader::Installed::loaded);
+    xTaskNotifyGive(renderer);
     for (;;) {
         InputEvent event{};
         installed.fireTimer();

@@ -1,6 +1,6 @@
-diff --git a/stackchan-idf/main/app_main.cpp b/stackchan-idf/main/app_main.cpp
---- a/stackchan-idf/main/app_main.cpp
-+++ b/stackchan-idf/main/app_main.cpp
+diff --git a/firmware/ports/esp_idf/main/app_main.cpp b/firmware/ports/esp_idf/main/app_main.cpp
+--- a/firmware/ports/esp_idf/main/app_main.cpp
++++ b/firmware/ports/esp_idf/main/app_main.cpp
 @@ -1,2 +1,3 @@
 +void startSdCardProbe();
  #include <board/board.hpp>
@@ -9,10 +9,10 @@ diff --git a/stackchan-idf/main/app_main.cpp b/stackchan-idf/main/app_main.cpp
      }
 +    startSdCardProbe();
      stackchan_mod_start(*board);
-diff --git a/stackchan-idf/main/CMakeLists.txt b/stackchan-idf/main/CMakeLists.txt
---- a/stackchan-idf/main/CMakeLists.txt
-+++ b/stackchan-idf/main/CMakeLists.txt
+diff --git a/firmware/ports/esp_idf/main/CMakeLists.txt b/firmware/ports/esp_idf/main/CMakeLists.txt
+--- a/firmware/ports/esp_idf/main/CMakeLists.txt
++++ b/firmware/ports/esp_idf/main/CMakeLists.txt
 @@ -11,2 +11,3 @@
- target_sources(${COMPONENT_LIB} PRIVATE "../../host/targets/esp_idf/stackchan_rfid.cpp")
+ target_sources(${COMPONENT_LIB} PRIVATE "../target/stackchan_rfid.cpp")
 +target_sources(${COMPONENT_LIB} PRIVATE "../tests/sd_card/probe.cpp")
- target_sources(${COMPONENT_LIB} PRIVATE "../../host/targets/esp_idf/stackchan_sd_card.cpp")
+ target_sources(${COMPONENT_LIB} PRIVATE "../target/stackchan_sd_card.cpp")

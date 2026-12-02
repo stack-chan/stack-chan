@@ -3,9 +3,10 @@
     "$(MODDABLE)/examples/manifest_base.json",
     "$(MODDABLE)/examples/manifest_piu.json",
     "$(MODDABLE)/modules/commodetto/manifest_bufferout.json",
-    "../../manifest.json"
+    "../../manifest.json",
+    "../../../../../../testing/manifest.json"
   ],
-  "modules": { "main": "./pixels" },
+  "modules": { "main": "./pixels.test" },
   "resources": {
     "*": [
       "../../../../../../../../core/expression/avds/tests/clipped-rectangles.avbc",

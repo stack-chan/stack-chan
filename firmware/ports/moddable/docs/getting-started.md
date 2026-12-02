@@ -19,7 +19,7 @@ Clone this repository.
 
 ```console
 $ git clone https://github.com/stack-chan/stack-chan.git
-$ cd stack-chan/firmware
+$ cd stack-chan/firmware/ports/moddable
 $ npm i
 ```
 
@@ -36,7 +36,7 @@ There are three ways to do this
 ### Using xs-dev (recommended)
 
 Stack-Chan has npm scripting of the setup procedure.
-Run the following command in the `stack-chan/firmware` directory.
+Run the following command in the `stack-chan/firmware/ports/moddable` directory.
 
 ```console
 $ npm run setup
@@ -54,7 +54,7 @@ Note: This has been tested and confirmed to work on Linux (Ubuntu 24.04). It is 
 
 #### From terminal
 
-Run the following command in the `stack-chan/firmware` directory.
+Run the following command in the `stack-chan/firmware/ports/moddable` directory.
 
 ```console
 $ ./docker/build-container.sh
@@ -84,7 +84,7 @@ With the update of this repository, it may be necessary to update the ModdableSD
 ### Using xs-dev (recommended)
 
 Stack-Chan has also npm scripting of the update procedure.
-Run the following command in the `stack-chan/firmware` directory.
+Run the following command in the `stack-chan/firmware/ports/moddable` directory.
 
 ```console
 $ npm run update

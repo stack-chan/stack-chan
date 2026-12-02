@@ -10,7 +10,7 @@ USB Serial/JTAGのCDC経路を使うため、音声通信中はxsbugを同じポ
 Moddable SDKとESP-IDFの環境を読み込む。
 
 ```bash
-cd firmware
+cd firmware/ports/moddable
 source "$HOME/.local/share/xs-dev-export.sh"
 npm ci
 npm run build:android-usb-audio

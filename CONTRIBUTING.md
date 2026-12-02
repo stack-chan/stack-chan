@@ -20,7 +20,7 @@ Examples of useful contributions:
 For firmware changes:
 
 ```bash
-cd firmware
+cd firmware/ports/moddable
 npm run format
 npm run lint
 npm run test

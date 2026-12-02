@@ -19,7 +19,7 @@
 
 ```console
 $ git clone https://github.com/stack-chan/stack-chan.git
-$ cd stack-chan/firmware
+$ cd stack-chan/firmware/ports/moddable
 $ npm i
 ```
 
@@ -36,7 +36,7 @@ $ npm i
 ### xs-devを使う（推奨）
 
 ｽﾀｯｸﾁｬﾝはセットアップ手順をnpmスクリプト化しています。
-`stack-chan/firmware`ディレクトリで次のコマンドを実行します。
+`stack-chan/firmware/ports/moddable`ディレクトリで次のコマンドを実行します。
 
 ```console
 $ npm run setup
@@ -54,7 +54,7 @@ Dockerコンテナの中でファームウェアのビルド、書き込みと�
 
 #### ターミナルから
 
-`stack-chan/firmware`ディレクトリで次のコマンドを実行します。
+`stack-chan/firmware/ports/moddable`ディレクトリで次のコマンドを実行します。
 
 ```console
 $ ./docker/build-container.sh
@@ -84,7 +84,7 @@ CLIやDockerがうまくセットアップできない場合はこちらを行�
 ### xs-devを使う（推奨）
 
 ｽﾀｯｸﾁｬﾝはアップデート手順もnpmスクリプト化しています。
-`stack-chan/firmware`ディレクトリで次のコマンドを実行します。
+`stack-chan/firmware/ports/moddable`ディレクトリで次のコマンドを実行します。
 
 ```console
 $ npm run update

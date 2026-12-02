@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { registerHooks } from 'node:module'
 
-const source = new URL('../../../../../host/modules/usb-audio/', import.meta.url)
+const source = new URL('../../../../moddable/host/modules/usb-audio/', import.meta.url)
 registerHooks({
   resolve(specifier, context, next) {
     return specifier === 'stackchan-usb-media-session'

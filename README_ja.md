@@ -71,7 +71,7 @@ Moddable SDKやESP-IDFのセットアップは不要です。
 標準構成と実機リリース検証の対象はM5StackChan CoreS3です。
 
 Stack-chan RTとタカオ版Core2 + SG90向けのファームウェアは、ソースからビルドできます。
-機種ごとのコマンドと制約は[ファームウェアの説明](./firmware/README_ja.md)を参照してください。
+機種ごとのコマンドと制約は[ファームウェアの説明](./firmware/ports/moddable/README_ja.md)を参照してください。
 
 自作する場合は、[ケース](./case/README_ja.md)で必要な部品と組み立て方を確認してください。
 基板情報は[回路図](./schematics/README_ja.md)で確認できます。
@@ -86,9 +86,9 @@ Stack-chan RTとタカオ版Core2 + SG90向けのファームウェアは、ソ�
 
 ## 開発
 
-- [ファームウェア開発](./firmware/README_ja.md)
-- [MOD開発](./firmware/mods/README_ja.md)
-- [ファームウェアAPI](./firmware/docs/api_ja.md)
+- [ファームウェア開発](./firmware/ports/moddable/README_ja.md)
+- [MOD開発](./firmware/ports/moddable/mods/README_ja.md)
+- [ファームウェアAPI](./firmware/ports/moddable/docs/api_ja.md)
 - [コントリビューションガイド](./CONTRIBUTING.md)
 - [最新リリース](https://github.com/stack-chan/stack-chan/releases/latest)
 - [開発ロードマップ](./docs/ROADMAP_ja.md)

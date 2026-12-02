@@ -2,19 +2,19 @@
 #include <stdint.h>
 namespace cheerup {
 inline constexpr uint8_t wave0[] = {
-#embed "../../../mods/examples/cheerup_ble_lite/assets/01-yay.wav"
+#embed "../../../ports/moddable/mods/examples/cheerup_ble_lite/assets/01-yay.wav"
 };
 inline constexpr uint8_t wave1[] = {
-#embed "../../../mods/examples/cheerup_ble_lite/assets/02-hooray.wav"
+#embed "../../../ports/moddable/mods/examples/cheerup_ble_lite/assets/02-hooray.wav"
 };
 inline constexpr uint8_t wave2[] = {
-#embed "../../../mods/examples/cheerup_ble_lite/assets/03-wow.wav"
+#embed "../../../ports/moddable/mods/examples/cheerup_ble_lite/assets/03-wow.wav"
 };
 inline constexpr uint8_t wave3[] = {
-#embed "../../../mods/examples/cheerup_ble_lite/assets/04-wonderful.wav"
+#embed "../../../ports/moddable/mods/examples/cheerup_ble_lite/assets/04-wonderful.wav"
 };
 inline constexpr uint8_t wave4[] = {
-#embed "../../../mods/examples/cheerup_ble_lite/assets/05-congrats.wav"
+#embed "../../../ports/moddable/mods/examples/cheerup_ble_lite/assets/05-congrats.wav"
 };
 struct Clip {
     const uint8_t* bytes;

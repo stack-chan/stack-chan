@@ -67,7 +67,7 @@ test('テキストMODの成果物は既存の実行互換性を維持する', as
 })
 
 test('MediaPipe GalleryパッケージはFirmwareサンプルと同じ実行ソースを公開する', () => {
-  const firmware = new URL('../../firmware/mods/examples/mediapipe_ble/', import.meta.url)
+  const firmware = new URL('../../firmware/ports/moddable/mods/examples/mediapipe_ble/', import.meta.url)
   const gallery = new URL('./samples/mediapipe-ble/mod/', import.meta.url)
   for (const filename of ['manifest.json', 'mod.js', 'tracking-message.js', 'tracking-receiver.js']) {
     assert.equal(
@@ -79,7 +79,7 @@ test('MediaPipe GalleryパッケージはFirmwareサンプルと同じ実行ソ�
 })
 
 test('MCP GalleryパッケージはFirmwareサンプルと同じ実行ソースを公開する', () => {
-  const firmware = new URL('../../firmware/mods/examples/mcp/', import.meta.url)
+  const firmware = new URL('../../firmware/ports/moddable/mods/examples/mcp/', import.meta.url)
   const gallery = new URL('./samples/mcp/mod/', import.meta.url)
   for (const filename of ['manifest.json', 'mod.js']) {
     assert.equal(
@@ -91,7 +91,7 @@ test('MCP GalleryパッケージはFirmwareサンプルと同じ実行ソース�
 })
 
 test('Codex Voice GalleryパッケージはFirmwareサンプルと同じ実行ソースを公開する', () => {
-  const firmware = new URL('../../firmware/mods/examples/codex_voice/', import.meta.url)
+  const firmware = new URL('../../firmware/ports/moddable/mods/examples/codex_voice/', import.meta.url)
   const gallery = new URL('./samples/codex-voice/mod/', import.meta.url)
   for (const filename of ['manifest.json', 'mod.js']) {
     assert.equal(
@@ -103,7 +103,7 @@ test('Codex Voice GalleryパッケージはFirmwareサンプルと同じ実行�
 })
 
 test('Stack-chanミニゲーム集GalleryパッケージはFirmwareサンプルと同じ実行ソースを公開する', () => {
-  const firmware = new URL('../../firmware/mods/examples/stackchan_minigames/', import.meta.url)
+  const firmware = new URL('../../firmware/ports/moddable/mods/examples/stackchan_minigames/', import.meta.url)
   const gallery = new URL('./samples/stackchan-minigames/miniapp/', import.meta.url)
   for (const filename of [
     'manifest.json',
@@ -130,7 +130,7 @@ test('Stack-chanミニゲーム集GalleryパッケージはFirmwareサンプル�
 })
 
 test('UI Playground GalleryパッケージはFirmwareサンプルと同じ実行ソースを公開する', () => {
-  const firmware = new URL('../../firmware/mods/examples/mini_app_ui_sample/', import.meta.url)
+  const firmware = new URL('../../firmware/ports/moddable/mods/examples/mini_app_ui_sample/', import.meta.url)
   const gallery = new URL('./samples/ui-playground/miniapp/', import.meta.url)
   for (const filename of ['manifest.json', 'miniapp.ts']) {
     assert.equal(

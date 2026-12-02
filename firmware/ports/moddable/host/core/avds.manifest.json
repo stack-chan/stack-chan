@@ -1,0 +1,8 @@
+{
+  "modules": {
+    "avds-engine": "../../../../core/expression/avds/avds-engine",
+    "avds-render": "../../../../core/expression/avds/avds-render",
+    "avds-outline": "../../../../core/expression/avds/avds-outline",
+    "avds-raster": "../../../../core/expression/avds/avds-raster"
+  }
+}

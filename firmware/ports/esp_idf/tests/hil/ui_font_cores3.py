@@ -12,7 +12,7 @@ from settings_language_cores3 import enter as open_language_list
 
 
 def glyph(c, text, left, top, foreground, background, *, fallback=False):
-    fonts = Path(__file__).resolve().parents[4] / "host/modules/ui/assets/fonts"
+    fonts = Path(__file__).resolve().parents[4] / "ports/moddable/host/modules/ui/assets/fonts"
     font = ImageFont.truetype(
         str(fonts / ("StackchanCJK-Regular.ttf" if fallback else "k8x12.ttf")), 12
     )

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import {spawnSync} from "node:child_process";
 import {readFile} from "node:fs/promises";
 
-const source=await readFile(new URL("../../../mods/examples/monologue/speeches_monologue.js",import.meta.url),"utf8");
+const source=await readFile(new URL("../../../ports/moddable/mods/examples/monologue/speeches_monologue.js",import.meta.url),"utf8");
 const {speeches}=await import("data:text/javascript;base64,"+Buffer.from(source).toString("base64"));
 const original=Object.values(speeches);
 const namedReadings=new Map([

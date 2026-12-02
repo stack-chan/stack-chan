@@ -4,7 +4,7 @@ const { stripTypeScriptTypes } = require("node:module");
 const path = require("node:path");
 const vm = require("node:vm");
 
-const motion = "firmware/host/modules/motion";
+const motion = "firmware/ports/moddable/host/modules/motion";
 const context = vm.createContext({ trace() {}, Uint8Array, ArrayBuffer });
 const modules = new Map();
 const pending = [];
@@ -99,7 +99,7 @@ async function main() {
 		["protocols/dynamixel", "protocols/dynamixel.ts"],
 	])
 		modules.set(name, load(path.join(motion, file)));
-	const mod = load("firmware/mods/examples/dynamixel/mod.js");
+	const mod = load("firmware/ports/moddable/mods/examples/dynamixel/mod.js");
 	await mod.link((name) => modules.get(name));
 	await mod.evaluate();
 	crc = modules.get("protocols/dynamixel-codec").namespace.dynamixelCrc16;

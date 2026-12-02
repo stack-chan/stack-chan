@@ -73,14 +73,14 @@ jobs:
         with:
           target-branch: "9.5.0"
       - name: Build release firmware
-        working-directory: ./firmware
+        working-directory: ./firmware/ports/moddable
         run: source "$HOME/.local/share/xs-dev-export.sh" && ${{ matrix.command }}
       - name: Upload bundle target
         if: matrix.bundle
         uses: actions/upload-artifact@v7
         with:
           name: firmware-bundle-target-${{ matrix.target }}
-          path: ./firmware/dist/bundle-targets
+          path: ./firmware/ports/moddable/dist/bundle-targets
           if-no-files-found: error
 
   web:
@@ -97,22 +97,22 @@ jobs:
           target-branch: "9.5.0"
           install-emscripten: "true"
       - name: Install web dependencies
-        working-directory: ./firmware
-        run: npm --prefix ../web ci
+        working-directory: ./firmware/ports/moddable
+        run: npm --prefix ../../../web ci
       - name: Rebuild editor tools for release verification
-        working-directory: ./firmware
+        working-directory: ./firmware/ports/moddable
         run: source "$HOME/.local/share/xs-dev-export.sh" && npm run build:editor-tools
       - name: Verify release editor tools
-        working-directory: ./firmware
+        working-directory: ./firmware/ports/moddable
         run: |
-          npm --prefix ../web run check:editor-artifacts
+          npm --prefix ../../../web run check:editor-artifacts
           git diff --exit-code -- ':(top)web/editor/vendor/tools.js' ':(top)web/editor/vendor/tools.wasm'
       - name: Build WASM simulator firmware
-        working-directory: ./firmware
+        working-directory: ./firmware/ports/moddable
         run: source "$HOME/.local/share/xs-dev-export.sh" && npm run build:wasm
       - name: Build web application
-        working-directory: ./firmware
-        run: npm --prefix ../web run build
+        working-directory: ./firmware/ports/moddable
+        run: npm --prefix ../../../web run build
       - name: Upload web application
         uses: actions/upload-artifact@v7
         with:
@@ -144,16 +144,16 @@ jobs:
         uses: actions/download-artifact@v8
         with:
           pattern: firmware-bundle-target-*
-          path: ./firmware/dist/bundle-targets
+          path: ./firmware/ports/moddable/dist/bundle-targets
           merge-multiple: true
       - name: Package firmware bundle
-        working-directory: ./firmware
+        working-directory: ./firmware/ports/moddable
         run: npm run bundle:package
       - name: Upload firmware bundle
         uses: actions/upload-artifact@v7
         with:
           name: firmware-bundle
-          path: ./firmware/host/app/tech.moddable.stackchan
+          path: ./firmware/ports/moddable/host/app/tech.moddable.stackchan
           if-no-files-found: error
       - name: Download web application
         uses: actions/download-artifact@v8
@@ -165,7 +165,7 @@ jobs:
         run: >-
           node .github/scripts/update-pages-bundle.mjs
           ./web/dist
-          ./firmware/host/app/tech.moddable.stackchan
+          ./firmware/ports/moddable/host/app/tech.moddable.stackchan
           ./docs/specs/stackchan-mod.schema.json
           .
           pages-preview

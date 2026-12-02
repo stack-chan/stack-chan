@@ -12,6 +12,6 @@ PWM の getPose / getRotation は最後に計算した機構制限前の補間�
 
 - Linux は `firmware/ports/esp_idf/tests/verify.py` から軌道と既存の PWM・シリアルドライバーテストを実行する。
 - ESP-IDF は `firmware/core/motion/tests/esp_idf` で `idf.py set-target esp32s3`、`idf.py build`、`idf.py qemu monitor` を実行する。サンプル値と `neck targets passed` が出る。
-- XS は `firmware` から `npm run test:moddable -- host/modules/motion/__tests__/sg90-driver/manifest.test.json` を実行する。実際の C バインディングで各サンプルを検査し、SG90 ドライバーからの時間ゼロの指令も確認する。
+- XS は `firmware/ports/moddable` から `npm run test:moddable -- host/modules/motion/__tests__/sg90-driver/manifest.test.json` を実行する。実際の C バインディングで各サンプルを検査し、SG90 ドライバーからの時間ゼロの指令も確認する。
 
 三者の検証対象は補間目標である。サーボの追従誤差は、サーボから取得した時刻付き観測値で別に測定する。

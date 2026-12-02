@@ -4,7 +4,7 @@ const path = require("node:path");
 const vm = require("node:vm");
 const root = process.cwd();
 const { stripTypeScriptTypes } = require("node:module");
-const motion = path.join(root, "firmware/host/modules/motion");
+const motion = path.join(root, "firmware/ports/moddable/host/modules/motion");
 const frames = [];
 let timeout;
 class Serial {
@@ -54,7 +54,7 @@ async function main() {
 		linked.set(name, load(path.join(motion, file)));
 	const protocol = load(path.join(motion, "protocols/rs30x.ts"));
 	const mod = load(
-		path.join(root, "firmware/mods/examples/setup_rs30x/mod.js"),
+		path.join(root, "firmware/ports/moddable/mods/examples/setup_rs30x/mod.js"),
 	);
 	for (const module of [protocol, mod]) {
 		await module.link((name) => linked.get(name));

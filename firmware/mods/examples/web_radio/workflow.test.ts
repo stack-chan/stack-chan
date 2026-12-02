@@ -358,7 +358,12 @@ test('web_radio cancels an opening station before starting the latest selection'
   assert.equal(starts[0].signal.aborted, true)
   assert.equal(starts.length, 1)
 
+  const stateBeforeStaleError = recorder.state
+  const eventCountBeforeStaleError = recorder.events.length
   starts[0].onStateChanged('error', 'stale socket reset')
+  assert.deepEqual(recorder.state, stateBeforeStaleError)
+  assert.equal(recorder.events.length, eventCountBeforeStaleError)
+
   starts[0].deferred.resolve(
     ok(
       createPlayback(async () => {

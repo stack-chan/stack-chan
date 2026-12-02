@@ -69,7 +69,7 @@ export function defineMod(spec: ModDefinition): StackchanAppBehavior {
         if (!closing) {
           closingStarted = true
           drainActive = true
-          closing = drainRemainingAsync()
+          closing = Promise.resolve().then(() => drainRemainingAsync())
         }
         return closing
       }
@@ -131,10 +131,8 @@ export function defineMod(spec: ModDefinition): StackchanAppBehavior {
         return rollbackSync(error)
       }
     },
-    async onClose() {
-      const close = closeActive
-      closeActive = undefined
-      await close?.()
+    onClose() {
+      return closeActive?.()
     },
   }
 }

@@ -3,7 +3,7 @@ import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {readFile} from 'node:fs/promises';
 import {isDeepStrictEqual} from 'node:util';
-import {runSmoke} from 'service-host.mjs';
+import {runSmoke} from './service-host.mjs';
 
 const packageBytes = await readFile(process.argv[2]);
 const responses = 'https://api.openai.com/v1/responses';

@@ -2,7 +2,7 @@ import {spawnSync} from 'node:child_process';
 import {readFile} from 'node:fs/promises';
 import {performance} from 'node:perf_hooks';
 import {fileURLToPath} from 'node:url';
-import {runSmoke} from 'service-host.mjs';
+import {runSmoke} from './service-host.mjs';
 
 const [mode, file, ...extra] = process.argv.slice(2);
 const transport = fileURLToPath(new URL('service-transport.mjs', import.meta.url));

@@ -21,4 +21,4 @@ https.request = (url, options) => {
     };
     return request;
 };
-await import('service-transport.mjs');
+await import('./service-transport.mjs');

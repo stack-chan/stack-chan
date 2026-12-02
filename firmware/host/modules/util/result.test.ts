@@ -11,6 +11,8 @@ import {
   mapErr,
   match,
   ok,
+  type ResourceScope,
+  type ResourceScopeClosed,
   type Result,
   withResourceScope,
 } from './result.js'
@@ -77,7 +79,7 @@ test('andThenAsync chains sync and async Result steps without running downstream
 test('withResourceScope releases acquired resources in reverse order on Err or explicit close', async () => {
   const closed: string[] = []
 
-  const rolledBack = await withResourceScope<string, { kind: 'step2-failed' }>(async (scope) => {
+  const rolledBack = await withResourceScope<string, { kind: 'step2-failed' } | ResourceScopeClosed>(async (scope) => {
     const first = await scope.acquire<string, never>(
       () => ok('first'),
       (name) => {
@@ -128,9 +130,10 @@ test('withResourceScope releases acquired resources in reverse order on Err or e
 test('withResourceScope releases late acquisitions that resolve after scope rollback', async () => {
   const closed: string[] = []
   let resolveLateOpen: ((value: Result<string, never>) => void) | undefined
+  let late: Promise<Result<string, ResourceScopeClosed>> | undefined
 
   const result = await withResourceScope<string, { kind: 'early-failure' }>(async (scope) => {
-    void scope.acquire<string, never>(
+    late = scope.acquire<string, never>(
       () =>
         new Promise((resolve) => {
           resolveLateOpen = resolve
@@ -146,8 +149,7 @@ test('withResourceScope releases late acquisitions that resolve after scope roll
   assert.deepEqual(closed, [])
 
   resolveLateOpen?.(ok('late-resource'))
-  await Promise.resolve()
-  await Promise.resolve()
+  assert.deepEqual(await late, err({ kind: 'scope-closed' }))
   assert.deepEqual(closed, ['late-resource'])
 })
 
@@ -181,4 +183,16 @@ test('overlapping closes wait for the same pending resource cleanup', async () =
 
   assert.equal(finishedBeforeCleanup, false)
   assert.equal(cleanupCalls, 1)
+})
+
+test('an acquisition after explicit close does not open a resource', async () => {
+  const acquired = await withResourceScope<ResourceScope, never>(async (scope) => ok(scope))
+  assert.ok(acquired.ok)
+  await acquired.value.close()
+  const result = await acquired.value.value.acquire(
+    () => assert.fail('closed scope must not start another acquisition'),
+    () => assert.fail('no resource was opened'),
+  )
+
+  assert.deepEqual(result, err({ kind: 'scope-closed' }))
 })

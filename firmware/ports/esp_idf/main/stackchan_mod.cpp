@@ -240,6 +240,7 @@ void renderTask(void* data) {
     int lastX = 0, lastY = 0;
     bool drawerPressed = false;
     bool outsideDrawerContact = false;
+    bool drawerFrame = false;
     bool drawerSplit = false;
     constexpr int panelX = expression::drawerOpenX, panelWidth = width - panelX;
     constexpr auto frameMs = 40;
@@ -531,7 +532,7 @@ void renderTask(void* data) {
                 }
             } else {
                 widgetDisplay.beginScroll(x, y - widgetDisplay.originY());
-                const auto hit = drawer.touchBegin(x, y, false);
+                const auto hit = drawer.touchBegin(x, y, !drawerFrame);
                 InputEvent input{hit.event,hit.mainSession};
                 if (hit.event && xQueueSend(inputs, &input, 0) != pdTRUE)
                     ESP_LOGW("stackchan", "UI event queue full");
@@ -649,7 +650,8 @@ void renderTask(void* data) {
         expression::Palette avatarPalette{frame.primary,frame.secondary};
         const bool customReady = frame.avatar && frame.avatar->prepare(frame.emotion, frame.leftEye*eyelid,
             frame.rightEye*eyelid, mouth, avatarPalette, motion, ms-frame.avatarStart);
-        const bool drawerFrame = drawerView.update(menu);
+        const bool keepFallback = pressed && !drawerPointer && !drawerFrame && menu.opened;
+        drawerFrame = !keepFallback && drawerView.update(menu);
         const bool split = drawerFrame && menu.opened && menu.drawerEdge == panelX;
         const auto panelDirty =
             drawerSplit ? drawerView.dirtyRows() : widgets::DrawerView::DirtyRows{0, height};

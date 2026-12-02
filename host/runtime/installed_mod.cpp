@@ -560,18 +560,19 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
     case SC_PREF_BLE_OPEN:
     case SC_PREF_BLE_POLL:
     case SC_PREF_BLE_CLOSE:
-        return platform_.preferenceBleCall ? platform_.preferenceBleCall(op, data, size) : SC_UNAVAILABLE;
+        return platform_.preferenceBleCall ? platform_.preferenceBleCall(op, data, size)
+                                           : int32_t(SC_UNAVAILABLE);
     case SC_SD_MOD_COUNT:
     case SC_SD_MOD_NAME:
     case SC_SD_MOD_INSTALL:
     case SC_SD_MOD_CLOSE:
         return active_ && platform_.sdModsCall
                    ? platform_.sdModsCall(op, data, size, activeSlot_, bootGeneration_)
-                   : SC_UNAVAILABLE;
+                   : int32_t(SC_UNAVAILABLE);
     case SC_STK_BLE_OPEN:
     case SC_STK_BLE_READ:
     case SC_STK_BLE_CLOSE:
-        return platform_.stkCall ? platform_.stkCall(op, data, size) : SC_UNAVAILABLE;
+        return platform_.stkCall ? platform_.stkCall(op, data, size) : int32_t(SC_UNAVAILABLE);
     case SC_BEACON_ADVERTISE:
     case SC_BEACON_SCAN:
     case SC_BEACON_NEXT:
@@ -596,7 +597,7 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
     case SC_WIFI_CANCEL:
     case SC_WIFI_OFFLINE:
     case SC_WIFI_CLOSE:
-        return platform_.wifiCall ? platform_.wifiCall(op, data, size, nullptr, 0) : SC_UNAVAILABLE;
+        return platform_.wifiCall ? platform_.wifiCall(op, data, size, nullptr, 0) : int32_t(SC_UNAVAILABLE);
     case SC_WIFI_CONNECT: {
         if (!platform_.wifiCall)
             return SC_UNAVAILABLE;
@@ -616,7 +617,7 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
     case SC_PREF_SET:
     case SC_PREF_DELETE:
     case SC_PREF_KEYS:
-        return platform_.preferenceCall ? platform_.preferenceCall(op, data, size) : SC_UNAVAILABLE;
+        return platform_.preferenceCall ? platform_.preferenceCall(op, data, size) : int32_t(SC_UNAVAILABLE);
     case SC_CAMERA_AVAILABLE:
         if (size != sizeof(value))
             return SC_INVALID;
@@ -1225,7 +1226,8 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
         return code;
     }
     case SC_SHT3X_SAMPLE:
-        return platform_.sampleTemperature ? platform_.sampleTemperature(data, size) : SC_UNAVAILABLE;
+        return platform_.sampleTemperature ? platform_.sampleTemperature(data, size)
+                                           : int32_t(SC_UNAVAILABLE);
     case SC_RFID_AVAILABLE:
     case SC_RFID_OPEN:
     case SC_RFID_CLOSE:
@@ -1239,7 +1241,8 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
     case SC_ARTWORK_POLL:
     case SC_ARTWORK_ATTACH:
     case SC_ARTWORK_CANCEL:
-        return platform_.artworkCall ? platform_.artworkCall(op, data, size, ctx_.drawer) : SC_UNAVAILABLE;
+        return platform_.artworkCall ? platform_.artworkCall(op, data, size, ctx_.drawer)
+                                     : int32_t(SC_UNAVAILABLE);
     case SC_HTTP_OPEN:
         return http_.open(data, size);
     case SC_HTTP_REDIRECT_TARGET:

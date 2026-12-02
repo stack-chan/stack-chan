@@ -1,4 +1,4 @@
-#include "../../../host/runtime/responses_model.hpp"
+#include "../../../host/runtime/responses_model_host.hpp"
 #include "stackchan/responses_model.hpp"
 #include <cassert>
 #include <cstring>

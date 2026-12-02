@@ -10,5 +10,5 @@ struct Config {
     bool echo{};
 };
 Config configuration(board::Board &);
-Motion *openExternal(const Config &);
+Capabilities openExternal(const Config&);
 } // namespace stackchan::robot_io::servo

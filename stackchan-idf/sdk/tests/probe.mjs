@@ -41,7 +41,7 @@ if (!isMainThread) {
     // uses real HTTP. Frame progress here models a display ticking at 25 Hz.
     const [path, port] = process.argv.slice(2);
     const origin = "http://127.0.0.1:" + port;
-    const verifier = fileURLToPath(new URL("../../packages/render_while_receiving/probe.py", import.meta.url));
+    const verifier = fileURLToPath(new URL("../../packages/probes/render_while_receiving/probe.py", import.meta.url));
     const server = spawn(process.env.PYTHON || "python", ["-u", verifier, "serve", "--port", port, "--runs", "2", "--timeout", "25"]);
     const ended = once(server,"exit");
     const net = new Worker(new URL(import.meta.url));

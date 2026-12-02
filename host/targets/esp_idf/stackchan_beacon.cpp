@@ -1,7 +1,7 @@
 #include "stackchan_beacon.hpp"
-#include "../../../stackchan-idf/sdk/include/stackchan/beacon_abi.h"
-#include "../../../stackchan-idf/sdk/include/stackchan/mod_abi.h"
 #include "sdkconfig.h"
+#include "stackchan/beacon_abi.h"
+#include "stackchan/mod_abi.h"
 #if CONFIG_BT_NIMBLE_ENABLED
 #include "../../runtime/beacon_packet.hpp"
 #include "esp_log.h"

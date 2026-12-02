@@ -1,6 +1,6 @@
-#include "../../sdk/include/stackchan/mod_abi.h"
-#include "../../sdk/include/stackchan/stk_ble_abi.h"
+#include "stackchan/mod_abi.h"
 #include "stackchan/mod_loader.hpp"
+#include "stackchan/stk_ble_abi.h"
 #include <algorithm>
 #include <cassert>
 #include <cstring>

@@ -1,24 +1,25 @@
+#include "../../host/runtime/gaze_tracking.hpp"
+#include "../../host/runtime/installed_mod.hpp"
+#include "../../host/runtime/stackchan_camera.hpp"
+#include "../../host/runtime/stackchan_inputs.hpp"
 #include "../../host/targets/esp_idf/mod_platform.hpp"
 #include "../../host/targets/esp_idf/stackchan_preference_ble.hpp"
+#include "../../host/targets/esp_idf/stackchan_units.hpp"
+#include "../../host/targets/esp_idf/stackchan_usb_dock.hpp"
 #include "../.upstream/main/battery.hpp"
-#include "../sdk/include/stackchan/chat_audioio_abi.h"
-#include "../sdk/include/stackchan/timezone.hpp"
-#include "gaze_tracking.hpp"
 #include "stackchan/balloon_model.hpp"
+#include "stackchan/chat_audioio_abi.h"
 #include "stackchan/context.hpp"
 #include "stackchan/cores3_audio.hpp"
 #include "stackchan/drawer_model.hpp"
 #include "stackchan/expression.hpp"
+#include "stackchan/robot_io_board.hpp"
 #include "stackchan/saccade.hpp"
-#include "stackchan_camera.hpp"
+#include "stackchan/timezone.hpp"
 #include "stackchan_clock_zone.hpp"
 #include "stackchan_face_button.hpp"
-#include "stackchan_inputs.hpp"
-#include "stackchan_mod_installed.hpp"
 #include "stackchan_task_badge.hpp"
 #include "stackchan_timelines.hpp"
-#include "stackchan_units.hpp"
-#include "stackchan_usb_dock.hpp"
 #include "stackchan_widgets.hpp"
 #include <M5Unified.h>
 #include <board/board.hpp>
@@ -722,7 +723,8 @@ void stackchan_mod_start(board::Board& board) {
     }
     auto& audio = voice::coreS3Audio();
     auto hardware = robot_io::open(board);
-    static StackchanContext context{scene, scene, {{audio}, {audio}}, {network}, {}, hardware.motion, hardware.lighting};
+    static StackchanContext context{scene,           {{audio}, {audio}},        {network},        {},
+                                    hardware.motion, hardware.servoMaintenance, hardware.lighting};
     context.drawer = &drawer;
     context.gaze = &motion::gazeController(scene,hardware.motion);
     auto& devices = input::device(board);

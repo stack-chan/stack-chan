@@ -5,6 +5,7 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 #include <mutex>
+#include <optional>
 
 namespace stackchan::voice {
 class CoreS3Playback {

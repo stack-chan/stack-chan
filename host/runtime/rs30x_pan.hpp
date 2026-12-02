@@ -1,13 +1,13 @@
 #pragma once
-#include "../../stackchan-idf/sdk/include/stackchan/mod_abi.h"
-#include "../../stackchan-idf/sdk/include/stackchan/rs30x_abi.h"
+#include "stackchan/mod_abi.h"
 #include "stackchan/robot_io.hpp"
+#include "stackchan/rs30x_abi.h"
 #include <cmath>
 #include <cstring>
 
 namespace stackchan::robot_io {
-inline int32_t rs30xPanCall(Motion* motion, uint32_t op, uint8_t* bytes, uint32_t size) {
-    auto* pan = motion ? motion->rs30xPan() : nullptr;
+inline int32_t rs30xPanCall(ServoMaintenance* maintenance, uint32_t op, uint8_t* bytes, uint32_t size) {
+    auto* pan = maintenance ? maintenance->rs30xPan() : nullptr;
     if (op == SC_RS30X_PAN_PRESENT) {
         if (size != sizeof(uint32_t))
             return SC_INVALID;

@@ -1,5 +1,5 @@
 #pragma once
-#include "../../../stackchan-idf/sdk/include/stackchan/peer_abi.h"
+#include "stackchan/peer_abi.h"
 #include <array>
 #include <condition_variable>
 #include <cstddef>

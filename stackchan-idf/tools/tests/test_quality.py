@@ -19,11 +19,11 @@ class QualityGateTest(unittest.TestCase):
         self.repo = Path(temporary.name)
         self.root = self.repo / "stackchan-idf"
         (self.root / "tools").mkdir(parents=True)
-        (self.root / "packages/probe").mkdir(parents=True)
+        (self.root / "packages/probes/probe").mkdir(parents=True)
         for f in (".clang-tidy", ".clang-format", "ruff.toml", "tools/quality.py"):
             shutil.copy(SOURCE / f, self.root / f)
         self.py = self.root / "tools/example.py"
-        self.cpp = self.root / "packages/probe/mod.cpp"
+        self.cpp = self.root / "packages/probes/probe/mod.cpp"
         self.py.write_text("old_value   =    1\n\n\ndef result():\n    return 1\n", encoding="utf8")
         self.cpp.write_text(
             "int old( ){return 0;}\n\nunsigned result() {\n    return 1;\n}\n", encoding="utf8"
@@ -145,7 +145,7 @@ class QualityGateTest(unittest.TestCase):
         self.assertIn("missing from the native test build", result.stderr)
 
     def test_podcast_fixture_header_uses_artwork_target(self):
-        tests = self.root / "packages/podcast/tests"
+        tests = self.root / "packages/examples/podcast/tests"
         fixture = tests / "artwork_fixture"
         fixture.mkdir(parents=True)
         (fixture / "probe.hpp").write_text(
@@ -182,13 +182,105 @@ class QualityGateTest(unittest.TestCase):
 
     def test_format_new_file_and_changed_lines(self):
         self.py.write_text(self.py.read_text().replace("return 1", "return [1,2]"))
-        new = self.root / "packages/probe/new.hpp"
+        new = self.root / "packages/probes/probe/new.hpp"
         new.write_text("inline int value( ){return 1;}\n")
         self.assertNotEqual(self.gate("--only", "format").returncode, 0)
         self.assertEqual(self.gate("--fix-format").returncode, 0)
         self.assertEqual(self.gate("--only", "format").returncode, 0)
         self.assertIn("old_value   =    1", self.py.read_text())
         self.assertIn("return [1, 2]", self.py.read_text())
+
+    def test_abi_and_split_sdk_headers_are_checked_with_new_roots(self):
+        abi = self.repo / "abi/include/stackchan"
+        abi.mkdir(parents=True)
+        (abi / "base_abi.h").write_text(
+            "#pragma once\n#include <stdint.h>\nstruct sc_base { uint32_t v; };\n"
+        )
+        derived = abi / "derived_abi.h"
+        derived.write_text(
+            '#pragma once\n#include "base_abi.h"\nstruct sc_derived { struct sc_base b; };\n'
+        )
+        core = self.repo / "core/include/stackchan"
+        core.mkdir(parents=True)
+        (core / "val.hpp").write_text("#pragma once\ninline int val() { return 1; }\n")
+        sdk_core = self.root / "sdk/core/include/stackchan"
+        sdk_core.mkdir(parents=True)
+        (sdk_core / "mod.hpp").write_text(
+            '#pragma once\n#include "stackchan/derived_abi.h"\n#include "stackchan/val.hpp"\n'
+        )
+        provider = self.root / "sdk/providers/include/stackchan/provider.hpp"
+        provider.parent.mkdir(parents=True)
+        provider.write_text(
+            '#pragma once\n#include "stackchan/mod.hpp"\ninline int use_mod() { return val(); }\n'
+        )
+        result = self.gate("--only", "tidy")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        derived.write_text(
+            '#pragma once\n#include "base_abi.h"\nint bad() { return sizeof(sizeof(int)); }\n'
+        )
+        bad = self.gate("--only", "tidy")
+        self.assertNotEqual(bad.returncode, 0)
+        self.assertIn("bugprone-sizeof-expression", bad.stdout + bad.stderr)
+
+    def test_host_header_prefers_main_peer_and_unified_components(self):
+        host_esp = self.repo / "host/targets/esp_idf"
+        host_esp.mkdir(parents=True)
+        (self.root / "main").mkdir(parents=True)
+        main_src = self.root / "main/app.cpp"
+        main_src.write_text("int app_ok() { return 0; }\n")
+        (self.root / "main/only_main.hpp").write_text("#pragma once\n")
+        (host_esp / "mdns_socket.cpp").write_text("int mdns_socket() { return 0; }\n")
+        (host_esp / "mod_platform.cpp").write_text('#include "only_main.hpp"\n')
+        header = host_esp / "caption.hpp"
+        header.write_text('#pragma once\n#include "only_main.hpp"\n')
+        live_peer = self.root / "components/live_peer"
+        live_peer.mkdir(parents=True)
+        live_src = live_peer / "live.cpp"
+        live_src.write_text("int live_peer_ok() { return 0; }\n")
+        database = self.root / "build/quality/compile_commands.json"
+        database.parent.mkdir(parents=True)
+        database.write_text(
+            json.dumps(
+                [
+                    {
+                        "directory": str(self.root),
+                        "file": str(main_src),
+                        "arguments": [
+                            "clang++",
+                            "-I" + str(self.root / "main"),
+                            "-c",
+                            str(main_src),
+                        ],
+                    },
+                    {
+                        "directory": str(self.root),
+                        "file": str(host_esp / "mdns_socket.cpp"),
+                        "arguments": ["clang++", "-c", str(host_esp / "mdns_socket.cpp")],
+                    },
+                    {
+                        "directory": str(self.root),
+                        "file": str(host_esp / "mod_platform.cpp"),
+                        "arguments": [
+                            "clang++",
+                            "-I" + str(self.root / "main"),
+                            "-c",
+                            str(host_esp / "mod_platform.cpp"),
+                        ],
+                    },
+                    {
+                        "directory": str(self.root),
+                        "file": str(live_src),
+                        "arguments": ["clang++", "-c", str(live_src)],
+                    },
+                ]
+            )
+        )
+        result = self.gate("--only", "tidy")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        live_src.write_text("int live_peer_bad() { return sizeof(sizeof(int)); }\n")
+        bad = self.gate("--only", "tidy")
+        self.assertNotEqual(bad.returncode, 0)
+        self.assertIn("bugprone-sizeof-expression", bad.stdout + bad.stderr)
 
 
 if __name__ == "__main__":

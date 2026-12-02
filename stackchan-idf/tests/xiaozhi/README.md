@@ -12,7 +12,7 @@ Drawer の **Start test** で接続し、サーバーのhello後に録音を開�
 
 ```sh
 ctest --test-dir <installed-mod-build> -R xiaozhi-wasm3 --output-on-failure
-python packages/voice_path_check/build.py tests/xiaozhi/fixture.json -o xiaozhi.scmod
+python packages/examples/voice_path_check/build.py tests/xiaozhi/fixture.json -o xiaozhi.scmod
 python tests/xiaozhi/fixture.py --bind 192.168.4.30 --port 18560
 ```
 

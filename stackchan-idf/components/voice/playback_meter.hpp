@@ -1,7 +1,7 @@
 #pragma once
 
-#include "stackchan/voice.hpp"
 #include "reply_timing.hpp"
+#include "stackchan/audio_runtime.hpp"
 #include <algorithm>
 
 namespace stackchan::voice {

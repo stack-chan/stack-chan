@@ -100,7 +100,7 @@ def main():
                 sys.executable,
                 root / "tools/mod.py",
                 "build",
-                root / f"packages/mimic_{role}/mod.cpp",
+                root / f"packages/examples/mimic_{role}/mod.cpp",
                 "-o",
                 out / f"{role}.scmod",
             ],

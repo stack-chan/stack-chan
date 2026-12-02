@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // Register protocol adapted from Moddable SDK 10.0.2 st25r3916.js, Copyright Moddable Tech, Inc.
 #pragma once
-#include "../../../stackchan-idf/sdk/include/stackchan/rfid_abi.h"
+#include "stackchan/rfid_abi.h"
 #include <cstddef>
 #include <cstdint>
 #include <cstring>

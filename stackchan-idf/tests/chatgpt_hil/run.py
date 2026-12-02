@@ -31,7 +31,7 @@ def packages(args):
     args.out.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as directory:
         stage = Path(directory)
-        base = root / "packages/chatgpt/mod.cpp"
+        base = root / "packages/examples/chatgpt/mod.cpp"
         bootstrap = stage / "bootstrap.cpp"
         bootstrap.write_text(
             '#include "stackchan/preferences.hpp"\nnamespace { using namespace stackchan;\n'

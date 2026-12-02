@@ -4,6 +4,8 @@
 /managed_components/
 /sdkconfig
 /sdkconfig.old
+/tests/fixtures/wifi_softap/sdkconfig
+/tests/fixtures/wifi_softap/sdkconfig.old
 /dependencies.lock
 /.wasm3/
 __pycache__/

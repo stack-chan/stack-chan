@@ -13,13 +13,13 @@
 
 using namespace stackchan::expression;
 constexpr uint8_t standard[]{
-#include "../../../packages/avatar_dsl/default_face.inc"
+#include "../../../packages/examples/avatar_dsl/default_face.inc"
 };
 constexpr uint8_t aokko[]{
-#include "../../../packages/avatar_dsl/aokko_face.inc"
+#include "../../../packages/examples/avatar_dsl/aokko_face.inc"
 };
 constexpr uint8_t omega[]{
-#include "../../../packages/avatar_dsl/omega_mouth.inc"
+#include "../../../packages/examples/avatar_dsl/omega_mouth.inc"
 };
 
 void verify(const uint8_t* bytes, size_t size, int skipRows = 44) {

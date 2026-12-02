@@ -8,11 +8,16 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
 
 root = Path(__file__).resolve().parents[1]
+repo = next((p for p in root.parents if (p / ".git").exists()), root.parents[2])
 ref = "c8fc50f1f53cf8df222bc977b4f468d64071687c"
 
 
 def asset(path):
-    return subprocess.check_output(["git", "show", ref+":firmware/host/modules/ui/assets/"+path])
+    rel = f"firmware/host/modules/ui/assets/{path}"
+    local = repo / rel
+    if local.is_file():
+        return local.read_bytes()
+    return subprocess.check_output(["git", "show", f"{ref}:{rel}"], cwd=repo)
 
 
 with tempfile.TemporaryDirectory() as tmp:
@@ -21,8 +26,25 @@ with tempfile.TemporaryDirectory() as tmp:
     asm.write_text('.section .rodata\n.global _binary_balloon_bin_start\n_binary_balloon_bin_start:\n'
                    f'.incbin "{root/"balloon.bin"}"\n.section .note.GNU-stack,"",@progbits\n')
     exe = tmp/"balloon"
-    subprocess.run(["g++","-std=c++17","-Wall","-Wextra","-O2","-I",root/"include",
-                    root/"balloon.cpp",root/"tests/balloon.cpp",asm,"-o",exe],check=True)
+    subprocess.run(
+        [
+            "g++",
+            "-std=c++17",
+            "-Wall",
+            "-Wextra",
+            "-O2",
+            "-I",
+            root / "include",
+            "-I",
+            repo / "abi/include",
+            root / "balloon.cpp",
+            root / "tests/balloon.cpp",
+            asm,
+            "-o",
+            exe,
+        ],
+        check=True,
+    )
     output=tmp/"frame.raw"
     subprocess.run([exe,output],check=True)
     image=struct.unpack("<76800H",output.read_bytes())

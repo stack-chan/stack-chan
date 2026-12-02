@@ -1,5 +1,5 @@
 #pragma once
-#include "../../../stackchan-idf/sdk/include/stackchan/dnssd_abi.h"
+#include "stackchan/dnssd_abi.h"
 #include <array>
 #include <cstddef>
 #include <cstdint>

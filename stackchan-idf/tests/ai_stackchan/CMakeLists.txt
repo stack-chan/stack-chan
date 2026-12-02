@@ -6,7 +6,11 @@ endif()
 foreach(scenario IN ITEMS agent model presentation vision)
     add_executable(ai_stackchan_${scenario} "${scenario}.cpp")
     target_compile_features(ai_stackchan_${scenario} PRIVATE cxx_std_17)
-    target_include_directories(ai_stackchan_${scenario} PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../../sdk/include")
+    target_include_directories(ai_stackchan_${scenario} PRIVATE
+        "${CMAKE_CURRENT_LIST_DIR}/../../../abi/include"
+        "${CMAKE_CURRENT_LIST_DIR}/../../../core/include"
+        "${CMAKE_CURRENT_LIST_DIR}/../../sdk/core/include"
+        "${CMAKE_CURRENT_LIST_DIR}/../../sdk/providers/include")
     if(MSVC)
         target_compile_options(ai_stackchan_${scenario} PRIVATE /UNDEBUG)
     else()
@@ -26,12 +30,12 @@ if(AI_STACKCHAN_NODE)
         "${CMAKE_CURRENT_BINARY_DIR}/tools.scmod")
     set_tests_properties(ai-stackchan-tools-wasm PROPERTIES FIXTURES_REQUIRED ai_stackchan_tools)
     add_test(NAME package-ai-stackchan COMMAND "${Python3_EXECUTABLE}" "${ai_root}/tools/mod.py" build
-        "${ai_root}/packages/ai_stackchan/mod.cpp" -o "${CMAKE_CURRENT_BINARY_DIR}/ai-stackchan.scmod")
+        "${ai_root}/packages/examples/ai_stackchan/mod.cpp" -o "${CMAKE_CURRENT_BINARY_DIR}/ai-stackchan.scmod")
     set_tests_properties(package-ai-stackchan PROPERTIES FIXTURES_SETUP ai_stackchan_dialogue)
     if(TARGET m3)
         add_executable(ai_stackchan_replay replay.cpp "${ai_root}/components/mod_loader/mod_loader.cpp")
         target_compile_features(ai_stackchan_replay PRIVATE cxx_std_20)
-        target_include_directories(ai_stackchan_replay PRIVATE "${ai_root}/components/mod_loader/include" "${ai_root}/.wasm3/source")
+        target_include_directories(ai_stackchan_replay PRIVATE "${ai_root}/../abi/include" "${ai_root}/../core/include" "${ai_root}/components/mod_loader/include" "${ai_root}/.wasm3/source")
         target_link_libraries(ai_stackchan_replay PRIVATE m3)
         set(ai_replay $<TARGET_FILE:ai_stackchan_replay>)
     endif()

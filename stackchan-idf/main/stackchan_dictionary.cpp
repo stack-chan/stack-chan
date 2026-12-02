@@ -1,6 +1,6 @@
 #include "aqk2r.h"
-#include "../sdk/include/stackchan/koe_abi.h"
-#include "../sdk/include/stackchan/mod_abi.h"
+#include "stackchan/koe_abi.h"
+#include "stackchan/mod_abi.h"
 #include <cstdlib>
 #include <cstring>
 

@@ -1,4 +1,4 @@
-#include "../../packages/ai_stackchan/tools.hpp"
+#include "../../packages/examples/ai_stackchan/tools.hpp"
 #include "stackchan/tool_agent.hpp"
 
 namespace {

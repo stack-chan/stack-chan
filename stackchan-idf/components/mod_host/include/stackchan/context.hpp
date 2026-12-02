@@ -1,17 +1,17 @@
 #pragma once
 
-#include "stackchan/voice.hpp"
-#include "stackchan/speech.hpp"
-#include "stackchan/robot_io.hpp"
+#include "stackchan/audio_runtime.hpp"
 #include "stackchan/avatar.hpp"
+#include "stackchan/robot_io.hpp"
+#include "stackchan/speech.hpp"
 #include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
-#include <mutex>
 #include <functional>
+#include <mutex>
 #include <string_view>
 
 namespace stackchan {
@@ -190,12 +190,12 @@ struct Audio {
     voice::Status say(std::string_view kana) const { return speech::say(speaker, kana); }
 };
 struct StackchanContext {
-    ExpressionState& face;
     ExpressionState& ui;
     Audio audio;
     Connectivity connectivity;
     Input input{};
     robot_io::Motion* motion{};
+    robot_io::ServoMaintenance* servoMaintenance{};
     robot_io::Lighting* lighting{};
     ConversationCapability conversation{audio.speaker};
     expression::DrawerModel* drawer{};

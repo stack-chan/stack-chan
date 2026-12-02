@@ -60,7 +60,7 @@ public:
     bool setPose(Pose, double) override { return true; }
     std::optional<Pose> getPose() override { return Pose{}; }
 };
-class ExternalMotion final : public Motion, private Rs30xPan {
+class ExternalMotion final : public Motion, public ServoMaintenance, private Rs30xPan {
     Config config_;
     std::optional<scs_servo::ScsBus> bus_;
     UartWire wire_;
@@ -227,14 +227,14 @@ public:
     }
 };
 } // namespace
-Motion *openExternal(const Config &cfg) {
+Capabilities openExternal(const Config& cfg) {
     if (cfg.driver == Driver::none) {
         static NoMotion none;
-        return &none;
+        return {&none};
     }
     if (cfg.driver == Driver::invalid || cfg.driver == Driver::board)
-        return nullptr;
+        return {};
     static ExternalMotion motion(cfg);
-    return motion.begin() ? &motion : nullptr;
+    return motion.begin() ? Capabilities{&motion, &motion} : Capabilities{};
 }
 } // namespace stackchan::robot_io::servo

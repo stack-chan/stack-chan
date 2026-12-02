@@ -1,7 +1,7 @@
-#include "../../../sdk/include/stackchan/balloon_abi.h"
-#include "../../../sdk/include/stackchan/drawer_abi.h"
-#include "../../../sdk/include/stackchan/mod_abi.h"
 #include "local_peer/peer.hpp"
+#include "stackchan/balloon_abi.h"
+#include "stackchan/drawer_abi.h"
+#include "stackchan/mod_abi.h"
 #include "stackchan/mod_loader.hpp"
 #include <cassert>
 #include <cstdio>

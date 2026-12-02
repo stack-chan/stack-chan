@@ -1,8 +1,8 @@
-#include "stackchan/robot_io.hpp"
 #include "base_servo_settings.hpp"
 #include "external_servos.hpp"
 #include "geometry.hpp"
 #include "stackchan/board_bus.hpp"
+#include "stackchan/robot_io_board.hpp"
 #include <M5Unified.h>
 #include <board/board.hpp>
 #include <board/io_expander_py32.hpp>
@@ -334,7 +334,9 @@ Capabilities open(board::Board &board) {
 #endif
             }
         } else if (settings.enabled) {
-            result.motion = servo::openExternal(config);
+            const auto external = servo::openExternal(config);
+            result.motion = external.motion;
+            result.servoMaintenance = external.servoMaintenance;
         }
         if (!result.motion) ESP_LOGW("stackchan", "Selected servo driver unavailable");
         if (board.kind() != board::BoardKind::M5Base) return result;

@@ -1,6 +1,6 @@
-idf_component_register(SRCS stackchan_mod_server.cpp stackchan_timelines.cpp stackchan_widgets.cpp gaze_tracking.cpp stackchan_units.cpp stackchan_usb_dock.cpp stackchan_mp3.cpp "stackchan_dictionary.cpp" "../../firmware/vendor/stackchan-voice/src/aqk2r_compat.c" "../../firmware/vendor/stackchan-voice/src/aq_synth.c" stackchan_inputs.cpp stackchan_camera.cpp app_main.cpp stackchan_preferences.cpp stackchan_mod.cpp stackchan_mod_network.cpp stackchan_mod_installed.cpp stackchan_mod_http.cpp "../.upstream/main/battery.cpp"
-    INCLUDE_DIRS "." "../.dr_libs" "../../firmware/vendor/stackchan-voice/include" REQUIRES esp_http_server dnssd local_peer usb_audio esp_driver_usb_serial_jtag esp_partition espressif__esp32-camera mod_loader esp_http_client mbedtls board mod_host voice expression nvs_flash esp_wifi esp_netif esp_event esp_timer lwip)
-target_sources(${COMPONENT_LIB} PRIVATE thumbnail.cpp stackchan_artwork.cpp)
+idf_component_register(SRCS stackchan_mod_server.cpp stackchan_timelines.cpp stackchan_widgets.cpp "stackchan_dictionary.cpp" "../../firmware/vendor/stackchan-voice/src/aqk2r_compat.c" "../../firmware/vendor/stackchan-voice/src/aq_synth.c" stackchan_inputs.cpp stackchan_camera.cpp app_main.cpp stackchan_preferences.cpp stackchan_mod.cpp stackchan_mod_network.cpp stackchan_mod_http.cpp "../.upstream/main/battery.cpp"
+    INCLUDE_DIRS "." "../../abi/include" "../../core/include" "../.dr_libs" "../../firmware/vendor/stackchan-voice/include" REQUIRES esp_http_server dnssd local_peer usb_audio esp_driver_usb_serial_jtag esp_partition espressif__esp32-camera mod_loader esp_http_client mbedtls board mod_host voice expression nvs_flash esp_wifi esp_netif esp_event esp_timer lwip)
+target_sources(${COMPONENT_LIB} PRIVATE "../../host/targets/esp_idf/thumbnail.cpp" "../../host/targets/esp_idf/stackchan_artwork.cpp" "../../host/targets/esp_idf/stackchan_units.cpp" "../../host/targets/esp_idf/stackchan_usb_dock.cpp")
 target_compile_features(${COMPONENT_LIB} PUBLIC cxx_std_20)
 target_sources(${COMPONENT_LIB} PRIVATE "../../host/targets/esp_idf/stackchan_websocket.cpp")
 target_sources(${COMPONENT_LIB} PRIVATE "../../host/targets/esp_idf/stackchan_nus.cpp" "../../host/targets/esp_idf/stackchan_stk_ble.cpp" "../../host/targets/esp_idf/stackchan_peer_ble.cpp")
@@ -12,4 +12,4 @@ target_sources(${COMPONENT_LIB} PRIVATE "../../host/targets/esp_idf/stackchan_rf
 target_sources(${COMPONENT_LIB} PRIVATE "../../host/targets/esp_idf/stackchan_sd_card.cpp")
 target_sources(${COMPONENT_LIB} PRIVATE "../../host/targets/esp_idf/sd_mod_manager.cpp")
 idf_component_optional_requires(PRIVATE fatfs esp_driver_sdspi)
-target_sources(${COMPONENT_LIB} PRIVATE "../../host/runtime/installed_mod.cpp" "../../host/targets/esp_idf/mod_platform.cpp" "../../host/targets/esp_idf/stackchan_peer.cpp" "../../host/targets/esp_idf/stackchan_dnssd.cpp")
+target_sources(${COMPONENT_LIB} PRIVATE "../../host/runtime/gaze_tracking.cpp" "../../host/runtime/installed_mod.cpp" "../../host/runtime/stackchan_mp3.cpp" "../../host/targets/esp_idf/mod_platform.cpp" "../../host/targets/esp_idf/stackchan_peer.cpp" "../../host/targets/esp_idf/stackchan_dnssd.cpp")

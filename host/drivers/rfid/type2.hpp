@@ -1,5 +1,5 @@
 #pragma once
-#include "../../../stackchan-idf/sdk/include/stackchan/rfid_abi.h"
+#include "stackchan/rfid_abi.h"
 #include <algorithm>
 #include <cstring>
 namespace stackchan::rfid {

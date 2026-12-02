@@ -1,6 +1,6 @@
 #pragma once
-#include "../../stackchan-idf/sdk/include/stackchan/timezone.hpp"
 #include "preference_storage.hpp"
+#include "stackchan/timezone.hpp"
 
 namespace stackchan::preferences {
 inline bool readOnly(std::string_view property, std::string_view driver) {

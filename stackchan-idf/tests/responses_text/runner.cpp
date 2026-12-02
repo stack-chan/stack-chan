@@ -1,4 +1,4 @@
-#include "../../../host/runtime/responses_text.hpp"
+#include "../../../host/runtime/responses_text_host.hpp"
 #include "../../main/http_deadline.hpp"
 #include "stackchan/mod_loader.hpp"
 #include "stackchan/preference_abi.h"

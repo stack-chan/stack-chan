@@ -45,7 +45,7 @@ public:
     }
 };
 
-class SerialMotion final : public Motion, private Rs30xPan {
+class SerialMotion final : public Motion, public ServoMaintenance, private Rs30xPan {
     struct Axis {
         uint8_t id;
         int64_t goal{2048}, last{}, offset{};

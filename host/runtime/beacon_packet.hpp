@@ -1,5 +1,5 @@
 #pragma once
-#include "../../stackchan-idf/sdk/include/stackchan/beacon_abi.h"
+#include "stackchan/beacon_abi.h"
 #include <cstddef>
 #include <cstring>
 namespace stackchan::peer {

@@ -1,6 +1,6 @@
-#include "drawer_glyph.hpp"
 #include "stackchan/mini_canvas.hpp"
-#include "../../sdk/include/stackchan/mod_abi.h"
+#include "drawer_glyph.hpp"
+#include "stackchan/mod_abi.h"
 #include <algorithm>
 #include <array>
 #include <atomic>

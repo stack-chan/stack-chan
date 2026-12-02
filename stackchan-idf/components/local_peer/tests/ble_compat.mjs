@@ -16,7 +16,7 @@ try {
     for (const [kind,destinationId,data,auth] of [[1,all,new Uint8Array(),undefined],[2,all,payload,undefined],[2,peer,payload,key]]) {
         records.push(Buffer.from(await encodeBLELocalPeerRecord({kind,sourceId,destinationId,payload:data},auth,webcrypto)));
     }
-    execFileSync("g++",["-std=c++20","-O2","-I",resolve(base,"../../../host/runtime"),resolve(base,"../../../host/runtime/local_peer/ble_record.cpp"),join(base,"tests/ble_record.cpp"),"-o",join(work,"codec")]);
+    execFileSync("g++",["-std=c++20","-O2","-I",resolve(base,"../../../host/runtime"),"-I",resolve(base,"../../../abi/include"),resolve(base,"../../../host/runtime/local_peer/ble_record.cpp"),join(base,"tests/ble_record.cpp"),"-o",join(work,"codec")]);
     const output=execFileSync(join(work,"codec"),[],{input:Buffer.concat([Buffer.from("noise"),...records])});
     assert.deepEqual(output,Buffer.concat(records));
     const decoder=new BLELocalPeerRecordDecoder();

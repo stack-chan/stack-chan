@@ -35,7 +35,7 @@ def url(bind):
 
 
 def build(bind, output):
-    source = (ROOT / "packages/ai_stackchan_api/mod.cpp").as_posix()
+    source = (ROOT / "packages/examples/ai_stackchan_api/mod.cpp").as_posix()
     with tempfile.TemporaryDirectory() as temp:
         wrapper = Path(temp) / "fixture.cpp"
         wrapper.write_text(

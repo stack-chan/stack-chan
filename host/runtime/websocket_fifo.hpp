@@ -1,5 +1,5 @@
 #pragma once
-#include "../../stackchan-idf/sdk/include/stackchan/websocket_abi.h"
+#include "stackchan/websocket_abi.h"
 #include <algorithm>
 #include <cstdint>
 #include <cstring>

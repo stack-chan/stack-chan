@@ -1,8 +1,8 @@
-#include "stackchan_camera.hpp"
-#include "stackchan/board_bus.hpp"
+#include "../../host/runtime/stackchan_camera.hpp"
 #include "camera_pixels.hpp"
-#include <board/camera_gc0308.hpp>
+#include "stackchan/board_bus.hpp"
 #include <M5Unified.h>
+#include <board/camera_gc0308.hpp>
 #include <esp_heap_caps.h>
 #if CONFIG_STACKCHAN_CAMERA_ENABLED
 #include <img_converters.h>

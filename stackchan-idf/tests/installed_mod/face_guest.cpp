@@ -1,5 +1,5 @@
+#include "installed_mod.hpp"
 #include "stackchan/balloon_model.hpp"
-#include "stackchan_mod_installed.hpp"
 #include <array>
 #include <cassert>
 #include <string_view>

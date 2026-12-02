@@ -11,8 +11,8 @@ namespace stackchan {
 template<size_t N> struct ImageAvatarPack { char name[40]; uint8_t bytes[N]; };
 }
 constexpr auto slime =
-#include "../../../packages/image_avatar_lite/slime.inc"
-;
+#include "../../../packages/examples/image_avatar_lite/slime.inc"
+    ;
 int main() {
 #ifdef _WIN32
     _setmode(_fileno(stdout),_O_BINARY);

@@ -68,7 +68,13 @@ def build(args):
                 "-Wl,--no-entry,--export=stackchan_abi_version,--export=stackchan_event",
                 "-Wl,--export-memory,--max-memory=524288,--strip-all",
                 "-I",
-                ROOT / "sdk/include",
+                ROOT.parent / "core/include",
+                "-I",
+                ROOT.parent / "abi/include",
+                "-I",
+                ROOT / "sdk/core/include",
+                "-I",
+                ROOT / "sdk/providers/include",
                 ROOT / "sdk/src/memory.cpp",
                 ROOT.parent / "core/conversation/turn.cpp",
                 *args.source,
@@ -202,8 +208,10 @@ def install(args):
 def export_sdk(args):
     core = ROOT.parent / "core/conversation"
     files = [core / "turn.h", core / "turn.cpp", ROOT / "tools/mod.py", ROOT / "tools/firmware.py"]
-    files.extend((ROOT / "sdk/include").rglob("*.h"))
-    files.extend((ROOT / "sdk/include").rglob("*.hpp"))
+    files.extend((ROOT.parent / "core/include").rglob("*.hpp"))
+    files.extend((ROOT.parent / "abi/include").rglob("*.h"))
+    files.extend((ROOT / "sdk/core/include").rglob("*.hpp"))
+    files.extend((ROOT / "sdk/providers/include").rglob("*.hpp"))
     files.append(ROOT / "sdk/src/memory.cpp")
     args.output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=args.output.parent) as work:

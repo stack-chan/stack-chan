@@ -1,5 +1,5 @@
 #pragma once
-#include "../../stackchan-idf/sdk/include/stackchan/json_view.hpp"
+#include "stackchan/json_view.hpp"
 #include <cstdint>
 #include <cstring>
 #include <string_view>

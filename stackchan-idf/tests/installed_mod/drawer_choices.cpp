@@ -1,5 +1,5 @@
+#include "installed_mod.hpp"
 #include "stackchan/drawer_model.hpp"
-#include "stackchan_mod_installed.hpp"
 #include <cassert>
 #include <cstring>
 

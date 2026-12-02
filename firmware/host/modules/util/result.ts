@@ -68,11 +68,13 @@ export function match<T, E, R>(
   return isOk(result) ? handlers.ok(result.value) : handlers.err(result.error)
 }
 
+export type ResourceScopeClosed = Readonly<{ kind: 'scope-closed' }>
+
 export type ResourceScope = Readonly<{
   acquire<T, E>(
     open: () => Result<T, E> | AsyncResult<T, E>,
     close: (resource: T) => void | Promise<void>,
-  ): AsyncResult<T, E>
+  ): AsyncResult<T, E | ResourceScopeClosed>
 }>
 
 export type ScopedValue<T> = Readonly<{
@@ -107,16 +109,18 @@ export async function withResourceScope<T, E>(
 
   const scope: ResourceScope = {
     async acquire(open, close) {
+      if (closing) return err({ kind: 'scope-closed' })
       const opened = await open()
-      if (isOk(opened)) {
-        if (closing) {
-          try {
-            await close(opened.value)
-          } catch {}
-        } else {
-          cleanups.push(() => close(opened.value))
-        }
+      if (isErr(opened)) return opened
+
+      if (closing) {
+        try {
+          await close(opened.value)
+        } catch {}
+        return err({ kind: 'scope-closed' })
       }
+
+      cleanups.push(() => close(opened.value))
       return opened
     },
   }

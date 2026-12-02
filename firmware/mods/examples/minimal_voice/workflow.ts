@@ -40,7 +40,7 @@ export async function runTextConversation(
   let closeStarted = false
   let abortFailure: { cause: unknown } | undefined
   const scoped = await withResourceScope<CloseResult, VoiceExampleError>(async (scope) => {
-    const acquired = await scope.acquire<ConversationPipeline, VoiceExampleError>(
+    const acquired = await scope.acquire<ConversationPipeline, never>(
       () => ok(pipeline),
       async (activePipeline) => {
         if (closeStarted) return
@@ -52,7 +52,9 @@ export async function runTextConversation(
         }
       },
     )
-    if (isErr(acquired)) return acquired
+    if (isErr(acquired)) {
+      return err({ kind: 'startup-failed', cause: new Error('Conversation resource scope is closed') })
+    }
     const active = acquired.value
 
     const capable = ensure(

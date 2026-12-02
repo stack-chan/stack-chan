@@ -75,7 +75,6 @@ export class StackchanRuntimeContext implements StackchanContext {
   #motionController: MotionController
   #paused: boolean
   #faceForeground: boolean
-  #faceMotionEnabled = true
   #realtimePerformance?: ReturnType<typeof createRealtimePerformanceScope>
   #uiCapability: RuntimeUICapability
   #uiRuntime: StackchanRuntimeUI
@@ -98,6 +97,7 @@ export class StackchanRuntimeContext implements StackchanContext {
       getPose: () => this.#motionController.pose,
       getGazePoint: () => this.#motionController.gazePoint,
       isPaused: () => this.#paused || !this.#faceForeground,
+      onFaceMotionChanged: () => this.#syncFaceUpdateTimer(),
     })
     this.#audioRuntime = new StackchanRuntimeAudio(params, {
       getVoiceSpeaker: () => this.#audioCapability.speaker,
@@ -624,12 +624,13 @@ export class StackchanRuntimeContext implements StackchanContext {
         context.#uiRuntime.ui.setHandAnimation(animation)
       },
       get faceMotionEnabled() {
-        return context.#faceMotionEnabled
+        return context.#uiRuntime.faceMotionEnabled
       },
       setFaceMotionEnabled(enabled) {
-        context.#faceMotionEnabled = enabled
-        context.#syncFaceUpdateTimer()
-        context.#uiRuntime.ui.setFaceMotionEnabled?.(enabled)
+        context.#uiRuntime.setFaceMotionEnabled(enabled)
+      },
+      pauseFaceMotion() {
+        return context.#uiRuntime.pauseFaceMotion()
       },
       setConnectionIndicator(visible) {
         context.#uiRuntime.setConnectionIndicator(visible)
@@ -688,7 +689,7 @@ export class StackchanRuntimeContext implements StackchanContext {
    * to modify the face state and pass it to RobotUI#update.
    */
   #syncFaceUpdateTimer(): void {
-    if (this.#closed || !this.#faceForeground || !this.#faceMotionEnabled) {
+    if (this.#closed || !this.#faceForeground || !this.#uiRuntime.faceMotionAllowed) {
       if (this.#updateFaceHandler !== undefined) {
         Timer.clear(this.#updateFaceHandler)
         this.#updateFaceHandler = undefined

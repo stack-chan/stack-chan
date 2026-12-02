@@ -41,8 +41,8 @@ export function createWebRadioDeps(context: StackchanContext, stations: readonly
     setConnectionIndicator(visible) {
       context.ui.setConnectionIndicator?.(visible)
     },
-    setFaceMotionEnabled(enabled) {
-      context.ui.setFaceMotionEnabled?.(enabled)
+    pauseFaceMotion() {
+      return context.ui.pauseFaceMotion?.()
     },
     showBalloon(text) {
       context.ui.showBalloon(text)

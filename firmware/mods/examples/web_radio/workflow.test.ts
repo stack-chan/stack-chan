@@ -61,7 +61,7 @@ function createUiRecorder() {
   const events: string[] = []
   let notesVisible = false
   let indicatorVisible = false
-  let faceMotionEnabled = true
+  const faceMotionPauses = new Set<object>()
   let balloon: string | undefined
   let drawerKey: string | undefined
   let onSelect: ((value: string) => void) | undefined
@@ -79,9 +79,12 @@ function createUiRecorder() {
       indicatorVisible = visible
       events.push(`indicator:${visible}`)
     },
-    setFaceMotionEnabled(enabled) {
-      faceMotionEnabled = enabled
-      events.push(`faceMotion:${enabled}`)
+    pauseFaceMotion() {
+      const owner = {}
+      faceMotionPauses.add(owner)
+      return () => {
+        faceMotionPauses.delete(owner)
+      }
     },
     showBalloon(text) {
       balloon = text
@@ -106,7 +109,7 @@ function createUiRecorder() {
     ui,
     events,
     get state() {
-      return { notesVisible, indicatorVisible, faceMotionEnabled, balloon, drawerKey }
+      return { notesVisible, indicatorVisible, faceMotionEnabled: faceMotionPauses.size === 0, balloon, drawerKey }
     },
     triggerSelect(value: string) {
       onSelect?.(value)
@@ -187,7 +190,7 @@ test('web_radio closing during network readiness leaves other UI untouched', asy
   })
 
   recorder.ui.setConnectionIndicator(true)
-  recorder.ui.setFaceMotionEnabled(false)
+  recorder.ui.pauseFaceMotion()
   recorder.ui.showBalloon('Other activity')
   const beforeStop = recorder.state
   const started = app.start()
@@ -260,6 +263,23 @@ test('web_radio rejects unknown station without disrupting active playback', asy
   }
   assert.equal(stopCount, stopsBefore)
   assert.equal(recorder.state.notesVisible, true)
+})
+
+test('web_radio off preserves a face motion pause owned by another feature', async () => {
+  const { createRadioApp } = await import('./workflow.js')
+  const recorder = createUiRecorder()
+  const app = createRadioApp({
+    stations: TEST_STATIONS,
+    radio: { open: async () => ok(createPlayback().playback) },
+    ui: recorder.ui,
+  })
+
+  const resumeOther = recorder.ui.pauseFaceMotion()
+  assert(isOk(await app.select('groovesalad')))
+  assert(isOk(await app.select('off')))
+  assert.equal(recorder.state.faceMotionEnabled, false)
+  resumeOther?.()
+  assert.equal(recorder.state.faceMotionEnabled, true)
 })
 
 test('web_radio rolls back UI to idle when playback start or stream state fails', async () => {

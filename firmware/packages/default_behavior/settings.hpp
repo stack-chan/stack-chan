@@ -34,15 +34,20 @@ struct SettingsRows : SettingsHeader {
 
     Status draw(MainScreenHandle view, I18n& i18n, bool languages, unsigned selected, bool volume = false) {
         static constexpr Row menu[]{
-            {"settings.wifiTitle", "wifi"}, {"settings.volumeTitle", "volume"},
-            {"settings.timezoneTitle", "clock"}, {"settings.languageTitle", "language"},
+            {"settings.wifiTitle", "wifi"},
+            {"settings.volumeTitle", "volume"},
+            {"settings.timezoneTitle", "clock"},
+            {"settings.languageTitle", "language"},
         };
         static constexpr Row languagesMenu[]{
-            {"language.japanese", "language"}, {"language.english", "language"},
+            {"language.japanese", "language"},
+            {"language.english", "language"},
             {"language.chineseSimplified", "language"},
         };
         static constexpr WidgetHandle SettingsRows::* buttons[]{
-            &SettingsRows::wifiRow, &SettingsRows::volumeRow, &SettingsRows::zoneRow,
+            &SettingsRows::wifiRow,
+            &SettingsRows::volumeRow,
+            &SettingsRows::zoneRow,
             &SettingsRows::languageRow,
         };
         const unsigned step = next++;

@@ -129,7 +129,9 @@ bool DrawerView::Row::hide() {
     return widgets::hide(box, true);
 }
 
-DrawerView::~DrawerView() { reset(); }
+DrawerView::~DrawerView() {
+    reset();
+}
 
 void DrawerView::reset() {
     if (!display_)
@@ -142,8 +144,8 @@ void DrawerView::reset() {
 }
 
 bool DrawerView::mount() {
-    pixels_ = static_cast<uint16_t*>(heap_caps_malloc(drawerWidth * height * sizeof(uint16_t),
-                                                     MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    pixels_ = static_cast<uint16_t*>(
+        heap_caps_malloc(drawerWidth * height * sizeof(uint16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
     if (!pixels_)
         return false;
     runtime_.acquire();
@@ -160,9 +162,8 @@ bool DrawerView::mount() {
     lv_display_set_color_format(display_, LV_COLOR_FORMAT_RGB565);
     lv_display_set_buffers(display_, pixels_, nullptr, drawerWidth * height * sizeof(uint16_t),
                            LV_DISPLAY_RENDER_MODE_FULL);
-    lv_display_set_flush_cb(display_, [](lv_display_t* display, const lv_area_t*, uint8_t*) {
-        lv_display_flush_ready(display);
-    });
+    lv_display_set_flush_cb(
+        display_, [](lv_display_t* display, const lv_area_t*, uint8_t*) { lv_display_flush_ready(display); });
     auto* root = lv_display_get_screen_active(display_);
     plain(root);
     fill(root, background);
@@ -240,12 +241,14 @@ bool DrawerView::update(const expression::DrawerSnapshot& state) {
             const auto& button = state.buttons[i];
             const bool toggle = item.spec && item.spec->kind == SC_DRAWER_TOGGLE;
             const bool choice = item.spec && !toggle;
-            const auto* selected = choice && item.selected >= 0 ? &item.spec->options[item.selected] : nullptr;
-            const int swatch = toggle ? (item.active ? 0x464f : 0x632d)
-                                      : selected && selected->has_color ? selected->color : -1;
+            const auto* selected =
+                choice && item.selected >= 0 ? &item.spec->options[item.selected] : nullptr;
+            const int swatch = toggle                            ? (item.active ? 0x464f : 0x632d)
+                               : selected && selected->has_color ? selected->color
+                                                                 : -1;
             dirty |= row.update(rowY, size, button.label, choice ? (selected ? selected->label : ">") : "",
-                                int(i) == state.pressed, choice, !choice && (toggle || button.icon[0]) ? 36 : 12,
-                                swatch);
+                                int(i) == state.pressed, choice,
+                                !choice && (toggle || button.icon[0]) ? 36 : 12, swatch);
         }
     }
     for (; used < rows_.size(); ++used)

@@ -1,5 +1,6 @@
 """Enforce Stack-chan IDF directory, dependency, header, and documentation invariants."""
 
+import json
 import os
 import re
 import sys
@@ -8,6 +9,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 FIRMWARE = ROOT.parents[1]
 REPO = FIRMWARE.parent
+MODDABLE_PORT = FIRMWARE / "ports/moddable"
+SKIP_DIRS = {"node_modules", "dist", "dist-tests", "dist-architecture"}
 
 CPP_SUFFIXES = {".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx", ".inc"}
 HEADER_SUFFIXES = {".h", ".hh", ".hpp", ".hxx"}
@@ -24,13 +27,56 @@ def iter_cpp_files(base: Path, *, exclude_tests: bool = False):
     if not base.exists():
         return
     for dirpath, dirnames, filenames in os.walk(base):
-        if exclude_tests:
-            dirnames[:] = [d for d in dirnames if d != "tests"]
+        dirnames[:] = [
+            d
+            for d in dirnames
+            if d not in SKIP_DIRS and (not exclude_tests or d not in {"tests", "__tests__"})
+        ]
         dirnames.sort()
         for filename in sorted(filenames):
             path = Path(dirpath) / filename
             if path.suffix in CPP_SUFFIXES:
                 yield path
+
+
+def iter_moddable_manifests(base: Path, *, production_only: bool = False):
+    if not base.exists():
+        return
+    for dirpath, dirnames, filenames in os.walk(base):
+        dirnames[:] = [
+            d
+            for d in dirnames
+            if d not in SKIP_DIRS and (not production_only or d not in {"tests", "__tests__"})
+        ]
+        dirnames.sort()
+        for filename in sorted(filenames):
+            if not filename.endswith(".json"):
+                continue
+            if not (
+                filename == "manifest.json"
+                or filename.startswith("manifest_")
+                or filename.endswith(".manifest.json")
+            ):
+                continue
+            if production_only and filename == "manifest.test.json":
+                continue
+            yield Path(dirpath) / filename
+
+
+def collect_json_strings(value) -> list[str]:
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, list):
+        strings: list[str] = []
+        for item in value:
+            strings.extend(collect_json_strings(item))
+        return strings
+    if isinstance(value, dict):
+        strings = []
+        for item in value.values():
+            strings.extend(collect_json_strings(item))
+        return strings
+    return []
 
 
 def include_roots() -> list[Path]:
@@ -266,27 +312,138 @@ def check_markdown_links(errors: list[str]) -> None:
                 errors.append(f"broken markdown link in {md.relative_to(REPO)}: {raw}")
 
 
-def check_invariants() -> list[str]:
+def check_moddable_esp_idf_boundary(roots: list[Path], errors: list[str]) -> None:
+    if not MODDABLE_PORT.is_dir():
+        errors.append(f"missing Moddable port directory: {MODDABLE_PORT.relative_to(REPO)}")
+        return
+    check_includes(
+        iter_cpp_files(MODDABLE_PORT),
+        (ROOT,),
+        [*roots, FIRMWARE, REPO, ROOT],
+        "moddable->esp_idf boundary",
+        errors,
+    )
+    for manifest in iter_moddable_manifests(MODDABLE_PORT):
+        data = json.loads(manifest.read_text(encoding="utf8"))
+        for raw in collect_json_strings(data):
+            if raw.startswith(("$", "http://", "https://")) or ("/" not in raw and ".." not in raw):
+                continue
+            for candidate in (
+                (manifest.parent / raw).resolve(),
+                (FIRMWARE / raw).resolve(),
+                (REPO / raw).resolve(),
+            ):
+                if candidate.is_relative_to(ROOT):
+                    errors.append(
+                        f"moddable->esp_idf boundary: {manifest.relative_to(REPO)} "
+                        f"references {raw!r}"
+                    )
+                    break
+
+
+def bridged_core_directories(bridge_dir: Path, errors: list[str]) -> set[Path]:
+    core_root = (FIRMWARE / "core").resolve()
+    dirs: set[Path] = set()
+    if not bridge_dir.is_dir():
+        errors.append(f"missing Moddable core bridge directory: {bridge_dir.relative_to(REPO)}")
+        return dirs
+    for manifest in iter_moddable_manifests(bridge_dir):
+        data = json.loads(manifest.read_text(encoding="utf8"))
+        for raw in collect_json_strings(data):
+            if raw.startswith(("$", "http://", "https://")):
+                continue
+            resolved = (manifest.parent / raw).resolve()
+            if not resolved.is_relative_to(core_root):
+                errors.append(
+                    f"moddable host/core bridge: {manifest.relative_to(REPO)} target "
+                    f"{raw!r} leaves firmware/core"
+                )
+                continue
+            dirs.add(resolved if resolved.is_dir() else resolved.parent)
+    return dirs
+
+
+def check_moddable_core_boundary(errors: list[str]) -> None:
+    core_root = (FIRMWARE / "core").resolve()
+    host_dir = MODDABLE_PORT / "host"
+    bridge_dir = host_dir / "core"
+    bridged_dirs = bridged_core_directories(bridge_dir, errors)
+    core_headers: dict[str, list[Path]] = {}
+    for header in iter_cpp_files(core_root):
+        if header.suffix in HEADER_SUFFIXES:
+            core_headers.setdefault(header.name, []).append(header.resolve())
+
+    for path in iter_cpp_files(host_dir, exclude_tests=True):
+        if path.is_relative_to(bridge_dir):
+            continue
+        text = path.read_text(encoding="utf8", errors="replace")
+        for _delimiter, target in INCLUDE_RE.findall(text):
+            if ".." in target or "/" in target:
+                candidates = (
+                    (path.parent / target).resolve(),
+                    (FIRMWARE / target).resolve(),
+                    (REPO / target).resolve(),
+                )
+                subpath_candidate = (core_root / target).resolve()
+                if any(c.is_relative_to(core_root) for c in candidates) or (
+                    subpath_candidate.is_relative_to(core_root) and subpath_candidate.exists()
+                ):
+                    errors.append(
+                        f"moddable host->core boundary: {path.relative_to(REPO)} "
+                        f"directly includes {target!r}"
+                    )
+                continue
+            matches = core_headers.get(target, [])
+            if matches and not any(m.parent in bridged_dirs for m in matches):
+                errors.append(
+                    f"moddable host->core boundary: {path.relative_to(REPO)} includes "
+                    f"unbridged core header {target!r}"
+                )
+
+    for manifest in iter_moddable_manifests(host_dir, production_only=True):
+        if manifest.is_relative_to(bridge_dir):
+            continue
+        data = json.loads(manifest.read_text(encoding="utf8"))
+        for raw in collect_json_strings(data):
+            if raw.startswith(("$", "http://", "https://")) or ("/" not in raw and ".." not in raw):
+                continue
+            rel_resolved = (manifest.parent / raw).resolve()
+            if rel_resolved.is_relative_to(core_root) or raw.startswith(
+                ("core/", "firmware/core/")
+            ):
+                errors.append(
+                    f"moddable host->core boundary: {manifest.relative_to(REPO)} directly "
+                    f"references {raw!r} instead of host/core/*.manifest.json"
+                )
+
+
+def check_invariants() -> tuple[list[str], int]:
     errors: list[str] = []
     roots = include_roots()
-    check_core_boundary(roots, errors)
-    check_abi_boundary(roots, errors)
-    check_host_boundary(roots, errors)
-    check_production_sdk_boundary(roots, errors)
-    check_sdk_layer_boundary(roots, errors)
-    check_header_collisions(errors)
-    check_directory_structure(errors)
-    check_markdown_links(errors)
-    return errors
+    checks = (
+        lambda: check_core_boundary(roots, errors),
+        lambda: check_abi_boundary(roots, errors),
+        lambda: check_host_boundary(roots, errors),
+        lambda: check_production_sdk_boundary(roots, errors),
+        lambda: check_sdk_layer_boundary(roots, errors),
+        lambda: check_moddable_esp_idf_boundary(roots, errors),
+        lambda: check_moddable_core_boundary(errors),
+        lambda: check_header_collisions(errors),
+        lambda: check_directory_structure(errors),
+        lambda: check_markdown_links(errors),
+    )
+    for check in checks:
+        check()
+    return errors, len(checks)
 
 
 def main() -> int:
-    errors = check_invariants()
+    errors, count = check_invariants()
     if errors:
         for err in errors:
             print(f"ERROR: {err}", file=sys.stderr)
         return 1
-    print("All 8 layout invariants passed.")
+    print(f"All {count} layout invariants passed.")
     return 0
 
 

@@ -14,7 +14,7 @@ ref = "c8fc50f1f53cf8df222bc977b4f468d64071687c"
 
 def asset(path):
     rel = f"firmware/host/modules/ui/assets/{path}"
-    local = repo / rel
+    local = repo / f"firmware/ports/moddable/host/modules/ui/assets/{path}"
     if local.is_file():
         return local.read_bytes()
     return subprocess.check_output(["git", "show", f"{ref}:{rel}"], cwd=repo)

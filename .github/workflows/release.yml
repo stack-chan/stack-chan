@@ -33,7 +33,7 @@ jobs:
           fetch-depth: 0
       - name: Resolve and validate release metadata
         id: metadata
-        working-directory: ./firmware
+        working-directory: ./firmware/ports/moddable
         env:
           EVENT_NAME: ${{ github.event_name }}
           RELEASE_REF: ${{ github.ref_name }}
@@ -61,10 +61,10 @@ jobs:
         with:
           target-branch: "9.5.0"
       - name: Build firmware bundle
-        working-directory: ./firmware
+        working-directory: ./firmware/ports/moddable
         run: source "$HOME/.local/share/xs-dev-export.sh" && npm run bundle
       - name: Verify bundled targets
-        working-directory: ./firmware
+        working-directory: ./firmware/ports/moddable
         run: |
           set -euo pipefail
           bundle="host/app/tech.moddable.stackchan"
@@ -74,7 +74,7 @@ jobs:
             done
           done
       - name: Prepare release assets
-        working-directory: ./firmware
+        working-directory: ./firmware/ports/moddable
         env:
           VERSION: ${{ steps.metadata.outputs.version }}
         run: |
@@ -89,7 +89,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: stack-chan-release-v${{ steps.metadata.outputs.version }}
-          path: ./firmware/release-assets
+          path: ./firmware/ports/moddable/release-assets
           if-no-files-found: error
 
   publish:

@@ -2,5 +2,5 @@ pre-commit:
   parallel: true
   commands:
     check:
-      root: firmware/
+      root: firmware/ports/moddable/
       run: npx biome check --staged --no-errors-on-unmatched --error-on-warnings

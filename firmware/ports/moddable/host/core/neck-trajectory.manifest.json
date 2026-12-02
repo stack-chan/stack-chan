@@ -1,0 +1,5 @@
+{
+  "modules": {
+    "*": "../../../../core/motion/neck_trajectory"
+  }
+}

@@ -28,10 +28,10 @@ runs:
       env:
         cache-name: cache-node-modules
       with:
-        path: ./firmware/node_modules
+        path: ./firmware/ports/moddable/node_modules
         key: ${{ runner.os }}-npm-${{ env.cache-name }}-${{ hashFiles('**/package-lock.json') }}
     - run: npm ci
-      working-directory: ./firmware
+      working-directory: ./firmware/ports/moddable
       shell: bash
     - name: Validate setup inputs
       env:
@@ -113,14 +113,14 @@ runs:
         git -C "$HOME/.local/share/moddable" fetch origin "$MODDABLE_TARGET_REF"
         git -C "$HOME/.local/share/moddable" checkout --detach FETCH_HEAD
         echo "Installed Moddable ref: $(git -C "$HOME/.local/share/moddable" describe --tags --always)"
-      working-directory: ./firmware
+      working-directory: ./firmware/ports/moddable
       shell: bash
     - name: install ESP32
       if: inputs.install-moddable == 'true' && steps.restore-cache-moddable.outputs.cache-hit != 'true'
       run: |
         sudo apt-get update
         source $HOME/.local/share/xs-dev-export.sh && npm run setup -- --device=esp32
-      working-directory: ./firmware
+      working-directory: ./firmware/ports/moddable
       shell: bash
     - name: install fontbm
       if: inputs.install-moddable == 'true' && steps.restore-cache-moddable.outputs.cache-hit != 'true'

@@ -1,0 +1,9 @@
+{
+  "include": ["../../../core/turn.manifest.json"],
+  "modules": {
+    "stackchan/internal/turn-state": [
+      "./turn-state",
+      "../../../../typings/turn-state.d.ts"
+    ]
+  }
+}

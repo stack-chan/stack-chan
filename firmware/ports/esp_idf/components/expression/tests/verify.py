@@ -13,7 +13,7 @@ revision = "c8fc50f1f53cf8df222bc977b4f468d64071687c"
 
 
 def asset(path):
-    local = repo / path
+    local = repo / path.replace("firmware/", "firmware/ports/moddable/", 1)
     if local.is_file():
         return local.read_bytes()
     return subprocess.check_output(["git", "show", f"{revision}:{path}"], cwd=repo)

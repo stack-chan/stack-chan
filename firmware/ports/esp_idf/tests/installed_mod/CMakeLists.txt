@@ -144,7 +144,7 @@ add_test(NAME package-cheerup-ble COMMAND "${Python3_EXECUTABLE}" "${root}/tools
     "${firmware}/packages/examples/cheerup_ble_lite/mod.cpp" -o "${CMAKE_CURRENT_BINARY_DIR}/cheerup_ble.scmod")
 set_tests_properties(package-cheerup-ble PROPERTIES FIXTURES_SETUP cheerup_ble)
 add_test(NAME cheerup-ble-guest COMMAND cheerup_ble_guest "${CMAKE_CURRENT_BINARY_DIR}/cheerup_ble.scmod"
-    "${firmware}/mods/examples/cheerup_ble_lite/assets/01-yay.wav")
+    "${firmware}/ports/moddable/mods/examples/cheerup_ble_lite/assets/01-yay.wav")
 set_tests_properties(cheerup-ble-guest PROPERTIES FIXTURES_REQUIRED cheerup_ble)
 add_executable(mediapipe_ble_guest mediapipe_ble.cpp "${components}/mod_loader/mod_loader.cpp")
 target_compile_features(mediapipe_ble_guest PRIVATE cxx_std_17)

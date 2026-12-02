@@ -1,9 +1,0 @@
-{
-  "modules": {
-    "stackchan/internal/turn-state": [
-      "./turn-state",
-      "../../../../typings/turn-state.d.ts"
-    ],
-    "*": "../../../../core/conversation/turn"
-  }
-}

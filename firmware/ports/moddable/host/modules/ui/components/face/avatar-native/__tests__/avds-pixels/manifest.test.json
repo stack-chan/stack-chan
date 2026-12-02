@@ -1,0 +1,16 @@
+{
+  "include": [
+    "$(MODDABLE)/examples/manifest_base.json",
+    "$(MODDABLE)/examples/manifest_piu.json",
+    "$(MODDABLE)/modules/commodetto/manifest_bufferout.json",
+    "../../manifest.json"
+  ],
+  "modules": { "main": "./pixels" },
+  "resources": {
+    "*": [
+      "../../../../../../../../../../core/expression/avds/tests/clipped-rectangles.avbc",
+      "../../../../../../../../../../core/expression/avds/tests/*.golden"
+    ]
+  },
+  "creation": { "stack": 1024 }
+}

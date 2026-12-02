@@ -19,6 +19,8 @@ int drawerRowAt(const DrawerSnapshot& state, int y) {
     int offset = y + state.scroll;
     if (y < 0 || y >= height)
         return -1;
+    if (state.drawerPage >= 0 && y < drawerRowHeight(state, 0))
+        return 0;
     for (unsigned row = 0; row < drawerRowCount(state); ++row) {
         offset -= drawerRowHeight(state, row);
         if (offset < 0)
@@ -1132,6 +1134,9 @@ DrawerHit DrawerModel::touchEnd(int x,int y) {
     state_.pressed = state_.listPressed = -1;
     return hit;
 }
+void drawDrawerBase(Surface s, const DrawerSnapshot& state) {
+    drawScreen(s, state);
+}
 void drawDrawer(Surface s, const DrawerSnapshot& state) {
     drawDrawer(s, state, 0);
 }
@@ -1160,23 +1165,20 @@ void drawDrawerOverlay(Surface s, const DrawerSnapshot& state) {
             out = std::copy_n("  >", 3, out);
         text(x, y, {bytes.data(), size_t(out - bytes.data())});
     };
-    int bottom = -state.scroll;
-    for (unsigned i = 0; i < drawerRowCount(state); ++i) {
+    const bool submenu = state.drawerPage >= 0;
+    const int heading = submenu ? drawerRowHeight(state, 0) : 0;
+    int bottom = heading - state.scroll;
+    for (unsigned i = submenu ? 1 : 0; i < drawerRowCount(state); ++i) {
         const int y = bottom;
         bottom += drawerRowHeight(state, i);
         if (bottom <= s.originY || y >= s.originY + s.height)
             continue;
-        const bool submenu = state.drawerPage >= 0;
         const auto& item = state.items[submenu ? unsigned(state.drawerPage) : i];
-        const bool highlighted = submenu ? i && int(i - 1) == item.selected : int(i) == state.pressed;
+        const bool highlighted = submenu ? int(i - 1) == item.selected : int(i) == state.pressed;
         if (highlighted)
             rect(s, left, y, right - left, bottom - y, pressed);
         rect(s, left, bottom - 1, right - left, 1, highlighted ? border : pressed);
         if (submenu) {
-            if (!i) {
-                drawDrawerIcon(s, "back", {int16_t(left + 6), int16_t(y + 6)});
-                continue;
-            }
             const auto& option = item.spec->options[i - 1];
             const int x = option.has_color ? 38 : 12;
             if (option.has_color)
@@ -1203,6 +1205,11 @@ void drawDrawerOverlay(Surface s, const DrawerSnapshot& state) {
                 drawDrawerIcon(s, button.icon, {int16_t(left + 4), int16_t(y + 6)});
             text(toggle || button.icon[0] ? 36 : 12, y + 16, button.label);
         }
+    }
+    if (submenu) {
+        rect(s, left, 0, right - left, heading, background);
+        rect(s, left, heading - 1, right - left, 1, pressed);
+        drawDrawerIcon(s, "back", {int16_t(left + 6), 6});
     }
 }
 } // namespace stackchan::expression

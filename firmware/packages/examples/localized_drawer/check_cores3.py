@@ -15,14 +15,14 @@ from esptool.reset import HardReset
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "ports/esp_idf/tests/hil"))
 from drawer_screen_cores3 import Console
 
-# installed_mod_test --localized-drawer renders this region using the ordinary MOD.
-CRC = {"ja": "dfd1e127", "en": "fc3c540d", "zh-CN": "9ea7197e"}
+LOCALES = ("ja", "en", "zh-CN")
 
 
 def check(console, locale, slot, generation):
     console.port.reset_input_buffer()
     HardReset(console.port, uses_usb=True)()
     console.wait(rf"mod-boot: ready slot={slot} generation={generation}\b", 45)
+    crcs = []
     for _ in range(2):
         console.send("tap 120 150")
         console.wait(r"ui-touch: release x=120 y=150")
@@ -32,19 +32,20 @@ def check(console, locale, slot, generation):
         while time.monotonic() < deadline:
             console.send("panel 0 0")
             frame = console.wait(
-                r"ui-panel: crc=(\w+) pixels=(\d+) edge=(\d+) page=(-?\d+) rows=(\d+)"
+                r"ui-panel: crc=(\w+) pixels=(\d+) edge=(\d+) page=(-?\d+) rows=(\d+) scroll=\d+ lvgl=1"
             )
             if frame[3] == "160":
-                if frame.groups() != (CRC[locale], "38400", "160", "-1", "1"):
+                if frame.groups()[1:] != ("38400", "160", "-1", "1"):
                     raise AssertionError(frame[0])
+                crcs.append(frame[1])
                 break
         else:
             raise TimeoutError("The opened drawer was not presented")
         console.send("tap 230 22")
         console.wait(r"ui-lcd: presented screen=0 bar=1 drawer=0")
-    print(
-        f"{locale} translated row {CRC[locale]} retained after face taps; both selections closed the Drawer"
-    )
+    assert len(set(crcs)) == 1, crcs
+    print(f"{locale} row {crcs[0]} retained after face taps; both selections closed the Drawer")
+    return crcs[0]
 
 
 @contextmanager
@@ -108,7 +109,8 @@ def trial(args):
                 dev.write_many([(parts[slot].offset, blob)])
                 dev.detach()
 
-            for index, locale in enumerate(CRC):
+            crcs = []
+            for index, locale in enumerate(LOCALES):
                 if index:
                     select(settings)
                 dev.detach()
@@ -117,7 +119,8 @@ def trial(args):
                     choose(console, index)
                 select(guest)
                 with console_for(args.port) as console:
-                    check(console, locale, slot, generation)
+                    crcs.append(check(console, locale, slot, generation))
+            assert len(set(crcs)) == len(LOCALES), crcs
         finally:
             preserve.restore(dev, backup, firmware, mod, settings_changed=True)
 

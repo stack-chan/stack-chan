@@ -171,6 +171,7 @@ class DrawerModel {
     void touchMove(int x, int y);
     DrawerHit touchEnd(int x, int y);
 };
+void drawDrawerBase(Surface, const DrawerSnapshot&);
 void drawDrawerOverlay(Surface, const DrawerSnapshot&);
 void drawDrawer(Surface surface, const DrawerSnapshot &state);
 void drawDrawer(Surface surface, const DrawerSnapshot& state, uint16_t background);

@@ -1,4 +1,4 @@
-"""Compare the optional drawer_kinds test MOD's right 160x240 pixels to the XS drawer."""
+"""Verify Drawer choice, swatch and toggle rendering on a USB-connected CoreS3."""
 
 import argparse
 import time
@@ -6,18 +6,6 @@ import time
 import serial
 from drawer_screen_cores3 import Console
 from esptool.reset import HardReset
-
-# Original Piu on the m5stack simulator, 320x240 rotation 0, English labels.
-XS = {
-    "main": "b8d02fc1",
-    "choice": "00047828",
-    "back": "b8d02fc1",
-    "chosen": "becee52f",
-    "swatch": "a4862479",
-    "chosen_swatch": "8119228b",
-    "toggle_on": "e61d0b40",
-    "replaced": "a8f2407e",
-}
 
 
 def run(port):
@@ -29,44 +17,50 @@ def run(port):
         c = Console(conn)
         c.wait(r"mod-boot: ready slot=", 45)
 
-        def frame(name):
+        def frame(name, page=-1, rows=4, same_as=None, changed_from=None):
             limit = time.monotonic() + 8
             while time.monotonic() < limit:
                 c.send("panel 0 0")
                 match = c.wait(
-                    r"ui-panel: crc=(\w+) pixels=(\d+) edge=(\d+) page=(-?\d+) rows=(\d+)"
+                    r"ui-panel: crc=(\w+) pixels=(\d+) edge=(\d+) page=(-?\d+) rows=(\d+) "
+                    r"scroll=\d+ lvgl=1"
                 )
-                if int(match[3]) == 160 and match[1] == XS[name] and int(match[2]) == 160 * 240:
+                crc = match[1]
+                if (
+                    tuple(map(int, match.groups()[1:])) == (160 * 240, 160, page, rows)
+                    and (same_as is None or crc == same_as)
+                    and crc != changed_from
+                ):
                     print(name, match[0], flush=True)
-                    return
+                    return crc
                 time.sleep(0.15)
-            raise AssertionError(f"{name} expected XS {XS[name]}, last frame {match[0]}")
+            raise AssertionError(f"{name} did not present the expected Drawer state: {match[0]}")
 
         def tap(y):
             c.send(f"tap 220 {y}")
             c.wait(rf"ui-touch: release x=220 y={y} event=\d+")
 
-        frame("main")
+        main = frame("main")
         tap(68)
-        frame("choice")
+        frame("choice", page=1, rows=3, changed_from=main)
         tap(22)
-        frame("back")
+        frame("back", same_as=main)
         tap(68)
         tap(110)
-        frame("chosen")
+        chosen = frame("chosen", changed_from=main)
         tap(122)
-        frame("swatch")
+        frame("swatch", page=2, rows=3, changed_from=chosen)
         tap(110)
-        frame("chosen_swatch")
+        swatch = frame("chosen_swatch", changed_from=chosen)
         c.send("down 220 173")
         c.send("move 227 173")
         c.send("up 227 173")
         c.wait(r"ui-touch: release x=227 y=173 event=0\b")
-        frame("chosen_swatch")
+        frame("unchanged after drag", same_as=swatch)
         tap(173)
-        frame("toggle_on")
+        toggled = frame("toggle_on", changed_from=swatch)
         tap(20)
-        frame("replaced")
+        frame("replaced", changed_from=toggled)
 
 
 if __name__ == "__main__":

@@ -24,6 +24,7 @@
   "modules": {
     "capabilities": "../../../../../../app/capabilities",
     "local-peer-types": "../../../../../connectivity/local-peer-types",
+    "stackchan/voice/contracts": "../../../../../voice/contracts",
     "main": "./speech-balloon.test",
     "stackchan-application-event": "../../../../../../app/remote-session/application-event",
     "stackchan-usb-media-session": "../../../../../usb-audio/media-session"

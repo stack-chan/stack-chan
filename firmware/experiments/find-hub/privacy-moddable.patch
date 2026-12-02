@@ -1,0 +1,107 @@
+--- a/modules/network/ble/bleserver.js
++++ b/modules/network/ble/bleserver.js
+@@ -40,7 +40,15 @@
+ 		let {encryption = true, bonding = false, mitm = false, ioCapability = IOCapability.NoInputNoOutput} = options;
+ 		securityParameters.call(this, encryption, bonding, mitm, ioCapability);
+ 	}
++	startPrivateAdvertising(options, address) {
++		if (!(address instanceof ArrayBuffer) || (6 !== address.byteLength))
++			throw new RangeError("expected six address bytes");
++		this.#startAdvertising(options, address);
++	}
+ 	startAdvertising(options) {
++		this.#startAdvertising(options);
++	}
++	#startAdvertising(options, address) {
+ 		let {fast = true, scanResponseData = null, filterPolicy = GAP.AdvFilterPolicy.NONE, advertisingData, notify = false, interval} = options;
+ 		let flags = advertisingData.flags ?? GAP.ADFlag.NO_BR_EDR;
+ 		if (undefined === interval) {
+@@ -52,8 +60,9 @@
+ 				interval = fast ? GAP.ADV_FAST_INTERVAL2 : GAP.ADV_SLOW_INTERVAL;
+ 			}
+ 		}
+-		startAdvertising.call(this, flags, interval.min, interval.max, filterPolicy,
+-			Advertisement.serialize(advertisingData), scanResponseData ? Advertisement.serialize(scanResponseData) : null, notify);
++		const start = address ? startPrivateAdvertising : startAdvertising;
++		start.call(this, flags, interval.min, interval.max, filterPolicy,
++			Advertisement.serialize(advertisingData), scanResponseData ? Advertisement.serialize(scanResponseData) : null, notify, address);
+ 	}
+ 	stopAdvertising() @ "xs_ble_server_stop_advertising"
+ 	
+@@ -145,6 +154,7 @@
+ function initialize(options) @ "xs_ble_server_initialize";
+ function deploy() @ "xs_ble_server_deploy";
+ function deviceName() @ "xs_ble_server_set_device_name";
++function startPrivateAdvertising() @ "xs_ble_server_start_private_advertising";
+ function startAdvertising() @ "xs_ble_server_start_advertising";
+ function notifyValue() @ "xs_ble_server_characteristic_notify_value";
+ function localAddress() @ "xs_ble_server_get_local_address";
+--- a/modules/network/ble/btutils.c
++++ b/modules/network/ble/btutils.c
+@@ -21,6 +21,16 @@
+ #include "xsmc.h"
+ #include "xsHost.h"
+ #include "modBLE.h"
++
++#ifdef ESP_PLATFORM
++	#include "sdkconfig.h"
++#endif
++#if !defined(CONFIG_BT_NIMBLE_ENABLED) || !CONFIG_BT_NIMBLE_ENABLED
++void xs_ble_server_start_private_advertising(xsMachine *the)
++{
++	xsUnknownError("private advertising unavailable");
++}
++#endif
+ 
+ static void hexStringToBytes(xsMachine *the, uint8_t *buffer, const char *string, uint16_t length, uint8_t reverse)
+ {
+--- a/modules/network/ble/nimble/modBLEServer.c
++++ b/modules/network/ble/nimble/modBLEServer.c
+@@ -254,7 +254,7 @@
+ 	ble_svc_gap_device_name_set(xsmcToString(xsArg(0)));
+ }
+ 
+-void xs_ble_server_start_advertising(xsMachine *the)
++static void startAdvertising(xsMachine *the, uint8_t privateAddress)
+ {
+ 	modBLE ble = validateInstance(the);
+ 	uint8_t hasScanResponseData = xsmcTest(xsArg(5));
+@@ -289,6 +289,21 @@
+ 	adv_params.itvl_min = intervalMin;
+ 	adv_params.itvl_max = intervalMax;
+ 	adv_params.filter_policy = filterPolicy;
++	if (privateAddress) {
++		const uint8_t *address = xsmcToArrayBuffer(xsArg(7));
++		if (xsmcGetArrayBufferLength(xsArg(7)) != 6 || (address[5] & 0xc0))
++			xsRangeError("expected a non-resolvable private address");
++		int rc = ble_hs_id_set_rnd(address);
++		if (0 == rc)
++			rc = ble_gap_adv_set_data(advertisingData, advertisingDataLength);
++		if (0 == rc)
++			rc = ble_gap_adv_rsp_set_data(scanResponseData, scanResponseDataLength);
++		if (0 == rc)
++			rc = ble_gap_adv_start(BLE_OWN_ADDR_RANDOM, NULL, BLE_HS_FOREVER, &adv_params, nimble_gap_event, NULL);
++		if (rc)
++			xsUnknownError("private advertising failed (%d)", rc);
++		return;
++	}
+ 	if (NULL != advertisingData)
+ 		ble_gap_adv_set_data(advertisingData, advertisingDataLength);
+ 	if (NULL != scanResponseData)
+@@ -296,6 +311,16 @@
+ 	ble_gap_adv_start(ble->bda.type, NULL, BLE_HS_FOREVER, &adv_params, nimble_gap_event, NULL);
+ }
+ 	
++void xs_ble_server_start_advertising(xsMachine *the)
++{
++	startAdvertising(the, 0);
++}
++
++void xs_ble_server_start_private_advertising(xsMachine *the)
++{
++	startAdvertising(the, 1);
++}
++
+ void xs_ble_server_stop_advertising(xsMachine *the)
+ {
+ 	/* modBLE ble = */ validateInstance(the);

@@ -1,0 +1,30 @@
+name: Find Hub CoreS3 prototype
+on:
+  pull_request:
+    paths:
+      - firmware/experiments/find-hub/**
+      - .github/workflows/find-hub-poc.yml
+permissions:
+  contents: read
+jobs:
+  cores3:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: Test protocol and build standalone firmware
+        working-directory: firmware
+        shell: bash
+        run: |
+          source "$HOME/.local/share/xs-dev-export.sh"
+          node --experimental-vm-modules --test experiments/find-hub/*.test.mjs
+          git -C "$MODDABLE" apply "$PWD/experiments/find-hub/privacy-moddable.patch"
+          git -C "$MODDABLE" apply "$PWD/experiments/find-hub/beacon-att-moddable.patch"
+          npm run build -- --manifest=experiments/find-hub/manifest.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: find-hub-cores3-local-gatt
+          path: firmware/dist/bin/esp32/m5stackchan_cores3/release/stack-chan-host/*.bin
+          if-no-files-found: error

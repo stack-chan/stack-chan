@@ -1,0 +1,194 @@
+diff --git a/modules/network/ble/bleserver.js b/modules/network/ble/bleserver.js
+index 6f10da9..fe88ce5 100644
+--- a/modules/network/ble/bleserver.js
++++ b/modules/network/ble/bleserver.js
+@@ -91,6 +91,8 @@ export class BLEServer @ "xs_ble_server_destructor" {
+ 				this.onReady?.();
+ 				deploy.call(this);
+ 				break;
++			case "onCharacteristicWriteRequest":
++				return this.onCharacteristicWriteRequest?.({name:options.name, handle:options.handle}, options.value);
+ 			case "onCharacteristicWritten":
+ 				this.onCharacteristicWritten?.({ uuid:new Bytes(options.uuid), handle:options.handle, name:options.name, type:options.type },
+ 						typedBufferToValue(options.type, options.value));
+diff --git a/modules/network/ble/nimble/modBLEServer.c b/modules/network/ble/nimble/modBLEServer.c
+index 80f31d3..ef0c770 100644
+--- a/modules/network/ble/nimble/modBLEServer.c
++++ b/modules/network/ble/nimble/modBLEServer.c
+@@ -24,6 +24,8 @@
+ #include "modBLE.h"
+ #include "modBLECommon.h"
+ 
++#include "freertos/FreeRTOS.h"
++#include "freertos/semphr.h"
+ #include "nimble/ble.h"
+ #include "host/ble_hs.h"
+ #include "host/ble_store.h"
+@@ -73,6 +75,7 @@ typedef struct {
+ 	uint16_t handles[service_count][max_attribute_count];
+ 	
+ 	// requests
++	const char_name_table *authorizedWrite;
+ 	uint8_t requestPending;
+ 	void *requestResult;
+ 	
+@@ -189,6 +192,18 @@ void xs_ble_server_initialize(xsMachine *the)
+ 	ble->conn_id = -1;
+ 	
+ 	xsmcVars(1);
++	if (xsmcHas(xsArg(0), xsID("authorizeWrite"))) {
++		xsmcGet(xsVar(0), xsArg(0), xsID("authorizeWrite"));
++		const char *name = xsmcToString(xsVar(0));
++		for (unsigned i = 0; i < char_name_count; i++) {
++			if (0 == c_strcmp(name, char_names[i].name)) {
++				ble->authorizedWrite = &char_names[i];
++				break;
++			}
++		}
++		xsmcSetBoolean(xsVar(0), NULL != ble->authorizedWrite);
++		xsmcSet(xsThis, xsID("writeAuthorizationEnabled"), xsVar(0));
++	}
+ 	if (xsmcHas(xsArg(0), xsID_deployServices)) {
+ 		xsmcGet(xsVar(0), xsArg(0), xsID_deployServices);
+ 		ble->deployServices = xsmcToBoolean(xsVar(0));
+@@ -559,6 +574,110 @@ bail:
+ 	downBLEServerUseCount(ble);
+ }
+ 
++// One reference belongs to the ATT task and one to the queued XS callback.
++typedef struct {
++	SemaphoreHandle_t done;
++	uint8_t references, abandoned, status;
++	uint16_t handle, connID, length, replyLength;
++	uint8_t *reply;
++	uint8_t data[];
++} authorizedWriteRecord;
++
++static void releaseAuthorizedWrite(authorizedWriteRecord *write)
++{
++	modCriticalSectionBegin();
++	int last = 0 == --write->references;
++	modCriticalSectionEnd();
++	if (last) {
++		vSemaphoreDelete(write->done);
++		c_free(write->reply);
++		c_free(write);
++	}
++}
++
++static void authorizedWriteEvent(void *machine, void *refcon, uint8_t *message, uint16_t messageLength)
++{
++	authorizedWriteRecord *write = refcon;
++	modBLE ble = gBLE;
++	modCriticalSectionBegin();
++	int abandoned = write->abandoned;
++	modCriticalSectionEnd();
++	if (!abandoned && !ble->closing && (write->connID == ble->conn_id)) {
++		xsMachine *the = ble->the;
++		xsBeginHost(the);
++		xsTry {
++			xsmcVars(3);
++			xsmcSetNewObject(xsVar(0));
++			xsmcSetString(xsVar(1), (char *)ble->authorizedWrite->name);
++			xsmcSet(xsVar(0), xsID_name, xsVar(1));
++			xsmcSetInteger(xsVar(1), write->handle);
++			xsmcSet(xsVar(0), xsID_handle, xsVar(1));
++			xsmcSetArrayBuffer(xsVar(2), write->data, write->length);
++			xsmcSet(xsVar(0), xsID_value, xsVar(2));
++			xsResult = xsCall2(ble->obj, xsID_callback, xsStringX("onCharacteristicWriteRequest"), xsVar(0));
++			if (xsIntegerType == xsmcTypeOf(xsResult)) {
++				int code = xsmcToInteger(xsResult);
++				if ((code >= 0) && (code <= 255)) write->status = code;
++			}
++			else {
++				xsUnsignedValue size = xsmcGetArrayBufferLength(xsResult);
++				if ((size > 0) && (size <= 512) && (NULL != (write->reply = c_malloc(size)))) {
++					c_memmove(write->reply, xsmcToArrayBuffer(xsResult), size);
++					write->replyLength = size;
++					write->status = 0;
++				}
++			}
++		}
++		xsCatch { write->status = BLE_ATT_ERR_UNLIKELY; }
++		xsEndHost(the);
++	}
++	xSemaphoreGive(write->done);
++	releaseAuthorizedWrite(write);
++	downBLEServerUseCount(ble);
++}
++
++static int authorizeWrite(modBLE ble, uint16_t connID, uint16_t handle, struct os_mbuf *om)
++{
++	uint16_t length = OS_MBUF_PKTLEN(om);
++	if (length > 512) return BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN;
++	authorizedWriteRecord *write = c_calloc(1, sizeof(*write) + length);
++	if (!write) return BLE_ATT_ERR_INSUFFICIENT_RES;
++	write->done = xSemaphoreCreateBinary();
++	if (!write->done) {
++		c_free(write);
++		return BLE_ATT_ERR_INSUFFICIENT_RES;
++	}
++	write->references = 2;
++	write->handle = handle;
++	write->connID = connID;
++	write->length = length;
++	write->status = BLE_ATT_ERR_UNLIKELY;
++	int status = BLE_ATT_ERR_INSUFFICIENT_RES;
++	if (0 != os_mbuf_copydata(om, 0, length, write->data)) {
++		releaseAuthorizedWrite(write);
++	}
++	else if (0 != postBLEServerMessage(ble, NULL, 0, authorizedWriteEvent, write)) {
++		downBLEServerUseCount(ble);
++		releaseAuthorizedWrite(write);
++	}
++	else if (pdTRUE == xSemaphoreTake(write->done, pdMS_TO_TICKS(5000))) {
++		status = write->status;
++		if (!status && write->replyLength) {
++			struct os_mbuf *response = ble_hs_mbuf_from_flat(write->reply, write->replyLength);
++			if (!response || ble_gatts_notify_custom(connID, handle, response))
++				status = BLE_ATT_ERR_INSUFFICIENT_RES;
++		}
++	}
++	else {
++		modCriticalSectionBegin();
++		write->abandoned = 1;
++		modCriticalSectionEnd();
++		status = BLE_ATT_ERR_UNLIKELY;
++	}
++	releaseAuthorizedWrite(write);
++	return status;
++}
++
+ static void writeEvent(void *the, void *refcon, uint8_t *message, uint16_t messageLength)
+ {
+ 	attributeData value = (attributeData)refcon;
+@@ -1047,15 +1166,24 @@ int gatt_svr_chr_dynamic_value_access_cb(uint16_t conn_handle, uint16_t attr_han
+         }
+         case BLE_GATT_ACCESS_OP_WRITE_DSC:
+ 		case BLE_GATT_ACCESS_OP_WRITE_CHR: {
+-			uint8_t *data;
+-			uint16_t length = sizeof(attributeDataRecord) + ctxt->om->om_len;
+-			attributeData value = c_malloc(length);
++			if ((ctxt->op == BLE_GATT_ACCESS_OP_WRITE_CHR) && ble->authorizedWrite &&
++				(ble->authorizedWrite == handleToCharName(ble, attr_handle))) {
++				int status = authorizeWrite(ble, conn_handle, attr_handle, ctxt->om);
++				downBLEServerUseCount(ble);
++				return status;
++			}
++			uint16_t length = OS_MBUF_PKTLEN(ctxt->om);
++			attributeData value = c_malloc(sizeof(attributeDataRecord) + length);
+ 			if (NULL != value) {
+ 				value->isCharacteristic = (ctxt->op == BLE_GATT_ACCESS_OP_WRITE_CHR);
+ 				value->conn_id = conn_handle;
+ 				value->handle = attr_handle;
+-				value->length = ctxt->om->om_len;
+-				c_memmove(value->data, ctxt->om->om_data, ctxt->om->om_len);
++				value->length = length;
++				if (os_mbuf_copydata(ctxt->om, 0, length, value->data)) {
++					c_free(value);
++					downBLEServerUseCount(ble);
++					return BLE_ATT_ERR_INSUFFICIENT_RES;
++				}
+ 				ble_uuid_copy(&value->uuid, ctxt->chr->uuid);
+ 				postBLEServerMessage(ble, NULL, 0, writeEvent, (void*)value);
+ 			}

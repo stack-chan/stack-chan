@@ -1,0 +1,15 @@
+{
+  "build": {
+    "NAME": "findhub-crypto-check",
+    "MODULES": "$(MODDABLE)/modules"
+  },
+  "creation": { "main": "main", "stack": 2048 },
+  "include": "../crypto-manifest.json",
+  "modules": { "main": "./main" },
+  "platforms": {
+    "x-cli-win": {
+      "modules": { "*": "$(MODDABLE)/examples/js/repl/win/repl.c" }
+    },
+    "...": { "error": "Use x-cli-win for the desktop XS crypto test." }
+  }
+}

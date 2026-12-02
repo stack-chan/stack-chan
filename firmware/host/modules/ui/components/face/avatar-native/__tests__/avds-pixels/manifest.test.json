@@ -3,13 +3,14 @@
     "$(MODDABLE)/examples/manifest_base.json",
     "$(MODDABLE)/examples/manifest_piu.json",
     "$(MODDABLE)/modules/commodetto/manifest_bufferout.json",
-    "../../manifest.json"
+    "../../manifest.json",
+    "../../../../../../testing/manifest.json"
   ],
-  "modules": { "main": "./pixels" },
+  "modules": { "main": "./pixels.test" },
   "resources": {
     "*": [
-      "../../../../../../../../../core/expression/avds/tests/clipped-rectangles.avbc",
-      "../../../../../../../../../core/expression/avds/tests/*.golden"
+      "../../../../../../../../core/expression/avds/tests/clipped-rectangles.avbc",
+      "../../../../../../../../core/expression/avds/tests/*.golden"
     ]
   },
   "creation": { "stack": 1024 }

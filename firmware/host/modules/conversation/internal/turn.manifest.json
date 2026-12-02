@@ -4,6 +4,6 @@
       "./turn-state",
       "../../../../typings/turn-state.d.ts"
     ],
-    "*": "../../../../../core/conversation/turn"
+    "*": "../../../../core/conversation/turn"
   }
 }

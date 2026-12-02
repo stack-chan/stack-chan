@@ -43,6 +43,7 @@
       "../../app/owned-resources"
     ],
     "startup-splash": "../../modules/ui/views/splash/splash-view",
+    "stackchan/voice/contracts": "../../modules/voice/contracts",
     "camera-preview-utils": "../../modules/ui/views/camera-preview/camera-preview-utils",
     "led": "../../modules/lighting/wasm/led",
     "py32-led": "../../modules/lighting/wasm/py32-led",

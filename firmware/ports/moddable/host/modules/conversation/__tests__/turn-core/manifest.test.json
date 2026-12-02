@@ -1,7 +1,8 @@
 {
   "include": [
     "$(MODDABLE)/examples/manifest_base.json",
-    "../../internal/turn.manifest.json"
+    "../../internal/turn.manifest.json",
+    "../../../testing/manifest.json"
   ],
   "modules": { "main": "./turn.test" }
 }

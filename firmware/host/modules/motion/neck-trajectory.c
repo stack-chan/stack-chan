@@ -1,4 +1,4 @@
-#include "../../../../core/motion/neck_trajectory.h"
+#include "../../../core/motion/neck_trajectory.h"
 #include "xs.h"
 
 void xs_neck_target_rad(xsMachine* the) {

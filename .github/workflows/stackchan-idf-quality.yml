@@ -3,17 +3,23 @@ name: Stack-chan IDF quality
 on:
   push:
     paths:
-      - "abi/**"
-      - "core/**"
-      - "host/**"
-      - "stackchan-idf/**"
+      - "firmware/abi/**"
+      - "firmware/core/**"
+      - "firmware/drivers/**"
+      - "firmware/runtime/**"
+      - "firmware/sdk/**"
+      - "firmware/packages/**"
+      - "firmware/ports/esp_idf/**"
       - ".github/workflows/stackchan-idf-quality.yml"
   pull_request:
     paths:
-      - "abi/**"
-      - "core/**"
-      - "host/**"
-      - "stackchan-idf/**"
+      - "firmware/abi/**"
+      - "firmware/core/**"
+      - "firmware/drivers/**"
+      - "firmware/runtime/**"
+      - "firmware/sdk/**"
+      - "firmware/packages/**"
+      - "firmware/ports/esp_idf/**"
       - ".github/workflows/stackchan-idf-quality.yml"
   workflow_dispatch:
     inputs:
@@ -52,11 +58,11 @@ jobs:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
-          base=$(bash stackchan-idf/tools/quality-base.sh)
+          base=$(bash firmware/ports/esp_idf/tools/quality-base.sh)
           echo "QUALITY_BASE=$base" >> "$GITHUB_ENV"
 
       - name: Install the pinned tools and run the local gate
-        working-directory: stackchan-idf
+        working-directory: firmware/ports/esp_idf
         run: |
           apt-get update
           apt-get install -y --no-install-recommends zlib1g-dev
@@ -71,5 +77,5 @@ jobs:
           IDF_TOOLCHAIN=clang idf.py -C tests/fixtures/wifi_softap -B "$PWD/build/quality/softap" -DIDF_TARGET=esp32s3 -DIDF_TOOLCHAIN=clang reconfigure
           cmake -S tests/installed_mod -B build/quality/native -G Ninja \
             -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DSTACKCHAN_LVGL_SOURCE="$PWD/managed_components/lvgl__lvgl"
-          cmake -S packages/examples/podcast/tests -B build/quality/podcast -G Ninja -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+          cmake -S ../../packages/examples/podcast/tests -B build/quality/podcast -G Ninja -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
           python tools/quality.py --base "$QUALITY_BASE"

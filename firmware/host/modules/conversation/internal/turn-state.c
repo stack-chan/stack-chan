@@ -1,6 +1,6 @@
 #include "xs.h"
 #include "xsmc.h"
-#include "../../../../../core/conversation/turn.h"
+#include "../../../../core/conversation/turn.h"
 #include <string.h>
 
 void xs_sc_turn_apply(xsMachine* the) {

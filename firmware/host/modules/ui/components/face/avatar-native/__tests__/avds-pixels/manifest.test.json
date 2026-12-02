@@ -8,8 +8,8 @@
   "modules": { "main": "./pixels" },
   "resources": {
     "*": [
-      "../../../../../../../../../core/expression/avds/tests/clipped-rectangles.avbc",
-      "../../../../../../../../../core/expression/avds/tests/*.golden"
+      "../../../../../../../../core/expression/avds/tests/clipped-rectangles.avbc",
+      "../../../../../../../../core/expression/avds/tests/*.golden"
     ]
   },
   "creation": { "stack": 1024 }

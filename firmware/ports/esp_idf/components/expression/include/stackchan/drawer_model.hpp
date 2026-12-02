@@ -50,7 +50,7 @@ struct DrawerSnapshot {
     unsigned count = 0;
     unsigned appCount = 0;
     uint16_t activeHandle = 0;
-    uint32_t mainSession = 0, widgetRevision = 0;
+    uint32_t mainSession = 0, widgetRevision = 0, drawerRevision = 0;
     Locale locale = Locale::ja;
     ScreenKind screen = ScreenKind::face;
     int scroll = 0, pressed = -1, listScroll = 0, listPressed = -1;
@@ -68,7 +68,7 @@ int drawerRowHeight(const DrawerSnapshot& state, unsigned row);
 struct DrawerHit {
     bool consumed;
     uint16_t actionId;
-    uint32_t event = 0, mainSession = 0;
+    uint32_t event = 0, mainSession = 0, drawerRevision = 0;
 };
 class DrawerModel {
     mutable std::mutex lock_;
@@ -97,7 +97,7 @@ class DrawerModel {
     unsigned drawerSlot(const char* key) const;
     void replaceDrawerButton(unsigned row, const sc_drawer_button& button);
     void activateDrawerRow(unsigned row, DrawerHit& hit);
-    bool touching_ = false, dragged_ = false, clockStarted_ = false;
+    bool touching_ = false, dragged_ = false, legacyDrawerTouch_ = false, clockStarted_ = false;
     uint64_t chatConnectAt_{};
     uint64_t now_ = 0, hideAt_ = 0;
     Target target(int x, int y) const;
@@ -167,7 +167,9 @@ class DrawerModel {
     void reset();
     DrawerSnapshot snapshot() const;
     void snapshot(DrawerSnapshot& out) const;
-    DrawerHit touchBegin(int x, int y);
+    bool drawerInputCurrent(uint32_t revision) const;
+    DrawerHit drawerPointerResult(uint32_t revision, int scroll, int row);
+    DrawerHit touchBegin(int x, int y, bool legacyDrawer = true);
     void touchMove(int x, int y);
     DrawerHit touchEnd(int x, int y);
 };

@@ -137,6 +137,11 @@ void lightingContracts(InstalledMod&, stackchan::StackchanContext&);
 
 int main(int argc, char** argv) {
 #if STACKCHAN_TEST_WIDGET_RENDER
+    if (argc == 2 && std::strcmp(argv[1], "--drawer-render") == 0) {
+        extern void drawerRenderContract();
+        drawerRenderContract();
+        return 0;
+    }
     if ((argc == 5 || argc == 7) && std::strcmp(argv[1], "--settings-frame") == 0) {
         extern void settingsFrame(const char*, const char*, const char*, int, int);
         settingsFrame(argv[2], argv[3], argv[4], argc == 7 ? std::atoi(argv[5]) : -1,

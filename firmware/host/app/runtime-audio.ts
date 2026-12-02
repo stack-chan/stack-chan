@@ -17,7 +17,7 @@ const unavailable: AudioRuntime = { acquire: unsupportedPcm, acquirePlayback: un
 
 export type RuntimeAudioConstructorParam = {
   tts: TTS
-  microphone?: Microphone & { setCaptureGuard?(guard: () => void): void }
+  microphone?: Microphone & { readonly recording?: boolean; setCaptureGuard?(guard: () => void): void }
   speaker?: Speaker
   webRadio?: WebRadioCapability
   createVoiceRuntime?: CreateAudioRuntime

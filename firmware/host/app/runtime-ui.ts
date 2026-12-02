@@ -26,6 +26,7 @@ type RuntimeUIOptions = {
   getPose: () => RuntimeUIPose
   getGazePoint: () => Vector3 | null | undefined
   isPaused: () => boolean
+  onFaceMotionChanged?: () => void
 }
 
 type BalloonLayout = ShowBalloonOptions & { rows?: number }
@@ -49,6 +50,8 @@ export class StackchanRuntimeUI {
   #drawerButtonStates = new Map<string, boolean>()
   #drawerRegistry: DrawerCapability
   #expression = new AvatarExpression()
+  #faceMotionEnabled = true
+  #faceMotionPauses = 0
   #options: RuntimeUIOptions
   #ui: RobotUI
 
@@ -71,10 +74,61 @@ export class StackchanRuntimeUI {
     return this.#ui
   }
 
+  get faceMotionEnabled(): boolean {
+    return this.#faceMotionEnabled
+  }
+
+  get faceMotionAllowed(): boolean {
+    return this.#faceMotionEnabled && this.#faceMotionPauses === 0
+  }
+
+  setFaceMotionEnabled(enabled: boolean): void {
+    const previouslyAllowed = this.faceMotionAllowed
+    this.#faceMotionEnabled = enabled
+    this.#syncFaceMotion(previouslyAllowed)
+  }
+
+  pauseFaceMotion(): () => void {
+    const previouslyAllowed = this.faceMotionAllowed
+    this.#faceMotionPauses += 1
+    this.#syncFaceMotion(previouslyAllowed)
+    let released = false
+    return () => {
+      if (released) return
+      released = true
+      const previouslyAllowed = this.faceMotionAllowed
+      this.#faceMotionPauses -= 1
+      this.#syncFaceMotion(previouslyAllowed)
+    }
+  }
+
+  #syncFaceMotion(previouslyAllowed: boolean): void {
+    if (previouslyAllowed === this.faceMotionAllowed) return
+    this.#options.onFaceMotionChanged?.()
+    this.#ui.setFaceMotionEnabled?.(this.faceMotionAllowed)
+  }
+
+  setConnectionIndicator(visible: boolean): void {
+    if (this.#ui.setConnectionIndicator) {
+      this.#ui.setConnectionIndicator(visible)
+      return
+    }
+    const application = this.#ui.application
+    if (
+      application &&
+      typeof application === 'object' &&
+      'distribute' in application &&
+      typeof application.distribute === 'function'
+    ) {
+      application.distribute('onConnectionIndicator', visible)
+    }
+  }
+
   useUI(ui: RobotUI) {
     if (ui === this.#ui) return
     this.detachDrawerBindings()
     this.#ui = ui
+    this.#ui.setFaceMotionEnabled?.(this.faceMotionAllowed)
     this.rebuildDrawerBindings()
     this.#ui.update(0, this.#expression.faceState)
   }

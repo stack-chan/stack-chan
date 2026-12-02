@@ -3,8 +3,9 @@ import { dirname, resolve } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import type { RobotUI } from 'capabilities'
-import { Emotion, type FaceState } from '../../modules/ui/state/face-state.js'
 import { writeAliasPackage, writeAliasPackageSubpath } from '../../modules/testing/node-alias-package.js'
+import { Emotion, type FaceState } from '../../modules/ui/state/face-state.js'
+import { SpeechBalloon } from './fakes/speech-balloon.js'
 
 type RuntimeUIModule = typeof import('../runtime-ui.js')
 
@@ -62,6 +63,61 @@ const defaultPose = {
   },
 }
 
+test('StackchanRuntimeUI passes public balloon layout options to the displayed effect', async () => {
+  installAliases()
+  const { StackchanRuntimeUI } = await import('../runtime-ui.js')
+  const { ui } = createFakeUI()
+  const balloons: SpeechBalloon[] = []
+  ui.addEffect = (effect) => {
+    assert(effect instanceof SpeechBalloon)
+    balloons.push(effect)
+  }
+  const runtimeUI = new StackchanRuntimeUI(ui, {
+    getContext: () => {
+      throw new Error('context not needed')
+    },
+    getPose: () => defaultPose,
+    getGazePoint: () => null,
+    isPaused: () => false,
+  })
+
+  runtimeUI.showBalloon('hello', { width: 120, tail: 'bottom-right' })
+
+  assert.equal(balloons.length, 1)
+  assert.equal(balloons[0].text, 'hello')
+  assert.equal(balloons[0].options.width, 120)
+  assert.equal(balloons[0].options.tail, 'bottom-right')
+})
+
+test('StackchanRuntimeUI routes the connection indicator through controllers with or without a dedicated method', async () => {
+  installAliases()
+  const { StackchanRuntimeUI } = await import('../runtime-ui.js')
+  const { ui } = createFakeUI()
+  const events: Array<[string, boolean]> = []
+  ui.application = {
+    distribute(event: string, visible: boolean) {
+      events.push([event, visible])
+    },
+  }
+  const runtimeUI = new StackchanRuntimeUI(ui, {
+    getContext: () => {
+      throw new Error('context not needed')
+    },
+    getPose: () => defaultPose,
+    getGazePoint: () => null,
+    isPaused: () => false,
+  })
+
+  runtimeUI.setConnectionIndicator(true)
+  ui.setConnectionIndicator = (visible) => events.push(['controller', visible])
+  runtimeUI.setConnectionIndicator(false)
+
+  assert.deepEqual(events, [
+    ['onConnectionIndicator', true],
+    ['controller', false],
+  ])
+})
+
 test('StackchanRuntimeUI skips redundant ui.update calls when AvatarExpression is clean', async () => {
   installAliases()
   const { StackchanRuntimeUI } = (await import('../runtime-ui.js')) as RuntimeUIModule
@@ -103,6 +159,41 @@ test('StackchanRuntimeUI skips redundant ui.update calls when AvatarExpression i
   assert.equal(updates.length, 4)
   assert.equal(updates[3].emotion, Emotion.SAD)
   assert.notEqual(updates[3].gazeX, 0)
+})
+
+test('StackchanRuntimeUI resumes face motion only when the last pause is released and motion is enabled', async () => {
+  installAliases()
+  const { StackchanRuntimeUI } = await import('../runtime-ui.js')
+  const { ui } = createFakeUI()
+  const display: boolean[] = []
+  const scheduler: boolean[] = []
+  ui.setFaceMotionEnabled = (enabled) => display.push(enabled)
+  const runtimeUI = new StackchanRuntimeUI(ui, {
+    getContext: () => ({}) as never,
+    getPose: () => defaultPose,
+    getGazePoint: () => null,
+    isPaused: () => false,
+    onFaceMotionChanged: () => scheduler.push(runtimeUI.faceMotionAllowed),
+  })
+
+  const resumeOther = runtimeUI.pauseFaceMotion()
+  const resumeRadio = runtimeUI.pauseFaceMotion()
+  runtimeUI.setFaceMotionEnabled(true)
+  resumeRadio()
+  resumeRadio()
+  assert.deepEqual(display, [false])
+  assert.equal(runtimeUI.faceMotionEnabled, true)
+  resumeOther()
+  assert.deepEqual(display, [false, true])
+
+  const resume = runtimeUI.pauseFaceMotion()
+  runtimeUI.setFaceMotionEnabled(false)
+  assert.equal(runtimeUI.faceMotionEnabled, false)
+  resume()
+  assert.deepEqual(display, [false, true, false])
+  runtimeUI.setFaceMotionEnabled(true)
+  assert.deepEqual(display, [false, true, false, true])
+  assert.deepEqual(scheduler, display)
 })
 
 test('StackchanRuntimeUI rejects out-of-range eye and mouth openness via domain-values guards', async () => {

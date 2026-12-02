@@ -51,8 +51,7 @@ export type CameraPreviewFeatureDeps<
       onDismiss: () => void
     },
   ): TDialog
-  setMain(content: TDialog, options?: { onClose?: () => void }): unknown
-  showFace(): void
+  setMain(content: TDialog, options?: { onClose?: () => void }): () => void
   closeDrawer(): void
   showBalloon(text: string): void
   hideBalloon(): void
@@ -92,72 +91,39 @@ export function installCameraPreviewFeature<
   const log = deps.log ?? ((message: string) => trace(message))
 
   let disposed = false
-  let cameraPreviewTimer: CameraPreviewTimerHandle | undefined
+  let activePreview: Promise<void> | undefined
+  let closePreviewScreen: (() => void) | undefined
   let cameraStopTimer: CameraPreviewTimerHandle | undefined
-  let resolvePendingStop: (() => void) | undefined
+  let resolvePaintDelay: (() => void) | undefined
 
-  const clearPreviewTimer = (): void => {
-    if (cameraPreviewTimer !== undefined) {
-      timer.clear(cameraPreviewTimer)
-      cameraPreviewTimer = undefined
-    }
-  }
-
-  const clearStopTimer = (): void => {
+  const finishPaintDelay = (): void => {
     if (cameraStopTimer !== undefined) {
       timer.clear(cameraStopTimer)
       cameraStopTimer = undefined
     }
-    const resolveStop = resolvePendingStop
-    resolvePendingStop = undefined
-    resolveStop?.()
+    const resolve = resolvePaintDelay
+    resolvePaintDelay = undefined
+    resolve?.()
   }
 
-  const restoreCameraPreview = (): void => {
-    clearPreviewTimer()
-    if (disposed) return
-    deps.showFace()
-    deps.hideBalloon()
+  const stopCameraAfterPreviewPaint = async (): Promise<void> => {
+    if (!disposed) {
+      await new Promise<void>((resolve) => {
+        resolvePaintDelay = resolve
+        cameraStopTimer = timer.set(() => {
+          cameraStopTimer = undefined
+          finishPaintDelay()
+        }, CAMERA_PREVIEW_STOP_DELAY_MS)
+      })
+    }
+    try {
+      log('[CameraPreview] camera stop begin\n')
+      await deps.camera.stop()
+      log('[CameraPreview] camera stop done\n')
+    } catch (error) {
+      log(`[CameraPreview] stop error ${errorMessage(error)}\n`)
+    }
   }
-
-  const stopCameraAfterPreviewPaint = (): Promise<void> =>
-    new Promise<void>((resolve) => {
-      if (disposed) {
-        resolve()
-        return
-      }
-      clearStopTimer()
-      resolvePendingStop = resolve
-      cameraStopTimer = timer.set(() => {
-        cameraStopTimer = undefined
-        const done = () => {
-          if (resolvePendingStop === resolve) resolvePendingStop = undefined
-          resolve()
-        }
-        try {
-          log('[CameraPreview] camera stop begin\n')
-          const result = deps.camera.stop()
-          if (result && typeof (result as { then?: unknown }).then === 'function') {
-            ;(result as Promise<void>).then(
-              () => {
-                log('[CameraPreview] camera stop done\n')
-                done()
-              },
-              (stopError: unknown) => {
-                log(`[CameraPreview] stop error ${errorMessage(stopError)}\n`)
-                done()
-              },
-            )
-          } else {
-            log('[CameraPreview] camera stop done\n')
-            done()
-          }
-        } catch (stopError) {
-          log(`[CameraPreview] stop error ${errorMessage(stopError)}\n`)
-          done()
-        }
-      }, CAMERA_PREVIEW_STOP_DELAY_MS)
-    })
 
   const runCameraPreview = async (): Promise<void> => {
     if (disposed) return
@@ -182,21 +148,40 @@ export function installCameraPreviewFeature<
         return
       }
       const previewFrame = deps.prepareFrame(frame)
-      deps.setMain(
+      let screenClosed = false
+      let restoreTimer: CameraPreviewTimerHandle
+      let closeScreen: (() => void) | undefined
+      const dismiss = () => {
+        if (disposed || screenClosed || !closeScreen) return
+        closeScreen()
+        deps.hideBalloon()
+      }
+      closeScreen = deps.setMain(
         deps.createDialog(previewFrame, {
           onRender: (mode) => {
             log(`[CameraPreview] render mode=${mode}\n`)
           },
-          onDismiss: restoreCameraPreview,
+          onDismiss: dismiss,
         }),
-        { onClose: clearPreviewTimer },
+        {
+          onClose() {
+            screenClosed = true
+            if (closePreviewScreen === closeScreen) closePreviewScreen = undefined
+            if (restoreTimer !== undefined) timer.clear(restoreTimer)
+          },
+        },
       )
       log(
         `[CameraPreview] rendered ${previewFrame.width}x${previewFrame.height} ${previewFrame.imageType} via Piu Port\n`,
       )
+      if (screenClosed) return
+      if (disposed) {
+        closeScreen()
+        return
+      }
+      closePreviewScreen = closeScreen
       deps.closeDrawer()
-      clearPreviewTimer()
-      cameraPreviewTimer = timer.set(restoreCameraPreview, CAMERA_PREVIEW_DURATION_MS)
+      if (!screenClosed) restoreTimer = timer.set(dismiss, CAMERA_PREVIEW_DURATION_MS)
     } catch (error) {
       log(`[CameraPreview] error ${errorMessage(error)}\n`)
       if (!disposed) {
@@ -207,12 +192,17 @@ export function installCameraPreviewFeature<
         }
       }
     } finally {
-      if (frame) {
-        log('[CameraPreview] frame close begin\n')
-        frame.close?.()
-        log('[CameraPreview] frame close done\n')
+      try {
+        if (frame) {
+          log('[CameraPreview] frame close begin\n')
+          frame.close?.()
+          log('[CameraPreview] frame close done\n')
+        }
+      } catch (error) {
+        log(`[CameraPreview] frame close error ${errorMessage(error)}\n`)
+      } finally {
+        await stopCameraAfterPreviewPaint()
       }
-      await stopCameraAfterPreviewPaint()
       if (!disposed) deps.hideBalloonLater(1200)
     }
   }
@@ -221,13 +211,25 @@ export function installCameraPreviewFeature<
     key: 'cameraPreview',
     label: deps.localize('drawer.camera'),
     icon: 'camera',
-    callback: runCameraPreview,
+    async callback() {
+      if (disposed || activePreview) return
+      activePreview = Promise.resolve().then(runCameraPreview)
+      try {
+        await activePreview
+      } finally {
+        activePreview = undefined
+      }
+    },
   })
 
-  scope.own(() => {
+  scope.own(async () => {
     disposed = true
-    clearPreviewTimer()
-    clearStopTimer()
+    try {
+      closePreviewScreen?.()
+    } finally {
+      finishPaintDelay()
+      await activePreview
+    }
   })
 
   return ok(undefined)

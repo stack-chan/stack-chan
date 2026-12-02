@@ -1,12 +1,12 @@
-import { type AsyncResult, ensure, err, fromPromise, isErr, ok, withResourceScope } from 'stackchan-result'
 import type { CloseResult, ConversationPipeline, TurnResult } from 'stackchan/voice'
+import { type AsyncResult, ensure, err, fromPromise, isErr, ok, withResourceScope } from 'stackchan-result'
 
 export type VoiceExampleError =
   | { readonly kind: 'playback-completion-unsupported' }
   | { readonly kind: 'startup-failed'; readonly cause: unknown }
   | { readonly kind: 'submit-failed'; readonly text: string; readonly cause: unknown }
   | { readonly kind: 'turn-incomplete'; readonly turnId: string; readonly status: TurnResult['status'] }
-  | { readonly kind: 'close-failed'; readonly cause: unknown }
+  | { readonly kind: 'close-failed'; readonly cause: unknown; readonly previous?: VoiceExampleError }
 
 function causeMessage(cause: unknown): string {
   return cause instanceof Error ? cause.message : String(cause)
@@ -22,8 +22,10 @@ export function formatVoiceExampleError(error: VoiceExampleError): string {
       return causeMessage(error.cause)
     case 'turn-incomplete':
       return `Turn ${error.turnId}: ${error.status}`
-    case 'close-failed':
-      return causeMessage(error.cause)
+    case 'close-failed': {
+      const closeMessage = causeMessage(error.cause)
+      return error.previous ? `${formatVoiceExampleError(error.previous)} (close: ${closeMessage})` : closeMessage
+    }
     default: {
       const _exhaustive: never = error
       return String(_exhaustive)
@@ -36,13 +38,18 @@ export async function runTextConversation(
   prompts: readonly string[],
 ): AsyncResult<CloseResult, VoiceExampleError> {
   let closeStarted = false
+  let abortFailure: { cause: unknown } | undefined
   const scoped = await withResourceScope<CloseResult, VoiceExampleError>(async (scope) => {
     const acquired = await scope.acquire<ConversationPipeline, VoiceExampleError>(
       () => ok(pipeline),
       async (activePipeline) => {
         if (closeStarted) return
         closeStarted = true
-        await activePipeline.close()
+        try {
+          await activePipeline.close()
+        } catch (cause) {
+          abortFailure = { cause }
+        }
       },
     )
     if (isErr(acquired)) return acquired
@@ -104,6 +111,8 @@ export async function runTextConversation(
     )
   })
 
-  if (isErr(scoped)) return scoped
+  if (isErr(scoped)) {
+    return abortFailure ? err({ kind: 'close-failed', cause: abortFailure.cause, previous: scoped.error }) : scoped
+  }
   return ok(scoped.value.value)
 }

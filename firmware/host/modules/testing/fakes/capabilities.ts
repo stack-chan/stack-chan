@@ -1,4 +1,5 @@
 export type { SpeechPlayback } from 'speech-playback-types'
+
 import type { FaceState } from '../../ui/state/face-state.js'
 import type { Microphone as VoiceMicrophone, Speaker as VoiceSpeaker } from '../../voice/contracts.js'
 
@@ -80,9 +81,13 @@ export type DrawerCapability = {
   setDrawerButtonState: (key: string, active: boolean) => void
 }
 export type ShowBalloonOptions = {
-  position?: 'top' | 'bottom'
-  font?: string
-  duration?: number
+  left?: number
+  right?: number
+  top?: number
+  bottom?: number
+  width?: number
+  height?: number
+  tail?: 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right'
 }
 export type MainScreenOptions = {
   onClose?: () => void
@@ -92,7 +97,7 @@ export type RobotUI = {
   update: (interval: number, faceState: FaceState) => void
   addEffect(effect: UIEffect, key?: string): void
   removeEffect(effect: UIEffect): void
-  application?: { distribute?: (event: string, ...args: unknown[]) => void }
+  application?: unknown
   setFace(face: unknown): void
   setHandAnimation(name: string): void
   setFaceMotionEnabled?(enabled: boolean): void

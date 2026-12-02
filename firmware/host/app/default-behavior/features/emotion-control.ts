@@ -1,7 +1,7 @@
 import { Emotion } from 'face-state'
 import type { ModFeature, ModScope } from 'mod-kit'
 import { ok, type Result } from 'stackchan-result'
-import { type Pose, randomBetween, type Rotation, wait } from 'stackchan-util'
+import { type Pose, type Rotation, randomBetween, wait } from 'stackchan-util'
 import Timer from 'timer'
 
 const TOUCH_PANEL_PETTING_WINDOW_MS = 1500
@@ -136,7 +136,9 @@ export function installEmotionControl<TEffect>(
   let pettingRestoreTimer: EmotionControlTimerHandle | undefined
   let pettingPreviousEmotion: Emotion | undefined
   let pettingPreviousRotation: Rotation | undefined
-  let pettingMotionActive = false
+  let pettingRestoreRotation: Rotation | undefined
+  let pettingMotion: Promise<void> | undefined
+  let pettingMotionCanceled = false
   let pettingTorqueOwned = false
   let pettingHoldTimer: EmotionControlTimerHandle | undefined
   let motionDetectRestoreTimer: EmotionControlTimerHandle | undefined
@@ -147,12 +149,42 @@ export function installEmotionControl<TEffect>(
     if (handle !== undefined) timer.clear(handle)
   }
 
-  const releasePettingTorque = (contextLabel: string): void => {
+  const releasePettingTorque = async (): Promise<void> => {
     if (!pettingTorqueOwned) return
+    await deps.setTorque(false)
     pettingTorqueOwned = false
-    void deps
-      .setTorque(false)
-      .catch((error) => log(`[TouchPanel] ${contextLabel} torque release error ${errorMessage(error)}\n`))
+  }
+
+  const performPettingMotion = (label: string, move?: () => Promise<void>): void => {
+    if (pettingMotion) return
+    pettingMotion = Promise.resolve().then(async () => {
+      try {
+        if (move && !pettingMotionCanceled) await move()
+      } catch (error) {
+        pettingMotionCanceled = true
+        log(`[TouchPanel] ${label} motion error ${errorMessage(error)}\n`)
+      }
+      try {
+        if (pettingRestoreRotation && pettingTorqueOwned) {
+          await deps.setPose(poseForRotation(pettingRestoreRotation), TOUCH_PANEL_PET_MOTION_STEP_SEC)
+        }
+      } catch (error) {
+        log(`[TouchPanel] restore motion error ${errorMessage(error)}\n`)
+      }
+      try {
+        if (pettingMotionCanceled) await releasePettingTorque()
+      } catch (error) {
+        log(`[TouchPanel] ${label} torque release error ${errorMessage(error)}\n`)
+      } finally {
+        pettingRestoreRotation = undefined
+        pettingMotion = undefined
+      }
+    })
+  }
+
+  const cancelPettingMotion = (): void => {
+    pettingMotionCanceled = true
+    pettingRestoreRotation = undefined
   }
 
   const resolveBaseEmotion = (activeReaction: 'imu' | 'petting'): Emotion => {
@@ -186,82 +218,33 @@ export function installEmotionControl<TEffect>(
     rotation,
   })
 
-  const runPettingHoldMotion = async (upRotation: Rotation): Promise<void> => {
-    if (disposed) return
-    try {
-      await deps.setPose(poseForRotation(upRotation), TOUCH_PANEL_PET_MOTION_STEP_SEC)
-    } catch (error) {
-      log(`[TouchPanel] pet hold motion error ${errorMessage(error)}\n`)
-      pettingTorqueOwned = false
-      try {
-        await deps.setTorque(false)
-      } catch (torqueError) {
-        log(`[TouchPanel] pet hold torque release error ${errorMessage(torqueError)}\n`)
-      }
-    }
-  }
-
   const runPettingMotion = async (
     upRotation: Rotation,
     leftRight: (direction: number) => Rotation,
     firstDirection: number,
   ): Promise<void> => {
-    try {
-      if (disposed) return
-      await deps.setTorque(true)
-      if (disposed) {
-        pettingTorqueOwned = false
-        try {
-          await deps.setTorque(false)
-        } catch (torqueError) {
-          log(`[TouchPanel] disposed pet motion torque release error ${errorMessage(torqueError)}\n`)
-        }
-        return
-      }
-      pettingTorqueOwned = true
-      await deps.setPose(poseForRotation(leftRight(firstDirection)), TOUCH_PANEL_PET_MOTION_STEP_SEC)
-      await waitMs(TOUCH_PANEL_PET_MOTION_STEP_MS)
-      if (disposed) return
-      await deps.setPose(poseForRotation(leftRight(-firstDirection)), TOUCH_PANEL_PET_MOTION_STEP_SEC)
-      await waitMs(TOUCH_PANEL_PET_MOTION_STEP_MS)
-      if (disposed) return
-      await deps.setPose(poseForRotation(leftRight(firstDirection * 0.55)), TOUCH_PANEL_PET_MOTION_STEP_SEC)
-      await waitMs(TOUCH_PANEL_PET_MOTION_STEP_MS)
-      if (disposed) return
-      await deps.setPose(poseForRotation(upRotation), TOUCH_PANEL_PET_MOTION_STEP_SEC)
-      if (disposed) return
-      pettingHoldTimer = timer.set(() => {
-        pettingHoldTimer = undefined
-        if (disposed) return
-        void runPettingHoldMotion(upRotation)
-      }, TOUCH_PANEL_PET_MOTION_STEP_MS * 2)
-    } catch (error) {
-      log(`[TouchPanel] pet motion error ${errorMessage(error)}\n`)
-      pettingTorqueOwned = false
-      try {
-        await deps.setTorque(false)
-      } catch (torqueError) {
-        log(`[TouchPanel] pet motion torque release error ${errorMessage(torqueError)}\n`)
-      }
-    } finally {
-      pettingMotionActive = false
-    }
-  }
-
-  const runPettingRestoreMotion = async (rotation: Rotation): Promise<void> => {
-    if (disposed) return
-    try {
-      await deps.setPose(poseForRotation(rotation), TOUCH_PANEL_PET_MOTION_STEP_SEC)
-    } catch (error) {
-      log(`[TouchPanel] restore motion error ${errorMessage(error)}\n`)
-    } finally {
-      pettingTorqueOwned = false
-      try {
-        await deps.setTorque(false)
-      } catch (torqueError) {
-        log(`[TouchPanel] restore torque release error ${errorMessage(torqueError)}\n`)
-      }
-    }
+    pettingTorqueOwned = true
+    await deps.setTorque(true)
+    if (pettingMotionCanceled) return
+    await deps.setPose(poseForRotation(leftRight(firstDirection)), TOUCH_PANEL_PET_MOTION_STEP_SEC)
+    if (pettingMotionCanceled) return
+    await waitMs(TOUCH_PANEL_PET_MOTION_STEP_MS)
+    if (pettingMotionCanceled) return
+    await deps.setPose(poseForRotation(leftRight(-firstDirection)), TOUCH_PANEL_PET_MOTION_STEP_SEC)
+    if (pettingMotionCanceled) return
+    await waitMs(TOUCH_PANEL_PET_MOTION_STEP_MS)
+    if (pettingMotionCanceled) return
+    await deps.setPose(poseForRotation(leftRight(firstDirection * 0.55)), TOUCH_PANEL_PET_MOTION_STEP_SEC)
+    if (pettingMotionCanceled) return
+    await waitMs(TOUCH_PANEL_PET_MOTION_STEP_MS)
+    if (pettingMotionCanceled) return
+    await deps.setPose(poseForRotation(upRotation), TOUCH_PANEL_PET_MOTION_STEP_SEC)
+    if (pettingMotionCanceled) return
+    pettingHoldTimer = timer.set(() => {
+      pettingHoldTimer = undefined
+      if (pettingMotionCanceled) return
+      performPettingMotion('hold', () => deps.setPose(poseForRotation(upRotation), TOUCH_PANEL_PET_MOTION_STEP_SEC))
+    }, TOUCH_PANEL_PET_MOTION_STEP_MS * 2)
   }
 
   deps.addDrawerButton({
@@ -278,25 +261,14 @@ export function installEmotionControl<TEffect>(
       motionDetectRestoreTimer = undefined
       motionDetectPreviousEmotion = undefined
       motionDetectEmotion = undefined
-      let canceledPettingMotion = false
-      if (pettingRestoreTimer !== undefined) {
-        clearTimerHandle(pettingRestoreTimer)
-        pettingRestoreTimer = undefined
-        pettingPreviousEmotion = undefined
-        pettingPreviousRotation = undefined
-        canceledPettingMotion = true
-      }
-      if (pettingHoldTimer !== undefined) {
-        clearTimerHandle(pettingHoldTimer)
-        pettingHoldTimer = undefined
-        canceledPettingMotion = true
-      }
-      if (canceledPettingMotion) {
-        pettingTorqueOwned = false
-        void deps
-          .setTorque(false)
-          .catch((error) => log(`[TouchPanel] canceled petting torque release error ${errorMessage(error)}\n`))
-      }
+      clearTimerHandle(pettingRestoreTimer)
+      pettingRestoreTimer = undefined
+      pettingPreviousEmotion = undefined
+      pettingPreviousRotation = undefined
+      clearTimerHandle(pettingHoldTimer)
+      pettingHoldTimer = undefined
+      cancelPettingMotion()
+      if (pettingTorqueOwned) performPettingMotion('cleanup')
       setEmotionWithEffect(nextEmotion)
     },
   })
@@ -361,8 +333,8 @@ export function installEmotionControl<TEffect>(
           pettingHoldTimer = undefined
         }
         setEmotionWithEffect(Emotion.HAPPY)
-        if (!pettingMotionActive) {
-          pettingMotionActive = true
+        if (!pettingMotion) {
+          pettingMotionCanceled = false
           const baseRotation = pettingPreviousRotation
           const yawAmount = randomInRange(Math.PI / 15, Math.PI / 10)
           const pitch = Math.max(-Math.PI / 4, baseRotation.p - randomInRange(Math.PI / 10, Math.PI / 8))
@@ -376,9 +348,7 @@ export function installEmotionControl<TEffect>(
           log(
             `[TouchPanel] pet motion shake yaw=${yawAmount.toFixed(3)} pitch=${pitch.toFixed(3)} direction=${firstDirection}\n`,
           )
-          void runPettingMotion(upRotation, leftRight, firstDirection).catch((error) =>
-            log(`[TouchPanel] pet motion rejected ${errorMessage(error)}\n`),
-          )
+          performPettingMotion('pet', () => runPettingMotion(upRotation, leftRight, firstDirection))
         }
         pettingRestoreTimer = timer.set(() => {
           if (disposed) return
@@ -394,11 +364,9 @@ export function installEmotionControl<TEffect>(
             clearTimerHandle(pettingHoldTimer)
             pettingHoldTimer = undefined
           }
-          if (pettingPreviousRotation) {
-            void runPettingRestoreMotion(pettingPreviousRotation).catch((error) =>
-              log(`[TouchPanel] restore motion rejected ${errorMessage(error)}\n`),
-            )
-          }
+          pettingRestoreRotation = pettingPreviousRotation
+          pettingMotionCanceled = true
+          if (pettingTorqueOwned) performPettingMotion('restore')
           pettingPreviousEmotion = undefined
           pettingPreviousRotation = undefined
           pettingRestoreTimer = undefined
@@ -409,7 +377,7 @@ export function installEmotionControl<TEffect>(
     })
   }
 
-  scope.own(() => {
+  scope.own(async () => {
     disposed = true
     clearTimerHandle(motionDetectRestoreTimer)
     motionDetectRestoreTimer = undefined
@@ -421,14 +389,19 @@ export function installEmotionControl<TEffect>(
     motionDetectEmotion = undefined
     pettingPreviousEmotion = undefined
     pettingPreviousRotation = undefined
-    releasePettingTorque('cleanup')
-    unsubscribeTouchPanel?.()
-    if (deps.imu && deps.imu.onEvent === imuHandler) {
-      deps.imu.onEvent = undefined
-    }
-    if (emoticonEffect !== null) {
-      deps.removeEffect(emoticonEffect)
-      emoticonEffect = null
+    cancelPettingMotion()
+    try {
+      unsubscribeTouchPanel?.()
+      if (deps.imu && deps.imu.onEvent === imuHandler) {
+        deps.imu.onEvent = undefined
+      }
+      if (emoticonEffect !== null) {
+        deps.removeEffect(emoticonEffect)
+        emoticonEffect = null
+      }
+    } finally {
+      if (pettingMotion) await pettingMotion
+      await releasePettingTorque()
     }
   })
 

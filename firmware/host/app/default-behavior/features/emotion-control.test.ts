@@ -213,10 +213,41 @@ test('emotion-control petting triggers HAPPY motion and manual selection cancels
   fixture.selectEmotion(String(Emotion.SAD))
   assert.deepEqual(fixture.emotions, [Emotion.HAPPY, Emotion.SAD])
   assert.deepEqual(fixture.effects, ['emoticon:tear'])
+  await flushMicrotasks()
   assert.equal(fixture.torques[fixture.torques.length - 1], false)
 
   FakeTimer.advance(6000)
   assert.deepEqual(fixture.emotions, [Emotion.HAPPY, Emotion.SAD])
+
+  await close()
+})
+
+test('emotion-control restores the previous pose and emotion after uninterrupted petting', async () => {
+  installAliases()
+  const { installEmotionControl } = (await import('./emotion-control.js')) as EmotionControlModule
+  const { default: FakeTimer } = (await import('../../../modules/testing/fakes/timer.js')) as FakeTimerModule
+  FakeTimer.reset()
+
+  const fixture = createEmotionFixture()
+  const { scope, close } = createScope()
+  installEmotionControl(fixture.deps, scope)
+
+  fixture.selectEmotion(String(Emotion.SLEEPY))
+  fixture.emitTouch('forwardSwipe', 100)
+  fixture.emitTouch('backwardSwipe', 500)
+  await flushMicrotasks()
+
+  FakeTimer.advance(1000)
+  await flushMicrotasks()
+  assert.deepEqual(fixture.emotions, [Emotion.SLEEPY, Emotion.HAPPY])
+  assert.deepEqual(fixture.torques, [true])
+  assert.notDeepEqual(fixture.poses.at(-1)?.rotation, fixture.deps.getBodyPose().rotation)
+
+  FakeTimer.advance(4000)
+  await flushMicrotasks()
+  assert.deepEqual(fixture.emotions, [Emotion.SLEEPY, Emotion.HAPPY, Emotion.SLEEPY])
+  assert.deepEqual(fixture.poses.at(-1)?.rotation, fixture.deps.getBodyPose().rotation)
+  assert.deepEqual(fixture.torques, [true, false])
 
   await close()
 })
@@ -253,27 +284,22 @@ test('emotion-control scope cleanup clears timers, detaches sensors, removes act
   assert.equal(fixture.poses.length, poseCountBeforeClose)
 })
 
-test('emotion-control releases torque if scope closes while setTorque(true) is still in flight', async () => {
+test('emotion-control scope close waits for pending torque enable and disable', async () => {
   installAliases()
   const { installEmotionControl } = (await import('./emotion-control.js')) as EmotionControlModule
   const { default: FakeTimer } = (await import('../../../modules/testing/fakes/timer.js')) as FakeTimerModule
   FakeTimer.reset()
 
-  let resolveTorqueEnable: (() => void) | undefined
-  const torques: boolean[] = []
+  const enabling = Promise.withResolvers<void>()
+  const disabling = Promise.withResolvers<void>()
   const fixture = createEmotionFixture()
   const { scope, close } = createScope()
   installEmotionControl(
     {
       ...fixture.deps,
       setTorque(torque) {
-        torques.push(torque)
-        if (torque) {
-          return new Promise<void>((resolve) => {
-            resolveTorqueEnable = resolve
-          })
-        }
-        return Promise.resolve()
+        fixture.torques.push(torque)
+        return torque ? enabling.promise : disabling.promise
       },
     },
     scope,
@@ -281,14 +307,254 @@ test('emotion-control releases torque if scope closes while setTorque(true) is s
 
   fixture.emitTouch('forwardSwipe', 100)
   fixture.emitTouch('backwardSwipe', 500)
-  assert.deepEqual(torques, [true])
+  await flushMicrotasks()
+  assert.deepEqual(fixture.torques, [true])
+
+  let closed = false
+  const closing = close().then(() => {
+    closed = true
+  })
+  await flushMicrotasks()
+  assert.equal(fixture.touchUnsubscribed, true)
+  assert.equal(closed, false)
+
+  enabling.resolve()
+  await flushMicrotasks()
+  assert.deepEqual(fixture.torques, [true, false])
+  assert.deepEqual(fixture.poses, [])
+  assert.equal(closed, false)
+
+  disabling.resolve()
+  await closing
+  assert.equal(closed, true)
+})
+
+test('emotion-control scope close retries a failed torque disable', async () => {
+  installAliases()
+  const { installEmotionControl } = (await import('./emotion-control.js')) as EmotionControlModule
+  const { default: FakeTimer } = (await import('../../../modules/testing/fakes/timer.js')) as FakeTimerModule
+  FakeTimer.reset()
+
+  const fixture = createEmotionFixture()
+  const { scope, close } = createScope()
+  installEmotionControl(
+    {
+      ...fixture.deps,
+      async setTorque(torque) {
+        fixture.torques.push(torque)
+        if (!torque && fixture.torques.length === 2) throw new Error('servo response lost')
+      },
+    },
+    scope,
+  )
+
+  fixture.emitTouch('forwardSwipe', 100)
+  fixture.emitTouch('backwardSwipe', 500)
+  await flushMicrotasks()
+  fixture.selectEmotion(String(Emotion.SAD))
+  await flushMicrotasks()
+  assert.deepEqual(fixture.torques, [true, false])
 
   await close()
-  resolveTorqueEnable?.()
+  assert.deepEqual(fixture.torques, [true, false, false])
+})
+
+test('emotion-control scope close reports a failed final torque disable', async () => {
+  installAliases()
+  const { installEmotionControl } = (await import('./emotion-control.js')) as EmotionControlModule
+  const { default: FakeTimer } = (await import('../../../modules/testing/fakes/timer.js')) as FakeTimerModule
+  FakeTimer.reset()
+
+  const earlyFailure = new Error('servo response lost')
+  const finalFailure = new Error('servo disable timed out')
+  const fixture = createEmotionFixture()
+  const { scope, close } = createScope()
+  installEmotionControl(
+    {
+      ...fixture.deps,
+      async setTorque(torque) {
+        fixture.torques.push(torque)
+        if (!torque) throw fixture.torques.length === 2 ? earlyFailure : finalFailure
+      },
+    },
+    scope,
+  )
+
+  fixture.emitTouch('forwardSwipe', 100)
+  fixture.emitTouch('backwardSwipe', 500)
+  await flushMicrotasks()
+  fixture.selectEmotion(String(Emotion.SAD))
+  await flushMicrotasks()
+  assert.deepEqual(fixture.torques, [true, false])
+
+  await assert.rejects(close(), (error) => error === finalFailure)
+  assert.deepEqual(fixture.torques, [true, false, false])
+})
+
+test('emotion-control restores a pose after normal expiry waits for the last petting pose', async () => {
+  installAliases()
+  const { installEmotionControl } = (await import('./emotion-control.js')) as EmotionControlModule
+  const { default: FakeTimer } = (await import('../../../modules/testing/fakes/timer.js')) as FakeTimerModule
+  FakeTimer.reset()
+
+  const raised = Promise.withResolvers<void>()
+  const restored = Promise.withResolvers<void>()
+  const fixture = createEmotionFixture()
+  const { scope, close } = createScope()
+  installEmotionControl(
+    {
+      ...fixture.deps,
+      async setPose(pose, durationSec) {
+        await fixture.deps.setPose(pose, durationSec)
+        if (fixture.poses.length === 4) await raised.promise
+        if (fixture.poses.length === 5) await restored.promise
+      },
+    },
+    scope,
+  )
+
+  fixture.selectEmotion(String(Emotion.SLEEPY))
+  fixture.emitTouch('forwardSwipe', 100)
+  fixture.emitTouch('backwardSwipe', 500)
+  await flushMicrotasks()
+  assert.equal(fixture.poses.length, 4)
+
+  FakeTimer.advance(5000)
+  await flushMicrotasks()
+  assert.deepEqual(fixture.emotions, [Emotion.SLEEPY, Emotion.HAPPY, Emotion.SLEEPY])
+  assert.equal(fixture.poses.length, 4)
+  assert.deepEqual(fixture.torques, [true])
+
+  raised.resolve()
+  await flushMicrotasks()
+  assert.equal(fixture.poses.length, 5)
+  assert.deepEqual(fixture.poses.at(-1)?.rotation, fixture.deps.getBodyPose().rotation)
+  assert.deepEqual(fixture.torques, [true])
+
+  restored.resolve()
+  await flushMicrotasks()
+  assert.deepEqual(fixture.torques, [true, false])
+  await close()
+})
+
+test('emotion-control restores a pose before releasing torque when a pending petting pose fails after expiry', async () => {
+  installAliases()
+  const { installEmotionControl } = (await import('./emotion-control.js')) as EmotionControlModule
+  const { default: FakeTimer } = (await import('../../../modules/testing/fakes/timer.js')) as FakeTimerModule
+  FakeTimer.reset()
+
+  const raised = Promise.withResolvers<void>()
+  const restored = Promise.withResolvers<void>()
+  const fixture = createEmotionFixture()
+  const { scope, close } = createScope()
+  installEmotionControl(
+    {
+      ...fixture.deps,
+      async setPose(pose, durationSec) {
+        await fixture.deps.setPose(pose, durationSec)
+        if (fixture.poses.length === 4) await raised.promise
+        if (fixture.poses.length === 5) await restored.promise
+      },
+    },
+    scope,
+  )
+
+  fixture.emitTouch('forwardSwipe', 100)
+  fixture.emitTouch('backwardSwipe', 500)
+  await flushMicrotasks()
+  assert.equal(fixture.poses.length, 4)
+  FakeTimer.advance(5000)
+  await flushMicrotasks()
+  assert.equal(fixture.poses.length, 4)
+
+  raised.reject(new Error('servo command failed'))
+  await flushMicrotasks()
+  assert.equal(fixture.poses.length, 5)
+  assert.deepEqual(fixture.poses.at(-1)?.rotation, fixture.deps.getBodyPose().rotation)
+  assert.deepEqual(fixture.torques, [true])
+
+  restored.resolve()
+  await flushMicrotasks()
+  assert.deepEqual(fixture.torques, [true, false])
+  await close()
+})
+
+test('manual emotion selection retires a pending petting enable before admitting a new motion', async () => {
+  installAliases()
+  const { installEmotionControl } = (await import('./emotion-control.js')) as EmotionControlModule
+  const { default: FakeTimer } = (await import('../../../modules/testing/fakes/timer.js')) as FakeTimerModule
+  FakeTimer.reset()
+
+  const firstEnable = Promise.withResolvers<void>()
+  const firstRelease = Promise.withResolvers<void>()
+  const fixture = createEmotionFixture()
+  const { scope, close } = createScope()
+  installEmotionControl(
+    {
+      ...fixture.deps,
+      async setTorque(torque) {
+        fixture.torques.push(torque)
+        if (fixture.torques.length === 1) await firstEnable.promise
+        else if (fixture.torques.length === 2) await firstRelease.promise
+      },
+    },
+    scope,
+  )
+
+  fixture.emitTouch('forwardSwipe', 100)
+  fixture.emitTouch('backwardSwipe', 500)
+  await flushMicrotasks()
+  fixture.selectEmotion(String(Emotion.SAD))
+  firstEnable.resolve()
   await flushMicrotasks()
 
-  assert.deepEqual(torques, [true, false])
+  assert.deepEqual(fixture.emotions, [Emotion.HAPPY, Emotion.SAD])
   assert.deepEqual(fixture.poses, [])
+  assert.deepEqual(fixture.torques, [true, false])
+
+  fixture.emitTouch('forwardSwipe', 1000)
+  fixture.emitTouch('backwardSwipe', 1500)
+  await flushMicrotasks()
+  assert.deepEqual(fixture.poses, [])
+  assert.deepEqual(fixture.torques, [true, false])
+
+  firstRelease.resolve()
+  await flushMicrotasks()
+  fixture.emitTouch('forwardSwipe', 2000)
+  fixture.emitTouch('backwardSwipe', 2500)
+  await flushMicrotasks()
+  assert.ok(fixture.poses.length > 0)
+  assert.deepEqual(fixture.torques, [true, false, true])
+
+  await close()
+})
+
+test('manual emotion selection prevents later shake poses and a hold while a petting motion waits', async () => {
+  installAliases()
+  const { installEmotionControl } = (await import('./emotion-control.js')) as EmotionControlModule
+  const { default: FakeTimer } = (await import('../../../modules/testing/fakes/timer.js')) as FakeTimerModule
+  FakeTimer.reset()
+
+  const shakeWait = Promise.withResolvers<void>()
+  const fixture = createEmotionFixture()
+  const { scope, close } = createScope()
+  installEmotionControl({ ...fixture.deps, waitMs: () => shakeWait.promise }, scope)
+
+  fixture.emitTouch('forwardSwipe', 100)
+  fixture.emitTouch('backwardSwipe', 500)
+  await flushMicrotasks()
+  assert.equal(fixture.poses.length, 1)
+
+  fixture.selectEmotion(String(Emotion.SAD))
+  shakeWait.resolve()
+  await flushMicrotasks()
+  FakeTimer.advance(6000)
+
+  assert.equal(fixture.poses.length, 1)
+  assert.deepEqual(fixture.torques, [true, false])
+  assert.deepEqual(fixture.emotions, [Emotion.HAPPY, Emotion.SAD])
+
+  await close()
 })
 
 test('hand-gesture updates animation on valid selection and resets to none on scope close', async () => {
@@ -330,13 +596,13 @@ test('hand-gesture updates animation on valid selection and resets to none on sc
   assert.deepEqual(animations, ['none', 'clap', 'none'])
 })
 
-test('camera-preview-feature clears preview timer on scope close so showFace is not called after close', async () => {
+test('camera-preview-feature clears the pending restore timer when its screen is replaced', async () => {
   installAliases()
   const { installCameraPreviewFeature } = (await import('./camera-preview-feature.js')) as CameraPreviewFeatureModule
   const { default: FakeTimer } = (await import('../../../modules/testing/fakes/timer.js')) as FakeTimerModule
   FakeTimer.reset()
 
-  let showFaceCount = 0
+  let closeScreenCount = 0
   let stopCount = 0
   let frameClosed = false
   let triggerPreview: (() => Promise<void>) | undefined
@@ -364,9 +630,10 @@ test('camera-preview-feature clears preview timer on scope close so showFace is 
       createDialog: (preview) => ({ preview }),
       setMain(_content, options) {
         onMainClosed = options?.onClose
-      },
-      showFace() {
-        showFaceCount += 1
+        return () => {
+          closeScreenCount += 1
+          onMainClosed?.()
+        }
       },
       closeDrawer() {},
       showBalloon() {},
@@ -390,14 +657,14 @@ test('camera-preview-feature clears preview timer on scope close so showFace is 
 
   assert.equal(frameClosed, true)
   assert.equal(stopCount, 1)
-  assert.equal(showFaceCount, 0)
+  assert.equal(closeScreenCount, 0)
   assert.equal(typeof onMainClosed, 'function')
 
   onMainClosed?.()
   FakeTimer.advance(6000)
-  assert.equal(showFaceCount, 0, 'replacing the preview screen cancels the pending restore timer')
+  assert.equal(closeScreenCount, 0, 'replacing the preview screen cancels the pending restore timer')
 
   await close()
   FakeTimer.advance(6000)
-  assert.equal(showFaceCount, 0)
+  assert.equal(closeScreenCount, 0)
 })

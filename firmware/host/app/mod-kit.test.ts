@@ -186,3 +186,44 @@ test('composeFeatures and defineMod complete synchronously when all features are
   assert.equal(result, undefined)
   assert.deepEqual(ran, ['first', 'second'])
 })
+
+test('concurrent defineMod onClose callers both wait for cleanup and observe its failure', async () => {
+  installAliases()
+  const { defineMod } = (await import('./mod-kit.js')) as ModKitModule
+  const failure = new Error('cleanup failed')
+  let failCleanup: (error: Error) => void = () => {}
+  const pendingCleanup = new Promise<void>((_resolve, reject) => {
+    failCleanup = reject
+  })
+  let cleanupCalls = 0
+  const mod = defineMod({
+    setup(_context, _option, scope) {
+      scope.own(() => {
+        cleanupCalls += 1
+        return pendingCleanup
+      })
+    },
+  })
+
+  await mod.onContextCreated?.({} as StackchanContext, { config: {} as never })
+  const outcomes: unknown[] = []
+  const waitForClose = async () => {
+    try {
+      await mod.onClose?.()
+      outcomes.push('success')
+    } catch (error) {
+      outcomes.push(error)
+    }
+  }
+  const first = waitForClose()
+  const second = waitForClose()
+  await new Promise<void>((resolve) => setImmediate(resolve))
+  const beforeCleanup = [...outcomes]
+
+  failCleanup(failure)
+  await Promise.all([first, second])
+
+  assert.deepEqual(beforeCleanup, [])
+  assert.deepEqual(outcomes, [failure, failure])
+  assert.equal(cleanupCalls, 1)
+})

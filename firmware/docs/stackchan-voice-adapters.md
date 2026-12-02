@@ -39,6 +39,14 @@ subscription.close()
 
 STTの `Transcription.input` には `createPcmSink(format, write)` を返します。`write` のPromiseでバックプレッシャーを伝えます。単体試験などでsinkへ直接書く場合は `await writeSink(input, bytes)` を使います。`Transcription.finish()` は音声入力を終了して最終結果を待ち、`close()` は録音バッファや通信を解放します。ASRのsegment finalは利用者の発話終了や会話ターンのcommitとは別です。
 
+## スピーカーへのPCM部分書き込み
+
+CoreS3でレベル計測を使わずに `nativeBuffering: true` の再生リースを取得すると、`lease.output.begin(outputId, generation)` が返すsinkの `bufferedWriter` を利用できます。ほかの出力も扱うクライアントは、このプロパティがなければ従来の `await writeSink(sink, bytes)` を使います。
+
+`tryWrite(bytes)` は16ビットPCMを先頭からコピーし、受理したバイト数を同期で返します。呼び出し元はその分だけ読み取り位置を進め、残りを保持します。戻り値が入力長より小さいときは、`setOnWritable(callback)` に登録した関数が呼ばれたら残りを再送します。登録した関数は部分受理のたびに最大1回呼ばれます。部分受理後、登録までに空きができた場合は登録時に呼ばれます。ドライバーのエラーも待機を解除し、次の書き込みで例外を返します。
+
+各sinkへの書き込みは1つの送信元で順序を管理します。すべてのPCMを渡したら `lease.output.finish(outputId)` で再生完了を待ちます。`setOnWritable(undefined)` は通知の登録と保留中の通知を解除します。終了とクローズでも通知は解除されるため、中断時の処理はリースの所有者が行います。
+
 ## TTSの入力と出力
 
 `TTS.capabilities.input` の `segmented` は、`write` で集めたテキストを `flush` または `endInput` で一つの要求として合成する方式です。`streaming` は要求を開いたままテキストを追加できる方式です。`output` の `streaming` はPCMを受信途中から供給すること、`buffered` は合成結果を揃えてから供給することを表します。入力と出力は独立した能力です。

@@ -180,6 +180,8 @@ export function openBufferedOutput(sampleRate: number, volume: number, limit: nu
     tailAccepted = false
   let failure: Error | undefined
   let changed: ReturnType<typeof deferred<void>> | undefined
+  let onWritable: (() => void) | undefined
+  let waitingForPage = false
   const signal = () => {
     changed?.resolve()
     changed = undefined
@@ -209,6 +211,11 @@ export function openBufferedOutput(sampleRate: number, volume: number, limit: nu
     audio.start()
     started = true
   }
+  function notifyWritable() {
+    if (!waitingForPage || !onWritable || (!failure && !free.length)) return
+    waitingForPage = false
+    onWritable()
+  }
   function flush() {
     if (!staged || !filled) return
     const page = staged,
@@ -220,30 +227,49 @@ export function openBufferedOutput(sampleRate: number, volume: number, limit: nu
       queuedPages--
       free.push(page)
       signal()
+      notifyWritable()
     })
     queuedPages++
     staged = undefined
     filled = 0
     if (queuedPages >= 3) start()
   }
+  function accept(bytes: Uint8Array, onAccepted?: (size: number) => void) {
+    requireOpen()
+    if (sealed) throw voiceError('cancelled')
+    let offset = 0
+    while (offset < bytes.length) {
+      staged ??= free.pop()
+      if (!staged) break
+      const size = Math.min(pageBytes - filled, bytes.length - offset)
+      staged.set(bytes.subarray(offset, offset + size), filled)
+      offset += size
+      filled += size
+      received += size
+      onAccepted?.(size)
+      if (filled === pageBytes) flush()
+    }
+    return offset
+  }
   return {
+    bufferedWriter: {
+      tryWrite(bytes) {
+        const accepted = accept(bytes)
+        if (bytes.length) waitingForPage = accepted < bytes.length
+        return accepted
+      },
+      setOnWritable(callback) {
+        if (callback && (closed || sealed)) throw voiceError('cancelled')
+        onWritable = callback
+        if (callback) notifyWritable()
+        else waitingForPage = false
+      },
+    },
     async write(bytes, onAccepted) {
       let offset = 0
       while (offset < bytes.length) {
-        requireOpen()
-        if (sealed) throw voiceError('cancelled')
-        staged ??= free.pop()
-        if (!staged) {
-          await wait()
-          continue
-        }
-        const size = Math.min(pageBytes - filled, bytes.length - offset)
-        staged.set(bytes.subarray(offset, offset + size), filled)
-        offset += size
-        filled += size
-        received += size
-        onAccepted?.(size)
-        if (filled === pageBytes) flush()
+        offset += accept(bytes.subarray(offset), onAccepted)
+        if (offset < bytes.length) await wait()
       }
     },
     get frames() {
@@ -254,8 +280,10 @@ export function openBufferedOutput(sampleRate: number, volume: number, limit: nu
     },
     async drain() {
       requireOpen()
-      if (!received) return
       sealed = true
+      onWritable = undefined
+      waitingForPage = false
+      if (!received) return
       flush()
       // Completion makes a page reusable while its samples can still be in DMA. Queue silence to drain them.
       const padding = dmaHorizon + ((dmaBlockBytes - (received % dmaBlockBytes)) % dmaBlockBytes)
@@ -275,6 +303,8 @@ export function openBufferedOutput(sampleRate: number, volume: number, limit: nu
     close() {
       if (closed) return
       closed = true
+      onWritable = undefined
+      waitingForPage = false
       signal()
       audio.close()
     },

@@ -163,6 +163,11 @@ export interface AudioSource {
 export interface AudioSink {
   readonly [audioSinkBrand]: true
   readonly format: PcmFormat
+  readonly bufferedWriter?: BufferedPcmWriter
+}
+export interface BufferedPcmWriter {
+  tryWrite(bytes: Uint8Array): number
+  setOnWritable(callback: (() => void) | undefined): void
 }
 export type PlaybackCursor =
   | { readonly basis: 'device-clock' | 'estimate'; readonly renderedFrames: number; readonly sampleRate: number }

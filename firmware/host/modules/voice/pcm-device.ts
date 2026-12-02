@@ -306,10 +306,13 @@ function createPlayback(
           if (active === item) retire('failed')
           throw error
         }
-        const write = (bytes: Uint8Array, onAccepted?: (size: number) => void) => {
+        const validateWrite = (bytes: Uint8Array) => {
           if (active !== item || item.sealed) throw voiceError('cancelled')
-          if (item.writing || bytes.length % 2 || (!onAccepted && bytes.length > directLimit))
-            throw voiceError('resource_exhausted', 'unaccepted PCM output')
+          if (item.writing || bytes.length % 2) throw voiceError('resource_exhausted', 'unaccepted PCM output')
+        }
+        const write = (bytes: Uint8Array, onAccepted?: (size: number) => void) => {
+          validateWrite(bytes)
+          if (!onAccepted && bytes.length > directLimit) throw voiceError('resource_exhausted', 'unaccepted PCM output')
           item.writing = true
           try {
             const pending = direct.write(bytes, onAccepted)
@@ -324,7 +327,21 @@ function createPlayback(
             onFailure(error)
           }
         }
-        return Object.assign(createPcmSink(outputFormat, write), { writeBorrowed: write })
+        const bufferedWriter = direct.bufferedWriter
+        return Object.assign(createPcmSink(outputFormat, write), {
+          writeBorrowed: write,
+          bufferedWriter: bufferedWriter && {
+            tryWrite(bytes: Uint8Array) {
+              validateWrite(bytes)
+              try {
+                return bufferedWriter.tryWrite(bytes)
+              } catch (error) {
+                return onFailure(error)
+              }
+            },
+            setOnWritable: bufferedWriter.setOnWritable,
+          },
+        })
       }
       out = new AudioOut({ streams: 1, sampleRate: outputFormat.sampleRate, bitsPerSample: 16, numChannels: 1 })
       const driver = out

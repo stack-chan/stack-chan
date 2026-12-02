@@ -45,7 +45,9 @@ def startup(port):
             last_frame_ms = ms
             if splash is None:
                 if screen != 3 or drawer:
-                    raise AssertionError(f"Expected the startup screen in the first LCD frame: {line}")
+                    raise AssertionError(
+                        f"Expected the startup screen in the first LCD frame: {line}"
+                    )
                 splash = ms
             if screen == 0 and face is None:
                 face = ms

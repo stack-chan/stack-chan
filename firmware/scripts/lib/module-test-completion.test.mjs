@@ -48,7 +48,7 @@ export function resolve(specifier, context, next) {
     `
 import {register} from 'node:module';
 import {pathToFileURL} from 'node:url';
-register(${JSON.stringify(loader)}, import.meta.url);
+register(pathToFileURL(${JSON.stringify(loader)}), import.meta.url);
 globalThis.trace = text => process.stdout.write(text);
 await import(pathToFileURL(${JSON.stringify(entry)}));
 `,

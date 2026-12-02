@@ -65,9 +65,10 @@ class Drawer(Console):
         while time.monotonic() < deadline:
             self.send("panel 0 0")
             m = self.wait(
-                r"ui-panel: crc=(\w+) pixels=(\d+) edge=(\d+) page=(-?\d+) rows=(\d+) scroll=(\d+)"
+                r"ui-panel: crc=(\w+) pixels=(\d+) edge=(\d+) page=(-?\d+) rows=(\d+) scroll=(\d+) lvgl=(\d+)"
             )
             if int(m[3]) == edge and int(m[4]) == page and int(m[2]) == 160 * 240:
+                assert int(m[7]) == (edge == 160), m[0]
                 return m[1], int(m[5]), int(m[6])
         raise AssertionError(f"Drawer page {page} at edge {edge}, last {m[0]}")
 
@@ -114,6 +115,16 @@ def other_controls(port):
     drawer.panel(0)
     drawer.tap(225, 22)  # Back returns to the same list and selected value.
     assert drawer.panel(-1)[0] == initial
+    drawer.tap(225, 74)
+    drawer.panel(1)
+    drawer.scroll(205, 55)
+    assert drawer.panel(1)[2] > 0
+    drawer.tap(180, 22)
+    assert drawer.panel(-1)[0] == initial
+    drawer.pick(1, 74, 1)
+    drawer.send("proof 0 0")
+    drawer.wait(r"ui-proof: .* emotion=3 ")
+    drawer.pick(1, 74, 0)
     hand_y = 2 * 52 + 2 * 44 + 22
     drawer.pick(4, hand_y, 2)
     drawer.close()

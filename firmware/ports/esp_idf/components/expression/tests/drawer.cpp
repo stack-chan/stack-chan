@@ -161,7 +161,48 @@ static void testDrawerTransition() {
     projectDrawer(menu, 321, 321, 1495);
     assert(edge() == 320);
 }
+static void testBackAfterScrolling() {
+    DrawerModel menu;
+    for (unsigned i = 0; i < 6; ++i) {
+        sc_drawer_button button{i + 1, "row", "Row", ""};
+        button.key[3] = char('a' + i);
+        assert(menu.addDrawerButton(&button, sizeof(button)));
+    }
+    struct {
+        sc_drawer_item item;
+        sc_drawer_option options[6];
+    } choices{{{7, "face", "Face", ""}, SC_DRAWER_CHOICE, 0, 6, "a"}, {}};
+    for (unsigned i = 0; i < 6; ++i) {
+        choices.options[i] = {"a", "Option", 0, 0};
+        choices.options[i].value[0] = char('a' + i);
+    }
+    assert(menu.addDrawerItem(&choices, sizeof(choices)) == SC_OK);
+    menu.tick(0);
+    menu.openDrawer();
+    projectDrawer(menu, drawerOpenX, drawerOpenX, 180);
+
+    const int x = drawerOpenX + 20;
+    auto scroll = [&] {
+        menu.touchBegin(x, 200);
+        menu.touchMove(x, 60);
+        assert(menu.touchEnd(x, 60).event == 0);
+    };
+    scroll();
+    const int rootScroll = menu.snapshot().scroll;
+    assert(rootScroll > 0);
+    menu.touchBegin(x, 206);
+    assert(menu.touchEnd(x, 206).event == 0 && menu.snapshot().drawerPage == 6);
+
+    scroll();
+    assert(menu.snapshot().scroll > 44);
+    menu.touchBegin(x, 22);
+    assert(menu.touchEnd(x, 22).event == 0);
+    const auto state = menu.snapshot();
+    assert(state.drawerPage == -1 && state.scroll == rootScroll && state.items[6].selected == 0);
+}
+
 int main() {
+    testBackAfterScrolling();
     test::faceBarPixels();
     DrawerModel kinds;
     kinds.tick(0);

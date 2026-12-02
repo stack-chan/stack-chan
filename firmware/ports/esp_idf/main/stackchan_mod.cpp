@@ -17,6 +17,7 @@
 #include "stackchan/saccade.hpp"
 #include "stackchan/timezone.hpp"
 #include "stackchan_clock_zone.hpp"
+#include "stackchan_drawer_view.hpp"
 #include "stackchan_face_button.hpp"
 #include "stackchan_task_badge.hpp"
 #include "stackchan_timelines.hpp"
@@ -179,6 +180,7 @@ void renderTask(void* data) {
     solidBands.fill(-1);
     static expression::DrawerSnapshot menu;
     widgets::Display widgetDisplay;
+    widgets::DrawerView drawerView;
     widgets::FaceButtonDisplay faceButtonDisplay;
     usb::TaskBadge taskBadge;
     usb::StatusBadge statusBadge;
@@ -467,7 +469,14 @@ void renderTask(void* data) {
         expression::Palette avatarPalette{frame.primary,frame.secondary};
         const bool customReady = frame.avatar && frame.avatar->prepare(frame.emotion, frame.leftEye*eyelid,
             frame.rightEye*eyelid, mouth, avatarPalette, motion, ms-frame.avatarStart);
+        const bool drawerFrame = drawerView.update(menu);
         display.startWrite();
+        auto composeDrawer = [&](expression::Surface band) {
+            if (drawerFrame)
+                drawerView.compose(band, menu);
+            else
+                expression::drawDrawerOverlay(band, menu);
+        };
         bool widgetFrame = false;
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
         const bool captureApproval = !approvalProofSession &&
@@ -480,7 +489,7 @@ void renderTask(void* data) {
             force = captureApproval || refreshEdge || proofRequested || (lastPixel < 0 && watchY >= (menu.fullScreen ? 0 : 44));
 #endif
             auto flushWidgets = [&](expression::Surface band) {
-                expression::drawDrawerOverlay(band, menu);
+                composeDrawer(band);
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
                 captureEdge(band);
                 if (captureApproval && band.originX == 0 && band.width == width &&
@@ -525,7 +534,8 @@ void renderTask(void* data) {
             faceButtonDisplay.compose(surface, menu.faceButton);
             taskBadge.draw(surface, ms);
             statusBadge.draw(surface, ms);
-            expression::drawDrawer(surface, menu, frame.secondary);
+            expression::drawDrawerBase(surface, menu);
+            composeDrawer(surface);
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
             if (badgeFrame >= 0)
                 for (int row = std::max(y, 8); row < std::min(y + stripHeight, 36); ++row)
@@ -640,9 +650,9 @@ void renderTask(void* data) {
                      motion.left.x, motion.left.y, motion.right.x, motion.right.y);
         }
         if (panelRequested)
-            ESP_LOGI("ui-panel", "crc=%08x pixels=%u edge=%d page=%d rows=%u scroll=%d",
+            ESP_LOGI("ui-panel", "crc=%08x pixels=%u edge=%d page=%d rows=%u scroll=%d lvgl=%d",
                      static_cast<unsigned>(proofCrc), panelPixels, menu.drawerEdge, menu.drawerPage,
-                     expression::drawerRowCount(menu), menu.scroll);
+                     expression::drawerRowCount(menu), menu.scroll, int(drawerFrame));
         if (watchX >= 0 && lastPixel != watchedPixel) {
             ESP_LOGI("ui-pixel", "presented x=%d y=%d rgb565=%04x", watchX, watchY, unsigned(watchedPixel));
             lastPixel = watchedPixel;

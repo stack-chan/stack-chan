@@ -417,4 +417,13 @@ equal(robot.ui.faceMotionEnabled, true, 'callbacks from failed cleanup cannot ch
 robot.input.button.a.onEvent({ pressed: false })
 voice.onStart = undefined
 await onClose()
+
+const stockSpeechCreations = speech.creates
+const startsBeforeUnsupportedTTS = voice.starts
+onContextCreated(robot, { ...options, config: { ...options.config, tts: { type: 'sanotts' } } })
+equal(speech.creates, stockSpeechCreations, 'an explicit local TTS setting never falls back to cloud speech')
+equal(voice.starts, startsBeforeUnsupportedTTS, 'unsupported local speech must not start a session')
+assert(!menus.has('ai-end-conversation'))
+assert(visibleBalloon.includes('sanoTTS') && visibleBalloon.includes('更新'))
+await onClose()
 trace('@@STACKCHAN_TEST:PASS@@\n')

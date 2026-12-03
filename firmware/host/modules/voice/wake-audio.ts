@@ -1,13 +1,32 @@
-const format = { encoding: 'pcm_s16le', sampleRate: 16_000, channels: 1 }
+import type { DuplexLease, Microphone, PcmFormat, Speaker } from 'stackchan/voice/contracts'
+import type { readSource as attachSource } from 'stackchan/voice/media'
+import type { createVoiceScope } from 'stackchan/voice/scope'
+import type { WakeConversationAdapters, WakeConversationScope } from './wake-conversation.js'
+
+type Detector = { start(): void; detect(bytes: Uint8Array): boolean; close(): void | Promise<void> }
+type OpenOptions = {
+  microphone: Microphone
+  speaker: Speaker
+  createScope: typeof createVoiceScope
+  createDetector(): Detector
+  readSource: typeof attachSource
+  onWake(): void
+  onEnd(): void
+}
+
+const format: PcmFormat = { encoding: 'pcm_s16le', sampleRate: 16_000, channels: 1 }
 const budget = { maxBufferedMs: 100, maxBufferedBytes: 6400 }
 
 /** Standby receives only local PCM. Its owner cannot stream to the new conversation. */
 export async function openLocalWake(
-  { microphone, speaker, createScope, createDetector, readSource, onWake, onEnd },
-  scope,
-) {
+  { microphone, speaker, createScope, createDetector, readSource, onWake, onEnd }: OpenOptions,
+  scope: WakeConversationScope,
+): Promise<Awaited<ReturnType<WakeConversationAdapters['openDetector']>>> {
   const local = createScope()
-  let lease, detector, reader, closing
+  let lease: DuplexLease | undefined
+  let detector: Detector | undefined
+  let reader: ReturnType<typeof attachSource> | undefined
+  let closing: Promise<void> | undefined
   let feeding = true
   const owner = {
     close() {
@@ -60,11 +79,11 @@ export async function openLocalWake(
       lease.input,
       (bytes) => {
         if (!feeding || !scope.isCurrent()) return
-        let detected
+        let detected: boolean | undefined
         try {
           if (!bytes.byteLength || bytes.byteLength % 2 || bytes.byteLength > 2048)
             throw new Error('Invalid Wake PCM frame')
-          detected = detector.detect(bytes)
+          detected = detector?.detect(bytes)
         } catch {
           ended()
           return
@@ -86,7 +105,7 @@ export async function openLocalWake(
     } else {
       // The runtime reports device_busy before any local claim. Other failures
       // can come from a partial capture open with uncertain hardware ownership.
-      if (error?.code !== 'device_busy') throw error
+      if (!error || typeof error !== 'object' || !('code' in error) || error.code !== 'device_busy') throw error
       return { status: 'unavailable', ownership: 'not-acquired' }
     }
   }

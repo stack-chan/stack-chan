@@ -1,5 +1,47 @@
 const unsupported = (message) => Object.assign(new Error(message), { code: 'unsupported_capability' })
 
+const inputTranscriptEvent = 'session.input_transcript.delta'
+const outputTranscriptEvent = 'session.output_transcript.delta'
+
+const isTranscriptEvent = (type) => type === inputTranscriptEvent || type === outputTranscriptEvent
+
+/** Filter wire messages at the provider boundary rather than expose them to a MOD. */
+export function toLiveDecisionEvent(message) {
+  if (isTranscriptEvent(message.type)) {
+    const { type, event_id, end_ms } = message
+    if (typeof event_id === 'string' && Number.isFinite(end_ms)) return { type, event_id, end_ms }
+    return
+  }
+  if (message.type !== 'decision.event' || message.event?.type !== 'decision.completed') return
+  const { delegation_id, trigger_id, source_event_type, source_event_id } = message
+  const answers = message.event.decision?.answers
+  if (
+    (delegation_id !== null && typeof delegation_id !== 'string') ||
+    typeof trigger_id !== 'string' ||
+    !isTranscriptEvent(source_event_type) ||
+    typeof source_event_id !== 'string' ||
+    !Array.isArray(answers)
+  )
+    return
+  return {
+    type: 'decision.event',
+    delegation_id,
+    trigger_id,
+    source_event_type,
+    source_event_id,
+    event: {
+      type: 'decision.completed',
+      decision: {
+        answers: answers.flatMap((answer) =>
+          answer?.type === 'choice' && typeof answer.name === 'string' && typeof answer.choice === 'string'
+            ? [{ type: 'choice', name: answer.name, choice: answer.choice }]
+            : [],
+        ),
+      },
+    },
+  }
+}
+
 export function liveConversation(options, platform) {
   const delegation = options.delegation ?? { kind: 'none' }
   if (!['none', 'hosted', 'client'].includes(delegation.kind)) throw unsupported('Unknown delegation mode')
@@ -178,7 +220,7 @@ export function liveConversation(options, platform) {
         onTranscript(fragment) {
           if (scope.signal.aborted) return
           callback('onTranscript', fragment)
-          const id = 'fragment_' + ++serial
+          const id = `fragment_${++serial}`
           if (delegation.kind === 'client') {
             const bounded = { ...fragment, id, delta: fragment.delta.slice(-8192) }
             fragments.push(bounded)
@@ -186,11 +228,15 @@ export function liveConversation(options, platform) {
             while (chars > 8192 || fragments.length > 128) chars -= fragments.shift().delta.length
           }
           if (fragment.role === 'user')
-            onEvent({ type: 'input.transcript.delta', streamId: sessionId + '/input', delta: fragment.delta })
+            onEvent({ type: 'input.transcript.delta', streamId: `${sessionId}/input`, delta: fragment.delta })
           else onEvent({ type: 'output.text', outputId, delta: fragment.delta })
         },
         onEvent(event) {
           callback('onEvent', event)
+          if (options.onDecisionEvent && !scope.signal.aborted) {
+            const decision = toLiveDecisionEvent(event)
+            if (decision) callback('onDecisionEvent', decision)
+          }
           if (event.type === 'session.started') sessionId = event.session.id
           if (event.type === 'session.delegation.created' && !scope.signal.aborted)
             void delegate(event).catch(() => {

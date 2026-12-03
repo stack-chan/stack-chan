@@ -55,6 +55,21 @@
 3. **明示トークンと世代による失効。** すべての Scene 起動は単調増加する `scene_id` を返す。終了・キャンセル・MOD アンロード時は該当 `scene_id` または所有者 ID を一括除去し、古いタイマー通知を無視する。
 4. **トルク保護。** `SC_LANE_EXCLUSIVE` または `explicit_torque` が有効な間、`SC_LANE_IDLE` からの自動トルク解放（`SC_GAZE_ACT_RELEASE_TORQUE`）は発行しない。
 
+### 3.4 時刻・キーフレーム・出力ビュー・回転モード
+
+`firmware/core/scene/scene.{h,c}` は、Scene の資源調停とトラック単位のタイムライン評価を単一の純粋 C11 状態機械（`struct sc_scene_engine`、ヒープ確保なし・固定長 POD）として提供する。
+
+- **セグメント定義（`struct sc_track_segment`）。** 各トラック（`track_id` `0..SC_SCENE_MAX_TRACKS-1`）は、非重複・単調増加な区間列（`offset_ms`、`duration_ms`、`mode`、`curve`、`value`）で記述する。補間曲線は `SC_CURVE_STEP`、`SC_CURVE_LINEAR`、`SC_CURVE_QUAD_OUT`、`SC_CURVE_COSINE_IN_OUT`、`SC_CURVE_NATIVE` の 5 種を持つ。離散通知は `struct sc_scene_event` で `(prev_elapsed, elapsed]` 区間内の発火を返す。
+- **回転モード（`enum sc_track_mode`）。**
+  - `SC_TRACK_POS_ABS`: 絶対角度（rad、アンラップ表現）。`[-π, π]` への自動丸めは行わない。
+  - `SC_TRACK_POS_REL`: セグメント開始時のトラック現在角度からの相対変位（rad）。`+4π` のような 360° 超の多回転を連続補間する。
+  - `SC_TRACK_VELOCITY`: 角速度（rad/s）。`duration_ms == 0` は Scene 終了またはプリエンプトまで続く無限回転を表す。
+- **速度→位置遷移のアンチアンワインディング。** `SC_TRACK_VELOCITY` で蓄積した多回転の後に `SC_TRACK_POS_ABS` へ遷移する際、開始角度を目標角度からの最短角経路（`target + wrap_pi(pos - target)`、`[-π, π]` 幅）へ正規化し、複数回転の逆巻き戻しを防ぐ。`SC_TRACK_POS_REL` への遷移時は開始角度を `[-π, π]` へ正規化したうえで相対変位を加算する。
+- **二重出力ビュー（Sample / Segment）とゼロドリフト時刻。** `sc_scene_step()` は 1 回の呼び出しで `struct sc_scene_step_out` に両ビューを返す。
+  - **Sample ビュー（`samples[SC_SCENE_MAX_TRACKS]`）**: 現在時刻 `now_ms` における各トラックの即時評価値（描画・毎ティック制御向け。`SC_CURVE_NATIVE` は線形評価）。
+  - **Segment ビュー（`cmds[]`）**: セグメント突入時および上位レーン終了による所有権復帰時にのみ 1 回発行するコマンド（サーボドライバ・ネイティブ補間向け）。`remaining_ms = end_ms - elapsed_ms` を絶対経過時刻から算出するため累積ドリフトが生じない。
+  - **イベント駆動スケジューリング（`next_delay_ms`）**: 次のセグメント境界・イベント発火・Scene 終了／ループ折り返しまでの最短ミリ秒（予定なし時は `-1`）を返す。
+
 ## 4. 顔の AVDS 統一計画
 
 1. **既存組み込み顔の段階移行。** まず `simple` と `jitome` の 2 顔を AVDS バイトコードへ移植し、CoreS3 実機（COM12）で現行 `face_design.cpp` と描画 FPS、最長フレーム間隔、内部 RAM 空き、フラッシュ消費量を比較計測する。

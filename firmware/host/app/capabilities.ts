@@ -12,7 +12,8 @@ import type { MotionControllerPose, MotionDurationSeconds } from 'motion-control
 import type { Container as PiuContainer, Content as PiuContent } from 'piu/MC'
 import type { RealtimeConversationPerformance } from 'realtime-qos'
 import type { SpeakerSpeechPlayback, SpeechPlayback } from 'speech-playback-types'
-import type { Maybe, Pose, Vector3 } from 'stackchan-util'
+import type { AsyncResult } from 'stackchan-result'
+import type { Pose, Vector3 } from 'stackchan-util'
 import type Touch from 'touch'
 import type TouchPanel from 'touch-panel'
 import type { MediaCapability, WebRadioCapability } from '../modules/audio/media-types.js'
@@ -121,10 +122,17 @@ export type MotionCapability = {
   pose: MotionControllerPose
   lookAt(position: Vector3): void
   lookAway(): void
-  setPose(pose: Pose, time?: MotionDurationSeconds): Promise<void>
-  setTorque(torque: boolean): Promise<void>
-  withTemporaryTorque?(move: (setPose: MotionCapability['setPose']) => Promise<void>): Promise<void>
+  setPose(pose: Pose, time?: MotionDurationSeconds): AsyncResult<void, ModOperationError>
+  setTorque(torque: boolean): AsyncResult<void, ModOperationError>
+  withTemporaryTorque?(
+    move: (setPose: MotionCapability['setPose']) => AsyncResult<void, ModOperationError>,
+  ): AsyncResult<void, ModOperationError>
 }
+
+export type ModOperationError = Readonly<{
+  code: 'audio-busy' | 'audio-failed' | 'motion-failed'
+  message: string
+}>
 
 export type AudioCapability = {
   /** Shared saved audio volume, 0..1 linear gain. Media scales it to its output limit. */
@@ -133,17 +141,16 @@ export type AudioCapability = {
   microphone?: VoiceMicrophone
   /** Borrows the player while installed and returns the detached previous player for restoration. Audio must be idle. */
   setSpeechPlayback(playback: SpeechPlayback | SpeakerSpeechPlayback): SpeechPlayback | SpeakerSpeechPlayback
-  say(text: string, volume?: number): Promise<Maybe<string>>
+  say(text: string, volume?: number): AsyncResult<string, ModOperationError>
   /** Sings raw koe notation. Returns a failure when the active player does not support singing. */
-  sing(koe: string, volume?: number): Promise<Maybe<string>>
-  record(durationMilliSec?: number): Promise<OwnedAudioBuffer>
-  tone(hz: number, duration: number, volume?: number): Promise<void>
+  sing(koe: string, volume?: number): AsyncResult<string, ModOperationError>
+  record(durationMilliSec?: number): AsyncResult<OwnedAudioBuffer, ModOperationError>
+  tone(hz: number, duration: number, volume?: number): AsyncResult<void, ModOperationError>
   /**
    * Attempts to play an audio buffer.
-   * Returns true when playback completes, and false when playback is unsupported,
-   * the buffer is empty, or playback fails.
+   * Returns an error when playback is unsupported, the buffer is empty, or playback fails.
    */
-  playAudio(buffer: BorrowedAudioBuffer): Promise<boolean>
+  playAudio(buffer: BorrowedAudioBuffer): AsyncResult<void, ModOperationError>
   /** Continuous MP3 streaming, available only on supported targets. */
   webRadio?: WebRadioCapability
   /** Live or finite MP3 playback on supported targets. */
@@ -197,7 +204,7 @@ export type RemoteConversationSession = RemoteConversationSessionDelegate & {
 }
 
 export type ConversationCapability = {
-  say(text: string, volume?: number): Promise<Maybe<string>>
+  say(text: string, volume?: number): AsyncResult<string, ModOperationError>
   remoteSession?: RemoteConversationSession
   /** Open after network readiness, before connecting. The host also closes the session at context shutdown. */
   openRealtimePerformance?(): RealtimeConversationPerformance
@@ -263,13 +270,6 @@ export type RuntimeUICapability = RobotUI & {
   hideBalloon(): void
 }
 
-export type UICapability = {
-  ui: RuntimeUICapability
-  drawer: DrawerCapability
-  showBalloon(text: string, option?: ShowBalloonOptions): void
-  hideBalloon(): void
-}
-
 export type StackchanCapabilityNamespaces = {
   face: FaceCapability
   motion: MotionCapability
@@ -288,14 +288,4 @@ export type StackchanCapabilityNamespaces = {
   ui: RuntimeUICapability
 }
 
-export type StackchanLegacyFlatCapability = FaceCapability &
-  MotionCapability &
-  Omit<AudioCapability, 'setSpeechPlayback' | 'speaker' | 'microphone'> &
-  InputCapability &
-  LightingCapability &
-  CameraCapability &
-  Omit<ConversationCapability, 'openRealtimePerformance'> &
-  ConnectivityCapability &
-  UICapability
-
-export type StackchanContext = StackchanCapabilityNamespaces & StackchanLegacyFlatCapability
+export type StackchanContext = StackchanCapabilityNamespaces

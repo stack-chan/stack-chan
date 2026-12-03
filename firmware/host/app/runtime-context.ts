@@ -8,6 +8,7 @@ import type {
   InputCapability,
   LifecycleCapability,
   LightingCapability,
+  ModOperationError,
   MotionCapability,
   RemoteConversationSession,
   RobotUI,
@@ -27,10 +28,20 @@ import { type RuntimeInputConstructorParam, StackchanRuntimeInput } from 'runtim
 import { type RuntimeLightingConstructorParam, StackchanRuntimeLighting } from 'runtime-lighting'
 import { StackchanRuntimeUI } from 'runtime-ui'
 import { type ScreenChangeListener, ScreenKind } from 'screen-coordinator'
+import { err, fromMaybe, fromPromise, ok } from 'stackchan-result'
 import { type Maybe, type Pose, type Vector3, waitForCompletion } from 'stackchan-util'
 import Timer from 'timer'
 
 const INTERVAL_FACE = 1000 / 30
+
+const audioError = (cause: unknown): ModOperationError => ({
+  code:
+    cause === 'audio busy' || (cause instanceof Error && cause.message === 'audio busy')
+      ? 'audio-busy'
+      : 'audio-failed',
+  message: String(cause ?? 'audio operation failed'),
+})
+const motionError = (cause: unknown): ModOperationError => ({ code: 'motion-failed', message: String(cause) })
 
 type HostControllerUI = RobotUI & {
   readonly isFaceForeground?: boolean
@@ -101,7 +112,7 @@ export class StackchanRuntimeContext implements StackchanContext {
     })
     this.#audioRuntime = new StackchanRuntimeAudio(params, {
       getVoiceSpeaker: () => this.#audioCapability.speaker,
-      onMouthOpenChanged: (value) => this.setMouthOpen(value),
+      onMouthOpenChanged: (value) => this.#setMouthOpen(value),
     })
     this.#inputRuntime = new StackchanRuntimeInput(params)
     this.#cameraRuntime = new StackchanRuntimeCamera(params)
@@ -165,7 +176,7 @@ export class StackchanRuntimeContext implements StackchanContext {
    *
    * @returns Button instances
    */
-  get button() {
+  get #button() {
     return this.#inputRuntime.button
   }
 
@@ -174,7 +185,7 @@ export class StackchanRuntimeContext implements StackchanContext {
    *
    * @returns Touch instances
    */
-  get touch() {
+  get #touch() {
     return this.#inputRuntime.touch
   }
 
@@ -183,7 +194,7 @@ export class StackchanRuntimeContext implements StackchanContext {
    *
    * @returns TouchPanel instance
    */
-  get touchPanel() {
+  get #touchPanel() {
     return this.#inputRuntime.touchPanel
   }
 
@@ -192,7 +203,7 @@ export class StackchanRuntimeContext implements StackchanContext {
    *
    * @returns IMU instance
    */
-  get imu() {
+  get #imu() {
     return this.#inputRuntime.imu
   }
 
@@ -201,7 +212,7 @@ export class StackchanRuntimeContext implements StackchanContext {
    *
    * @returns pose instances
    */
-  get pose() {
+  get #pose() {
     return this.#motionController.pose
   }
 
@@ -219,7 +230,7 @@ export class StackchanRuntimeContext implements StackchanContext {
    *
    * @returns Led instances
    */
-  get led() {
+  get #led() {
     return this.#lightingRuntime.led
   }
 
@@ -229,7 +240,7 @@ export class StackchanRuntimeContext implements StackchanContext {
    * @param text - the key or speech text itself to say
    * @returns the text when speech finishes, otherwise the reason why it fails.
    */
-  async say(text: string, volume?: number): Promise<Maybe<string>> {
+  async #say(text: string, volume?: number): Promise<Maybe<string>> {
     return this.#audioRuntime.say(text, volume)
   }
 
@@ -239,11 +250,11 @@ export class StackchanRuntimeContext implements StackchanContext {
    * @param koe - romanized koe notation with `#` note annotations
    * @returns the koe notation when singing finishes, otherwise the reason why it fails.
    */
-  async sing(koe: string, volume?: number): Promise<Maybe<string>> {
+  async #sing(koe: string, volume?: number): Promise<Maybe<string>> {
     return this.#audioRuntime.sing(koe, volume)
   }
 
-  async record(durationMilliSec?: number): Promise<OwnedAudioBuffer> {
+  async #record(durationMilliSec?: number): Promise<OwnedAudioBuffer> {
     return this.#audioRuntime.record(durationMilliSec)
   }
 
@@ -253,11 +264,11 @@ export class StackchanRuntimeContext implements StackchanContext {
    * @param duration duration (unit: millisecond)
    * @returns return when the playback of the tone is completed.
    */
-  async tone(hz: number, duration: number, volume?: number): Promise<void> {
+  async #tone(hz: number, duration: number, volume?: number): Promise<void> {
     return this.#audioRuntime.tone(hz, duration, volume)
   }
 
-  async playAudio(buffer: BorrowedAudioBuffer): Promise<boolean> {
+  async #playAudio(buffer: BorrowedAudioBuffer): Promise<boolean> {
     return this.#audioRuntime.playAudio(buffer)
   }
 
@@ -270,7 +281,7 @@ export class StackchanRuntimeContext implements StackchanContext {
    *
    * @param position - the position of the point to look at
    */
-  lookAt(position: Vector3) {
+  #lookAt(position: Vector3) {
     this.#motionController.lookAt(position)
   }
 
@@ -279,21 +290,21 @@ export class StackchanRuntimeContext implements StackchanContext {
    *
    * @param text - the text on the balloon
    */
-  showBalloon(text: string, option: ShowBalloonOptions = {}) {
+  #showBalloon(text: string, option: ShowBalloonOptions = {}) {
     this.#uiRuntime.showBalloon(text, option)
   }
 
   /**
    * Hide balloon decorator
    */
-  hideBalloon() {
+  #hideBalloon() {
     this.#uiRuntime.hideBalloon()
   }
 
   /**
    * Unregister the focus point.
    */
-  lookAway() {
+  #lookAway() {
     this.#motionController.lookAway()
   }
 
@@ -303,7 +314,7 @@ export class StackchanRuntimeContext implements StackchanContext {
    * @returns void when the robot start moving
    * @experimental
    */
-  async setPose(pose: Pose, time?: number): Promise<void> {
+  async #setPose(pose: Pose, time?: number): Promise<void> {
     return waitForCompletion((callback) => this.#motionController.setPose(pose, time, callback))
   }
 
@@ -312,7 +323,7 @@ export class StackchanRuntimeContext implements StackchanContext {
    *
    * @returns void when the robot completes setting the torque
    */
-  async setTorque(torque: boolean): Promise<void> {
+  async #setTorque(torque: boolean): Promise<void> {
     return waitForCompletion((callback) => this.#motionController.setTorque(torque, callback))
   }
 
@@ -323,7 +334,7 @@ export class StackchanRuntimeContext implements StackchanContext {
    * @param{g} - green value [0-255]
    * @param{b} - blue value [0-255]
    */
-  setColor(key: FaceThemeKey, r: number, g: number, b: number): void {
+  #setColor(key: FaceThemeKey, r: number, g: number, b: number): void {
     this.#uiRuntime.setColor(key, r, g, b)
     if (this.#faceForeground && this.#updateFaceHandler === undefined) this.#uiRuntime.updateFace(0)
   }
@@ -335,17 +346,17 @@ export class StackchanRuntimeContext implements StackchanContext {
    *
    * @param emotion - emotion
    */
-  setEmotion(emotion: Emotion) {
+  #setEmotion(emotion: Emotion) {
     this.#uiRuntime.setEmotion(emotion)
     if (this.#faceForeground && this.#updateFaceHandler === undefined) this.#uiRuntime.updateFace(0)
   }
 
-  setEyeOpen(key: FaceEyeKey, value: number) {
+  #setEyeOpen(key: FaceEyeKey, value: number) {
     this.#uiRuntime.setEyeOpen(key, value)
     if (this.#faceForeground && this.#updateFaceHandler === undefined) this.#uiRuntime.updateFace(0)
   }
 
-  setMouthOpen(value: number, immediate = false) {
+  #setMouthOpen(value: number, immediate = false) {
     this.#uiRuntime.setMouthOpen(value)
     if (this.#faceForeground && (immediate || this.#updateFaceHandler === undefined)) this.#uiRuntime.updateFace(0)
   }
@@ -354,7 +365,7 @@ export class StackchanRuntimeContext implements StackchanContext {
     return this.#uiCapability
   }
 
-  get drawer() {
+  get #drawer() {
     return this.#uiRuntime.drawer
   }
 
@@ -368,7 +379,7 @@ export class StackchanRuntimeContext implements StackchanContext {
    * @param index - Optional starting index for the Led animation
    * @param count - Optional number of LEDs to animate
    */
-  lightOn(ledName: string, r: number, g: number, b: number, duration?: number, index?: number, count?: number) {
+  #lightOn(ledName: string, r: number, g: number, b: number, duration?: number, index?: number, count?: number) {
     this.#lightingRuntime.lightOn(ledName, r, g, b, duration, index, count)
   }
 
@@ -382,7 +393,7 @@ export class StackchanRuntimeContext implements StackchanContext {
    * @remarks
    * This method checks if the Led with the given name exists before attempting to turn it off.
    */
-  lightOff(ledName: string, index?: number, count?: number) {
+  #lightOff(ledName: string, index?: number, count?: number) {
     this.#lightingRuntime.lightOff(ledName, index, count)
   }
 
@@ -397,7 +408,7 @@ export class StackchanRuntimeContext implements StackchanContext {
    * @param index - Optional index to specify which Led to control if multiple LEDs are present.
    * @param count - Optional number of LEDs to blink. If not provided, it will affect all LEDs from the index to the end.
    */
-  lightBlink(ledName: string, r: number, g: number, b: number, duration: number, index?: number, count?: number) {
+  #lightBlink(ledName: string, r: number, g: number, b: number, duration: number, index?: number, count?: number) {
     this.#lightingRuntime.lightBlink(ledName, r, g, b, duration, index, count)
   }
 
@@ -407,16 +418,16 @@ export class StackchanRuntimeContext implements StackchanContext {
    * @param index - Optional starting index for the rainbow effect.
    * @param count - Optional number of Leds to apply the rainbow effect to.
    */
-  lightRainbow(ledName: string, index?: number, count?: number) {
+  #lightRainbow(ledName: string, index?: number, count?: number) {
     this.#lightingRuntime.lightRainbow(ledName, index, count)
   }
 
   private createFaceCapability(): FaceCapability {
     return {
-      setColor: (key, r, g, b) => this.setColor(key, r, g, b),
-      setEmotion: (emotion) => this.setEmotion(emotion),
-      setEyeOpen: (key, value) => this.setEyeOpen(key, value),
-      setMouthOpen: (value, immediate) => this.setMouthOpen(value, immediate),
+      setColor: (key, r, g, b) => this.#setColor(key, r, g, b),
+      setEmotion: (emotion) => this.#setEmotion(emotion),
+      setEyeOpen: (key, value) => this.#setEyeOpen(key, value),
+      setMouthOpen: (value, immediate) => this.#setMouthOpen(value, immediate),
     }
   }
 
@@ -424,28 +435,37 @@ export class StackchanRuntimeContext implements StackchanContext {
     const context = this
     return {
       get pose() {
-        return context.pose
+        return context.#pose
       },
       lookAt(position) {
-        context.lookAt(position)
+        context.#lookAt(position)
       },
       lookAway() {
-        context.lookAway()
+        context.#lookAway()
       },
       setPose(pose, time) {
-        return context.setPose(pose, time)
+        return fromPromise(context.#setPose(pose, time), motionError)
       },
       setTorque(torque) {
-        return context.setTorque(torque)
+        return fromPromise(context.#setTorque(torque), motionError)
       },
       withTemporaryTorque(move) {
-        return waitForCompletion((done) =>
-          context.#motionController.withTemporaryTorque((setPose, finish) => {
-            void move((pose, time) => waitForCompletion((applied) => setPose(pose, time, applied))).then(
-              () => finish(),
-              finish,
-            )
-          }, done),
+        return fromPromise(
+          waitForCompletion((done) =>
+            context.#motionController.withTemporaryTorque((setPose, finish) => {
+              void Promise.resolve()
+                .then(() =>
+                  move((pose, time) =>
+                    fromPromise(
+                      waitForCompletion((applied) => setPose(pose, time, applied)),
+                      motionError,
+                    ),
+                  ),
+                )
+                .then((result) => finish(result.ok === true ? undefined : new Error(result.error.message)), finish)
+            }, done),
+          ),
+          motionError,
         )
       },
     }
@@ -472,20 +492,22 @@ export class StackchanRuntimeContext implements StackchanContext {
       setSpeechPlayback(playback) {
         return context.#audioRuntime.setSpeechPlayback(playback)
       },
-      say(text, volume) {
-        return context.say(text, volume)
+      async say(text, volume) {
+        return fromMaybe(await context.#say(text, volume), audioError)
       },
-      sing(koe, volume) {
-        return context.sing(koe, volume)
+      async sing(koe, volume) {
+        return fromMaybe(await context.#sing(koe, volume), audioError)
       },
       record(durationMilliSec) {
-        return context.record(durationMilliSec)
+        return fromPromise(context.#record(durationMilliSec), audioError)
       },
       tone(hz, duration, volume) {
-        return context.tone(hz, duration, volume)
+        return fromPromise(context.#tone(hz, duration, volume), audioError)
       },
-      playAudio(buffer) {
-        return context.playAudio(buffer)
+      async playAudio(buffer) {
+        const played = await fromPromise(context.#playAudio(buffer), audioError)
+        if (!played.ok) return played
+        return played.value ? ok(undefined) : err(audioError('audio was not played'))
       },
       get media() {
         return context.#audioRuntime.media
@@ -500,16 +522,16 @@ export class StackchanRuntimeContext implements StackchanContext {
     const context = this
     return {
       get button() {
-        return context.button
+        return context.#button
       },
       get touch() {
-        return context.touch
+        return context.#touch
       },
       get touchPanel() {
-        return context.touchPanel
+        return context.#touchPanel
       },
       get imu() {
-        return context.imu
+        return context.#imu
       },
     }
   }
@@ -530,26 +552,26 @@ export class StackchanRuntimeContext implements StackchanContext {
     const context = this
     return {
       get led() {
-        return context.led
+        return context.#led
       },
       lightOn(ledName, r, g, b, duration, index, count) {
-        context.lightOn(ledName, r, g, b, duration, index, count)
+        context.#lightOn(ledName, r, g, b, duration, index, count)
       },
       lightOff(ledName, index, count) {
-        context.lightOff(ledName, index, count)
+        context.#lightOff(ledName, index, count)
       },
       lightBlink(ledName, r, g, b, duration, index, count) {
-        context.lightBlink(ledName, r, g, b, duration, index, count)
+        context.#lightBlink(ledName, r, g, b, duration, index, count)
       },
       lightRainbow(ledName, index, count) {
-        context.lightRainbow(ledName, index, count)
+        context.#lightRainbow(ledName, index, count)
       },
     }
   }
 
   private createConversationCapability(remoteSession?: RemoteConversationSession): ConversationCapability {
     const capability: ConversationCapability = {
-      say: (text, volume) => this.say(text, volume),
+      say: (text, volume) => this.audio.say(text, volume),
       ...(remoteSession ? { remoteSession } : {}),
     }
     const performance = this.#realtimePerformance
@@ -669,16 +691,16 @@ export class StackchanRuntimeContext implements StackchanContext {
         context.#uiRuntime.ui.toggleDrawer()
       },
       get drawer() {
-        return context.drawer
+        return context.#drawer
       },
       showBalloon(text, option) {
-        context.showBalloon(text, option)
+        context.#showBalloon(text, option)
       },
       showBalloonLines(lines, option) {
         context.#uiRuntime.showBalloonLines(lines, option)
       },
       hideBalloon() {
-        context.hideBalloon()
+        context.#hideBalloon()
       },
     }
   }

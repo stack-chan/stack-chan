@@ -84,7 +84,7 @@ const robot = {
   motion: {
     setTorque(value) {
       torqueStates.push(value)
-      return { catch() {} }
+      return Promise.resolve({ ok: true, value: undefined })
     },
     setPose(value, duration) {
       poseRotations.push(value.rotation)
@@ -148,7 +148,7 @@ assert(
 equal(emotions.length, 1, 'face-only packets should preserve emotion')
 equal(handStates.length, 1, 'face-only packets should preserve hand state')
 equal(poses.length, 1, 'the latest face update should be coalesced while the servo is busy')
-poseCompletions[0].resolve()
+poseCompletions[0].resolve({ ok: true, value: undefined })
 equal(poses.length, 2, 'the coalesced latest face update should run as soon as the pose Promise resolves')
 equal(poses[1].value.rotation.y, -0.75, 'coalescing should retain the latest yaw')
 equal(poses[1].value.rotation.p, 0.5, 'coalescing should retain the latest pitch')
@@ -156,7 +156,7 @@ poseCompletions[1].reject(new Error('servo timeout'))
 receiver.tick(350)
 equal(poses.length, 3, 'a rejected pose Promise should release the slot and retry the latest pose')
 equal(poses[2].value.rotation.y, -0.75, 'a retry should retain the latest coalesced yaw')
-poseCompletions[2].resolve()
+poseCompletions[2].resolve({ ok: true, value: undefined })
 
 receiver.tick(1249)
 equal(handStates.length, 1, 'receiver should retain visual state before the timeout')

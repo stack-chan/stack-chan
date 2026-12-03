@@ -10,7 +10,7 @@ export function installVolume(context) {
     const nearest = candidates.reduce((best, value) =>
       Math.abs(value - volume) < Math.abs(best - volume) ? value : best,
     )
-    context.drawer.addDrawerButton({
+    context.ui.drawer.addDrawerButton({
       key: 'media:volume',
       label: localize('media.volume', { percent: Math.round(volume * 100) }),
       kind: 'choice',

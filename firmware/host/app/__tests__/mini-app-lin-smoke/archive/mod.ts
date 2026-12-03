@@ -1,8 +1,10 @@
+import type { StackchanContext } from 'capabilities'
 import { runMiniAppSmoke } from 'mini-app-smoke-behavior'
 import Timer from 'timer'
 
 type SmokeContext = Parameters<typeof runMiniAppSmoke>[0] & {
   lifecycle: { close(): Promise<void> }
+  audio: StackchanContext['audio']
 }
 
 let closeGate: Promise<void> | undefined
@@ -20,6 +22,11 @@ const behavior = {
     return true
   },
   async onContextCreated(context: SmokeContext) {
+    for (const key of ['say', 'setPose', 'button', 'drawer', 'showBalloon']) {
+      assert(!(key in context), `flat API must not exist at runtime: ${key}`)
+    }
+    const tone = await context.audio.tone(440, 1, 2)
+    assert(!tone.ok, 'out-of-range volume must return an error rather than reject')
     await runMiniAppSmoke(context)
     let releaseClose: () => void = () => {}
     closeGate = new Promise((resolve) => {

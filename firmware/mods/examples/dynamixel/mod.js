@@ -9,7 +9,7 @@ import Timer from 'timer'
 export function onContextCreated(context) {
   let count = 0
   const driver = context.driver
-  context.button.a.onEvent = (event) => {
+  context.input.button.a.onEvent = (event) => {
     if (event.pressed) {
       return
     }

@@ -28,7 +28,7 @@ import { type RuntimeInputConstructorParam, StackchanRuntimeInput } from 'runtim
 import { type RuntimeLightingConstructorParam, StackchanRuntimeLighting } from 'runtime-lighting'
 import { StackchanRuntimeUI } from 'runtime-ui'
 import { type ScreenChangeListener, ScreenKind } from 'screen-coordinator'
-import { err, fromMaybe, fromPromise, ok } from 'stackchan-result'
+import { err, fromMaybe, fromPromise, ok, type Result } from 'stackchan-result'
 import { type Maybe, type Pose, type Vector3, waitForCompletion } from 'stackchan-util'
 import Timer from 'timer'
 
@@ -41,6 +41,14 @@ const audioError = (cause: unknown): ModOperationError => ({
       : 'audio-failed',
   message: String(cause ?? 'audio operation failed'),
 })
+function attempt<T>(operation: () => T, code: ModOperationError['code']): Result<T, ModOperationError> {
+  try {
+    return ok(operation())
+  } catch (cause) {
+    return err({ code, message: cause instanceof Error ? cause.message : String(cause) })
+  }
+}
+
 const motionError = (cause: unknown): ModOperationError => ({ code: 'motion-failed', message: String(cause) })
 
 type HostControllerUI = RobotUI & {
@@ -92,7 +100,7 @@ export class StackchanRuntimeContext implements StackchanContext {
   #unsubscribeScreenChange: (() => void) | undefined
   #updateFaceHandler: Timer | undefined
   #closed = false
-  #closePromise: Promise<void> | undefined
+  #closePromise: ReturnType<LifecycleCapability['close']> | undefined
   #ownedResources: OwnedResources
 
   constructor(params: RuntimeContextConstructorParam) {
@@ -490,7 +498,11 @@ export class StackchanRuntimeContext implements StackchanContext {
         return getEndpoints().speaker
       },
       setSpeechPlayback(playback) {
-        return context.#audioRuntime.setSpeechPlayback(playback)
+        try {
+          return ok(context.#audioRuntime.setSpeechPlayback(playback))
+        } catch (cause) {
+          return err(audioError(cause))
+        }
       },
       async say(text, volume) {
         return fromMaybe(await context.#say(text, volume), audioError)
@@ -541,7 +553,13 @@ export class StackchanRuntimeContext implements StackchanContext {
       close: () => {
         if (!this.#closePromise) {
           this.#closed = true
-          this.#closePromise = Promise.resolve().then(() => this.#close())
+          this.#closePromise = fromPromise(
+            Promise.resolve().then(() => this.#close()),
+            (cause) => ({
+              code: 'lifecycle-failed',
+              message: cause instanceof Error ? cause.message : String(cause),
+            }),
+          )
         }
         return this.#closePromise
       },
@@ -572,7 +590,30 @@ export class StackchanRuntimeContext implements StackchanContext {
   private createConversationCapability(remoteSession?: RemoteConversationSession): ConversationCapability {
     const capability: ConversationCapability = {
       say: (text, volume) => this.audio.say(text, volume),
-      ...(remoteSession ? { remoteSession } : {}),
+      ...(remoteSession
+        ? {
+            remoteSession: {
+              get state() {
+                return remoteSession.state
+              },
+              get lastError() {
+                return remoteSession.lastError
+              },
+              get transportState() {
+                return remoteSession.transportState
+              },
+              get activationState() {
+                return remoteSession.activationState
+              },
+              subscribe: (listener) => remoteSession.subscribe(listener),
+              subscribeTransport: (listener) => remoteSession.subscribeTransport(listener),
+              activate: () => attempt(() => remoteSession.activate(), 'conversation-failed'),
+              deactivate: () => attempt(() => remoteSession.deactivate(), 'conversation-failed'),
+              requestStart: () => attempt(() => remoteSession.requestStart(), 'conversation-failed'),
+              requestStop: () => attempt(() => remoteSession.requestStop(), 'conversation-failed'),
+            },
+          }
+        : {}),
     }
     const performance = this.#realtimePerformance
     if (performance) {

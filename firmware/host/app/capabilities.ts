@@ -12,7 +12,7 @@ import type { MotionControllerPose, MotionDurationSeconds } from 'motion-control
 import type { Container as PiuContainer, Content as PiuContent } from 'piu/MC'
 import type { RealtimeConversationPerformance } from 'realtime-qos'
 import type { SpeakerSpeechPlayback, SpeechPlayback } from 'speech-playback-types'
-import type { AsyncResult } from 'stackchan-result'
+import type { AsyncResult, Result } from 'stackchan-result'
 import type { Pose, Vector3 } from 'stackchan-util'
 import type Touch from 'touch'
 import type TouchPanel from 'touch-panel'
@@ -130,7 +130,7 @@ export type MotionCapability = {
 }
 
 export type ModOperationError = Readonly<{
-  code: 'audio-busy' | 'audio-failed' | 'motion-failed'
+  code: 'audio-busy' | 'audio-failed' | 'motion-failed' | 'conversation-failed' | 'lifecycle-failed'
   message: string
 }>
 
@@ -140,7 +140,9 @@ export type AudioCapability = {
   speaker: VoiceSpeaker
   microphone?: VoiceMicrophone
   /** Borrows the player while installed and returns the detached previous player for restoration. Audio must be idle. */
-  setSpeechPlayback(playback: SpeechPlayback | SpeakerSpeechPlayback): SpeechPlayback | SpeakerSpeechPlayback
+  setSpeechPlayback(
+    playback: SpeechPlayback | SpeakerSpeechPlayback,
+  ): Result<SpeechPlayback | SpeakerSpeechPlayback, ModOperationError>
   say(text: string, volume?: number): AsyncResult<string, ModOperationError>
   /** Sings raw koe notation. Returns a failure when the active player does not support singing. */
   sing(koe: string, volume?: number): AsyncResult<string, ModOperationError>
@@ -203,9 +205,19 @@ export type RemoteConversationSession = RemoteConversationSessionDelegate & {
   deactivate(): void
 }
 
+export type ModRemoteConversationSession = Omit<
+  RemoteConversationSession,
+  'activate' | 'deactivate' | 'requestStart' | 'requestStop'
+> & {
+  activate(): Result<void, ModOperationError>
+  deactivate(): Result<void, ModOperationError>
+  requestStart(): Result<string, ModOperationError>
+  requestStop(): Result<string, ModOperationError>
+}
+
 export type ConversationCapability = {
   say(text: string, volume?: number): AsyncResult<string, ModOperationError>
-  remoteSession?: RemoteConversationSession
+  remoteSession?: ModRemoteConversationSession
   /** Open after network readiness, before connecting. The host also closes the session at context shutdown. */
   openRealtimePerformance?(): RealtimeConversationPerformance
 }
@@ -240,9 +252,9 @@ export type ConnectivityCapability = {
 export type LifecycleCapability = {
   /**
    * Releases resources owned by the app runtime context.
-   * The method is idempotent and rejects only when an asynchronous owned resource fails to close.
+   * The method is idempotent and returns a failure when an owned resource cannot be closed.
    */
-  close(): Promise<void>
+  close(): AsyncResult<void, ModOperationError>
 }
 
 export type BalloonTail = 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right'

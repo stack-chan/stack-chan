@@ -86,9 +86,7 @@ MOD の Drawer Button や Piu `Label` に表示する文字列は `context.i18n.
 MOD 自身の辞書、host 辞書、キー文字列の順に解決されます。
 辞書の追加方法は [Firmware のローカライズ](./localization_ja.md)を参照してください。
 
-`context.say(...)`、`context.lookAt(...)`、`context.showBalloon(...)` などの flat API は、既存 MOD 互換の shim として残しています。
-新規コードでは非推奨です。
-sample MOD と downstream MOD の移行後に削除対象になります。
+旧 flat API は廃止しました。[移行表](./mod-result-migration_ja.md)に沿って名前空間付き API に変更し、MOD を再ビルドしてください。
 
 ### ライフサイクルとエラー
 
@@ -99,15 +97,7 @@ firmware runtime resource には `dispose()` を使いません。
 
 platform が device を提供しない optional hardware capability は `undefined` で表します。
 たとえば `context.input.touch`、`context.input.touchPanel`、`context.input.imu`、`context.connectivity.network` は optional です。
-現在の target で実行できない必須操作は throw または reject します。
-たとえば microphone がない場合、`context.audio.record()` は reject します。
-未対応が通常の結果になり得る操作は、throw ではなく型付きの値を返します。
-たとえば `context.audio.playAudio(buffer)` は、借用 buffer 再生が未対応または失敗した場合に `false` を返します。
-
-`Maybe<T>` は、UI や MOD code に復旧可能な理由を返す user-facing 操作だけで使います。
-呼び出し側が制御フローとして扱う非同期 command の失敗は Promise rejection で伝えます。
-同期的な引数エラーは throw します。
-`trace(...)` は診断を追加する目的で使えますが、public capability operation の唯一の失敗通知にしてはいけません。
+再生・録音、非同期のモーション指令、遠隔会話の指令とコンテキストの解放は `Result`（非同期の場合は `Promise<Result>`）を返します。旧 `Maybe` の代わりに `result.ok` と `result.error.code` で分岐してください。未提供の機器は `undefined` のままです。読み取り値と低層のイベントコールバックの型は変更しません。
 
 wasm audio bridge は、現在の public capability 実装で唯一、非同期 host 操作を polling します。
 50ms の間隔は bridge contract の `WASM_AUDIO_BRIDGE_POLL_INTERVAL_MS` として宣言し、browser audio の record/play status 確認に限定します。
@@ -124,14 +114,18 @@ wasm audio bridge は、現在の public capability 実装で唯一、非同期 
 
 ### Audio capability
 
-`context.audio.say(text)`は設定済みの`SpeechPlayback`を使います。この方式は音声合成から再生完了までを一つの操作として扱います。音声が使われていないとき、`setSpeechPlayback(player)`で方式を差し替えられます。戻り値は取り外した方式です。同じメソッドに戻り値を渡すと元に戻せます。
+`context.audio.say(text)`は設定済みの`SpeechPlayback`を使います。この方式は音声合成から再生完了までを一つの操作として扱います。音声が使われていないとき、`setSpeechPlayback(player)`で方式を差し替えられます。成功した場合、Result の `value` は取り外した方式です。同じメソッドに渡すと元に戻せます。
 
 ```js
 const previous = context.audio.setSpeechPlayback(player)
-try {
-  await context.audio.say('こんにちは')
-} finally {
-  context.audio.setSpeechPlayback(previous)
+if (previous.ok) {
+  try {
+    const spoken = await context.audio.say('こんにちは')
+    if (!spoken.ok) context.ui.showBalloon(spoken.error.message)
+  } finally {
+    const restored = context.audio.setSpeechPlayback(previous.value)
+    if (!restored.ok) context.ui.showBalloon(restored.error.message)
+  }
 }
 ```
 
@@ -142,9 +136,7 @@ runtimeは取り付けた方式を借用し、口パクのコールバックを�
 `sing(koe, volume?)` は、使用中の SpeechPlayback が対応している場合に stackchan-voice の歌唱記法を再生します。
 歌唱非対応の provider では失敗結果を返し、歌唱記法を通常の文章として読み上げることはありません。
 
-`playAudio(buffer)` は、target が借用 buffer を受け取り、再生が完了した場合だけ `true` を返します。
-target が buffer 再生に未対応、buffer が空、または再生に失敗した場合は `false` を返します。
-呼び出し側は buffer の所有権を保持し、`false` を未対応または未再生として扱ってください。
+`playAudio(buffer)` は再生完了時だけ成功します。再生できなかった場合はエラーを返します。バッファーの所有権は呼び出し側に残ります。
 
 - [TTS（音声合成）の使用](./text-to-speech_ja.md)
 - [stackchan-voice の発話・歌唱](./stackchan-voice.md)

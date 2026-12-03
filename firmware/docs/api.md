@@ -81,8 +81,7 @@ Use `context.i18n.localize(key, values?)` for text shown by a MOD Drawer Button 
 It resolves the MOD catalog first, then the host catalog, and finally the key itself.
 See [Firmware localization](./localization.md) for catalog setup.
 
-The legacy flat methods such as `context.say(...)`, `context.lookAt(...)`, and `context.showBalloon(...)` remain as compatibility shims for existing MODs.
-They are deprecated for new code and may be removed after the sample MODs and downstream MODs have moved to the namespaced API.
+The flat aliases are no longer available. Rebuild old MODs against the namespaced API; see the [migration table](./mod-result-migration_ja.md).
 
 ### Lifecycle and errors
 
@@ -93,15 +92,7 @@ Runtime resources use `close()` as the release verb.
 
 Optional hardware capabilities are represented as `undefined` when the platform does not provide the device.
 For example, `context.input.touch`, `context.input.touchPanel`, `context.input.imu`, and `context.connectivity.network` are optional.
-Required operations that cannot run on the current target throw or reject.
-For example, `context.audio.record()` rejects when no microphone is available.
-Supported operations with an expected unsupported result return a typed value instead of throwing.
-For example, `context.audio.playAudio(buffer)` returns `false` when borrowed-buffer playback is unsupported or fails.
-
-`Maybe<T>` is used only for user-facing operations that already surface a recoverable reason to UI or MOD code.
-Promises reject for failed asynchronous commands where the caller needs control flow.
-Synchronous argument errors throw.
-`trace(...)` may add diagnostics, but it must not be the only failure signal for public capability operations.
+Audio playback and recording commands, asynchronous motion commands, remote conversation commands, and context closure return `Result` (or `Promise<Result>`). Use `result.ok` and `result.error.code`; the old `Maybe` shape is no longer used by these commands. Optional devices still use `undefined`, and queries and low-level event callbacks retain their existing value types.
 
 The wasm audio bridge is the only current public-capability implementation that polls an asynchronous host operation.
 Its 50ms interval is declared as `WASM_AUDIO_BRIDGE_POLL_INTERVAL_MS` in the bridge contract and is limited to browser audio record/play status checks.
@@ -118,14 +109,18 @@ Low-level driver objects are internal to `host/modules/motion` and are not expos
 
 ### Audio capability
 
-`context.audio.say(text)` uses the configured `SpeechPlayback` provider, which owns synthesis and playback as one operation. A MOD can replace it while audio is idle. `setSpeechPlayback(player)` returns the previous player; pass that player back to restore it. The runtime borrows the installed player, installs its mouth-animation callbacks, and detaches those callbacks on replacement. It does not close either player. Do not use or change the installed player independently while the runtime owns its callbacks.
+`context.audio.say(text)` uses the configured `SpeechPlayback` provider, which owns synthesis and playback as one operation. A MOD can replace it while audio is idle. `setSpeechPlayback(player)` returns a Result containing the previous player on success; pass that player back to restore it. The runtime borrows the installed player, installs its mouth-animation callbacks, and detaches those callbacks on replacement. It does not close either player. Do not use or change the installed player independently while the runtime owns its callbacks.
 
 ```js
 const previous = context.audio.setSpeechPlayback(player)
-try {
-  await context.audio.say('Hello')
-} finally {
-  context.audio.setSpeechPlayback(previous)
+if (previous.ok) {
+  try {
+    const spoken = await context.audio.say('Hello')
+    if (!spoken.ok) context.ui.showBalloon(spoken.error.message)
+  } finally {
+    const restored = context.audio.setSpeechPlayback(previous.value)
+    if (!restored.ok) context.ui.showBalloon(restored.error.message)
+  }
 }
 ```
 
@@ -134,9 +129,7 @@ For bundled clips, import `SpeechPlayback` from `speech-playback-local`. Voice c
 `sing(koe, volume?)` plays stackchan-voice singing notation when the active speech player supports it.
 It returns a failed result for providers without singing support; it never sends the notation to ordinary speech synthesis as text.
 
-`playAudio(buffer)` returns `true` only when the target accepts the borrowed buffer and playback completes.
-It returns `false` when the target does not support buffer playback, the buffer is empty, or playback fails.
-Callers must keep ownership of the buffer and should treat `false` as an observable unsupported-or-not-played result.
+`playAudio(buffer)` reports success only after playback completes. A buffer that was not played returns an error. The caller retains ownership of the buffer.
 
 - [Using Text To Speech(TTS)](./text-to-speech.md)
 - [stackchan-voice speech and singing](./stackchan-voice.md)

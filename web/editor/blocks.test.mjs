@@ -95,7 +95,7 @@ test('generated singScore helper calls robot.audio.sing and surfaces provider fa
     audio: {
       sing: async (koe) => {
         received = koe
-        return { success: true, value: koe }
+        return { ok: true, value: koe }
       },
     },
   }
@@ -103,7 +103,7 @@ test('generated singScore helper calls robot.audio.sing and surfaces provider fa
   await evaluateModule(source).onContextCreated(robot)
   assert.equal(received, '#C4,500ki#R,250')
 
-  const unavailable = { audio: { sing: async () => ({ success: false, reason: 'singing unavailable' }) } }
+  const unavailable = { audio: { sing: async () => ({ ok: false, error: { message: 'singing unavailable' } }) } }
   await assert.rejects(evaluateModule(source).onContextCreated(unavailable), /singing unavailable/)
 })
 

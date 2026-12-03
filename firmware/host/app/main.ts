@@ -187,8 +187,10 @@ async function main() {
     const failedBehavior = failedApplication?.behavior
     const failedContent = failedApplication?.first
     try {
-      if (context) await context.lifecycle.close()
-      else dockRuntime?.close()
+      if (context) {
+        const cleanup = await context.lifecycle.close()
+        if (cleanup.ok === false) trace(`[main] cleanup error ${cleanup.error.code}\n`)
+      } else dockRuntime?.close()
     } catch (closeError) {
       trace(`[main] cleanup error ${startupErrorClass(closeError)}\n`)
     }

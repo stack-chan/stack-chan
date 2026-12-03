@@ -15,7 +15,7 @@ MOD の `StackchanContext` は機能別の名前空間を提供します。旧 f
 
 `camera` は従来どおり `context.camera` です。
 
-`audio.say` と `audio.sing` は `Maybe` の代わりに、`stackchan-result` の `Result` を返します。 `audio.record`、`audio.tone`、`audio.playAudio`、`motion.setPose`、`motion.setTorque`、`motion.withTemporaryTorque` も、実行結果を同じ形式で返します。`playAudio` では成功の意味は再生完了で、音声を再生しなかった場合はエラーです。 `withTemporaryTorque` の作業関数も `Result` を返します。操作のエラーは `error.code` で判定し、表示やログには `error.message` を使えます。
+`audio.say` と `audio.sing` は `Maybe` の代わりに、`stackchan-result` の `Result` を返します。 `audio.record`、`audio.tone`、`audio.playAudio`、`motion.setPose`、`motion.setTorque`、`motion.withTemporaryTorque` も、実行結果を同じ形式で返します。`playAudio` では成功の意味は再生完了で、音声を再生しなかった場合はエラーです。 `audio.setSpeechPlayback`、`conversation.remoteSession` の開始・停止・有効化・無効化、`lifecycle.close` も Result で失敗を返します。 `withTemporaryTorque` の作業関数も `Result` を返します。操作のエラーは `error.code` で判定し、表示やログには `error.message` を使えます。
 
 ```ts
 const result = await context.audio.say('こんにちは')

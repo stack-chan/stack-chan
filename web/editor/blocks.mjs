@@ -955,7 +955,7 @@ export function singingScoreToKoe(bpmValue, scoreValue) {
 async function singScore(robot, bpm, score) {
   const koe = singingScoreToKoe(bpm, score)
   const result = await robot.audio.sing(koe)
-  if (!result?.success) throw new Error(result?.reason || '歌唱に失敗しました')
+  if (!result.ok) throw new Error(result.error.message || '歌唱に失敗しました')
   return result
 }
 

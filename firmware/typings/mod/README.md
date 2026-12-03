@@ -12,7 +12,7 @@ like this (replace the absolute example path):
 ```
 
 Copy [example.ts](./example.ts) to `mod.ts`. The include provides the standard
-MOD settings, the public TypeScript declarations (including voice), and the
+MOD settings, the public TypeScript declarations (including voice and Scene), and the
 host generation marker. It does not bundle host implementations. Use the
 [normal firmware commands](../../docs/flashing-firmware.md) with your
 manifest's absolute path, for example
@@ -21,6 +21,6 @@ Do not use that command to flash an ESP-IDF port: its MOD format is different.
 
 For a no-hardware smoke test, run `bash scripts/smoke-external-mod-lin.sh` in
 the firmware directory with Moddable and Xvfb configured. The test creates a
-project outside the checkout, builds a genuine XSA and runs it on the real
+project outside the checkout, builds a genuine XSA and runs its Scene operations on the real
 simulator host. It then builds the same source without the generation marker
 and checks that the host does not invoke it.

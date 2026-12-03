@@ -1,13 +1,32 @@
+import { Emotion } from 'face-state'
 import { defineMod } from 'mod-kit'
-import { isOk, ok } from 'stackchan-result'
+import type { Timeline } from 'stackchan/scene'
+import { isErr } from 'stackchan-result'
 
-const behavior = defineMod({
-  setup(context, _options, scope) {
-    const greeting = ok('Hello from an external TypeScript MOD')
-    if (isOk(greeting)) context.ui.showBalloon(greeting.value)
-    scope.own(() => context.ui.hideBalloon())
+const timeline: Timeline = {
+  durationMs: 1000,
+  cues: [
+    { atMs: 0, frame: { expression: Emotion.HAPPY, effect: 'heart' } },
+    { atMs: 500, frame: { expression: Emotion.NEUTRAL, effect: null } },
+  ],
+}
+
+export const { onContextCreated, onClose } = defineMod({
+  async setup(context, _options, scope) {
+    const Scene = context.scene
+    const created = Scene.create(timeline)
+    if (isErr(created)) throw new Error(created.error.kind)
+    const scene = created.value
+    scope.own(async () => {
+      await scene.stop()
+      context.ui.hideBalloon()
+    })
+
+    for (const operation of [() => scene.play(), () => scene.pause(), () => scene.seekTo(500), () => scene.stop()]) {
+      const result = await operation()
+      if (isErr(result)) throw new Error(result.error.kind)
+    }
+    context.ui.showBalloon('Hello from an external TypeScript MOD')
     trace('[external-mod] setup ran\n')
   },
 })
-
-export const { onContextCreated, onClose } = behavior

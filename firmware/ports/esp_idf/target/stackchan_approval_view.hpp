@@ -72,11 +72,12 @@ class ApprovalView {
         revision_ = queue.revision();
         dirty_ = false;
         const auto& request = entry->request;
-        auto page = conversation::approvalPage(request.detail, request.truncated, page_);
+        constexpr std::string_view truncationNotice = "\n\n（末尾は省略されています）";
+        auto page = conversation::approvalPage(request.detail, request.truncated, page_, truncationNotice);
         pages_ = page.count;
         if (page_ >= pages_) {
             page_ = pages_ - 1;
-            page = conversation::approvalPage(request.detail, request.truncated, page_);
+            page = conversation::approvalPage(request.detail, request.truncated, page_, truncationNotice);
         }
         using conversation::ApprovalDecision;
         bool enabled = !entry->suspended && entry->decision == ApprovalDecision::undecided;

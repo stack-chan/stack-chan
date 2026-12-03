@@ -12,6 +12,7 @@ COMPONENTS = ROOT / "components"
 FLAGS = ["-std=c++17", "-pthread", "-Wall", "-Wextra", "-Werror", "-fno-exceptions", "-fno-rtti"]
 INCLUDES = [
     "-I../../abi/include",
+    "-I../../core",
     "-I../../core/include",
     *(f"-I{path}" for path in sorted(COMPONENTS.glob("*/include"))),
 ]
@@ -25,10 +26,18 @@ CASES = {
     "rfid-type2": ["../../packages/examples/rfid/protocol_test.cpp"],
     "unitv2-gaze": [
         "-I../../sdk/core/include",
+        "../../core/motion/gaze.c",
         "../../packages/examples/face_tracker/tracking_test.cpp",
     ],
     "camera-pixels": ["../../packages/probes/camera_check/pixels_test.cpp"],
-    "input-gestures": ["../../packages/probes/input_check/gestures_test.cpp"],
+    "input-gestures": [
+        "../../core/input/gestures.c",
+        "../../packages/probes/input_check/gestures_test.cpp",
+    ],
+    "scene-core": [
+        "../../core/scene/scene.c",
+        "../../core/scene/tests/scene_test.c",
+    ],
     "scservo-calibration-example": [
         "-Wno-attributes",
         "-Wno-missing-field-initializers",

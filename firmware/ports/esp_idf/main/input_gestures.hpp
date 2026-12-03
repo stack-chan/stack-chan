@@ -1,92 +1,88 @@
 #pragma once
+#include "input/gestures.h"
 #include "stackchan/mod_abi.h"
-#include <algorithm>
-#include <cmath>
 
 namespace stackchan::input {
 class PanelRecognizer {
-    bool touched_{}, swiped_{};
-    int initial_{}, maxMovement_{};
-    uint32_t began_{};
-public:
+    sc_panel_state state_{};
+
+  public:
+    PanelRecognizer() { sc_panel_init(&state_, nullptr); }
+    void reset() { sc_panel_reset(&state_); }
     sc_input_event update(const sc_panel_sample& sample, uint32_t ticks) {
-        const int left = sample.count > 0 ? sample.channels[0] : 0;
-        const int center = sample.count > 1 ? sample.channels[1] : 0;
-        const int right = sample.count > 2 ? sample.channels[2] : 0;
-        const int total = left + center + right;
-        const int position = total ? 100 * (right - left) / total : 0;
-        sc_input_event event{};
-        event.kind = SC_TOUCH_PANEL;
-        event.ticks = ticks;
-        event.position = position;
-        event.intensity = std::max({left, center, right});
-        if (!touched_ && total) {
-            touched_ = true;
-            swiped_ = false;
-            began_ = ticks;
-            initial_ = position;
-            maxMovement_ = 0;
-            event.code = SC_PRESS;
-        } else if (touched_ && !total) {
-            touched_ = false;
-            event.code = SC_RELEASE;
-            const uint32_t duration = ticks - began_;
-            if (!swiped_ && duration <= 300 && maxMovement_ <= 15) {
-                event.has_tap = 1;
-                event.duration_ms = duration;
-                event.max_movement = maxMovement_;
-                event.tap_position = initial_;
+        const int32_t left = sample.count > 0 ? sample.channels[0] : 0;
+        const int32_t center = sample.count > 1 ? sample.channels[1] : 0;
+        const int32_t right = sample.count > 2 ? sample.channels[2] : 0;
+        const sc_panel_event ev = sc_panel_update(&state_, left, center, right, ticks);
+        if (ev.code == SC_PANEL_EVENT_NONE)
+            return {};
+        sc_input_event out{};
+        out.kind = SC_TOUCH_PANEL;
+        out.ticks = ticks;
+        out.position = ev.position;
+        out.intensity = ev.intensity;
+        switch (ev.code) {
+        case SC_PANEL_EVENT_PRESS:
+            out.code = SC_PRESS;
+            break;
+        case SC_PANEL_EVENT_RELEASE:
+            out.code = SC_RELEASE;
+            if (ev.is_tap) {
+                out.has_tap = 1;
+                out.duration_ms = ev.tap_duration_ms;
+                out.max_movement = ev.tap_max_movement;
+                out.tap_position = ev.tap_position;
             }
-        } else if (touched_ && !swiped_) {
-            const int delta = position - initial_;
-            maxMovement_ = std::max(maxMovement_, std::abs(delta));
-            if (std::abs(delta) <= 60) return {};
-            swiped_ = true;
-            event.code = delta > 0 ? SC_FORWARD_SWIPE : SC_BACKWARD_SWIPE;
-        } else return {};
-        return event;
+            break;
+        case SC_PANEL_EVENT_FORWARD_SWIPE:
+            out.code = SC_FORWARD_SWIPE;
+            break;
+        case SC_PANEL_EVENT_BACKWARD_SWIPE:
+            out.code = SC_BACKWARD_SWIPE;
+            break;
+        default:
+            return {};
+        }
+        return out;
     }
 };
 
 class MotionRecognizer {
-    enum { unknown = 8, upright };
-    int candidate_{unknown}, current_{unknown}, stable_{}, moving_{};
-    bool previousSet_{}, shaken_{};
-    float previous_{};
-    uint32_t shakeAt_{};
-public:
+    sc_imu_state state_{};
+
+  public:
+    MotionRecognizer() { sc_imu_init(&state_, nullptr); }
+    void reset() { sc_imu_reset(&state_); }
     sc_input_event update(float x, float y, float z, uint32_t ticks) {
-        const float magnitude = std::sqrt(x*x + y*y + z*z);
-        const bool moving = previousSet_ && std::abs(previous_ - magnitude) >= 1.2f;
-        previousSet_ = true;
-        previous_ = magnitude;
-        moving_ = moving ? std::min(10, moving_ + 1) : 0;
-        sc_input_event event{};
-        event.kind = SC_IMU;
-        event.ticks = ticks;
-        if (moving_ >= 10 && (!shaken_ || ticks - shakeAt_ >= 1500)) {
-            shaken_ = true;
-            shakeAt_ = ticks;
-            moving_ = 0;
-            event.code = SC_SHAKE;
-            return event;
+        const uint32_t code = sc_imu_update(&state_, 1, x, y, z, 0, 0.0f, 0.0f, 0.0f, ticks);
+        if (code == SC_IMU_EVENT_NONE)
+            return {};
+        sc_input_event out{};
+        out.kind = SC_IMU;
+        out.ticks = ticks;
+        switch (code) {
+        case SC_IMU_EVENT_SHAKE:
+            out.code = SC_SHAKE;
+            break;
+        case SC_IMU_EVENT_FALLEN_FORWARD:
+            out.code = SC_FALLEN_FORWARD;
+            break;
+        case SC_IMU_EVENT_FALLEN_BACKWARD:
+            out.code = SC_FALLEN_BACKWARD;
+            break;
+        case SC_IMU_EVENT_FALLEN_LEFT:
+            out.code = SC_FALLEN_LEFT;
+            break;
+        case SC_IMU_EVENT_FALLEN_RIGHT:
+            out.code = SC_FALLEN_RIGHT;
+            break;
+        case SC_IMU_EVENT_UPSIDE_DOWN:
+            out.code = SC_UPSIDE_DOWN;
+            break;
+        default:
+            return {};
         }
-        int posture = unknown;
-        const float threshold = magnitude * .75f;
-        if (magnitude > 0) {
-            if (y >= threshold) posture = upright;
-            else if (y <= -threshold) posture = SC_UPSIDE_DOWN;
-            else if (std::abs(x) >= std::abs(z) && std::abs(x) >= threshold)
-                posture = x >= 0 ? SC_FALLEN_LEFT : SC_FALLEN_RIGHT;
-            else if (std::abs(z) >= threshold) posture = z < 0 ? SC_FALLEN_FORWARD : SC_FALLEN_BACKWARD;
-        }
-        if (candidate_ != posture) { candidate_ = posture; stable_ = 0; }
-        stable_ = std::min(3, stable_ + 1);
-        if (current_ == posture || stable_ < 3) return {};
-        current_ = posture;
-        if (posture == unknown || posture == upright) return {};
-        event.code = posture;
-        return event;
+        return out;
     }
 };
-}
+} // namespace stackchan::input

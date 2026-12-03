@@ -1,0 +1,10 @@
+{
+  "include": [
+    "$(MODDABLE)/examples/manifest_base.json",
+    "../../../../core/scene.manifest.json"
+  ],
+  "modules": {
+    "*": "../../scene-bridge",
+    "main": "./scene.test"
+  }
+}

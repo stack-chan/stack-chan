@@ -22,12 +22,13 @@ extern "C" void stackchan_mic_block_complete(void* end) {
 }
 namespace {
 int savedVolumePercent() {
+    constexpr int defaultPercent = 10;
     nvs_handle_t space{};
     if (nvs_open("tts", NVS_READONLY, &space) != ESP_OK)
-        return volume::coreS3DefaultPercent;
+        return defaultPercent;
     char value[64]{};
     size_t bytes = sizeof(value);
-    int percent = volume::coreS3DefaultPercent;
+    int percent = defaultPercent;
     if (nvs_get_str(space, "volume", value, &bytes) == ESP_OK && bytes)
         percent = volume::percent(value, bytes - 1);
     else {

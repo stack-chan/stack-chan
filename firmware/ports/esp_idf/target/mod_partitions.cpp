@@ -1,4 +1,4 @@
-#include "../../../runtime/install_package.hpp"
+#include "../../../core/mod/install_package.hpp"
 #include "../../../runtime/mod_slots.hpp"
 #include "esp_partition.h"
 #include "esp_rom_crc.h"

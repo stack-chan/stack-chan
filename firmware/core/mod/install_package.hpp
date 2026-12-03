@@ -1,14 +1,16 @@
 #pragma once
-#include "../core/mod/package.hpp"
-#include "stackchan/mod_loader.hpp"
+#include "package.hpp"
 #include <algorithm>
+#include <cstddef>
+#include <cstdint>
 #include <cstring>
 
 namespace stackchan::mod_loader {
+using stackchan::package::InstallResult;
 template <class Flash, class Checksum>
 InstallResult installPackage(Flash& flash, unsigned active, uint32_t bootGeneration, const uint8_t* archive,
-                           size_t size, Checksum checksum) {
-    using namespace package;
+                             size_t size, Checksum checksum) {
+    using namespace stackchan::package;
     if (active > 1 || !bootGeneration)
         return InstallResult::rejected;
     const auto destination = 1U - active;

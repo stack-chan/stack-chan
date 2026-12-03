@@ -1,0 +1,5 @@
+{
+  "modules": {
+    "*": "../../../../core/scene/scene"
+  }
+}

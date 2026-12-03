@@ -4,5 +4,5 @@
     "../../../testing/manifest.json",
     "../../manifest.json"
   ],
-  "modules": { "main": "./main" }
+  "modules": { "main": "./scene-renderer.test" }
 }

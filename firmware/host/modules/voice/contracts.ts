@@ -163,6 +163,11 @@ export interface AudioSource {
 export interface AudioSink {
   readonly [audioSinkBrand]: true
   readonly format: PcmFormat
+  readonly bufferedWriter?: BufferedPcmWriter
+}
+export interface BufferedPcmWriter {
+  tryWrite(bytes: Uint8Array): number
+  setOnWritable(callback: (() => void) | undefined): void
 }
 export type PlaybackCursor =
   | { readonly basis: 'device-clock' | 'estimate'; readonly renderedFrames: number; readonly sampleRate: number }
@@ -217,6 +222,8 @@ export type AudioLevel = {
   readonly value: number
 }
 export type PlaybackOptions = Scope & {
+  /** Require device-managed buffering. The CoreS3 queued output supports unmetered playback. */
+  readonly nativeBuffering?: boolean
   readonly budget: MediaBudget
   readonly onLevel?: (level: AudioLevel) => void
   /** A background stream can yield its device when foreground audio is requested. */

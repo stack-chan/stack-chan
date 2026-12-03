@@ -1057,6 +1057,7 @@ test('speaker-only lease uses the full budget, excludes capture and reports only
     /device_busy/,
   )
   const writer = lease.output.begin('speech', 0)
+  assert.equal(writer.bufferedWriter, undefined)
   await writeSink(writer, Uint8Array.of(0, 128, 0, 128, 0, 0, 0, 0))
   assert.deepEqual(levels, [])
   assert.ok(device)
@@ -1975,4 +1976,172 @@ test('a slow PCM consumer is cancelled while a synchronous sibling continues rec
   source.end()
   await second.done
   assert.deepEqual(seen, [1, 2])
+})
+
+async function acquireBufferedPlayback() {
+  const hook = registerHooks({
+    resolve(specifier, context, next) {
+      if (specifier === 'embedded:io/audio/out')
+        return { shortCircuit: true, url: new URL('../../testing/fakes/audio-out.js', import.meta.url).href }
+      return next(specifier, context)
+    },
+  })
+  const driver = await import('../cores3-pcm-output.js')
+  hook.deregister()
+  const { resetModules } = await import('../../testing/fakes/modules.js')
+  const { createAudioRuntime } = await import('../pcm-device.js')
+  resetModules({ 'stackchan/voice/cores3-pcm-output': driver })
+  const runtime = createAudioRuntime({ acquireExclusive: () => () => {} })
+  return runtime.acquirePlayback(runtime.speaker, [mono(24000)], {
+    ...createVoiceScope(),
+    budget: { maxBufferedMs: 1280, maxBufferedBytes: 61440 },
+    nativeBuffering: true,
+  })
+}
+
+test('buffered playback owns its PCM until native acceptance and the final DMA horizon before played', async () => {
+  const { default: FakeAudioOut, getAudioOutInstances } = await import('../../testing/fakes/audio-out.js')
+  const { writeSink } = await import('../media.js')
+  const lease = await acquireBufferedPlayback()
+  try {
+    const sink = lease.output.begin('native', 0)
+    const device = getAudioOutInstances().at(-1)
+    assert.ok(device instanceof FakeAudioOut.Async)
+    const source = new Uint8Array(8192 * 4).fill(37)
+    await writeSink(sink, source)
+    source.fill(0)
+    assert.equal(device.started, 1)
+    assert.equal(device.pending.length, 4)
+    assert.ok(device.pending.every((page) => page.bytes.buffer instanceof SharedArrayBuffer && page.bytes[0] === 37))
+    let accepted = false
+    const waiting = writeSink(sink, Uint8Array.of(217, 0)).then(() => {
+      accepted = true
+    })
+    await tick()
+    assert.equal(accepted, false)
+    device.accept()
+    await waiting
+    let played = false
+    const finish = lease.output.finish('native').then((receipt) => {
+      played = true
+      return receipt
+    })
+    await tick()
+    while (device.pending.length > 1) device.accept()
+    await tick()
+    assert.equal(played, false)
+    assert.deepEqual(Array.from(device.writes.at(-1) ?? []), [217, 0])
+    const tail = device.pending[0].bytes
+    assert.equal((source.length + 2 + tail.length) % 2048, 0)
+    assert.ok(tail.length >= 12288 && tail.every((sample) => sample === 0))
+    device.accept()
+    const receipt = await finish
+    assert.equal(receipt.state, 'played')
+    assert.deepEqual(receipt.position, {
+      basis: 'estimate',
+      sampleRate: 24000,
+      renderedFrames: (source.length + 2) / 2,
+    })
+
+    const interrupted = lease.output.begin('cancel-native', 0)
+    const interruptedDevice = getAudioOutInstances().at(-1)
+    assert.ok(interruptedDevice instanceof FakeAudioOut.Async)
+    await writeSink(interrupted, source)
+    const blocked = writeSink(interrupted, source.subarray(0, 2))
+    const cancelled = assert.rejects(blocked, { code: 'cancelled' })
+    await lease.output.fence(1)
+    await cancelled
+    assert.equal(interruptedDevice.closed, true)
+    interruptedDevice.accept()
+    const short = lease.output.begin('short', 1)
+    const shortDevice = getAudioOutInstances().at(-1)
+    assert.ok(shortDevice instanceof FakeAudioOut.Async)
+    await writeSink(short, Uint8Array.of(2, 0))
+    assert.equal(shortDevice.started, 0)
+    const drainingShort = lease.output.finish('short')
+    await tick()
+    assert.equal(shortDevice.started, 1)
+    while (shortDevice.pending.length) shortDevice.accept()
+    assert.equal((await drainingShort).state, 'played')
+  } finally {
+    await lease.close()
+  }
+})
+
+test('partial writes resume from the accepted prefix on each writable edge', async () => {
+  const { default: AudioOut, getAudioOutInstances } = await import('../../testing/fakes/audio-out.js')
+  const lease = await acquireBufferedPlayback()
+  try {
+    const writer = lease.output.begin('stream', 0).bufferedWriter
+    assert.ok(writer)
+    const device = getAudioOutInstances().at(-1)
+    assert.ok(device instanceof AudioOut.Async)
+    const pcm = Uint8Array.from({ length: lease.output.budget.maxBufferedBytes + 2 }, (_, index) => index % 251)
+    const expected = pcm.slice()
+    let offset = writer.tryWrite(pcm)
+    assert.ok(offset > 0 && offset < pcm.length)
+    assert.equal(offset % 2, 0)
+    pcm.fill(0, 0, offset)
+    assert.equal(writer.tryWrite(pcm.subarray(offset)), 0)
+
+    device.accept()
+    let wakes = 0
+    writer.setOnWritable(() => {
+      wakes++
+      const accepted = writer.tryWrite(pcm.subarray(offset))
+      assert.ok(accepted > 0)
+      pcm.fill(0, offset, offset + accepted)
+      offset += accepted
+    })
+    assert.equal(wakes, 1)
+    while (offset < pcm.length) {
+      const previous = wakes
+      device.accept()
+      assert.equal(wakes, previous + 1)
+    }
+    const completedWakes = wakes
+    const finishing = lease.output.finish('stream')
+    await tick()
+    while (device.pending.length > 1) device.accept()
+    const rendered = Uint8Array.from(device.writes.flatMap((page) => Array.from(page)))
+    assert.deepEqual(rendered, expected)
+    device.accept()
+    assert.equal((await finishing).state, 'played')
+    assert.equal(wakes, completedWakes)
+    assert.throws(() => writer.tryWrite(Uint8Array.of(1, 2)), { code: 'cancelled' })
+  } finally {
+    await lease.close()
+  }
+})
+
+test('unsubscribing, finishing and fencing suppress pending writable notifications', async () => {
+  const { default: AudioOut, getAudioOutInstances } = await import('../../testing/fakes/audio-out.js')
+  const lease = await acquireBufferedPlayback()
+  try {
+    const pcm = new Uint8Array(lease.output.budget.maxBufferedBytes)
+    for (const action of ['unsubscribe', 'finish', 'fence']) {
+      const writer = lease.output.begin(action, 0).bufferedWriter
+      assert.ok(writer)
+      const device = getAudioOutInstances().at(-1)
+      assert.ok(device instanceof AudioOut.Async)
+      writer.setOnWritable(() => assert.fail('unexpected writable notification'))
+      assert.ok(writer.tryWrite(pcm) < pcm.length)
+      if (action === 'fence') {
+        await lease.output.fence(1)
+        device.accept()
+        assert.throws(() => writer.tryWrite(pcm), { code: 'cancelled' })
+      } else {
+        if (action === 'unsubscribe') {
+          writer.setOnWritable(undefined)
+          device.accept()
+        }
+        const finishing = lease.output.finish(action)
+        await tick()
+        while (device.pending.length) device.accept()
+        assert.equal((await finishing).state, 'played')
+      }
+    }
+  } finally {
+    await lease.close()
+  }
 })

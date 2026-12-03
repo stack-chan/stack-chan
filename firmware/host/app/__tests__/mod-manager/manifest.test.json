@@ -8,6 +8,7 @@
     "main": "./mod-manager.test",
     "mod-manager": "../../mod-manager",
     "mod-installer": "../../mod-installer",
+    "mod-host-api": "../../mod-host-api",
     "flash": "./flash-stub",
     "stackchan-sdcard": "./sd-card-stub",
     "flash-test-state": "./flash-test-state"

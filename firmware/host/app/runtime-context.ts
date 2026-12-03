@@ -463,36 +463,24 @@ export class StackchanRuntimeContext implements StackchanContext {
       },
       withTemporaryTorque(move) {
         if (context.#closed) return Promise.resolve(contextClosed())
-        return fromPromise(
-          waitForCompletion((done) =>
-            context.#motionController.withTemporaryTorque(
-              (setPose, finish, assertCurrent) => {
-                void Promise.resolve()
-                  .then(() => {
-                    assertCurrent()
-                    return move((pose, time) =>
-                      fromPromise(
-                        waitForCompletion((applied) => setPose(pose, time, applied)).then(assertCurrent),
-                        motionError,
-                      ),
-                    )
-                  })
-                  .then((result) => {
-                    if (result.ok === false) {
-                      finish(new Error(result.error.message))
-                      return
+        return new Promise((resolve) => {
+          context.#motionController.withTemporaryTorque(
+            (setPose, finish) => {
+              void move(
+                (pose, time) =>
+                  new Promise((applied) => {
+                    try {
+                      setPose(pose, time, (cause) => applied(cause == null ? ok(undefined) : err(motionError(cause))))
+                    } catch (cause) {
+                      applied(err(motionError(cause)))
                     }
-                    assertCurrent()
-                    finish()
-                  })
-                  .catch(finish)
-              },
-              done,
-              { reportSuperseded: true },
-            ),
-          ),
-          motionError,
-        )
+                  }),
+              ).then((result) => finish(result.ok === true ? undefined : new Error(result.error.message)), finish)
+            },
+            (cause) => resolve(cause == null ? ok(undefined) : err(motionError(cause))),
+            { reportSuperseded: true },
+          )
+        })
       },
     }
   }

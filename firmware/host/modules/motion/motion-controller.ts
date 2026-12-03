@@ -146,6 +146,7 @@ export class MotionController {
     this.#temporaryMotion = owner
     const finish: MotionCompletion = (motionError) => {
       if (owner.releaseCallbacks) return
+      if (owner.superseded) motionError ??= supersededError()
       owner.superseded = true
       const callbacks: MotionCompletion[] = []
       owner.releaseCallbacks = callbacks
@@ -169,7 +170,11 @@ export class MotionController {
     }
     const setPose: WriteMotionPose = (pose, time, done) => {
       if (owner.superseded) done(supersededError())
-      else driver.applyRotation(pose.rotation, time, done)
+      else if (options?.reportSuperseded) {
+        driver.applyRotation(pose.rotation, time, (error) =>
+          done(error ?? (owner.superseded ? supersededError() : undefined)),
+        )
+      } else driver.applyRotation(pose.rotation, time, done)
     }
     const begin: MotionCompletion = (error) => {
       if (error != null || owner.superseded) {

@@ -4,13 +4,14 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { buildOutputDirectory } from './build-output.mjs'
 import { localManifests } from './webrtc-solution.mjs'
+import { STACKCHAN_HOST_API_VERSION } from '../../host/app/mod-host-api.js'
 
 const libraryDirectory = path.dirname(fileURLToPath(import.meta.url))
 export const coreS3SdkconfigSourceDirectory = path.resolve(
   libraryDirectory,
   '../../host/modules/audio/platforms/m5stackchan-cores3/sdkconfig',
 )
-export const STACKCHAN_HOST_API_VERSION = 4
+export { STACKCHAN_HOST_API_VERSION }
 
 /**
  * Reads the Moddable SDK version that must be exposed through esp_app_desc.

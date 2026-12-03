@@ -25,6 +25,7 @@
   },
   "modules": {
     "host-main": "../../main",
+    "mod-host-api": "../../mod-host-api",
     "app-behavior": "../../app-behavior",
     "owned-resources": "../../owned-resources",
     "realtime-qos": "../../realtime-qos",

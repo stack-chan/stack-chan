@@ -42,6 +42,7 @@
       "../../app/runtime-ui",
       "../../app/owned-resources",
       "../../app/mod-kit",
+      "../../app/mod-host-api",
       "../../app/realtime-qos"
     ],
     "startup-splash": "../../modules/ui/views/splash/splash-view",

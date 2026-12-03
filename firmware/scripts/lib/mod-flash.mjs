@@ -8,6 +8,7 @@ import {
   parsePartitionTable,
   xsArchiveByteLength,
 } from '../../../web/editor/esptool-installer.mjs'
+import { checkModHostApi } from '../../../web/editor/mod-host-api.mjs'
 import { xsArchiveVersion } from '../../../web/editor/mod-builder.mjs'
 import { isXsVersionCompatible, xsArchiveVersionRangeForFirmware } from '../../../web/editor/xs-compatibility.mjs'
 import { buildOutputDirectory } from './build-output.mjs'
@@ -118,6 +119,10 @@ export function installModArchive({
     }
     if (expectedFirmwareVersion && firmware.moddableVersion !== expectedFirmwareVersion) {
       throw new Error(`Incompatible Moddable version: ${firmware.moddableVersion} != ${expectedFirmwareVersion}`)
+    }
+
+    if (!checkModHostApi(archive, firmware.hostApiVersion).compatible) {
+      throw new Error(`Incompatible MOD host API: rebuild the MOD for host API ${firmware.hostApiVersion}`)
     }
 
     const archiveRange = xsArchiveVersionRangeForFirmware(firmware.moddableVersion)

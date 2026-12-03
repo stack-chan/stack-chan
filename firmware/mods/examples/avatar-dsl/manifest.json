@@ -1,5 +1,5 @@
 {
-  "include": ["$(MODDABLE)/examples/manifest_mod.json"],
+  "include": ["$(MODDABLE)/examples/manifest_mod.json", "../../../typings/mod/manifest-host-api.json"],
   "modules": {
     "*": "./mod",
     "avatar-dsl/face": "./native-face",

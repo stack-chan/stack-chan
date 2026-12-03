@@ -18,6 +18,7 @@
     "sourceMap": true,
     "target": "es2024",
     "paths": {
+      "mod-host-api": ["./host/app/mod-host-api.d.ts"],
       "stackchan-ai-*": ["./host/modules/ai/ai-*"],
       "realtimeConversation/http-core": ["./host/modules/realtime-conversation/http-core.js"],
       "stackchanChatWorkerSession": ["./host/modules/conversation/chat-audioio/worker-session.js"],

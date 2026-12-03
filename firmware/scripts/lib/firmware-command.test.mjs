@@ -502,6 +502,13 @@ function createFirmwareWrapperFixture(deviceName = 'm5stackchan_cores3', mode = 
     path.join(fixtureWebEditor, 'xs-compatibility.mjs'),
   )
 
+  cpSync(
+    path.resolve(firmwareDirectory, '../web/editor/mod-host-api.mjs'),
+    path.join(fixtureWebEditor, 'mod-host-api.mjs'),
+  )
+  mkdirSync(path.join(fixtureFirmware, 'host/app'), { recursive: true })
+  cpSync(path.join(firmwareDirectory, 'host/app/mod-host-api.js'), path.join(fixtureFirmware, 'host/app/mod-host-api.js'))
+
   const fakeModdable = path.join(root, 'moddable')
   mkdirSync(path.join(fakeModdable, 'tools'), { recursive: true })
   writeFileSync(path.join(fakeModdable, 'tools', 'VERSION'), '8.3.1\n')

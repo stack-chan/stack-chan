@@ -12,6 +12,10 @@ export type PreferenceConfig = Record<PreferenceDomain, ConfigRecord>
 const LEGACY_RENDERER_DOMAIN = 'renderer'
 let modConfig: ConfigRecord | undefined
 
+export function ignoreModConfig(): void {
+  modConfig = {}
+}
+
 export function loadModConfig(): ConfigRecord {
   if (modConfig) return modConfig
   try {

@@ -60,6 +60,10 @@ function makeArchive(size = 32) {
   const archive = new Uint8Array(size)
   new DataView(archive.buffer).setUint32(0, size, false)
   archive.set([0x58, 0x53, 0x5f, 0x41], 4)
+  if (size >= 16) {
+    new DataView(archive.buffer).setUint32(8, size - 8, false)
+    archive.set(new TextEncoder().encode('PAD '), 12)
+  }
   return archive
 }
 
@@ -144,13 +148,13 @@ test('installModToDevice returns cancellation without writing when preflight is 
   assert.deepEqual(calls, ['disconnect'])
 })
 
-test('Media Player rejects API 0/1 before writing and accepts the current host descriptor', async () => {
+test('Legacy Media Player uses the old capability floor and rejects the new host before writing', async () => {
   const base = new URL('../mod-gallery/samples/media-player/', import.meta.url)
   const definition = JSON.parse(readFileSync(new URL('stackchan-mod.json', base), 'utf8'))
   const artifact = definition.artifacts[0]
   const archive = new Uint8Array(readFileSync(new URL(artifact.path, base)))
   const current = firmwareDescriptorVersion('10.0.1')
-  for (const version of ['10.0.1', '10.0.1+stackchan.1', current]) {
+  for (const version of ['10.0.1', '10.0.1+stackchan.1', '10.0.1+stackchan.4', current]) {
     let writes = 0,
       confirmations = 0,
       disconnects = 0
@@ -190,12 +194,12 @@ test('Media Player rejects API 0/1 before writing and accepts the current host d
         return true
       },
     })
-    if (version === current) {
+    if (version.endsWith('.4')) {
       assert.equal((await install).status, DEVICE_OPERATION_STATUS.INSTALLED)
       assert.equal(writes, 1)
       assert.equal(confirmations, 1)
     } else {
-      await assert.rejects(install, /VP_HOST_CAPABILITY_UNAVAILABLE/)
+      await assert.rejects(install, version === current ? /API 5/ : /VP_HOST_CAPABILITY_UNAVAILABLE/)
       assert.equal(writes, 0)
       assert.equal(confirmations, 0)
     }

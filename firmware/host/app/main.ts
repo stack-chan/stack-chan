@@ -1,4 +1,5 @@
-import loadPreferences, { loadModConfig, loadPreferenceConfig } from 'loadPreference'
+import Resource from 'Resource'
+import loadPreferences, { ignoreModConfig, loadModConfig, loadPreferenceConfig } from 'loadPreference'
 import System from 'embedded:system'
 import { runContextCreatedBehaviors, type StackchanAppBehavior } from 'app-behavior'
 import { resolveAppBehaviors } from 'app-behavior-resolver'
@@ -12,6 +13,12 @@ import { type StackchanDockRuntime, startStackchanDock } from 'dock'
 import { prepareExperimentalMiniApps, registerExperimentalMiniApps } from 'experimental-mini-app-loader'
 import { initializeLocalization } from 'localization'
 import Modules from 'modules'
+import {
+  decodeModHostApiVersion,
+  isModHostApiCompatible,
+  MOD_HOST_API_RESOURCE,
+  STACKCHAN_HOST_API_VERSION,
+} from 'mod-host-api'
 import { createRealtimeQoS, type RealtimeQoSAdapter, type RealtimeQoSPort } from 'realtime-qos'
 import {
   type StartupPhase,
@@ -127,6 +134,15 @@ async function main() {
     } catch {
       trace('[main] realtime UI scheduling unavailable\n')
     }
+    const hasMod = Modules.has('mod') || Modules.has('miniapp') || Modules.has('mod/config')
+    const archiveHostApi = Resource.exists(MOD_HOST_API_RESOURCE)
+      ? decodeModHostApiVersion(new Uint8Array(new Resource(MOD_HOST_API_RESOURCE)))
+      : undefined
+    const modCompatible = !hasMod || isModHostApiCompatible(STACKCHAN_HOST_API_VERSION, archiveHostApi)
+    if (!modCompatible) {
+      ignoreModConfig()
+      trace(`[main] MOD host API incompatible; rebuild for host API ${STACKCHAN_HOST_API_VERSION}\n`)
+    }
     dockRuntime = startStackchanDock(Modules, loadModConfig())
     if (dockRuntime) trace('[main] Stackchan Dock started\n')
     installPlatformInputBridge()
@@ -134,11 +150,11 @@ async function main() {
     applyTimezone(loadPreferences(DOMAIN.time).timezone)
 
     trace('[main] loading app behaviors\n')
-    const appBehaviors = loadAppBehaviors()
+    const appBehaviors = modCompatible ? loadAppBehaviors() : [defaultBehavior]
     // Launch behaviors run before startHostBootServices so the splash screen is
     // visible while network setup blocks.
     phase = 'launch'
-    const launch = await prepareAppLaunch(appBehaviors, prepareExperimentalMiniApps)
+    const launch = await prepareAppLaunch(appBehaviors, modCompatible ? prepareExperimentalMiniApps : () => null)
     trace(`[main] onLaunch shouldCreateContext=${launch.shouldCreateContext}\n`)
     if (!launch.shouldCreateContext) {
       installModManagerShortcut()

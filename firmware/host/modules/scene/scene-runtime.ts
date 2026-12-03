@@ -1,18 +1,18 @@
 import { Emoticon, type EmoticonKey } from 'effects/emoticon'
 import { type Emotion, toPiuColorString } from 'face-state'
-import { Hands, type HandPairState } from 'hands'
-import type { MotionController } from 'motion-controller'
+import { type HandPairState, Hands } from 'hands'
+import { type MotionController, MotionOwnershipLost } from 'motion-controller'
 import { type Container as PiuContainer, type Content as PiuContent, type Port as PiuPort, Port, Texture } from 'piu/MC'
-import type { Pose } from 'stackchan-util'
-import Time from 'time'
-import Timer from 'timer'
 import {
   createSceneRuntime,
   type NeckPose,
   type SceneObject,
-  type SceneOutputLease,
   SceneOutputBusy,
+  type SceneOutputLease,
 } from 'stackchan/scene'
+import type { Pose } from 'stackchan-util'
+import Time from 'time'
+import Timer from 'timer'
 
 type OverlayPort = {
   addEffect(content: PiuContent): void
@@ -68,6 +68,7 @@ const SceneObjectPort = Port.template(() => ({
 }))
 
 type NeckLease = {
+  isCurrent(): boolean
   move(pose: NeckPose): Promise<void>
   close(): Promise<void>
 }
@@ -84,10 +85,11 @@ function acquireNeck(withTemporaryTorque: RuntimeScenePorts['withTemporaryTorque
     })
     const target: Pose = { position: { x: 0, y: 0, z: 0 }, rotation: { y: 0, p: 0, r: 0 } }
     withTemporaryTorque(
-      (apply, done) => {
+      (apply, done, isCurrent) => {
         ready = true
         finish = () => done()
         resolve({
+          isCurrent,
           move(pose) {
             target.rotation.y = pose.yaw
             target.rotation.p = pose.pitch
@@ -126,6 +128,7 @@ function present(ports: RuntimeScenePorts, neck: NeckLease | undefined, useExpre
   let position: NeckPose | undefined
   return {
     present(frame, positionMs) {
+      if (neck && !neck.isCurrent()) throw new MotionOwnershipLost('Scene neck motion was superseded')
       const nextEffect = frame.effect ?? undefined
       if (nextEffect !== effectKey) {
         if (effect) overlay.removeEffect(effect)

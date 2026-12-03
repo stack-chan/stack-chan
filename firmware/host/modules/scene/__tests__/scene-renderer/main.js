@@ -12,6 +12,7 @@ const external = new Content()
 const base = createFaceState()
 let emotion
 let neckLease = 0
+let ownsNeck = true
 let neckUpdates = 0
 const runtime = createRuntimeScene({
   getOverlayPort: () => ({
@@ -46,6 +47,7 @@ const runtime = createRuntimeScene({
         neckLease--
         close()
       },
+      () => ownsNeck,
     )
   },
 })
@@ -98,6 +100,12 @@ async function verify() {
   equal(active.size, 0, 'stop removes only scene layers')
   equal(neckLease, 0, 'stop releases temporary torque lease')
   assert(external.container != null, 'unrelated overlay survives')
+  assert((await scene.seekTo(325)).ok, 'a stopped scene can be reopened')
+  ownsNeck = false
+  const superseded = await scene.seekTo(325)
+  equal(superseded.error?.cause?.code, 'motion-ownership-lost', 'same-pose seek detects supersession')
+  equal(neckUpdates, 2, 'lost ownership never overwrites the newer pose')
+  equal(neckLease, 0, 'superseded scene releases its own torque')
   trace('PASS: scene renderer drives neck, expression, effect, hands, prop and cleanup\n')
   trace('@@STACKCHAN_TEST:PASS@@\n')
 }

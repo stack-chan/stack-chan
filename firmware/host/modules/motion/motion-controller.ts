@@ -131,7 +131,7 @@ export class MotionController {
   }
 
   withTemporaryTorque(
-    move: (setPose: WriteMotionPose, done: MotionCompletion) => void,
+    move: (setPose: WriteMotionPose, done: MotionCompletion, isCurrent: () => boolean) => void,
     callback: MotionCompletion,
     options?: { readonly reportSuperseded?: boolean },
   ): void {
@@ -177,7 +177,7 @@ export class MotionController {
         return
       }
       try {
-        move(setPose, finish)
+        move(setPose, finish, () => !owner.superseded)
       } catch (moveError) {
         finish(moveError)
       }

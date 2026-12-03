@@ -3,8 +3,8 @@ import { Emoticon } from 'effects/emoticon'
 import { Emotion, EmotionNames, emotionFromName } from 'face-state'
 import { Behavior, Container, Label, Skin, Style } from 'piu/MC'
 import { Agent, adaptRobotCamera, OpenAIResponsesLLM, ToolSet, Vision } from 'stackchan/ai'
-import { CascadedConversation, ConversationPipeline, PushToTalk, VoiceScope } from 'stackchan/voice'
-import { getLocalTTS, OpenAISpeechTTS, WhisperSTT } from 'stackchan/voice/speech'
+import { CascadedConversation, ConversationPipeline, getLocalTTS, PushToTalk, VoiceScope } from 'stackchan/voice'
+import { OpenAISpeechTTS, WhisperSTT } from 'stackchan/voice/speech'
 import Timer from 'timer'
 
 let stop

@@ -55,6 +55,7 @@ const NOT_STARTED: NetworkReadyResult = {
 }
 const DEFAULT_BOOT_WIFI_MAX_ATTEMPTS = 3
 const DEFAULT_BOOT_WIFI_RETRY_DELAY_MS = 500
+const AUTH_RESPONSE_RETRY_DELAY_MS = 60_000
 
 let bootServices: HostBootServices = {
   connectivity: {
@@ -87,6 +88,7 @@ async function startStoredWiFi(
 ): Promise<NetworkReadyResult> {
   const maxAttempts = options.maxAttempts ?? DEFAULT_BOOT_WIFI_MAX_ATTEMPTS
   const retryDelayMs = options.retryDelayMs ?? DEFAULT_BOOT_WIFI_RETRY_DELAY_MS
+  let waitedForAuthResponse = false
   for (;;) {
     let lastReason = 'connection failed'
     for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
@@ -102,7 +104,10 @@ async function startStoredWiFi(
       lastReason = result.reason
       trace(`[network] boot Wi-Fi attempt ${attempt}/${maxAttempts} failed: ${lastReason}\n`)
       if (shouldRetryBootWiFiAttempt(attempt, maxAttempts)) {
-        await wait(retryDelayMs)
+        const delayForAuthResponse =
+          !waitedForAuthResponse && options.retryDelayMs == null && lastReason === 'authentication response timeout'
+        if (delayForAuthResponse) waitedForAuthResponse = true
+        await wait(delayForAuthResponse ? AUTH_RESPONSE_RETRY_DELAY_MS : retryDelayMs)
       }
     }
 

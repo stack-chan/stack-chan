@@ -219,3 +219,29 @@ for (const end of ['close', 'timeout', 'disconnect', 'error'] as const) {
     }
   })
 }
+
+for (const expired of [true, false]) {
+  test(`NetworkService reports the initial authentication timeout only when observed (${expired})`, async () => {
+    const { NetworkService } = await setup()
+    let started = false
+    resetModules({
+      'wifi-auth-observer': {
+        begin() {
+          started = true
+        },
+        timedOut() {
+          assert.equal(started, true)
+          return expired
+        },
+      },
+    })
+    const service = new NetworkService({ ssid: 'stackchan-ap', password: 'saved-secret' })
+    let reason: string | undefined
+    service.connect(undefined, (value) => {
+      reason = value
+    })
+    getFakeWiFiInstances()[0]?.emitDisconnected()
+    assert.equal(reason, expired ? 'authentication response timeout' : 'connection failed')
+    service.close()
+  })
+}

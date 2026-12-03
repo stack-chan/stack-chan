@@ -19,6 +19,11 @@ const exportsBySpecifier = new Map([
     'stackchan/voice/available-conversations',
     new URL('../../../host/modules/voice/available-conversations.ts', import.meta.url).href,
   ],
+  [
+    'stackchan/voice/cascaded',
+    fromFixture('export function createCascadedConversation() {}; export function createPushToTalk() {}'),
+  ],
+  ['stackchan/voice/pipeline', fromFixture('export function createConversationPipeline() {}')],
   ['stackchan/voice/scope', fromFixture('export function createVoiceScope() { return { signal: {}, abort() {} } }')],
   [
     'stackchan/voice/media',
@@ -49,6 +54,15 @@ const hook = registerHooks({
   },
 })
 test.after(() => hook.deregister())
+
+test('the classic host exposes all standard voice factories without loading optional providers', async () => {
+  const voice = await import('../../../host/modules/voice/index-classic.ts')
+  assert.equal(voice.getLiveConversation(undefined, {}), undefined)
+  assert.equal(voice.getWakeWordSupport(undefined, {}), undefined)
+  assert.equal(voice.getLocalTTS(), undefined)
+  for (const factory of [voice.CascadedConversation, voice.ConversationPipeline, voice.PushToTalk, voice.VoiceScope])
+    assert.equal(typeof factory.create, 'function')
+})
 
 const names = { wake: 'openai-live:wake', session: 'openai-live:session', mute: 'openai-live:mute' }
 const settle = () => new Promise((resolve) => setImmediate(resolve))

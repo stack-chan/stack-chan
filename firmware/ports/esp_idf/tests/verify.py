@@ -12,6 +12,7 @@ COMPONENTS = ROOT / "components"
 FLAGS = ["-std=c++17", "-pthread", "-Wall", "-Wextra", "-Werror", "-fno-exceptions", "-fno-rtti"]
 INCLUDES = [
     "-I../../abi/include",
+    "-I../../core",
     "-I../../core/include",
     *(f"-I{path}" for path in sorted(COMPONENTS.glob("*/include"))),
 ]
@@ -28,7 +29,10 @@ CASES = {
         "../../packages/examples/face_tracker/tracking_test.cpp",
     ],
     "camera-pixels": ["../../packages/probes/camera_check/pixels_test.cpp"],
-    "input-gestures": ["../../packages/probes/input_check/gestures_test.cpp"],
+    "input-gestures": [
+        "../../core/input/gestures.c",
+        "../../packages/probes/input_check/gestures_test.cpp",
+    ],
     "scservo-calibration-example": [
         "-Wno-attributes",
         "-Wno-missing-field-initializers",

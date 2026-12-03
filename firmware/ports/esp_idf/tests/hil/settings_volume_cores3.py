@@ -48,7 +48,8 @@ def run(c):
         r"ui-audio: gain=(\d+) volume=(\d+) submitted=(\d+) output=(\d+) underruns=(\d+) discarded=(\d+)"
     )
     gain, saved, count, output, underruns, discarded = map(int, audio.groups())
-    assert gain == (255 * percent + 50) // 100 and saved == percent and count == 1920
+    assert abs(gain**2 - 255**2 * percent / 100) <= 255
+    assert saved == percent and count == 1920
     assert output > 0 and underruns == 0 and discarded == 0, audio.groups()
     assert enter(c) == percent
     print(
@@ -83,7 +84,8 @@ def measure_saved_gain(c, percent):
     applied, actual, played, gaps, baseline = map(int, regular.groups())
     assert (
         actual == percent
-        and applied == (baseline * percent + 50) // 100
+        and 0 < applied <= baseline
+        and abs(applied**2 - baseline**2 * percent / 100) <= baseline
         and played > 0
         and gaps == 0
     ), regular.groups()

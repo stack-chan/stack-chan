@@ -65,6 +65,7 @@ CASES = {
     ],
     "render-during-mod": ["components/mod_host/tests/render_during_mod.cpp"],
     "pcm-streaming": ["components/voice/tests/playback.cpp"],
+    "cores3-speaker-volume": ["components/voice/tests/cores3_speaker_volume.cpp"],
     "voice": [VOICE, "components/voice/tests/voice.cpp"],
 }
 

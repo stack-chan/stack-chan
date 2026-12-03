@@ -39,9 +39,7 @@ struct Duplex::Device {
         if (std::holds_alternative<voice::Failure>(runtime.acquire({budgetMs, budgetBytes}, {})))
             return false;
         leased = true;
-        if (std::holds_alternative<voice::Failure>(runtime.setVolume(float(volume) / 100.f)))
-            return false;
-        gain = M5.Speaker.getVolume();
+        gain = voice::coreS3DirectPcmGain(float(volume) / 100.f);
         return true;
     }
     bool setup() {

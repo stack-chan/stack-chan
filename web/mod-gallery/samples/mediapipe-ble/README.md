@@ -11,7 +11,7 @@ To rebuild, configure Moddable SDK 10.0.2 and ESP-IDF, then run from `firmware/`
 
 ```sh
 npm run clean
-npm run mod:build -- ../web/mod-gallery/samples/mediapipe-ble/mod/manifest.json --mode=release
+npm run mod:build -- mods/examples/mediapipe_ble/manifest.json --mode=release
 ```
 
 Copy `dist/bin/esp32/release/mod/mod.xsa` to the versioned artifact path above. Start with a clean output directory: other Gallery manifests also live in directories named `mod`, and incremental builds can otherwise reuse another package's `mod.xsb`.

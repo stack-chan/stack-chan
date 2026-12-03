@@ -62,7 +62,7 @@ export class LiveSession {
         },
         ...(this.reactions && {
           triggers: this.reactions.triggers,
-          onEvent: (event) => {
+          onDecisionEvent: (event) => {
             if (this.active === entry && !entry.cancelled) this.reactions.receive(event)
           },
         }),

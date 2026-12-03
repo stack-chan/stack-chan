@@ -4,8 +4,15 @@ import { createConversationPipeline } from 'stackchan/voice/pipeline'
 import { createVoiceScope } from 'stackchan/voice/scope'
 
 export type * from 'stackchan/voice/contracts'
+export type {
+  LiveDecisionEvent,
+  LiveOptions,
+  LiveTranscriptEventType,
+  TranscriptDecisionTrigger,
+} from './live-options.js'
 export type ConversationPipeline = Pipeline
 export const ConversationPipeline = { create: createConversationPipeline }
 export const CascadedConversation = { create: createCascadedConversation }
 export const PushToTalk = { create: createPushToTalk }
 export const VoiceScope = { create: createVoiceScope }
+export { getLiveConversation, getWakeWordSupport, type WakeWordSupport } from 'stackchan/voice/available-conversations'

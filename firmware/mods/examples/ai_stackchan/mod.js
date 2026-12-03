@@ -1,11 +1,10 @@
 import DefaultBehavior from 'app-default-behavior'
 import { Emoticon } from 'effects/emoticon'
 import { Emotion, EmotionNames, emotionFromName } from 'face-state'
-import Modules from 'modules'
 import { Behavior, Container, Label, Skin, Style } from 'piu/MC'
 import { Agent, adaptRobotCamera, OpenAIResponsesLLM, ToolSet, Vision } from 'stackchan/ai'
 import { CascadedConversation, ConversationPipeline, PushToTalk, VoiceScope } from 'stackchan/voice'
-import { OpenAISpeechTTS, WhisperSTT } from 'stackchan/voice/speech'
+import { getLocalTTS, OpenAISpeechTTS, WhisperSTT } from 'stackchan/voice/speech'
 import Timer from 'timer'
 
 let stop
@@ -88,14 +87,8 @@ export function onContextCreated(robot, option) {
       'あなたは手のひらサイズのスタックチャンです。絵文字や読み上げ用でない記号を使わず、短い日本語のひとことで話してください。気持ちはset_emotionで顔に表してください。',
   })
   const pushToTalk = PushToTalk.create()
-  const prefersSano = option.config.tts?.type === 'sanotts'
-  const usesSanoVoice = prefersSano && Modules.has('stackchan/voice/sanotts')
-  const usesStackchanVoice = prefersSano && !usesSanoVoice && Modules.has('stackchan/voice/stackchan-voice')
-  const speech = usesSanoVoice
-    ? Modules.importNow('stackchan/voice/sanotts', true).createSanoTTS()
-    : usesStackchanVoice
-      ? Modules.importNow('stackchan/voice/stackchan-voice', true).createStackchanVoiceTTS()
-      : OpenAISpeechTTS.create({ apiKey: prefs.token })
+  const localTTS = option.config.tts?.type === 'sanotts' ? getLocalTTS() : undefined
+  const speech = localTTS ?? OpenAISpeechTTS.create({ apiKey: prefs.token })
   const tts = {
     capabilities: speech.capabilities,
     async open(options) {
@@ -144,7 +137,7 @@ export function onContextCreated(robot, option) {
     turnDetector: pushToTalk.detector,
     stt: WhisperSTT.create({ apiKey: prefs.token, maxAudioBytes: 192000 + 2560 }),
     tts,
-    voice: usesSanoVoice || usesStackchanVoice ? 'default' : (prefs.voice ?? 'alloy'),
+    voice: localTTS ? 'default' : (prefs.voice ?? 'alloy'),
   })
   const scope = VoiceScope.create()
   const heart = new Emoticon({ key: 'heart', left: 20, top: 20 })

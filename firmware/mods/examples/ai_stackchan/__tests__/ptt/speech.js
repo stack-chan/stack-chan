@@ -27,3 +27,5 @@ const createWhisperSTT = () => ({})
 
 export const OpenAISpeechTTS = { create: createOpenAISpeechTTS }
 export const WhisperSTT = { create: createWhisperSTT }
+
+export const getLocalTTS = () => undefined

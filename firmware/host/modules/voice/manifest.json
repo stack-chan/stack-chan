@@ -5,6 +5,9 @@
       "../ai/http-core-types.d.ts"
     ],
     "stackchan/voice": "./index",
+    "stackchan/voice/wake-audio": "./wake-audio",
+    "stackchan/voice/available-conversations": "./available-conversations",
+    "stackchan/voice/live-options": "./live-options",
     "stackchan/voice/adapters": "./adapters",
     "stackchan/voice/audio-arbiter": "./audio-arbiter",
     "stackchan/voice/contracts": "./contracts",

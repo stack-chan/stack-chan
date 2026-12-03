@@ -180,6 +180,12 @@ const HELPER_ON_HEAD_TOUCH = `function onHeadTouch(robot, gesture, handler) {
   }
 }`
 
+async function requireCommand(operation) {
+  const result = await operation
+  if (!result.ok) throw new Error(result.error.message)
+  return result.value
+}
+
 /**
  * Wrap generated workspace code into a complete mod.js source.
  * Imports and helpers are included only when the body references them.
@@ -192,6 +198,7 @@ export function assembleModSource(body) {
   if (/\bEmotion\s*\./.test(body)) imports.push("import { Emotion } from 'face-state'")
 
   const helpers = [HELPER_VISUAL_RUNTIME]
+  if (/\brequireCommand\s*\(/.test(body)) helpers.push(requireCommand.toString())
   if (/\bhexToRgb\s*\(/.test(body)) helpers.push(HELPER_HEX_TO_RGB)
   if (/\bonButton\s*\(/.test(body)) helpers.push(HELPER_ON_BUTTON)
   if (/\bonImu\s*\(/.test(body)) helpers.push(HELPER_ON_IMU)
@@ -1114,11 +1121,11 @@ export function registerStackchanBlocks(Blockly, generator, Order) {
 
   forBlock['stackchan_say'] = (block, gen) => {
     const text = gen.valueToCode(block, 'TEXT', Order.NONE) || "''"
-    return `await robot.audio.say(String(${text}))\n`
+    return `await requireCommand(robot.audio.say(String(${text})))\n`
   }
 
   forBlock['stackchan_sing'] = (block) => {
-    return `await robot.audio.sing('${escapeSingleQuoted(singingKoeFromBlock(block))}')\n`
+    return `await requireCommand(robot.audio.sing('${escapeSingleQuoted(singingKoeFromBlock(block))}'))\n`
   }
 
   forBlock['stackchan_sing_score'] = (block, gen) => {
@@ -1155,7 +1162,7 @@ export function registerStackchanBlocks(Blockly, generator, Order) {
   forBlock['stackchan_tone'] = (block) => {
     const note = Number(block.getFieldValue('NOTE'))
     const duration = Number(block.getFieldValue('DURATION'))
-    return `await robot.audio.tone(${note}, ${duration})\n`
+    return `await requireCommand(robot.audio.tone(${note}, ${duration}))\n`
   }
 
   forBlock['stackchan_look_at'] = (block) => {
@@ -1168,14 +1175,14 @@ export function registerStackchanBlocks(Blockly, generator, Order) {
   forBlock['stackchan_look_away'] = () => `robot.motion.lookAway()\n`
 
   forBlock['stackchan_set_torque'] = (block) => {
-    return `await robot.motion.setTorque(${block.getFieldValue('TORQUE')})\n`
+    return `await requireCommand(robot.motion.setTorque(${block.getFieldValue('TORQUE')}))\n`
   }
 
   forBlock['stackchan_set_pose'] = (block) => {
     const pitch = Number(block.getFieldValue('PITCH'))
     const yaw = Number(block.getFieldValue('YAW'))
     const time = Number(block.getFieldValue('TIME'))
-    return `await robot.motion.setPose({ rotation: { p: (${pitch} * Math.PI) / 180, y: (${yaw} * Math.PI) / 180, r: 0 } }, ${time})\n`
+    return `await requireCommand(robot.motion.setPose({ rotation: { p: (${pitch} * Math.PI) / 180, y: (${yaw} * Math.PI) / 180, r: 0 } }, ${time}))\n`
   }
 
   forBlock['stackchan_light_on'] = (block) => {

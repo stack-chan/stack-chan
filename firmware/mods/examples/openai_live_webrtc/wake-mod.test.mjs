@@ -3,6 +3,7 @@ import { registerHooks } from 'node:module'
 import test from 'node:test'
 import { createRealtimePerformanceScope, createRealtimeQoS } from '../../../host/app/realtime-qos.ts'
 import { Emotion } from '../../../host/modules/ui/state/face-state.ts'
+import { err, ok } from '../../../host/modules/util/result.ts'
 import { createWakeConversation } from '../../../host/modules/voice/wake-conversation.ts'
 
 const scopeKey = '__openaiLiveWakeFixture'
@@ -34,6 +35,7 @@ const exportsBySpecifier = new Map([
     ),
   ],
   ['face-state', new URL('../../../host/modules/ui/state/face-state.ts', import.meta.url).href],
+  ['stackchan-result', new URL('../../../host/modules/util/result.ts', import.meta.url).href],
   ['stackchan-util', fromFixture('export const wait = (ms) => globalThis.FIXTURE.wait(ms)')],
   ['openai-live-decisions-reactions', new URL('./decisions-reactions.js', import.meta.url).href],
   ['openai-live-session', new URL('./session.js', import.meta.url).href],
@@ -53,6 +55,7 @@ async function fixture({
   wait = () => Promise.resolve(),
   hasDetector = true,
   hasLiveAudio = true,
+  poseFailure,
   apiKey = 'test-only',
   pendingNetwork,
   pendingDetectorClaim,
@@ -68,7 +71,8 @@ async function fixture({
     emotions = [],
     motion = [],
     mouth = [],
-    faceMotion = []
+    faceMotion = [],
+    motionResults = []
   const format = { encoding: 'pcm_s16le', sampleRate: 16000, channels: 1 }
   let owner, read, readError, conversation, pipelineEvent
   const modules = new Map([
@@ -196,8 +200,14 @@ async function fixture({
       pose: { body: { position: { x: 0, y: 0, z: 0 }, rotation: { y: 0, p: 0, r: 0 } } },
       async withTemporaryTorque(move) {
         motion.push('torque on')
+        let step = 0
         try {
-          await move((pose) => motion.push(pose))
+          const result = await move(async (pose) => {
+            motion.push(pose)
+            return ++step === poseFailure ? err({ code: 'motion_failed', message: 'pose failed' }) : ok(undefined)
+          })
+          motionResults.push(result)
+          return result
         } finally {
           motion.push('torque off')
         }
@@ -233,6 +243,7 @@ async function fixture({
     motion,
     mouth,
     faceMotion,
+    motionResults,
     level: (value) => pipelineEvent({ type: 'output.level', value }),
     conversation: () => conversation,
     fire: (name) => buttons.get(names[name]).callback(),
@@ -439,6 +450,22 @@ test('a nod returns to the original pose and releases torque when the session st
     { position: { x: 0, y: 0, z: 0 }, rotation: { y: 0, p: 0, r: 0 } },
     'torque off',
   ])
+})
+
+test('a Result failure from the nod pose is reported after attempting to restore and release torque', async () => {
+  const f = await fixture({ decisionsReactions: true, poseFailure: 1 })
+  f.fire('session')
+  await settle()
+  const conversation = f.conversation()
+  transcript(conversation, inputTranscript, 'first', 100)
+  decision(conversation, inputTranscript, 'first', { gesture: 'nod' })
+  await settle()
+  assert.deepEqual(f.motionResults, [err({ code: 'motion_failed', message: 'pose failed' })])
+  assert.equal(f.motion[0], 'torque on')
+  assert.ok(f.motion[1].rotation.p > 0)
+  assert.equal(f.motion[2].rotation.p, 0)
+  assert.equal(f.motion[3], 'torque off')
+  await f.shutdown()
 })
 
 test('a runtime detector fault disarms, then manual start remains available after positive release', async () => {

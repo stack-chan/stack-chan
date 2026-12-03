@@ -2,6 +2,7 @@ import {
   type MotionCompletion,
   MotionController,
   type MotionDriver,
+  MotionOwnershipLost,
   type MotionResultCallback,
   motionDurationSecondsToCentiseconds,
   motionDurationSecondsToMilliseconds,
@@ -325,6 +326,24 @@ async function runTest() {
     await setPose(pose)
   })
   equal(nextDriver.appliedRotation, newerPose.rotation, 'A newer pose supersedes the temporary motion and its restore')
+  let rejected: unknown
+  await waitForCompletion((closed) =>
+    controller.withTemporaryTorque(
+      (apply, finish) => {
+        void (async () => {
+          await waitForCompletion((done) => apply(pose, 0.15, done))
+          await waitForCompletion((done) => controller.setPose(newerPose, undefined, done))
+          rejected = await waitForCompletion((done) => apply(pose, 0.15, done)).catch((error) => error)
+          finish()
+        })().catch(finish)
+      },
+      closed,
+      { reportSuperseded: true },
+    ),
+  )
+  assert(rejected instanceof MotionOwnershipLost, 'Scene-owned motion observes loss of its neck-write ownership')
+  equal(rejected.code, 'motion-ownership-lost')
+  equal(nextDriver.appliedRotation, newerPose.rotation, 'Rejected scene writes leave the foreign pose intact')
   await testTemporaryTorqueRelease(pose)
   await testSupersededTorqueAcquisition(newerPose)
   await testCloseBeforeDriverReplacement()

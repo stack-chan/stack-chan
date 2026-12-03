@@ -1,0 +1,8 @@
+{
+  "include": [
+    "../../../ui/manifest.json",
+    "../../../testing/manifest.json",
+    "../../manifest.json"
+  ],
+  "modules": { "main": "./main" }
+}

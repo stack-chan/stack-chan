@@ -140,6 +140,7 @@
       "settings-view": [
         "./host/app/__tests__/fakes/settings-view.ts"
       ],
+      "effects/emoticon-keys": ["./host/modules/ui/components/effects/emoticon-keys.ts"],
       "effects/speech-balloon": [
         "./host/app/__tests__/fakes/speech-balloon.ts"
       ],

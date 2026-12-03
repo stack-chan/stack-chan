@@ -12,6 +12,21 @@ export type Handedness = 'left' | 'right'
 export type HandSpriteState = 'fist' | 'point' | 'peace' | 'open' | 'side-open'
 export type HandDirection = 'up' | 'up-right' | 'right' | 'down-right' | 'down' | 'down-left' | 'left' | 'up-left'
 
+export type HandScreenPose = Readonly<{
+  position: Readonly<{ x: number; y: number }>
+  rotation: Readonly<{ r: number }>
+}>
+
+export type HandState = Readonly<{
+  shape: HandSpriteState
+  pose: HandScreenPose
+}>
+
+export type HandPairState = Readonly<{
+  left?: HandState
+  right?: HandState
+}>
+
 const HAND_DIRECTIONS: readonly HandDirection[] = [
   'up',
   'up-right',

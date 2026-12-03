@@ -1,0 +1,228 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { registerHooks } from 'node:module'
+import type { SceneClock, SceneOutput, ScenePresentation } from './scene.js'
+
+const hooks = registerHooks({
+  resolve(specifier, context, next) {
+    const path =
+      specifier === 'stackchan-result'
+        ? '../util/result.js'
+        : specifier === 'effects/emoticon-keys'
+          ? '../ui/components/effects/emoticon-keys.js'
+          : undefined
+    return path ? { url: new URL(path, import.meta.url).href, shortCircuit: true } : next(specifier, context)
+  },
+})
+const { createSceneRuntime } = await import('./scene.js')
+hooks.deregister()
+
+class Clock implements SceneClock {
+  ms = 0
+  time?: number
+  next?: () => void
+  now = () => this.ms
+  schedule(delay: number, callback: () => void) {
+    this.time = this.ms + delay
+    this.next = callback
+    return () => {
+      this.time = undefined
+      this.next = undefined
+    }
+  }
+  async advance(ms: number) {
+    this.ms = ms
+    if (this.time != null && this.time <= ms) {
+      const callback = this.next
+      this.time = undefined
+      this.next = undefined
+      callback?.()
+    }
+    await new Promise<void>((resolve) => setImmediate(resolve))
+  }
+}
+
+function setup() {
+  const clock = new Clock()
+  const visits: { frame: ScenePresentation; atMs: number }[] = []
+  let releases = 0
+  let failure: Error | undefined
+  const runtime = createSceneRuntime(
+    {
+      acquire() {
+        return {
+          present(frame, atMs) {
+            if (failure) throw failure
+            visits.push({ frame, atMs })
+          },
+          close() {
+            releases++
+          },
+        }
+      },
+    },
+    clock,
+  )
+  return {
+    clock,
+    visits,
+    runtime,
+    releases: () => releases,
+    fail: (error: Error) => {
+      failure = error
+    },
+  }
+}
+
+test('advances one timeline and holds independent channels until replaced', async () => {
+  const { clock, visits, runtime } = setup()
+  const created = runtime.create({
+    durationMs: 350,
+    cues: [
+      { atMs: 0, frame: { neck: { yaw: 0.1, pitch: -0.2 }, expression: 3 } },
+      {
+        atMs: 100,
+        frame: {
+          hands: { left: { shape: 'open', pose: { position: { x: 40, y: 125 }, rotation: { r: 0 } } } },
+          effect: 'heart',
+        },
+      },
+      { atMs: 250, frame: { object: { x: 40, y: 90, width: 20, height: 10, color: 0xff6600 }, effect: null } },
+    ],
+  })
+  assert.ok(created.ok)
+  const scene = created.value
+  assert.deepEqual(await scene.play(), { ok: true, value: undefined })
+  await clock.advance(100)
+  assert.equal(visits.at(-1)?.frame.expression, 3)
+  assert.equal(visits.at(-1)?.frame.hands?.left?.shape, 'open')
+  await clock.advance(250)
+  assert.equal(visits.at(-1)?.frame.effect, null)
+  assert.equal(visits.at(-1)?.frame.object?.width, 20)
+  assert.deepEqual(visits.at(-1)?.frame.neck, { yaw: 0.1, pitch: -0.2 })
+  await clock.advance(350)
+  assert.equal(scene.status, 'finished')
+  assert.equal(clock.time, undefined)
+})
+
+test('pause freezes elapsed effect, resume uses the held position and seek skips intervening cues', async () => {
+  const { clock, visits, runtime } = setup()
+  const created = runtime.create({
+    durationMs: 2000,
+    cues: [
+      { atMs: 0, frame: { expression: 1 } },
+      { atMs: 200, frame: { expression: 2 } },
+      { atMs: 1000, frame: { effect: 'heart', expression: 3 } },
+    ],
+  })
+  assert.ok(created.ok)
+  const scene = created.value
+  assert.ok((await scene.play()).ok)
+  assert.ok((await scene.seekTo(1300)).ok)
+  assert.deepEqual(
+    visits.map(({ frame }) => frame.expression),
+    [1, 3],
+  )
+  assert.equal(visits.at(-1)?.frame.effectStartedMs, 1000)
+  await clock.advance(23)
+  assert.ok((await scene.pause()).ok)
+  assert.equal(scene.positionMs, 1323)
+  const visitCount = visits.length
+  await clock.advance(4000)
+  assert.equal(visits.length, visitCount)
+  assert.ok((await scene.play()).ok)
+  assert.equal(visits.at(-1)?.atMs, 1323)
+  await clock.advance(4040)
+  assert.equal(visits.at(-1)?.atMs, 1363)
+})
+
+test('separate scenes cannot steal a paused static scene; stopping and shutdown release exactly once', async () => {
+  const { clock, visits, runtime, releases } = setup()
+  const one = runtime.create({ expression: 3 })
+  const two = runtime.create({ expression: 1 })
+  assert.ok(one.ok && two.ok)
+  assert.ok((await one.value.play()).ok)
+  assert.equal(one.value.status, 'finished')
+  assert.deepEqual(await two.value.play(), { ok: false, error: { kind: 'busy' } })
+  assert.ok((await one.value.stop()).ok)
+  assert.ok((await one.value.stop()).ok)
+  assert.equal(releases(), 1)
+  assert.ok((await two.value.play()).ok)
+  assert.equal(visits.at(-1)?.frame.expression, 1)
+  assert.ok((await runtime.close()).ok)
+  assert.equal(clock.time, undefined)
+  assert.equal(releases(), 2)
+  assert.deepEqual(await one.value.play(), { ok: false, error: { kind: 'closed' } })
+})
+
+test('validates an unsafe pose, timeline ordering and bad seek before touching output', async () => {
+  const { runtime, visits } = setup()
+  assert.deepEqual(runtime.create({ neck: { yaw: 0, pitch: Infinity } }), {
+    ok: false,
+    error: { kind: 'invalid-timeline' },
+  })
+  assert.deepEqual(
+    runtime.create({
+      durationMs: 30,
+      cues: [
+        { atMs: 12, frame: { expression: 1 } },
+        { atMs: 12, frame: { expression: 3 } },
+      ],
+    }),
+    { ok: false, error: { kind: 'invalid-timeline' } },
+  )
+  const created = runtime.create({ expression: 1 })
+  assert.ok(created.ok)
+  assert.deepEqual(await created.value.seekTo(-1), { ok: false, error: { kind: 'invalid-position' } })
+  assert.equal(visits.length, 0)
+})
+
+test('reports asynchronous clock-driven errors and releases owned output', async () => {
+  const { clock, fail, runtime, releases } = setup()
+  const created = runtime.create({
+    durationMs: 150,
+    cues: [
+      { atMs: 0, frame: { effect: 'heart' } },
+      { atMs: 120, frame: { expression: 1 } },
+    ],
+  })
+  assert.ok(created.ok && (await created.value.play()).ok)
+  const error = new Error('output')
+  fail(error)
+  await clock.advance(120)
+  assert.deepEqual(created.value.lastError, { kind: 'output-failed', cause: error })
+  assert.equal(created.value.status, 'failed')
+  assert.equal(releases(), 1)
+})
+
+test('shutdown that arrives while output opens waits for it to release, without presenting', async () => {
+  let done!: () => void
+  let closed = false
+  let rendered = false
+  const output: SceneOutput = {
+    acquire: async () => {
+      await new Promise<void>((resolve) => {
+        done = resolve
+      })
+      return {
+        present() {
+          rendered = true
+        },
+        close() {
+          closed = true
+        },
+      }
+    },
+  }
+  const runtime = createSceneRuntime(output, new Clock())
+  const created = runtime.create({ expression: 3 })
+  assert.ok(created.ok)
+  const playback = created.value.play()
+  await Promise.resolve()
+  const closing = runtime.close()
+  done()
+  assert.deepEqual(await playback, { ok: false, error: { kind: 'closed' } })
+  await closing
+  assert.equal(closed, true)
+  assert.equal(rendered, false)
+})

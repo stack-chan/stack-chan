@@ -22,6 +22,10 @@ export type MotionDriver = {
   onDetached?: () => void
 }
 
+export class MotionOwnershipLost extends Error {
+  readonly code = 'motion-ownership-lost'
+}
+
 type TemporaryMotion = {
   driver: MotionDriver
   superseded: boolean
@@ -129,7 +133,10 @@ export class MotionController {
   withTemporaryTorque(
     move: (setPose: WriteMotionPose, done: MotionCompletion) => void,
     callback: MotionCompletion,
+    options?: { readonly reportSuperseded?: boolean },
   ): void {
+    const supersededError = () =>
+      options?.reportSuperseded ? new MotionOwnershipLost('Temporary motion was superseded') : undefined
     if (this.#temporaryMotion || this.#gaze.isMoving || this.#closingGazeDriver) {
       callback()
       return
@@ -161,12 +168,12 @@ export class MotionController {
       restore()
     }
     const setPose: WriteMotionPose = (pose, time, done) => {
-      if (owner.superseded) done()
+      if (owner.superseded) done(supersededError())
       else driver.applyRotation(pose.rotation, time, done)
     }
     const begin: MotionCompletion = (error) => {
       if (error != null || owner.superseded) {
-        finish(error)
+        finish(error ?? supersededError())
         return
       }
       try {

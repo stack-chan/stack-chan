@@ -4,8 +4,7 @@
       "../realtime-conversation/http-core",
       "../ai/http-core-types.d.ts"
     ],
-    "stackchan/voice": "./index",
-    "stackchan/voice/live-options": "./live-options",
+    "stackchan/voice/live-options": "./live-options-types.d.ts",
     "stackchan/voice/adapters": "./adapters",
     "stackchan/voice/audio-arbiter": "./audio-arbiter",
     "stackchan/voice/contracts": "./contracts",
@@ -22,17 +21,19 @@
   "platforms": {
     "...": {
       "modules": {
-        "stackchan/voice/available-conversations": "./available-conversations-stub"
+        "stackchan/voice": "./index-classic"
       }
     },
     "esp32/m5stack_cores3": {
       "modules": {
+        "stackchan/voice": "./index",
         "stackchan/voice/available-conversations": "./available-conversations"
       }
     },
     "esp32/m5stackchan_cores3": {
       "include": ["../../../vendor/stackchan-voice/manifest.json"],
       "modules": {
+        "stackchan/voice": "./index",
         "stackchan/voice/available-conversations": "./available-conversations",
         "stackchan/voice/cores3-pcm-output": "./cores3-pcm-output",
         "stackchan/voice/pcm-magnitude": "./pcm-magnitude",

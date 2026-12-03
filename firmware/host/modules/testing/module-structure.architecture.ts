@@ -41,15 +41,20 @@ function readJson(path: string) {
 test('voice API typings map host module names without adding runtime modules to MODs', () => {
   const hostAliases = new Set<string>()
   for (const path of walkFiles(MODULE_ROOT).filter(isProductionManifest)) {
-    for (const [name, sources] of Object.entries(readJson(path).modules ?? {})) {
-      if (!name.includes('*')) {
-        hostAliases.add(name)
-        continue
-      }
-      for (const source of collectStringValues(sources).filter((source) => !source.includes('$('))) {
-        for (const file of globSync(join(dirname(path), source))) {
-          if (/\.(ts|js)$/.test(file))
-            hostAliases.add(name.replace('*', basename(file).replace(/(?:\.d)?\.(ts|js)$/, '')))
+    const manifest = readJson(path)
+    const platforms = Object.values(manifest.platforms ?? {}) as { modules?: Record<string, unknown> }[]
+    for (const modules of [manifest.modules, ...platforms.map((platform) => platform.modules)]) {
+      if (!modules) continue
+      for (const [name, sources] of Object.entries(modules)) {
+        if (!name.includes('*')) {
+          hostAliases.add(name)
+          continue
+        }
+        for (const source of collectStringValues(sources).filter((source) => !source.includes('$('))) {
+          for (const file of globSync(join(dirname(path), source))) {
+            if (/\.(ts|js)$/.test(file))
+              hostAliases.add(name.replace('*', basename(file).replace(/(?:\.d)?\.(ts|js)$/, '')))
+          }
         }
       }
     }

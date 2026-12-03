@@ -5,8 +5,6 @@
       "../ai/http-core-types.d.ts"
     ],
     "stackchan/voice": "./index",
-    "stackchan/voice/wake-audio": "./wake-audio",
-    "stackchan/voice/available-conversations": "./available-conversations",
     "stackchan/voice/live-options": "./live-options",
     "stackchan/voice/adapters": "./adapters",
     "stackchan/voice/audio-arbiter": "./audio-arbiter",
@@ -22,9 +20,20 @@
     "stackchan/voice/speech": "./speech"
   },
   "platforms": {
+    "...": {
+      "modules": {
+        "stackchan/voice/available-conversations": "./available-conversations-stub"
+      }
+    },
+    "esp32/m5stack_cores3": {
+      "modules": {
+        "stackchan/voice/available-conversations": "./available-conversations"
+      }
+    },
     "esp32/m5stackchan_cores3": {
       "include": ["../../../vendor/stackchan-voice/manifest.json"],
       "modules": {
+        "stackchan/voice/available-conversations": "./available-conversations",
         "stackchan/voice/cores3-pcm-output": "./cores3-pcm-output",
         "stackchan/voice/pcm-magnitude": "./pcm-magnitude",
         "stackchan/voice/play-speech": "./play-speech",

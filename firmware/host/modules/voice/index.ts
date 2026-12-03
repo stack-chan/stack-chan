@@ -15,4 +15,10 @@ export const ConversationPipeline = { create: createConversationPipeline }
 export const CascadedConversation = { create: createCascadedConversation }
 export const PushToTalk = { create: createPushToTalk }
 export const VoiceScope = { create: createVoiceScope }
-export { getLiveConversation, getWakeWordSupport, type WakeWordSupport } from 'stackchan/voice/available-conversations'
+export {
+  getLiveConversation,
+  getLocalTTS,
+  getWakeWordSupport,
+  type LocalTTS,
+  type WakeWordSupport,
+} from 'stackchan/voice/available-conversations'

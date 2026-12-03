@@ -4,7 +4,6 @@ import test from 'node:test'
 import { createRealtimePerformanceScope, createRealtimeQoS } from '../../../host/app/realtime-qos.ts'
 import { Emotion } from '../../../host/modules/ui/state/face-state.ts'
 import { err, ok } from '../../../host/modules/util/result.ts'
-import { createWakeConversation } from '../../../host/modules/voice/wake-conversation.ts'
 
 const scopeKey = '__openaiLiveWakeFixture'
 const fromFixture = (source) => `data:text/javascript,${encodeURIComponent(source.replaceAll('FIXTURE', scopeKey))}`
@@ -26,6 +25,10 @@ const exportsBySpecifier = new Map([
     fromFixture(
       'export const readSource = (...args) => globalThis.FIXTURE.modules.get("stackchan/voice/media").readSource(...args)',
     ),
+  ],
+  [
+    'stackchan/voice/wake-conversation',
+    new URL('../../../host/modules/voice/wake-conversation.ts', import.meta.url).href,
   ],
   ['stackchan/voice/wake-audio', new URL('../../../host/modules/voice/wake-audio.ts', import.meta.url).href],
   [
@@ -97,7 +100,7 @@ async function fixture({
       },
     ],
     ['mod/config', { openaiLive: { apiKey, decisionsReactions } }],
-    ['stackchan/voice/wake-conversation', { createWakeConversation }],
+    ['stackchan/voice/wake-provider', await import('../../../host/modules/voice/wake-provider.ts')],
     [
       'stackchan/voice/media',
       {

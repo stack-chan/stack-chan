@@ -2,7 +2,6 @@ import { createClosingClient, guardSocketCallbacks } from 'realtimeConversation/
 import type HTTPClient from 'embedded:network/http/client'
 import type { HTTPClientProvider } from 'embedded:network/http/client'
 import Headers from 'headers'
-import Modules from 'modules'
 import type { PcmFormat, STT, TTS, VoiceSignal } from 'stackchan/voice/contracts'
 import { createPcmSink, createPcmSource } from 'stackchan/voice/media'
 import { createPcmBodyReader } from 'stackchan/voice/pcm-http'
@@ -254,19 +253,3 @@ function createOpenAISpeechTTS(options: { apiKey: string; model?: string }): TTS
 
 export const WhisperSTT = { create: createWhisperSTT }
 export const OpenAISpeechTTS = { create: createOpenAISpeechTTS }
-
-/** Prefer the local Sano voice and fall back to the built-in Stackchan voice on supported hosts. */
-export type LocalTTS = Readonly<{ kind: 'sanotts' | 'stackchan-voice'; tts: TTS }>
-
-export function getLocalTTS(): LocalTTS | undefined {
-  if (Modules.has('stackchan/voice/sanotts')) {
-    const { createSanoTTS } = Modules.importNow('stackchan/voice/sanotts', true) as { createSanoTTS(): TTS }
-    return { kind: 'sanotts', tts: createSanoTTS() }
-  }
-  if (Modules.has('stackchan/voice/stackchan-voice')) {
-    const { createStackchanVoiceTTS } = Modules.importNow('stackchan/voice/stackchan-voice', true) as {
-      createStackchanVoiceTTS(): TTS
-    }
-    return { kind: 'stackchan-voice', tts: createStackchanVoiceTTS() }
-  }
-}

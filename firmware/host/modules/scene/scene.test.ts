@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
-import { test } from 'node:test'
 import { registerHooks } from 'node:module'
+import { test } from 'node:test'
 import type { SceneClock, SceneOutput, ScenePresentation } from './scene.js'
 
 const hooks = registerHooks({
@@ -225,4 +225,35 @@ test('shutdown that arrives while output opens waits for it to release, without 
   await closing
   assert.equal(closed, true)
   assert.equal(rendered, false)
+})
+
+test('a rejected cleanup releases exact Scene ownership without retrying that lease', async () => {
+  const error = new Error('could not clean up')
+  let releases = 0
+  const runtime = createSceneRuntime(
+    {
+      acquire() {
+        const firstLease = releases === 0
+        return {
+          present() {},
+          async close() {
+            releases++
+            if (firstLease) throw error
+          },
+        }
+      },
+    },
+    new Clock(),
+  )
+  const first = runtime.create({ expression: 1 })
+  const second = runtime.create({ expression: 3 })
+  assert.ok(first.ok && second.ok)
+  assert.ok((await first.value.play()).ok)
+  assert.deepEqual(await first.value.stop(), { ok: false, error: { kind: 'output-failed', cause: error } })
+  assert.ok((await second.value.play()).ok, 'a new Scene can acquire output')
+  assert.equal(releases, 1, 'failed cleanup is not retried')
+  assert.ok((await first.value.stop()).ok, 'repeated stop is safe')
+  assert.deepEqual(await first.value.play(), { ok: false, error: { kind: 'busy' } })
+  assert.ok((await second.value.stop()).ok)
+  assert.equal(releases, 2)
 })

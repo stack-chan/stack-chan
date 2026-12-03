@@ -1,7 +1,7 @@
 import { EMOTICON_KEYS, type EmoticonKey } from 'effects/emoticon-keys'
 import type { Emotion } from 'face-state'
-import type { HandPairState } from '../ui/components/hands/hand-sprites.js'
 import { type AsyncResult, err, ok, type Result } from 'stackchan-result'
+import type { HandPairState } from '../ui/components/hands/hand-sprites.js'
 
 export type NeckPose = Readonly<{ yaw: number; pitch: number }>
 
@@ -353,10 +353,13 @@ class ScenePlayer implements Scene {
   async #release(): Promise<void> {
     this.#unschedule()
     const lease = this.#lease
-    if (lease) await lease.close()
     this.#lease = undefined
-    this.owner.release(this)
-    this.#lastCue = -2
+    try {
+      await lease?.close()
+    } finally {
+      this.owner.release(this)
+      this.#lastCue = -2
+    }
   }
 
   #currentPosition(): number {

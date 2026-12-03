@@ -131,7 +131,7 @@ export class MotionController {
   }
 
   withTemporaryTorque(
-    move: (setPose: WriteMotionPose, done: MotionCompletion, isCurrent: () => boolean) => void,
+    move: (setPose: WriteMotionPose, done: MotionCompletion, assertCurrent: () => void) => void,
     callback: MotionCompletion,
     options?: { readonly reportSuperseded?: boolean },
   ): void {
@@ -177,7 +177,9 @@ export class MotionController {
         return
       }
       try {
-        move(setPose, finish, () => !owner.superseded)
+        move(setPose, finish, () => {
+          if (owner.superseded) throw new MotionOwnershipLost('Scene neck motion was superseded')
+        })
       } catch (moveError) {
         finish(moveError)
       }

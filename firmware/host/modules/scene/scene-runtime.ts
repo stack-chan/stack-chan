@@ -1,7 +1,7 @@
 import { Emoticon, type EmoticonKey } from 'effects/emoticon'
 import { type Emotion, toPiuColorString } from 'face-state'
 import { type HandPairState, Hands } from 'hands'
-import { type MotionController, MotionOwnershipLost } from 'motion-controller'
+import type { MotionController } from 'motion-controller'
 import { type Container as PiuContainer, type Content as PiuContent, type Port as PiuPort, Port, Texture } from 'piu/MC'
 import {
   createSceneRuntime,
@@ -68,7 +68,7 @@ const SceneObjectPort = Port.template(() => ({
 }))
 
 type NeckLease = {
-  isCurrent(): boolean
+  assertCurrent(): void
   move(pose: NeckPose): Promise<void>
   close(): Promise<void>
 }
@@ -85,11 +85,11 @@ function acquireNeck(withTemporaryTorque: RuntimeScenePorts['withTemporaryTorque
     })
     const target: Pose = { position: { x: 0, y: 0, z: 0 }, rotation: { y: 0, p: 0, r: 0 } }
     withTemporaryTorque(
-      (apply, done, isCurrent) => {
+      (apply, done, assertCurrent) => {
         ready = true
         finish = () => done()
         resolve({
-          isCurrent,
+          assertCurrent,
           move(pose) {
             target.rotation.y = pose.yaw
             target.rotation.p = pose.pitch
@@ -128,7 +128,7 @@ function present(ports: RuntimeScenePorts, neck: NeckLease | undefined, useExpre
   let position: NeckPose | undefined
   return {
     present(frame, positionMs) {
-      if (neck && !neck.isCurrent()) throw new MotionOwnershipLost('Scene neck motion was superseded')
+      neck?.assertCurrent()
       const nextEffect = frame.effect ?? undefined
       if (nextEffect !== effectKey) {
         if (effect) overlay.removeEffect(effect)

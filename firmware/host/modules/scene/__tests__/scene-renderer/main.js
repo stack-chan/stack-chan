@@ -47,7 +47,9 @@ const runtime = createRuntimeScene({
         neckLease--
         close()
       },
-      () => ownsNeck,
+      () => {
+        if (!ownsNeck) throw { code: 'motion-ownership-lost' }
+      },
     )
   },
 })
@@ -116,6 +118,7 @@ export default new Application(null, {
   Behavior: class extends Behavior {
     onDisplaying() {
       verify().catch((error) => {
+        trace(`Scene renderer failed: ${error.stack ?? error}\n`)
         throw error
       })
     }

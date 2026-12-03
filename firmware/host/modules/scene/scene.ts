@@ -321,7 +321,7 @@ class ScenePlayer implements Scene {
         } catch {
           // Keep the first output error so the caller can find the original cause.
         }
-        const error = { kind: 'output-failed', cause } as const
+        const error: SceneError = cause instanceof SceneOutputBusy ? { kind: 'busy' } : { kind: 'output-failed', cause }
         this.#lastError = error
         this.#status = 'failed'
         return err(error)

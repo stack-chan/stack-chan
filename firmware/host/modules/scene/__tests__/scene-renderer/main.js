@@ -102,11 +102,33 @@ async function verify() {
   equal(active.size, 0, 'stop removes only scene layers')
   equal(neckLease, 0, 'stop releases temporary torque lease')
   assert(external.container != null, 'unrelated overlay survives')
+  const delayed = runtime.create({
+    durationMs: 250,
+    cues: [
+      { atMs: 0, frame: { expression: Emotion.HAPPY } },
+      { atMs: 120, frame: { neck: { yaw: 0.1, pitch: -0.25 } } },
+    ],
+  }).value
+  const previousUpdates = neckUpdates
+  assert((await delayed.play()).ok, 'delayed-neck timeline starts with only visuals')
+  equal(neckLease, 0, 'no torque is acquired before the first neck cue')
+  await new Promise((resolve) => Timer.set(resolve, 140))
+  equal(neckLease, 1, 'playback acquires torque when it reaches the first neck cue')
+  equal(neckUpdates, previousUpdates + 1, 'the authored first neck pose is sent once')
+  assert((await delayed.pause()).ok, 'pause the timeline')
+  assert((await delayed.seekTo(10)).ok, 'seek before the first neck cue')
+  equal(neckLease, 0, 'seeking before the first neck cue releases torque')
+  equal(neckUpdates, previousUpdates + 1, 'backward seek sends no stale or compensating neck pose')
+  assert((await delayed.seekTo(160)).ok, 'seek back into the neck track')
+  equal(neckLease, 1, 'forward seek reacquires torque for the target')
+  equal(neckUpdates, previousUpdates + 2, 'forward seek applies the target neck pose')
+  assert((await delayed.stop()).ok)
+
   assert((await scene.seekTo(325)).ok, 'a stopped scene can be reopened')
   ownsNeck = false
   const superseded = await scene.seekTo(325)
   equal(superseded.error?.cause?.code, 'motion-ownership-lost', 'same-pose seek detects supersession')
-  equal(neckUpdates, 2, 'lost ownership never overwrites the newer pose')
+  equal(neckUpdates, previousUpdates + 3, 'lost ownership never overwrites the newer pose')
   equal(neckLease, 0, 'superseded scene releases its own torque')
   trace('PASS: scene renderer drives neck, expression, effect, hands, prop and cleanup\n')
   trace('@@STACKCHAN_TEST:PASS@@\n')

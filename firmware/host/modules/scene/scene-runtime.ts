@@ -115,7 +115,7 @@ function acquireNeck(withTemporaryTorque: RuntimeScenePorts['withTemporaryTorque
   })
 }
 
-function present(ports: RuntimeScenePorts, neck: NeckLease | undefined, useExpression: boolean): SceneOutputLease {
+function present(ports: RuntimeScenePorts, useExpression: boolean): SceneOutputLease {
   const overlay = ports.getOverlayPort()
   const face = useExpression ? ports.openSceneExpression() : undefined
   let hands: PiuPort | undefined
@@ -126,9 +126,21 @@ function present(ports: RuntimeScenePorts, neck: NeckLease | undefined, useExpre
   let effectKey: EmoticonKey | undefined
   let expression: Emotion | undefined
   let position: NeckPose | undefined
+  let neck: NeckLease | undefined
+  const moveNeck = async (pose: NeckPose) => {
+    neck ??= await acquireNeck(ports.withTemporaryTorque)
+    await neck.move(pose)
+    position = pose
+  }
+  const releaseNeck = () => {
+    const ownedNeck = neck
+    neck = undefined
+    position = undefined
+    return ownedNeck?.close()
+  }
   return {
     present(frame, positionMs) {
-      neck?.assertCurrent()
+      if (frame.neck) neck?.assertCurrent()
       const nextEffect = frame.effect ?? undefined
       if (nextEffect !== effectKey) {
         if (effect) overlay.removeEffect(effect)
@@ -161,10 +173,8 @@ function present(ports: RuntimeScenePorts, neck: NeckLease | undefined, useExpre
         expression = nextExpression
         face?.set(expression)
       }
-      if (frame.neck && (frame.neck.yaw !== position?.yaw || frame.neck.pitch !== position?.pitch)) {
-        position = frame.neck
-        return neck?.move(position)
-      }
+      if (!frame.neck) return releaseNeck()
+      if (frame.neck.yaw !== position?.yaw || frame.neck.pitch !== position?.pitch) return moveNeck(frame.neck)
     },
     async close() {
       let failed = false
@@ -188,7 +198,7 @@ function present(ports: RuntimeScenePorts, neck: NeckLease | undefined, useExpre
         remember(error)
       }
       try {
-        await neck?.close()
+        await releaseNeck()
       } catch (error) {
         remember(error)
       }
@@ -202,14 +212,8 @@ export function createRuntimeScene(ports: RuntimeScenePorts) {
   let elapsed = 0
   return createSceneRuntime(
     {
-      async acquire(channels) {
-        const neck = channels.neck ? await acquireNeck(ports.withTemporaryTorque) : undefined
-        try {
-          return present(ports, neck, channels.expression)
-        } catch (error) {
-          await neck?.close()
-          throw error
-        }
+      acquire(channels) {
+        return present(ports, channels.expression)
       },
     },
     {

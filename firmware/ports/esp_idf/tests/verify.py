@@ -26,6 +26,7 @@ CASES = {
     "rfid-type2": ["../../packages/examples/rfid/protocol_test.cpp"],
     "unitv2-gaze": [
         "-I../../sdk/core/include",
+        "../../core/motion/gaze.c",
         "../../packages/examples/face_tracker/tracking_test.cpp",
     ],
     "camera-pixels": ["../../packages/probes/camera_check/pixels_test.cpp"],

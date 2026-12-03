@@ -477,18 +477,31 @@ export class StackchanRuntimeContext implements StackchanContext {
         if (context.#closed) return Promise.resolve(contextClosed())
         return fromPromise(
           waitForCompletion((done) =>
-            context.#motionController.withTemporaryTorque((setPose, finish) => {
-              void Promise.resolve()
-                .then(() =>
-                  move((pose, time) =>
-                    fromPromise(
-                      waitForCompletion((applied) => setPose(pose, time, applied)),
-                      motionError,
-                    ),
-                  ),
-                )
-                .then((result) => finish(result.ok === true ? undefined : new Error(result.error.message)), finish)
-            }, done),
+            context.#motionController.withTemporaryTorque(
+              (setPose, finish, assertCurrent) => {
+                void Promise.resolve()
+                  .then(() => {
+                    assertCurrent()
+                    return move((pose, time) =>
+                      fromPromise(
+                        waitForCompletion((applied) => setPose(pose, time, applied)).then(assertCurrent),
+                        motionError,
+                      ),
+                    )
+                  })
+                  .then((result) => {
+                    if (result.ok === false) {
+                      finish(new Error(result.error.message))
+                      return
+                    }
+                    assertCurrent()
+                    finish()
+                  })
+                  .catch(finish)
+              },
+              done,
+              { reportSuperseded: true },
+            ),
           ),
           motionError,
         )

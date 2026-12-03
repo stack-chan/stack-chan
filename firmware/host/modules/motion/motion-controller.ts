@@ -138,7 +138,7 @@ export class MotionController {
     const supersededError = () =>
       options?.reportSuperseded ? new MotionOwnershipLost('Temporary motion was superseded') : undefined
     if (this.#temporaryMotion || this.#gaze.isMoving || this.#closingGazeDriver) {
-      callback()
+      callback(options?.reportSuperseded ? new MotionOwnershipLost('Motion is already owned') : undefined)
       return
     }
     const driver = this.#driver
@@ -178,7 +178,7 @@ export class MotionController {
       }
       try {
         move(setPose, finish, () => {
-          if (owner.superseded) throw new MotionOwnershipLost('Scene neck motion was superseded')
+          if (owner.superseded) throw new MotionOwnershipLost('Temporary motion was superseded')
         })
       } catch (moveError) {
         finish(moveError)

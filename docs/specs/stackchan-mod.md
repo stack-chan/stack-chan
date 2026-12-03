@@ -95,3 +95,15 @@ Galleryは編集ソースと実行成果物を別々に扱い、`type`から実�
 ## スキーマ
 
 機械検証には[`stackchan-mod.schema.json`](./stackchan-mod.schema.json)を使用します。
+
+### Gallery のソースから API 5 用にビルドする
+
+ダウンロード済みの `.xsa` ではなく、対象ホストと同じ checkout の `firmware/mods/examples/` にある正本を使います。Gallery の掲載ソースは閲覧用のコピーです。リポジトリ内の型定義やアセットに対する相対参照があるため、Gallery コピーを直接のビルド起点にはしません。
+
+`firmware/` から、たとえば MediaPipe BLE 用 MOD を次のようにビルドできます。
+
+```sh
+npm run mod:build -- mods/examples/mediapipe_ble/manifest.json --mode=release
+```
+
+他の正本は `codex_voice`、`mcp`、`media_player`、`stackchan_minigames`、`mini_app_ui_sample` です。すでに配布されている旧版 `.xsa` は旧ホスト向けのままです。新しい配布物に切り替えるには、対象ホストに合わせてビルド・検証した成果物を改めて公開します。

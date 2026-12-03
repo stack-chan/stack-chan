@@ -34,6 +34,8 @@ import Timer from 'timer'
 
 const INTERVAL_FACE = 1000 / 30
 
+const contextClosed = () => err<ModOperationError>({ code: 'context-closed', message: 'Stack-chan context is closed' })
+
 const audioError = (cause: unknown): ModOperationError => ({
   code:
     cause === 'audio busy' || (cause instanceof Error && cause.message === 'audio busy')
@@ -452,12 +454,15 @@ export class StackchanRuntimeContext implements StackchanContext {
         context.#lookAway()
       },
       setPose(pose, time) {
+        if (context.#closed) return Promise.resolve(contextClosed())
         return fromPromise(context.#setPose(pose, time), motionError)
       },
       setTorque(torque) {
+        if (context.#closed) return Promise.resolve(contextClosed())
         return fromPromise(context.#setTorque(torque), motionError)
       },
       withTemporaryTorque(move) {
+        if (context.#closed) return Promise.resolve(contextClosed())
         return fromPromise(
           waitForCompletion((done) =>
             context.#motionController.withTemporaryTorque((setPose, finish) => {
@@ -498,6 +503,7 @@ export class StackchanRuntimeContext implements StackchanContext {
         return getEndpoints().speaker
       },
       setSpeechPlayback(playback) {
+        if (context.#closed) return contextClosed()
         try {
           return ok(context.#audioRuntime.setSpeechPlayback(playback))
         } catch (cause) {
@@ -505,18 +511,23 @@ export class StackchanRuntimeContext implements StackchanContext {
         }
       },
       async say(text, volume) {
+        if (context.#closed) return contextClosed()
         return fromMaybe(await context.#say(text, volume), audioError)
       },
       async sing(koe, volume) {
+        if (context.#closed) return contextClosed()
         return fromMaybe(await context.#sing(koe, volume), audioError)
       },
       record(durationMilliSec) {
+        if (context.#closed) return Promise.resolve(contextClosed())
         return fromPromise(context.#record(durationMilliSec), audioError)
       },
       tone(hz, duration, volume) {
+        if (context.#closed) return Promise.resolve(contextClosed())
         return fromPromise(context.#tone(hz, duration, volume), audioError)
       },
       async playAudio(buffer) {
+        if (context.#closed) return contextClosed()
         const played = await fromPromise(context.#playAudio(buffer), audioError)
         if (!played.ok) return played
         return played.value ? ok(undefined) : err(audioError('audio was not played'))

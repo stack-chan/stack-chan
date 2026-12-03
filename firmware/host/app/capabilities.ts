@@ -130,7 +130,7 @@ export type MotionCapability = {
 }
 
 export type ModOperationError = Readonly<{
-  code: 'audio-busy' | 'audio-failed' | 'motion-failed' | 'conversation-failed' | 'lifecycle-failed'
+  code: 'context-closed' | 'audio-busy' | 'audio-failed' | 'motion-failed' | 'conversation-failed' | 'lifecycle-failed'
   message: string
 }>
 

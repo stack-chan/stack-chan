@@ -341,7 +341,7 @@ async function runTest() {
       { reportSuperseded: true },
     ),
   )
-  assert(rejected instanceof MotionOwnershipLost, 'Scene-owned motion observes loss of its neck-write ownership')
+  if (!(rejected instanceof MotionOwnershipLost)) throw new Error('Scene-owned motion must observe loss of ownership')
   equal(rejected.code, 'motion-ownership-lost')
   equal(nextDriver.appliedRotation, newerPose.rotation, 'Rejected scene writes leave the foreign pose intact')
   await testTemporaryTorqueRelease(pose)

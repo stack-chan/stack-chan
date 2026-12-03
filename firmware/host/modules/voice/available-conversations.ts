@@ -1,8 +1,5 @@
 import Modules from 'modules'
-import type { Conversation, Microphone, Speaker } from 'stackchan/voice/contracts'
-import { readSource } from 'stackchan/voice/media'
-import { createVoiceScope } from 'stackchan/voice/scope'
-import { openLocalWake } from 'stackchan/voice/wake-audio'
+import type { Conversation, Microphone, Speaker, TTS } from 'stackchan/voice/contracts'
 import type { LiveOptions } from './live-options.js'
 import type {
   createWakeConversation as createWakeConversationType,
@@ -11,7 +8,6 @@ import type {
 
 type LiveProvider = { create(options: LiveOptions): Conversation }
 type WakeFactory = typeof createWakeConversationType
-type Detector = { start(): void; detect(bytes: Uint8Array): boolean; close(): void | Promise<void> }
 
 export type WakeWordSupport = Readonly<{
   createConversation: WakeFactory
@@ -35,31 +31,28 @@ export function getWakeWordSupport(microphone: Microphone | undefined, speaker: 
   if (
     !microphone ||
     microphone.runtime !== speaker.runtime ||
-    !Modules.has('stackchan/voice/wake-conversation') ||
+    !Modules.has('stackchan/voice/wake-provider') ||
     !Modules.has('wakeword-wakenet')
   )
     return
-  const { createWakeConversation } = Modules.importNow('stackchan/voice/wake-conversation', true) as {
-    createWakeConversation: WakeFactory
+  const { createWakeWordSupport } = Modules.importNow('stackchan/voice/wake-provider', true) as {
+    createWakeWordSupport(microphone: Microphone, speaker: Speaker): WakeWordSupport
   }
-  return {
-    createConversation: createWakeConversation,
-    openDetector(onWake, scope, onFault) {
-      return openLocalWake(
-        {
-          microphone,
-          speaker,
-          createScope: createVoiceScope,
-          createDetector() {
-            const { default: WakeNet } = Modules.importNow('wakeword-wakenet', true) as { default: new () => Detector }
-            return new WakeNet()
-          },
-          readSource,
-          onWake,
-          onEnd: onFault,
-        },
-        scope,
-      )
-    },
+  return createWakeWordSupport(microphone, speaker)
+}
+
+/** Prefer the local Sano voice and fall back to the built-in Stackchan voice on supported hosts. */
+export type LocalTTS = Readonly<{ kind: 'sanotts' | 'stackchan-voice'; tts: TTS }>
+
+export function getLocalTTS(): LocalTTS | undefined {
+  if (Modules.has('stackchan/voice/sanotts')) {
+    const { createSanoTTS } = Modules.importNow('stackchan/voice/sanotts', true) as { createSanoTTS(): TTS }
+    return { kind: 'sanotts', tts: createSanoTTS() }
+  }
+  if (Modules.has('stackchan/voice/stackchan-voice')) {
+    const { createStackchanVoiceTTS } = Modules.importNow('stackchan/voice/stackchan-voice', true) as {
+      createStackchanVoiceTTS(): TTS
+    }
+    return { kind: 'stackchan-voice', tts: createStackchanVoiceTTS() }
   }
 }

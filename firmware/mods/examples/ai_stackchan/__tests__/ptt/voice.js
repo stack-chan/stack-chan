@@ -51,3 +51,5 @@ export const PushToTalk = { create: createPushToTalk }
 export const CascadedConversation = { create: createCascadedConversation }
 export const VoiceScope = { create: createVoiceScope }
 export const ConversationPipeline = { create: createConversationPipeline }
+
+export const getLocalTTS = () => undefined

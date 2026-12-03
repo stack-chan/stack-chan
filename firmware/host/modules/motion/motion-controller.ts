@@ -171,9 +171,9 @@ export class MotionController {
     const setPose: WriteMotionPose = (pose, time, done) => {
       if (owner.superseded) done(supersededError())
       else if (options?.reportSuperseded) {
-        driver.applyRotation(pose.rotation, time, (error) =>
-          done(error ?? (owner.superseded ? supersededError() : undefined)),
-        )
+        const reportCompletion: MotionCompletion = (error) =>
+          done(error ?? (owner.superseded ? supersededError() : undefined))
+        driver.applyRotation(pose.rotation, time, reportCompletion)
       } else driver.applyRotation(pose.rotation, time, done)
     }
     const begin: MotionCompletion = (error) => {

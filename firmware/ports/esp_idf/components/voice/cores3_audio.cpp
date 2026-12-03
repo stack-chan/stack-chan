@@ -10,6 +10,7 @@
 
 #include "capture_sequence.hpp"
 #include "cores3_playback.hpp"
+#include "cores3_speaker_volume.hpp"
 #include <mutex>
 
 namespace stackchan::voice {
@@ -37,6 +38,9 @@ int savedVolumePercent() {
     nvs_close(space);
     return percent;
 }
+uint8_t requestedVolume(float gain) {
+    return static_cast<uint8_t>(255 * gain + 0.5f);
+}
 class CoreS3Audio final : public AudioRuntime {
 public:
     Status acquire(MediaBudget budget, LevelListener onLevel) override {
@@ -51,7 +55,7 @@ public:
         inputEnabled_ = false;
         savedVolume_ = M5.Speaker.getVolume();
         percent_ = savedVolumePercent();
-        M5.Speaker.setVolume(volume::gain(savedVolume_, percent_));
+        M5.Speaker.setVolume(coreS3SpeakerVolume(savedVolume_, percent_));
         return success();
     }
 
@@ -72,7 +76,7 @@ public:
         if (!leased_ || quarantined_) return Failure::cancelled;
         if (!(gain >= 0 && gain <= 1)) return Failure::unsupported_capability;
         percent_ = savedVolumePercent();
-        M5.Speaker.setVolume(volume::gain(static_cast<uint8_t>(255 * gain + 0.5f), percent_));
+        M5.Speaker.setVolume(coreS3SpeakerVolume(requestedVolume(gain), percent_));
         return success();
     }
 
@@ -205,5 +209,9 @@ private:
 AudioRuntime& coreS3Audio() {
     static CoreS3Audio audio;
     return audio;
+}
+
+uint8_t coreS3DirectPcmGain(float gain) {
+    return volume::gain(requestedVolume(gain), savedVolumePercent());
 }
 }

@@ -4,6 +4,7 @@
 #include <M5Unified.h>
 #include <board/camera_gc0308.hpp>
 #include <esp_heap_caps.h>
+#include <esp_log.h>
 #if CONFIG_STACKCHAN_CAMERA_ENABLED
 #include <img_converters.h>
 #endif
@@ -15,6 +16,8 @@
 namespace stackchan::camera {
 using namespace board;
 namespace {
+constexpr char logTag[] = "camera-port";
+
 sc_status mapError(CameraError e) {
     switch(e) {
         case CameraError::LowMemory: return SC_LIMIT;
@@ -58,7 +61,10 @@ class Device final : public Port {
     bool busNeedsRestore_{};
 
     sc_status restoreBus() {
-        if (busNeedsRestore_ && !m5::In_I2C.begin()) return SC_IO;
+        if (busNeedsRestore_ && !m5::In_I2C.begin()) {
+            ESP_LOGW(logTag, "%s", "failed to restore internal I2C");
+            return SC_IO;
+        }
         busNeedsRestore_ = false;
         return SC_OK;
     }
@@ -100,32 +106,33 @@ class Device final : public Port {
         return SC_UNAVAILABLE;
 #endif
     }
-public:
-    explicit Device(bool present): present_(present) {}
-    bool available() const override {
-#if CONFIG_STACKCHAN_CAMERA_ENABLED
-        return present_;
-#else
-        return false;
-#endif
-    }
-    sc_status start(sc_camera_options options) override {
-        if (!available()) return SC_UNAVAILABLE;
-        if (!options.width) options.width = 176;
-        if (!options.height) options.height = 144;
-        if (options.width > 640 || options.height > 480 || options.format > SC_CAMERA_JPEG) return SC_INVALID;
-        if (token_ && (options.width != requested_.width || options.height != requested_.height || options.format != requested_.format)) return SC_BUSY;
+
+    sc_status startLocked(sc_camera_options options, bool& openedNow) {
+        if (!available())
+            return SC_UNAVAILABLE;
+        if (!options.width)
+            options.width = 176;
+        if (!options.height)
+            options.height = 144;
+        if (options.width > 640 || options.height > 480 || options.format > SC_CAMERA_JPEG)
+            return SC_INVALID;
+        if (token_ && (options.width != requested_.width || options.height != requested_.height ||
+                       options.format != requested_.format))
+            return SC_BUSY;
         const bool large = options.width > 320 || options.height > 240;
         if (sensor_.initialised() && sensor_.frame_width() == (large ? 640u : 320u)) {
             requested_ = options;
             return SC_OK;
         }
-        if (token_) return SC_BUSY;
-        std::lock_guard lock(boardBus());
-        if (auto ended = endSensor(); ended != SC_OK) return ended;
+        if (token_)
+            return SC_BUSY;
+        if (auto ended = endSensor(); ended != SC_OK)
+            return ended;
         busNeedsRestore_ = true;
-        auto opened = sensor_.begin(CameraPixelFormat::Rgb565, large ? CameraFrameSize::Vga : CameraFrameSize::Qvga);
+        auto opened =
+            sensor_.begin(CameraPixelFormat::Rgb565, large ? CameraFrameSize::Vga : CameraFrameSize::Qvga);
         if (!opened) {
+            ESP_LOGW(logTag, "start failed: sensor error=%d", int(opened.error()));
             auto restored = restoreBus();
             return restored == SC_OK ? mapError(opened.error()) : restored;
         }
@@ -137,20 +144,49 @@ public:
             }
         }
         requested_ = options;
+        openedNow = true;
         return SC_OK;
     }
+
+  public:
+    explicit Device(bool present) : present_(present) {}
+    bool available() const override {
+#if CONFIG_STACKCHAN_CAMERA_ENABLED
+        return present_;
+#else
+        return false;
+#endif
+    }
+    sc_status start(sc_camera_options options) override {
+        std::lock_guard lock(boardBus());
+        bool openedNow = false;
+        return startLocked(options, openedNow);
+    }
     sc_status capture(sc_camera_frame& result) override {
-        if (token_) return SC_BUSY;
-        const auto opened = start(result.options);
-        if (opened != SC_OK) return opened;
+        if (token_)
+            return SC_BUSY;
         {
             std::lock_guard lock(boardBus());
-            // Discard already queued DVP frames before returning a frame acquired with the bus quiet.
-            for (int i=0;i<3;++i) {
+            bool openedNow = false;
+            const auto opened = startLocked(result.options, openedNow);
+            if (opened != SC_OK)
+                return opened;
+
+            // 色バーを設定した直後や既存セッションでは、変更前のフレームがキューに残りうる
+            const int reads = openedNow && !pattern_ ? 1 : 3;
+            for (int i = 0; i < reads; ++i) {
                 auto f = sensor_.capture();
-                if (!f) return mapError(f.error());
-                if (i == 2) {
-                    if (!f->data() || f->size() < f->width() * f->height() * 2) return SC_IO;
+                if (!f) {
+                    ESP_LOGW(logTag, "capture failed: read=%d/%d sensor error=%d", i + 1, reads,
+                             int(f.error()));
+                    return mapError(f.error());
+                }
+                if (i == reads - 1) {
+                    if (!f->data() || f->size() < f->width() * f->height() * 2) {
+                        ESP_LOGW(logTag, "invalid RGB565 frame: %ux%u bytes=%u", unsigned(f->width()),
+                                 unsigned(f->height()), unsigned(f->size()));
+                        return SC_IO;
+                    }
                     frame_.emplace(std::move(*f));
                 }
             }

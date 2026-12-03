@@ -583,6 +583,12 @@ add_verify_test(unitv2_gaze
     SOURCES "${firmware}/packages/examples/face_tracker/tracking_test.cpp")
 add_verify_test(camera_pixels
     SOURCES "${firmware}/packages/probes/camera_check/pixels_test.cpp")
+add_verify_test(camera_port_capture
+    INCLUDES "${root}/tests/camera_port" "${firmware}/runtime"
+        "${root}/.upstream/components/board/include" "${root}/.upstream/components/tl_expected/expected/include"
+    SOURCES "${root}/tests/camera_port/capture.cpp" "${root}/main/stackchan_camera.cpp")
+target_compile_definitions(verify_camera_port_capture PRIVATE
+    CONFIG_STACKCHAN_CAMERA_ENABLED=1 CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE=1)
 add_verify_test(input_gestures
     SOURCES "${firmware}/packages/probes/input_check/gestures_test.cpp")
 add_verify_test(scservo_calibration_example

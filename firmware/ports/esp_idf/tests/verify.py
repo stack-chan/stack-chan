@@ -34,6 +34,10 @@ CASES = {
         "../../core/input/gestures.c",
         "../../packages/probes/input_check/gestures_test.cpp",
     ],
+    "scene-core": [
+        "../../core/scene/scene.c",
+        "../../core/scene/tests/scene_test.c",
+    ],
     "scservo-calibration-example": [
         "-Wno-attributes",
         "-Wno-missing-field-initializers",

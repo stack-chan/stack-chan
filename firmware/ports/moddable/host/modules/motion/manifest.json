@@ -6,7 +6,8 @@
     "../util/manifest.json",
     "../io-expander/manifest.json",
     "../../core/neck-trajectory.manifest.json",
-    "../../core/gaze.manifest.json"
+    "../../core/gaze.manifest.json",
+    "../../core/scene.manifest.json"
   ],
   "modules": {
     "*": ["./*", "./internal/*"],

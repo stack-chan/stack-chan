@@ -77,6 +77,7 @@ async function fixture({
   uiPerformance = false,
   realtimePerformance = false,
   pendingConversationClose,
+  legacyVoice = false,
 } = {}) {
   const events = [],
     buttons = new Map(),
@@ -191,7 +192,21 @@ async function fixture({
   if (hasLiveAudio) globalThis.amp = Object.create(null)
   else delete globalThis.amp
   globalThis.trace = () => {}
-  const mod = await import(`./mod.js?test=${++nextId}`)
+  const currentVoice = exportsBySpecifier.get('stackchan/voice')
+  if (legacyVoice) {
+    exportsBySpecifier.set(
+      'stackchan/voice',
+      fromFixture(
+        'export const ConversationPipeline = { create: (options) => globalThis.FIXTURE.createPipeline(options) };',
+      ),
+    )
+  }
+  let mod
+  try {
+    mod = await import(`./mod.js?test=${++nextId}`)
+  } finally {
+    exportsBySpecifier.set('stackchan/voice', currentVoice)
+  }
   const performanceScope = realtimePerformance
     ? createRealtimePerformanceScope(
         createRealtimeQoS({
@@ -301,6 +316,17 @@ test('natural acknowledged conversation end rearms; explicit waiting mute clears
   assert.equal(f.states.get(names.wake), false)
   assert.equal(f.events.at(-1), 'waiting released')
   await f.shutdown()
+})
+
+test('API 4 host without the new provider exports loads the MOD and shows the unsupported-host warning', async () => {
+  const legacy = await fixture({ legacyVoice: true })
+  const unsupported = await fixture({ hasLiveAudio: false })
+  assert.equal(legacy.buttons.size, 0)
+  assert.equal(legacy.balloons.length, 1)
+  assert.match(legacy.balloons[0], /更新/)
+  assert.notDeepEqual(legacy.balloons, unsupported.balloons)
+  await legacy.shutdown()
+  await unsupported.shutdown()
 })
 
 test('host with no Live audio exposes a warning and no conversation controls', async () => {

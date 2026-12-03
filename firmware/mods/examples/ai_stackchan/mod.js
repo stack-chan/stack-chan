@@ -88,7 +88,7 @@ export function onContextCreated(robot, option) {
   })
   const pushToTalk = PushToTalk.create()
   const localTTS = option.config.tts?.type === 'sanotts' ? getLocalTTS() : undefined
-  const speech = localTTS ?? OpenAISpeechTTS.create({ apiKey: prefs.token })
+  const speech = localTTS?.tts ?? OpenAISpeechTTS.create({ apiKey: prefs.token })
   const tts = {
     capabilities: speech.capabilities,
     async open(options) {
@@ -145,7 +145,7 @@ export function onContextCreated(robot, option) {
   const previous = button?.onEvent
   let talkButton
   let credit
-  if (usesSanoVoice) {
+  if (localTTS?.kind === 'sanotts') {
     const style = new Style({ font: 'k8x12-12', color: 'white', horizontal: 'center' })
     credit = new Container(null, {
       name: 'sano-voice-credit',

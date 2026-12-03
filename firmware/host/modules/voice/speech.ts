@@ -256,13 +256,17 @@ export const WhisperSTT = { create: createWhisperSTT }
 export const OpenAISpeechTTS = { create: createOpenAISpeechTTS }
 
 /** Prefer the local Sano voice and fall back to the built-in Stackchan voice on supported hosts. */
-export function getLocalTTS(): TTS | undefined {
+export type LocalTTS = Readonly<{ kind: 'sanotts' | 'stackchan-voice'; tts: TTS }>
+
+export function getLocalTTS(): LocalTTS | undefined {
   if (Modules.has('stackchan/voice/sanotts')) {
-    return (Modules.importNow('stackchan/voice/sanotts', true) as { createSanoTTS(): TTS }).createSanoTTS()
+    const { createSanoTTS } = Modules.importNow('stackchan/voice/sanotts', true) as { createSanoTTS(): TTS }
+    return { kind: 'sanotts', tts: createSanoTTS() }
   }
   if (Modules.has('stackchan/voice/stackchan-voice')) {
-    return (
-      Modules.importNow('stackchan/voice/stackchan-voice', true) as { createStackchanVoiceTTS(): TTS }
-    ).createStackchanVoiceTTS()
+    const { createStackchanVoiceTTS } = Modules.importNow('stackchan/voice/stackchan-voice', true) as {
+      createStackchanVoiceTTS(): TTS
+    }
+    return { kind: 'stackchan-voice', tts: createStackchanVoiceTTS() }
   }
 }

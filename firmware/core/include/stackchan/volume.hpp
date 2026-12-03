@@ -3,7 +3,6 @@
 
 namespace stackchan::volume {
 constexpr int defaultPercent = 50;
-constexpr int coreS3DefaultPercent = 10;
 inline int percent(const char* value, unsigned size, int fallback = defaultPercent) {
     unsigned i = 0;
     auto space = [](char c) { return c == ' ' || c == '\t' || c == '\n' || c == '\r'; };

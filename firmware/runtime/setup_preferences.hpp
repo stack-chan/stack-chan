@@ -36,8 +36,9 @@ bool effectiveValue(const Key& key, std::string_view driver, bool m5Base, Read r
     else if (prop == "tts.speed")
         encoded = "100";
     else if (prop == "tts.volume") {
+        constexpr unsigned coreS3DefaultPercent = 10;
         char value[5]{};
-        encoded.assign(value, volume::format(volume::coreS3DefaultPercent, value));
+        encoded.assign(value, volume::format(coreS3DefaultPercent, value));
     } else if (prop == "time.timezone")
         json::quote(encoded, timezone::cities[timezone::tokyo].id);
     else if (prop == "ui.type")

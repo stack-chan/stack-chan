@@ -224,7 +224,9 @@ int main(int argc, char** argv) {
     assert(approvalPage(full, false, 0).count == 1);
     assert(approvalPage(full + "🙂", false, 1).text == "🙂");
     assert(approvalPage("a\r\nb\rc\td", false, 0).text == "a\nb\nc  d");
-    assert(approvalPage("末尾\r", true, 0).text == "末尾\n\n（末尾は省略されています）");
+    assert(approvalPage("末尾\r", true, 0, "\n\n（末尾は省略されています）").text ==
+           "末尾\n\n（末尾は省略されています）");
+    assert(approvalPage("末尾\r", true, 0).text == "末尾");
     assert(approvalPage("\n\n\n\n\n\n\n\n", false, 0).count == 2);
     approvalEvents();
     assert(argc == 2);

@@ -36,7 +36,8 @@ struct ApprovalPage {
     std::string text;
     unsigned count{};
 };
-inline ApprovalPage approvalPage(std::string_view detail, bool truncated, unsigned requested) {
+inline ApprovalPage approvalPage(std::string_view detail, bool truncated, unsigned requested,
+                                 std::string_view truncationNotice = "") {
     ApprovalPage page;
     unsigned line = 0, column = 0;
     auto newline = [&] {
@@ -69,8 +70,8 @@ inline ApprovalPage approvalPage(std::string_view detail, bool truncated, unsign
     if (truncated && !detail.empty() && detail.back() == '\r')
         detail.remove_suffix(1);
     scan(detail);
-    if (truncated)
-        scan("\n\n（末尾は省略されています）");
+    if (truncated && !truncationNotice.empty())
+        scan(truncationNotice);
     page.count = line / 8 + 1;
     return page;
 }

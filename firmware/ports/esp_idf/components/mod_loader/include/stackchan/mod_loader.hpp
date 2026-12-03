@@ -1,4 +1,5 @@
 #pragma once
+#include "../../../../../../core/mod/package.hpp"
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -44,7 +45,7 @@ private:
 };
 Installed openInstalled(Module&, Dispatch, void*, StartCandidate start = nullptr,
                         BootReport* report = nullptr);
-enum class InstallResult { installed, rejected, io };
+using stackchan::package::InstallResult;
 InstallResult installArchive(unsigned active, uint32_t generation, const uint8_t* archive, size_t size);
 size_t inactiveSlotSize(unsigned active);
 }

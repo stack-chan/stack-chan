@@ -15,12 +15,12 @@ inline Point relative(Point p, robot_io::Rotation r) {
     return {out.x, out.y, out.z};
 }
 class GazeState {
-    ExpressionState &scene_;
-    robot_io::Motion *motion_;
+    ExpressionState& scene_;
+    robot_io::Motion* motion_;
     sc_gaze_state state_{};
 
-public:
-    GazeState(ExpressionState &scene, robot_io::Motion *motion) : scene_(scene), motion_(motion) {
+  public:
+    GazeState(ExpressionState& scene, robot_io::Motion* motion) : scene_(scene), motion_(motion) {
         sc_gaze_init(&state_);
     }
     bool target(Point p) { return sc_gaze_set_target(&state_, {p.x, p.y, p.z}) != 0; }
@@ -83,7 +83,7 @@ public:
     }
 };
 class Gaze {
-public:
+  public:
     virtual bool lookAt(Point) = 0;
     virtual void lookAway() = 0;
     virtual bool setTorque(bool) = 0;
@@ -93,8 +93,8 @@ public:
     virtual void supersedeTemporary() {}
     virtual void reset() = 0;
 
-protected:
+  protected:
     ~Gaze() = default;
 };
-Gaze &gazeController(ExpressionState &, robot_io::Motion *);
+Gaze& gazeController(ExpressionState&, robot_io::Motion*);
 } // namespace stackchan::motion

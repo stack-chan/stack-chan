@@ -5,7 +5,7 @@
 namespace stackchan::package {
 inline constexpr size_t headerBytes = 20;
 enum class Condition : uint8_t { valid, empty, absent, unreadable, malformed, checksum };
-enum class InstallResult { installed, rejected, io };
+enum class InstallResult : uint8_t { installed, rejected, io };
 struct Slot {
     Condition condition{};
     uint32_t length{}, checksum{}, generation{};

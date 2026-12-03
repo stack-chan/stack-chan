@@ -1,6 +1,6 @@
 #include "gestures.h"
+#include "../include/stackchan/c_zero.h"
 #include <math.h>
-#include <string.h>
 
 void sc_panel_config_default(struct sc_panel_gesture_config* config) {
     config->touch_threshold = 1;
@@ -25,23 +25,20 @@ void sc_panel_reset(struct sc_panel_state* state) {
     state->max_movement = 0;
 }
 
-struct sc_panel_event sc_panel_update(
-    struct sc_panel_state* state,
-    int32_t ch0,
-    int32_t ch1,
-    int32_t ch2,
-    uint32_t ticks_ms) {
-    struct sc_panel_event ev;
+struct sc_panel_event sc_panel_update(struct sc_panel_state* state, int32_t ch0, int32_t ch1, int32_t ch2,
+                                      uint32_t ticks_ms) {
+    struct sc_panel_event ev = SC_ZERO_INIT;
     int32_t total = ch0 + ch1 + ch2;
     int32_t position = total > 0 ? (ch0 * -100 + ch2 * 100) / total : 0;
     int32_t peak = ch0;
     int touched;
 
-    if (ch1 > peak) peak = ch1;
-    if (ch2 > peak) peak = ch2;
+    if (ch1 > peak)
+        peak = ch1;
+    if (ch2 > peak)
+        peak = ch2;
     touched = (peak >= state->config.touch_threshold && total > 0);
 
-    memset(&ev, 0, sizeof(ev));
     ev.position = position;
     ev.intensity = peak > 0 ? (uint32_t)peak : 0u;
 
@@ -126,17 +123,8 @@ void sc_imu_reset(struct sc_imu_state* state) {
     state->posture_sample_count = 0;
 }
 
-uint32_t sc_imu_update(
-    struct sc_imu_state* state,
-    int has_accel,
-    float ax,
-    float ay,
-    float az,
-    int has_gyro,
-    float gx,
-    float gy,
-    float gz,
-    uint32_t ticks_ms) {
+uint32_t sc_imu_update(struct sc_imu_state* state, int has_accel, float ax, float ay, float az, int has_gyro,
+                       float gx, float gy, float gz, uint32_t ticks_ms) {
     float accel_mag = 0.0f;
     float accel_delta = 0.0f;
     int gyro_moving = 0;

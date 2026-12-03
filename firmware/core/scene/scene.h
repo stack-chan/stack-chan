@@ -22,23 +22,11 @@ enum sc_resource_bit {
     SC_RES_LIGHT = 1u << 4
 };
 
-enum sc_scene_lane {
-    SC_LANE_IDLE = 0,
-    SC_LANE_ACTIVITY = 1,
-    SC_LANE_REACTION = 2,
-    SC_LANE_EXCLUSIVE = 3
-};
+enum sc_scene_lane { SC_LANE_IDLE = 0, SC_LANE_ACTIVITY = 1, SC_LANE_REACTION = 2, SC_LANE_EXCLUSIVE = 3 };
 
-enum sc_scene_policy {
-    SC_POLICY_REPLACE = 0,
-    SC_POLICY_REJECT = 1
-};
+enum sc_scene_policy { SC_POLICY_REPLACE = 0, SC_POLICY_REJECT = 1 };
 
-enum sc_track_mode {
-    SC_TRACK_POS_ABS = 0,
-    SC_TRACK_POS_REL = 1,
-    SC_TRACK_VELOCITY = 2
-};
+enum sc_track_mode { SC_TRACK_POS_ABS = 0, SC_TRACK_POS_REL = 1, SC_TRACK_VELOCITY = 2 };
 
 enum sc_curve {
     SC_CURVE_STEP = 0,
@@ -57,10 +45,7 @@ enum sc_light_pattern {
     SC_LIGHT_FADE = 5
 };
 
-enum sc_hue_mode {
-    SC_HUE_SHORTEST = 0,
-    SC_HUE_DIRECT = 1
-};
+enum sc_hue_mode { SC_HUE_SHORTEST = 0, SC_HUE_DIRECT = 1 };
 
 struct sc_track_segment {
     uint16_t track_id;
@@ -196,29 +181,17 @@ struct sc_scene_engine {
     struct sc_light_state light;
 };
 
-void sc_hsv_to_rgb(
-    float hue_deg,
-    float sat,
-    float val,
-    uint8_t* r,
-    uint8_t* g,
-    uint8_t* b);
+void sc_hsv_to_rgb(float hue_deg, float sat, float val, uint8_t* r, uint8_t* g, uint8_t* b);
 
 void sc_scene_init(struct sc_scene_engine* engine);
 void sc_scene_reset(struct sc_scene_engine* engine);
 
-uint32_t sc_scene_start(
-    struct sc_scene_engine* engine,
-    const struct sc_scene_desc* desc,
-    int64_t now_ms);
+uint32_t sc_scene_start(struct sc_scene_engine* engine, const struct sc_scene_desc* desc, int64_t now_ms);
 
 int sc_scene_cancel(struct sc_scene_engine* engine, uint32_t scene_id);
 uint32_t sc_scene_cancel_owner(struct sc_scene_engine* engine, uint32_t owner_id);
 
-void sc_scene_step(
-    struct sc_scene_engine* engine,
-    int64_t now_ms,
-    struct sc_scene_step_out* out);
+void sc_scene_step(struct sc_scene_engine* engine, int64_t now_ms, struct sc_scene_step_out* out);
 
 #ifdef __cplusplus
 }

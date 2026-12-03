@@ -6,11 +6,7 @@
 extern "C" {
 #endif
 
-enum {
-    SC_PANEL_IDLE = 0,
-    SC_PANEL_TOUCHED = 1,
-    SC_PANEL_SWIPING = 2
-};
+enum { SC_PANEL_IDLE = 0, SC_PANEL_TOUCHED = 1, SC_PANEL_SWIPING = 2 };
 
 enum {
     SC_PANEL_EVENT_NONE = 0,
@@ -48,12 +44,8 @@ struct sc_panel_event {
 void sc_panel_config_default(struct sc_panel_gesture_config* config);
 void sc_panel_init(struct sc_panel_state* state, const struct sc_panel_gesture_config* config);
 void sc_panel_reset(struct sc_panel_state* state);
-struct sc_panel_event sc_panel_update(
-    struct sc_panel_state* state,
-    int32_t ch0,
-    int32_t ch1,
-    int32_t ch2,
-    uint32_t ticks_ms);
+struct sc_panel_event sc_panel_update(struct sc_panel_state* state, int32_t ch0, int32_t ch1, int32_t ch2,
+                                      uint32_t ticks_ms);
 
 enum {
     SC_IMU_EVENT_NONE = 0,
@@ -100,17 +92,8 @@ struct sc_imu_state {
 void sc_imu_config_default(struct sc_imu_config* config);
 void sc_imu_init(struct sc_imu_state* state, const struct sc_imu_config* config);
 void sc_imu_reset(struct sc_imu_state* state);
-uint32_t sc_imu_update(
-    struct sc_imu_state* state,
-    int has_accel,
-    float ax,
-    float ay,
-    float az,
-    int has_gyro,
-    float gx,
-    float gy,
-    float gz,
-    uint32_t ticks_ms);
+uint32_t sc_imu_update(struct sc_imu_state* state, int has_accel, float ax, float ay, float az, int has_gyro,
+                       float gx, float gy, float gz, uint32_t ticks_ms);
 
 #ifdef __cplusplus
 }

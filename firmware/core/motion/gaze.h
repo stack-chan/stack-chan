@@ -58,13 +58,8 @@ void sc_gaze_begin_temporary(struct sc_gaze_state* s);
 void sc_gaze_supersede_temporary(struct sc_gaze_state* s);
 void sc_gaze_end_temporary(struct sc_gaze_state* s);
 
-void sc_gaze_step(
-    struct sc_gaze_state* s,
-    int64_t now_ms,
-    int has_body_pose,
-    struct sc_gaze_rotation body_pose,
-    uint32_t travel_ms,
-    struct sc_gaze_step_out* out);
+void sc_gaze_step(struct sc_gaze_state* s, int64_t now_ms, int has_body_pose,
+                  struct sc_gaze_rotation body_pose, uint32_t travel_ms, struct sc_gaze_step_out* out);
 
 int sc_gaze_cancel_move(struct sc_gaze_state* s);
 

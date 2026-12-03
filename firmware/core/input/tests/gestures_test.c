@@ -117,7 +117,8 @@ static void test_imu_shake_and_gyro(void) {
     /* Gyro shake is OFF by default even with 15 strong gyro samples */
     sc_imu_init(&state, NULL);
     for (i = 0; i < 15; ++i) {
-        assert(sc_imu_update(&state, 0, 0.0f, 0.0f, 0.0f, 1, 5.0f, 0.0f, 0.0f, i * 100u) == SC_IMU_EVENT_NONE);
+        assert(sc_imu_update(&state, 0, 0.0f, 0.0f, 0.0f, 1, 5.0f, 0.0f, 0.0f, i * 100u) ==
+               SC_IMU_EVENT_NONE);
     }
 
     /* Gyro shake ON when explicitly configured */
@@ -126,52 +127,61 @@ static void test_imu_shake_and_gyro(void) {
     cfg.consecutive_samples = 5;
     sc_imu_init(&state, &cfg);
     for (i = 0; i < 4; ++i) {
-        assert(sc_imu_update(&state, 0, 0.0f, 0.0f, 0.0f, 1, 3.0f, 0.0f, 0.0f, i * 100u) == SC_IMU_EVENT_NONE);
+        assert(sc_imu_update(&state, 0, 0.0f, 0.0f, 0.0f, 1, 3.0f, 0.0f, 0.0f, i * 100u) ==
+               SC_IMU_EVENT_NONE);
     }
     assert(sc_imu_update(&state, 0, 0.0f, 0.0f, 0.0f, 1, 3.0f, 0.0f, 0.0f, 400u) == SC_IMU_EVENT_SHAKE);
 
     /* Reset clears refractory and counters while preserving config */
     sc_imu_reset(&state);
     for (i = 0; i < 4; ++i) {
-        assert(sc_imu_update(&state, 0, 0.0f, 0.0f, 0.0f, 1, 4.0f, 0.0f, 0.0f, 500u + i * 10u) == SC_IMU_EVENT_NONE);
+        assert(sc_imu_update(&state, 0, 0.0f, 0.0f, 0.0f, 1, 4.0f, 0.0f, 0.0f, 500u + i * 10u) ==
+               SC_IMU_EVENT_NONE);
     }
     assert(sc_imu_update(&state, 0, 0.0f, 0.0f, 0.0f, 1, 4.0f, 0.0f, 0.0f, 540u) == SC_IMU_EVENT_SHAKE);
 }
 
 static void test_imu_posture(void) {
     struct sc_imu_state state;
-    const float poses[5][3] = {
-        {0.0f, 0.0f, -9.8f},
-        {0.0f, 0.0f, 9.8f},
-        {9.8f, 0.0f, 0.0f},
-        {-9.8f, 0.0f, 0.0f},
-        {0.0f, -9.8f, 0.0f}
-    };
-    const uint32_t expected[5] = {
-        SC_IMU_EVENT_FALLEN_FORWARD,
-        SC_IMU_EVENT_FALLEN_BACKWARD,
-        SC_IMU_EVENT_FALLEN_LEFT,
-        SC_IMU_EVENT_FALLEN_RIGHT,
-        SC_IMU_EVENT_UPSIDE_DOWN
-    };
+    const float poses[5][3] = {{0.0f, 0.0f, -9.8f},
+                               {0.0f, 0.0f, 9.8f},
+                               {9.8f, 0.0f, 0.0f},
+                               {-9.8f, 0.0f, 0.0f},
+                               {0.0f, -9.8f, 0.0f}};
+    const uint32_t expected[5] = {SC_IMU_EVENT_FALLEN_FORWARD, SC_IMU_EVENT_FALLEN_BACKWARD,
+                                  SC_IMU_EVENT_FALLEN_LEFT, SC_IMU_EVENT_FALLEN_RIGHT,
+                                  SC_IMU_EVENT_UPSIDE_DOWN};
     uint32_t ticks = 0;
     uint32_t i;
 
     sc_imu_init(&state, NULL);
     for (i = 0; i < 5; ++i) {
-        assert(sc_imu_update(&state, 1, poses[i][0], poses[i][1], poses[i][2], 0, 0.0f, 0.0f, 0.0f, ++ticks) == SC_IMU_EVENT_NONE);
-        assert(sc_imu_update(&state, 1, poses[i][0], poses[i][1], poses[i][2], 0, 0.0f, 0.0f, 0.0f, ++ticks) == SC_IMU_EVENT_NONE);
-        assert(sc_imu_update(&state, 1, poses[i][0], poses[i][1], poses[i][2], 0, 0.0f, 0.0f, 0.0f, ++ticks) == expected[i]);
-        assert(sc_imu_update(&state, 1, poses[i][0], poses[i][1], poses[i][2], 0, 0.0f, 0.0f, 0.0f, ++ticks) == SC_IMU_EVENT_NONE);
+        ++ticks;
+        assert(sc_imu_update(&state, 1, poses[i][0], poses[i][1], poses[i][2], 0, 0.0f, 0.0f, 0.0f, ticks) ==
+               SC_IMU_EVENT_NONE);
+        ++ticks;
+        assert(sc_imu_update(&state, 1, poses[i][0], poses[i][1], poses[i][2], 0, 0.0f, 0.0f, 0.0f, ticks) ==
+               SC_IMU_EVENT_NONE);
+        ++ticks;
+        assert(sc_imu_update(&state, 1, poses[i][0], poses[i][1], poses[i][2], 0, 0.0f, 0.0f, 0.0f, ticks) ==
+               expected[i]);
+        ++ticks;
+        assert(sc_imu_update(&state, 1, poses[i][0], poses[i][1], poses[i][2], 0, 0.0f, 0.0f, 0.0f, ticks) ==
+               SC_IMU_EVENT_NONE);
     }
 
     /* Returning upright emits NONE, then fallenLeft emits again */
     for (i = 0; i < 3; ++i) {
-        assert(sc_imu_update(&state, 1, 0.0f, 9.8f, 0.0f, 0, 0.0f, 0.0f, 0.0f, ++ticks) == SC_IMU_EVENT_NONE);
+        ++ticks;
+        assert(sc_imu_update(&state, 1, 0.0f, 9.8f, 0.0f, 0, 0.0f, 0.0f, 0.0f, ticks) == SC_IMU_EVENT_NONE);
     }
-    assert(sc_imu_update(&state, 1, 9.8f, 0.0f, 0.0f, 0, 0.0f, 0.0f, 0.0f, ++ticks) == SC_IMU_EVENT_NONE);
-    assert(sc_imu_update(&state, 1, 9.8f, 0.0f, 0.0f, 0, 0.0f, 0.0f, 0.0f, ++ticks) == SC_IMU_EVENT_NONE);
-    assert(sc_imu_update(&state, 1, 9.8f, 0.0f, 0.0f, 0, 0.0f, 0.0f, 0.0f, ++ticks) == SC_IMU_EVENT_FALLEN_LEFT);
+    ++ticks;
+    assert(sc_imu_update(&state, 1, 9.8f, 0.0f, 0.0f, 0, 0.0f, 0.0f, 0.0f, ticks) == SC_IMU_EVENT_NONE);
+    ++ticks;
+    assert(sc_imu_update(&state, 1, 9.8f, 0.0f, 0.0f, 0, 0.0f, 0.0f, 0.0f, ticks) == SC_IMU_EVENT_NONE);
+    ++ticks;
+    assert(sc_imu_update(&state, 1, 9.8f, 0.0f, 0.0f, 0, 0.0f, 0.0f, 0.0f, ticks) ==
+           SC_IMU_EVENT_FALLEN_LEFT);
 }
 
 int main(void) {

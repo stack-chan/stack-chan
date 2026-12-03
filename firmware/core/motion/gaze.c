@@ -1,6 +1,6 @@
 #include "gaze.h"
+#include "../include/stackchan/c_zero.h"
 #include <math.h>
-#include <string.h>
 
 struct sc_gaze_rotation sc_gaze_angle(struct sc_gaze_point p) {
     struct sc_gaze_rotation r;
@@ -26,13 +26,15 @@ struct sc_gaze_point sc_gaze_relative(struct sc_gaze_point p, struct sc_gaze_rot
 void sc_gaze_init(struct sc_gaze_state* s) {
     if (!s)
         return;
-    memset(s, 0, sizeof(*s));
+    const struct sc_gaze_state empty = SC_ZERO_INIT;
+    *s = empty;
 }
 
 void sc_gaze_reset(struct sc_gaze_state* s) {
     if (!s)
         return;
-    memset(s, 0, sizeof(*s));
+    const struct sc_gaze_state empty = SC_ZERO_INIT;
+    *s = empty;
 }
 
 int sc_gaze_set_target(struct sc_gaze_state* s, struct sc_gaze_point p) {
@@ -89,20 +91,16 @@ void sc_gaze_end_temporary(struct sc_gaze_state* s) {
     s->temporary_superseded = 0u;
 }
 
-void sc_gaze_step(
-    struct sc_gaze_state* s,
-    int64_t now_ms,
-    int has_body_pose,
-    struct sc_gaze_rotation body_pose,
-    uint32_t travel_ms,
-    struct sc_gaze_step_out* out) {
+void sc_gaze_step(struct sc_gaze_state* s, int64_t now_ms, int has_body_pose,
+                  struct sc_gaze_rotation body_pose, uint32_t travel_ms, struct sc_gaze_step_out* out) {
     const double threshold = 3.14159265358979323846 / 6.0;
     int64_t next_at;
     int64_t delay;
 
     if (!out)
         return;
-    memset(out, 0, sizeof(*out));
+    const struct sc_gaze_step_out empty = SC_ZERO_INIT;
+    *out = empty;
     out->next_delay_ms = -1;
     if (!s)
         return;

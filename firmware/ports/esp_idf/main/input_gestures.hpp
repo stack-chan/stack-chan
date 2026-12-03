@@ -5,7 +5,8 @@
 namespace stackchan::input {
 class PanelRecognizer {
     sc_panel_state state_{};
-public:
+
+  public:
     PanelRecognizer() { sc_panel_init(&state_, nullptr); }
     void reset() { sc_panel_reset(&state_); }
     sc_input_event update(const sc_panel_sample& sample, uint32_t ticks) {
@@ -13,7 +14,8 @@ public:
         const int32_t center = sample.count > 1 ? sample.channels[1] : 0;
         const int32_t right = sample.count > 2 ? sample.channels[2] : 0;
         const sc_panel_event ev = sc_panel_update(&state_, left, center, right, ticks);
-        if (ev.code == SC_PANEL_EVENT_NONE) return {};
+        if (ev.code == SC_PANEL_EVENT_NONE)
+            return {};
         sc_input_event out{};
         out.kind = SC_TOUCH_PANEL;
         out.ticks = ticks;
@@ -47,12 +49,14 @@ public:
 
 class MotionRecognizer {
     sc_imu_state state_{};
-public:
+
+  public:
     MotionRecognizer() { sc_imu_init(&state_, nullptr); }
     void reset() { sc_imu_reset(&state_); }
     sc_input_event update(float x, float y, float z, uint32_t ticks) {
         const uint32_t code = sc_imu_update(&state_, 1, x, y, z, 0, 0.0f, 0.0f, 0.0f, ticks);
-        if (code == SC_IMU_EVENT_NONE) return {};
+        if (code == SC_IMU_EVENT_NONE)
+            return {};
         sc_input_event out{};
         out.kind = SC_IMU;
         out.ticks = ticks;
@@ -81,4 +85,4 @@ public:
         return out;
     }
 };
-}
+} // namespace stackchan::input

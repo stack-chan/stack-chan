@@ -1,6 +1,6 @@
 #include "scene.h"
+#include "../include/stackchan/c_zero.h"
 #include <math.h>
-#include <string.h>
 
 static const float SC_PI = 3.14159265358979323846f;
 static const float SC_TWO_PI = 6.28318530717958647692f;
@@ -38,13 +38,7 @@ static float sc_shortest_hue_delta(float from_deg, float to_deg) {
     return d;
 }
 
-void sc_hsv_to_rgb(
-    float hue_deg,
-    float sat,
-    float val,
-    uint8_t* r,
-    uint8_t* g,
-    uint8_t* b) {
+void sc_hsv_to_rgb(float hue_deg, float sat, float val, uint8_t* r, uint8_t* g, uint8_t* b) {
     float h = isfinite(hue_deg) ? sc_wrap_deg360(hue_deg) : 0.0f;
     float s = isfinite(sat) ? sc_clamp01(sat) : 0.0f;
     float v = isfinite(val) ? sc_clamp01(val) : 0.0f;
@@ -91,27 +85,27 @@ static float sc_eval_curve(uint8_t curve, float u) {
         return 1.0f;
 
     switch (curve) {
-        case SC_CURVE_STEP:
-            return 1.0f;
-        case SC_CURVE_LINEAR:
-        case SC_CURVE_NATIVE:
-            return u;
-        case SC_CURVE_QUAD_OUT: {
-            float inv = 1.0f - u;
-            return 1.0f - inv * inv;
-        }
-        case SC_CURVE_COSINE_IN_OUT:
-            return 0.5f * (1.0f - cosf(SC_PI * u));
-        default:
-            return u;
+    case SC_CURVE_STEP:
+        return 1.0f;
+    case SC_CURVE_LINEAR:
+    case SC_CURVE_NATIVE:
+        return u;
+    case SC_CURVE_QUAD_OUT: {
+        float inv = 1.0f - u;
+        return 1.0f - inv * inv;
+    }
+    case SC_CURVE_COSINE_IN_OUT:
+        return 0.5f * (1.0f - cosf(SC_PI * u));
+    default:
+        return u;
     }
 }
 
 static int sc_validate_desc(const struct sc_scene_desc* desc, uint32_t* out_track_mask) {
-    uint8_t has_prev[SC_SCENE_MAX_TRACKS];
-    uint8_t prev_inf[SC_SCENE_MAX_TRACKS];
-    uint8_t prev_zero_dur[SC_SCENE_MAX_TRACKS];
-    uint64_t prev_end[SC_SCENE_MAX_TRACKS];
+    uint8_t has_prev[SC_SCENE_MAX_TRACKS] = SC_ZERO_INIT;
+    uint8_t prev_inf[SC_SCENE_MAX_TRACKS] = SC_ZERO_INIT;
+    uint8_t prev_zero_dur[SC_SCENE_MAX_TRACKS] = SC_ZERO_INIT;
+    uint64_t prev_end[SC_SCENE_MAX_TRACKS] = SC_ZERO_INIT;
     uint32_t track_mask = 0u;
     uint8_t i;
 
@@ -129,11 +123,6 @@ static int sc_validate_desc(const struct sc_scene_desc* desc, uint32_t* out_trac
         return 0;
     if (desc->loop && desc->duration_ms == 0u)
         return 0;
-
-    memset(has_prev, 0, sizeof(has_prev));
-    memset(prev_inf, 0, sizeof(prev_inf));
-    memset(prev_zero_dur, 0, sizeof(prev_zero_dur));
-    memset(prev_end, 0, sizeof(prev_end));
 
     for (i = 0u; i < desc->segment_count; ++i) {
         const struct sc_track_segment* seg = &desc->segments[i];
@@ -181,8 +170,7 @@ static int sc_validate_desc(const struct sc_scene_desc* desc, uint32_t* out_trac
             return 0;
         if (i > 0u && step->offset_ms < desc->light_steps[i - 1u].offset_ms)
             return 0;
-        if ((step->pattern == SC_LIGHT_BLINK ||
-             step->pattern == SC_LIGHT_BREATH ||
+        if ((step->pattern == SC_LIGHT_BLINK || step->pattern == SC_LIGHT_BREATH ||
              step->pattern == SC_LIGHT_RAINBOW) &&
             step->period_ms == 0u) {
             return 0;
@@ -206,21 +194,20 @@ static void sc_init_tracks(struct sc_scene_engine* engine) {
 void sc_scene_init(struct sc_scene_engine* engine) {
     if (!engine)
         return;
-    memset(engine, 0, sizeof(*engine));
+    const struct sc_scene_engine empty = SC_ZERO_INIT;
+    *engine = empty;
     sc_init_tracks(engine);
 }
 
 void sc_scene_reset(struct sc_scene_engine* engine) {
     if (!engine)
         return;
-    memset(engine, 0, sizeof(*engine));
+    const struct sc_scene_engine empty = SC_ZERO_INIT;
+    *engine = empty;
     sc_init_tracks(engine);
 }
 
-uint32_t sc_scene_start(
-    struct sc_scene_engine* engine,
-    const struct sc_scene_desc* desc,
-    int64_t now_ms) {
+uint32_t sc_scene_start(struct sc_scene_engine* engine, const struct sc_scene_desc* desc, int64_t now_ms) {
     uint32_t track_mask = 0u;
     int free_idx = -1;
     int evict_idx = -1;
@@ -252,8 +239,7 @@ uint32_t sc_scene_start(
     if (desc->policy == SC_POLICY_REPLACE) {
         for (i = 0; i < SC_SCENE_MAX_ACTIVE; ++i) {
             struct sc_scene_slot* s = &engine->slots[i];
-            if (s->active &&
-                s->desc.lane == desc->lane &&
+            if (s->active && s->desc.lane == desc->lane &&
                 (s->desc.resource_mask & desc->resource_mask) != 0u) {
                 s->active = 0u;
                 if (free_idx < 0)
@@ -268,7 +254,8 @@ uint32_t sc_scene_start(
     engine->next_scene_id = id;
 
     slot = &engine->slots[free_idx];
-    memset(slot, 0, sizeof(*slot));
+    const struct sc_scene_slot empty = SC_ZERO_INIT;
+    *slot = empty;
     slot->active = 1u;
     slot->has_stepped = 0u;
     slot->scene_id = id;
@@ -307,11 +294,8 @@ uint32_t sc_scene_cancel_owner(struct sc_scene_engine* engine, uint32_t owner_id
     return count;
 }
 
-static void sc_emit_events_range(
-    const struct sc_scene_desc* desc,
-    int64_t lo_exclusive,
-    int64_t hi_inclusive,
-    struct sc_scene_step_out* out) {
+static void sc_emit_events_range(const struct sc_scene_desc* desc, int64_t lo_exclusive, int64_t hi_inclusive,
+                                 struct sc_scene_step_out* out) {
     uint8_t i;
     for (i = 0u; i < desc->event_count; ++i) {
         int64_t off = (int64_t)desc->events[i].offset_ms;
@@ -323,10 +307,7 @@ static void sc_emit_events_range(
     }
 }
 
-static int sc_find_active_segment(
-    const struct sc_scene_desc* desc,
-    uint16_t track_id,
-    uint64_t elapsed_ms) {
+static int sc_find_active_segment(const struct sc_scene_desc* desc, uint16_t track_id, uint64_t elapsed_ms) {
     int found = -1;
     uint8_t i;
     for (i = 0u; i < desc->segment_count; ++i) {
@@ -341,11 +322,8 @@ static int sc_find_active_segment(
     return found;
 }
 
-static float sc_eval_segment_pos(
-    const struct sc_track_segment* seg,
-    float start_pos,
-    float target_pos,
-    uint64_t elapsed_ms) {
+static float sc_eval_segment_pos(const struct sc_track_segment* seg, float start_pos, float target_pos,
+                                 uint64_t elapsed_ms) {
     uint64_t seg_start = (uint64_t)seg->offset_ms;
     float u;
     float k;
@@ -363,9 +341,7 @@ static float sc_eval_segment_pos(
     return start_pos + (target_pos - start_pos) * k;
 }
 
-static int sc_find_active_light_step(
-    const struct sc_scene_desc* desc,
-    uint64_t elapsed_ms) {
+static int sc_find_active_light_step(const struct sc_scene_desc* desc, uint64_t elapsed_ms) {
     int found = -1;
     uint8_t i;
     for (i = 0u; i < desc->light_step_count; ++i) {
@@ -377,13 +353,8 @@ static int sc_find_active_light_step(
     return found;
 }
 
-static void sc_eval_light_step(
-    const struct sc_light_step* step,
-    const struct sc_light_state* ls,
-    uint64_t elapsed_ms,
-    float* out_h,
-    float* out_s,
-    float* out_v) {
+static void sc_eval_light_step(const struct sc_light_step* step, const struct sc_light_state* ls,
+                               uint64_t elapsed_ms, float* out_h, float* out_s, float* out_v) {
     uint64_t step_start = (uint64_t)step->offset_ms;
     uint64_t step_el = (elapsed_ms >= step_start) ? (elapsed_ms - step_start) : 0u;
     float h = 0.0f;
@@ -391,53 +362,53 @@ static void sc_eval_light_step(
     float v = 0.0f;
 
     switch (step->pattern) {
-        case SC_LIGHT_OFF:
-            break;
-        case SC_LIGHT_SOLID:
-            h = sc_wrap_deg360(step->hue_deg);
-            s = sc_clamp01(step->sat);
-            v = sc_clamp01(step->val);
-            break;
-        case SC_LIGHT_BLINK: {
-            uint64_t period = (uint64_t)step->period_ms;
-            uint64_t phase_ms = step_el % period;
-            h = sc_wrap_deg360(step->hue_deg);
-            s = sc_clamp01(step->sat);
-            v = (phase_ms * 2u < period) ? sc_clamp01(step->val) : 0.0f;
-            break;
-        }
-        case SC_LIGHT_BREATH: {
-            uint64_t period = (uint64_t)step->period_ms;
-            float phase = (float)(step_el % period) / (float)period;
-            float factor = 0.5f - 0.5f * cosf(SC_TWO_PI * phase);
-            h = sc_wrap_deg360(step->hue_deg);
-            s = sc_clamp01(step->sat);
-            v = sc_clamp01(step->val) * sc_clamp01(factor);
-            break;
-        }
-        case SC_LIGHT_RAINBOW: {
-            uint64_t period = (uint64_t)step->period_ms;
-            float phase = (float)(step_el % period) / (float)period;
-            h = sc_wrap_deg360(step->hue_deg + 360.0f * phase);
-            s = sc_clamp01(step->sat);
-            v = sc_clamp01(step->val);
-            break;
-        }
-        case SC_LIGHT_FADE: {
-            float u;
-            float k;
-            if (step->duration_ms == 0u || step_el >= (uint64_t)step->duration_ms)
-                u = 1.0f;
-            else
-                u = (float)step_el / (float)step->duration_ms;
-            k = sc_eval_curve(step->curve, u);
-            h = sc_wrap_deg360(ls->fade_start_hue + ls->fade_delta_hue * k);
-            s = sc_clamp01(ls->fade_start_sat + (ls->fade_target_sat - ls->fade_start_sat) * k);
-            v = sc_clamp01(ls->fade_start_val + (ls->fade_target_val - ls->fade_start_val) * k);
-            break;
-        }
-        default:
-            break;
+    case SC_LIGHT_OFF:
+        break;
+    case SC_LIGHT_SOLID:
+        h = sc_wrap_deg360(step->hue_deg);
+        s = sc_clamp01(step->sat);
+        v = sc_clamp01(step->val);
+        break;
+    case SC_LIGHT_BLINK: {
+        uint64_t period = (uint64_t)step->period_ms;
+        uint64_t phase_ms = step_el % period;
+        h = sc_wrap_deg360(step->hue_deg);
+        s = sc_clamp01(step->sat);
+        v = (phase_ms * 2u < period) ? sc_clamp01(step->val) : 0.0f;
+        break;
+    }
+    case SC_LIGHT_BREATH: {
+        uint64_t period = (uint64_t)step->period_ms;
+        float phase = (float)(step_el % period) / (float)period;
+        float factor = 0.5f - 0.5f * cosf(SC_TWO_PI * phase);
+        h = sc_wrap_deg360(step->hue_deg);
+        s = sc_clamp01(step->sat);
+        v = sc_clamp01(step->val) * sc_clamp01(factor);
+        break;
+    }
+    case SC_LIGHT_RAINBOW: {
+        uint64_t period = (uint64_t)step->period_ms;
+        float phase = (float)(step_el % period) / (float)period;
+        h = sc_wrap_deg360(step->hue_deg + 360.0f * phase);
+        s = sc_clamp01(step->sat);
+        v = sc_clamp01(step->val);
+        break;
+    }
+    case SC_LIGHT_FADE: {
+        float u;
+        float k;
+        if (step->duration_ms == 0u || step_el >= (uint64_t)step->duration_ms)
+            u = 1.0f;
+        else
+            u = (float)step_el / (float)step->duration_ms;
+        k = sc_eval_curve(step->curve, u);
+        h = sc_wrap_deg360(ls->fade_start_hue + ls->fade_delta_hue * k);
+        s = sc_clamp01(ls->fade_start_sat + (ls->fade_target_sat - ls->fade_start_sat) * k);
+        v = sc_clamp01(ls->fade_start_val + (ls->fade_target_val - ls->fade_start_val) * k);
+        break;
+    }
+    default:
+        break;
     }
 
     *out_h = h;
@@ -452,20 +423,18 @@ static void sc_update_min_delay(int64_t* min_delay, int64_t candidate) {
         *min_delay = candidate;
 }
 
-void sc_scene_step(
-    struct sc_scene_engine* engine,
-    int64_t now_ms,
-    struct sc_scene_step_out* out) {
+void sc_scene_step(struct sc_scene_engine* engine, int64_t now_ms, struct sc_scene_step_out* out) {
     int i;
     uint16_t tid;
-    uint64_t slot_elapsed[SC_SCENE_MAX_ACTIVE];
-    uint32_t slot_cycle[SC_SCENE_MAX_ACTIVE];
-    uint8_t slot_started[SC_SCENE_MAX_ACTIVE];
+    uint64_t slot_elapsed[SC_SCENE_MAX_ACTIVE] = SC_ZERO_INIT;
+    uint32_t slot_cycle[SC_SCENE_MAX_ACTIVE] = SC_ZERO_INIT;
+    uint8_t slot_started[SC_SCENE_MAX_ACTIVE] = SC_ZERO_INIT;
     int64_t min_delay = -1;
 
     if (!out)
         return;
-    memset(out, 0, sizeof(*out));
+    const struct sc_scene_step_out empty = SC_ZERO_INIT;
+    *out = empty;
     out->next_delay_ms = -1;
     if (!engine)
         return;
@@ -485,9 +454,6 @@ void sc_scene_step(
     }
 
     /* 2. Advance scenes, fire discrete events, and expire finished non-looping scenes. */
-    memset(slot_elapsed, 0, sizeof(slot_elapsed));
-    memset(slot_cycle, 0, sizeof(slot_cycle));
-    memset(slot_started, 0, sizeof(slot_started));
 
     for (i = 0; i < SC_SCENE_MAX_ACTIVE; ++i) {
         struct sc_scene_slot* s = &engine->slots[i];
@@ -518,25 +484,18 @@ void sc_scene_step(
                     if (ts->owner_scene_id == s->scene_id && ts->owner_seg_idx >= 0) {
                         const struct sc_track_segment* seg = &s->desc.segments[ts->owner_seg_idx];
                         if (seg->mode != SC_TRACK_VELOCITY) {
-                            ts->pos = sc_eval_segment_pos(
-                                seg, ts->seg_start_pos, ts->seg_target_pos, (uint64_t)dur);
+                            ts->pos = sc_eval_segment_pos(seg, ts->seg_start_pos, ts->seg_target_pos,
+                                                          (uint64_t)dur);
                         }
                         ts->vel_active = 0u;
                         ts->vel = 0.0f;
                     }
                 }
-                if (engine->light.active &&
-                    engine->light.owner_scene_id == s->scene_id &&
+                if (engine->light.active && engine->light.owner_scene_id == s->scene_id &&
                     engine->light.owner_step_idx >= 0) {
-                    const struct sc_light_step* lstep =
-                        &s->desc.light_steps[engine->light.owner_step_idx];
-                    sc_eval_light_step(
-                        lstep,
-                        &engine->light,
-                        (uint64_t)dur,
-                        &engine->light.cur_hue_deg,
-                        &engine->light.cur_sat,
-                        &engine->light.cur_val);
+                    const struct sc_light_step* lstep = &s->desc.light_steps[engine->light.owner_step_idx];
+                    sc_eval_light_step(lstep, &engine->light, (uint64_t)dur, &engine->light.cur_hue_deg,
+                                       &engine->light.cur_sat, &engine->light.cur_val);
                 }
                 s->active = 0u;
                 continue;
@@ -650,8 +609,7 @@ void sc_scene_step(
                 continue;
             if ((s->track_mask & bit) == 0u)
                 continue;
-            if (win_idx < 0 ||
-                s->desc.lane > engine->slots[win_idx].desc.lane ||
+            if (win_idx < 0 || s->desc.lane > engine->slots[win_idx].desc.lane ||
                 (s->desc.lane == engine->slots[win_idx].desc.lane &&
                  s->scene_id > engine->slots[win_idx].scene_id)) {
                 win_idx = i;
@@ -686,8 +644,7 @@ void sc_scene_step(
 
             {
                 const struct sc_track_segment* seg = &win->desc.segments[seg_idx];
-                int entered = (ts->owner_scene_id != win->scene_id ||
-                               ts->owner_cycle != cyc ||
+                int entered = (ts->owner_scene_id != win->scene_id || ts->owner_cycle != cyc ||
                                ts->owner_seg_idx != (int16_t)seg_idx);
                 uint64_t seg_end = (uint64_t)seg->offset_ms + (uint64_t)seg->duration_ms;
 
@@ -695,6 +652,13 @@ void sc_scene_step(
                     float start_pos = ts->pos;
                     float target_pos = seg->value;
                     uint32_t rem_ms = 0u;
+
+                    if (ts->owner_scene_id == win->scene_id && ts->owner_cycle == cyc &&
+                        ts->owner_seg_idx >= 0) {
+                        const struct sc_track_segment* prev = &win->desc.segments[ts->owner_seg_idx];
+                        if (prev->mode != SC_TRACK_VELOCITY)
+                            start_pos = ts->pos = ts->seg_target_pos;
+                    }
 
                     if (seg->mode == SC_TRACK_POS_ABS) {
                         if (ts->was_velocity)
@@ -715,19 +679,14 @@ void sc_scene_step(
                         /* SC_TRACK_VELOCITY */
                         ts->was_velocity = 1u;
                         ts->vel_last_ms = now_ms;
-                        if (seg->duration_ms == 0u) {
-                            ts->vel = seg->value;
-                            ts->vel_active = 1u;
-                            ts->vel_end_ms = -1;
-                        } else if (el < seg_end) {
-                            ts->vel = seg->value;
-                            ts->vel_active = 1u;
-                            ts->vel_end_ms = now_ms + (int64_t)(seg_end - el);
-                        } else {
-                            ts->vel = 0.0f;
-                            ts->vel_active = 0u;
-                            ts->vel_end_ms = -1;
-                        }
+                        uint64_t end = seg->duration_ms == 0u ? UINT64_MAX : seg_end;
+                        if (!win->desc.loop && win->desc.duration_ms != 0u &&
+                            (uint64_t)win->desc.duration_ms < end)
+                            end = win->desc.duration_ms;
+                        ts->vel_active = el < end;
+                        ts->vel = ts->vel_active ? seg->value : 0.0f;
+                        ts->vel_end_ms =
+                            (ts->vel_active && end != UINT64_MAX) ? now_ms + (int64_t)(end - el) : -1;
                     }
 
                     ts->owner_scene_id = win->scene_id;
@@ -766,8 +725,7 @@ void sc_scene_step(
                         ts->vel_active = 0u;
                     }
                 } else {
-                    float pos = sc_eval_segment_pos(
-                        seg, ts->seg_start_pos, ts->seg_target_pos, el);
+                    float pos = sc_eval_segment_pos(seg, ts->seg_start_pos, ts->seg_target_pos, el);
                     ts->pos = pos;
                     out->samples[tid].value = pos;
                 }
@@ -786,8 +744,7 @@ void sc_scene_step(
                 continue;
             if ((s->desc.resource_mask & SC_RES_LIGHT) == 0u || s->desc.light_step_count == 0u)
                 continue;
-            if (light_win_idx < 0 ||
-                s->desc.lane > engine->slots[light_win_idx].desc.lane ||
+            if (light_win_idx < 0 || s->desc.lane > engine->slots[light_win_idx].desc.lane ||
                 (s->desc.lane == engine->slots[light_win_idx].desc.lane &&
                  s->scene_id > engine->slots[light_win_idx].scene_id)) {
                 light_win_idx = i;
@@ -818,9 +775,7 @@ void sc_scene_step(
                 ls->owner_step_idx = -1;
             } else {
                 const struct sc_light_step* step = &win->desc.light_steps[step_idx];
-                int entered = (!ls->active ||
-                               ls->owner_scene_id != win->scene_id ||
-                               ls->owner_cycle != cyc ||
+                int entered = (!ls->active || ls->owner_scene_id != win->scene_id || ls->owner_cycle != cyc ||
                                ls->owner_step_idx != (int16_t)step_idx);
                 uint32_t rem_ms = 0u;
                 float h = 0.0f;

@@ -1,7 +1,7 @@
+#include "../../include/stackchan/c_zero.h"
 #include "../scene.h"
 #include <assert.h>
 #include <math.h>
-#include <string.h>
 
 static const float PI_F = 3.14159265358979323846f;
 
@@ -9,14 +9,9 @@ static int near_f(float a, float b, float eps) {
     return fabsf(a - b) <= eps;
 }
 
-static struct sc_scene_desc make_desc(
-    uint32_t owner_id,
-    uint32_t resource_mask,
-    uint32_t duration_ms,
-    uint8_t lane,
-    uint8_t policy) {
-    struct sc_scene_desc d;
-    memset(&d, 0, sizeof(d));
+static struct sc_scene_desc make_desc(uint32_t owner_id, uint32_t resource_mask, uint32_t duration_ms,
+                                      uint8_t lane, uint8_t policy) {
+    struct sc_scene_desc d = SC_ZERO_INIT;
     d.owner_id = owner_id;
     d.resource_mask = resource_mask;
     d.duration_ms = duration_ms;
@@ -25,14 +20,8 @@ static struct sc_scene_desc make_desc(
     return d;
 }
 
-static void add_seg(
-    struct sc_scene_desc* d,
-    uint16_t track_id,
-    uint32_t offset_ms,
-    uint32_t duration_ms,
-    uint8_t mode,
-    uint8_t curve,
-    float value) {
+static void add_seg(struct sc_scene_desc* d, uint16_t track_id, uint32_t offset_ms, uint32_t duration_ms,
+                    uint8_t mode, uint8_t curve, float value) {
     struct sc_track_segment* s = &d->segments[d->segment_count++];
     s->track_id = track_id;
     s->offset_ms = offset_ms;
@@ -42,28 +31,15 @@ static void add_seg(
     s->value = value;
 }
 
-static void add_event(
-    struct sc_scene_desc* d,
-    uint32_t offset_ms,
-    uint16_t kind,
-    int32_t payload) {
+static void add_event(struct sc_scene_desc* d, uint32_t offset_ms, uint16_t kind, int32_t payload) {
     struct sc_scene_event* e = &d->events[d->event_count++];
     e->offset_ms = offset_ms;
     e->kind = kind;
     e->payload = payload;
 }
 
-static void add_light(
-    struct sc_scene_desc* d,
-    uint32_t offset_ms,
-    uint32_t duration_ms,
-    uint32_t period_ms,
-    uint8_t pattern,
-    uint8_t curve,
-    uint8_t hue_mode,
-    float hue_deg,
-    float sat,
-    float val) {
+static void add_light(struct sc_scene_desc* d, uint32_t offset_ms, uint32_t duration_ms, uint32_t period_ms,
+                      uint8_t pattern, uint8_t curve, uint8_t hue_mode, float hue_deg, float sat, float val) {
     struct sc_light_step* l = &d->light_steps[d->light_step_count++];
     l->offset_ms = offset_ms;
     l->duration_ms = duration_ms;
@@ -681,7 +657,52 @@ static void test_light_preemption_and_restoration(void) {
     assert(out.light.active == 0u && out.light.changed == 0u);
 }
 
+static void test_position_boundary_is_independent_of_sampling(void) {
+    const int schedules[] = {0, 500, 999};
+    for (unsigned i = 0; i < sizeof(schedules) / sizeof(schedules[0]); ++i) {
+        struct sc_scene_engine eng;
+        struct sc_scene_step_out out;
+        struct sc_scene_desc d = make_desc(1u, SC_RES_NECK, 2500u, SC_LANE_IDLE, SC_POLICY_REPLACE);
+        sc_scene_init(&eng);
+        add_seg(&d, 0u, 0u, 1000u, SC_TRACK_POS_ABS, SC_CURVE_LINEAR, 1.0f);
+        add_seg(&d, 0u, 1000u, 1000u, SC_TRACK_POS_REL, SC_CURVE_LINEAR, 1.0f);
+        assert(sc_scene_start(&eng, &d, 0) != 0u);
+        sc_scene_step(&eng, 0, &out);
+        if (schedules[i] != 0)
+            sc_scene_step(&eng, schedules[i], &out);
+        sc_scene_step(&eng, 1250, &out);
+        assert(out.cmd_count == 1u && out.cmds[0].remaining_ms == 750u);
+        assert(near_f(out.cmds[0].value, 2.0f, .0001f));
+        assert(near_f(out.samples[0].value, 1.25f, .0001f));
+    }
+}
+
+static void test_velocity_stops_at_scene_or_segment_end(void) {
+    const uint32_t durations[] = {0u, 2000u, 700u};
+    const float end_positions[] = {1.0f, 1.0f, .7f};
+    for (unsigned i = 0; i < sizeof(durations) / sizeof(durations[0]); ++i) {
+        struct sc_scene_engine eng;
+        struct sc_scene_step_out out;
+        struct sc_scene_desc move = make_desc(1u, SC_RES_NECK, 1000u, SC_LANE_IDLE, SC_POLICY_REPLACE);
+        struct sc_scene_desc probe = make_desc(2u, SC_RES_NECK, 1000u, SC_LANE_IDLE, SC_POLICY_REPLACE);
+        sc_scene_init(&eng);
+        add_seg(&move, 0u, 0u, durations[i], SC_TRACK_VELOCITY, SC_CURVE_LINEAR, 1.0f);
+        assert(sc_scene_start(&eng, &move, 0) != 0u);
+        sc_scene_step(&eng, 0, &out);
+        sc_scene_step(&eng, 1500, &out);
+        assert(out.samples[0].active == 0u);
+        add_seg(&probe, 0u, 0u, 500u, SC_TRACK_POS_REL, SC_CURVE_LINEAR, .5f);
+        assert(sc_scene_start(&eng, &probe, 1500) != 0u);
+        sc_scene_step(&eng, 1500, &out);
+        assert(out.cmd_count == 1u);
+        assert(near_f(out.samples[0].value, end_positions[i], .0001f));
+        assert(near_f(out.cmds[0].value, end_positions[i] + .5f, .0001f));
+    }
+}
+
 int main(void) {
+    test_position_boundary_is_independent_of_sampling();
+    test_velocity_stops_at_scene_or_segment_end();
     test_validation();
     test_lanes_partial_override_and_restoration();
     test_policy_replace_vs_reject_and_cancel();

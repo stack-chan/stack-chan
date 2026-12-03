@@ -57,5 +57,6 @@ export const { onContextCreated, onClose } = defineMod({
       })
     }
     scope.own(async () => report(await scene.stop()))
+    trace('[scene-demo] ready\n')
   },
 })

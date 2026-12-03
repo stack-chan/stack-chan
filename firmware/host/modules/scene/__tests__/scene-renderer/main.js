@@ -52,6 +52,11 @@ const runtime = createRuntimeScene({
 
 async function verify() {
   view.behavior.addEffect(external)
+  const faceOnly = runtime.create({ expression: Emotion.HAPPY }).value
+  assert((await faceOnly.play()).ok, 'visual Scene plays without neck support')
+  equal(neckLease, 0, 'visual Scene never takes temporary torque')
+  equal(neckUpdates, 0, 'visual Scene never sends a neck command')
+  assert((await faceOnly.stop()).ok, 'visual Scene releases its expression')
   const result = runtime.create({
     durationMs: 1000,
     cues: [

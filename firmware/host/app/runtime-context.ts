@@ -27,7 +27,9 @@ import { type RuntimeCameraConstructorParam, StackchanRuntimeCamera } from 'runt
 import { type RuntimeInputConstructorParam, StackchanRuntimeInput } from 'runtime-input'
 import { type RuntimeLightingConstructorParam, StackchanRuntimeLighting } from 'runtime-lighting'
 import { StackchanRuntimeUI } from 'runtime-ui'
+import { createRuntimeScene } from 'scene-runtime'
 import { type ScreenChangeListener, ScreenKind } from 'screen-coordinator'
+import type { SceneFactory } from 'stackchan/scene'
 import { err, fromMaybe, fromPromise, ok, type Result } from 'stackchan-result'
 import { type Maybe, type Pose, type Vector3, waitForCompletion } from 'stackchan-util'
 import Timer from 'timer'
@@ -94,6 +96,7 @@ export class StackchanRuntimeContext implements StackchanContext {
   #localPeerSessions = new Set<LocalPeerSession>()
   #motionCapability: MotionCapability
   #motionController: MotionController
+  #sceneRuntime: ReturnType<typeof createRuntimeScene>
   #paused: boolean
   #faceForeground: boolean
   #realtimePerformance?: ReturnType<typeof createRealtimePerformanceScope>
@@ -119,6 +122,11 @@ export class StackchanRuntimeContext implements StackchanContext {
       getGazePoint: () => this.#motionController.gazePoint,
       isPaused: () => this.#paused || !this.#faceForeground,
       onFaceMotionChanged: () => this.#syncFaceUpdateTimer(),
+    })
+    this.#sceneRuntime = createRuntimeScene({
+      getOverlayPort: () => this.#uiRuntime.ui,
+      openSceneExpression: () => this.#uiRuntime.openSceneExpression(),
+      withTemporaryTorque: (move, done, options) => this.#motionController.withTemporaryTorque(move, done, options),
     })
     this.#audioRuntime = new StackchanRuntimeAudio(params, {
       getVoiceSpeaker: () => this.#audioCapability.speaker,
@@ -151,6 +159,10 @@ export class StackchanRuntimeContext implements StackchanContext {
 
   get motion(): MotionCapability {
     return this.#motionCapability
+  }
+
+  get scene(): SceneFactory {
+    return this.#sceneRuntime
   }
 
   get audio(): AudioCapability {
@@ -807,6 +819,12 @@ export class StackchanRuntimeContext implements StackchanContext {
     try {
       ;(this.#uiRuntime.ui as HostControllerUI).exitMiniApp?.()
       this.#uiRuntime.ui.showFace()
+    } catch (error) {
+      rememberCloseError(error)
+    }
+    try {
+      const result = await this.#sceneRuntime.close()
+      if (result.ok === false) rememberCloseError(new Error(result.error.kind))
     } catch (error) {
       rememberCloseError(error)
     }

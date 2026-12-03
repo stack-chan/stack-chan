@@ -58,6 +58,8 @@ export function onContextCreated(robot) {
     afterWake(coordinator.disable())
   }
   let changingMute = false
+  let liveConnected = false
+  let lastMouthUpdate = -Infinity
   let lastMouth = 0
   let releaseFacePause
   function updateMouth(value) {
@@ -77,7 +79,11 @@ export function onContextCreated(robot) {
         microphone,
         speaker,
         onEvent(event) {
-          if (event.type === 'output.level') updateMouth(Math.min(10, Math.round((event.value * 32768) / 200)) / 10)
+          if (event.type !== 'output.level' || !liveConnected) return
+          const now = Date.now()
+          if (event.value !== 0 && now - lastMouthUpdate < 100) return
+          lastMouthUpdate = event.value === 0 ? -Infinity : now
+          updateMouth(Math.min(10, Math.round((event.value * 32768) / 200)) / 10)
         },
         mediaBudget: { maxBufferedBytes: 128 * 1024, maxBufferedMs: 1000 },
       }),
@@ -87,7 +93,11 @@ export function onContextCreated(robot) {
     reactions: settings.decisionsReactions === true ? createDecisionsReactions(robot, wait) : undefined,
     onState(state) {
       const active = ['connecting', 'connected', 'closing'].includes(state)
-      if (state !== 'connected') updateMouth(0)
+      liveConnected = state === 'connected'
+      if (!liveConnected) {
+        lastMouthUpdate = -Infinity
+        updateMouth(0)
+      }
       try {
         if (active) releaseFacePause ??= robot.ui.pauseFaceMotion?.()
         else if (releaseFacePause) {

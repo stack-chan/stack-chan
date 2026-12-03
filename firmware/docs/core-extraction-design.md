@@ -68,7 +68,11 @@
 - **二重出力ビュー（Sample / Segment）とゼロドリフト時刻。** `sc_scene_step()` は 1 回の呼び出しで `struct sc_scene_step_out` に両ビューを返す。
   - **Sample ビュー（`samples[SC_SCENE_MAX_TRACKS]`）**: 現在時刻 `now_ms` における各トラックの即時評価値（描画・毎ティック制御向け。`SC_CURVE_NATIVE` は線形評価）。
   - **Segment ビュー（`cmds[]`）**: セグメント突入時および上位レーン終了による所有権復帰時にのみ 1 回発行するコマンド（サーボドライバ・ネイティブ補間向け）。`remaining_ms = end_ms - elapsed_ms` を絶対経過時刻から算出するため累積ドリフトが生じない。
-  - **イベント駆動スケジューリング（`next_delay_ms`）**: 次のセグメント境界・イベント発火・Scene 終了／ループ折り返しまでの最短ミリ秒（予定なし時は `-1`）を返す。
+  - **イベント駆動スケジューリング（`next_delay_ms`）**: 次のセグメント境界・イベント発火・ライトステップ開始／フェード終了・Scene 終了／ループ折り返しまでの最短ミリ秒（予定なし時は `-1`）を返す。
+- **LED 発光チャンネル（`struct sc_light_step`・`enum sc_light_pattern`・`enum sc_hue_mode`・`struct sc_light_output`）。** `SC_RES_LIGHT` を要求する Scene は最大 `SC_SCENE_MAX_LIGHT_STEPS`（8）件の単調増加な `light_steps[]` を持てる。
+  - **発光パターン（`enum sc_light_pattern`）**: `SC_LIGHT_OFF`（消灯）、`SC_LIGHT_SOLID`（単色点灯）、`SC_LIGHT_BLINK`（`period_ms` 前半点灯・後半消灯）、`SC_LIGHT_BREATH`（`0.5 - 0.5 * cos(2π * phase)` による呼吸変調）、`SC_LIGHT_RAINBOW`（`period_ms` で色相環を連続回転）、`SC_LIGHT_FADE`（直前の評価 HSV から目標 `(hue_deg, sat, val)` へ `duration_ms` と `curve` で連続補間。直前が消灯・非アクティブ時は `(target_hue, target_sat, 0)` を起点とし、誤色相のちらつきを防ぐ）。
+  - **色相補間モード（`enum sc_hue_mode`）**: `SC_HUE_SHORTEST`（360° 色相環上の最短弧、例: `350° → 10°` は `0°` 経由）と `SC_HUE_DIRECT`（アンラップ直線補間、例: `0° → 720°` で色相環を 2 周掃引）。
+  - **出力とバス抑制（`struct sc_light_output`・`sc_hsv_to_rgb()`）**: 最高優先度レーンの `SC_RES_LIGHT` 所有 Scene が LED チャンネルを勝ち取り、`active`・`changed`・`pattern`・`scene_id`・`period_ms`・`remaining_ms` と毎ステップ最新評価した HSV／RGB（`r`, `g`, `b`）を返す。`changed` は勝者 `scene_id`・ステップ切替・点灯⇔消灯遷移時のみ `1` となるため、I2C パターンドライバ（PY32 等）の冗長送信を抑えつつ、WS2812B 等の毎フレーム色更新も同時に満たす。
 
 ## 4. 顔の AVDS 統一計画
 

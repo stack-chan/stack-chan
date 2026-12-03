@@ -10,7 +10,8 @@ enum {
     SC_SCENE_MAX_TRACKS = 8,
     SC_SCENE_MAX_ACTIVE = 6,
     SC_SCENE_MAX_SEGMENTS = 16,
-    SC_SCENE_MAX_EVENTS = 8
+    SC_SCENE_MAX_EVENTS = 8,
+    SC_SCENE_MAX_LIGHT_STEPS = 8
 };
 
 enum sc_resource_bit {
@@ -47,6 +48,20 @@ enum sc_curve {
     SC_CURVE_NATIVE = 4
 };
 
+enum sc_light_pattern {
+    SC_LIGHT_OFF = 0,
+    SC_LIGHT_SOLID = 1,
+    SC_LIGHT_BLINK = 2,
+    SC_LIGHT_BREATH = 3,
+    SC_LIGHT_RAINBOW = 4,
+    SC_LIGHT_FADE = 5
+};
+
+enum sc_hue_mode {
+    SC_HUE_SHORTEST = 0,
+    SC_HUE_DIRECT = 1
+};
+
 struct sc_track_segment {
     uint16_t track_id;
     uint32_t offset_ms;
@@ -62,6 +77,18 @@ struct sc_scene_event {
     int32_t payload;
 };
 
+struct sc_light_step {
+    uint32_t offset_ms;
+    uint32_t duration_ms;
+    uint32_t period_ms;
+    uint8_t pattern;
+    uint8_t curve;
+    uint8_t hue_mode;
+    float hue_deg;
+    float sat;
+    float val;
+};
+
 struct sc_scene_desc {
     uint32_t owner_id;
     uint32_t resource_mask;
@@ -71,8 +98,10 @@ struct sc_scene_desc {
     uint8_t loop;
     uint8_t segment_count;
     uint8_t event_count;
+    uint8_t light_step_count;
     struct sc_track_segment segments[SC_SCENE_MAX_SEGMENTS];
     struct sc_scene_event events[SC_SCENE_MAX_EVENTS];
+    struct sc_light_step light_steps[SC_SCENE_MAX_LIGHT_STEPS];
 };
 
 struct sc_track_sample {
@@ -91,12 +120,28 @@ struct sc_track_cmd {
     float value;
 };
 
+struct sc_light_output {
+    uint8_t active;
+    uint8_t changed;
+    uint8_t pattern;
+    uint32_t scene_id;
+    uint32_t period_ms;
+    uint32_t remaining_ms;
+    float hue_deg;
+    float sat;
+    float val;
+    uint8_t r;
+    uint8_t g;
+    uint8_t b;
+};
+
 struct sc_scene_step_out {
     struct sc_track_sample samples[SC_SCENE_MAX_TRACKS];
     uint8_t cmd_count;
     struct sc_track_cmd cmds[SC_SCENE_MAX_TRACKS];
     uint8_t event_count;
     struct sc_scene_event events[SC_SCENE_MAX_EVENTS];
+    struct sc_light_output light;
     uint32_t active_resources;
     uint8_t exclusive_active;
     int32_t next_delay_ms;
@@ -127,11 +172,37 @@ struct sc_track_state {
     uint8_t was_velocity;
 };
 
+struct sc_light_state {
+    uint8_t active;
+    uint8_t was_off;
+    uint32_t owner_scene_id;
+    uint32_t owner_cycle;
+    int16_t owner_step_idx;
+    float cur_hue_deg;
+    float cur_sat;
+    float cur_val;
+    float fade_start_hue;
+    float fade_start_sat;
+    float fade_start_val;
+    float fade_delta_hue;
+    float fade_target_sat;
+    float fade_target_val;
+};
+
 struct sc_scene_engine {
     uint32_t next_scene_id;
     struct sc_scene_slot slots[SC_SCENE_MAX_ACTIVE];
     struct sc_track_state tracks[SC_SCENE_MAX_TRACKS];
+    struct sc_light_state light;
 };
+
+void sc_hsv_to_rgb(
+    float hue_deg,
+    float sat,
+    float val,
+    uint8_t* r,
+    uint8_t* g,
+    uint8_t* b);
 
 void sc_scene_init(struct sc_scene_engine* engine);
 void sc_scene_reset(struct sc_scene_engine* engine);

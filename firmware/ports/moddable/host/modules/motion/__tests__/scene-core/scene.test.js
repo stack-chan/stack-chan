@@ -6,6 +6,7 @@ const sceneReset = native('xs_sc_scene_reset')
 const sceneDescInit = native('xs_sc_scene_desc_init')
 const sceneDescAddSegment = native('xs_sc_scene_desc_add_segment')
 const sceneDescAddEvent = native('xs_sc_scene_desc_add_event')
+const sceneDescAddLightStep = native('xs_sc_scene_desc_add_light_step')
 const sceneStart = native('xs_sc_scene_start')
 const sceneCancel = native('xs_sc_scene_cancel')
 const sceneCancelOwner = native('xs_sc_scene_cancel_owner')
@@ -24,9 +25,18 @@ const sceneOutCmdRemainingMs = native('xs_sc_scene_out_cmd_remaining_ms')
 const sceneOutCmdValue = native('xs_sc_scene_out_cmd_value')
 const sceneOutEventKind = native('xs_sc_scene_out_event_kind')
 const sceneOutEventPayload = native('xs_sc_scene_out_event_payload')
+const sceneOutLightActive = native('xs_sc_scene_out_light_active')
+const sceneOutLightChanged = native('xs_sc_scene_out_light_changed')
+const sceneOutLightPattern = native('xs_sc_scene_out_light_pattern')
+const sceneOutLightSceneId = native('xs_sc_scene_out_light_scene_id')
+const sceneOutLightR = native('xs_sc_scene_out_light_r')
+const sceneOutLightG = native('xs_sc_scene_out_light_g')
+const sceneOutLightB = native('xs_sc_scene_out_light_b')
+const sceneOutLightHue = native('xs_sc_scene_out_light_hue')
 
 const RES_NECK = 1 << 0
 const RES_EXPRESSION = 1 << 1
+const RES_LIGHT = 1 << 4
 const LANE_IDLE = 0
 const LANE_ACTIVITY = 1
 const LANE_REACTION = 2
@@ -35,8 +45,12 @@ const POLICY_REJECT = 1
 const MODE_POS_ABS = 0
 const MODE_POS_REL = 1
 const MODE_VELOCITY = 2
+const CURVE_STEP = 0
 const CURVE_LINEAR = 1
 const CURVE_COSINE_IN_OUT = 3
+const LIGHT_SOLID = 1
+const LIGHT_FADE = 5
+const HUE_SHORTEST = 0
 
 function assert(cond, msg) {
   if (!cond) throw new Error(msg)
@@ -103,5 +117,20 @@ assert(sceneCancelOwner(eng, 1) === 1, 'cancel owner')
 assert(sceneStep(eng, out, 3300) === -1, 'idle after cancel')
 assert(sceneOutSampleActive(out, 0) === 0, 'track inactive')
 assert(sceneOutCmdValue !== undefined, 'cmd value bound')
+
+// LED hue-circle shortest fade (350 -> 10 passes through 0 red)
+sceneReset(eng)
+sceneDescInit(desc, 1, RES_LIGHT, 600, LANE_ACTIVITY, POLICY_REPLACE, 0)
+assert(sceneDescAddLightStep(desc, 0, 0, 0, LIGHT_SOLID, CURVE_STEP, HUE_SHORTEST, 350, 1, 1) === 1, 'add solid')
+assert(sceneDescAddLightStep(desc, 100, 400, 0, LIGHT_FADE, CURVE_LINEAR, HUE_SHORTEST, 10, 1, 1) === 1, 'add fade')
+const lightId = sceneStart(eng, desc, 0)
+assert(sceneStep(eng, out, 0) === 100, 'next_delay to light step')
+assert(sceneOutLightActive(out) === 1 && sceneOutLightChanged(out) === 1 && sceneOutLightSceneId(out) === lightId, 'light active')
+sceneStep(eng, out, 100)
+assert(sceneOutLightPattern(out) === LIGHT_FADE && sceneOutLightChanged(out) === 1, 'fade entered')
+sceneStep(eng, out, 300)
+assert(sceneOutLightChanged(out) === 0, 'fade steady')
+assert(Math.abs(sceneOutLightHue(out)) < 1e-2, 'hue passes through 0')
+assert(sceneOutLightR(out) === 255 && sceneOutLightG(out) === 0 && sceneOutLightB(out) === 0, 'red at midpoint')
 
 trace('ok\n')

@@ -12,6 +12,78 @@ static float sc_wrap_pi(float angle) {
     return r - SC_PI;
 }
 
+static float sc_clamp01(float x) {
+    if (x < 0.0f)
+        return 0.0f;
+    if (x > 1.0f)
+        return 1.0f;
+    return x;
+}
+
+static float sc_wrap_deg360(float deg) {
+    float r = fmodf(deg, 360.0f);
+    if (r < 0.0f)
+        r += 360.0f;
+    if (r >= 360.0f || r == 0.0f)
+        r = 0.0f;
+    return r;
+}
+
+static float sc_shortest_hue_delta(float from_deg, float to_deg) {
+    float d = fmodf(to_deg - from_deg, 360.0f);
+    if (d > 180.0f)
+        d -= 360.0f;
+    else if (d < -180.0f)
+        d += 360.0f;
+    return d;
+}
+
+void sc_hsv_to_rgb(
+    float hue_deg,
+    float sat,
+    float val,
+    uint8_t* r,
+    uint8_t* g,
+    uint8_t* b) {
+    float h = isfinite(hue_deg) ? sc_wrap_deg360(hue_deg) : 0.0f;
+    float s = isfinite(sat) ? sc_clamp01(sat) : 0.0f;
+    float v = isfinite(val) ? sc_clamp01(val) : 0.0f;
+    float c = v * s;
+    float sector = h / 60.0f;
+    float x = c * (1.0f - fabsf(fmodf(sector, 2.0f) - 1.0f));
+    float m = v - c;
+    float rf = 0.0f;
+    float gf = 0.0f;
+    float bf = 0.0f;
+
+    if (sector < 1.0f) {
+        rf = c;
+        gf = x;
+    } else if (sector < 2.0f) {
+        rf = x;
+        gf = c;
+    } else if (sector < 3.0f) {
+        gf = c;
+        bf = x;
+    } else if (sector < 4.0f) {
+        gf = x;
+        bf = c;
+    } else if (sector < 5.0f) {
+        rf = x;
+        bf = c;
+    } else {
+        rf = c;
+        bf = x;
+    }
+
+    if (r)
+        *r = (uint8_t)(sc_clamp01(rf + m) * 255.0f + 0.5f);
+    if (g)
+        *g = (uint8_t)(sc_clamp01(gf + m) * 255.0f + 0.5f);
+    if (b)
+        *b = (uint8_t)(sc_clamp01(bf + m) * 255.0f + 0.5f);
+}
+
 static float sc_eval_curve(uint8_t curve, float u) {
     if (u <= 0.0f)
         return (curve == SC_CURVE_STEP) ? 1.0f : 0.0f;
@@ -52,6 +124,8 @@ static int sc_validate_desc(const struct sc_scene_desc* desc, uint32_t* out_trac
     if (desc->segment_count > SC_SCENE_MAX_SEGMENTS)
         return 0;
     if (desc->event_count > SC_SCENE_MAX_EVENTS)
+        return 0;
+    if (desc->light_step_count > SC_SCENE_MAX_LIGHT_STEPS)
         return 0;
     if (desc->loop && desc->duration_ms == 0u)
         return 0;
@@ -95,6 +169,26 @@ static int sc_validate_desc(const struct sc_scene_desc* desc, uint32_t* out_trac
         track_mask |= (1u << tid);
     }
 
+    for (i = 0u; i < desc->light_step_count; ++i) {
+        const struct sc_light_step* step = &desc->light_steps[i];
+        if (step->pattern > SC_LIGHT_FADE)
+            return 0;
+        if (step->curve > SC_CURVE_NATIVE)
+            return 0;
+        if (step->hue_mode > SC_HUE_DIRECT)
+            return 0;
+        if (!isfinite(step->hue_deg) || !isfinite(step->sat) || !isfinite(step->val))
+            return 0;
+        if (i > 0u && step->offset_ms < desc->light_steps[i - 1u].offset_ms)
+            return 0;
+        if ((step->pattern == SC_LIGHT_BLINK ||
+             step->pattern == SC_LIGHT_BREATH ||
+             step->pattern == SC_LIGHT_RAINBOW) &&
+            step->period_ms == 0u) {
+            return 0;
+        }
+    }
+
     *out_track_mask = track_mask;
     return 1;
 }
@@ -105,6 +199,8 @@ static void sc_init_tracks(struct sc_scene_engine* engine) {
         engine->tracks[i].owner_seg_idx = -1;
         engine->tracks[i].vel_end_ms = -1;
     }
+    engine->light.was_off = 1u;
+    engine->light.owner_step_idx = -1;
 }
 
 void sc_scene_init(struct sc_scene_engine* engine) {
@@ -267,6 +363,88 @@ static float sc_eval_segment_pos(
     return start_pos + (target_pos - start_pos) * k;
 }
 
+static int sc_find_active_light_step(
+    const struct sc_scene_desc* desc,
+    uint64_t elapsed_ms) {
+    int found = -1;
+    uint8_t i;
+    for (i = 0u; i < desc->light_step_count; ++i) {
+        if ((uint64_t)desc->light_steps[i].offset_ms <= elapsed_ms)
+            found = (int)i;
+        else
+            break;
+    }
+    return found;
+}
+
+static void sc_eval_light_step(
+    const struct sc_light_step* step,
+    const struct sc_light_state* ls,
+    uint64_t elapsed_ms,
+    float* out_h,
+    float* out_s,
+    float* out_v) {
+    uint64_t step_start = (uint64_t)step->offset_ms;
+    uint64_t step_el = (elapsed_ms >= step_start) ? (elapsed_ms - step_start) : 0u;
+    float h = 0.0f;
+    float s = 0.0f;
+    float v = 0.0f;
+
+    switch (step->pattern) {
+        case SC_LIGHT_OFF:
+            break;
+        case SC_LIGHT_SOLID:
+            h = sc_wrap_deg360(step->hue_deg);
+            s = sc_clamp01(step->sat);
+            v = sc_clamp01(step->val);
+            break;
+        case SC_LIGHT_BLINK: {
+            uint64_t period = (uint64_t)step->period_ms;
+            uint64_t phase_ms = step_el % period;
+            h = sc_wrap_deg360(step->hue_deg);
+            s = sc_clamp01(step->sat);
+            v = (phase_ms * 2u < period) ? sc_clamp01(step->val) : 0.0f;
+            break;
+        }
+        case SC_LIGHT_BREATH: {
+            uint64_t period = (uint64_t)step->period_ms;
+            float phase = (float)(step_el % period) / (float)period;
+            float factor = 0.5f - 0.5f * cosf(SC_TWO_PI * phase);
+            h = sc_wrap_deg360(step->hue_deg);
+            s = sc_clamp01(step->sat);
+            v = sc_clamp01(step->val) * sc_clamp01(factor);
+            break;
+        }
+        case SC_LIGHT_RAINBOW: {
+            uint64_t period = (uint64_t)step->period_ms;
+            float phase = (float)(step_el % period) / (float)period;
+            h = sc_wrap_deg360(step->hue_deg + 360.0f * phase);
+            s = sc_clamp01(step->sat);
+            v = sc_clamp01(step->val);
+            break;
+        }
+        case SC_LIGHT_FADE: {
+            float u;
+            float k;
+            if (step->duration_ms == 0u || step_el >= (uint64_t)step->duration_ms)
+                u = 1.0f;
+            else
+                u = (float)step_el / (float)step->duration_ms;
+            k = sc_eval_curve(step->curve, u);
+            h = sc_wrap_deg360(ls->fade_start_hue + ls->fade_delta_hue * k);
+            s = sc_clamp01(ls->fade_start_sat + (ls->fade_target_sat - ls->fade_start_sat) * k);
+            v = sc_clamp01(ls->fade_start_val + (ls->fade_target_val - ls->fade_start_val) * k);
+            break;
+        }
+        default:
+            break;
+    }
+
+    *out_h = h;
+    *out_s = s;
+    *out_v = v;
+}
+
 static void sc_update_min_delay(int64_t* min_delay, int64_t candidate) {
     if (candidate <= 0)
         return;
@@ -346,6 +524,19 @@ void sc_scene_step(
                         ts->vel_active = 0u;
                         ts->vel = 0.0f;
                     }
+                }
+                if (engine->light.active &&
+                    engine->light.owner_scene_id == s->scene_id &&
+                    engine->light.owner_step_idx >= 0) {
+                    const struct sc_light_step* lstep =
+                        &s->desc.light_steps[engine->light.owner_step_idx];
+                    sc_eval_light_step(
+                        lstep,
+                        &engine->light,
+                        (uint64_t)dur,
+                        &engine->light.cur_hue_deg,
+                        &engine->light.cur_sat,
+                        &engine->light.cur_val);
                 }
                 s->active = 0u;
                 continue;
@@ -427,6 +618,22 @@ void sc_scene_step(
             if (ev_off > el) {
                 if (s->desc.duration_ms == 0u || ev_off <= (uint64_t)s->desc.duration_ms)
                     sc_update_min_delay(&min_delay, (int64_t)(ev_off - el));
+            }
+        }
+
+        for (j = 0u; j < s->desc.light_step_count; ++j) {
+            const struct sc_light_step* lstep = &s->desc.light_steps[j];
+            uint64_t ls_start = (uint64_t)lstep->offset_ms;
+            if (ls_start > el) {
+                if (s->desc.duration_ms == 0u || ls_start <= (uint64_t)s->desc.duration_ms)
+                    sc_update_min_delay(&min_delay, (int64_t)(ls_start - el));
+            }
+            if (lstep->duration_ms > 0u) {
+                uint64_t ls_end = ls_start + (uint64_t)lstep->duration_ms;
+                if (ls_end > el) {
+                    if (s->desc.duration_ms == 0u || ls_end <= (uint64_t)s->desc.duration_ms)
+                        sc_update_min_delay(&min_delay, (int64_t)(ls_end - el));
+                }
             }
         }
     }
@@ -564,6 +771,124 @@ void sc_scene_step(
                     ts->pos = pos;
                     out->samples[tid].value = pos;
                 }
+            }
+        }
+    }
+
+    /* 5. LED channel arbitration, pattern evaluation, and continuous HSV fade. */
+    {
+        int light_win_idx = -1;
+        struct sc_light_state* ls = &engine->light;
+
+        for (i = 0; i < SC_SCENE_MAX_ACTIVE; ++i) {
+            const struct sc_scene_slot* s = &engine->slots[i];
+            if (!s->active || !slot_started[i])
+                continue;
+            if ((s->desc.resource_mask & SC_RES_LIGHT) == 0u || s->desc.light_step_count == 0u)
+                continue;
+            if (light_win_idx < 0 ||
+                s->desc.lane > engine->slots[light_win_idx].desc.lane ||
+                (s->desc.lane == engine->slots[light_win_idx].desc.lane &&
+                 s->scene_id > engine->slots[light_win_idx].scene_id)) {
+                light_win_idx = i;
+            }
+        }
+
+        if (light_win_idx < 0) {
+            out->light.active = 0u;
+            out->light.changed = ls->active ? 1u : 0u;
+            ls->active = 0u;
+            ls->was_off = 1u;
+            ls->owner_scene_id = 0u;
+            ls->owner_cycle = 0u;
+            ls->owner_step_idx = -1;
+        } else {
+            const struct sc_scene_slot* win = &engine->slots[light_win_idx];
+            uint64_t el = slot_elapsed[light_win_idx];
+            uint32_t cyc = slot_cycle[light_win_idx];
+            int step_idx = sc_find_active_light_step(&win->desc, el);
+
+            if (step_idx < 0) {
+                out->light.active = 0u;
+                out->light.changed = ls->active ? 1u : 0u;
+                ls->active = 0u;
+                ls->was_off = 1u;
+                ls->owner_scene_id = win->scene_id;
+                ls->owner_cycle = cyc;
+                ls->owner_step_idx = -1;
+            } else {
+                const struct sc_light_step* step = &win->desc.light_steps[step_idx];
+                int entered = (!ls->active ||
+                               ls->owner_scene_id != win->scene_id ||
+                               ls->owner_cycle != cyc ||
+                               ls->owner_step_idx != (int16_t)step_idx);
+                uint32_t rem_ms = 0u;
+                float h = 0.0f;
+                float s_val = 0.0f;
+                float v_val = 0.0f;
+
+                if (entered && step->pattern == SC_LIGHT_FADE) {
+                    if (!ls->active || ls->was_off) {
+                        ls->fade_start_hue = step->hue_deg;
+                        ls->fade_start_sat = sc_clamp01(step->sat);
+                        ls->fade_start_val = 0.0f;
+                    } else {
+                        ls->fade_start_hue = ls->cur_hue_deg;
+                        ls->fade_start_sat = ls->cur_sat;
+                        ls->fade_start_val = ls->cur_val;
+                    }
+                    ls->fade_target_sat = sc_clamp01(step->sat);
+                    ls->fade_target_val = sc_clamp01(step->val);
+                    if (step->hue_mode == SC_HUE_DIRECT) {
+                        ls->fade_delta_hue = step->hue_deg - ls->fade_start_hue;
+                    } else {
+                        ls->fade_delta_hue = sc_shortest_hue_delta(ls->fade_start_hue, step->hue_deg);
+                    }
+                }
+
+                sc_eval_light_step(step, ls, el, &h, &s_val, &v_val);
+
+                if (step->duration_ms > 0u) {
+                    uint64_t step_end = (uint64_t)step->offset_ms + (uint64_t)step->duration_ms;
+                    if (el < step_end)
+                        rem_ms = (uint32_t)(step_end - el);
+                } else {
+                    uint64_t end_t = 0u;
+                    int has_end = 0;
+                    if ((uint8_t)(step_idx + 1) < win->desc.light_step_count) {
+                        end_t = (uint64_t)win->desc.light_steps[step_idx + 1].offset_ms;
+                        has_end = 1;
+                    }
+                    if (win->desc.duration_ms > 0u) {
+                        uint64_t dur_u = (uint64_t)win->desc.duration_ms;
+                        if (!has_end || dur_u < end_t) {
+                            end_t = dur_u;
+                            has_end = 1;
+                        }
+                    }
+                    if (has_end && el < end_t)
+                        rem_ms = (uint32_t)(end_t - el);
+                }
+
+                ls->active = 1u;
+                ls->was_off = (step->pattern == SC_LIGHT_OFF) ? 1u : 0u;
+                ls->owner_scene_id = win->scene_id;
+                ls->owner_cycle = cyc;
+                ls->owner_step_idx = (int16_t)step_idx;
+                ls->cur_hue_deg = h;
+                ls->cur_sat = s_val;
+                ls->cur_val = v_val;
+
+                out->light.active = 1u;
+                out->light.changed = entered ? 1u : 0u;
+                out->light.pattern = step->pattern;
+                out->light.scene_id = win->scene_id;
+                out->light.period_ms = step->period_ms;
+                out->light.remaining_ms = rem_ms;
+                out->light.hue_deg = h;
+                out->light.sat = s_val;
+                out->light.val = v_val;
+                sc_hsv_to_rgb(h, s_val, v_val, &out->light.r, &out->light.g, &out->light.b);
             }
         }
     }

@@ -101,6 +101,38 @@ void xs_sc_scene_desc_add_event(xsMachine* the) {
     xsResult = xsInteger(1);
 }
 
+void xs_sc_scene_desc_add_light_step(xsMachine* the) {
+    uint32_t offset_ms = (uint32_t)xsmcToUnsigned(xsArg(1));
+    uint32_t duration_ms = (uint32_t)xsmcToUnsigned(xsArg(2));
+    uint32_t period_ms = (uint32_t)xsmcToUnsigned(xsArg(3));
+    uint8_t pattern = (uint8_t)xsmcToInteger(xsArg(4));
+    uint8_t curve = (uint8_t)xsmcToInteger(xsArg(5));
+    uint8_t hue_mode = (uint8_t)xsmcToInteger(xsArg(6));
+    float hue_deg = (float)xsmcToNumber(xsArg(7));
+    float sat = (float)xsmcToNumber(xsArg(8));
+    float val = (float)xsmcToNumber(xsArg(9));
+    struct sc_scene_desc* desc =
+        (struct sc_scene_desc*)scene_buffer(the, 0, sizeof(struct sc_scene_desc), "scene desc");
+
+    if (desc->light_step_count >= SC_SCENE_MAX_LIGHT_STEPS) {
+        xsResult = xsInteger(0);
+        return;
+    }
+    {
+        struct sc_light_step* step = &desc->light_steps[desc->light_step_count++];
+        step->offset_ms = offset_ms;
+        step->duration_ms = duration_ms;
+        step->period_ms = period_ms;
+        step->pattern = pattern;
+        step->curve = curve;
+        step->hue_mode = hue_mode;
+        step->hue_deg = hue_deg;
+        step->sat = sat;
+        step->val = val;
+    }
+    xsResult = xsInteger(1);
+}
+
 void xs_sc_scene_start(xsMachine* the) {
     int64_t now_ms = (int64_t)xsmcToNumber(xsArg(2));
     struct sc_scene_engine* eng =
@@ -265,4 +297,52 @@ void xs_sc_scene_out_event_payload(xsMachine* the) {
     if (idx < 0 || idx >= (int)out->event_count)
         xsRangeError("event idx");
     xsResult = xsInteger((xsIntegerValue)out->events[idx].payload);
+}
+
+void xs_sc_scene_out_light_active(xsMachine* the) {
+    const struct sc_scene_step_out* out =
+        (const struct sc_scene_step_out*)scene_buffer(the, 0, sizeof(struct sc_scene_step_out), "scene step out");
+    xsResult = xsInteger((xsIntegerValue)out->light.active);
+}
+
+void xs_sc_scene_out_light_changed(xsMachine* the) {
+    const struct sc_scene_step_out* out =
+        (const struct sc_scene_step_out*)scene_buffer(the, 0, sizeof(struct sc_scene_step_out), "scene step out");
+    xsResult = xsInteger((xsIntegerValue)out->light.changed);
+}
+
+void xs_sc_scene_out_light_pattern(xsMachine* the) {
+    const struct sc_scene_step_out* out =
+        (const struct sc_scene_step_out*)scene_buffer(the, 0, sizeof(struct sc_scene_step_out), "scene step out");
+    xsResult = xsInteger((xsIntegerValue)out->light.pattern);
+}
+
+void xs_sc_scene_out_light_scene_id(xsMachine* the) {
+    const struct sc_scene_step_out* out =
+        (const struct sc_scene_step_out*)scene_buffer(the, 0, sizeof(struct sc_scene_step_out), "scene step out");
+    xsResult = xsInteger((xsIntegerValue)out->light.scene_id);
+}
+
+void xs_sc_scene_out_light_r(xsMachine* the) {
+    const struct sc_scene_step_out* out =
+        (const struct sc_scene_step_out*)scene_buffer(the, 0, sizeof(struct sc_scene_step_out), "scene step out");
+    xsResult = xsInteger((xsIntegerValue)out->light.r);
+}
+
+void xs_sc_scene_out_light_g(xsMachine* the) {
+    const struct sc_scene_step_out* out =
+        (const struct sc_scene_step_out*)scene_buffer(the, 0, sizeof(struct sc_scene_step_out), "scene step out");
+    xsResult = xsInteger((xsIntegerValue)out->light.g);
+}
+
+void xs_sc_scene_out_light_b(xsMachine* the) {
+    const struct sc_scene_step_out* out =
+        (const struct sc_scene_step_out*)scene_buffer(the, 0, sizeof(struct sc_scene_step_out), "scene step out");
+    xsResult = xsInteger((xsIntegerValue)out->light.b);
+}
+
+void xs_sc_scene_out_light_hue(xsMachine* the) {
+    const struct sc_scene_step_out* out =
+        (const struct sc_scene_step_out*)scene_buffer(the, 0, sizeof(struct sc_scene_step_out), "scene step out");
+    xsResult = xsNumber((xsNumberValue)out->light.hue_deg);
 }

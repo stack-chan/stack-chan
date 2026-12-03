@@ -53,6 +53,29 @@ static void add_event(
     e->payload = payload;
 }
 
+static void add_light(
+    struct sc_scene_desc* d,
+    uint32_t offset_ms,
+    uint32_t duration_ms,
+    uint32_t period_ms,
+    uint8_t pattern,
+    uint8_t curve,
+    uint8_t hue_mode,
+    float hue_deg,
+    float sat,
+    float val) {
+    struct sc_light_step* l = &d->light_steps[d->light_step_count++];
+    l->offset_ms = offset_ms;
+    l->duration_ms = duration_ms;
+    l->period_ms = period_ms;
+    l->pattern = pattern;
+    l->curve = curve;
+    l->hue_mode = hue_mode;
+    l->hue_deg = hue_deg;
+    l->sat = sat;
+    l->val = val;
+}
+
 static void test_validation(void) {
     struct sc_scene_engine eng;
     struct sc_scene_desc d;
@@ -108,6 +131,44 @@ static void test_validation(void) {
     d = make_desc(1u, SC_RES_NECK, 0u, SC_LANE_IDLE, SC_POLICY_REPLACE);
     add_seg(&d, 0u, 0u, 0u, SC_TRACK_VELOCITY, SC_CURVE_LINEAR, 1.0f);
     add_seg(&d, 0u, 500u, 200u, SC_TRACK_POS_ABS, SC_CURVE_LINEAR, 0.0f);
+    assert(sc_scene_start(&eng, &d, 0) == 0u);
+
+    /* Light step validation */
+    d = make_desc(1u, SC_RES_LIGHT, 1000u, SC_LANE_IDLE, SC_POLICY_REPLACE);
+    d.light_step_count = SC_SCENE_MAX_LIGHT_STEPS + 1u;
+    assert(sc_scene_start(&eng, &d, 0) == 0u);
+
+    d = make_desc(1u, SC_RES_LIGHT, 1000u, SC_LANE_IDLE, SC_POLICY_REPLACE);
+    add_light(&d, 0u, 0u, 0u, 99u, SC_CURVE_LINEAR, SC_HUE_SHORTEST, 0.0f, 1.0f, 1.0f);
+    assert(sc_scene_start(&eng, &d, 0) == 0u);
+
+    d = make_desc(1u, SC_RES_LIGHT, 1000u, SC_LANE_IDLE, SC_POLICY_REPLACE);
+    add_light(&d, 0u, 0u, 0u, SC_LIGHT_SOLID, 99u, SC_HUE_SHORTEST, 0.0f, 1.0f, 1.0f);
+    assert(sc_scene_start(&eng, &d, 0) == 0u);
+
+    d = make_desc(1u, SC_RES_LIGHT, 1000u, SC_LANE_IDLE, SC_POLICY_REPLACE);
+    add_light(&d, 0u, 0u, 0u, SC_LIGHT_FADE, SC_CURVE_LINEAR, 99u, 0.0f, 1.0f, 1.0f);
+    assert(sc_scene_start(&eng, &d, 0) == 0u);
+
+    d = make_desc(1u, SC_RES_LIGHT, 1000u, SC_LANE_IDLE, SC_POLICY_REPLACE);
+    add_light(&d, 0u, 0u, 0u, SC_LIGHT_SOLID, SC_CURVE_LINEAR, SC_HUE_SHORTEST, (float)NAN, 1.0f, 1.0f);
+    assert(sc_scene_start(&eng, &d, 0) == 0u);
+
+    d = make_desc(1u, SC_RES_LIGHT, 1000u, SC_LANE_IDLE, SC_POLICY_REPLACE);
+    add_light(&d, 500u, 0u, 0u, SC_LIGHT_SOLID, SC_CURVE_LINEAR, SC_HUE_SHORTEST, 0.0f, 1.0f, 1.0f);
+    add_light(&d, 100u, 0u, 0u, SC_LIGHT_SOLID, SC_CURVE_LINEAR, SC_HUE_SHORTEST, 120.0f, 1.0f, 1.0f);
+    assert(sc_scene_start(&eng, &d, 0) == 0u);
+
+    d = make_desc(1u, SC_RES_LIGHT, 1000u, SC_LANE_IDLE, SC_POLICY_REPLACE);
+    add_light(&d, 0u, 0u, 0u, SC_LIGHT_BLINK, SC_CURVE_LINEAR, SC_HUE_SHORTEST, 0.0f, 1.0f, 1.0f);
+    assert(sc_scene_start(&eng, &d, 0) == 0u);
+
+    d = make_desc(1u, SC_RES_LIGHT, 1000u, SC_LANE_IDLE, SC_POLICY_REPLACE);
+    add_light(&d, 0u, 0u, 0u, SC_LIGHT_BREATH, SC_CURVE_LINEAR, SC_HUE_SHORTEST, 0.0f, 1.0f, 1.0f);
+    assert(sc_scene_start(&eng, &d, 0) == 0u);
+
+    d = make_desc(1u, SC_RES_LIGHT, 1000u, SC_LANE_IDLE, SC_POLICY_REPLACE);
+    add_light(&d, 0u, 0u, 0u, SC_LIGHT_RAINBOW, SC_CURVE_LINEAR, SC_HUE_SHORTEST, 0.0f, 1.0f, 1.0f);
     assert(sc_scene_start(&eng, &d, 0) == 0u);
 
     /* Capacity full returns 0 */
@@ -417,6 +478,209 @@ static void test_events_and_looping(void) {
     assert(out.next_delay_ms == 200);
 }
 
+static void test_hsv_to_rgb(void) {
+    uint8_t r = 0u;
+    uint8_t g = 0u;
+    uint8_t b = 0u;
+
+    sc_hsv_to_rgb(0.0f, 1.0f, 1.0f, &r, &g, &b);
+    assert(r == 255u && g == 0u && b == 0u);
+
+    sc_hsv_to_rgb(120.0f, 1.0f, 1.0f, &r, &g, &b);
+    assert(r == 0u && g == 255u && b == 0u);
+
+    sc_hsv_to_rgb(240.0f, 1.0f, 1.0f, &r, &g, &b);
+    assert(r == 0u && g == 0u && b == 255u);
+
+    sc_hsv_to_rgb(360.0f, 1.0f, 1.0f, &r, &g, &b);
+    assert(r == 255u && g == 0u && b == 0u);
+
+    sc_hsv_to_rgb(720.0f, 1.0f, 1.0f, &r, &g, &b);
+    assert(r == 255u && g == 0u && b == 0u);
+
+    sc_hsv_to_rgb(-120.0f, 1.0f, 1.0f, &r, &g, &b);
+    assert(r == 0u && g == 0u && b == 255u);
+
+    sc_hsv_to_rgb(180.0f, 0.0f, 1.0f, &r, &g, &b);
+    assert(r == 255u && g == 255u && b == 255u);
+
+    sc_hsv_to_rgb(180.0f, 2.0f, -0.5f, &r, &g, &b);
+    assert(r == 0u && g == 0u && b == 0u);
+}
+
+static void test_light_fade_hue_circle(void) {
+    struct sc_scene_engine eng;
+    struct sc_scene_step_out out;
+    struct sc_scene_desc d;
+
+    sc_scene_init(&eng);
+
+    /* Fade in from OFF -> hue stays at target 240 without flashing through wrong hues */
+    d = make_desc(1u, SC_RES_LIGHT, 1000u, SC_LANE_ACTIVITY, SC_POLICY_REPLACE);
+    add_light(&d, 0u, 400u, 0u, SC_LIGHT_FADE, SC_CURVE_LINEAR, SC_HUE_SHORTEST, 240.0f, 1.0f, 1.0f);
+    assert(sc_scene_start(&eng, &d, 0) == 1u);
+
+    sc_scene_step(&eng, 200, &out);
+    assert(out.light.active == 1u && out.light.changed == 1u);
+    assert(near_f(out.light.hue_deg, 240.0f, 1e-3f));
+    assert(near_f(out.light.val, 0.5f, 1e-3f));
+    assert(out.light.r == 0u && out.light.g == 0u && out.light.b == 128u);
+
+    /* SC_HUE_SHORTEST: 350 -> 10 passes through 0 (red) at 50% */
+    sc_scene_reset(&eng);
+    d = make_desc(1u, SC_RES_LIGHT, 1000u, SC_LANE_ACTIVITY, SC_POLICY_REPLACE);
+    add_light(&d, 0u, 0u, 0u, SC_LIGHT_SOLID, SC_CURVE_STEP, SC_HUE_SHORTEST, 350.0f, 1.0f, 1.0f);
+    add_light(&d, 100u, 400u, 0u, SC_LIGHT_FADE, SC_CURVE_LINEAR, SC_HUE_SHORTEST, 10.0f, 1.0f, 1.0f);
+    assert(sc_scene_start(&eng, &d, 0) == 1u);
+
+    sc_scene_step(&eng, 0, &out);
+    assert(out.light.changed == 1u);
+    assert(near_f(out.light.hue_deg, 350.0f, 1e-3f));
+    /* next_delay_ms wakes on upcoming light step offset_ms=100 */
+    assert(out.next_delay_ms == 100);
+
+    sc_scene_step(&eng, 100, &out);
+    assert(out.light.changed == 1u);
+    assert(out.light.pattern == SC_LIGHT_FADE);
+    assert(out.light.remaining_ms == 400u);
+    /* next_delay_ms wakes on fade end time (100 + 400 = 500 -> delay 400) */
+    assert(out.next_delay_ms == 400);
+
+    /* 50% of 400ms fade = t=300: hue=0 (red) */
+    sc_scene_step(&eng, 300, &out);
+    assert(out.light.changed == 0u);
+    assert(near_f(out.light.hue_deg, 0.0f, 1e-3f));
+    assert(out.light.r == 255u && out.light.g == 0u && out.light.b == 0u);
+
+    /* SC_HUE_DIRECT: 0 -> 720 sweeps two full hue circles (180 cyan at 25%, 0 red at 50%) */
+    sc_scene_reset(&eng);
+    d = make_desc(1u, SC_RES_LIGHT, 1200u, SC_LANE_ACTIVITY, SC_POLICY_REPLACE);
+    add_light(&d, 0u, 0u, 0u, SC_LIGHT_SOLID, SC_CURVE_STEP, SC_HUE_DIRECT, 0.0f, 1.0f, 1.0f);
+    add_light(&d, 100u, 800u, 0u, SC_LIGHT_FADE, SC_CURVE_LINEAR, SC_HUE_DIRECT, 720.0f, 1.0f, 1.0f);
+    assert(sc_scene_start(&eng, &d, 0) == 1u);
+
+    sc_scene_step(&eng, 0, &out);
+    sc_scene_step(&eng, 100, &out);
+    assert(out.light.changed == 1u);
+
+    /* 25% of 800ms = t=300 -> hue 180 (cyan) */
+    sc_scene_step(&eng, 300, &out);
+    assert(near_f(out.light.hue_deg, 180.0f, 1e-3f));
+    assert(out.light.r == 0u && out.light.g == 255u && out.light.b == 255u);
+
+    /* 50% of 800ms = t=500 -> hue 360 wrapped to 0 (red) */
+    sc_scene_step(&eng, 500, &out);
+    assert(near_f(out.light.hue_deg, 0.0f, 1e-3f));
+    assert(out.light.r == 255u && out.light.g == 0u && out.light.b == 0u);
+}
+
+static void test_light_patterns(void) {
+    struct sc_scene_engine eng;
+    struct sc_scene_step_out out;
+    struct sc_scene_desc d;
+
+    sc_scene_init(&eng);
+
+    /* BLINK: ON for [0, 200), OFF for [200, 400) */
+    d = make_desc(1u, SC_RES_LIGHT, 1000u, SC_LANE_ACTIVITY, SC_POLICY_REPLACE);
+    add_light(&d, 0u, 0u, 400u, SC_LIGHT_BLINK, SC_CURVE_STEP, SC_HUE_SHORTEST, 60.0f, 1.0f, 1.0f);
+    assert(sc_scene_start(&eng, &d, 0) == 1u);
+
+    sc_scene_step(&eng, 0, &out);
+    assert(out.light.r == 255u && out.light.g == 255u && out.light.b == 0u);
+    sc_scene_step(&eng, 199, &out);
+    assert(out.light.r == 255u && out.light.g == 255u && out.light.b == 0u);
+    sc_scene_step(&eng, 200, &out);
+    assert(out.light.r == 0u && out.light.g == 0u && out.light.b == 0u);
+    sc_scene_step(&eng, 400, &out);
+    assert(out.light.r == 255u && out.light.g == 255u && out.light.b == 0u);
+
+    /* BREATH: 0 at phase=0, 0.5 at phase=0.25, 1.0 at phase=0.5 */
+    sc_scene_reset(&eng);
+    d = make_desc(1u, SC_RES_LIGHT, 2000u, SC_LANE_ACTIVITY, SC_POLICY_REPLACE);
+    add_light(&d, 0u, 0u, 1000u, SC_LIGHT_BREATH, SC_CURVE_LINEAR, SC_HUE_SHORTEST, 120.0f, 1.0f, 1.0f);
+    assert(sc_scene_start(&eng, &d, 0) == 1u);
+
+    sc_scene_step(&eng, 0, &out);
+    assert(near_f(out.light.val, 0.0f, 1e-4f));
+    sc_scene_step(&eng, 250, &out);
+    assert(near_f(out.light.val, 0.5f, 1e-4f));
+    sc_scene_step(&eng, 500, &out);
+    assert(near_f(out.light.val, 1.0f, 1e-4f) && out.light.g == 255u);
+
+    /* RAINBOW: hue rotates 360 deg per period_ms */
+    sc_scene_reset(&eng);
+    d = make_desc(1u, SC_RES_LIGHT, 2000u, SC_LANE_ACTIVITY, SC_POLICY_REPLACE);
+    add_light(&d, 0u, 0u, 1200u, SC_LIGHT_RAINBOW, SC_CURVE_LINEAR, SC_HUE_SHORTEST, 0.0f, 1.0f, 1.0f);
+    assert(sc_scene_start(&eng, &d, 0) == 1u);
+
+    sc_scene_step(&eng, 400, &out);
+    assert(near_f(out.light.hue_deg, 120.0f, 1e-3f));
+    assert(out.light.r == 0u && out.light.g == 255u && out.light.b == 0u);
+
+    sc_scene_step(&eng, 800, &out);
+    assert(near_f(out.light.hue_deg, 240.0f, 1e-3f));
+    assert(out.light.r == 0u && out.light.g == 0u && out.light.b == 255u);
+}
+
+static void test_light_preemption_and_restoration(void) {
+    struct sc_scene_engine eng;
+    struct sc_scene_step_out out;
+    struct sc_scene_desc act_d;
+    struct sc_scene_desc react_d;
+    uint32_t act_id;
+    uint32_t react_id;
+
+    sc_scene_init(&eng);
+
+    /* ACTIVITY: solid blue for 1000ms */
+    act_d = make_desc(1u, SC_RES_LIGHT, 1000u, SC_LANE_ACTIVITY, SC_POLICY_REPLACE);
+    add_light(&act_d, 0u, 0u, 0u, SC_LIGHT_SOLID, SC_CURVE_STEP, SC_HUE_SHORTEST, 240.0f, 1.0f, 1.0f);
+    act_id = sc_scene_start(&eng, &act_d, 0);
+    assert(act_id == 1u);
+
+    sc_scene_step(&eng, 0, &out);
+    assert(out.light.active == 1u && out.light.changed == 1u);
+    assert(out.light.scene_id == act_id && out.light.pattern == SC_LIGHT_SOLID);
+    assert(out.light.r == 0u && out.light.g == 0u && out.light.b == 255u);
+
+    /* Steady step in same scene/step -> changed == 0 */
+    sc_scene_step(&eng, 100, &out);
+    assert(out.light.active == 1u && out.light.changed == 0u);
+    assert(out.light.scene_id == act_id);
+
+    /* REACTION: yellow blink for 300ms starting at t=200 */
+    react_d = make_desc(2u, SC_RES_LIGHT, 300u, SC_LANE_REACTION, SC_POLICY_REPLACE);
+    add_light(&react_d, 0u, 0u, 200u, SC_LIGHT_BLINK, SC_CURVE_STEP, SC_HUE_SHORTEST, 60.0f, 1.0f, 1.0f);
+    react_id = sc_scene_start(&eng, &react_d, 200);
+    assert(react_id == 2u);
+
+    sc_scene_step(&eng, 200, &out);
+    assert(out.light.active == 1u && out.light.changed == 1u);
+    assert(out.light.scene_id == react_id && out.light.pattern == SC_LIGHT_BLINK);
+    assert(out.light.r == 255u && out.light.g == 255u && out.light.b == 0u);
+
+    /* Steady during reaction blink -> changed == 0, OFF half at elapsed=100 */
+    sc_scene_step(&eng, 300, &out);
+    assert(out.light.active == 1u && out.light.changed == 0u);
+    assert(out.light.scene_id == react_id);
+    assert(out.light.r == 0u && out.light.g == 0u && out.light.b == 0u);
+
+    /* At t=500: REACTION expires -> auto-restores ACTIVITY solid blue with changed == 1 */
+    sc_scene_step(&eng, 500, &out);
+    assert(out.light.active == 1u && out.light.changed == 1u);
+    assert(out.light.scene_id == act_id && out.light.pattern == SC_LIGHT_SOLID);
+    assert(out.light.r == 0u && out.light.g == 0u && out.light.b == 255u);
+
+    /* At t=1000: ACTIVITY expires -> inactive with changed == 1 */
+    sc_scene_step(&eng, 1000, &out);
+    assert(out.light.active == 0u && out.light.changed == 1u);
+
+    /* Subsequent idle step -> inactive with changed == 0 */
+    sc_scene_step(&eng, 1100, &out);
+    assert(out.light.active == 0u && out.light.changed == 0u);
+}
+
 int main(void) {
     test_validation();
     test_lanes_partial_override_and_restoration();
@@ -425,5 +689,9 @@ int main(void) {
     test_multiturn_pos_rel_and_pos_abs();
     test_velocity_infinite_and_anti_unwinding();
     test_events_and_looping();
+    test_hsv_to_rgb();
+    test_light_fade_hue_circle();
+    test_light_patterns();
+    test_light_preemption_and_restoration();
     return 0;
 }

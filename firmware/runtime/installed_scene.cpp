@@ -153,6 +153,8 @@ int32_t InstalledScene::start(struct ::sc_scene_start& request, uint32_t owner) 
         return SC_BUSY;
 
     const bool hasMotion = request.segment_count != 0;
+    if (hasMotion && temporary_ && !sampleMotion_)
+        return SC_BUSY;
     const bool takeMotion = hasMotion && !temporary_;
     if (takeMotion) {
         if (!context_.gaze->beginTemporary())

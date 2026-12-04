@@ -509,8 +509,9 @@ int32_t InstalledMod::transfer(bool record, uint8_t* data, uint32_t size) {
 int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
     if (!available_)
         return SC_UNAVAILABLE;
-    if (closeRequested_ && (op == SC_AUDIO_LEASE_OPEN || op == SC_AUDIO_START_SAY ||
-                            op == SC_AUDIO_PLAY_SFX || op == SC_AUDIO_MEDIA_START))
+    if (closeRequested_ &&
+        (op == SC_AUDIO_LEASE_OPEN || op == SC_AUDIO_START_SAY || op == SC_AUDIO_PLAY_SFX ||
+         op == SC_AUDIO_MEDIA_START || op == SC_AUDIO_ACQUIRE || op == SC_SAY))
         return SC_BUSY;
     const auto text = std::string_view(size ? reinterpret_cast<const char*>(data) : "", size);
     uint32_t value{};

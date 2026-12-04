@@ -82,7 +82,9 @@ Status speechEnded(StackchanContext& ctx, SpeechEnded event) {
 Status closing(StackchanContext& ctx) {
     const auto scene = start(false);
     const auto lease = ctx.audio.acquire(AudioChannel::sfx);
-    if (scene.error() != SC_BUSY || lease.error() != SC_BUSY)
+    if (scene.error() != SC_BUSY || lease.error() != SC_BUSY ||
+        ctx.audio.speaker.runtime.acquire({40, 2048}).error() != SC_BUSY ||
+        ctx.conversation.say("さようなら").error() != SC_BUSY)
         return Status::err(SC_IO);
     return Status::ok({});
 }

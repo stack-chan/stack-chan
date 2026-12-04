@@ -27,6 +27,8 @@ underlying face, hands or effect.
 The first version supports absolute and relative neck poses in radians.
 On native-timed serial motion, a compatible segment sends its target with
 the remaining duration. PWM and interpolated curves send sampled positions.
+An active native neck movement must finish or be closed before starting another
+neck Scene; replacing it mid-move would otherwise reuse an unconfirmed pose.
 Scene and direct MOD calls cannot own the neck or head LED simultaneously.
 Before handing off direct control, release torque or turn the full head strip off.
 The host only takes a temporary motion lease after validating the packet.

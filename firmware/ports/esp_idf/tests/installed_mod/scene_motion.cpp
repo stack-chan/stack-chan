@@ -73,6 +73,9 @@ void sceneMotionContract(StackchanContext& context) {
         assert(motion.commands == 1 && motion.last.y == .5 && motion.seconds > .8);
         scene.tick(t + 600);
         assert(motion.commands == 1);
+        auto replacement = cue(scene_core::SC_CURVE_NATIVE);
+        replacement.segments[0].track = SC_SCENE_PITCH;
+        assert(scene.start(replacement, 1) == SC_BUSY && !replacement.id && motion.commands == 1);
         assert(!scene.cancel(native.id, 99));
         assert(scene.owns(SC_SCENE_WIRE_NECK));
         assert(scene.cancel(native.id, 1));

@@ -18,7 +18,7 @@ class InstalledScene {
     }
     ~InstalledScene();
     int32_t start(struct sc_scene_start& request, uint32_t owner);
-    void cancel(uint32_t id, uint32_t owner);
+    bool cancel(uint32_t id, uint32_t owner);
     void release(uint32_t owner);
     void tick(int64_t now);
     std::optional<sc_scene_notice> next();
@@ -44,7 +44,7 @@ class InstalledScene {
     std::array<Entry, scene_core::SC_SCENE_MAX_ACTIVE> entries_{};
     uint8_t marker_{}, terminal_{};
     int32_t delay_{-1};
-    bool temporary_{}, light_{};
+    bool temporary_{}, light_{}, sampleMotion_{};
     std::array<uint8_t, 3> rgb_{};
     stackchan::robot_io::Rotation pose_{};
     std::array<uint32_t, 3> sampled_{};

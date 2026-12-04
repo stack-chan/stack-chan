@@ -105,7 +105,7 @@ class InstalledMod {
     stackchan::expression::DrawerModel::CanvasCallback* callbackCanvas_{};
     bool disposeRequested_{}, disposingApp_{};
     bool available_{}, active_{}, closeRequested_{}, audioOwned_{}, torqueOwned_{}, poseOwned_{},
-        lightsOwned_{}, lightsTrace_{};
+        lightsOwned_{}, directLightsActive_{}, lightsTrace_{};
 #if CONFIG_STACKCHAN_TRACE_PLAYBACK_RENDER
     bool sawCapture_{}, traceDialogue_{};
     uint32_t timerSerial_{};

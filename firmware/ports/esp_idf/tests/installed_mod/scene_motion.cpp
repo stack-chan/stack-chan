@@ -73,11 +73,25 @@ void sceneMotionContract(StackchanContext& context) {
         assert(motion.commands == 1 && motion.last.y == .5 && motion.seconds > .8);
         scene.tick(t + 600);
         assert(motion.commands == 1);
-        scene.cancel(native.id, 99);
+        assert(!scene.cancel(native.id, 99));
         assert(scene.owns(SC_SCENE_WIRE_NECK));
-        scene.cancel(native.id, 1);
+        assert(scene.cancel(native.id, 1));
         scene.tick(t + 620);
         assert(!motion.leased && scene.next()->kind == SC_SCENE_CANCELLED);
+    }
+    {
+        InstalledScene scene(context);
+        motion.commands = 0;
+        auto staggered = cue(scene_core::SC_CURVE_NATIVE);
+        staggered.segment_count = 2;
+        staggered.segments[1] = {
+            200, 100, .4f, SC_SCENE_PITCH, scene_core::SC_TRACK_POS_ABS, scene_core::SC_CURVE_NATIVE};
+        assert(scene.start(staggered, 1) == SC_OK);
+        const auto t = now();
+        scene.tick(t + 50);
+        scene.tick(t + 230);
+        assert(motion.commands == 2 && motion.last.y > .09 && motion.last.y < .15);
+        assert(motion.last.p > .08 && motion.last.p < .2 && !motion.seconds);
     }
     {
         InstalledScene scene(context);
@@ -93,7 +107,7 @@ void sceneMotionContract(StackchanContext& context) {
         assert(scene.next()->kind == SC_SCENE_COMPLETED);
         auto abort = cue(scene_core::SC_CURVE_NATIVE);
         assert(scene.start(abort, 1) == SC_OK);
-        scene.cancel(abort.id, 1);
+        assert(scene.cancel(abort.id, 1));
         scene.tick(now());
         assert(!motion.leased && motion.detached == 1 && scene.next()->kind == SC_SCENE_CANCELLED);
     }

@@ -2,15 +2,19 @@
 
 using namespace stackchan;
 namespace {
-SceneHandle current;
+SceneHandle current, previous;
 AudioLease speech;
 uint32_t speechId;
-bool second{}, cancelled{};
+bool second{}, cancelled{}, checkedStale{};
 
 Status start(bool initial) {
-    SceneBuilder<SC_RES_EXPRESSION | SC_RES_HANDS> builder({initial ? 800u : 800u});
+    SceneBuilder<SC_RES_EXPRESSION | SC_RES_HANDS | SC_RES_LIGHT> builder({initial ? 800u : 800u});
     return builder.addExpression(0, initial ? Emotion::happy : Emotion::sad)
         .andThen([&] { return builder.addHand(0, "applause"); })
+        .andThen([&] {
+            return initial ? builder.addLight({0, 0, 0, SceneLightPattern::solid, 0.f, 1.f, 1.f})
+                           : Status::ok({});
+        })
         .andThen([&] { return builder.addMarker(0, initial ? 1 : 2); })
         .andThen([&] { return initial ? Status::ok({}) : builder.addMarker(300, 3); })
         .andThen([&] { return builder.build(); })
@@ -21,15 +25,23 @@ Status start(bool initial) {
         });
 }
 
-Status entered(StackchanContext&) {
-    second = cancelled = false;
+Status entered(StackchanContext& ctx) {
+    second = cancelled = checkedStale = false;
     speechId = 0;
-    return start(true);
+    return ctx.lighting.lightOn(16, 0, 0).andThen([&] {
+        if (start(true).error() != SC_BUSY)
+            return Status::err(SC_IO);
+        return ctx.lighting.lightOff().andThen([&] { return start(true); });
+    });
 }
 
 Status touched(StackchanContext&) {
     if (!second)
         return Status::err(SC_IO);
+    if (!checkedStale) {
+        checkedStale = true;
+        return previous.close();
+    }
     return cancelled ? start(false) : current.close();
 }
 
@@ -51,6 +63,7 @@ Status notified(StackchanContext& ctx, SceneEvent event) {
         if (event.sceneId != current.id || second)
             return Status::err(SC_IO);
         second = true;
+        previous = current;
         return start(false);
     case SceneEventKind::cancelled:
         cancelled = true;
@@ -66,8 +79,16 @@ Status speechEnded(StackchanContext& ctx, SpeechEnded event) {
     return speech.close().andThen([&] { return ctx.ui.showBalloon("speech ended"); });
 }
 
+Status closing(StackchanContext& ctx) {
+    const auto scene = start(false);
+    const auto lease = ctx.audio.acquire(AudioChannel::sfx);
+    if (scene.error() != SC_BUSY || lease.error() != SC_BUSY)
+        return Status::err(SC_IO);
+    return Status::ok({});
+}
+
 Mod definition() {
-    Mod mod{nullptr, entered, touched, nullptr};
+    Mod mod{nullptr, entered, touched, closing};
     mod.onSceneEvent = notified;
     mod.onSpeechEnded = speechEnded;
     return mod;

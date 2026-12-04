@@ -234,7 +234,7 @@ void InstalledMod::release(bool discardPlayback) {
     if (lightsTrace_)
         ctx_.lighting->enableTrace(false);
     lightsTrace_ = false;
-    audioOwned_ = torqueOwned_ = lightsOwned_ = false;
+    audioOwned_ = torqueOwned_ = lightsOwned_ = directLightsActive_ = false;
     ctx_.ui.reset();
     avatars_ = {};
     if (ctx_.drawer)
@@ -422,6 +422,9 @@ void InstalledMod::fireTimer() {
 }
 
 void InstalledMod::close() {
+    if (!ownsRuntime_)
+        return;
+    closeRequested_ = true;
     disposeMiniApp();
     const bool closeFailed = active_ && !module_.event(SC_CLOSE);
     if (closeFailed)
@@ -506,6 +509,9 @@ int32_t InstalledMod::transfer(bool record, uint8_t* data, uint32_t size) {
 int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
     if (!available_)
         return SC_UNAVAILABLE;
+    if (closeRequested_ && (op == SC_AUDIO_LEASE_OPEN || op == SC_AUDIO_START_SAY ||
+                            op == SC_AUDIO_PLAY_SFX || op == SC_AUDIO_MEDIA_START))
+        return SC_BUSY;
     const auto text = std::string_view(size ? reinterpret_cast<const char*>(data) : "", size);
     uint32_t value{};
     float gain{};
@@ -517,6 +523,8 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
         case SC_MOTION_SENSE:
         case SC_TEMPORARY_MOTION:
         case SC_RS30X_PAN_TIMED_ANGLE:
+        case SC_DYNAMIXEL_REGISTER:
+        case SC_SCS_CALIBRATION:
             return SC_BUSY;
         default:
             break;
@@ -532,7 +540,8 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
             return SC_INVALID;
         if (closeRequested_ || disposingApp_)
             return SC_BUSY;
-        if ((request.light_count && lightsOwned_) || (request.segment_count && (torqueOwned_ || poseOwned_)))
+        if ((request.light_count && directLightsActive_) ||
+            (request.segment_count && (torqueOwned_ || poseOwned_)))
             return SC_BUSY;
         if (!scene_) {
             scene_.reset(new (std::nothrow) InstalledScene(ctx_));
@@ -549,10 +558,8 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
     case SC_SCENE_CLOSE:
         if (!read(data, size, value) || !value)
             return SC_INVALID;
-        if (scene_) {
-            scene_->cancel(value, sceneOwner_);
+        if (scene_ && scene_->cancel(value, sceneOwner_))
             scheduleScene();
-        }
         return SC_OK;
     case SC_SCENE_EVENT_READ:
         if (size != sizeof(sc_scene_notice))
@@ -1232,6 +1239,11 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
         if (!(ctx_.gaze ? ctx_.gaze->setTorque(value) : ctx_.motion->setTorque(value)))
             return SC_IO;
         torqueOwned_ = value != 0;
+        if (!torqueOwned_ && poseOwned_) {
+            if (ctx_.motion->sceneUsesSamples())
+                ctx_.motion->detach();
+            poseOwned_ = false;
+        }
         return SC_OK;
     case SC_TEMPORARY_MOTION: {
         sc_temporary_motion cmd{};
@@ -1257,8 +1269,10 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
             return SC_UNAVAILABLE;
         if (ctx_.gaze)
             ctx_.gaze->supersedeTemporary();
+        if (!ctx_.motion->setPose({{p.yaw, p.pitch, p.roll}}, p.seconds))
+            return SC_IO;
         poseOwned_ = true;
-        return ctx_.motion->setPose({{p.yaw, p.pitch, p.roll}}, p.seconds) ? SC_OK : SC_IO;
+        return SC_OK;
     }
     case SC_BATTERY_LEVEL: {
         if (size != sizeof(uint32_t))
@@ -1304,20 +1318,25 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
             return SC_INVALID;
         if (!ctx_.lighting)
             return SC_UNAVAILABLE;
-        if (op == SC_LIGHT_OFF)
-            return ctx_.lighting->lightOff("head", light.index, light.count) ? SC_OK : SC_IO;
+        auto& lighting = *ctx_.lighting;
+        if (op == SC_LIGHT_OFF) {
+            if (!lighting.lightOff("head", light.index, light.count))
+                return SC_IO;
+            if (light.index <= 0 && light.count >= 12)
+                directLightsActive_ = false;
+            return SC_OK;
+        }
+        const bool ok = op == SC_LIGHT_RAINBOW ? lighting.lightRainbow("head", light.index, light.count)
+                        : op == SC_LIGHT_BLINK
+                            ? lighting.lightBlink("head", light.r, light.g, light.b, light.duration_ms,
+                                                  light.index, light.count)
+                            : lighting.lightOn("head", light.r, light.g, light.b, light.duration_ms,
+                                               light.index, light.count);
         lightsOwned_ = true;
-        if (op == SC_LIGHT_RAINBOW)
-            return ctx_.lighting->lightRainbow("head", light.index, light.count) ? SC_OK : SC_IO;
-        if (op == SC_LIGHT_BLINK)
-            return ctx_.lighting->lightBlink("head", light.r, light.g, light.b, light.duration_ms,
-                                             light.index, light.count)
-                       ? SC_OK
-                       : SC_IO;
-        return ctx_.lighting->lightOn("head", light.r, light.g, light.b, light.duration_ms, light.index,
-                                      light.count)
-                   ? SC_OK
-                   : SC_IO;
+        if (!ok)
+            return SC_IO;
+        directLightsActive_ = true;
+        return SC_OK;
     }
     case SC_MP3_OPEN:
         if (size)

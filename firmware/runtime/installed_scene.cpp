@@ -86,6 +86,24 @@ bool parse(const struct ::sc_scene_start& packet, uint32_t owner, sc_scene_desc&
     return true;
 }
 
+bool needsSamples(const sc_scene_desc& desc) {
+    for (unsigned i = 0; i < desc.segment_count; ++i) {
+        const auto& a = desc.segments[i];
+        if (a.curve != SC_CURVE_NATIVE)
+            return true;
+        for (unsigned j = i + 1; j < desc.segment_count; ++j) {
+            const auto& b = desc.segments[j];
+            if (a.track_id == b.track_id)
+                continue;
+            const auto aEnd = uint64_t(a.offset_ms) + std::max(1u, a.duration_ms);
+            const auto bEnd = uint64_t(b.offset_ms) + std::max(1u, b.duration_ms);
+            if (a.offset_ms < bEnd && b.offset_ms < aEnd && (a.offset_ms != b.offset_ms || aEnd != bEnd))
+                return true;
+        }
+    }
+    return false;
+}
+
 Animation animation(const sc_scene_wire_marker& cue) {
     Animation result{};
     std::copy_n(cue.key, result.name.size(), result.name.begin());
@@ -134,7 +152,8 @@ int32_t InstalledScene::start(struct ::sc_scene_start& request, uint32_t owner) 
     if (!slot)
         return SC_BUSY;
 
-    const bool takeMotion = request.segment_count && !temporary_;
+    const bool hasMotion = request.segment_count != 0;
+    const bool takeMotion = hasMotion && !temporary_;
     if (takeMotion) {
         if (!context_.gaze->beginTemporary())
             return SC_BUSY;
@@ -157,6 +176,8 @@ int32_t InstalledScene::start(struct ::sc_scene_start& request, uint32_t owner) 
             stopMotion();
         return SC_BUSY;
     }
+    if (hasMotion)
+        sampleMotion_ |= !takeMotion || needsSamples(desc) || context_.motion->sceneUsesSamples();
     request.id = id;
     slot->id = id;
     slot->lane = request.lane;
@@ -166,13 +187,14 @@ int32_t InstalledScene::start(struct ::sc_scene_start& request, uint32_t owner) 
     return SC_OK;
 }
 
-void InstalledScene::cancel(uint32_t id, uint32_t owner) {
+bool InstalledScene::cancel(uint32_t id, uint32_t owner) {
     for (const auto& slot : engine_.slots)
         if (slot.active && slot.scene_id == id && slot.desc.owner_id == owner) {
             sc_scene_cancel(&engine_, id);
             delay_ = 0;
-            break;
+            return true;
         }
+    return false;
 }
 
 void InstalledScene::release(uint32_t owner) {
@@ -197,6 +219,7 @@ void InstalledScene::stopMotion(bool cancelled) {
         if (cancelled && context_.motion->sceneUsesSamples())
             context_.motion->detach();
         sampled_.fill(0);
+        sampleMotion_ = false;
         temporary_ = false;
     }
 }
@@ -206,10 +229,9 @@ void InstalledScene::refreshMotion() {
         return;
     const bool neckActive = owns(SC_RES_NECK);
     auto goal = pose_;
-    bool update = false, sampled = context_.motion->sceneUsesSamples();
+    bool update = false;
     bool naturalEnd = false;
     uint32_t remaining = 0;
-    unsigned activeAxes = 0;
     for (unsigned i = 0; i <= SC_SCENE_ROLL; ++i) {
         if (out_.samples[i].active)
             continue;
@@ -232,41 +254,26 @@ void InstalledScene::refreshMotion() {
         stopMotion(!naturalEnd);
         return;
     }
-    for (unsigned i = 0; i < out_.cmd_count; ++i) {
-        const auto& cmd = out_.cmds[i];
-        if (cmd.track_id > SC_SCENE_ROLL)
-            continue;
-        if (cmd.curve != SC_CURVE_NATIVE || (activeAxes && cmd.remaining_ms != remaining))
-            sampled = true;
-        remaining = cmd.remaining_ms;
-        axis(goal, cmd.track_id) = cmd.value;
-        ++activeAxes;
-        update = true;
-    }
-    for (unsigned i = 0; i <= SC_SCENE_ROLL; ++i) {
-        const auto& track = engine_.tracks[i];
-        if (out_.samples[i].active && track.owner_seg_idx >= 0) {
-            for (const auto& slot : engine_.slots)
-                if (slot.active && slot.scene_id == track.owner_scene_id &&
-                    slot.desc.segments[track.owner_seg_idx].curve != SC_CURVE_NATIVE)
-                    sampled = true;
-        }
-    }
-    if (sampled) {
-        remaining = 0;
+    if (sampleMotion_) {
         for (unsigned i = 0; i <= SC_SCENE_ROLL; ++i) {
             const auto& sample = out_.samples[i];
             if (sample.active) {
-                auto& value = axis(goal, i);
                 update |= axis(pose_, i) != sample.value;
-                value = sample.value;
+                axis(goal, i) = sample.value;
                 sampled_[i] = sample.scene_id;
             }
         }
         delay_ = delay_ < 0 ? samplePeriod : std::min(delay_, samplePeriod);
+    } else {
+        for (unsigned i = 0; i < out_.cmd_count; ++i) {
+            const auto& cmd = out_.cmds[i];
+            if (cmd.track_id > SC_SCENE_ROLL)
+                continue;
+            axis(goal, cmd.track_id) = cmd.value;
+            remaining = cmd.remaining_ms;
+            update = true;
+        }
     }
-    if (!sampled)
-        sampled_.fill(0);
     if (update) {
         if (context_.gaze->temporaryPose(goal, remaining * .001))
             pose_ = goal;

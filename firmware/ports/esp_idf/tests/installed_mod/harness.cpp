@@ -223,12 +223,29 @@ int main(int argc, char** argv) {
     if (argc == 3 && std::strcmp(argv[1], "--scene-events") == 0) {
         extern void sceneMotionContract(StackchanContext&);
         sceneMotionContract(context);
+        struct SceneLights final : robot_io::Lighting {
+            uint8_t red{};
+            bool lightOn(std::string_view, uint8_t r, uint8_t, uint8_t, uint32_t, int, int) override {
+                red = r;
+                return true;
+            }
+            bool lightOff(std::string_view, int, int) override {
+                red = 0;
+                return true;
+            }
+            bool lightBlink(std::string_view, uint8_t, uint8_t, uint8_t, uint32_t, int, int) override {
+                return false;
+            }
+            bool lightRainbow(std::string_view, int, int) override { return false; }
+        } lights;
+        context.lighting = &lights;
         audio.outputRate = 24000;
         ModPlatform platform{};
         platform.startAudioWorker = [](void (*run)(void*), void* argument) {
             std::thread(run, argument).detach();
             return true;
         };
+        platform.log = [](int level, const char*, const char*) { assert(level != 0); };
         InstalledMod test(context, platform);
         expression::BalloonModel balloon;
         context.balloon = &balloon;
@@ -243,7 +260,7 @@ int main(int argc, char** argv) {
         select(argv[2]);
         assert(test.start() == mod_loader::Installed::loaded);
         test.fireTimer();
-        assert(scene.snapshot().emotion == Emotion::happy);
+        assert(scene.snapshot().emotion == Emotion::happy && lights.red == 255);
         assert(scene.snapshot().hand.key() == "applause");
         assert(text() == "marker");
         for (unsigned i = 0; i < 500 && text() == "marker"; ++i) {
@@ -253,9 +270,13 @@ int main(int argc, char** argv) {
         assert(text() == "speech ended" && !audio.outputSamples.empty());
         std::this_thread::sleep_for(std::chrono::milliseconds(820));
         test.fireTimer(); // Completion starts the next scene from its callback.
-        assert(scene.snapshot().emotion == Emotion::neutral);
+        assert(scene.snapshot().emotion == Emotion::neutral && lights.red == 0);
         test.fireTimer();
         assert(scene.snapshot().emotion == Emotion::sad && text() == "next");
+        const auto delay = test.timerDelayMs();
+        std::this_thread::sleep_for(std::chrono::milliseconds(15));
+        test.touchEnded(); // Closing an ended Scene cannot postpone another Scene.
+        assert(delay && test.timerDelayMs() && *test.timerDelayMs() + 5 < *delay);
         test.touchEnded(); // Cancel before the next tick, including its pending marker.
         test.fireTimer();
         assert(scene.snapshot().emotion == Emotion::neutral && text() == "cancelled");

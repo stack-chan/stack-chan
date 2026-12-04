@@ -28,6 +28,7 @@ The first version supports absolute and relative neck poses in radians.
 On native-timed serial motion, a compatible segment sends its target with
 the remaining duration. PWM and interpolated curves send sampled positions.
 Scene and direct MOD calls cannot own the neck or head LED simultaneously.
+Before handing off direct control, release torque or turn the full head strip off.
 The host only takes a temporary motion lease after validating the packet.
 
 The host schedules sparse cues and uses sampled RGB for animated light steps.

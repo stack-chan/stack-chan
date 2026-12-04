@@ -1,0 +1,386 @@
+#include "installed_scene.hpp"
+#include "gaze_tracking.hpp"
+#include "stackchan/mod_abi.h"
+#include <cstring>
+
+using namespace stackchan;
+using namespace scene_core;
+
+namespace {
+constexpr uint32_t resources =
+    SC_RES_NECK | SC_RES_EXPRESSION | SC_RES_HANDS | SC_RES_EFFECT | SC_RES_LIGHT | SC_RES_AUDIO;
+constexpr int32_t samplePeriod = 20;
+static_assert(int(SC_RES_NECK) == SC_SCENE_WIRE_NECK && int(SC_RES_AUDIO) == SC_SCENE_WIRE_AUDIO);
+static_assert(int(SC_SCENE_WIRE_SEGMENTS) == SC_SCENE_MAX_SEGMENTS &&
+              int(SC_SCENE_WIRE_MARKERS) == SC_SCENE_MAX_EVENTS &&
+              int(SC_SCENE_WIRE_LIGHTS) == SC_SCENE_MAX_LIGHT_STEPS);
+static_assert(sizeof(struct ::sc_scene_start) == 916 && sizeof(sc_scene_notice) == 16);
+
+int64_t nowMs() {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(
+               std::chrono::steady_clock::now().time_since_epoch())
+        .count();
+}
+
+uint32_t requiredResource(uint16_t kind) {
+    switch (kind) {
+    case SC_SCENE_EXPRESSION:
+        return SC_RES_EXPRESSION;
+    case SC_SCENE_HAND:
+    case SC_SCENE_PROP:
+        return SC_RES_HANDS;
+    case SC_SCENE_EFFECT:
+        return SC_RES_EFFECT;
+    case SC_SCENE_SFX:
+        return SC_RES_AUDIO;
+    default:
+        return 0;
+    }
+}
+
+bool parse(const struct ::sc_scene_start& packet, uint32_t owner, sc_scene_desc& desc) {
+    if (packet.id || packet.reserved || packet.loop > 1 || packet.lane > SC_LANE_EXCLUSIVE ||
+        packet.policy > SC_POLICY_REJECT || (packet.resource_mask & ~resources) ||
+        packet.segment_count > SC_SCENE_WIRE_SEGMENTS || packet.event_count > SC_SCENE_WIRE_MARKERS ||
+        packet.light_count > SC_SCENE_WIRE_LIGHTS)
+        return false;
+    if ((packet.segment_count && !(packet.resource_mask & SC_RES_NECK)) ||
+        (packet.light_count && !(packet.resource_mask & SC_RES_LIGHT)))
+        return false;
+    desc.owner_id = owner;
+    desc.resource_mask = packet.resource_mask;
+    desc.duration_ms = packet.duration_ms;
+    desc.lane = packet.lane;
+    desc.policy = packet.policy;
+    desc.loop = packet.loop;
+    desc.segment_count = packet.segment_count;
+    desc.event_count = packet.event_count;
+    desc.light_step_count = packet.light_count;
+
+    for (unsigned i = 0; i < packet.segment_count; ++i) {
+        const auto& src = packet.segments[i];
+        if (src.track > SC_SCENE_ROLL || src.mode > SC_TRACK_POS_REL || !std::isfinite(src.value) ||
+            std::abs(src.value) > 6.284f)
+            return false;
+        desc.segments[i] = {src.track, src.offset_ms, src.duration_ms, src.mode, src.curve, src.value};
+    }
+    for (unsigned i = 0; i < packet.event_count; ++i) {
+        const auto& src = packet.events[i];
+        const auto required = requiredResource(src.kind);
+        const bool named =
+            src.kind == SC_SCENE_HAND || src.kind == SC_SCENE_EFFECT || src.kind == SC_SCENE_PROP;
+        if (src.reserved || (!required && src.kind != SC_SCENE_MARKER) ||
+            (required && !(packet.resource_mask & required)) ||
+            (src.kind == SC_SCENE_EXPRESSION && (src.tag < 0 || src.tag > int(Emotion::hot))) ||
+            (named && (!std::memchr(src.key, 0, sizeof(src.key)) || src.tag)) || (!named && src.key[0]))
+            return false;
+        desc.events[i] = {src.offset_ms, src.kind, int32_t(i)};
+    }
+    for (unsigned i = 0; i < packet.light_count; ++i) {
+        const auto& src = packet.lights[i];
+        if (src.reserved)
+            return false;
+        desc.light_steps[i] = {src.offset_ms, src.duration_ms, src.period_ms, src.pattern, src.curve,
+                               src.hue_mode,  src.hue_deg,     src.sat,       src.val};
+    }
+    return true;
+}
+
+Animation animation(const sc_scene_wire_marker& cue) {
+    Animation result{};
+    std::copy_n(cue.key, result.name.size(), result.name.begin());
+    result.startMs = ExpressionState::nowMs();
+    return result;
+}
+
+double& axis(robot_io::Rotation& pose, unsigned track) {
+    if (track == SC_SCENE_YAW)
+        return pose.y;
+    if (track == SC_SCENE_PITCH)
+        return pose.p;
+    return pose.r;
+}
+} // namespace
+
+InstalledScene::~InstalledScene() {
+    stopMotion();
+    if (light_)
+        context_.lighting->lightOff("head");
+    context_.ui.setSceneOverlay({});
+}
+
+bool InstalledScene::owns(uint32_t mask) const {
+    return std::any_of(std::begin(engine_.slots), std::end(engine_.slots),
+                       [mask](const auto& slot) { return slot.active && (slot.desc.resource_mask & mask); });
+}
+
+InstalledScene::Entry* InstalledScene::find(uint32_t id) {
+    for (auto& entry : entries_)
+        if (entry.id == id)
+            return &entry;
+    return nullptr;
+}
+
+int32_t InstalledScene::start(struct ::sc_scene_start& request, uint32_t owner) {
+    sc_scene_desc desc{};
+    if (!owner || !parse(request, owner, desc))
+        return SC_INVALID;
+    if (!sc_scene_validate(&desc))
+        return SC_INVALID;
+    if ((request.segment_count && (!context_.motion || !context_.gaze)) ||
+        (request.light_count && !context_.lighting))
+        return SC_UNAVAILABLE;
+    auto* slot = find(0);
+    if (!slot)
+        return SC_BUSY;
+
+    const bool takeMotion = request.segment_count && !temporary_;
+    if (takeMotion) {
+        if (!context_.gaze->beginTemporary())
+            return SC_BUSY;
+        temporary_ = true;
+        const auto position = context_.motion->getPose();
+        if (!position) {
+            stopMotion();
+            return SC_IO;
+        }
+        pose_ = position->rotation;
+        for (unsigned i = 0; i <= SC_SCENE_ROLL; ++i) {
+            auto& track = engine_.tracks[i];
+            track.pos = float(axis(pose_, i));
+            track.was_velocity = 0;
+        }
+    }
+    const auto id = scene_core::sc_scene_start(&engine_, &desc, nowMs());
+    if (!id) {
+        if (takeMotion)
+            stopMotion();
+        return SC_BUSY;
+    }
+    request.id = id;
+    slot->id = id;
+    slot->lane = request.lane;
+    slot->neck = request.segment_count != 0;
+    std::copy_n(request.events, request.event_count, slot->cues.begin());
+    delay_ = 0;
+    return SC_OK;
+}
+
+void InstalledScene::cancel(uint32_t id, uint32_t owner) {
+    for (const auto& slot : engine_.slots)
+        if (slot.active && slot.scene_id == id && slot.desc.owner_id == owner) {
+            sc_scene_cancel(&engine_, id);
+            delay_ = 0;
+            break;
+        }
+}
+
+void InstalledScene::release(uint32_t owner) {
+    sc_scene_cancel_owner(&engine_, owner);
+    for (auto& entry : entries_)
+        entry = {};
+    stopMotion();
+    if (light_) {
+        context_.lighting->lightOff("head");
+        light_ = false;
+    }
+    context_.ui.setSceneOverlay({});
+    delay_ = -1;
+}
+
+void InstalledScene::stopMotion(bool cancelled) {
+    if (temporary_) {
+        if (!context_.gaze->endTemporary()) {
+            context_.motion->detach();
+            context_.gaze->reset();
+        }
+        if (cancelled && context_.motion->sceneUsesSamples())
+            context_.motion->detach();
+        sampled_.fill(0);
+        temporary_ = false;
+    }
+}
+
+void InstalledScene::refreshMotion() {
+    if (!temporary_)
+        return;
+    const bool neckActive = owns(SC_RES_NECK);
+    auto goal = pose_;
+    bool update = false, sampled = context_.motion->sceneUsesSamples();
+    bool naturalEnd = false;
+    uint32_t remaining = 0;
+    unsigned activeAxes = 0;
+    for (unsigned i = 0; i <= SC_SCENE_ROLL; ++i) {
+        if (out_.samples[i].active)
+            continue;
+        const auto ending = sampled_[i];
+        sampled_[i] = 0;
+        for (unsigned j = 0; ending && j < out_.ended_count; ++j) {
+            const auto& ended = out_.ended[j];
+            if (ended.scene_id == ending && ended.reason == SC_SCENE_END_COMPLETED) {
+                axis(goal, i) = engine_.tracks[i].pos;
+                update = true;
+            }
+        }
+    }
+    if (!neckActive) {
+        if (update)
+            context_.gaze->temporaryPose(goal, 0);
+        for (unsigned j = 0; j < out_.ended_count; ++j)
+            if (auto* entry = find(out_.ended[j].scene_id); entry && entry->neck)
+                naturalEnd |= out_.ended[j].reason == SC_SCENE_END_COMPLETED;
+        stopMotion(!naturalEnd);
+        return;
+    }
+    for (unsigned i = 0; i < out_.cmd_count; ++i) {
+        const auto& cmd = out_.cmds[i];
+        if (cmd.track_id > SC_SCENE_ROLL)
+            continue;
+        if (cmd.curve != SC_CURVE_NATIVE || (activeAxes && cmd.remaining_ms != remaining))
+            sampled = true;
+        remaining = cmd.remaining_ms;
+        axis(goal, cmd.track_id) = cmd.value;
+        ++activeAxes;
+        update = true;
+    }
+    for (unsigned i = 0; i <= SC_SCENE_ROLL; ++i) {
+        const auto& track = engine_.tracks[i];
+        if (out_.samples[i].active && track.owner_seg_idx >= 0) {
+            for (const auto& slot : engine_.slots)
+                if (slot.active && slot.scene_id == track.owner_scene_id &&
+                    slot.desc.segments[track.owner_seg_idx].curve != SC_CURVE_NATIVE)
+                    sampled = true;
+        }
+    }
+    if (sampled) {
+        remaining = 0;
+        for (unsigned i = 0; i <= SC_SCENE_ROLL; ++i) {
+            const auto& sample = out_.samples[i];
+            if (sample.active) {
+                auto& value = axis(goal, i);
+                update |= axis(pose_, i) != sample.value;
+                value = sample.value;
+                sampled_[i] = sample.scene_id;
+            }
+        }
+        delay_ = delay_ < 0 ? samplePeriod : std::min(delay_, samplePeriod);
+    }
+    if (!sampled)
+        sampled_.fill(0);
+    if (update) {
+        if (context_.gaze->temporaryPose(goal, remaining * .001))
+            pose_ = goal;
+        else {
+            for (const auto& slot : engine_.slots)
+                if (slot.active && (slot.desc.resource_mask & SC_RES_NECK))
+                    sc_scene_cancel(&engine_, slot.scene_id);
+            stopMotion();
+            delay_ = 0;
+        }
+    }
+}
+
+void InstalledScene::refreshLight() {
+    if (!out_.light.active) {
+        if (light_) {
+            context_.lighting->lightOff("head");
+            light_ = false;
+        }
+        return;
+    }
+    const std::array next{out_.light.r, out_.light.g, out_.light.b};
+    if (!light_ || out_.light.changed || next != rgb_) {
+        context_.lighting->lightOn("head", next[0], next[1], next[2]);
+        light_ = true;
+        rgb_ = next;
+    }
+    if (out_.light.pattern >= scene_core::SC_LIGHT_BLINK)
+        delay_ = delay_ < 0 ? samplePeriod : std::min(delay_, samplePeriod);
+}
+
+void InstalledScene::refreshOverlay() {
+    SceneOverlay overlay{};
+    auto choose = [this](auto field) {
+        const Entry* best = nullptr;
+        for (const auto& slot : engine_.slots) {
+            if (!slot.active)
+                continue;
+            if (auto* entry = find(slot.scene_id);
+                entry && entry->overlay.*field &&
+                (!best || entry->lane > best->lane || (entry->lane == best->lane && entry->id > best->id)))
+                best = entry;
+        }
+        return best ? best->overlay.*field : std::decay_t<decltype(overlay.*field)>{};
+    };
+    overlay.emotion = choose(&SceneOverlay::emotion);
+    overlay.hand = choose(&SceneOverlay::hand);
+    overlay.prop = choose(&SceneOverlay::prop);
+    overlay.effect = choose(&SceneOverlay::effect);
+    context_.ui.setSceneOverlay(std::move(overlay));
+}
+
+void InstalledScene::tick(int64_t now) {
+    sc_scene_step(&engine_, now, &out_);
+    marker_ = terminal_ = 0;
+    delay_ = out_.next_delay_ms;
+    for (unsigned i = 0; i < out_.event_count; ++i) {
+        const auto& event = out_.events[i];
+        auto* entry = find(event.scene_id);
+        if (!entry || event.payload < 0 || event.payload >= SC_SCENE_WIRE_MARKERS)
+            continue;
+        const auto& cue = entry->cues[unsigned(event.payload)];
+        switch (event.kind) {
+        case SC_SCENE_EXPRESSION:
+            entry->overlay.emotion = Emotion(cue.tag);
+            break;
+        case SC_SCENE_HAND:
+            entry->overlay.hand = animation(cue);
+            break;
+        case SC_SCENE_PROP:
+            entry->overlay.prop = animation(cue);
+            break;
+        case SC_SCENE_EFFECT:
+            entry->overlay.effect = animation(cue);
+            break;
+        default:
+            break;
+        }
+    }
+    refreshOverlay();
+    refreshMotion();
+    refreshLight();
+}
+
+std::optional<sc_scene_notice> InstalledScene::next() {
+    while (marker_ < out_.event_count) {
+        const auto& event = out_.events[marker_++];
+        if (event.kind != SC_SCENE_MARKER && event.kind != SC_SCENE_SFX)
+            continue;
+        const auto* entry = find(event.scene_id);
+        if (!entry || event.payload < 0 || event.payload >= SC_SCENE_WIRE_MARKERS)
+            continue;
+        const auto live = std::any_of(std::begin(engine_.slots), std::end(engine_.slots), [&](const auto& s) {
+            return s.active && s.scene_id == event.scene_id;
+        });
+        bool completed = false;
+        for (unsigned i = 0; i < out_.ended_count; ++i)
+            completed |=
+                out_.ended[i].scene_id == event.scene_id && out_.ended[i].reason == SC_SCENE_END_COMPLETED;
+        if (live || completed)
+            return sc_scene_notice{event.scene_id, event.offset_ms, entry->cues[unsigned(event.payload)].tag,
+                                   event.kind, 0};
+    }
+    while (terminal_ < out_.ended_count) {
+        const auto& ended = out_.ended[terminal_++];
+        if (auto* entry = find(ended.scene_id)) {
+            *entry = {};
+            uint16_t kind = SC_SCENE_COMPLETED;
+            if (ended.reason == SC_SCENE_END_CANCELLED)
+                kind = SC_SCENE_CANCELLED;
+            else if (ended.reason == SC_SCENE_END_REPLACED)
+                kind = SC_SCENE_REPLACED;
+            return sc_scene_notice{ended.scene_id, 0, 0, kind, 0};
+        }
+    }
+    return {};
+}

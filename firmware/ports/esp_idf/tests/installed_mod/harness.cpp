@@ -220,6 +220,55 @@ int main(int argc, char** argv) {
         test.close();
         return 0;
     }
+    if (argc == 3 && std::strcmp(argv[1], "--scene-events") == 0) {
+        extern void sceneMotionContract(StackchanContext&);
+        sceneMotionContract(context);
+        audio.outputRate = 24000;
+        ModPlatform platform{};
+        platform.startAudioWorker = [](void (*run)(void*), void* argument) {
+            std::thread(run, argument).detach();
+            return true;
+        };
+        InstalledMod test(context, platform);
+        expression::BalloonModel balloon;
+        context.balloon = &balloon;
+        auto text = [&] {
+            uint64_t revision{};
+            expression::BalloonLayout layout{};
+            balloon.snapshot(revision, layout);
+            return layout.width && layout.lineCount ? std::string(layout.text.data() + layout.lines[0].begin,
+                                                                  layout.lines[0].end - layout.lines[0].begin)
+                                                    : std::string{};
+        };
+        select(argv[2]);
+        assert(test.start() == mod_loader::Installed::loaded);
+        test.fireTimer();
+        assert(scene.snapshot().emotion == Emotion::happy);
+        assert(scene.snapshot().hand.key() == "applause");
+        assert(text() == "marker");
+        for (unsigned i = 0; i < 500 && text() == "marker"; ++i) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            test.fireTimer();
+        }
+        assert(text() == "speech ended" && !audio.outputSamples.empty());
+        std::this_thread::sleep_for(std::chrono::milliseconds(820));
+        test.fireTimer(); // Completion starts the next scene from its callback.
+        assert(scene.snapshot().emotion == Emotion::neutral);
+        test.fireTimer();
+        assert(scene.snapshot().emotion == Emotion::sad && text() == "next");
+        test.touchEnded(); // Cancel before the next tick, including its pending marker.
+        test.fireTimer();
+        assert(scene.snapshot().emotion == Emotion::neutral && text() == "cancelled");
+        test.touchEnded(); // Starts a scene but closes the module before event delivery.
+        test.close();
+        test.fireTimer();
+        assert(!test.timerDelayMs() && text().empty());
+        assert(test.start() == mod_loader::Installed::loaded);
+        test.fireTimer();
+        assert(scene.snapshot().emotion == Emotion::happy && text() == "marker");
+        test.close();
+        return 0;
+    }
     if (argc == 3 && std::strcmp(argv[1], "--hello-balloon") == 0) {
         expression::BalloonModel balloon;
         expression::BalloonLayout layout{};

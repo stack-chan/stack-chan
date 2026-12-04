@@ -13,7 +13,7 @@ inline constexpr uint32_t SC_RES_AUDIO = SC_SCENE_WIRE_AUDIO;
 enum class SceneLane : uint8_t { idle, activity, reaction, exclusive };
 enum class ScenePolicy : uint8_t { replace, reject };
 enum class SceneAxis : uint8_t { yaw = SC_SCENE_YAW, pitch = SC_SCENE_PITCH, roll = SC_SCENE_ROLL };
-enum class SceneTrackMode : uint8_t { absolute, relative, velocity };
+enum class SceneTrackMode : uint8_t { absolute, relative };
 enum class SceneLightPattern : uint8_t { off, solid, blink, breath, rainbow, fade };
 enum class SceneHueMode : uint8_t { shortest, direct };
 struct SceneOptions {
@@ -26,7 +26,7 @@ struct SceneOptions {
 struct SceneNeckStep {
     SceneAxis axis;
     uint32_t offsetMs, durationMs;
-    float value; // Radians, or radians per second for velocity.
+    float value; // Radians.
     SceneTrackMode mode = SceneTrackMode::absolute;
     Curve curve = Curve::linear;
 };
@@ -97,7 +97,7 @@ class SceneDesc {
     Status addMarker(uint32_t offsetMs, int32_t tag) { return cue(0, SceneEventKind::marker, offsetMs, tag); }
     Status addNeck(SceneNeckStep step) {
         if (!has(SC_RES_NECK) || !startsWithin(step.offsetMs) || uint16_t(step.axis) > SC_SCENE_ROLL ||
-            uint8_t(step.mode) > uint8_t(SceneTrackMode::velocity) ||
+            uint8_t(step.mode) > uint8_t(SceneTrackMode::relative) ||
             uint16_t(step.curve) > uint16_t(Curve::native) || !__builtin_isfinite(step.value))
             return Status::err(SC_INVALID);
         if (native_.segment_count == SC_SCENE_WIRE_SEGMENTS)
@@ -212,6 +212,17 @@ class SceneHandle {
         if (result.isOk())
             id = 0;
         return result;
+    }
+};
+struct Scene {
+    static Result<SceneHandle> start(const SceneDesc& desc) {
+        auto packet = desc.native();
+        return detail::call(SC_SCENE_START, &packet, sizeof(packet)).andThen([&] {
+            if (!packet.id)
+                return Result<SceneHandle>::err(SC_IO);
+            return Result<SceneHandle>::ok(
+                SceneHandle{packet.id, [](uint32_t id) { return detail::write(SC_SCENE_CLOSE, id); }});
+        });
     }
 };
 } // namespace stackchan

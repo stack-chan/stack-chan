@@ -119,6 +119,8 @@ mod_loader::Installed InstalledMod::start() {
     auto startCandidate = [](void* opaque, const char* slot, uint32_t generation) -> const char* {
         auto& mod = *static_cast<InstalledMod*>(opaque);
         mod.ownsRuntime_ = true;
+        if (!++mod.sceneOwner_)
+            ++mod.sceneOwner_;
         const char* why = nullptr;
         if (!mod.module_.event(SC_LAUNCH))
             why = mod.module_.error();
@@ -172,6 +174,12 @@ void InstalledMod::release(bool discardPlayback) {
     ownsRuntime_ = false;
     audioChannels_.reset();
     speechEnded_.reset();
+    sceneNotice_.reset();
+    sceneTimer_.reset();
+    if (scene_) {
+        scene_->release(sceneOwner_);
+        scene_.reset();
+    }
     ctx_.ui.setHandPose({});
     if (ctx_.drawer) {
         ctx_.drawer->setChatStatus(0, 0);
@@ -326,12 +334,37 @@ std::optional<uint32_t> InstalledMod::timerDelayMs() const {
         next = widgetTimer_;
     if (motionTimer_ && (!next || *motionTimer_ < *next))
         next = motionTimer_;
+    if (sceneTimer_ && (!next || *sceneTimer_ < *next))
+        next = sceneTimer_;
     if (frameTimer_ && (!next || *frameTimer_ < *next))
         next = frameTimer_;
     if (!active_ || !next)
         return {};
     auto delay = std::chrono::ceil<std::chrono::milliseconds>(*next - std::chrono::steady_clock::now());
     return delay.count() <= 0 ? 0u : static_cast<uint32_t>(delay.count());
+}
+
+void InstalledMod::scheduleScene() {
+    const auto delay = scene_ ? scene_->delay() : -1;
+    if (delay < 0)
+        sceneTimer_.reset();
+    else
+        sceneTimer_ = std::chrono::steady_clock::now() + std::chrono::milliseconds(delay);
+}
+
+void InstalledMod::fireScene() {
+    using namespace std::chrono;
+    if (!active_ || !scene_ || !sceneTimer_ || *sceneTimer_ > steady_clock::now())
+        return;
+    scene_->tick(duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count());
+    scheduleScene();
+    while (active_ && scene_) {
+        sceneNotice_ = scene_->next();
+        if (!sceneNotice_)
+            break;
+        touchEnded(SC_SCENE_EVENT_BASE);
+        sceneNotice_.reset();
+    }
 }
 
 void InstalledMod::fireTimer() {
@@ -342,6 +375,7 @@ void InstalledMod::fireTimer() {
             speechEnded_.reset();
         }
     }
+    fireScene();
     if (active_ && platform_.dnsPoll)
         platform_.dnsPoll();
     if (active_ && platform_.peerDelayMs && platform_.peerDelayMs() == 0)
@@ -476,7 +510,57 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
     uint32_t value{};
     float gain{};
     auto& audio = ctx_.audio.speaker.runtime;
+    if (scene_ && scene_->owns(SC_SCENE_WIRE_NECK)) {
+        switch (op) {
+        case SC_TORQUE:
+        case SC_POSE:
+        case SC_MOTION_SENSE:
+        case SC_TEMPORARY_MOTION:
+        case SC_RS30X_PAN_TIMED_ANGLE:
+            return SC_BUSY;
+        default:
+            break;
+        }
+    }
+    if (scene_ && scene_->owns(SC_SCENE_WIRE_LIGHT) &&
+        (op == SC_LIGHT_ON || op == SC_LIGHT_OFF || op == SC_LIGHT_BLINK || op == SC_LIGHT_RAINBOW))
+        return SC_BUSY;
     switch (op) {
+    case SC_SCENE_START: {
+        struct sc_scene_start request{};
+        if (!read(data, size, request))
+            return SC_INVALID;
+        if (closeRequested_ || disposingApp_)
+            return SC_BUSY;
+        if ((request.light_count && lightsOwned_) || (request.segment_count && (torqueOwned_ || poseOwned_)))
+            return SC_BUSY;
+        if (!scene_) {
+            scene_.reset(new (std::nothrow) InstalledScene(ctx_));
+            if (!scene_)
+                return SC_LIMIT;
+        }
+        const auto result = scene_->start(request, sceneOwner_);
+        if (result == SC_OK) {
+            std::memcpy(data, &request, sizeof(request));
+            scheduleScene();
+        }
+        return result;
+    }
+    case SC_SCENE_CLOSE:
+        if (!read(data, size, value) || !value)
+            return SC_INVALID;
+        if (scene_) {
+            scene_->cancel(value, sceneOwner_);
+            scheduleScene();
+        }
+        return SC_OK;
+    case SC_SCENE_EVENT_READ:
+        if (size != sizeof(sc_scene_notice))
+            return SC_INVALID;
+        if (!sceneNotice_)
+            return SC_UNAVAILABLE;
+        std::memcpy(data, &*sceneNotice_, sizeof(*sceneNotice_));
+        return SC_OK;
     case SC_PEER_ID:
     case SC_PEER_OPEN:
     case SC_PEER_CLOSE:

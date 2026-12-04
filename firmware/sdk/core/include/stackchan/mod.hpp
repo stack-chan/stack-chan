@@ -35,17 +35,35 @@ template<class T, class E = sc_status> class Result {
     using State = detail::ResultState<E>;
     State state_;
     T value_;
-    constexpr Result(State state, T value) : state_(state), value_(value) {}
-public:
-    static constexpr Result ok(T value) { return {State::success(),value}; }
-    static constexpr Result err(E error) { return {State::failure(error),{}}; }
+    constexpr Result(State state, T value) : state_(state), value_(static_cast<T&&>(value)) {}
+
+  public:
+    using Error = E;
+    static constexpr Result ok(T value) { return {State::success(), static_cast<T&&>(value)}; }
+    static constexpr Result err(E error) { return {State::failure(error), T{}}; }
     constexpr bool isOk() const { return state_.isOk(); }
     constexpr bool isErr() const { return !isOk(); }
     constexpr E error() const { return state_.error; }
-    constexpr T value() const { return value_; }
+    constexpr T value() const& { return value_; }
+    constexpr T value() && { return static_cast<T&&>(value_); }
 
-    template<class Fn> auto andThen(Fn fn) const -> decltype(fn(value_)) {
-        return isOk() ? fn(value_) : decltype(fn(value_))::err(error());
+  private:
+    template <class Fn, class V>
+    static constexpr auto next(Fn& fn, V&& value, int) -> decltype(fn(static_cast<V&&>(value))) {
+        return fn(static_cast<V&&>(value));
+    }
+    template <class Fn, class V> static constexpr auto next(Fn& fn, V&&, long) -> decltype(fn()) {
+        return fn();
+    }
+
+  public:
+    template <class Fn> constexpr auto andThen(Fn fn) const& -> decltype(next(fn, value_, 0)) {
+        using Next = decltype(next(fn, value_, 0));
+        return isOk() ? next(fn, value_, 0) : Next::err(error());
+    }
+    template <class Fn> constexpr auto andThen(Fn fn) && -> decltype(next(fn, static_cast<T&&>(value_), 0)) {
+        using Next = decltype(next(fn, static_cast<T&&>(value_), 0));
+        return isOk() ? next(fn, static_cast<T&&>(value_), 0) : Next::err(error());
     }
     template<class Fn> auto map(Fn fn) const -> Result<decltype(fn(value_)), E> {
         using Next = Result<decltype(fn(value_)), E>;
@@ -107,6 +125,36 @@ template<size_t Capacity> class ModScope {
     Entry entries_[Capacity]{};
     size_t count_ = 0;
     State state_ = State::open;
+
+    sc_status canAcquire(const void* slot) const {
+        if (state_ != State::open)
+            return SC_UNAVAILABLE;
+        for (size_t i = 0; i < count_; ++i)
+            if (entries_[i].resource == slot)
+                return SC_BUSY;
+        return count_ == Capacity ? SC_LIMIT : SC_OK;
+    }
+    template <class T, class Open, class Cleanup, class MapError>
+    auto acquireValue(T& slot, Open open, Cleanup cleanup, MapError mapError)
+        -> Result<Unit, typename decltype(open())::Error> {
+        using Acquired = Result<Unit, typename decltype(open())::Error>;
+        auto available = canAcquire(&slot);
+        if (available != SC_OK)
+            return Acquired::err(mapError(available));
+        auto opened = open();
+        if (opened.isErr())
+            return Acquired::err(opened.error());
+        T resource = static_cast<decltype(opened)&&>(opened).value();
+        available = canAcquire(&slot);
+        if (available != SC_OK) {
+            cleanup(&resource);
+            return Acquired::err(mapError(available));
+        }
+        slot = static_cast<T&&>(resource);
+        entries_[count_++] = {cleanup, &slot};
+        return Acquired::ok({});
+    }
+
 public:
     constexpr ModScope() = default;
     ModScope(const ModScope&) = delete;
@@ -137,6 +185,21 @@ public:
     }
     template<class Open> auto acquire(Open open, void (*cleanup)(void*)) -> decltype(open()) {
         return acquire(open, cleanup, [](sc_status cause) { return cause; });
+    }
+    // The slot must remain at a stable address until its scope is closed.
+    template <class T, class Open, class MapError = sc_status (*)(sc_status)>
+    auto acquire(
+        T& slot, Open open, MapError mapError = +[](sc_status cause) { return cause; })
+        -> decltype(slot.close(), slot = open().value(),
+                    Result<Unit, typename decltype(open())::Error>::ok({})) {
+        return acquireValue(slot, open, +[](void* p) { static_cast<T*>(p)->close(); }, mapError);
+    }
+    template <auto Cleanup, class T, class Open, class MapError = sc_status (*)(sc_status)>
+    auto acquire(
+        T& slot, Open open, MapError mapError = +[](sc_status cause) { return cause; })
+        -> decltype((slot.*Cleanup)(), slot = open().value(),
+                    Result<Unit, typename decltype(open())::Error>::ok({})) {
+        return acquireValue(slot, open, +[](void* p) { (static_cast<T*>(p)->*Cleanup)(); }, mapError);
     }
     void close() {
         if (state_ != State::open) return;

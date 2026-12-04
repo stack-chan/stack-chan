@@ -370,9 +370,10 @@ def portable_command(path):
     rel = path.relative_to(ROOT if path.is_relative_to(ROOT) else FIRMWARE)
     guest = is_guest(path)
     c = path.suffix == ".c"
-    flags = ["-std=c11" if c else "-std=c++17", "-x", "c" if c else "c++"]
+    standard = "c11" if c else "c++20" if guest or path.is_relative_to(SDK) else "c++17"
+    flags = [f"-std={standard}", "-x", "c" if c else "c++"]
     if guest:
-        # Match tools/mod.py's freestanding guest ABI and the required build-time fixture origins.
+        # Check the freestanding guest ABI including the opt-in C++20 SDK.
         flags += [
             "--target=wasm32",
             "-mcpu=mvp",

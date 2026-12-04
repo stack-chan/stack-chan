@@ -303,6 +303,7 @@ bool DrawerModel::setDrawerButtons(const void *data, size_t size) {
     state_.count = count;
     state_.items = {};
     state_.drawerPage = -1;
+    ++state_.drawerRevision;
     state_.scroll = 0;
     state_.pressed = -1;
     return true;
@@ -334,6 +335,7 @@ void DrawerModel::replaceDrawerButton(unsigned row, const sc_drawer_button& butt
         state_.scroll = drawerRootScroll_;
     }
     state_.buttons[row] = button;
+    ++state_.drawerRevision;
     if (row == state_.count)
         ++state_.count;
     state_.scroll = std::min(state_.scroll, maxDrawerScroll(state_));
@@ -427,6 +429,7 @@ bool DrawerModel::removeDrawerButton(std::string_view key) {
             std::move(state_.items.begin() + i + 1, state_.items.begin() + state_.count,
                       state_.items.begin() + i);
             state_.items[--state_.count] = {};
+            ++state_.drawerRevision;
             state_.scroll = std::min(state_.scroll, maxDrawerScroll(state_));
             state_.pressed = -1;
             break;
@@ -509,6 +512,7 @@ void DrawerModel::moveDrawer(bool open) {
     if (live)
         state_.drawerEdge = current.value;
     state_.opened = open;
+    ++state_.drawerRevision;
     state_.drawerFrom = state_.drawerEdge;
     state_.drawerStartedMs = now_;
     const int target = open ? drawerOpenX : drawerHiddenX;
@@ -944,6 +948,7 @@ void DrawerModel::reset() {
     state_.count = state_.appCount = 0;
     state_.items = {};
     state_.drawerPage = -1;
+    ++state_.drawerRevision;
     state_.pressed = -1;
     state_.scroll = state_.listScroll = 0;
     touching_ = false;
@@ -990,9 +995,26 @@ int DrawerModel::launcherRow(int x,int y) const {
     const int row = (y-52+state_.listScroll)/rowHeight;
     return row < int(state_.appCount) ? row : -1;
 }
-DrawerHit DrawerModel::touchBegin(int x,int y) {
+bool DrawerModel::drawerInputCurrent(uint32_t revision) const {
+    std::lock_guard guard(lock_);
+    return state_.opened && state_.drawerEdge == drawerOpenX && state_.drawerRevision == revision;
+}
+DrawerHit DrawerModel::drawerPointerResult(uint32_t revision, int scroll, int row) {
+    std::lock_guard guard(lock_);
+    DrawerHit hit{true, 0};
+    if (!state_.opened || state_.drawerEdge != drawerOpenX || state_.drawerRevision != revision)
+        return hit;
+    state_.scroll = scroll;
+    if (row >= 0 && unsigned(row) < drawerRowCount(state_)) {
+        activateDrawerRow(unsigned(row), hit);
+        hit.drawerRevision = state_.drawerRevision;
+    }
+    return hit;
+}
+DrawerHit DrawerModel::touchBegin(int x, int y, bool legacyDrawer) {
     std::lock_guard guard(lock_);
     touching_ = true;
+    legacyDrawerTouch_ = legacyDrawer;
     downTarget_ = target(x,y);
     if (downTarget_ == Target::faceButton) {
         downId_ = state_.faceButton.token;
@@ -1015,11 +1037,12 @@ DrawerHit DrawerModel::touchBegin(int x,int y) {
         state_.listPressed = launcherRow(x,y);
         if (state_.listPressed >= 0) downId_ = state_.apps[state_.listPressed].handle;
     }
-    state_.pressed = downTarget_ == Target::drawer && state_.opened && x >= state_.drawerEdge && x < right
-                         ? drawerRowAt(state_, y)
-                         : -1;
-    if (state_.pressed >= 0)
+    state_.pressed = -1;
+    if (downTarget_ == Target::drawer && state_.opened && x >= state_.drawerEdge && x < right) {
         downId_ = 1;
+        if (legacyDrawerTouch_)
+            state_.pressed = drawerRowAt(state_, y);
+    }
     DrawerHit hit{downTarget_!=Target::face,0};
     if (downTarget_==Target::content && !state_.mainSession && state_.canvas.visible() && x>=0 && x<right && y>=44 && y<height)
         hit.event = SC_MINI_APP_TOUCH_BEGIN_BASE + (uint32_t(x)<<8) + uint32_t(y-44);
@@ -1035,7 +1058,7 @@ void DrawerModel::moved(int x,int y) {
         state_.pressed = state_.listPressed = -1;
     }
     if (std::abs(y-downY_) < 8) return;
-    if (downTarget_ == Target::drawer && state_.opened && downX_ >= state_.drawerEdge)
+    if (legacyDrawerTouch_ && downTarget_ == Target::drawer && state_.opened && downX_ >= state_.drawerEdge)
         state_.scroll = std::clamp(scrollStart_ + downY_ - y, 0, maxDrawerScroll(state_));
     if (downTarget_ == Target::launcher && downY_ >= 52 && downY_ < height - 8 &&
         std::abs(y - downY_) > tolerance && state_.screen == ScreenKind::launcher)
@@ -1053,12 +1076,14 @@ void DrawerModel::activateDrawerRow(unsigned row, DrawerHit& hit) {
             hit.event = SC_DRAWER_SELECTION_BASE + item.spec->token + row - 1;
         }
         state_.drawerPage = -1;
+        ++state_.drawerRevision;
         state_.scroll = std::min(drawerRootScroll_, maxDrawerScroll(state_));
     } else {
         const auto& item = state_.items[row];
         if (item.spec && item.spec->kind != SC_DRAWER_TOGGLE) {
             drawerRootScroll_ = state_.scroll;
             state_.drawerPage = int(row);
+            ++state_.drawerRevision;
             state_.scroll = 0;
         } else
             hit.actionId = uint16_t(state_.buttons[row].action_id);

@@ -55,7 +55,10 @@ std::atomic<NetworkState> network{NetworkState::connecting};
 // A strip is small enough for internal RAM, independent of PSRAM or DMA availability.
 constexpr int width = 320, height = 240, rows = 30;
 alignas(16) std::array<uint16_t, width * rows> pixels;
-struct InputEvent { uint32_t code, mainSession; };
+struct InputEvent {
+    uint32_t code, mainSession;
+    uint32_t drawerRevision{};
+};
 QueueHandle_t inputs;
 std::atomic<bool> modReady{false};
 expression::DrawerModel drawer;
@@ -81,6 +84,83 @@ void consoleTask(void*) {
         if (n <= 0) vTaskDelay(pdMS_TO_TICKS(20));
     }
 }
+
+struct DrawerScrollTrace {
+    struct Update {
+        uint32_t presentedUs, readUs, applyUs, renderUs, lcdUs;
+        bool fullFrame;
+    };
+    struct Sample {
+        int64_t read, time, applied;
+    } pending{};
+    std::array<Update, 128> updates;
+    unsigned mode{}, count{}, dropped{}, frames{}, playbackFrames{};
+    unsigned coalesced{};
+    uint32_t gapUs{}, leastHeap{}, leastLargest{}, playbackUnderruns{}, playbackGapUs{};
+    int64_t started{}, lastFrame{};
+
+    void start(unsigned nextMode) {
+        mode = nextMode;
+        pending = {};
+        coalesced = 0;
+        count = dropped = frames = playbackFrames = gapUs = playbackUnderruns = playbackGapUs = 0;
+        leastHeap = leastLargest = UINT32_MAX;
+        started = esp_timer_get_time();
+        lastFrame = 0;
+    }
+    void apply(int64_t read, int64_t sample) {
+        coalesced += pending.applied != 0;
+        pending = {read, sample, esp_timer_get_time()};
+    }
+    void present(int64_t render, int64_t lcd, bool full) {
+        const auto sample = pending;
+        pending = {};
+        if (count == updates.size()) {
+            ++dropped;
+            return;
+        }
+        updates[count++] = {uint32_t(lcd - started),
+                            uint32_t(sample.time - sample.read),
+                            uint32_t(sample.applied - sample.time),
+                            uint32_t(render - sample.applied),
+                            uint32_t(lcd - render),
+                            full};
+    }
+    void frame(const voice::PlaybackStats& playback) {
+        if (!mode)
+            return;
+        const auto now = esp_timer_get_time();
+        if (lastFrame)
+            gapUs = std::max(gapUs, uint32_t(now - lastFrame));
+        lastFrame = now;
+        ++frames;
+        if (playback.active) {
+            ++playbackFrames;
+            playbackUnderruns = std::max(playbackUnderruns, playback.underruns);
+            playbackGapUs = std::max(playbackGapUs, playback.longestGapUs);
+        }
+        constexpr auto caps = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
+        leastHeap = std::min(leastHeap, uint32_t(heap_caps_get_free_size(caps)));
+        leastLargest = std::min(leastLargest, uint32_t(heap_caps_get_largest_free_block(caps)));
+    }
+    void report() const {
+        if (!mode)
+            return;
+        for (unsigned i = 0; i < count; ++i) {
+            const auto& u = updates[i];
+            ESP_LOGI("ui-scroll", "t_us=%u read_us=%u apply_us=%u render_us=%u lcd_us=%u full=%d",
+                     unsigned(u.presentedUs), unsigned(u.readUs), unsigned(u.applyUs), unsigned(u.renderUs),
+                     unsigned(u.lcdUs), int(u.fullFrame));
+        }
+        ESP_LOGI("ui-scroll",
+                 "mode=%u updates=%u dropped=%u coalesced=%u span_us=%lld frames=%u max_frame_gap_us=%u "
+                 "playback_frames=%u playback_underruns=%u max_playback_gap_us=%u "
+                 "least_internal=%u least_largest=%u",
+                 mode, count, dropped, coalesced, lastFrame - started, frames, unsigned(gapUs),
+                 playbackFrames, unsigned(playbackUnderruns), unsigned(playbackGapUs), unsigned(leastHeap),
+                 unsigned(leastLargest));
+    }
+};
 #endif
 
 class BlinkMotion {
@@ -142,6 +222,8 @@ void inputTask(void* data) {
 }
 
 void renderTask(void* data) {
+    // The MOD's initial screen and the USB recovery message are both prepared during boot.
+    ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
     auto& board = *static_cast<board::Board*>(data);
     auto& display = board.display();
     app::BatteryMonitor battery;
@@ -154,8 +236,17 @@ void renderTask(void* data) {
     int64_t nextBatteryMs = 0, nextClockMs = 0;
     display.setSwapBytes(true);
     auto wake = xTaskGetTickCount();
-    bool pressed = false, waitForRelease = false;
+    bool pressed = false, waitForRelease = true;
     int lastX = 0, lastY = 0;
+    bool drawerPressed = false;
+    bool outsideDrawerContact = false;
+    bool drawerFrame = false;
+    bool drawerSplit = false;
+    constexpr int panelX = expression::drawerOpenX, panelWidth = width - panelX;
+    constexpr auto frameMs = 40;
+    constexpr auto frameTicks = pdMS_TO_TICKS(frameMs);
+    constexpr auto drawerTicks = pdMS_TO_TICKS(20);
+    int64_t nextFrameUs = 0;
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
     std::time_t testUtc = 0;
     bool testPressed = false, releaseTap = false;
@@ -175,12 +266,31 @@ void renderTask(void* data) {
     int lastScreen = -1, lastAppCount = -1, lastHandle = -1;
     bool lastAppBar = false, lastDrawer = false;
     std::array<char, 41> lastTitle{};
+    static DrawerScrollTrace drawerTrace{};
 #endif
     std::array<int32_t, (height + rows - 1) / rows> solidBands;
     solidBands.fill(-1);
     static expression::DrawerSnapshot menu;
     widgets::Display widgetDisplay;
     widgets::DrawerView drawerView;
+    auto pushDrawer = [&](widgets::DrawerView::DirtyRows dirty) {
+        for (int y = dirty.first; y < dirty.end; y += rows) {
+            const int stripHeight = std::min(rows, dirty.end - y);
+            drawerView.compose({pixels.data(), panelWidth, stripHeight, panelWidth, panelX, y}, menu);
+            display.pushImage(panelX, y, panelWidth, stripHeight, pixels.data());
+        }
+    };
+    auto sleepUntilSample = [&](TickType_t sampledAt) {
+        const auto now = xTaskGetTickCount();
+        auto delay = int32_t(wake - now);
+        if ((!pressed || drawerPressed) && drawerView.current(drawer)
+#if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
+            && drawerTrace.mode != 2
+#endif
+        )
+            delay = std::min(delay, int32_t(sampledAt + drawerTicks - now));
+        vTaskDelay(std::max<int32_t>(1, delay));
+    };
     widgets::FaceButtonDisplay faceButtonDisplay;
     usb::TaskBadge taskBadge;
     usb::StatusBadge statusBadge;
@@ -207,11 +317,18 @@ void renderTask(void* data) {
 #endif
     for (;;) {
         std::unique_lock bus(camera::boardBus());
+        const auto startTick = xTaskGetTickCount();
+        const bool fullFrame = int32_t(startTick - wake) >= 0;
         int x = lastX, y = lastY;
-        const int64_t nowMs = esp_timer_get_time() / 1000;
-        timelineRenderer.tick(drawer, uint32_t(nowMs));
-        drawer.tick(nowMs);
-        if (nowMs >= nextClockMs) {
+        const auto nowUs = esp_timer_get_time();
+        const int64_t nowMs = nowUs / 1000;
+        if (fullFrame) {
+            wake = startTick + frameTicks;
+            nextFrameUs = nowUs + frameMs * 1000;
+            timelineRenderer.tick(drawer, uint32_t(nowMs));
+            drawer.tick(nowMs);
+        }
+        if (fullFrame && nowMs >= nextClockMs) {
             if ((hasAxp || hasBattery) && nowMs >= nextBatteryMs) {
                 if (hasAxp) {
                     batteryPercent = M5.Power.Axp2101.getBatState() ? M5.Power.Axp2101.getBatteryLevel() : -1;
@@ -231,20 +348,28 @@ void renderTask(void* data) {
             drawer.setStatus(local.hour, local.minute, batteryPercent);
             nextClockMs = nowMs + 1000;
         }
+        const auto sampledAt = xTaskGetTickCount();
+#if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
+        const auto readUs = drawerTrace.mode ? esp_timer_get_time() : 0;
+#endif
         bool down = display.getTouch(&x, &y) != 0;
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
+        const auto sampleUs = readUs ? esp_timer_get_time() : 0;
+        int traceCommand = -1;
         bool proofRequested = false, refreshEdge = false;
         bool panelRequested = false;
         unsigned panelPixels = 0;
         uint32_t proofCrc = 0;
         uint32_t overlayCrc = 0, overlayPixels = 0;
-        if (!down && testCoordinates) {
+        if (!down && fullFrame && testCoordinates) {
             TouchCommand command;
             if (releaseTap) {
                 testPressed = releaseTap = false;
             } else if (xQueueReceive(testCoordinates, &command, 0) == pdTRUE) {
                 if (command.phase == TouchCommand::proof) {
                     proofRequested = true;
+                } else if (command.phase == TouchCommand::scrollTrace) {
+                    traceCommand = command.x;
                 } else if (command.phase == TouchCommand::panel) {
                     panelRequested = true;
                 } else if (command.phase == TouchCommand::wifiFixture) {
@@ -328,7 +453,11 @@ void renderTask(void* data) {
                     }
                 }
             }
-            if (testPressed) { down = true; x = testX; y = testY; }
+        }
+        if (!down && testPressed) {
+            down = true;
+            x = testX;
+            y = testY;
         }
 #endif
         if (!modReady.load())
@@ -337,8 +466,60 @@ void renderTask(void* data) {
             waitForRelease = false;
         if (waitForRelease)
             down = false;
+        if (!down)
+            outsideDrawerContact = false;
+        const bool drawerPointer =
+            drawerPressed || (down && !pressed && !outsideDrawerContact && drawerView.accepts(menu, x, y) &&
+                              drawerView.current(drawer));
+        if (!fullFrame && down && !drawerPointer)
+            outsideDrawerContact = true;
+        if (drawerPointer) {
+            if (down) {
+                lastX = x;
+                lastY = y;
+            }
+#if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
+            const int before = sampleUs ? drawerView.scroll() : 0;
+#endif
+            const auto hit = drawerView.pointer(drawer, down, lastX, lastY);
+            const auto code = hit.event ? hit.event : hit.actionId ? SC_DRAWER_ACTION_BASE + hit.actionId : 0;
+            const InputEvent input{code, hit.mainSession, hit.drawerRevision};
+            if (code && xQueueSend(inputs, &input, 0) != pdTRUE)
+                ESP_LOGW("stackchan", "UI event queue full");
+#if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
+            if (sampleUs && drawerView.scroll() != before && drawerView.current(drawer))
+                drawerTrace.apply(readUs, sampleUs);
+            if (!down)
+                ESP_LOGI("ui-touch", "release x=%d y=%d event=%lu", lastX, lastY, (unsigned long)code);
+#endif
+            drawerPressed = pressed = down;
+        }
+        if (!fullFrame) {
+            // 40MHz SPIで右半分の画素を送るだけで約15msかかる。次の顔フレームまでの余裕を確保する
+            const bool timeToDraw = nextFrameUs - esp_timer_get_time() >= 18000;
+            const auto dirty = drawerPointer && drawerSplit && timeToDraw && drawerView.current(drawer)
+                                   ? drawerView.refresh(menu)
+                                   : widgets::DrawerView::DirtyRows{};
+            if (dirty) {
+#if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
+                const auto renderUs = drawerTrace.pending.applied ? esp_timer_get_time() : 0;
+#endif
+                display.startWrite();
+                pushDrawer(dirty);
+                display.endWrite();
+#if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
+                if (renderUs) {
+                    display.waitDMA();
+                    drawerTrace.present(renderUs, esp_timer_get_time(), false);
+                }
+#endif
+            }
+            bus.unlock();
+            sleepUntilSample(sampledAt);
+            continue;
+        }
         uint16_t keyConfirm = 0;
-        if (down) {
+        if (!drawerPointer && down) {
             lastX = x;
             lastY = y;
             if (pressed) {
@@ -351,7 +532,7 @@ void renderTask(void* data) {
                 }
             } else {
                 widgetDisplay.beginScroll(x, y - widgetDisplay.originY());
-                const auto hit = drawer.touchBegin(x,y);
+                const auto hit = drawer.touchBegin(x, y, !drawerFrame);
                 InputEvent input{hit.event,hit.mainSession};
                 if (hit.event && xQueueSend(inputs, &input, 0) != pdTRUE)
                     ESP_LOGW("stackchan", "UI event queue full");
@@ -367,7 +548,7 @@ void renderTask(void* data) {
                 if (slide && xQueueSend(inputs, &input, 0) != pdTRUE)
                     ESP_LOGW("stackchan", "UI event queue full");
             }
-        } else if (pressed) {
+        } else if (!drawerPointer && pressed) {
             const bool scrolled = widgetDisplay.endScroll();
             uint32_t slideSession = widgetDisplay.session();
             const auto releasedButton = widgetDisplay.buttonPointer(widgets::Display::Drag::end, lastX,
@@ -469,9 +650,26 @@ void renderTask(void* data) {
         expression::Palette avatarPalette{frame.primary,frame.secondary};
         const bool customReady = frame.avatar && frame.avatar->prepare(frame.emotion, frame.leftEye*eyelid,
             frame.rightEye*eyelid, mouth, avatarPalette, motion, ms-frame.avatarStart);
-        const bool drawerFrame = drawerView.update(menu);
+        const bool keepFallback = pressed && !drawerPointer && !drawerFrame && menu.opened;
+        drawerFrame = !keepFallback && drawerView.update(menu);
+        const bool split = drawerFrame && menu.opened && menu.drawerEdge == panelX;
+        const auto panelDirty =
+            drawerSplit ? drawerView.dirtyRows() : widgets::DrawerView::DirtyRows{0, height};
+        if (drawerSplit != split)
+            solidBands.fill(-1);
+#if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
+        if (!split || !drawerView.current(drawer))
+            drawerTrace.pending = {};
+        const auto renderUs = drawerTrace.pending.applied && panelDirty ? esp_timer_get_time() : 0;
+#endif
         display.startWrite();
+        if (split)
+            display.setClipRect(0, 0, panelX, height);
         auto composeDrawer = [&](expression::Surface band) {
+#if !CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
+            if (split)
+                return;
+#endif
             if (drawerFrame)
                 drawerView.compose(band, menu);
             else
@@ -593,7 +791,18 @@ void renderTask(void* data) {
                 display.pushImage(0, y, width, stripHeight, pixels.data());
             previous = solid ? int32_t(frame.secondary) : -1;
         }
+        if (split) {
+            display.clearClipRect();
+            pushDrawer(panelDirty);
+        }
+        drawerSplit = split;
         display.endWrite();
+#if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
+        if (renderUs) {
+            display.waitDMA();
+            drawerTrace.present(renderUs, esp_timer_get_time(), true);
+        }
+#endif
         if (widgetFrame)
             stackchan::usb::approvalFrame(menu.mainSession, menu.widgetRevision);
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
@@ -615,6 +824,11 @@ void renderTask(void* data) {
         }
         bus.unlock();
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
+        drawerTrace.frame(playback);
+        if (traceCommand >= 0) {
+            drawerTrace.report();
+            drawerTrace.start(unsigned(traceCommand));
+        }
         if (edgeMode != 2) {
             const uint16_t probe = edgeMode == 0 ? 0x2125 : 0x07ff;
             const int edge = int(std::find(edgeRow.begin(), edgeRow.end(), probe) - edgeRow.begin());
@@ -692,10 +906,7 @@ void renderTask(void* data) {
         trace.presented(tracePlayback,
                         motion.breathOffset, eyelid, mouth, frame.hand.key() == "clap");
 #endif
-        if (!xTaskDelayUntil(&wake, pdMS_TO_TICKS(40))) {
-            vTaskDelay(1);
-            wake = xTaskGetTickCount();
-        }
+        sleepUntilSample(sampledAt);
     }
 }
 }
@@ -722,7 +933,9 @@ void stackchan_mod_start(board::Board& board) {
         nvs_close(uiPreferences);
     }
     constexpr BaseType_t renderCore = portNUM_PROCESSORS > 1 ? 1 : 0;
-    if (xTaskCreatePinnedToCore(renderTask, "stackchan-render", 10240, &board, 2, nullptr, renderCore) != pdPASS) {
+    TaskHandle_t renderer{};
+    if (xTaskCreatePinnedToCore(renderTask, "stackchan-render", 10240, &board, 2, &renderer, renderCore) !=
+        pdPASS) {
         ESP_LOGE("stackchan", "Display task creation failed");
         return;
     }
@@ -745,12 +958,15 @@ void stackchan_mod_start(board::Board& board) {
     context.camera = &camera::device(board::profile_for(board.kind()).has_camera);
     static InstalledMod installed(context, espIdfModPlatform());
     modReady.store(installed.start() == mod_loader::Installed::loaded);
+    xTaskNotifyGive(renderer);
     for (;;) {
         InputEvent event{};
         installed.fireTimer();
         const auto delay = installed.timerDelayMs();
         const TickType_t wait = delay ? std::max<TickType_t>(1, pdMS_TO_TICKS(*delay)) : portMAX_DELAY;
         if (xQueueReceive(inputs, &event, wait) != pdTRUE) continue;
+        if (event.drawerRevision && !drawer.drawerInputCurrent(event.drawerRevision))
+            continue;
         installed.touchEnded(event.code, event.mainSession);
     }
 }

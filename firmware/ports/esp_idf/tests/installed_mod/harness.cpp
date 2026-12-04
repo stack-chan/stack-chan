@@ -1,3 +1,4 @@
+#include "../../../../core/mod/package.hpp"
 #include "esp_partition.h"
 #include "esp_rom_crc.h"
 #include "hand_props.hpp"
@@ -26,6 +27,15 @@ void select(const char* name, unsigned slot = 0, uint32_t generation = 1) {
     std::ifstream file(name, std::ios::binary);
     assert(file.good());
     std::vector<uint8_t> wasm{std::istreambuf_iterator<char>(file), {}};
+    if (wasm.size() >= package::headerBytes && !std::memcmp(wasm.data(), "SCM1", 4)) {
+        uint8_t archive[package::headerBytes];
+        std::copy_n(wasm.begin(), sizeof(archive), archive);
+        const auto archiveSlot =
+            package::inspectArchive(archive, wasm.size(), esp_rom_crc32_le(0, archive, 16));
+        assert(archiveSlot.condition == package::Condition::valid);
+        wasm.erase(wasm.begin(), wasm.begin() + sizeof(archive));
+        assert(esp_rom_crc32_le(0, wasm.data(), wasm.size()) == archiveSlot.checksum);
+    }
     uint32_t header[]{0x314d4353, uint32_t(wasm.size()), esp_rom_crc32_le(0, wasm.data(), wasm.size()),
                       generation, 0};
     header[4] = esp_rom_crc32_le(0, reinterpret_cast<const uint8_t*>(header), 16);
@@ -137,6 +147,11 @@ void lightingContracts(InstalledMod&, stackchan::StackchanContext&);
 
 int main(int argc, char** argv) {
 #if STACKCHAN_TEST_WIDGET_RENDER
+    if (argc == 2 && std::strcmp(argv[1], "--drawer-render") == 0) {
+        extern void drawerRenderContract();
+        drawerRenderContract();
+        return 0;
+    }
     if ((argc == 5 || argc == 7) && std::strcmp(argv[1], "--settings-frame") == 0) {
         extern void settingsFrame(const char*, const char*, const char*, int, int);
         settingsFrame(argv[2], argv[3], argv[4], argc == 7 ? std::atoi(argv[5]) : -1,
@@ -167,6 +182,16 @@ int main(int argc, char** argv) {
     context.drawer = &drawer;
     static unsigned targetReleases;
     InstalledMod mod(context, {nullptr, [] { ++targetReleases; }});
+#if STACKCHAN_TEST_WIDGET_RENDER
+    if (argc == 3 && std::strcmp(argv[1], "--startup-frame") == 0) {
+        select(argv[2]);
+        assert(mod.start() == mod_loader::Installed::loaded);
+        extern void startupFrameContract(expression::DrawerModel&);
+        startupFrameContract(drawer);
+        mod.close();
+        return 0;
+    }
+#endif
     if (argc == 3 && std::strcmp(argv[1], "--hello-balloon") == 0) {
         expression::BalloonModel balloon;
         expression::BalloonLayout layout{};

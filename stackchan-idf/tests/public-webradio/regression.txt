@@ -1,0 +1,13 @@
+1 200 audio/mpeg
+attempt=1 elapsed=30.000 total=2
+2 200 audio/mpeg
+attempt=2 elapsed=30.000 total=2
+test_both_resources_are_closed_before_reconnect_pause (test_receive.ReceptionTests.test_both_resources_are_closed_before_reconnect_pause) ... ok
+1 200 audio/mpeg
+1 200 audio/mpeg
+test_delayed_headers_cannot_satisfy_reception_window (test_receive.ReceptionTests.test_delayed_headers_cannot_satisfy_reception_window) ... ok
+
+----------------------------------------------------------------------
+Ran 2 tests in 0.004s
+
+OK

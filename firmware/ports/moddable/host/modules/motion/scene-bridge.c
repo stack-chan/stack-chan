@@ -140,7 +140,7 @@ void xs_sc_scene_start(xsMachine* the) {
     const struct sc_scene_desc* desc =
         (const struct sc_scene_desc*)scene_buffer(the, 1, sizeof(struct sc_scene_desc), "scene desc");
     uint32_t id = sc_scene_start(eng, desc, now_ms);
-    xsResult = xsInteger((xsIntegerValue)id);
+    xsResult = xsNumber((xsNumberValue)id);
 }
 
 void xs_sc_scene_cancel(xsMachine* the) {
@@ -215,7 +215,7 @@ void xs_sc_scene_out_sample_scene_id(xsMachine* the) {
         (const struct sc_scene_step_out*)scene_buffer(the, 0, sizeof(struct sc_scene_step_out), "scene step out");
     if (tid < 0 || tid >= SC_SCENE_MAX_TRACKS)
         xsRangeError("track_id");
-    xsResult = xsInteger((xsIntegerValue)out->samples[tid].scene_id);
+    xsResult = xsNumber((xsNumberValue)out->samples[tid].scene_id);
 }
 
 void xs_sc_scene_out_sample_value(xsMachine* the) {
@@ -260,7 +260,7 @@ void xs_sc_scene_out_cmd_scene_id(xsMachine* the) {
         (const struct sc_scene_step_out*)scene_buffer(the, 0, sizeof(struct sc_scene_step_out), "scene step out");
     if (idx < 0 || idx >= (int)out->cmd_count)
         xsRangeError("cmd idx");
-    xsResult = xsInteger((xsIntegerValue)out->cmds[idx].scene_id);
+    xsResult = xsNumber((xsNumberValue)out->cmds[idx].scene_id);
 }
 
 void xs_sc_scene_out_cmd_remaining_ms(xsMachine* the) {
@@ -279,6 +279,48 @@ void xs_sc_scene_out_cmd_value(xsMachine* the) {
     if (idx < 0 || idx >= (int)out->cmd_count)
         xsRangeError("cmd idx");
     xsResult = xsNumber((xsNumberValue)out->cmds[idx].value);
+}
+
+void xs_sc_scene_out_event_scene_id(xsMachine* the) {
+    int idx = xsmcToInteger(xsArg(1));
+    const struct sc_scene_step_out* out = (const struct sc_scene_step_out*)scene_buffer(
+        the, 0, sizeof(struct sc_scene_step_out), "scene step out");
+    if (idx < 0 || idx >= (int)out->event_count)
+        xsRangeError("event_scene_id idx");
+    xsResult = xsNumber((xsNumberValue)out->events[idx].scene_id);
+}
+
+void xs_sc_scene_out_event_offset_ms(xsMachine* the) {
+    int idx = xsmcToInteger(xsArg(1));
+    const struct sc_scene_step_out* out = (const struct sc_scene_step_out*)scene_buffer(
+        the, 0, sizeof(struct sc_scene_step_out), "scene step out");
+    if (idx < 0 || idx >= (int)out->event_count)
+        xsRangeError("event_offset_ms idx");
+    xsResult = xsNumber((xsNumberValue)out->events[idx].offset_ms);
+}
+
+void xs_sc_scene_out_ended_count(xsMachine* the) {
+    const struct sc_scene_step_out* out = (const struct sc_scene_step_out*)scene_buffer(
+        the, 0, sizeof(struct sc_scene_step_out), "scene step out");
+    xsResult = xsInteger((xsIntegerValue)out->ended_count);
+}
+
+void xs_sc_scene_out_ended_scene_id(xsMachine* the) {
+    int idx = xsmcToInteger(xsArg(1));
+    const struct sc_scene_step_out* out = (const struct sc_scene_step_out*)scene_buffer(
+        the, 0, sizeof(struct sc_scene_step_out), "scene step out");
+    if (idx < 0 || idx >= (int)out->ended_count)
+        xsRangeError("ended_scene_id idx");
+    xsResult = xsNumber((xsNumberValue)out->ended[idx].scene_id);
+}
+
+void xs_sc_scene_out_ended_reason(xsMachine* the) {
+    int idx = xsmcToInteger(xsArg(1));
+    const struct sc_scene_step_out* out = (const struct sc_scene_step_out*)scene_buffer(
+        the, 0, sizeof(struct sc_scene_step_out), "scene step out");
+    if (idx < 0 || idx >= (int)out->ended_count)
+        xsRangeError("ended_reason idx");
+    xsResult = xsInteger((xsIntegerValue)out->ended[idx].reason);
 }
 
 void xs_sc_scene_out_event_kind(xsMachine* the) {
@@ -320,7 +362,7 @@ void xs_sc_scene_out_light_pattern(xsMachine* the) {
 void xs_sc_scene_out_light_scene_id(xsMachine* the) {
     const struct sc_scene_step_out* out =
         (const struct sc_scene_step_out*)scene_buffer(the, 0, sizeof(struct sc_scene_step_out), "scene step out");
-    xsResult = xsInteger((xsIntegerValue)out->light.scene_id);
+    xsResult = xsNumber((xsNumberValue)out->light.scene_id);
 }
 
 void xs_sc_scene_out_light_r(xsMachine* the) {

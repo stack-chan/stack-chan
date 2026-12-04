@@ -19,7 +19,7 @@ import type {
 import type { Emotion, FaceEyeKey, FaceThemeKey } from 'face-state'
 import { LocalPeerError, type LocalPeerSession } from 'local-peer-types'
 import { createI18nCapability } from 'localization'
-import { MotionController, type MotionControllerConstructorParam } from 'motion-controller'
+import { MotionController, type MotionControllerConstructorParam, MotionTorqueCanceled } from 'motion-controller'
 import { OwnedResources } from 'owned-resources'
 import { createRealtimePerformanceScope, type RealtimeQoSPort } from 'realtime-qos'
 import { type RuntimeAudioConstructorParam, StackchanRuntimeAudio } from 'runtime-audio'
@@ -102,6 +102,9 @@ export class StackchanRuntimeContext implements StackchanContext {
   #unsubscribeScreenChange: (() => void) | undefined
   #updateFaceHandler: Timer | undefined
   #closed = false
+  #releasingOwnedResources = false
+  #torquePending: Promise<void> | undefined
+  #torqueHeld = false
   #closePromise: ReturnType<LifecycleCapability['close']> | undefined
   #ownedResources: OwnedResources
 
@@ -334,7 +337,28 @@ export class StackchanRuntimeContext implements StackchanContext {
    * @returns void when the robot completes setting the torque
    */
   async #setTorque(torque: boolean): Promise<void> {
-    return waitForCompletion((callback) => this.#motionController.setTorque(torque, callback))
+    const apply = () => {
+      if (torque) {
+        if (this.#closed) throw new Error('Stack-chan context is closed')
+        this.#torqueHeld = true
+      }
+      return waitForCompletion((done) => this.#motionController.setTorque(torque, done)).then(
+        () => {
+          this.#torqueHeld = torque
+        },
+        (cause) => {
+          if (cause instanceof MotionTorqueCanceled) this.#torqueHeld = false
+          throw cause
+        },
+      )
+    }
+    const pending = this.#torquePending ? this.#torquePending.then(apply, apply) : apply()
+    this.#torquePending = pending
+    try {
+      await pending
+    } finally {
+      if (this.#torquePending === pending) this.#torquePending = undefined
+    }
   }
 
   /**
@@ -448,7 +472,7 @@ export class StackchanRuntimeContext implements StackchanContext {
         return context.#pose
       },
       lookAt(position) {
-        context.#lookAt(position)
+        if (!context.#closed) context.#lookAt(position)
       },
       lookAway() {
         context.#lookAway()
@@ -458,7 +482,7 @@ export class StackchanRuntimeContext implements StackchanContext {
         return fromPromise(context.#setPose(pose, time), motionError)
       },
       setTorque(torque) {
-        if (context.#closed) return Promise.resolve(contextClosed())
+        if (context.#closed && (torque || !context.#releasingOwnedResources)) return Promise.resolve(contextClosed())
         return fromPromise(context.#setTorque(torque), motionError)
       },
       withTemporaryTorque(move) {
@@ -565,6 +589,7 @@ export class StackchanRuntimeContext implements StackchanContext {
       close: () => {
         if (!this.#closePromise) {
           this.#closed = true
+          this.#motionController.cancelTorqueRestore()
           this.#closePromise = fromPromise(
             Promise.resolve().then(() => this.#close()),
             (cause) => ({
@@ -816,10 +841,21 @@ export class StackchanRuntimeContext implements StackchanContext {
     } catch (error) {
       rememberCloseError(error)
     }
+    this.#releasingOwnedResources = true
     try {
       await this.#ownedResources.close()
     } catch (error) {
       rememberCloseError(error)
+    } finally {
+      this.#releasingOwnedResources = false
+    }
+    await this.#torquePending?.catch(() => {})
+    if (this.#torqueHeld) {
+      try {
+        await waitForCompletion((done) => this.#motionController.releaseExplicitTorque(done))
+      } catch (error) {
+        rememberCloseError(error)
+      }
     }
     try {
       this.#realtimePerformance?.close()

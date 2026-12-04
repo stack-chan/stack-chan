@@ -304,6 +304,7 @@ export function ModGalleryPage() {
             const isCombinedPackage = hasEntrypoint(mod, 'mod') && hasEntrypoint(mod, 'miniapp')
             const badges = [
               ...(isCombinedPackage ? [t('host権限を使用')] : []),
+              ...(mod.type === 'text' && !mod.artifacts.length ? [t('ソースのみ')] : []),
               ...mod.capabilities,
               ...mod.targets.map((target) => profileFor(target).label),
             ]

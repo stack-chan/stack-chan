@@ -151,8 +151,7 @@ test('installModToDevice returns cancellation without writing when preflight is 
 test('Legacy Media Player uses the old capability floor and rejects the new host before writing', async () => {
   const base = new URL('../mod-gallery/samples/media-player/', import.meta.url)
   const definition = JSON.parse(readFileSync(new URL('stackchan-mod.json', base), 'utf8'))
-  const artifact = definition.artifacts[0]
-  const archive = new Uint8Array(readFileSync(new URL(artifact.path, base)))
+  const archive = new Uint8Array(readFileSync(new URL('media-player.xsa', base)))
   const current = firmwareDescriptorVersion('10.0.1')
   for (const version of ['10.0.1', '10.0.1+stackchan.1', '10.0.1+stackchan.4', current]) {
     let writes = 0,
@@ -179,7 +178,7 @@ test('Legacy Media Player uses the old capability floor and rejects the new host
     const install = installModToDevice(async () => loader, {}, archive, {
       verify: false,
       onPreflight({ chip, firmware }) {
-        const result = inspectDeploymentCompatibility(artifact.target, {
+        const result = inspectDeploymentCompatibility(definition.targets[0], {
           chip,
           firmwareVersion: firmware.version,
           hostApiVersion: firmware.hostApiVersion,

@@ -2,9 +2,9 @@ import { Buffer } from 'node:buffer'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { STACKCHAN_HOST_API_VERSION } from '../../host/app/mod-host-api.js'
 import { buildOutputDirectory } from './build-output.mjs'
 import { localManifests } from './webrtc-solution.mjs'
-import { STACKCHAN_HOST_API_VERSION } from '../../host/app/mod-host-api.js'
 
 const libraryDirectory = path.dirname(fileURLToPath(import.meta.url))
 export const coreS3SdkconfigSourceDirectory = path.resolve(

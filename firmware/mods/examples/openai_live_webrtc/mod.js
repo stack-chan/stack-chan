@@ -1,7 +1,7 @@
 import Modules from 'modules'
 import { createDecisionsReactions } from 'openai-live-decisions-reactions'
 import { LiveSession } from 'openai-live-session'
-import { ConversationPipeline, getLiveConversation, getWakeWordSupport } from 'stackchan/voice'
+import * as Voice from 'stackchan/voice'
 import { wait } from 'stackchan-util'
 
 const SESSION = 'openai-live:session'
@@ -19,7 +19,11 @@ const messages = {
 
 export function onContextCreated(robot) {
   const { microphone, speaker } = robot.audio
-  const liveProvider = getLiveConversation(microphone, speaker)
+  if (!Voice.getLiveConversation) {
+    robot.ui.showBalloon('OpenAI WebRTC: ホストとMODをセットで更新してください')
+    return
+  }
+  const liveProvider = Voice.getLiveConversation(microphone, speaker)
   if (!liveProvider) {
     robot.ui.showBalloon('OpenAI WebRTC 対応ホストが必要です')
     return
@@ -74,7 +78,7 @@ export function onContextCreated(robot) {
   session = new LiveSession({
     createConversation: liveProvider.create,
     createPipeline: (conversation) =>
-      ConversationPipeline.create({
+      Voice.ConversationPipeline.create({
         conversation,
         microphone,
         speaker,
@@ -122,7 +126,7 @@ export function onContextCreated(robot) {
   stopWake = undefined
   if (networkReady && typeof settings.apiKey === 'string' && settings.apiKey.trim()) {
     try {
-      const wakeWord = getWakeWordSupport(microphone, speaker)
+      const wakeWord = Voice.getWakeWordSupport?.(microphone, speaker)
       if (wakeWord) {
         const live = session
         coordinator = wakeWord.createConversation({

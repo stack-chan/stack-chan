@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 
 import { isXsArchive, xsArchiveVersion } from '../editor/mod-builder.mjs'
+import { checkModHostApi } from '../editor/mod-host-api.mjs'
 import {
   CAPABILITY_HOST_API_VERSIONS,
   inspectDeploymentCompatibility,
@@ -50,26 +51,26 @@ test('共通MOD定義からテキストとブロックのGalleryを構成する'
 
 test('テキストMODの成果物は既存の実行互換性を維持する', async () => {
   const definitions = await loadModCatalog(catalogUrl, fileFetch)
-  const textMods = definitions.filter((definition) => definition.type === 'text')
-  assert.equal(textMods.length, 7)
-  for (const definition of textMods) {
-    assert.equal(definition.artifacts.length, 1, `${definition.id}: installable text MOD should include one artifact`)
-    const archive = readFileSync(definition.artifacts[0].url)
-    assert.equal(isXsArchive(archive), true, `${definition.id}: artifact should be an XS archive`)
+  const installable = definitions.flatMap((definition) => definition.artifacts)
+  assert.ok(installable.length > 0, 'Gallery should retain an installable sample')
+  for (const { url } of installable) {
+    const archive = readFileSync(url)
+    assert.equal(checkModHostApi(archive, STACKCHAN_HOST_API_VERSION).compatible, true, `${url.pathname}: host API mismatch`)
+    assert.equal(isXsArchive(archive), true, `${url.pathname}: artifact should be an XS archive`)
     assert.equal(
       isXsVersionCompatible(xsArchiveVersion(archive), profileFor('m5stackchan-cores3').xsArchiveVersionRange),
       true,
-      `${definition.id}: artifact should be accepted by the host XS`
+      `${url.pathname}: artifact should be accepted by the host XS`
     )
     assert.equal(
       archive.includes(Buffer.from('/tmp/')),
       false,
-      `${definition.id}: artifact should not expose build paths`
+      `${url.pathname}: artifact should not expose build paths`
     )
     assert.equal(
       archive.includes(Buffer.from('/home/')),
       false,
-      `${definition.id}: artifact should not expose build paths`
+      `${url.pathname}: artifact should not expose build paths`
     )
   }
 })
@@ -164,7 +165,7 @@ test('published media sessions require the declared host API before Gallery inst
   assert.ok(definition.capabilities.includes('audio.media'))
   const minimum = CAPABILITY_HOST_API_VERSIONS['audio.media']
   assert.ok(STACKCHAN_HOST_API_VERSION >= minimum)
-  const archive = readFileSync(definition.artifacts[0].url)
+  const archive = readFileSync(new URL('./samples/media-player/media-player.xsa', import.meta.url))
   for (let hostApiVersion = 0; hostApiVersion <= STACKCHAN_HOST_API_VERSION; hostApiVersion++) {
     const result = inspectDeploymentCompatibility('m5stackchan-cores3', {
       chip: 'ESP32-S3',

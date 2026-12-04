@@ -1,6 +1,7 @@
 {
   "include": [
-    "$(MODDABLE)/examples/manifest_mod.json", "../../../typings/mod/manifest-host-api.json",
+    "$(MODDABLE)/examples/manifest_mod.json",
+    "../../../typings/mod/manifest-host-api.json",
     "$(MODDABLE)/examples/manifest_typings.json"
   ],
   "modules": {

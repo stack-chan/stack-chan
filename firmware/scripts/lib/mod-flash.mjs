@@ -8,8 +8,8 @@ import {
   parsePartitionTable,
   xsArchiveByteLength,
 } from '../../../web/editor/esptool-installer.mjs'
-import { checkModHostApi } from '../../../web/editor/mod-host-api.mjs'
 import { xsArchiveVersion } from '../../../web/editor/mod-builder.mjs'
+import { checkModHostApi } from '../../../web/editor/mod-host-api.mjs'
 import { isXsVersionCompatible, xsArchiveVersionRangeForFirmware } from '../../../web/editor/xs-compatibility.mjs'
 import { buildOutputDirectory } from './build-output.mjs'
 

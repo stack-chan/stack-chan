@@ -325,7 +325,7 @@ void InstalledScene::refreshOverlay() {
     overlay.hand = choose(&SceneOverlay::hand);
     overlay.prop = choose(&SceneOverlay::prop);
     overlay.effect = choose(&SceneOverlay::effect);
-    context_.ui.setSceneOverlay(std::move(overlay));
+    context_.ui.setSceneOverlay(overlay);
 }
 
 void InstalledScene::tick(int64_t now) {

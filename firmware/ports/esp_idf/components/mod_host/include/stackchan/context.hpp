@@ -125,7 +125,7 @@ public:
     }
     void setSceneOverlay(SceneOverlay scene) {
         std::lock_guard guard(mutex_);
-        scene_ = std::move(scene);
+        scene_ = scene;
     }
     Frame snapshot(bool applyMotion=true) const {
         std::lock_guard guard(mutex_);

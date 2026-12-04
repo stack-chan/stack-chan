@@ -8,7 +8,7 @@ uint32_t speechId;
 bool second{}, cancelled{}, checkedStale{};
 
 Status start(bool initial) {
-    SceneBuilder<SC_RES_EXPRESSION | SC_RES_HANDS | SC_RES_LIGHT> builder({initial ? 800u : 800u});
+    SceneBuilder<SC_RES_EXPRESSION | SC_RES_HANDS | SC_RES_LIGHT> builder({800u});
     return builder.addExpression(0, initial ? Emotion::happy : Emotion::sad)
         .andThen([&] { return builder.addHand(0, "applause"); })
         .andThen([&] {

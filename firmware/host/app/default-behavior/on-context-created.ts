@@ -1,4 +1,3 @@
-import type { Result } from 'stackchan-result'
 import type { StackchanAppBehavior, StackchanAppBehaviorOption } from 'app-behavior'
 import {
   type CameraPreviewFeatureError,
@@ -18,6 +17,7 @@ import config from 'mc/config'
 import { composeFeatures, defineMod, type ModFeature } from 'mod-kit'
 import { DealWithItFace } from 'parts/image/deal-with-it-face'
 import type { Container as PiuContainer, Content as PiuContent } from 'piu/MC'
+import type { Result } from 'stackchan-result'
 import { ok } from 'stackchan-result'
 import { randomBetween, wait } from 'stackchan-util'
 import Timer from 'timer'

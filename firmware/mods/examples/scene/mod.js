@@ -32,6 +32,13 @@ function report(result) {
 export const { onContextCreated, onClose } = defineMod({
   setup(robot, _options, scope) {
     const { scene: Scene } = robot
+    if (typeof Scene?.create !== 'function') {
+      const message = 'Update the Stack-chan host and Scene MOD together.'
+      robot.ui.showBalloon(message)
+      scope.own(() => robot.ui.hideBalloon())
+      trace(`[scene] ${message}\n`)
+      return
+    }
     const result = Scene.create(timeline)
     if (!result.ok) {
       report(result)

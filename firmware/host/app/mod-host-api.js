@@ -75,7 +75,7 @@ export function archiveModHostApiVersion(bytes) {
 
 /** @param {Uint8Array} bytes @param {number} hostApiVersion */
 export function checkModHostApi(bytes, hostApiVersion) {
-  let marker = archiveModHostApiVersion(bytes)
+  const marker = archiveModHostApiVersion(bytes)
   if (marker.status === 'invalid') return { compatible: false, archive: marker }
   const version = marker.status === 'declared' ? marker.version : undefined
   return { compatible: isModHostApiCompatible(hostApiVersion, version), archive: marker }

@@ -257,3 +257,93 @@ test('a rejected cleanup releases exact Scene ownership without retrying that le
   assert.ok((await second.value.stop()).ok)
   assert.equal(releases, 2)
 })
+
+test('position follows the playback clock between cues, freezes while paused and clamps at the end', async () => {
+  const { clock, visits, runtime } = setup()
+  const created = runtime.create({ durationMs: 10_000, cues: [{ atMs: 0, frame: { expression: 1 } }] })
+  assert.ok(created.ok)
+  const scene = created.value
+  assert.ok((await scene.play()).ok)
+  await clock.advance(5000)
+  assert.equal(visits.length, 1, 'reading progress requires no extra rendering')
+  assert.equal(scene.positionMs, 5000)
+  assert.ok((await scene.pause()).ok)
+  await clock.advance(6500)
+  assert.equal(scene.positionMs, 5000)
+  assert.ok((await scene.play()).ok)
+  clock.ms = 15_000
+  assert.equal(scene.positionMs, 10_000, 'clamped even before the timer callback')
+})
+
+test('play and seek start their playback clocks after the target frame is ready', async () => {
+  const clock = new Clock()
+  const runtime = createSceneRuntime(
+    {
+      acquire() {
+        return {
+          async present(frame) {
+            if (frame.neck) {
+              await Promise.resolve()
+              clock.ms += 600
+            }
+          },
+          close() {},
+        }
+      },
+    },
+    clock,
+  )
+  const created = runtime.create({
+    durationMs: 1000,
+    cues: [
+      { atMs: 0, frame: { neck: { yaw: 0.1, pitch: 0.2 }, effect: 'heart' } },
+      { atMs: 100, frame: { effect: null } },
+    ],
+  })
+  assert.ok(created.ok)
+  const scene = created.value
+  assert.ok((await scene.play()).ok)
+  assert.equal(scene.positionMs, 0)
+  assert.equal(clock.time, 640, 'the short initial effect still gets its next frame')
+  assert.ok((await scene.seekTo(250)).ok)
+  assert.equal(scene.positionMs, 250)
+  assert.equal(clock.time, 1950, 'the scene has 750 ms left after the seek completes')
+})
+
+test('concurrent runtime closes see the failed release of an in-flight frame exactly once', async () => {
+  const releaseFailure = new Error('driver refused torque off')
+  let releases = 0
+  let resume!: () => void
+  const runtime = createSceneRuntime(
+    {
+      acquire() {
+        return {
+          async present(_frame, _position, assertOpen) {
+            await new Promise<void>((resolve) => {
+              resume = resolve
+            })
+            assertOpen()
+          },
+          close() {
+            releases++
+            throw releaseFailure
+          },
+        }
+      },
+    },
+    new Clock(),
+  )
+  const created = runtime.create({ expression: 1 })
+  assert.ok(created.ok)
+  const playback = created.value.play()
+  await new Promise<void>((resolve) => setImmediate(resolve))
+  const closing = runtime.close()
+  const repeated = runtime.close()
+  resume()
+  const expected = { ok: false, error: { kind: 'output-failed', cause: releaseFailure } }
+  assert.deepEqual(await playback, expected)
+  assert.deepEqual(await closing, expected)
+  assert.deepEqual(await repeated, expected)
+  assert.deepEqual(await runtime.close(), expected)
+  assert.equal(releases, 1)
+})

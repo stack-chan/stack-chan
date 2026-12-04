@@ -1,13 +1,14 @@
 import { Emoticon, type EmoticonKey } from 'effects/emoticon'
 import { type Emotion, toPiuColorString } from 'face-state'
 import { type HandPairState, Hands } from 'hands'
-import type { MotionController } from 'motion-controller'
+import { MotionBusy, type MotionController, MotionTorqueCanceled } from 'motion-controller'
 import { type Container as PiuContainer, type Content as PiuContent, type Port as PiuPort, Port, Texture } from 'piu/MC'
 import {
   createSceneRuntime,
   type NeckPose,
   type SceneObject,
   SceneOutputBusy,
+  SceneOutputClosed,
   type SceneOutputLease,
 } from 'stackchan/scene'
 import type { Pose } from 'stackchan-util'
@@ -15,7 +16,7 @@ import Time from 'time'
 import Timer from 'timer'
 
 type OverlayPort = {
-  addEffect(content: PiuContent): void
+  addEffect(content: PiuContent, key: symbol): void
   removeEffect(content: PiuContent): void
 }
 
@@ -25,6 +26,9 @@ export type RuntimeScenePorts = {
   withTemporaryTorque: MotionController['withTemporaryTorque']
 }
 
+const SCENE_EFFECT_KEY = Symbol()
+const SCENE_HANDS_KEY = Symbol()
+const SCENE_OBJECT_KEY = Symbol()
 const EMPTY_HANDS: HandPairState = {}
 const MIN_NECK_TRANSITION_SECONDS = 0.15
 
@@ -73,6 +77,10 @@ type NeckLease = {
   close(): Promise<void>
 }
 
+function sceneMotionError(error: unknown): unknown {
+  return error instanceof MotionTorqueCanceled ? new SceneOutputClosed() : error
+}
+
 function acquireNeck(withTemporaryTorque: RuntimeScenePorts['withTemporaryTorque']): Promise<NeckLease> {
   return new Promise((resolve, reject) => {
     let ready = false
@@ -89,12 +97,20 @@ function acquireNeck(withTemporaryTorque: RuntimeScenePorts['withTemporaryTorque
         ready = true
         finish = () => done()
         resolve({
-          assertCurrent,
+          assertCurrent() {
+            try {
+              assertCurrent()
+            } catch (error) {
+              throw sceneMotionError(error)
+            }
+          },
           move(pose) {
             target.rotation.y = pose.yaw
             target.rotation.p = pose.pitch
             return new Promise((resolve, reject) => {
-              apply(target, MIN_NECK_TRANSITION_SECONDS, (error) => (error == null ? resolve() : reject(error)))
+              apply(target, MIN_NECK_TRANSITION_SECONDS, (error) =>
+                error == null ? resolve() : reject(sceneMotionError(error)),
+              )
             })
           },
           close() {
@@ -106,7 +122,8 @@ function acquireNeck(withTemporaryTorque: RuntimeScenePorts['withTemporaryTorque
         })
       },
       (error) => {
-        if (!ready) reject(error ?? new SceneOutputBusy())
+        if (!ready)
+          reject(error == null || error instanceof MotionBusy ? new SceneOutputBusy() : sceneMotionError(error))
         else if (error == null) resolveClosed()
         else rejectClosed(error)
       },
@@ -117,7 +134,7 @@ function acquireNeck(withTemporaryTorque: RuntimeScenePorts['withTemporaryTorque
 
 function present(ports: RuntimeScenePorts, useExpression: boolean): SceneOutputLease {
   const overlay = ports.getOverlayPort()
-  const face = useExpression ? ports.openSceneExpression() : undefined
+  let face: ReturnType<RuntimeScenePorts['openSceneExpression']> | undefined
   let hands: PiuPort | undefined
   let lastHands: HandPairState | null | undefined
   let object: PiuPort | undefined
@@ -127,11 +144,6 @@ function present(ports: RuntimeScenePorts, useExpression: boolean): SceneOutputL
   let expression: Emotion | undefined
   let position: NeckPose | undefined
   let neck: NeckLease | undefined
-  const moveNeck = async (pose: NeckPose) => {
-    neck ??= await acquireNeck(ports.withTemporaryTorque)
-    await neck.move(pose)
-    position = pose
-  }
   const releaseNeck = () => {
     const ownedNeck = neck
     neck = undefined
@@ -139,15 +151,27 @@ function present(ports: RuntimeScenePorts, useExpression: boolean): SceneOutputL
     return ownedNeck?.close()
   }
   return {
-    present(frame, positionMs) {
-      if (frame.neck) neck?.assertCurrent()
+    async present(frame, positionMs, assertOpen) {
+      if (frame.neck) {
+        if (!neck) neck = await acquireNeck(ports.withTemporaryTorque)
+        assertOpen()
+        neck.assertCurrent()
+        if (frame.neck.yaw !== position?.yaw || frame.neck.pitch !== position?.pitch) {
+          await neck.move(frame.neck)
+          assertOpen()
+          position = frame.neck
+        }
+      } else if (neck) {
+        await releaseNeck()
+        assertOpen()
+      }
       const nextEffect = frame.effect ?? undefined
       if (nextEffect !== effectKey) {
         if (effect) overlay.removeEffect(effect)
         effect = undefined
         if (nextEffect) {
           effect = new Emoticon({ key: nextEffect, sceneTime: true })
-          overlay.addEffect(effect)
+          overlay.addEffect(effect, SCENE_EFFECT_KEY)
         }
         effectKey = nextEffect
       }
@@ -156,7 +180,7 @@ function present(ports: RuntimeScenePorts, useExpression: boolean): SceneOutputL
         lastHands = frame.hands
         if (frame.hands && !hands) {
           hands = new Hands()
-          overlay.addEffect(hands)
+          overlay.addEffect(hands, SCENE_HANDS_KEY)
         }
         hands?.delegate('onHandPoseChanged', frame.hands ?? EMPTY_HANDS)
       }
@@ -164,17 +188,16 @@ function present(ports: RuntimeScenePorts, useExpression: boolean): SceneOutputL
         lastObject = frame.object
         if (frame.object && !object) {
           object = new SceneObjectPort()
-          overlay.addEffect(object)
+          overlay.addEffect(object, SCENE_OBJECT_KEY)
         }
         object?.delegate('onSceneObject', frame.object ?? undefined)
       }
       const nextExpression = frame.expression ?? undefined
+      if (useExpression) face ??= ports.openSceneExpression()
       if (nextExpression !== expression) {
         expression = nextExpression
         face?.set(expression)
       }
-      if (!frame.neck) return releaseNeck()
-      if (frame.neck.yaw !== position?.yaw || frame.neck.pitch !== position?.pitch) return moveNeck(frame.neck)
     },
     async close() {
       let failed = false

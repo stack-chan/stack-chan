@@ -1,5 +1,8 @@
 {
-  "include": ["$(MODDABLE)/examples/manifest_mod.json", "../../../typings/mod/manifest-host-api.json"],
+  "include": [
+    "$(MODDABLE)/examples/manifest_mod.json",
+    "../../../typings/mod/manifest-host-api.json"
+  ],
   "resources": {
     "*": ["../cheerup_ble_lite/assets/*"]
   },

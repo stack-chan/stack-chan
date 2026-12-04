@@ -22,14 +22,19 @@ export type MotionDriver = {
   onDetached?: () => void
 }
 
+export class MotionBusy extends Error {}
+
 export class MotionOwnershipLost extends Error {
   readonly code = 'motion-ownership-lost'
 }
 
+export class MotionTorqueCanceled extends Error {}
+
 type TemporaryMotion = {
   driver: MotionDriver
   superseded: boolean
-  releaseCallbacks?: MotionCompletion[]
+  shutdownRequested?: true
+  releaseCallbacks?: { enable: boolean; notify: MotionCompletion }[]
 }
 
 export type MotionControllerConstructorParam = {
@@ -124,10 +129,19 @@ export class MotionController {
     this.#torqueRequested = torque
     const owner = this.#temporaryMotion
     if (owner?.driver === this.#driver && owner.releaseCallbacks) {
-      if (callback) owner.releaseCallbacks.push(callback)
+      if (callback) owner.releaseCallbacks.push({ enable: torque, notify: callback })
       return
     }
     this.#driver.setTorque(torque || owner?.driver === this.#driver, callback)
+  }
+
+  cancelTorqueRestore(): void {
+    this.#torqueRequested = false
+    if (this.#temporaryMotion) this.#temporaryMotion.shutdownRequested = true
+  }
+
+  releaseExplicitTorque(callback: MotionCompletion): void {
+    this.#driver.setTorque(false, callback)
   }
 
   withTemporaryTorque(
@@ -138,17 +152,22 @@ export class MotionController {
     const supersededError = () =>
       options?.reportSuperseded ? new MotionOwnershipLost('Temporary motion was superseded') : undefined
     if (this.#temporaryMotion || this.#gaze.isMoving || this.#closingGazeDriver) {
-      callback(options?.reportSuperseded ? new MotionOwnershipLost('Motion is already owned') : undefined)
+      callback(options?.reportSuperseded ? new MotionBusy('Motion is already owned') : undefined)
       return
     }
     const driver = this.#driver
     const owner: TemporaryMotion = { driver, superseded: false }
     this.#temporaryMotion = owner
+    const blockedError = () =>
+      owner.superseded
+        ? new MotionOwnershipLost('Temporary motion was superseded')
+        : new MotionTorqueCanceled('Temporary motion was canceled for shutdown')
+    const blocked = () => owner.superseded || owner.shutdownRequested
     const finish: MotionCompletion = (motionError) => {
       if (owner.releaseCallbacks) return
       if (owner.superseded) motionError ??= supersededError()
       owner.superseded = true
-      const callbacks: MotionCompletion[] = []
+      const callbacks: NonNullable<TemporaryMotion['releaseCallbacks']> = []
       owner.releaseCallbacks = callbacks
       let appliedTorque = true
       const restore: MotionCompletion = (releaseError) => {
@@ -164,26 +183,28 @@ export class MotionController {
         if (this.#temporaryMotion !== owner) return
         this.#temporaryMotion = undefined
         callback(releaseError ?? motionError)
-        for (const notify of callbacks) notify(releaseError)
+        for (const { enable, notify } of callbacks) {
+          const notEnabled = enable && !appliedTorque ? new MotionTorqueCanceled('Torque enable canceled') : undefined
+          notify(releaseError ?? notEnabled)
+        }
       }
       restore()
     }
     const setPose: WriteMotionPose = (pose, time, done) => {
-      if (owner.superseded) done(supersededError())
+      if (blocked()) done(options?.reportSuperseded ? blockedError() : undefined)
       else if (options?.reportSuperseded) {
-        const reportCompletion: MotionCompletion = (error) =>
-          done(error ?? (owner.superseded ? supersededError() : undefined))
+        const reportCompletion: MotionCompletion = (error) => done(error ?? (blocked() ? blockedError() : undefined))
         driver.applyRotation(pose.rotation, time, reportCompletion)
       } else driver.applyRotation(pose.rotation, time, done)
     }
     const begin: MotionCompletion = (error) => {
-      if (error != null || owner.superseded) {
-        finish(error ?? supersededError())
+      if (error != null || blocked()) {
+        finish(error ?? (options?.reportSuperseded ? blockedError() : undefined))
         return
       }
       try {
         move(setPose, finish, () => {
-          if (owner.superseded) throw new MotionOwnershipLost('Temporary motion was superseded')
+          if (blocked()) throw blockedError()
         })
       } catch (moveError) {
         finish(moveError)

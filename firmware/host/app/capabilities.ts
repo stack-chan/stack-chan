@@ -60,7 +60,7 @@ export type MainScreenOptions = {
 export type RobotUI = {
   readonly miniApps: MiniAppRegistryCapability
   update: (interval: number, faceState: FaceState) => void
-  addEffect(effect: UIEffect, key?: string): void
+  addEffect(effect: UIEffect, key?: string | symbol): void
   removeEffect(effect: UIEffect): void
   application?: unknown
   setFace(face: PiuContainer): void

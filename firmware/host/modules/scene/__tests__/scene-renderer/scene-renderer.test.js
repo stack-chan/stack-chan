@@ -1,7 +1,10 @@
 import { SimpleFace } from 'behaviors/face'
+import { Emoticon } from 'effects/emoticon'
 import { createFaceState, Emotion } from 'face-state'
 import { FaceView } from 'face-view'
+import { MotionController } from 'motion-controller'
 import { Application, Content } from 'piu/MC'
+import { onClose as closeSceneDemo, onContextCreated as startSceneDemo } from 'scene-demo'
 import { createRuntimeScene } from 'scene-runtime'
 import { assert, equal } from 'testing/assert'
 import Timer from 'timer'
@@ -16,9 +19,9 @@ let ownsNeck = true
 let neckUpdates = 0
 const runtime = createRuntimeScene({
   getOverlayPort: () => ({
-    addEffect(content) {
+    addEffect(content, key) {
       active.add(content)
-      view.behavior.addEffect(content)
+      view.behavior.addEffect(content, key)
     },
     removeEffect(content) {
       active.delete(content)
@@ -79,12 +82,19 @@ async function verify() {
   })
   assert(result.ok, 'timeline creates')
   const scene = result.value
+  const externalHeart = new Emoticon({ key: 'heart' })
+  view.behavior.addEffect(externalHeart)
   assert((await scene.play()).ok, 'initial neck and visual output applied')
   equal(emotion, Emotion.HAPPY, 'expression layer set')
   equal(neckUpdates, 1, 'initial neck changes only once')
   equal(active.size, 3, 'owned effect, hand and prop layers')
   const heart = [...active].find((layer) => layer.name === 'Emoticon:heart')
-  assert(heart?.first, 'real Emoticon Port mounted')
+  assert(heart?.first && heart.container, 'real Emoticon Port mounted')
+  assert(externalHeart.container != null, 'Scene heart does not evict an existing heart')
+  const newerHeart = new Emoticon({ key: 'heart' })
+  view.behavior.addEffect(newerHeart)
+  assert(!externalHeart.container && newerHeart.container, 'ordinary effect replacement is unchanged')
+  assert(heart.container != null, 'an independent heart cannot detach the Scene heart')
   assert(!heart.first.running, 'Emoticon is slaved to the scene clock')
   const hands = [...active].find((layer) => layer.name === 'hands')
   assert(hands?.behavior?.leftState.visible, 'real hands renderer displays left hand')
@@ -102,6 +112,8 @@ async function verify() {
   equal(active.size, 0, 'stop removes only scene layers')
   equal(neckLease, 0, 'stop releases temporary torque lease')
   assert(external.container != null, 'unrelated overlay survives')
+  assert(newerHeart.container != null, 'stop leaves the independent same-kind effect mounted')
+  view.behavior.removeEffect(newerHeart)
   const delayed = runtime.create({
     durationMs: 250,
     cues: [
@@ -130,8 +142,141 @@ async function verify() {
   equal(superseded.error?.cause?.code, 'motion-ownership-lost', 'same-pose seek detects supersession')
   equal(neckUpdates, previousUpdates + 3, 'lost ownership never overwrites the newer pose')
   equal(neckLease, 0, 'superseded scene releases its own torque')
+  await verifyNeckContentionAndShutdown()
+  await verifyExampleCompatibility()
   trace('PASS: scene renderer drives neck, expression, effect, hands, prop and cleanup\n')
   trace('@@STACKCHAN_TEST:PASS@@\n')
+}
+
+async function verifyNeckContentionAndShutdown() {
+  let moveCount = 0
+  let layerCount = 0
+  let torqueOff = 0
+  let torqueReady
+  let releaseFailure
+  const driver = {
+    applyRotation(_rotation, _duration, done) {
+      moveCount++
+      done()
+    },
+    getRotation(done) {
+      done({ success: true, value: { y: 0, p: 0, r: 0 } })
+    },
+    setTorque(enabled, done) {
+      if (enabled && torqueReady) torqueReady(done)
+      else {
+        if (!enabled) torqueOff++
+        done(enabled ? undefined : releaseFailure)
+      }
+    },
+  }
+  const controller = new MotionController({ driver }, { isPaused: () => true })
+  const makeRuntime = () =>
+    createRuntimeScene({
+      getOverlayPort: () => ({
+        addEffect(effect, key) {
+          view.behavior.addEffect(effect, key)
+          layerCount++
+        },
+        removeEffect(effect) {
+          view.behavior.removeEffect(effect)
+          layerCount--
+        },
+      }),
+      openSceneExpression() {
+        throw new Error('no expression expected')
+      },
+      withTemporaryTorque: controller.withTemporaryTorque.bind(controller),
+    })
+  const sceneRuntime = makeRuntime()
+  const frame = { neck: { yaw: 0.1, pitch: -0.25 }, effect: 'heart' }
+  const scene = sceneRuntime.create(frame).value
+  let existingRelease
+  controller.withTemporaryTorque(
+    (_move, release) => {
+      existingRelease = release
+    },
+    () => {},
+  )
+  assert(existingRelease, 'another motion owns torque before the scene starts')
+  equal((await scene.play()).error?.kind, 'busy', 'motion contention is a recoverable busy result')
+  equal(scene.status, 'idle', 'busy scene does not transition to failed')
+  equal(moveCount, 0, 'blocked Scene did not send a rotation')
+  equal(layerCount, 0, 'blocked Scene did not touch overlays')
+  equal(torqueOff, 0, 'blocked Scene did not release another owner')
+  existingRelease()
+  assert((await scene.play()).ok, 'same scene can retry once motion owner releases')
+  equal(moveCount, 1, 'retry moves once')
+  equal(layerCount, 1, 'retry presents its effect')
+  assert((await scene.stop()).ok)
+  equal(torqueOff, 2, 'both successful owners released torque once')
+  equal(layerCount, 0, 'retry effect is removed on stop')
+
+  const closingRuntime = makeRuntime()
+  const pending = closingRuntime.create(frame).value
+  const enabling = new Promise((resolve) => {
+    torqueReady = resolve
+  })
+  const playback = pending.play()
+  const torqueEnabled = await enabling
+  const closing = closingRuntime.close()
+  torqueEnabled()
+  equal((await playback).error?.kind, 'closed', 'playback reports closure during async torque enable')
+  assert((await closing).ok, 'runtime closes after the pending torque lease releases')
+  equal(moveCount, 1, 'closing before enable completed prevented any new rotation')
+  equal(layerCount, 0, 'closing while enable pending did not publish an effect')
+  equal(torqueOff, 3, 'the pending lease released its torque')
+
+  const failingRuntime = makeRuntime()
+  const failing = failingRuntime.create(frame).value
+  const waiting = new Promise((resolve) => {
+    torqueReady = resolve
+  })
+  const interrupted = failing.play()
+  const enable = await waiting
+  const interruptedClose = failingRuntime.close()
+  const otherClose = failingRuntime.close()
+  releaseFailure = new Error('driver refused torque off')
+  enable()
+  equal((await interrupted).error?.cause, releaseFailure, 'play reports the failed emergency release')
+  equal((await interruptedClose).error?.cause, releaseFailure, 'runtime reports failed torque release')
+  equal((await otherClose).error?.cause, releaseFailure, 'concurrent close sees the same result')
+  equal((await failingRuntime.close()).error?.cause, releaseFailure, 'repeat close cannot claim release succeeded')
+  equal(torqueOff, 4, 'failed release is not attempted twice')
+  equal(moveCount, 1, 'teardown failure still prevented any new rotation')
+  equal(layerCount, 0, 'teardown failure still did not publish an effect')
+}
+
+async function verifyExampleCompatibility() {
+  const labels = new Set()
+  let notice = ''
+  const ui = {
+    showBalloon(text) {
+      notice = text
+    },
+    hideBalloon() {
+      notice = ''
+    },
+    drawer: {
+      addDrawerButton({ label }) {
+        labels.add(label)
+      },
+      removeDrawerButton(label) {
+        labels.delete(label)
+      },
+    },
+  }
+  await startSceneDemo({ ui }, {})
+  equal(labels.size, 0, 'intermediate Host API 5 receives no unusable Scene controls')
+  equal(notice, 'Update the Stack-chan host and Scene MOD together.', 'Scene example explains upgrade')
+  await closeSceneDemo()
+  equal(notice, '', 'the example cleans up its compatibility notice')
+
+  await startSceneDemo({ ui, scene: runtime }, {})
+  equal(labels.size, 4, 'the compatible host offers all four Scene controls')
+  equal(notice, '', 'the compatible host shows no upgrade notice')
+  await closeSceneDemo()
+  equal(labels.size, 0, 'closing removes the four demo controls')
 }
 
 export default new Application(null, {

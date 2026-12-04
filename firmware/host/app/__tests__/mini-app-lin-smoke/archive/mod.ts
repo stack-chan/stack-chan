@@ -1,11 +1,13 @@
 import type { StackchanContext } from 'capabilities'
 import { runMiniAppSmoke } from 'mini-app-smoke-behavior'
+import Modules from 'modules'
 import Timer from 'timer'
 
 type SmokeContext = Parameters<typeof runMiniAppSmoke>[0] & {
   lifecycle: StackchanContext['lifecycle']
   audio: StackchanContext['audio']
   motion: StackchanContext['motion']
+  scene: StackchanContext['scene']
 }
 
 let closeGate: Promise<void> | undefined
@@ -63,11 +65,15 @@ const behavior = {
       assert(!(key in context), `flat API must not exist at runtime: ${key}`)
     }
     await checkMotionOwnership(context.motion)
+    const torque = Modules.importNow<{ checkTorqueShutdown(): Promise<void> }>('mini-app-torque-check', true)
+    await torque.checkTorqueShutdown()
     await runMiniAppSmoke(context)
     let releaseClose: () => void = () => {}
     closeGate = new Promise((resolve) => {
       releaseClose = resolve
     })
+    const acquired = await context.motion.setTorque(true)
+    assert(acquired.ok, 'the MOD must be able to acquire torque before close')
     closingContext = context
     const first = context.lifecycle.close()
     const second = context.lifecycle.close()
@@ -93,14 +99,28 @@ const behavior = {
     assert(firstFinished && secondFinished, 'resource release must complete every close caller')
     assert(context.lifecycle.close() === first, 'closed context must retain the same completion')
     assert(closeCount === 1, 'repeated close must not release the MOD resource twice')
+    const released = await context.motion.setTorque(false)
+    assert(
+      released.ok === false && released.error.code === 'context-closed',
+      'completed close must reject torque calls',
+    )
+    const scene = context.scene.create({})
+    assert(scene.ok === false && scene.error.kind === 'closed', 'first access to Scene after close must not start it')
     const spoken = await context.audio.say('not played after close')
     assert(spoken.ok === false && spoken.error.code === 'context-closed', 'closed audio must return an error')
     trace('[MiniApp Lin Smoke] context cleanup ok\n')
   },
-  onClose() {
+  async onClose() {
+    const context = closingContext
+    if (context) {
+      reentrantClose = context.lifecycle.close()
+      const enable = await context.motion.setTorque(true)
+      assert(enable.ok === false && enable.error.code === 'context-closed', 'cleanup must not acquire torque')
+      const release = await context.motion.setTorque(false)
+      assert(release.ok, 'MOD cleanup must be able to release existing torque')
+    }
     closeCount++
-    reentrantClose = closingContext?.lifecycle.close()
-    return closeGate
+    await closeGate
   },
 }
 

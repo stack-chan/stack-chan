@@ -62,6 +62,7 @@ test('voice API typings map host module names without adding runtime modules to 
   const path = 'typings/voice-api/manifest.json'
   const manifest = readJson(path)
   assert.equal(manifest.typescript?.tsconfig?.compilerOptions?.paths, undefined)
+  assert.equal(manifest.modules['stackchan/voice/available-conversations'], undefined)
   for (const [name, source] of Object.entries(manifest.modules)) {
     assert.ok(hostAliases.has(name), `${name} must name an existing host module`)
     assert.equal(typeof source, 'string')

@@ -3,7 +3,7 @@ import { Emoticon } from 'effects/emoticon'
 import { Emotion, EmotionNames, emotionFromName } from 'face-state'
 import { Behavior, Container, Label, Skin, Style } from 'piu/MC'
 import { Agent, adaptRobotCamera, OpenAIResponsesLLM, ToolSet, Vision } from 'stackchan/ai'
-import { CascadedConversation, ConversationPipeline, getLocalTTS, PushToTalk, VoiceScope } from 'stackchan/voice'
+import * as Voice from 'stackchan/voice'
 import { OpenAISpeechTTS, WhisperSTT } from 'stackchan/voice/speech'
 import Timer from 'timer'
 
@@ -37,6 +37,12 @@ export function onClose() {
 
 export function onContextCreated(robot, option) {
   DefaultBehavior.onContextCreated(robot, option)
+  const useLocalTTS = option.config.tts?.type === 'sanotts'
+  const localTTS = useLocalTTS ? Voice.getLocalTTS?.() : undefined
+  if (useLocalTTS && !localTTS) {
+    robot.ui.showBalloon('sanoTTS 対応ホストに更新してください')
+    return
+  }
   const prefs = option.config.ai
   const llm = OpenAIResponsesLLM.create({ apiKey: prefs.token, model: prefs.model ?? 'gpt-4o-mini' })
   /** @type {import('stackchan/ai').Tool[]} */
@@ -86,8 +92,7 @@ export function onContextCreated(robot, option) {
     instructions:
       'あなたは手のひらサイズのスタックチャンです。絵文字や読み上げ用でない記号を使わず、短い日本語のひとことで話してください。気持ちはset_emotionで顔に表してください。',
   })
-  const pushToTalk = PushToTalk.create()
-  const localTTS = option.config.tts?.type === 'sanotts' ? getLocalTTS() : undefined
+  const pushToTalk = Voice.PushToTalk.create()
   const speech = localTTS?.tts ?? OpenAISpeechTTS.create({ apiKey: prefs.token })
   const tts = {
     capabilities: speech.capabilities,
@@ -132,14 +137,14 @@ export function onContextCreated(robot, option) {
       }
     },
   }
-  const conversation = CascadedConversation.create({
+  const conversation = Voice.CascadedConversation.create({
     agent,
     turnDetector: pushToTalk.detector,
     stt: WhisperSTT.create({ apiKey: prefs.token, maxAudioBytes: 192000 + 2560 }),
     tts,
     voice: localTTS ? 'default' : (prefs.voice ?? 'alloy'),
   })
-  const scope = VoiceScope.create()
+  const scope = Voice.VoiceScope.create()
   const heart = new Emoticon({ key: 'heart', left: 20, top: 20 })
   const button = robot.input.button?.a
   const previous = button?.onEvent
@@ -280,7 +285,7 @@ export function onContextCreated(robot, option) {
     return closing
   }
   function startPipeline() {
-    const next = ConversationPipeline.create({
+    const next = Voice.ConversationPipeline.create({
       microphone: robot.audio.microphone,
       speaker: robot.audio.speaker,
       conversation,

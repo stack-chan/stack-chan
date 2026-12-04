@@ -1,5 +1,5 @@
-import Resource from 'Resource'
 import loadPreferences, { ignoreModConfig, loadModConfig, loadPreferenceConfig } from 'loadPreference'
+import Resource from 'Resource'
 import System from 'embedded:system'
 import { runContextCreatedBehaviors, type StackchanAppBehavior } from 'app-behavior'
 import { resolveAppBehaviors } from 'app-behavior-resolver'
@@ -12,13 +12,13 @@ import { DOMAIN } from 'consts'
 import { type StackchanDockRuntime, startStackchanDock } from 'dock'
 import { prepareExperimentalMiniApps, registerExperimentalMiniApps } from 'experimental-mini-app-loader'
 import { initializeLocalization } from 'localization'
-import Modules from 'modules'
 import {
   decodeModHostApiVersion,
   isModHostApiCompatible,
   MOD_HOST_API_RESOURCE,
   STACKCHAN_HOST_API_VERSION,
 } from 'mod-host-api'
+import Modules from 'modules'
 import { createRealtimeQoS, type RealtimeQoSAdapter, type RealtimeQoSPort } from 'realtime-qos'
 import {
   type StartupPhase,

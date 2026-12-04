@@ -1,5 +1,6 @@
 #pragma once
 
+#include "stackchan/audio_channel_abi.h"
 #include "stackchan/balloon_abi.h"
 #include "stackchan/dnssd_abi.h"
 #include "stackchan/drawer_abi.h"
@@ -517,6 +518,77 @@ struct Speaker {
     }
 };
 }
+enum class AudioChannel : uint8_t { media = SC_AUDIO_MEDIA, speech = SC_AUDIO_SPEECH, sfx = SC_AUDIO_SFX };
+enum class SpeechEndReason : uint8_t {
+    completed = SC_AUDIO_COMPLETED,
+    cancelled = SC_AUDIO_CANCELLED,
+    failed = SC_AUDIO_FAILED
+};
+struct SpeechEnded {
+    uint32_t id;
+    SpeechEndReason reason;
+    sc_status status;
+};
+struct SfxTone {
+    uint32_t frequencyHz, durationMs;
+};
+
+class AudioLease {
+    uint32_t id_{};
+    constexpr explicit AudioLease(uint32_t id) : id_(id) {}
+
+  public:
+    constexpr AudioLease() = default;
+    static Result<AudioLease> open(AudioChannel channel) {
+        sc_audio_lease request{static_cast<uint32_t>(channel), 0};
+        return detail::call(SC_AUDIO_LEASE_OPEN, &request, sizeof(request)).map([&](Unit) {
+            return AudioLease(request.id);
+        });
+    }
+    Status close() {
+        if (!id_)
+            return Status::ok({});
+        const auto token = id_;
+        id_ = 0;
+        return detail::write(SC_AUDIO_LEASE_CLOSE, token);
+    }
+    Status abort() const { return detail::write(SC_AUDIO_LEASE_ABORT, id_); }
+    // Start returns an operation ID, not a playback result. SpeechEnded reports the terminal result.
+    Result<uint32_t> startSay(Text text) const {
+        if (!text.data || !text.size)
+            return Result<uint32_t>::err(SC_INVALID);
+        if (text.size > SC_AUDIO_SAY_MAX_BYTES)
+            return Result<uint32_t>::err(SC_LIMIT);
+        struct {
+            uint32_t id;
+            char text[SC_AUDIO_SAY_MAX_BYTES];
+        } request;
+        request.id = id_;
+        detail::copy(request.text, text.data, text.size);
+        return detail::call(SC_AUDIO_START_SAY, &request, sizeof(request.id) + text.size).map([&](Unit) {
+            return request.id;
+        });
+    }
+    Result<uint32_t> playSfx(SfxTone tone) const {
+        sc_audio_sfx request{id_, tone.frequencyHz, tone.durationMs};
+        return detail::call(SC_AUDIO_PLAY_SFX, &request, sizeof(request)).map([&](Unit) {
+            return request.id;
+        });
+    }
+    Status startMedia(sc_budget budget) const {
+        return detail::write(SC_AUDIO_MEDIA_START,
+                             sc_audio_media_start{id_, budget.milliseconds, budget.bytes});
+    }
+    Result<bool> mediaPaused() const {
+        sc_audio_media_state_read request{id_, 0};
+        return detail::call(SC_AUDIO_MEDIA_STATE, &request, sizeof(request)).map([&](Unit) {
+            return request.state == SC_AUDIO_MEDIA_PAUSED;
+        });
+    }
+    Status setMediaGain(float gain) const {
+        return detail::write(SC_AUDIO_MEDIA_GAIN, sc_audio_media_gain{id_, gain});
+    }
+};
 struct ConversationCapability {
     Status say(Text text) const { return detail::text(SC_SAY, text); }
 };
@@ -530,7 +602,11 @@ struct RemoteConversationSession {
 struct Conversation : ConversationCapability {
     RemoteConversationSession remoteSession;
 };
-struct Audio : ConversationCapability { voice::Microphone microphone; voice::Speaker speaker; };
+struct Audio : ConversationCapability {
+    voice::Microphone microphone;
+    voice::Speaker speaker;
+    Result<AudioLease> acquire(AudioChannel channel) const { return AudioLease::open(channel); }
+};
 
 // Each caller supplies storage large enough for its request. The host owns one
 // active response until close; neither the request nor the read buffer escapes.
@@ -675,9 +751,20 @@ struct Mod {
     Status (*onMiniAppTouchBegin)(StackchanContext&, uint16_t x, uint16_t y) = nullptr;
     Status (*onDrawerSelection)(StackchanContext&, uint16_t, Text) = nullptr;
     Status (*onFaceButton)(StackchanContext&, uint32_t, bool) = nullptr;
+    Status (*onSpeechEnded)(StackchanContext&, SpeechEnded) = nullptr;
 };
 inline sc_status dispatch(Mod mod, uint32_t event) {
     static StackchanContext ctx;
+    if (event == SC_AUDIO_ENDED) {
+        if (!mod.onSpeechEnded)
+            return SC_OK;
+        return detail::read<sc_audio_end>(SC_AUDIO_END_READ)
+            .andThen([&](sc_audio_end ended) {
+                return mod.onSpeechEnded(ctx, {ended.id, static_cast<SpeechEndReason>(ended.reason),
+                                               static_cast<sc_status>(ended.status)});
+            })
+            .error();
+    }
     if (event > SC_FACE_BUTTON_EVENT && event <= SC_FACE_BUTTON_EVENT + 2 * SC_FACE_BUTTON_TOKEN_LIMIT + 1) {
         auto value = event - SC_FACE_BUTTON_EVENT;
         return mod.onFaceButton ? mod.onFaceButton(ctx, value >> 1, value & 1).error() : SC_OK;

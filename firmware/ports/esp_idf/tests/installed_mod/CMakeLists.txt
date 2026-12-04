@@ -29,13 +29,13 @@ target_include_directories(installed_mod_test PRIVATE "${root}/.dr_libs" "${firm
     "${firmware}/runtime" "${root}/target"
     "${components}/mod_loader/include" "${components}/mod_host/include" "${components}/voice/include"
     "${components}/speech/include" "${components}/expression/include" "${components}/robot_io/include"
-    "${firmware}/abi/include" "${firmware}/core/include")
+    "${firmware}/abi/include" "${firmware}/core" "${firmware}/core/include")
 target_compile_definitions(m3 PRIVATE d_m3UseDispatchLoop=1 d_m3HasGasMetering=1 d_m3MaxLinearMemoryPages=8 d_m3MaxNativeStack=16384)
 if(CMAKE_C_COMPILER_ID MATCHES "^(GNU|Clang|AppleClang)$")
     target_compile_options(m3 PRIVATE -O2 -foptimize-sibling-calls)
 endif()
 target_sources(installed_mod_test PRIVATE "${firmware}/core/mod/package.cpp"
-    "${firmware}/runtime/mod_slots.cpp" "${firmware}/runtime/installed_mod.cpp"
+    "${firmware}/runtime/mod_slots.cpp" "${firmware}/runtime/installed_mod.cpp" "${firmware}/runtime/audio_channels.cpp"
     "${root}/target/mod_partitions.cpp")
 target_include_directories(installed_mod_test PRIVATE "${root}/tests/stubs/esp_idf")
 target_link_libraries(installed_mod_test PRIVATE jtts m3 ZLIB::ZLIB)
@@ -237,6 +237,13 @@ if(HTTP_SERVICE_NODE)
     set_tests_properties(http-services-loopback PROPERTIES FIXTURES_REQUIRED "mcp_package;ai_stackchan_api_package")
 endif()
 
+
+add_test(NAME package-audio-channels COMMAND "${Python3_EXECUTABLE}" "${root}/tools/mod.py" build
+    "${CMAKE_CURRENT_LIST_DIR}/audio_channels_mod.cpp" -o "${CMAKE_CURRENT_BINARY_DIR}/audio-channels.scmod")
+set_tests_properties(package-audio-channels PROPERTIES FIXTURES_SETUP audio_channels_package)
+add_test(NAME installed-mod-audio-channels COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/run.py"
+    $<TARGET_FILE:installed_mod_test> --audio-channels "${CMAKE_CURRENT_BINARY_DIR}/audio-channels.scmod")
+set_tests_properties(installed-mod-audio-channels PROPERTIES FIXTURES_REQUIRED audio_channels_package)
 
 add_test(NAME installed-mod-boot-slots COMMAND "${Python3_EXECUTABLE}"
     "${CMAKE_CURRENT_LIST_DIR}/boot_slots.py" "$<TARGET_FILE:installed_mod_test>")
@@ -547,6 +554,7 @@ endif()
 add_test(NAME preference-receiver COMMAND preference_receiver_test)
 
 find_package(Threads REQUIRED)
+target_link_libraries(installed_mod_test PRIVATE Threads::Threads)
 file(GLOB verify_component_dirs LIST_DIRECTORIES true "${components}/*")
 set(verify_component_includes)
 foreach(dir IN LISTS verify_component_dirs)

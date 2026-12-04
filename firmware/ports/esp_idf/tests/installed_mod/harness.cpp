@@ -39,6 +39,8 @@ struct AudioDevice final : voice::AudioRuntime {
     size_t leases{}, released{}, reads{}, writes{}, volumes{}, aborted{};
     bool input{}, failRead{};
     size_t sampleBudget{};
+    uint32_t outputRate{16000};
+    std::atomic<bool> holdWriting{}, writeStarted{};
     std::vector<int16_t> inputSamples, outputSamples;
     voice::Status acquire(voice::MediaBudget budget, voice::LevelListener) override {
         assert(leases == 0);
@@ -70,7 +72,11 @@ struct AudioDevice final : voice::AudioRuntime {
         return voice::success();
     }
     voice::Status write(voice::PcmFormat format, const int16_t* samples, size_t count) override {
-        assert(leases == 1 && !input && count <= sampleBudget && format.channels == 1 && format.sampleRate == 16000);
+        assert(leases == 1 && !input && count <= sampleBudget && format.channels == 1 &&
+               format.sampleRate == outputRate);
+        writeStarted.store(true);
+        while (holdWriting.load())
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
         ++writes;
         outputSamples.insert(outputSamples.end(), samples, samples + count);
         return voice::success();
@@ -167,6 +173,53 @@ int main(int argc, char** argv) {
     context.drawer = &drawer;
     static unsigned targetReleases;
     InstalledMod mod(context, {nullptr, [] { ++targetReleases; }});
+    if (argc == 3 && std::strcmp(argv[1], "--audio-channels") == 0) {
+        using namespace std::chrono_literals;
+        audio.outputRate = 24000;
+        ModPlatform platform{};
+        platform.startAudioWorker = [](void (*run)(void*), void* argument) {
+            std::thread(run, argument).detach();
+            return true;
+        };
+        InstalledMod test(context, platform);
+        select(argv[2]);
+        assert(test.start() == mod_loader::Installed::loaded);
+        auto await = [&](Emotion expected) {
+            for (unsigned attempts = 0; attempts < 3000; ++attempts) {
+                test.fireTimer();
+                if (scene.snapshot().emotion == expected)
+                    return;
+                assert(test.timerDelayMs());
+                std::this_thread::sleep_for(1ms);
+            }
+            assert(false);
+        };
+
+        test.touchEnded();
+        assert(scene.snapshot().emotion == Emotion::sleepy && test.timerDelayMs());
+        await(Emotion::happy);
+        assert(audio.writes && !audio.outputSamples.empty() && !audio.leases && audio.released == 1);
+
+        audio.holdWriting = true;
+        audio.writeStarted = false;
+        test.touchEnded();
+        for (unsigned attempts = 0; attempts < 3000 && !audio.writeStarted.load(); ++attempts)
+            std::this_thread::sleep_for(1ms);
+        assert(audio.writeStarted.load());
+        test.touchEnded();
+        audio.holdWriting = false;
+        await(Emotion::sad);
+        assert(!audio.leases && audio.released == 2 && audio.aborted == 1);
+
+        test.touchEnded();
+        test.close();
+        assert(!test.timerDelayMs() && !audio.leases && audio.released == 3);
+        assert(test.start() == mod_loader::Installed::loaded);
+        test.fireTimer();
+        assert(scene.snapshot().emotion == Emotion::neutral);
+        test.close();
+        return 0;
+    }
     if (argc == 3 && std::strcmp(argv[1], "--hello-balloon") == 0) {
         expression::BalloonModel balloon;
         expression::BalloonLayout layout{};

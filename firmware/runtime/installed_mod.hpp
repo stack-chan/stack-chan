@@ -1,4 +1,5 @@
 #pragma once
+#include "audio_channels.hpp"
 #include "stackchan/context.hpp"
 #include "stackchan/drawer_model.hpp"
 #include "stackchan/mod_loader.hpp"
@@ -44,11 +45,14 @@ struct ModPlatform {
     void* (*allocDecoder)(size_t){};
     void (*freeDecoder)(void*){};
     uint32_t (*crc32)(uint32_t, const uint8_t*, uint32_t){};
+    ModAudioChannels::StartWorker startAudioWorker{};
 };
 class InstalledMod {
   public:
     explicit InstalledMod(stackchan::StackchanContext& context, ModPlatform platform = {})
-        : ctx_(context), platform_(platform), mp3_(platform.allocDecoder, platform.freeDecoder) {}
+        : ctx_(context), platform_(platform),
+          audioChannels_(context.audio.speaker.runtime, stackchan::speech::render, platform.startAudioWorker),
+          mp3_(platform.allocDecoder, platform.freeDecoder) {}
     ~InstalledMod() { close(); }
     stackchan::mod_loader::Installed start();
     void touchEnded(uint32_t event = SC_TOUCH_ENDED, uint32_t mainSession = 0);
@@ -79,6 +83,8 @@ class InstalledMod {
     ModServer server_;
     std::unique_ptr<int16_t[]> pcmScratch_;
     size_t pcmCapacity_{};
+    ModAudioChannels audioChannels_;
+    std::optional<sc_audio_end> speechEnded_;
     KoeSynth koe_;
     ModMp3 mp3_;
     std::optional<std::chrono::steady_clock::time_point> timer_;

@@ -135,22 +135,31 @@ Outcome<std::unique_ptr<Synthesis>> FormantTTS::open(SynthesisOptions options) {
     return session;
 }
 
-Status say(Speaker speaker, std::string_view kana) {
+Status render(Speaker speaker, std::string_view kana, const std::function<bool()>& aborted) {
     FormantTTS tts;
-    auto opened = tts.open();
+    SynthesisOptions options{};
+    options.aborted = aborted;
+    auto opened = tts.open(std::move(options));
     if (auto* error = std::get_if<Failure>(&opened)) return *error;
     auto& session = *std::get<std::unique_ptr<Synthesis>>(opened);
-    const MediaBudget budget{40, 2048};
-    auto status = speaker.runtime.acquire(budget);
-    if (std::holds_alternative<Failure>(status)) return status;
     const auto format = session.output().format();
-    status = session.output().connect(format, budget, [&](const int16_t* samples, size_t count) {
+    auto status = session.output().connect(format, {40, 2048}, [&](const int16_t* samples, size_t count) {
+        if (aborted && aborted())
+            return Status(Failure::cancelled);
         return speaker.write(format, samples, count);
     });
     if (std::holds_alternative<std::monostate>(status)) status = session.write(kana);
     if (std::holds_alternative<std::monostate>(status)) status = session.endInput();
     session.close();
+    return status;
+}
+
+Status say(Speaker speaker, std::string_view kana) {
+    auto acquired = speaker.runtime.acquire({40, 2048});
+    if (std::holds_alternative<Failure>(acquired))
+        return acquired;
+    auto result = render(speaker, kana, {});
     auto released = speaker.runtime.release();
-    return std::holds_alternative<Failure>(status) ? status : released;
+    return std::holds_alternative<std::monostate>(result) ? released : result;
 }
 }

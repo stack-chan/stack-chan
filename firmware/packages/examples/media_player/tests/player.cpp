@@ -1,13 +1,19 @@
+#include "channel_fixture.hpp"
+// This native fixture links host and guest code in one process. Keep the SDK
+// types separate from the same-named host types normally isolated by WASM.
+#define stackchan media_test_sdk
 #include "stackchan/media.hpp"
+#undef stackchan
 #include "stackchan_mp3.hpp"
 #include <algorithm>
 #include <cassert>
+#include <cstdio>
 #include <cstring>
 #include <fstream>
 #include <iterator>
 #include <vector>
 
-using namespace stackchan;
+using namespace media_test_sdk;
 namespace {
 ModMp3 decoder;
 std::vector<uint8_t> mp3;
@@ -15,6 +21,27 @@ std::vector<int16_t> played;
 size_t cursor, maxFragment;
 unsigned gets, releases, rate;
 bool http, leased, failRead;
+bool channels;
+ChannelFixture audio;
+std::optional<sc_audio_end> currentEvent;
+unsigned speechEndedEvents;
+SpeechEnded lastSpeech;
+Status onSpeechEnded(StackchanContext&, SpeechEnded value) {
+    lastSpeech = value;
+    ++speechEndedEvents;
+    return Status::ok({});
+}
+void awaitAudio(bool eventExpected = true) {
+    currentEvent = audio.wait();
+    assert(currentEvent.has_value() == eventExpected);
+    if (eventExpected) {
+        Mod mod{};
+        mod.onSpeechEnded = onSpeechEnded;
+        assert(dispatch(mod, SC_AUDIO_ENDED) == SC_OK);
+        currentEvent.reset();
+    }
+}
+
 float volume;
 void play(media::MediaPlayer& player) {
     for (unsigned n = 0; n < 100000 && player.state() != media::State::ended; ++n)
@@ -23,12 +50,21 @@ void play(media::MediaPlayer& player) {
 }
 }
 extern "C" int32_t stackchan_call(uint32_t op, void* data, uint32_t size) {
+    if (op == SC_AUDIO_END_READ) {
+        assert(size == sizeof(sc_audio_end));
+        if (!currentEvent)
+            return SC_UNAVAILABLE;
+        std::memcpy(data, &*currentEvent, sizeof(sc_audio_end));
+        return SC_OK;
+    }
+    if (op >= SC_AUDIO_LEASE_OPEN && op <= SC_AUDIO_MEDIA_GAIN)
+        return channels ? audio.call(op, data, size, leased) : SC_UNAVAILABLE;
     switch (op) {
     case SC_MP3_OPEN: return decoder.open();
     case SC_MP3_CLOSE: decoder.close(); return SC_OK;
     case SC_MP3_FEED: return decoder.feed(static_cast<const uint8_t*>(data), size);
     case SC_MP3_PUMP: {
-        assert(leased);
+        assert(leased || audio.mediaPlaying());
         auto& frame = *static_cast<sc_media_frame*>(data);
         const int16_t* samples{};
         auto code = decoder.next(frame, samples);
@@ -97,6 +133,7 @@ int main(int argc, char** argv) {
     assert(discarded >= 44100 / 2 && discarded < 44100 / 2 + 1152);
     assert(std::equal(played.begin(), played.end(), expected.begin() + discarded));
     assert(player.stop().isOk());
+    const auto tail = mp3.back();
     mp3.pop_back();
     assert(player.open(finite).isOk());
     while (player.pump().isOk() && player.state() != media::State::ended) {}
@@ -109,4 +146,75 @@ int main(int argc, char** argv) {
     failRead = false;
     assert(player.pump().isOk() && http && leased);
     assert(player.stop().isOk() && !http && !leased);
+
+    channels = true;
+    auto speechResult = AudioLease::open(AudioChannel::speech);
+    assert(speechResult.isOk());
+    auto speech = speechResult.value();
+    assert(AudioLease::open(AudioChannel::speech).error() == SC_BUSY);
+    assert(!speech.playSfx({440, 25}).isOk());
+    assert(speech.startSay({nullptr, 1}).error() == SC_INVALID);
+    assert(speech.startSay({"a\0b", 3}).error() == SC_INVALID);
+    assert(player.open(finite, .25f).isOk());
+    const auto interruptedGets = gets;
+    // Repeat clean finite input after testing the failure fixture above.
+    mp3.push_back(tail);
+    played.clear();
+    while (played.empty())
+        assert(player.pump().isOk());
+    assert(gets == interruptedGets + 1 && audio.mediaPlaying());
+    const auto beforeInterrupted = played.size();
+    const auto beforeInterruptedCursor = cursor;
+    const auto beforeInterruptedSeconds = player.progress().position;
+    const auto started = speech.startSay("end");
+    assert(started.isOk() && started.value() && !audio.mediaPlaying());
+    assert(player.pump().value() == 20 && player.interrupted() && http);
+    assert(played.size() == beforeInterrupted && cursor == beforeInterruptedCursor);
+    assert(player.progress().position == beforeInterruptedSeconds);
+    assert(player.setVolume(.6f).isOk());
+    auto toneResult = AudioLease::open(AudioChannel::sfx);
+    assert(toneResult.isOk());
+    auto tone = toneResult.value();
+    assert(tone.playSfx({440, 40}).error() == SC_BUSY);
+    awaitAudio();
+    assert(speechEndedEvents == 1 && lastSpeech.id == started.value() &&
+           lastSpeech.reason == SpeechEndReason::completed && lastSpeech.status == SC_OK);
+    assert(audio.mediaPlaying() && audio.gain() == .6f);
+    assert(player.pump().isOk() && !player.interrupted());
+    const auto pending = speech.startSay("abort");
+    assert(pending.isOk() && player.pump().value() == 20);
+    assert(speech.abort().isOk());
+    awaitAudio();
+    assert(speechEndedEvents == 2 && lastSpeech.id == pending.value() &&
+           lastSpeech.reason == SpeechEndReason::cancelled && lastSpeech.status == SC_OK);
+    const auto rejected = speech.startSay("error");
+    assert(rejected.isOk() && player.pump().value() == 20);
+    awaitAudio();
+    assert(speechEndedEvents == 3 && lastSpeech.id == rejected.value() &&
+           lastSpeech.reason == SpeechEndReason::failed && lastSpeech.status == SC_IO);
+    assert(audio.mediaPlaying() && http);
+    assert(tone.playSfx({0, 40}).error() == SC_INVALID);
+    assert(tone.playSfx({440, 251}).error() == SC_INVALID);
+    const auto blip = tone.playSfx({440, 25});
+    assert(blip.isOk() && player.pump().value() == 20);
+    awaitAudio(false);
+    assert(audio.mediaPlaying() && audio.nonzeroSamples() > 0);
+    play(player);
+    assert(!http && !audio.mediaPlaying() && played == expected && gets == interruptedGets + 1);
+    assert(player.stop().isOk());
+
+    assert(player.open(finite).isOk() && player.pump().isOk() && http && audio.mediaPlaying());
+    assert(speech.startSay("abort").isOk());
+    assert(player.pause().isOk() && !http);
+    assert(speech.close().isOk());
+    awaitAudio(false);
+    assert(!audio.mediaPlaying() && player.state() == media::State::paused);
+    assert(player.stop().isOk());
+    assert(tone.close().isOk());
+    auto fresh = AudioLease::open(AudioChannel::speech);
+    assert(fresh.isOk() && fresh.value().startSay("abort").isOk());
+    audio.reset();
+    assert(!audio.mediaPlaying() && audio.wait() == std::nullopt);
+    assert(fresh.value().startSay("end").error() == SC_UNAVAILABLE);
+    std::puts("media output and HTTP cursor preserved across speech completion, abort, failure, and SFX");
 }

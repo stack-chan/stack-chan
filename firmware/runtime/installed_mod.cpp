@@ -170,6 +170,8 @@ void InstalledMod::release(bool discardPlayback) {
     if (!ownsRuntime_)
         return;
     ownsRuntime_ = false;
+    audioChannels_.reset();
+    speechEnded_.reset();
     ctx_.ui.setHandPose({});
     if (ctx_.drawer) {
         ctx_.drawer->setChatStatus(0, 0);
@@ -301,6 +303,11 @@ void InstalledMod::disposeMiniApp() {
 
 std::optional<uint32_t> InstalledMod::timerDelayMs() const {
     auto next = timer_;
+    if (active_ && audioChannels_.pending()) {
+        const auto due = std::chrono::steady_clock::now() + std::chrono::milliseconds(10);
+        if (!next || due < *next)
+            next = due;
+    }
     if (active_ && platform_.dnsActive && platform_.dnsActive()) {
         const auto due = std::chrono::steady_clock::now() + std::chrono::milliseconds(50);
         if (!next || due < *next)
@@ -328,6 +335,13 @@ std::optional<uint32_t> InstalledMod::timerDelayMs() const {
 }
 
 void InstalledMod::fireTimer() {
+    if (active_) {
+        speechEnded_ = audioChannels_.poll();
+        if (speechEnded_) {
+            touchEnded(SC_AUDIO_ENDED);
+            speechEnded_.reset();
+        }
+    }
     if (active_ && platform_.dnsPoll)
         platform_.dnsPoll();
     if (active_ && platform_.peerDelayMs && platform_.peerDelayMs() == 0)
@@ -374,6 +388,7 @@ void InstalledMod::fireTimer() {
 }
 
 void InstalledMod::close() {
+    closeRequested_ = true;
     disposeMiniApp();
     const bool closeFailed = active_ && !module_.event(SC_CLOSE);
     if (closeFailed)
@@ -458,6 +473,10 @@ int32_t InstalledMod::transfer(bool record, uint8_t* data, uint32_t size) {
 int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
     if (!available_)
         return SC_UNAVAILABLE;
+    if (closeRequested_ && (op == SC_AUDIO_LEASE_OPEN || op == SC_AUDIO_START_SAY ||
+                            op == SC_AUDIO_PLAY_SFX || op == SC_AUDIO_MEDIA_START || op == SC_AUDIO_ACQUIRE ||
+                            op == SC_SAY || op == SC_REMOTE_ACTIVATE || op == SC_USB_DOCK_START))
+        return SC_BUSY;
     const auto text = std::string_view(size ? reinterpret_cast<const char*>(data) : "", size);
     uint32_t value{};
     float gain{};
@@ -701,7 +720,7 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
     case SC_REMOTE_STATUS:
         if (!platform_.usbRemoteCall)
             return SC_UNAVAILABLE;
-        if (op == SC_REMOTE_ACTIVATE && audioOwned_)
+        if (op == SC_REMOTE_ACTIVATE && (audioOwned_ || audioChannels_.blocksRaw()))
             return SC_BUSY;
         return platform_.usbRemoteCall(audio, ctx_.drawer, op, data, size);
     case SC_USB_DOCK_START:
@@ -709,7 +728,7 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
             return SC_UNAVAILABLE;
         if (size)
             return SC_INVALID;
-        if (audioOwned_)
+        if (audioOwned_ || audioChannels_.blocksRaw())
             return SC_BUSY;
         return platform_.usbStartDock(audio);
     case SC_USB_DOCK_POLL:
@@ -950,9 +969,26 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
         std::memcpy(data, &value, sizeof(value));
         return SC_OK;
     case SC_SAY:
-        if (size > 4096)
+        if (size > SC_AUDIO_SAY_MAX_BYTES)
             return SC_LIMIT;
-        return status(ctx_.conversation.say(text));
+        return audioChannels_.blocksRaw() ? audioChannels_.say(text, audioOwned_)
+                                          : status(ctx_.conversation.say(text));
+    case SC_AUDIO_LEASE_OPEN:
+    case SC_AUDIO_LEASE_CLOSE:
+    case SC_AUDIO_LEASE_ABORT:
+    case SC_AUDIO_START_SAY:
+    case SC_AUDIO_PLAY_SFX:
+    case SC_AUDIO_MEDIA_START:
+    case SC_AUDIO_MEDIA_STATE:
+    case SC_AUDIO_MEDIA_GAIN:
+        return audioChannels_.call(op, data, size, audioOwned_);
+    case SC_AUDIO_END_READ:
+        if (size != sizeof(sc_audio_end))
+            return SC_INVALID;
+        if (!speechEnded_)
+            return SC_UNAVAILABLE;
+        std::memcpy(data, &*speechEnded_, sizeof(sc_audio_end));
+        return SC_OK;
     case SC_VOICE_TIMING: {
         if (size != sizeof(sc_voice_timing))
             return SC_INVALID;
@@ -979,7 +1015,7 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
         return SC_OK;
     }
     case SC_AUDIO_ACQUIRE: {
-        if (audioOwned_)
+        if (audioOwned_ || audioChannels_.blocksRaw())
             return SC_BUSY;
         sc_budget budget;
         if (!read(data, size, budget) || !budget.bytes || !budget.milliseconds)
@@ -1217,7 +1253,7 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
         return SC_OK;
     case SC_MP3_PUMP: {
         sc_media_frame frame{};
-        if (!audioOwned_)
+        if (!audioOwned_ && !audioChannels_.mediaPlaying())
             return SC_UNAVAILABLE;
         if (!read(data, size, frame) || frame.discard > 1)
             return SC_INVALID;

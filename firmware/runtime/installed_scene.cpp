@@ -8,10 +8,10 @@ using namespace stackchan;
 using namespace scene_core;
 
 namespace {
-constexpr uint32_t resources =
-    SC_RES_NECK | SC_RES_EXPRESSION | SC_RES_HANDS | SC_RES_EFFECT | SC_RES_LIGHT | SC_RES_AUDIO;
 constexpr int32_t samplePeriod = 20;
-static_assert(int(SC_RES_NECK) == SC_SCENE_WIRE_NECK && int(SC_RES_AUDIO) == SC_SCENE_WIRE_AUDIO);
+static_assert(int(SC_RES_NECK) == SC_SCENE_WIRE_NECK && int(SC_RES_EXPRESSION) == SC_SCENE_WIRE_EXPRESSION &&
+              int(SC_RES_HANDS) == SC_SCENE_WIRE_HANDS && int(SC_RES_EFFECT) == SC_SCENE_WIRE_EFFECT &&
+              int(SC_RES_LIGHT) == SC_SCENE_WIRE_LIGHT && int(SC_RES_AUDIO) == SC_SCENE_WIRE_AUDIO);
 static_assert(int(SC_SCENE_WIRE_SEGMENTS) == SC_SCENE_MAX_SEGMENTS &&
               int(SC_SCENE_WIRE_MARKERS) == SC_SCENE_MAX_EVENTS &&
               int(SC_SCENE_WIRE_LIGHTS) == SC_SCENE_MAX_LIGHT_STEPS);
@@ -23,34 +23,40 @@ int64_t nowMs() {
         .count();
 }
 
-uint32_t requiredResource(uint16_t kind) {
-    switch (kind) {
-    case SC_SCENE_EXPRESSION:
-        return SC_RES_EXPRESSION;
-    case SC_SCENE_HAND:
-    case SC_SCENE_PROP:
-        return SC_RES_HANDS;
-    case SC_SCENE_EFFECT:
-        return SC_RES_EFFECT;
-    case SC_SCENE_SFX:
-        return SC_RES_AUDIO;
-    default:
-        return 0;
-    }
+// Marker/SFX payloads are guest tags from admission to delivery. Only visual
+// cues carry indices into Entry::cues; those are consumed before callbacks.
+constexpr bool isNoticeCue(uint16_t kind) {
+    return kind == SC_SCENE_MARKER || kind == SC_SCENE_SFX;
 }
+
+struct CueNotice {
+    uint32_t sceneId, offsetMs;
+    int32_t tag;
+    uint16_t kind;
+    sc_scene_notice wire() const { return {sceneId, offsetMs, tag, kind, 0}; }
+};
+
+struct TerminalNotice {
+    uint32_t sceneId;
+    uint8_t reason;
+    sc_scene_notice wire() const {
+        const uint16_t kind = reason == SC_SCENE_END_CANCELLED  ? SC_SCENE_CANCELLED
+                              : reason == SC_SCENE_END_REPLACED ? SC_SCENE_REPLACED
+                                                                : SC_SCENE_COMPLETED;
+        return {sceneId, 0, 0, kind, 0};
+    }
+};
 
 bool parse(const struct ::sc_scene_start& packet, uint32_t owner, sc_scene_desc& desc) {
     if (packet.id || packet.reserved || packet.loop > 1 || packet.lane > SC_LANE_EXCLUSIVE ||
-        packet.policy > SC_POLICY_REJECT || (packet.resource_mask & ~resources) ||
-        packet.segment_count > SC_SCENE_WIRE_SEGMENTS || packet.event_count > SC_SCENE_WIRE_MARKERS ||
-        packet.light_count > SC_SCENE_WIRE_LIGHTS)
+        packet.policy > SC_POLICY_REJECT || packet.segment_count > SC_SCENE_WIRE_SEGMENTS ||
+        packet.event_count > SC_SCENE_WIRE_MARKERS || packet.light_count > SC_SCENE_WIRE_LIGHTS)
         return false;
-    // NECK and LIGHT are physical leases, not reservation-only flags.
-    if ((packet.segment_count != 0) != ((packet.resource_mask & SC_RES_NECK) != 0) ||
-        (packet.light_count != 0) != ((packet.resource_mask & SC_RES_LIGHT) != 0))
+    const auto used = sc_scene_wire_usage(&packet);
+    if (packet.resource_mask != used)
         return false;
     desc.owner_id = owner;
-    desc.resource_mask = packet.resource_mask;
+    desc.resource_mask = used;
     desc.duration_ms = packet.duration_ms;
     desc.lane = packet.lane;
     desc.policy = packet.policy;
@@ -62,26 +68,28 @@ bool parse(const struct ::sc_scene_start& packet, uint32_t owner, sc_scene_desc&
     for (unsigned i = 0; i < packet.segment_count; ++i) {
         const auto& src = packet.segments[i];
         if (src.track > SC_SCENE_ROLL || src.mode > SC_TRACK_POS_REL || !std::isfinite(src.value) ||
-            std::abs(src.value) > 6.284f)
+            std::abs(src.value) > 6.284f || !sc_scene_wire_offset_valid(&packet, src.offset_ms) ||
+            !sc_scene_wire_segment_ordered(&packet, i, src.track, src.offset_ms))
             return false;
         desc.segments[i] = {src.track, src.offset_ms, src.duration_ms, src.mode, src.curve, src.value};
     }
     for (unsigned i = 0; i < packet.event_count; ++i) {
         const auto& src = packet.events[i];
-        const auto required = requiredResource(src.kind);
-        const bool named =
-            src.kind == SC_SCENE_HAND || src.kind == SC_SCENE_EFFECT || src.kind == SC_SCENE_PROP;
+        const auto required = sc_scene_wire_cue_resource(src.kind);
+        const bool named = sc_scene_wire_cue_named(src.kind);
         if (src.reserved || (!required && src.kind != SC_SCENE_MARKER) ||
-            (required && !(packet.resource_mask & required)) ||
+            !sc_scene_wire_offset_valid(&packet, src.offset_ms) ||
             (src.kind == SC_SCENE_EXPRESSION && (src.tag < 0 || src.tag > int(Emotion::hot))) ||
             (named && (!src.key[0] || !std::memchr(src.key, 0, sizeof(src.key)) || src.tag)) ||
             (!named && src.key[0]))
             return false;
-        desc.events[i] = {src.offset_ms, src.kind, int32_t(i)};
+        desc.events[i] = {src.offset_ms, src.kind, isNoticeCue(src.kind) ? src.tag : int32_t(i)};
     }
     for (unsigned i = 0; i < packet.light_count; ++i) {
         const auto& src = packet.lights[i];
-        if (src.reserved)
+        if (src.reserved || !sc_scene_wire_offset_valid(&packet, src.offset_ms) ||
+            !sc_scene_wire_light_ordered(&packet, i, src.offset_ms) ||
+            !(src.sat >= 0.0f && src.sat <= 1.0f) || !(src.val >= 0.0f && src.val <= 1.0f))
             return false;
         desc.light_steps[i] = {src.offset_ms, src.duration_ms, src.period_ms, src.pattern, src.curve,
                                src.hue_mode,  src.hue_deg,     src.sat,       src.val};
@@ -150,14 +158,14 @@ int32_t InstalledScene::start(struct ::sc_scene_start& request, uint32_t owner, 
         return SC_INVALID;
     if (desc.resource_mask & directResources)
         return SC_BUSY;
-    if ((request.segment_count && (!context_.motion || !context_.gaze)) ||
-        (request.light_count && !context_.lighting))
+    if ((desc.segment_count && (!context_.motion || !context_.gaze)) ||
+        (desc.light_step_count && !context_.lighting))
         return SC_UNAVAILABLE;
     auto* slot = find(0);
     if (!slot || !sc_scene_can_start(&engine_, &desc))
         return SC_BUSY;
 
-    const bool hasMotion = request.segment_count != 0;
+    const bool hasMotion = desc.segment_count != 0;
     if (hasMotion && temporary_ && !sampleMotion_)
         return SC_BUSY;
     const bool takeMotion = hasMotion && !temporary_;
@@ -188,7 +196,7 @@ int32_t InstalledScene::start(struct ::sc_scene_start& request, uint32_t owner, 
     request.id = id;
     slot->id = id;
     slot->lane = request.lane;
-    slot->neck = request.segment_count != 0;
+    slot->neck = hasMotion;
     std::copy_n(request.events, request.event_count, slot->cues.begin());
     delay_ = 0;
     return SC_OK;
@@ -339,12 +347,12 @@ void InstalledScene::tick(int64_t now) {
     marker_ = terminal_ = 0;
     delay_ = out_.next_delay_ms;
     for (unsigned i = 0; i < out_.event_count; ++i) {
-        auto& event = out_.events[i];
-        auto* entry = find(event.scene_id);
-        if (!entry || event.payload < 0 || event.payload >= SC_SCENE_WIRE_MARKERS) {
-            event.kind = SC_SCENE_COMPLETED; // Not a deliverable cue.
+        const auto& event = out_.events[i];
+        if (isNoticeCue(event.kind))
             continue;
-        }
+        auto* entry = find(event.scene_id);
+        if (!entry || event.payload < 0 || event.payload >= SC_SCENE_WIRE_MARKERS)
+            continue;
         const auto& cue = entry->cues[unsigned(event.payload)];
         switch (event.kind) {
         case SC_SCENE_EXPRESSION:
@@ -358,11 +366,6 @@ void InstalledScene::tick(int64_t now) {
             break;
         case SC_SCENE_EFFECT:
             entry->overlay.effect = animation(cue);
-            break;
-        case SC_SCENE_MARKER:
-        case SC_SCENE_SFX:
-            // After resolving the cue there is no need to pin the entry for callbacks.
-            event.payload = cue.tag;
             break;
         default:
             break;
@@ -381,7 +384,7 @@ void InstalledScene::tick(int64_t now) {
 std::optional<sc_scene_notice> InstalledScene::next() {
     while (marker_ < out_.event_count) {
         const auto& event = out_.events[marker_++];
-        if (event.kind != SC_SCENE_MARKER && event.kind != SC_SCENE_SFX)
+        if (!isNoticeCue(event.kind))
             continue;
         const auto live = std::any_of(std::begin(engine_.slots), std::end(engine_.slots), [&](const auto& s) {
             return s.active && s.scene_id == event.scene_id;
@@ -391,16 +394,11 @@ std::optional<sc_scene_notice> InstalledScene::next() {
             completed |=
                 out_.ended[i].scene_id == event.scene_id && out_.ended[i].reason == SC_SCENE_END_COMPLETED;
         if (live || completed)
-            return sc_scene_notice{event.scene_id, event.offset_ms, event.payload, event.kind, 0};
+            return CueNotice{event.scene_id, event.offset_ms, event.payload, event.kind}.wire();
     }
     if (terminal_ < out_.ended_count) {
         const auto& ended = out_.ended[terminal_++];
-        uint16_t kind = SC_SCENE_COMPLETED;
-        if (ended.reason == SC_SCENE_END_CANCELLED)
-            kind = SC_SCENE_CANCELLED;
-        else if (ended.reason == SC_SCENE_END_REPLACED)
-            kind = SC_SCENE_REPLACED;
-        return sc_scene_notice{ended.scene_id, 0, 0, kind, 0};
+        return TerminalNotice{ended.scene_id, ended.reason}.wire();
     }
     return {};
 }

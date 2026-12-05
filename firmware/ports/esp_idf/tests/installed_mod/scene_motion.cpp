@@ -183,6 +183,31 @@ void sceneCallbackContract(StackchanContext& context) {
         }
         assert(!scene.next() && scene.cancel(restart.id, 1));
     };
+    {
+        InstalledScene scene(context);
+        sc_scene_start request{};
+        request.duration_ms = 100;
+        request.resource_mask = SC_SCENE_WIRE_AUDIO;
+        request.event_count = 2;
+        request.events[0] = {0, INT32_MIN, SC_SCENE_MARKER, 0, {}};
+        request.events[1] = {100, INT32_MAX, SC_SCENE_SFX, 0, {}};
+        auto extraResource = request;
+        extraResource.resource_mask |= SC_SCENE_WIRE_HANDS;
+        assert(scene.start(extraResource, 1) == SC_INVALID && !extraResource.id);
+        auto missingResource = request;
+        missingResource.resource_mask = 0;
+        assert(scene.start(missingResource, 1) == SC_INVALID && !missingResource.id);
+        assert(scene.start(request, 1) == SC_OK);
+        scene.tick(now() + 200);
+        const auto marker = scene.next();
+        assert(marker && marker->id == request.id && marker->kind == SC_SCENE_MARKER &&
+               marker->tag == INT32_MIN);
+        const auto sfx = scene.next();
+        assert(sfx && sfx->id == request.id && sfx->kind == SC_SCENE_SFX && sfx->tag == INT32_MAX);
+        const auto end = scene.next();
+        assert(end && end->id == request.id && end->kind == SC_SCENE_COMPLETED);
+        assert(!scene.next());
+    }
     run(false);
     run(true);
 }

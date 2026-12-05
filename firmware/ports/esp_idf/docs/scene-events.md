@@ -1,8 +1,10 @@
 # Scenes in ESP-IDF MODs
 
 Include `<stackchan/scene.hpp>` and build the MOD with `tools/mod.py build --std c++20`.
-Declare the resources the script uses with `SceneBuilder<Mask>`. Use
-`SceneDesc::dynamic(mask, options)` when the resources are not known at compile time.
+Use `SceneBuilder<>` to add cues directly. To constrain which cues can be
+added, use `SceneBuilder<Mask>`, or `SceneDesc::dynamic(mask, options)` if the
+set of allowed cues is chosen at runtime. The Scene only claims resources for
+cues actually added.
 
 ```cpp
 SceneBuilder<SC_RES_EXPRESSION> builder({.durationMs = 500});

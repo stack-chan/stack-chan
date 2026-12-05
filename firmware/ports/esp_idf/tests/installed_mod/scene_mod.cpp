@@ -29,9 +29,11 @@ Status entered(StackchanContext& ctx) {
     second = cancelled = checkedStale = false;
     speechId = 0;
     return ctx.lighting.lightOn(16, 0, 0).andThen([&] {
-        auto emptyLight = SceneDesc::dynamic(SC_RES_LIGHT, {800u}).value();
-        // Send the malformed packet directly so a guest cannot bypass host validation.
-        auto invalid = emptyLight.native();
+        // An allowed but unused resource is never set by the SDK.
+        // Send a malformed packet directly to exercise host validation.
+        struct sc_scene_start invalid{};
+        invalid.duration_ms = 800u;
+        invalid.resource_mask = SC_RES_LIGHT;
         if (stackchan_call(SC_SCENE_START, &invalid, sizeof(invalid)) != SC_INVALID ||
             start(true).error() != SC_BUSY)
             return Status::err(SC_IO);

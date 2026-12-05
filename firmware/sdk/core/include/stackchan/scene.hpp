@@ -3,7 +3,8 @@
 #include "stackchan/scene_event.hpp"
 
 namespace stackchan {
-// In code that also includes the C engine, qualify these as stackchan::SC_RES_*.
+// In code that also includes the C engine, qualify these as
+// stackchan::SC_RES_*.
 inline constexpr uint32_t SC_RES_NECK = SC_SCENE_WIRE_NECK;
 inline constexpr uint32_t SC_RES_EXPRESSION = SC_SCENE_WIRE_EXPRESSION;
 inline constexpr uint32_t SC_RES_HANDS = SC_SCENE_WIRE_HANDS;
@@ -40,17 +41,18 @@ struct SceneLightStep {
     SceneHueMode hueMode = SceneHueMode::shortest;
 };
 
-template <uint32_t Mask> class SceneBuilder;
+template <uint32_t Mask = SC_SCENE_WIRE_RESOURCES> class SceneBuilder;
 
 class SceneDesc {
-    static constexpr uint32_t resources =
-        SC_RES_NECK | SC_RES_EXPRESSION | SC_RES_HANDS | SC_RES_EFFECT | SC_RES_LIGHT | SC_RES_AUDIO;
+    static constexpr uint32_t resources = SC_SCENE_WIRE_RESOURCES;
     template <uint32_t> friend class SceneBuilder;
 
     sc_scene_start native_{};
+    uint32_t allowed_ = resources;
 
-    constexpr SceneDesc(uint32_t mask, SceneOptions options) {
-        native_.resource_mask = mask;
+    void updateUsage() { native_.resource_mask = sc_scene_wire_usage(&native_); }
+
+    constexpr SceneDesc(uint32_t allowed, SceneOptions options) : allowed_(allowed) {
         native_.duration_ms = options.durationMs;
         native_.lane = uint8_t(options.lane);
         native_.policy = uint8_t(options.policy);
@@ -60,24 +62,16 @@ class SceneDesc {
     friend struct Scene;
 
     constexpr bool valid() const {
-        return !(native_.resource_mask & ~resources) && native_.lane <= uint8_t(SceneLane::exclusive) &&
+        return !(allowed_ & ~resources) && native_.lane <= uint8_t(SceneLane::exclusive) &&
                native_.policy <= uint8_t(ScenePolicy::reject) && (!native_.loop || native_.duration_ms);
     }
-    constexpr bool hasPhysicalCues() const {
-        return (!(native_.resource_mask & SC_RES_NECK) || native_.segment_count) &&
-               (!(native_.resource_mask & SC_RES_LIGHT) || native_.light_count);
-    }
-    bool startsWithin(uint32_t offsetMs) const {
-        return !native_.duration_ms || offsetMs < native_.duration_ms ||
-               (!native_.loop && offsetMs == native_.duration_ms);
-    }
-    bool has(uint32_t mask) const { return (native_.resource_mask & mask) == mask; }
+    bool startsWithin(uint32_t offsetMs) const { return sc_scene_wire_offset_valid(&native_, offsetMs); }
+    bool allows(uint32_t mask) const { return (allowed_ & mask) == mask; }
 
-    Status cue(uint32_t mask, SceneEventKind kind, uint32_t offsetMs, int32_t tag, Text key = {}) {
-        if (!has(mask) || !startsWithin(offsetMs) || key.size >= SC_SCENE_ASSET_KEY ||
-            (key.size && !key.data) ||
-            (!key.size && (kind == SceneEventKind::hand || kind == SceneEventKind::prop ||
-                           kind == SceneEventKind::effect)))
+    Status cue(SceneEventKind kind, uint32_t offsetMs, int32_t tag, Text key = {}) {
+        if (!allows(sc_scene_wire_cue_resource(uint16_t(kind))) || !startsWithin(offsetMs) ||
+            key.size >= SC_SCENE_ASSET_KEY || (key.size && !key.data) ||
+            (!key.size && sc_scene_wire_cue_named(uint16_t(kind))))
             return Status::err(SC_INVALID);
         for (uint32_t i = 0; i < key.size; ++i)
             if (!key.data[i])
@@ -89,6 +83,7 @@ class SceneDesc {
         event.kind = uint16_t(kind);
         event.tag = tag;
         detail::copy(event.key, key.data, key.size);
+        updateUsage();
         return Status::ok({});
     }
 
@@ -103,54 +98,42 @@ class SceneDesc {
     }
     constexpr const sc_scene_start& native() const { return native_; }
 
-    Status addMarker(uint32_t offsetMs, int32_t tag) { return cue(0, SceneEventKind::marker, offsetMs, tag); }
+    Status addMarker(uint32_t offsetMs, int32_t tag) { return cue(SceneEventKind::marker, offsetMs, tag); }
     Status addNeck(SceneNeckStep step) {
-        if (!has(SC_RES_NECK) || !startsWithin(step.offsetMs) || uint16_t(step.axis) > SC_SCENE_ROLL ||
+        if (!allows(SC_RES_NECK) || !startsWithin(step.offsetMs) || uint16_t(step.axis) > SC_SCENE_ROLL ||
             uint8_t(step.mode) > uint8_t(SceneTrackMode::relative) ||
-            uint16_t(step.curve) > uint16_t(Curve::native) || !__builtin_isfinite(step.value))
+            uint16_t(step.curve) > uint16_t(Curve::native) || !__builtin_isfinite(step.value) ||
+            step.value < -6.284f || step.value > 6.284f)
             return Status::err(SC_INVALID);
         if (native_.segment_count == SC_SCENE_WIRE_SEGMENTS)
             return Status::err(SC_LIMIT);
-        for (unsigned i = native_.segment_count; i != 0; --i) {
-            const auto& prev = native_.segments[i - 1];
-            if (prev.track != uint16_t(step.axis))
-                continue;
-            const auto end = uint64_t(prev.offset_ms) + prev.duration_ms;
-            if (step.offsetMs < end || (!prev.duration_ms && step.offsetMs == end))
-                return Status::err(SC_INVALID);
-            break;
-        }
+        if (!sc_scene_wire_segment_ordered(&native_, native_.segment_count, uint16_t(step.axis),
+                                           step.offsetMs))
+            return Status::err(SC_INVALID);
         native_.segments[native_.segment_count++] = {step.offsetMs,      step.durationMs,
                                                      step.value,         uint16_t(step.axis),
                                                      uint8_t(step.mode), uint8_t(step.curve)};
+        updateUsage();
         return Status::ok({});
     }
     Status addExpression(uint32_t offsetMs, Emotion emotion) {
         if (uint32_t(emotion) > uint32_t(Emotion::hot))
             return Status::err(SC_INVALID);
-        return cue(SC_RES_EXPRESSION, SceneEventKind::expression, offsetMs, int32_t(emotion));
+        return cue(SceneEventKind::expression, offsetMs, int32_t(emotion));
     }
-    Status addHand(uint32_t offsetMs, Text key) {
-        return cue(SC_RES_HANDS, SceneEventKind::hand, offsetMs, 0, key);
-    }
-    Status addProp(uint32_t offsetMs, Text key) {
-        return cue(SC_RES_HANDS, SceneEventKind::prop, offsetMs, 0, key);
-    }
-    Status addEffect(uint32_t offsetMs, Text key) {
-        return cue(SC_RES_EFFECT, SceneEventKind::effect, offsetMs, 0, key);
-    }
-    Status addSfx(uint32_t offsetMs, int32_t tag) {
-        return cue(SC_RES_AUDIO, SceneEventKind::sfx, offsetMs, tag);
-    }
+    Status addHand(uint32_t offsetMs, Text key) { return cue(SceneEventKind::hand, offsetMs, 0, key); }
+    Status addProp(uint32_t offsetMs, Text key) { return cue(SceneEventKind::prop, offsetMs, 0, key); }
+    Status addEffect(uint32_t offsetMs, Text key) { return cue(SceneEventKind::effect, offsetMs, 0, key); }
+    Status addSfx(uint32_t offsetMs, int32_t tag) { return cue(SceneEventKind::sfx, offsetMs, tag); }
     Status addLight(SceneLightStep step) {
-        if (!has(SC_RES_LIGHT) || !startsWithin(step.offsetMs) || !__builtin_isfinite(step.hueDegrees) ||
+        if (!allows(SC_RES_LIGHT) || !startsWithin(step.offsetMs) || !__builtin_isfinite(step.hueDegrees) ||
             !(step.saturation >= 0 && step.saturation <= 1) ||
             !(step.brightness >= 0 && step.brightness <= 1) ||
             uint8_t(step.pattern) > uint8_t(SceneLightPattern::fade) ||
             uint16_t(step.curve) > uint16_t(Curve::native) ||
             uint8_t(step.hueMode) > uint8_t(SceneHueMode::direct))
             return Status::err(SC_INVALID);
-        if (native_.light_count && step.offsetMs < native_.lights[native_.light_count - 1].offset_ms)
+        if (!sc_scene_wire_light_ordered(&native_, native_.light_count, step.offsetMs))
             return Status::err(SC_INVALID);
         if (native_.light_count == SC_SCENE_WIRE_LIGHTS)
             return Status::err(SC_LIMIT);
@@ -162,6 +145,7 @@ class SceneDesc {
                                                  step.saturation,       step.brightness,
                                                  uint8_t(step.pattern), uint8_t(step.curve),
                                                  uint8_t(step.hueMode), 0};
+        updateUsage();
         return Status::ok({});
     }
 };
@@ -173,7 +157,7 @@ template <uint32_t Mask> class SceneBuilder {
   public:
     constexpr explicit SceneBuilder(SceneOptions options = {}) : desc_(Mask, options) {}
     constexpr Result<SceneDesc> build() const {
-        if (!desc_.valid() || !desc_.hasPhysicalCues())
+        if (!desc_.valid())
             return Result<SceneDesc>::err(SC_INVALID);
         return Result<SceneDesc>::ok(desc_);
     }
@@ -236,7 +220,7 @@ class SceneHandle {
 };
 struct Scene {
     static Result<SceneHandle> start(const SceneDesc& desc) {
-        if (!desc.hasPhysicalCues())
+        if (!desc.valid())
             return Result<SceneHandle>::err(SC_INVALID);
         auto packet = desc.native();
         return detail::call(SC_SCENE_START, &packet, sizeof(packet)).andThen([&] {

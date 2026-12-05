@@ -122,7 +122,8 @@
     "test:media-before-transport:build:cores3": "node scripts/run-mcconfig.mjs -i -m -p esp32/m5stack_cores3 -t build \"$PWD/host/app/manifest_media_before_transport.test.json\"",
     "test:media-before-transport:build:m5stackchan_cores3": "node scripts/run-mcconfig.mjs -i -m -p esp32:./host/platforms/m5stackchan_cores3 -t build \"$PWD/host/app/manifest_media_before_transport.test.json\"",
     "test:voice-example": "tsc -p mods/examples/minimal_voice/tsconfig.test.json && node --test dist/minimal-voice-tests/mods/examples/minimal_voice/workflow.test.js",
-    "test:web-radio-example": "tsc -p mods/examples/web_radio/tsconfig.test.json && node --test dist/web-radio-tests/mods/examples/web_radio/workflow.test.js"
+    "test:web-radio-example": "tsc -p mods/examples/web_radio/tsconfig.test.json && node --test dist/web-radio-tests/mods/examples/web_radio/workflow.test.js",
+    "mod:pack-tools": "node tools/mod-cli/pack.mjs"
   },
   "type": "module",
   "repository": {

@@ -1,0 +1,309 @@
+# ｽﾀｯｸﾁｬﾝ MOD実装ガイド
+
+対象：Moddable版のM5StackChan CoreS3、ホストAPI 6の変更候補。今使っているファームがそのまま対応するという意味ではありません。ESP-IDF版のMODには別の形式があります。
+
+## 1. 最初のMODを書く
+
+下の `mod.ts` を入れると、ｽﾀｯｸﾁｬﾝが起動したときに「Hello, Stack-chan!」と吹き出しを出します。使うのは画面だけです。このMODからマイク、Wi-Fi、サーボは操作しません。
+
+```ts
+import { defineMod } from 'mod-kit'
+
+export const { onContextCreated, onClose } = defineMod({
+  setup(context) {
+    context.ui.showBalloon('Hello, Stack-chan!')
+    trace('[mod-guide] hello shown\n')
+  },
+})
+```
+
+まず `context.ui.showBalloon(...)` の文字を変えてみましょう。`context` はホストから渡される、ｽﾀｯｸﾁｬﾝの機能の入口です。吹き出しは `context.ui`、音は `context.audio`、会話は `context.conversation`、通信は `context.connectivity` にあります。`trace` はデバッガーなどで動作を確認するためのログです。
+
+### MODとミニアプリの違い
+
+```text
+ｽﾀｯｸﾁｬﾝを起動
+  → ホストがインストール済みのMODを読み、setupを実行
+      → 顔の動きやメニューを登録できる
+      → ミニアプリA、Bなどを複数登録できる
+  → 人がランチャーでAを開く → 閉じて顔へ戻る → Bを開く
+  → 別のMODをインストールする → ホストを再起動する
+```
+
+MODは起動後の振る舞いをまとめたものです。ミニアプリはそのMODから開いて閉じられる画面です。現行のModdableホストには、**MOD全体を再起動なしで閉じて読み直す、標準のユーザー操作はありません**。一方、同じMOD内のミニアプリはその場で閉じて、また開けます。
+
+## 2. npmでMODだけをビルドする
+
+`npm run build` は型を確認し、`.xsa` を作ります。ホストのビルド、ESP-IDF、USB書き込みは行いません。実機でこのMODを動かすには、事前にホストAPI 6の対応ファームが必要です。このアーカイブはAPI 5に戻して使えません。
+
+同梱のビルドツールはLinux x64（WSLを含む）用です。Node.js 22以上、npm、GNU Make、glibcとGLib 2が必要です。ModdableのMODコンパイラーはnpmパッケージに入っているので、SDKを別にセットアップする必要はありません。Windowsネイティブ、macOS、Linux ARMの同梱版は未検証です。
+
+### 添付のサンプルで始める
+
+ZIPを展開し、端末で展開先に移動します。WSLなら、まずLinuxのホームの下に置くとパスの問題を避けやすくなります。
+
+```sh
+cd stackchan-mod-workshop
+npm ci
+npm run build -- examples/00-hello/manifest.json
+```
+
+`examples/00-hello/dist/00-hello.xsa` ができます。以降は `examples/00-hello/mod.ts` を編集し、最後の1行だけ繰り返します。依存パッケージを入れた後は、ビルドにクラウドサービスは不要です。
+
+### 自分のプロジェクトを作る
+
+```sh
+mkdir my-first-mod
+cd my-first-mod
+npm init -y
+npm install --save-dev /path/to/stackchan-mod-tools-0.1.0.tgz
+npm pkg set 'scripts.build=stackchan-mod build'
+```
+
+`/path/to/...` は添付ZIPに入っている `.tgz` へのパスです。第1章のコードを `mod.ts` に保存します。同じ場所に次の `manifest.json` を作ります。
+
+```json
+{
+  "modules": { "mod": "./mod" }
+}
+```
+
+`npm run build` で `dist/my-first-mod.xsa` ができます。公開型とホストAPIの印はツールがアーカイブに入れます。npmレジストリには未公開なので、パッケージ名だけでなく同梱ファイルを指定します。
+
+### 実機で確認する
+
+互換ホストに既存のMOD管理画面がある場合は、`.xsa` を対応するmicroSDのルートにある `mods` フォルダに保存します。CoreS3向けの対応ホストでは、起動後に電源ボタンのショートカットでMOD管理画面を開き、該当するファイルを選んで「インストール」を確定します。再起動後に吹き出しが出れば、このMODが動いています。互換性エラーが出たら、チェックを外すのではなく、アーカイブとホストを同じ世代にそろえます。
+
+## 3. MODの構造と失敗の受け取り方
+
+最初の例では、ホストが呼ぶ関数を `defineMod` でまとめています。`setup` に「起動した後に何をするか」を書きます。`defineMod` 自体が画面を出すわけではありません。実際に吹き出しが出るのはホストから `setup` が呼ばれたときです。
+
+吹き出しを出すだけの操作は値を返しません。ポートを開く、マイクを借りる、Sceneを最後まで再生するといった、**起こりうる失敗を持つ操作**は `Result` で返すのが公開APIの方針です。`ok` を見ると、成功側の `value` と失敗側の `error` に型が分かれます。確認しないまま `value` を取るコードはビルドで止まります。
+
+```ts
+const opened = context.connectivity.listenHttp({ port: PORT, maxRequestBodyBytes: 0 })
+if (!opened.ok) {
+  context.ui.showBalloon(`HTTP: ${opened.error.code}`)
+  trace(`[api-study] 05-web-server start failed: ${opened.error.code}\n`)
+  return
+}
+server = opened.value
+server.get('/status', c => c.json({ device: 'Stack-chan', status: 'ready', readOnly: true }))
+```
+
+**HTTPもResultにする方が自然です。** ポートの競合はアプリの動作中に起こります。既存ホストのHTTP実装は例外を投げますが、公開APIでResultに変換するので、MOD作者が `try/catch` を覚えて使い分ける必要はありません。会話は `context.conversation.start()` で始め、使用するマイクとスピーカーをホストが決めます。既存のBLE、カメラ、メディア等の低い層の戻り方まで、この変更ですべて置き換えたわけではありません。
+
+呼び出しの入口を一つにするため、HTTPとvoiceの内部モジュールの実行用importは同梱のビルドツールが拒否します。`import type` で型だけを参照することはできます。これは開発時のチェックであり、セキュリティのために端末のコードを隔離する仕組みとは別です。
+
+### 片付けを書く場所
+
+吹き出しを出すだけの例で片付けを学ぶ必要はありません。実際に「起動と停止」を持つ機能から考えます。例えばHTTPは「停止」ボタンで、このMODが開いた待ち受けだけを閉じます。ミニアプリで録音してから再生する場合に、録音途中で画面が閉じられることもあります。
+
+1. Aボタンの登録を外し、新しい録音を始めない。
+2. すでに始めた録音が終わって音声データが返っても、それを再生しない。
+3. 録音処理が終わり、次の利用者がマイクを使えるようにする。
+
+ミニアプリではその画面の `onClose` が入口です。MODの `scope.own(...)` は、初期設定が途中で失敗したときに、すでに登録したボタンや開いた通信を元に戻す用途があります。通常の電源断・再起動で必ず実行されるわけではありません。
+
+## 4. やりたいことからコードを選ぶ
+
+以下は同梱サンプルのコードの抜粋です。前後を含む実行可能なコードは、各フォルダの `mod.ts` にあります。
+
+### 頭をタップしてSceneを再生する
+
+頭のタッチで演出を開始します。顔の描画とタッチを使います。首の姿勢を含むSceneではサーボも使います。再生の完了を待つので、前の動きが残ったまま次の演出に進みません。
+
+```ts
+const result = await scene.play()
+if (stopped) return
+if (isErr(result)) {
+  trace(`[01-scene] play: ${result.error.kind}\n`)
+}
+```
+
+出典：`examples/01-scene/mod.ts`
+
+### 自分の声を録音して再生する
+
+Aを押すと、2秒だけ録音し、その音を本体から出します。Aボタン、マイク、スピーカーを使います。もう一度Aを押すと録音結果は捨てられます。録音した音はサーバーへ送りません。
+
+```ts
+const captured = await context.audio.record(RECORDING_MS)
+if (closed) return
+if (isErr(captured)) {
+  context.ui.showBalloon(`Record failed: ${captured.error.code}`)
+  return
+}
+if (closed || cancelRecording) return
+
+state = 'playing'
+context.ui.showBalloon('Playing recording.')
+const played = await context.audio.playAudio(captured.value)
+```
+
+出典：`examples/02-ptt/mod.ts`
+
+### Aを押して話し、離すと返事を出す
+
+Aボタン、マイク、スピーカー、吹き出しを使います。このサンプルは録音バイト数を模擬の聞き取り結果にして、固定の返事とテスト音を出します。本番の文字起こし・エージェント・音声合成は同じ入出力で差し替えます。
+
+```ts
+const ptt = context.conversation.createPushToTalk()
+const created = context.conversation.createCascaded({
+  stt: makeLocalStt(context.audio.pcm),
+  agent: localAgent,
+  tts: makeLocalToneTts(context.audio.pcm),
+  turnDetector: ptt.detector,
+  voice: 'local-tone-fixture',
+})
+if (!created.ok) {
+  context.ui.showBalloon(created.error.message)
+  return
+}
+const opened = await context.conversation.start({
+  conversation: created.value,
+  microphoneMuted: false,
+  onEvent(event) {
+    if (closed) return
+    if (event.type === 'input.transcript') context.ui.showBalloon(`Local STT fixture: ${event.value.text}`)
+    else if (event.type === 'output.text') context.ui.showBalloon(event.delta)
+    else if (event.type === 'turn.ended') context.ui.showBalloon(`Local turn ${event.status}; press/release A to retry.`)
+    else if (event.type === 'error') context.ui.showBalloon(`Conversation fixture: ${event.code}`)
+  },
+})
+if (!opened.ok) {
+  context.ui.showBalloon(opened.error.message)
+  return
+}
+const session = opened.value
+```
+
+出典：`examples/03-conversation/mod.ts`
+
+### ランチャーからカウンターを開く
+
+画面とタッチを使います。カウンターを押すと数字が増えます。閉じてもう一度開くと、最初の状態から始まります。別のミニアプリを同じMODから登録することもできます。
+
+```ts
+const unregister = context.ui.miniApps.register(counterApp)
+scope.own(() => {
+  unregister()
+})
+```
+
+出典：`examples/04-miniapp/mod.ts`
+
+### ブラウザからｽﾀｯｸﾁｬﾝの状態を読む
+
+Wi-FiとTCPポートを使います。メニューで「Start local HTTP」を選びます。たとえば端末のIPが `192.168.1.20` なら、同じネットワークのブラウザで `http://192.168.1.20:8080/status` を開きます。認証は付かないため、サンプルは固定の状態だけを返します。停止後に、同じポートで開き直せます。
+
+```ts
+const opened = context.connectivity.listenHttp({ port: PORT, maxRequestBodyBytes: 0 })
+if (!opened.ok) {
+  context.ui.showBalloon(`HTTP: ${opened.error.code}`)
+  trace(`[api-study] 05-web-server start failed: ${opened.error.code}\n`)
+  return
+}
+server = opened.value
+server.get('/status', c => c.json({ device: 'Stack-chan', status: 'ready', readOnly: true }))
+```
+
+出典：`examples/05-web-server/mod.ts`
+
+### 近くの対向機にBLEで返事をする
+
+BLEを使います。対応する対向機がPINGを送ると、このｽﾀｯｸﾁｬﾝがPONGを返します。Wi-Fiは不要です。接続できる対向機がないと、往復の確認はできません。
+
+```ts
+const opened = await localPeer.open({ transport: 'ble', service: SERVICE, displayName: 'api-study-06' })
+if (selectedGeneration !== generation) {
+  opened.close()
+  return
+}
+session = opened
+```
+
+出典：`examples/06-ble/mod.ts`
+
+### MP3を再生して一時停止する
+
+Wi-Fiとスピーカーを使い、指定したURLのMP3を鳴らします。URLは初期状態では未設定です。一時停止・再開・停止の操作は、自分が開いた再生にだけ送ります。
+
+```ts
+const playback = context.audio.createScope()
+opening = playback
+try {
+  const opened = await media.open({ mode: 'finite', url: mediaUrl }, {
+    signal: playback.signal,
+    onStateChanged: (state) => { if (!closed) trace(`[07-media] state=${state}\n`) },
+  })
+  if (closed || playback.signal.aborted) {
+    await opened.stop()
+    return
+  }
+  session = opened
+  const clear = () => {
+    if (session === opened) session = undefined
+    playback.dispose()
+  }
+  void opened.done.then(clear, clear)
+} finally {
+  opening = undefined
+  if (!session) playback.dispose()
+}
+```
+
+出典：`examples/07-media/mod.ts`
+
+### 写真を1枚だけ撮ってサイズを確認する
+
+カメラと画面を使います。撮影した画像は外部へ送らず、画像のサイズを表示したら解放します。最初は対応機で明るい被写体を置いて確認してください。
+
+```ts
+await camera.start(CAPTURE)
+started = true
+if (closed) return
+frame = await camera.capture(CAPTURE)
+if (closed) return
+if (!frame) {
+  context.ui.showBalloon('Camera returned no image.')
+  trace('[08-camera] capture returned no frame\n')
+  return
+}
+const size = `${frame.width}x${frame.height} ${frame.imageType}, ${frame.buffer.byteLength} bytes`
+```
+
+出典：`examples/08-camera/mod.ts`
+
+## 5. テスト時の観点
+
+PCで型と失敗分岐を確認してから、実機で物理的な結果を確認します。再生ログが出たことと、スピーカーで聴けたことは別です。目視や聴取は別に記録します。
+
+| 対象 | 正常時 | 失敗・連続操作時 |
+| --- | --- | --- |
+| Scene | 頭をタップして表情・演出が変わる。首を使う場合は指定時間内に動く | 連打で再生やトルクが重ならない。次のSceneの前に前のリソースが解放される |
+| 録音・会話 | 入力が録れ、音がスピーカーから出る | 再生中の操作で別の音を止めない。終了後にマイクをもう一度使える |
+| ミニアプリ | 開く、操作する、顔へ戻る、別の画面を開く | 閉じた画面に遅い応答が描画されない。開き直すと画面の状態が初期化される |
+| HTTP | LAN上の別端末から固定の状態表示を読める | 停止すると到達できない。同じポートで開き直せる。開始失敗はResultで返る |
+| BLE | 対向機で送信元とメッセージを確認できる | 対向が消えても終了でき、再接続しても同じ結果が二重に届かない |
+| メディア | 再生、一時停止、再開、停止が聞いて分かる | 停止した後に古い音が出ない。音切れと再生位置のずれを記録する |
+| カメラ | 実機で被写体が写る | 連打・画面を閉じた後に画像が残らない。連続撮影でメモリが減り続けない |
+
+同じ操作を10回試すなら、タップから反応までと、終了後に次の操作ができるまでを分けて記録します。音の途切れは時間と回数、メモリは開始前と終了後を記録します。機種、ホストAPI、MODの版も書くと比較できます。
+
+### ベストプラクティス集
+
+- 開くたびに初期化する値は、その画面のインスタンスに置きます。MOD全体に置くと、開き直しても古いカウンターやリクエストが残ります。
+- Sceneの完了を知るために定期的に状態を見ません。`await scene.play()` で自然に再生し終わり、使ったリソースを返すまで待てます。開始したことだけ知りたいときは `start()` です。
+- 録音や撮影のデータをログや配列にためません。必要な時だけ使い、再生や表示が終わったら参照を捨てます。
+- 実機の出音・無線・サーボを模擬入力で確認した場合は「実機未確認」です。
+
+## 6. 困ったら
+
+- `npm ci` が止まる：同梱の `.tgz` が展開されていることと、Node.js/npmの版を確認します。Linuxに `make` とGLib 2がなければOS側で用意します。
+- `use context for HTTP and voice`：HTTPには `context.connectivity.listenHttp`、会話には `context.conversation.start` を使います。
+- `Property 'value' does not exist...`：`Result` の失敗側には `value` がありません。先に `if (!opened.ok) return` などで失敗を扱います。
+- XSAが起動しない：使用中のホストの世代を確認します。ModdableのXSAとESP-IDFのMODは別です。
+- ミニアプリを閉じたのに音が続く：停止をMOD全体の終了だけに登録していないか確認します。画面を閉じる操作は、MOD全体の終了ではありません。
+
+章立ては [VS Code Extension API](https://code.visualstudio.com/api) の「最初のサンプル → 基本の仕組み → 機能別の例 → テスト」を参考にしています。XSAの仕組みは [ModdableのMOD公式ガイド](https://github.com/Moddable-OpenSource/moddable/blob/public/documentation/xs/mods.md) を参照できます。

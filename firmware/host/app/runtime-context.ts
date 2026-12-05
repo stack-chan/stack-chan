@@ -2,6 +2,7 @@ import type { BorrowedAudioBuffer, OwnedAudioBuffer } from 'audio-buffer'
 import type {
   AudioCapability,
   ConnectivityCapability,
+  HostConnectivity,
   ConversationCapability,
   FaceCapability,
   I18nCapability,
@@ -16,6 +17,10 @@ import type {
   ShowBalloonOptions,
   StackchanContext,
 } from 'capabilities'
+import type { HttpServerService } from '../../typings/mod-http.js'
+import type { openModConversation } from 'mod-conversation'
+import { createVoiceScope } from 'stackchan/voice/scope'
+import { createPcmSink, createPcmSource } from 'stackchan/voice/media'
 import type { Emotion, FaceEyeKey, FaceThemeKey } from 'face-state'
 import { LocalPeerError, type LocalPeerSession } from 'local-peer-types'
 import { createI18nCapability } from 'localization'
@@ -90,7 +95,7 @@ type RuntimeContextConstructorParam = RuntimeAudioConstructorParam &
       microphone: NonNullable<AudioCapability['microphone']>
       speaker: AudioCapability['speaker']
     }
-    connectivity?: ConnectivityCapability
+    connectivity?: HostConnectivity
     remoteConversationSession?: RemoteConversationSession
     realtimeQoS?: RealtimeQoSPort
     closeHandlers?: ReadonlyArray<() => void | Promise<void>>
@@ -113,6 +118,8 @@ export class StackchanRuntimeContext implements StackchanContext {
   #lifecycleCapability: LifecycleCapability
   #lightingCapability: LightingCapability
   #lightingRuntime: StackchanRuntimeLighting
+  #httpListeners = new Set<() => void>()
+  #conversationClosers = new Set<() => Promise<void>>()
   #localPeerSessions = new Set<LocalPeerSession>()
   #motionCapability: MotionCapability
   #motionController: MotionController
@@ -559,6 +566,8 @@ export class StackchanRuntimeContext implements StackchanContext {
     const getEndpoints = () =>
       (endpoints ??= createRuntime((kind, interruptible) => this.#audioRuntime.acquireExclusive(kind, interruptible)))
     return {
+      createScope: createVoiceScope,
+      pcm: { createSink: createPcmSink, createSource: createPcmSource },
       get volume() {
         return context.#audioRuntime.volume
       },
@@ -669,7 +678,40 @@ export class StackchanRuntimeContext implements StackchanContext {
   }
 
   private createConversationCapability(remoteSession?: RemoteConversationSession): ConversationCapability {
+    const voice = () => Modules.importNow('stackchan/voice', true) as typeof import('stackchan/voice')
     const capability: ConversationCapability = {
+      createPushToTalk: () => voice().PushToTalk.create(),
+      createCascaded: (options) =>
+        this.#closed
+          ? contextClosed()
+          : attempt(() => voice().CascadedConversation.create(options), 'conversation-failed'),
+      createLive: (options) => {
+        if (this.#closed) return contextClosed()
+        const factory = attempt(() => {
+          const { microphone, speaker } = this.audio
+          return voice().getLiveConversation(microphone, speaker)
+        }, 'conversation-failed')
+        if (factory.ok === false) return factory
+        const live = factory.value
+        if (!live) return err({ code: 'unsupported', message: 'Live conversation is not supported' })
+        return attempt(() => live.create(options), 'conversation-failed')
+      },
+      start: async (options) => {
+        if (this.#closed) return contextClosed()
+        const prepare = attempt(() => {
+          const { microphone, speaker } = this.audio
+          return microphone && microphone.runtime === speaker.runtime ? { ...options, microphone, speaker } : undefined
+        }, 'conversation-failed')
+        if (prepare.ok === false) return prepare
+        if (!prepare.value) {
+          return err({ code: 'unsupported', message: 'Conversation needs compatible microphone and speaker' })
+        }
+        const module = attempt(
+          () => Modules.importNow('mod-conversation', true) as { openModConversation: typeof openModConversation },
+          'conversation-failed',
+        )
+        return module.ok === false ? module : module.value.openModConversation(prepare.value, this.#conversationClosers)
+      },
       say: (text, volume) => this.audio.say(text, volume),
       ...(remoteSession
         ? {
@@ -706,13 +748,29 @@ export class StackchanRuntimeContext implements StackchanContext {
     return capability
   }
 
-  private createConnectivityCapability(connectivity: ConnectivityCapability): ConnectivityCapability {
+  private createConnectivityCapability(connectivity: HostConnectivity): ConnectivityCapability {
     const localPeer = connectivity.localPeer
-    if (!localPeer) return connectivity
     const context = this
     return {
       ...connectivity,
-      localPeer: {
+      listenHttp(options) {
+        if (context.#closed) return contextClosed()
+        if (!Modules.has('http-server-service'))
+          return err({ code: 'unsupported', message: 'HTTP server is not supported' })
+        return attempt(() => {
+          const { HttpServerService: Server } = Modules.importNow('http-server-service', true) as {
+            HttpServerService: typeof HttpServerService
+          }
+          const server = new Server(options)
+          const close = () => {
+            if (context.#httpListeners.delete(close)) server.close()
+          }
+          context.#httpListeners.add(close)
+          const { port, get, post, put, patch, delete: deleteRoute } = server
+          return { port, get, post, put, patch, delete: deleteRoute, close }
+        }, 'http-listen-failed')
+      },
+      localPeer: localPeer && {
         get id() {
           return localPeer.id
         },
@@ -923,6 +981,20 @@ export class StackchanRuntimeContext implements StackchanContext {
       }
     }
     this.#localPeerSessions.clear()
+    for (const close of this.#httpListeners) {
+      try {
+        close()
+      } catch (error) {
+        rememberCloseError(error)
+      }
+    }
+    for (const close of this.#conversationClosers) {
+      try {
+        await close()
+      } catch (error) {
+        rememberCloseError(error)
+      }
+    }
     try {
       await this.#cameraRuntime.close()
     } catch (error) {

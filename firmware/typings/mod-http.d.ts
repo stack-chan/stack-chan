@@ -31,8 +31,12 @@ export class Response {
 
 export type HttpServerHandler = (context: HttpServerContext) => Response | Promise<Response>
 
+export type HttpServerOptions = { port?: number; maxRequestBodyBytes?: number; onNotFound?: HttpServerHandler }
+
+export type HttpListener = Pick<HttpServerService, 'port' | 'get' | 'post' | 'put' | 'patch' | 'delete' | 'close'>
+
 export class HttpServerService {
-  constructor(options?: { port?: number; maxRequestBodyBytes?: number; onNotFound?: HttpServerHandler })
+  constructor(options?: HttpServerOptions)
   readonly port: number
   get(path: string, handler: HttpServerHandler): void
   post(path: string, handler: HttpServerHandler): void

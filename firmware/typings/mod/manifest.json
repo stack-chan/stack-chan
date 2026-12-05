@@ -3,8 +3,5 @@
     "$(MODDABLE)/examples/manifest_mod.json",
     "../voice-api/manifest.json",
     "./manifest-host-api.json"
-  ],
-  "modules": {
-    "http-server-service": "./http-server-service.d.ts"
-  }
+  ]
 }

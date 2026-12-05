@@ -1,22 +1,18 @@
 import type { ModFeature, ModScope } from 'mod-kit'
 import { ok, type Result } from 'stackchan-result'
 
-export const HAND_GESTURE_OPTIONS = [
-  { value: 'none', label: '無し' },
-  { value: 'rock-paper-scissors', label: 'グーチョキパー' },
-  { value: 'clap', label: '拍手' },
-  { value: 'thinking', label: '考え中' },
-] as const
+const HAND_GESTURE_OPTIONS = ['none', 'rock-paper-scissors', 'clap', 'thinking'] as const
 
-export type HandGestureName = (typeof HAND_GESTURE_OPTIONS)[number]['value']
+export type HandGestureName = (typeof HAND_GESTURE_OPTIONS)[number]
 
 export function isHandGestureName(value: unknown): value is HandGestureName {
-  return value === 'none' || value === 'rock-paper-scissors' || value === 'clap' || value === 'thinking'
+  return HAND_GESTURE_OPTIONS.some((option) => option === value)
 }
 
 export type HandGestureDeps = Readonly<{
   setHandAnimation(animation: HandGestureName): void
   closeDrawer(): void
+  localize(key: string): string
   addDrawerButton(button: {
     key: string
     label: string
@@ -38,10 +34,10 @@ export function installHandGesture(deps: HandGestureDeps, scope: ModScope): Resu
 
   deps.addDrawerButton({
     key: 'handAnimation',
-    label: '手',
+    label: deps.localize('drawer.hands'),
     kind: 'choice',
     value: handAnimation,
-    options: HAND_GESTURE_OPTIONS.map(({ value, label }) => ({ value, label })),
+    options: HAND_GESTURE_OPTIONS.map((value) => ({ value, label: deps.localize(`drawer.hands.${value}`) })),
     callback: (value) => {
       if (disposed || !isHandGestureName(value)) return
       handAnimation = value

@@ -28,6 +28,8 @@
       "stackchan/voice": ["./host/modules/voice/index"],
       "stackchan/voice/*": ["./host/modules/voice/*"],
       "stackchan/voice/contracts": ["./host/modules/voice/contracts"],
+      "stackchan/ui/hand-props": ["./host/modules/ui/components/hands/hand-props"],
+      "hand-prop-sprites": ["./mods/examples/hand_props/sprites"],
       "media-player": [
         "./host/modules/audio/platforms/m5stackchan-cores3/media-player.ts"
       ],

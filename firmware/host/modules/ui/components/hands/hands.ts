@@ -19,7 +19,6 @@ const HALF_CELL = HAND_SPRITE_CELL_SIZE / 2
 const HAND_EDGE_CENTER_X = 48
 
 export const HAND_ANIMATION_NAMES = ['none', 'rock-paper-scissors', 'clap', 'thinking'] as const
-
 export type HandAnimationName = (typeof HAND_ANIMATION_NAMES)[number]
 
 export type HandScreenPose = Readonly<{
@@ -119,10 +118,10 @@ function pair(shape: HandSpriteState, y: number): HandPairState {
 }
 
 function clap(closed: boolean): HandPairState {
-  const centerOffset = closed ? 19 : 44
+  const centerOffset = closed ? 36 : 52
   return {
-    left: hand('side-open', HAND_SCREEN_WIDTH / 2 - centerOffset, 144, closed ? 0 : -Math.PI / 4),
-    right: hand('side-open', HAND_SCREEN_WIDTH / 2 + centerOffset, 144, closed ? 0 : Math.PI / 4),
+    left: hand('side-open', HAND_SCREEN_WIDTH / 2 - centerOffset, 193, closed ? 0 : -Math.PI / 4),
+    right: hand('side-open', HAND_SCREEN_WIDTH / 2 + centerOffset, 193, closed ? 0 : Math.PI / 4),
   }
 }
 
@@ -158,7 +157,7 @@ const HAND_ANIMATION_SPECS: Readonly<Record<Exclude<HandAnimationName, 'none'>, 
 }
 
 export function isHandAnimationName(value: unknown): value is HandAnimationName {
-  return value === 'none' || value === 'rock-paper-scissors' || value === 'clap' || value === 'thinking'
+  return HAND_ANIMATION_NAMES.some((name) => name === value)
 }
 
 function defaultCompiledHand(handedness: Handedness): CompiledHandFrame {

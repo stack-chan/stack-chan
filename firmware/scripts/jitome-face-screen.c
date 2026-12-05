@@ -9,7 +9,7 @@
 static double interval;
 static gint64 deadline;
 static int frames;
-static int captureLimit = 128;
+static int captureLimit = 512;
 static const char *output;
 static void noop(txScreen *screen) { (void)screen; }
 static void changed(txScreen *screen) {

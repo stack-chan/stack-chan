@@ -252,7 +252,10 @@ export type ShowBalloonOptions = {
 
 export type RuntimeUICapability = RobotUI & {
   controller: RobotUI
+  /** Value requested via setFaceMotionEnabled, independent of scoped pauses. */
   readonly faceMotionEnabled?: boolean
+  /** Pause automatic face motion. Calling the returned function releases only this pause. */
+  pauseFaceMotion?(): () => void
   drawer: DrawerCapability
   showBalloon(text: string, option?: ShowBalloonOptions): void
   /** Display pre-wrapped rows with fixed-height Labels; rows are reused. */

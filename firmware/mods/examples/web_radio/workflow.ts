@@ -43,7 +43,7 @@ export type RadioUiPort = Readonly<{
   showNotes(): void
   hideNotes(): void
   setConnectionIndicator(visible: boolean): void
-  setFaceMotionEnabled(enabled: boolean): void
+  pauseFaceMotion(): (() => void) | undefined
   showBalloon(text: string): void
   hideBalloon(): void
   addStationDrawer(options: {
@@ -83,7 +83,7 @@ export function createRadioApp(deps: RadioWorkflowDeps): RadioApp {
   let selectedValue: string = deps.stations[0]?.value ?? OFF_VALUE
   let indicatorVisible = false
   let notesVisible = false
-  let faceMotionPaused = false
+  let releaseFaceMotionPause: (() => void) | undefined
   let balloonVisible = false
 
   const setIndicator = (visible: boolean): void => {
@@ -99,10 +99,10 @@ export function createRadioApp(deps: RadioWorkflowDeps): RadioApp {
     else deps.ui.hideNotes()
   }
 
-  const pauseFaceMotion = (paused: boolean): void => {
-    if (faceMotionPaused === paused) return
-    faceMotionPaused = paused
-    deps.ui.setFaceMotionEnabled(!paused)
+  const releasePause = (): void => {
+    const release = releaseFaceMotionPause
+    releaseFaceMotionPause = undefined
+    release?.()
   }
 
   const showError = (error: RadioError): void => {
@@ -119,7 +119,7 @@ export function createRadioApp(deps: RadioWorkflowDeps): RadioApp {
   const resetToIdle = (error?: RadioError): void => {
     setIndicator(false)
     setNotes(false)
-    pauseFaceMotion(false)
+    releasePause()
     if (error) showError(error)
     else hideError()
   }
@@ -192,7 +192,7 @@ export function createRadioApp(deps: RadioWorkflowDeps): RadioApp {
     if (closed || nextGeneration !== generation) return ok(undefined)
 
     if (selection.kind === 'off') {
-      pauseFaceMotion(false)
+      releasePause()
       return ok(undefined)
     }
 
@@ -202,8 +202,14 @@ export function createRadioApp(deps: RadioWorkflowDeps): RadioApp {
       return radioPort
     }
 
-    pauseFaceMotion(true)
-    if (closed || nextGeneration !== generation) return ok(undefined)
+    if (!releaseFaceMotionPause) {
+      const release = deps.ui.pauseFaceMotion()
+      if (closed || nextGeneration !== generation) {
+        release?.()
+        return ok(undefined)
+      }
+      releaseFaceMotionPause = release
+    }
 
     const scope = createVoiceScope()
     const opening = deferred<Result<RadioPlayback, RadioError>>()
@@ -234,6 +240,7 @@ export function createRadioApp(deps: RadioWorkflowDeps): RadioApp {
       if (playback !== attempt) return
       playback = undefined
       if (session.state !== 'error') resetToIdle()
+      else releasePause()
     }
     void session.done.then(finish, finish)
     return ok(undefined)

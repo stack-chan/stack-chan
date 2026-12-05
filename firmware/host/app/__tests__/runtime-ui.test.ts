@@ -161,6 +161,41 @@ test('StackchanRuntimeUI skips redundant ui.update calls when AvatarExpression i
   assert.notEqual(updates[3].gazeX, 0)
 })
 
+test('StackchanRuntimeUI resumes face motion only when the last pause is released and motion is enabled', async () => {
+  installAliases()
+  const { StackchanRuntimeUI } = await import('../runtime-ui.js')
+  const { ui } = createFakeUI()
+  const display: boolean[] = []
+  const scheduler: boolean[] = []
+  ui.setFaceMotionEnabled = (enabled) => display.push(enabled)
+  const runtimeUI = new StackchanRuntimeUI(ui, {
+    getContext: () => ({}) as never,
+    getPose: () => defaultPose,
+    getGazePoint: () => null,
+    isPaused: () => false,
+    onFaceMotionChanged: () => scheduler.push(runtimeUI.faceMotionAllowed),
+  })
+
+  const resumeOther = runtimeUI.pauseFaceMotion()
+  const resumeRadio = runtimeUI.pauseFaceMotion()
+  runtimeUI.setFaceMotionEnabled(true)
+  resumeRadio()
+  resumeRadio()
+  assert.deepEqual(display, [false])
+  assert.equal(runtimeUI.faceMotionEnabled, true)
+  resumeOther()
+  assert.deepEqual(display, [false, true])
+
+  const resume = runtimeUI.pauseFaceMotion()
+  runtimeUI.setFaceMotionEnabled(false)
+  assert.equal(runtimeUI.faceMotionEnabled, false)
+  resume()
+  assert.deepEqual(display, [false, true, false])
+  runtimeUI.setFaceMotionEnabled(true)
+  assert.deepEqual(display, [false, true, false, true])
+  assert.deepEqual(scheduler, display)
+})
+
 test('StackchanRuntimeUI rejects out-of-range eye and mouth openness via domain-values guards', async () => {
   installAliases()
   const { StackchanRuntimeUI } = (await import('../runtime-ui.js')) as RuntimeUIModule

@@ -204,8 +204,10 @@ int32_t ModAudioChannels::call(uint32_t op, uint8_t* data, uint32_t size, bool r
             *lease = 0;
         if (lease == leases_.begin() + SC_AUDIO_MEDIA)
             return stopMedia(op == SC_AUDIO_LEASE_ABORT);
-        if (job_ && job_->lease == token && !job_->cancel() && op == SC_AUDIO_LEASE_ABORT)
-            return SC_UNAVAILABLE;
+        // Aborting an already finished job on a valid lease is a no-op.
+        // Do not change the result of an already finished job.
+        if (job_ && job_->lease == token)
+            job_->cancel();
         return SC_OK;
     }
     case SC_AUDIO_START_SAY:

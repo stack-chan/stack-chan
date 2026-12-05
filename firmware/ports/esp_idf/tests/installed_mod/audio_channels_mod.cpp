@@ -5,7 +5,15 @@ using namespace stackchan;
 
 AudioLease speech;
 uint32_t speaking{};
-Status release(StackchanContext&) {
+Status release(StackchanContext& ctx) {
+    const auto sfx = ctx.audio.acquire(AudioChannel::sfx);
+    if (sfx.isOk()) {
+        sfx.value().playSfx({440, 100});
+        return Status::err(SC_IO);
+    }
+    if (sfx.error() != SC_BUSY || stackchan_call(SC_USB_DOCK_START, nullptr, 0) != SC_BUSY ||
+        stackchan_call(SC_REMOTE_ACTIVATE, nullptr, 0) != SC_BUSY)
+        return Status::err(SC_IO);
     return speech.close();
 }
 Status tap(StackchanContext& ctx) {
@@ -20,6 +28,9 @@ Status tap(StackchanContext& ctx) {
     if (started.isErr())
         return Status::err(started.error());
     speaking = started.value();
+    if (stackchan_call(SC_USB_DOCK_START, nullptr, 0) != SC_BUSY ||
+        stackchan_call(SC_REMOTE_ACTIVATE, nullptr, 0) != SC_BUSY)
+        return Status::err(SC_IO);
     return ctx.face.setEmotion(Emotion::sleepy);
 }
 Status ended(StackchanContext& ctx, SpeechEnded event) {

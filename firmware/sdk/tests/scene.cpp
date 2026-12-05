@@ -76,14 +76,36 @@ int main() {
     assert(dynamic.addHand(10, "open").error() == SC_LIMIT);
     assert(dynamic.native().event_count == SC_SCENE_WIRE_MARKERS);
 
+    assert(dynamic.addHand(0, "").error() == SC_INVALID);
+    auto names = SceneDesc::dynamic(SC_RES_HANDS | SC_RES_EFFECT).value();
+    assert(names.addProp(0, "").error() == SC_INVALID);
+    assert(names.addEffect(0, "").error() == SC_INVALID);
+
+    SceneBuilder<SC_RES_NECK | SC_RES_LIGHT> ordered({500});
+    assert(ordered.addNeck({SceneAxis::yaw, 50, 50, .2f}).isOk());
+    assert(ordered.addNeck({SceneAxis::pitch, 0, 100, .2f}).isOk());
+    assert(ordered.addNeck({SceneAxis::yaw, 0, 40, .1f}).error() == SC_INVALID);
+    assert(ordered.addNeck({SceneAxis::yaw, 90, 20, .1f}).error() == SC_INVALID);
+    assert(ordered.addNeck({SceneAxis::yaw, 100, 0, .1f}).isOk());
+    assert(ordered.addNeck({SceneAxis::yaw, 100, 10, .2f}).error() == SC_INVALID);
+    assert(ordered.addNeck({SceneAxis::yaw, 101, 10, .2f}).isOk());
+    assert(ordered.addLight({100, 0, 0, SceneLightPattern::solid, 30, .3f, .4f}).isOk());
+    assert(ordered.addLight({99, 0, 0, SceneLightPattern::solid, 30, .3f, .4f}).error() == SC_INVALID);
+    assert(ordered.addLight({100, 0, 0, SceneLightPattern::solid, 30, .3f, .4f}).isOk());
+    auto orderedPlan = ordered.build().value();
+    assert(orderedPlan.native().segment_count == 4 && orderedPlan.native().light_count == 2);
+
     SceneHandle handle{42, release};
     assert(handle.close().error() == SC_BUSY && handle.id == 42);
     failClose = false;
     assert(handle.close().isOk() && handle.id == 0);
     assert(handle.close().isOk());
 
+    static_assert(TimelineStep{}.curve == TimelineCurve::linear);
     TimelineHandle timeline{77};
+    const TimelineStep defaultCurve{.lane = 0, .offsetMs = 0, .durationMs = 100, .target = 42};
+    assert(timeline.play(&defaultCurve, 1).isOk() && timelineCurve == SC_TIMELINE_LINEAR);
     assert(timeline.to(42, 100, TimelineCurve::linear).isOk() && timelineCurve == SC_TIMELINE_LINEAR);
     assert(timeline.to(42, 100, Curve::quadEaseOut).isOk() && timelineCurve == SC_TIMELINE_QUAD_OUT);
-    assert(timeline.to(42, 100, Curve::cosineInOut).error() == SC_INVALID && calls == 2);
+    assert(timeline.to(42, 100, Curve::cosineInOut).error() == SC_INVALID && calls == 3);
 }

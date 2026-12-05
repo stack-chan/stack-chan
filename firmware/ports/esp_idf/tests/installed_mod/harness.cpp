@@ -177,7 +177,19 @@ int main(int argc, char** argv) {
         using namespace std::chrono_literals;
         audio.outputRate = 24000;
         ModPlatform platform{};
+        platform.usbStartDock = [](voice::AudioRuntime&) -> int32_t {
+            assert(false && "dock acquired audio while reserved");
+            return SC_IO;
+        };
+        platform.usbRemoteCall = [](voice::AudioRuntime&, expression::DrawerModel*, uint32_t, uint8_t*,
+                                    uint32_t) -> int32_t {
+            assert(false && "remote acquired audio while reserved");
+            return SC_IO;
+        };
+        static unsigned workers;
+
         platform.startAudioWorker = [](void (*run)(void*), void* argument) {
+            ++workers;
             std::thread(run, argument).detach();
             return true;
         };
@@ -218,6 +230,7 @@ int main(int argc, char** argv) {
         test.fireTimer();
         assert(scene.snapshot().emotion == Emotion::neutral);
         test.close();
+        assert(workers == 3);
         return 0;
     }
     if (argc == 3 && std::strcmp(argv[1], "--hello-balloon") == 0) {

@@ -27,7 +27,7 @@ export type SceneCue = Readonly<{ atMs: number; frame: Frame }>
 export type Timeline = Readonly<{ durationMs: number; cues: readonly SceneCue[] }>
 
 export type SceneError =
-  | { readonly kind: 'invalid-timeline' | 'invalid-position' | 'busy' | 'closed' }
+  | { readonly kind: 'invalid-timeline' | 'invalid-position' | 'busy' | 'closed' | 'canceled' }
   | { readonly kind: 'output-failed'; readonly cause: unknown }
 
 export type SceneStatus = 'idle' | 'playing' | 'paused' | 'finished' | 'failed'
@@ -35,7 +35,9 @@ export interface Scene {
   readonly status: SceneStatus
   readonly positionMs: number
   readonly lastError: SceneError | undefined
-  /** 現在のフレームを適用すると解決し、シーンの終了は待たない */
+  /** 現在のフレームの適用まで待つ。単一フレームの表示は stop() まで保持する。 */
+  start(): AsyncResult<void, SceneError>
+  /** 再生の終了と出力の解放まで待つ。途中で stop() すると canceled を返す。 */
   play(): AsyncResult<void, SceneError>
   seekTo(positionMs: number): AsyncResult<void, SceneError>
   pause(): AsyncResult<void, SceneError>
@@ -62,7 +64,7 @@ export interface SceneOutput {
 }
 export interface SceneOutputLease {
   present(frame: ScenePresentation, positionMs: number, assertOpen: () => void): void | Promise<void>
-  close(): void | Promise<void>
+  close(reason: 'finished' | 'interrupted'): void | Promise<void>
 }
 
 export interface SceneClock {
@@ -237,7 +239,21 @@ type Owner = {
   isClosed(): boolean
 }
 
+type Completion = {
+  result: AsyncResult<void, SceneError>
+  resolve(result: Result<void, SceneError>): void
+}
+
+function createCompletion(): Completion {
+  let resolve!: Completion['resolve']
+  const result: AsyncResult<void, SceneError> = new Promise((done) => {
+    resolve = done
+  })
+  return { result, resolve }
+}
+
 class ScenePlayer implements Scene {
+  #completion: Completion | undefined
   #positionMs = 0
   #status: SceneStatus = 'idle'
   #lastError: SceneError | undefined
@@ -266,18 +282,37 @@ class ScenePlayer implements Scene {
     return this.#lastError
   }
 
-  play(): AsyncResult<void, SceneError> {
-    return this.#command(async () => {
-      if (this.#status === 'playing') return ok(undefined)
-      const error = await this.#open()
-      if (error) return err(error)
-      if (this.#status === 'finished' && this.timeline.durationMs > 0) this.#positionMs = 0
-      await this.#present(this.#positionMs, true)
-      this.#startMs = this.clock.now() - this.#positionMs
-      this.#status = this.#positionMs >= this.timeline.durationMs ? 'finished' : 'playing'
-      this.#schedule()
-      return ok(undefined)
+  start(): AsyncResult<void, SceneError> {
+    return this.#command(() => this.#start())
+  }
+
+  async play(): AsyncResult<void, SceneError> {
+    let completion: AsyncResult<void, SceneError> | undefined
+    const started = await this.#command(async () => {
+      const result = await this.#start()
+      if (!result.ok) return result
+      if (this.#status === 'finished') {
+        await this.#finish()
+      } else {
+        this.#completion ??= createCompletion()
+        completion = this.#completion.result
+      }
+      return result
     })
+    // Do not wait inside the command queue: ticks, pause and stop also need it.
+    return completion ?? started
+  }
+
+  async #start(): AsyncResult<void, SceneError> {
+    if (this.#status === 'playing') return ok(undefined)
+    const error = await this.#open()
+    if (error) return err(error)
+    if (this.#status === 'finished' && this.timeline.durationMs > 0) this.#positionMs = 0
+    await this.#present(this.#positionMs, true)
+    this.#startMs = this.clock.now() - this.#positionMs
+    this.#status = this.#positionMs >= this.timeline.durationMs ? 'finished' : 'playing'
+    this.#schedule()
+    return ok(undefined)
   }
 
   seekTo(positionMs: number): AsyncResult<void, SceneError> {
@@ -289,8 +324,12 @@ class ScenePlayer implements Scene {
       this.#unschedule()
       await this.#present(positionMs, true)
       this.#startMs = this.clock.now() - positionMs
-      this.#status = positionMs === this.timeline.durationMs ? 'finished' : resume ? 'playing' : 'paused'
-      this.#schedule()
+      if (positionMs === this.timeline.durationMs && (resume || this.#completion)) {
+        await this.#finish()
+      } else {
+        this.#status = positionMs === this.timeline.durationMs ? 'finished' : resume ? 'playing' : 'paused'
+        this.#schedule()
+      }
       return ok(undefined)
     })
   }
@@ -300,7 +339,8 @@ class ScenePlayer implements Scene {
       if (this.#status !== 'playing') return ok(undefined)
       this.#unschedule()
       await this.#present(this.#currentPosition(), true)
-      this.#status = this.#positionMs === this.timeline.durationMs ? 'finished' : 'paused'
+      if (this.#positionMs === this.timeline.durationMs) await this.#finish()
+      else this.#status = 'paused'
       return ok(undefined)
     })
   }
@@ -311,6 +351,7 @@ class ScenePlayer implements Scene {
       this.#lastError = undefined
       this.#status = 'idle'
       this.#positionMs = 0
+      this.#settle(err({ kind: this.owner.isClosed() ? 'closed' : 'canceled' }))
       return ok(undefined)
     })
   }
@@ -339,6 +380,7 @@ class ScenePlayer implements Scene {
         if (error.kind === 'output-failed' && this.owner.isClosed()) this.#shutdownFailure ??= error
         this.#lastError = error
         this.#status = error.kind === 'output-failed' ? 'failed' : 'idle'
+        this.#settle(err(error))
         return err(error)
       }
     })
@@ -365,12 +407,24 @@ class ScenePlayer implements Scene {
     }
   }
 
-  async #release(): Promise<void> {
+  async #finish(): Promise<void> {
+    await this.#release('finished')
+    this.#status = 'finished'
+    this.#settle(ok(undefined))
+  }
+
+  #settle(result: Result<void, SceneError>): void {
+    const completion = this.#completion
+    this.#completion = undefined
+    completion?.resolve(result)
+  }
+
+  async #release(reason: Parameters<SceneOutputLease['close']>[0] = 'interrupted'): Promise<void> {
     this.#unschedule()
     const lease = this.#lease
     this.#lease = undefined
     try {
-      await lease?.close()
+      await lease?.close(reason)
     } catch (cause) {
       if (this.owner.isClosed()) this.#shutdownFailure = { kind: 'output-failed', cause }
       throw cause
@@ -422,8 +476,8 @@ class ScenePlayer implements Scene {
         if (version !== this.#version || this.#status !== 'playing' || this.owner.isClosed()) return ok(undefined)
         this.#cancel = undefined
         await this.#present(this.#currentPosition())
-        if (this.#positionMs === this.timeline.durationMs) this.#status = 'finished'
-        this.#schedule()
+        if (this.#positionMs === this.timeline.durationMs) await this.#finish()
+        else this.#schedule()
         return ok(undefined)
       })
     })

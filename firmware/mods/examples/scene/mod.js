@@ -46,7 +46,7 @@ export const { onContextCreated, onClose } = defineMod({
     }
     const scene = result.value
     for (const [label, command] of [
-      ['Play scene', () => scene.play()],
+      ['Start scene', () => scene.start()],
       ['Pause scene', () => scene.pause()],
       ['Seek scene', () => scene.seekTo(500)],
       ['Stop scene', () => scene.stop()],

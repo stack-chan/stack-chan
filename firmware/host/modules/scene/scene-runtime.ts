@@ -142,10 +142,12 @@ function present(ports: RuntimeScenePorts, useExpression: boolean): SceneOutputL
   let expression: Emotion | undefined
   let position: NeckPose | undefined
   let neck: NeckLease | undefined
+  let lastMoveAckAt: number | undefined
   const releaseNeck = () => {
     const ownedNeck = neck
     neck = undefined
     position = undefined
+    lastMoveAckAt = undefined
     return ownedNeck?.close()
   }
   return {
@@ -156,6 +158,7 @@ function present(ports: RuntimeScenePorts, useExpression: boolean): SceneOutputL
         neck.assertCurrent()
         if (frame.neck.yaw !== position?.yaw || frame.neck.pitch !== position?.pitch) {
           await neck.move(frame.neck)
+          lastMoveAckAt = Time.ticks
           assertOpen()
           position = frame.neck
         }
@@ -197,7 +200,13 @@ function present(ports: RuntimeScenePorts, useExpression: boolean): SceneOutputL
         face?.set(expression)
       }
     },
-    async close() {
+    async close(reason) {
+      // The driver acknowledges the command, not the end of mechanical travel.
+      // At natural completion, don't cut torque before the last commanded move has had time to run.
+      if (reason === 'finished' && lastMoveAckAt !== undefined) {
+        const remainingMs = MIN_NECK_TRANSITION_SECONDS * 1000 - Time.delta(lastMoveAckAt, Time.ticks)
+        if (remainingMs > 0) await new Promise<void>((resolve) => Timer.set(() => resolve(), remainingMs))
+      }
       let failed = false
       let failure: unknown
       const remember = (error: unknown) => {

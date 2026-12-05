@@ -29,7 +29,7 @@ export const { onContextCreated, onClose } = defineMod({
       context.ui.hideBalloon()
     })
 
-    for (const operation of [() => scene.play(), () => scene.pause(), () => scene.seekTo(500), () => scene.stop()]) {
+    for (const operation of [() => scene.start(), () => scene.pause(), () => scene.seekTo(500), () => scene.stop()]) {
       const result = await operation()
       if (isErr(result)) throw new Error(result.error.kind)
     }

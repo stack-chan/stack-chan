@@ -42,7 +42,7 @@ class Clock implements SceneClock {
   }
 }
 
-function setup() {
+function setup(closeOutput?: () => void | Promise<void>) {
   const clock = new Clock()
   const visits: { frame: ScenePresentation; atMs: number }[] = []
   let releases = 0
@@ -57,6 +57,7 @@ function setup() {
           },
           close() {
             releases++
+            return closeOutput?.()
           },
         }
       },
@@ -75,7 +76,7 @@ function setup() {
 }
 
 test('advances one timeline and holds independent channels until replaced', async () => {
-  const { clock, visits, runtime } = setup()
+  const { clock, visits, runtime, releases } = setup()
   const created = runtime.create({
     durationMs: 350,
     cues: [
@@ -92,7 +93,7 @@ test('advances one timeline and holds independent channels until replaced', asyn
   })
   assert.ok(created.ok)
   const scene = created.value
-  assert.deepEqual(await scene.play(), { ok: true, value: undefined })
+  assert.deepEqual(await scene.start(), { ok: true, value: undefined })
   await clock.advance(100)
   assert.equal(visits.at(-1)?.frame.expression, 3)
   assert.equal(visits.at(-1)?.frame.hands?.left?.shape, 'open')
@@ -102,6 +103,7 @@ test('advances one timeline and holds independent channels until replaced', asyn
   assert.deepEqual(visits.at(-1)?.frame.neck, { yaw: 0.1, pitch: -0.2 })
   await clock.advance(350)
   assert.equal(scene.status, 'finished')
+  assert.equal(releases(), 1, 'natural completion releases output even without a waiting play()')
   assert.equal(clock.time, undefined)
 })
 
@@ -117,7 +119,7 @@ test('pause freezes elapsed effect, resume uses the held position and seek skips
   })
   assert.ok(created.ok)
   const scene = created.value
-  assert.ok((await scene.play()).ok)
+  assert.ok((await scene.start()).ok)
   assert.ok((await scene.seekTo(1300)).ok)
   assert.deepEqual(
     visits.map(({ frame }) => frame.expression),
@@ -130,29 +132,29 @@ test('pause freezes elapsed effect, resume uses the held position and seek skips
   const visitCount = visits.length
   await clock.advance(4000)
   assert.equal(visits.length, visitCount)
-  assert.ok((await scene.play()).ok)
+  assert.ok((await scene.start()).ok)
   assert.equal(visits.at(-1)?.atMs, 1323)
   await clock.advance(4040)
   assert.equal(visits.at(-1)?.atMs, 1363)
 })
 
-test('separate scenes cannot steal a paused static scene; stopping and shutdown release exactly once', async () => {
+test('separate scenes cannot steal a held static scene; stopping and shutdown release exactly once', async () => {
   const { clock, visits, runtime, releases } = setup()
   const one = runtime.create({ expression: 3 })
   const two = runtime.create({ expression: 1 })
   assert.ok(one.ok && two.ok)
-  assert.ok((await one.value.play()).ok)
+  assert.ok((await one.value.start()).ok)
   assert.equal(one.value.status, 'finished')
-  assert.deepEqual(await two.value.play(), { ok: false, error: { kind: 'busy' } })
+  assert.deepEqual(await two.value.start(), { ok: false, error: { kind: 'busy' } })
   assert.ok((await one.value.stop()).ok)
   assert.ok((await one.value.stop()).ok)
   assert.equal(releases(), 1)
-  assert.ok((await two.value.play()).ok)
+  assert.ok((await two.value.start()).ok)
   assert.equal(visits.at(-1)?.frame.expression, 1)
   assert.ok((await runtime.close()).ok)
   assert.equal(clock.time, undefined)
   assert.equal(releases(), 2)
-  assert.deepEqual(await one.value.play(), { ok: false, error: { kind: 'closed' } })
+  assert.deepEqual(await one.value.start(), { ok: false, error: { kind: 'closed' } })
 })
 
 test('validates an unsafe pose, timeline ordering and bad seek before touching output', async () => {
@@ -186,7 +188,7 @@ test('reports asynchronous clock-driven errors and releases owned output', async
       { atMs: 120, frame: { expression: 1 } },
     ],
   })
-  assert.ok(created.ok && (await created.value.play()).ok)
+  assert.ok(created.ok && (await created.value.start()).ok)
   const error = new Error('output')
   fail(error)
   await clock.advance(120)
@@ -248,12 +250,12 @@ test('a rejected cleanup releases exact Scene ownership without retrying that le
   const first = runtime.create({ expression: 1 })
   const second = runtime.create({ expression: 3 })
   assert.ok(first.ok && second.ok)
-  assert.ok((await first.value.play()).ok)
+  assert.ok((await first.value.start()).ok)
   assert.deepEqual(await first.value.stop(), { ok: false, error: { kind: 'output-failed', cause: error } })
-  assert.ok((await second.value.play()).ok, 'a new Scene can acquire output')
+  assert.ok((await second.value.start()).ok, 'a new Scene can acquire output')
   assert.equal(releases, 1, 'failed cleanup is not retried')
   assert.ok((await first.value.stop()).ok, 'repeated stop is safe')
-  assert.deepEqual(await first.value.play(), { ok: false, error: { kind: 'busy' } })
+  assert.deepEqual(await first.value.start(), { ok: false, error: { kind: 'busy' } })
   assert.ok((await second.value.stop()).ok)
   assert.equal(releases, 2)
 })
@@ -263,19 +265,19 @@ test('position follows the playback clock between cues, freezes while paused and
   const created = runtime.create({ durationMs: 10_000, cues: [{ atMs: 0, frame: { expression: 1 } }] })
   assert.ok(created.ok)
   const scene = created.value
-  assert.ok((await scene.play()).ok)
+  assert.ok((await scene.start()).ok)
   await clock.advance(5000)
   assert.equal(visits.length, 1, 'reading progress requires no extra rendering')
   assert.equal(scene.positionMs, 5000)
   assert.ok((await scene.pause()).ok)
   await clock.advance(6500)
   assert.equal(scene.positionMs, 5000)
-  assert.ok((await scene.play()).ok)
+  assert.ok((await scene.start()).ok)
   clock.ms = 15_000
   assert.equal(scene.positionMs, 10_000, 'clamped even before the timer callback')
 })
 
-test('play and seek start their playback clocks after the target frame is ready', async () => {
+test('start and seek start their playback clocks after the target frame is ready', async () => {
   const clock = new Clock()
   const runtime = createSceneRuntime(
     {
@@ -302,7 +304,7 @@ test('play and seek start their playback clocks after the target frame is ready'
   })
   assert.ok(created.ok)
   const scene = created.value
-  assert.ok((await scene.play()).ok)
+  assert.ok((await scene.start()).ok)
   assert.equal(scene.positionMs, 0)
   assert.equal(clock.time, 640, 'the short initial effect still gets its next frame')
   assert.ok((await scene.seekTo(250)).ok)
@@ -346,4 +348,108 @@ test('concurrent runtime closes see the failed release of an in-flight frame exa
   assert.deepEqual(await repeated, expected)
   assert.deepEqual(await runtime.close(), expected)
   assert.equal(releases, 1)
+})
+
+test('start returns early; callers of play share completion and can immediately start another Scene', async () => {
+  let finishRelease!: () => void
+  const closed = new Promise<void>((resolve) => {
+    finishRelease = resolve
+  })
+  const { clock, runtime, releases } = setup(() => closed)
+  const first = runtime.create({ durationMs: 100, cues: [{ atMs: 0, frame: { expression: 3 } }] })
+  const next = runtime.create({ expression: 1 })
+  assert.ok(first.ok && next.ok)
+  assert.ok((await first.value.start()).ok)
+  let completed = 0
+  const run = () =>
+    first.value.play().then((result) => {
+      completed++
+      return result
+    })
+  const one = run()
+  const two = run()
+  await clock.advance(99)
+  assert.equal(completed, 0)
+  assert.equal(releases(), 0)
+  await clock.advance(100)
+  assert.equal(releases(), 1)
+  assert.equal(completed, 0)
+  assert.deepEqual(await next.value.start(), { ok: false, error: { kind: 'busy' } })
+  finishRelease()
+  assert.ok((await one).ok && (await two).ok)
+  assert.equal(first.value.status, 'finished')
+  assert.ok((await next.value.start()).ok)
+})
+
+test('pause holds play pending; stop resolves it only after release', async () => {
+  const { clock, runtime, releases } = setup()
+  const created = runtime.create({ durationMs: 100, cues: [{ atMs: 0, frame: { expression: 3 } }] })
+  assert.ok(created.ok)
+  const scene = created.value
+  const playback = scene.play()
+  const stopped = playback.then((result) => ({ result, releases: releases() }))
+  await clock.advance(0)
+  assert.ok((await scene.pause()).ok)
+  await clock.advance(200)
+  assert.equal(releases(), 0)
+  assert.equal(scene.status, 'paused')
+  assert.ok((await scene.start()).ok)
+  assert.ok((await scene.stop()).ok)
+  assert.deepEqual(await stopped, {
+    result: { ok: false, error: { kind: 'canceled' } },
+    releases: 1,
+  })
+  const replay = scene.play()
+  await clock.advance(200)
+  await clock.advance(300)
+  assert.ok((await replay).ok, 'a stale cancellation cannot settle the next playback')
+})
+
+test('play observes async frame errors and natural cleanup errors', async () => {
+  for (const failure of ['frame', 'cleanup']) {
+    const error = new Error(failure)
+    const { clock, fail, runtime, releases } = setup(() => {
+      if (failure === 'cleanup') throw error
+    })
+    const created = runtime.create({
+      durationMs: 100,
+      cues: [
+        { atMs: 0, frame: { expression: 1 } },
+        { atMs: 100, frame: { expression: 3 } },
+      ],
+    })
+    assert.ok(created.ok)
+    const playback = created.value.play()
+    await clock.advance(0)
+    if (failure === 'frame') fail(error)
+    await clock.advance(100)
+    assert.deepEqual(await playback, { ok: false, error: { kind: 'output-failed', cause: error } })
+    assert.equal(releases(), 1)
+    assert.equal(created.value.status, 'failed')
+  }
+})
+
+test('play releases a single Frame; shutdown closes a paused playback', async () => {
+  const { runtime, releases } = setup()
+  const frame = runtime.create({ expression: 3 })
+  const timeline = runtime.create({ durationMs: 100, cues: [{ atMs: 0, frame: { expression: 1 } }] })
+  assert.ok(frame.ok && timeline.ok)
+  assert.ok((await frame.value.play()).ok)
+  assert.equal(releases(), 1)
+  const playback = timeline.value.play()
+  assert.ok((await timeline.value.pause()).ok)
+  assert.ok((await runtime.close()).ok)
+  assert.deepEqual(await playback, { ok: false, error: { kind: 'closed' } })
+  assert.equal(releases(), 2)
+})
+
+test('seeking to the end completes playback even if paused', async () => {
+  const { runtime, releases } = setup()
+  const created = runtime.create({ durationMs: 100, cues: [{ atMs: 0, frame: { expression: 3 } }] })
+  assert.ok(created.ok)
+  const playback = created.value.play()
+  assert.ok((await created.value.pause()).ok)
+  assert.ok((await created.value.seekTo(100)).ok)
+  assert.ok((await playback).ok)
+  assert.equal(releases(), 1)
 })

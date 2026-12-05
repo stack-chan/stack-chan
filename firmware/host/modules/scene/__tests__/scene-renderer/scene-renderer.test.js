@@ -7,6 +7,7 @@ import { Application, Content } from 'piu/MC'
 import { onClose as closeSceneDemo, onContextCreated as startSceneDemo } from 'scene-demo'
 import { createRuntimeScene } from 'scene-runtime'
 import { assert, equal } from 'testing/assert'
+import Time from 'time'
 import Timer from 'timer'
 
 const view = new FaceView({ face: new SimpleFace({ motions: [] }) })
@@ -17,6 +18,8 @@ let emotion
 let neckLease = 0
 let ownsNeck = true
 let neckUpdates = 0
+let neckCommandAt = 0
+let neckReleaseAt = 0
 const runtime = createRuntimeScene({
   getOverlayPort: () => ({
     addEffect(content, key) {
@@ -44,10 +47,12 @@ const runtime = createRuntimeScene({
         equal(pose.rotation.p, -0.25, 'scene applies authored pitch in radians')
         assert(duration > 0, 'scene cannot request an instantaneous servo step')
         neckUpdates++
+        neckCommandAt = Time.ticks
         ack()
       },
       () => {
         neckLease--
+        neckReleaseAt = Time.ticks
         close()
       },
       () => {
@@ -60,7 +65,7 @@ const runtime = createRuntimeScene({
 async function verify() {
   view.behavior.addEffect(external)
   const faceOnly = runtime.create({ expression: Emotion.HAPPY }).value
-  assert((await faceOnly.play()).ok, 'visual Scene plays without neck support')
+  assert((await faceOnly.start()).ok, 'visual Scene plays without neck support')
   equal(neckLease, 0, 'visual Scene never takes temporary torque')
   equal(neckUpdates, 0, 'visual Scene never sends a neck command')
   assert((await faceOnly.stop()).ok, 'visual Scene releases its expression')
@@ -84,7 +89,7 @@ async function verify() {
   const scene = result.value
   const externalHeart = new Emoticon({ key: 'heart' })
   view.behavior.addEffect(externalHeart)
-  assert((await scene.play()).ok, 'initial neck and visual output applied')
+  assert((await scene.start()).ok, 'initial neck and visual output applied')
   equal(emotion, Emotion.HAPPY, 'expression layer set')
   equal(neckUpdates, 1, 'initial neck changes only once')
   equal(active.size, 3, 'owned effect, hand and prop layers')
@@ -122,7 +127,7 @@ async function verify() {
     ],
   }).value
   const previousUpdates = neckUpdates
-  assert((await delayed.play()).ok, 'delayed-neck timeline starts with only visuals')
+  assert((await delayed.start()).ok, 'delayed-neck timeline starts with only visuals')
   equal(neckLease, 0, 'no torque is acquired before the first neck cue')
   await new Promise((resolve) => Timer.set(resolve, 140))
   equal(neckLease, 1, 'playback acquires torque when it reaches the first neck cue')
@@ -142,6 +147,17 @@ async function verify() {
   equal(superseded.error?.cause?.code, 'motion-ownership-lost', 'same-pose seek detects supersession')
   equal(neckUpdates, previousUpdates + 3, 'lost ownership never overwrites the newer pose')
   equal(neckLease, 0, 'superseded scene releases its own torque')
+  const oneShot = runtime.create({
+    durationMs: 40,
+    cues: [{ atMs: 0, frame: { neck: { yaw: 0.1, pitch: -0.25 }, effect: 'heart', expression: Emotion.HAPPY } }],
+  }).value
+  ownsNeck = true
+  assert((await oneShot.play()).ok, 'one-shot waits for completion')
+  equal(neckLease, 0, 'play has released its torque lease')
+  assert(Time.delta(neckCommandAt, neckReleaseAt) >= 145, 'finishing allows commanded travel before releasing torque')
+  equal(active.size, 0, 'play has removed its layers')
+  equal(emotion, undefined, 'play has released expression')
+  assert(external.container != null, 'play leaves independent overlays mounted')
   await verifyNeckContentionAndShutdown()
   await verifyExampleCompatibility()
   trace('PASS: scene renderer drives neck, expression, effect, hands, prop and cleanup\n')
@@ -199,13 +215,13 @@ async function verifyNeckContentionAndShutdown() {
     () => {},
   )
   assert(existingRelease, 'another motion owns torque before the scene starts')
-  equal((await scene.play()).error?.kind, 'busy', 'motion contention is a recoverable busy result')
+  equal((await scene.start()).error?.kind, 'busy', 'motion contention is a recoverable busy result')
   equal(scene.status, 'idle', 'busy scene does not transition to failed')
   equal(moveCount, 0, 'blocked Scene did not send a rotation')
   equal(layerCount, 0, 'blocked Scene did not touch overlays')
   equal(torqueOff, 0, 'blocked Scene did not release another owner')
   existingRelease()
-  assert((await scene.play()).ok, 'same scene can retry once motion owner releases')
+  assert((await scene.start()).ok, 'same scene can retry once motion owner releases')
   equal(moveCount, 1, 'retry moves once')
   equal(layerCount, 1, 'retry presents its effect')
   assert((await scene.stop()).ok)

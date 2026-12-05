@@ -7,7 +7,7 @@ The UI manifests use Moddable's supported `*-alpha-monochrome` resource target
 so both masks stay compact one-bit alpha textures while retaining their PNG
 resource names at the Piu API boundary.
 
-Both atlases are 704 x 880 pixels and use 88 x 88 pixel cells. The artwork
+Both atlases are 608 x 760 pixels and use 76 x 76 pixel cells. The artwork
 still has a maximum 76-pixel extent; the smaller cells only remove transparent
 padding and do not scale the hands at runtime.
 

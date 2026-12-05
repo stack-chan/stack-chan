@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { createCanvas, loadImage } from '@napi-rs/canvas'
 
-const cell = 88
+const cell = 76
 const directions = 8
 const openRow = 3
 const sideOpenRow = 4

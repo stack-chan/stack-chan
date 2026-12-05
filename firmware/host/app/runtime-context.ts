@@ -39,12 +39,20 @@ const INTERVAL_FACE = 1000 / 30
 
 const contextClosed = () => err<ModOperationError>({ code: 'context-closed', message: 'Stack-chan context is closed' })
 
+function errorMessage(cause: unknown, fallback: string): string {
+  try {
+    return cause == null ? fallback : String(cause)
+  } catch {
+    return fallback
+  }
+}
+
 const audioError = (cause: unknown): ModOperationError => ({
   code:
     cause === 'audio busy' || (cause instanceof Error && cause.message === 'audio busy')
       ? 'audio-busy'
       : 'audio-failed',
-  message: String(cause ?? 'audio operation failed'),
+  message: errorMessage(cause, 'audio operation failed'),
 })
 function attempt<T>(operation: () => T, code: ModOperationError['code']): Result<T, ModOperationError> {
   try {
@@ -54,7 +62,18 @@ function attempt<T>(operation: () => T, code: ModOperationError['code']): Result
   }
 }
 
-const motionError = (cause: unknown): ModOperationError => ({ code: 'motion-failed', message: String(cause) })
+async function speechResult(operation: Promise<Maybe<string>>): Promise<Result<string, ModOperationError>> {
+  try {
+    return fromMaybe(await operation, audioError)
+  } catch (cause) {
+    return err(audioError(cause))
+  }
+}
+
+const motionError = (cause: unknown): ModOperationError => ({
+  code: 'motion-failed',
+  message: errorMessage(cause, 'motion operation failed'),
+})
 
 type HostControllerUI = RobotUI & {
   readonly isFaceForeground?: boolean
@@ -511,16 +530,21 @@ export class StackchanRuntimeContext implements StackchanContext {
         return new Promise((resolve) => {
           context.#motionController.withTemporaryTorque(
             (setPose, finish) => {
-              void move(
-                (pose, time) =>
-                  new Promise((applied) => {
-                    try {
-                      setPose(pose, time, (cause) => applied(cause == null ? ok(undefined) : err(motionError(cause))))
-                    } catch (cause) {
-                      applied(err(motionError(cause)))
-                    }
-                  }),
-              ).then((result) => finish(result.ok === true ? undefined : new Error(result.error.message)), finish)
+              const fail = (cause: unknown) => finish(cause ?? new Error('Temporary motion callback failed'))
+              try {
+                void move(
+                  (pose, time) =>
+                    new Promise((applied) => {
+                      try {
+                        setPose(pose, time, (cause) => applied(cause == null ? ok(undefined) : err(motionError(cause))))
+                      } catch (cause) {
+                        applied(err(motionError(cause)))
+                      }
+                    }),
+                ).then((result) => finish(result.ok === true ? undefined : new Error(result.error.message)), fail)
+              } catch (cause) {
+                fail(cause)
+              }
             },
             (cause) => resolve(cause == null ? ok(undefined) : err(motionError(cause))),
             { reportSuperseded: true },
@@ -558,11 +582,11 @@ export class StackchanRuntimeContext implements StackchanContext {
       },
       async say(text, volume) {
         if (context.#closed) return contextClosed()
-        return fromMaybe(await context.#say(text, volume), audioError)
+        return speechResult(context.#say(text, volume))
       },
       async sing(koe, volume) {
         if (context.#closed) return contextClosed()
-        return fromMaybe(await context.#sing(koe, volume), audioError)
+        return speechResult(context.#sing(koe, volume))
       },
       record(durationMilliSec) {
         if (context.#closed) return Promise.resolve(contextClosed())

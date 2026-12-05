@@ -1,6 +1,6 @@
 # ｽﾀｯｸﾁｬﾝ MOD実装ガイド
 
-対象：Moddable版のM5StackChan CoreS3、ホストAPI 6の変更候補。今使っているファームがそのまま対応するという意味ではありません。ESP-IDF版のMODには別の形式があります。
+対象：Moddable版のM5StackChan CoreS3、ホストAPI 7の変更候補。今使っているファームがそのまま対応するという意味ではありません。ESP-IDF版のMODには別の形式があります。
 
 ## 1. 最初のMODを書く
 
@@ -34,7 +34,7 @@ MODは起動後の振る舞いをまとめたものです。ミニアプリは�
 
 ## 2. npmでMODだけをビルドする
 
-`npm run build` は型を確認し、`.xsa` を作ります。ホストのビルド、ESP-IDF、USB書き込みは行いません。実機でこのMODを動かすには、事前にホストAPI 6の対応ファームが必要です。このアーカイブはAPI 5に戻して使えません。
+`npm run build` は型を確認し、`.xsa` を作ります。ホストのビルド、ESP-IDF、USB書き込みは行いません。実機でこのMODを動かすには、事前にホストAPI 7の対応ファームが必要です。従来のAPI 5および試作版のAPI 6とは互換性がありません。
 
 同梱のビルドツールはLinux x64（WSLを含む）用です。Node.js 22以上、npm、GNU Make、glibcとGLib 2が必要です。ModdableのMODコンパイラーはnpmパッケージに入っているので、SDKを別にセットアップする必要はありません。Windowsネイティブ、macOS、Linux ARMの同梱版は未検証です。
 

@@ -4,6 +4,7 @@ import type {
   ConnectivityCapability,
   HostConnectivity,
   ConversationCapability,
+  ConversationStartOptions,
   FaceCapability,
   I18nCapability,
   InputCapability,
@@ -19,6 +20,7 @@ import type {
 } from 'capabilities'
 import type { HttpServerService } from '../../typings/mod-http.js'
 import type { openModConversation } from 'mod-conversation'
+import type { Conversation, Microphone, Speaker } from 'stackchan/voice/contracts'
 import { createVoiceScope } from 'stackchan/voice/scope'
 import { createPcmSink, createPcmSource } from 'stackchan/voice/media'
 import type { Emotion, FaceEyeKey, FaceThemeKey } from 'face-state'
@@ -679,38 +681,48 @@ export class StackchanRuntimeContext implements StackchanContext {
 
   private createConversationCapability(remoteSession?: RemoteConversationSession): ConversationCapability {
     const voice = () => Modules.importNow('stackchan/voice', true) as typeof import('stackchan/voice')
+    const start = async <Provider>(
+      options: ConversationStartOptions<Provider>,
+      resolve: (provider: Provider, microphone: Microphone, speaker: Speaker) => Conversation | undefined,
+    ) => {
+      if (this.#closed) return contextClosed()
+      const prepared = attempt(() => {
+        const { microphone, speaker } = this.audio
+        if (!microphone || microphone.runtime !== speaker.runtime) return undefined
+        const { provider, ...session } = options
+        const conversation = resolve(provider, microphone, speaker)
+        return conversation && { ...session, microphone, speaker, conversation }
+      }, 'conversation-failed')
+      if (prepared.ok === false) return prepared
+      if (!prepared.value) {
+        return err<ModOperationError>({ code: 'unsupported', message: 'Conversation is not supported by this host' })
+      }
+      if (this.#closed) return contextClosed()
+      const module = attempt(
+        () => Modules.importNow('mod-conversation', true) as { openModConversation: typeof openModConversation },
+        'conversation-failed',
+      )
+      if (module.ok === false) return module
+      const opened = await module.value.openModConversation(
+        prepared.value,
+        this.#conversationClosers,
+        () => this.#closed,
+      )
+      return this.#closed ? contextClosed() : opened
+    }
     const capability: ConversationCapability = {
-      createPushToTalk: () => voice().PushToTalk.create(),
-      createCascaded: (options) =>
-        this.#closed
-          ? contextClosed()
-          : attempt(() => voice().CascadedConversation.create(options), 'conversation-failed'),
-      createLive: (options) => {
-        if (this.#closed) return contextClosed()
-        const factory = attempt(() => {
-          const { microphone, speaker } = this.audio
-          return voice().getLiveConversation(microphone, speaker)
-        }, 'conversation-failed')
-        if (factory.ok === false) return factory
-        const live = factory.value
-        if (!live) return err({ code: 'unsupported', message: 'Live conversation is not supported' })
-        return attempt(() => live.create(options), 'conversation-failed')
+      PushToTalk: {
+        create: () =>
+          this.#closed ? contextClosed() : attempt(() => voice().PushToTalk.create(), 'conversation-failed'),
       },
-      start: async (options) => {
-        if (this.#closed) return contextClosed()
-        const prepare = attempt(() => {
-          const { microphone, speaker } = this.audio
-          return microphone && microphone.runtime === speaker.runtime ? { ...options, microphone, speaker } : undefined
-        }, 'conversation-failed')
-        if (prepare.ok === false) return prepare
-        if (!prepare.value) {
-          return err({ code: 'unsupported', message: 'Conversation needs compatible microphone and speaker' })
-        }
-        const module = attempt(
-          () => Modules.importNow('mod-conversation', true) as { openModConversation: typeof openModConversation },
-          'conversation-failed',
-        )
-        return module.ok === false ? module : module.value.openModConversation(prepare.value, this.#conversationClosers)
+      CascadedConversation: {
+        start: (options) => start(options, (provider) => voice().CascadedConversation.create(provider)),
+      },
+      LiveConversation: {
+        start: (options) =>
+          start(options, (provider, microphone, speaker) =>
+            voice().getLiveConversation(microphone, speaker)?.create(provider),
+          ),
       },
       say: (text, volume) => this.audio.say(text, volume),
       ...(remoteSession
@@ -753,22 +765,43 @@ export class StackchanRuntimeContext implements StackchanContext {
     const context = this
     return {
       ...connectivity,
-      listenHttp(options) {
-        if (context.#closed) return contextClosed()
-        if (!Modules.has('http-server-service'))
-          return err({ code: 'unsupported', message: 'HTTP server is not supported' })
-        return attempt(() => {
-          const { HttpServerService: Server } = Modules.importNow('http-server-service', true) as {
-            HttpServerService: typeof HttpServerService
-          }
-          const server = new Server(options)
-          const close = () => {
-            if (context.#httpListeners.delete(close)) server.close()
-          }
-          context.#httpListeners.add(close)
-          const { port, get, post, put, patch, delete: deleteRoute } = server
-          return { port, get, post, put, patch, delete: deleteRoute, close }
-        }, 'http-listen-failed')
+      HttpServer: {
+        start(configuration) {
+          if (context.#closed) return contextClosed()
+          if (!Modules.has('http-server-service'))
+            return err({ code: 'unsupported', message: 'HTTP server is not supported' })
+          return attempt(() => {
+            const { routes, ...options } = configuration
+            const methods = { GET: 'get', POST: 'post', PUT: 'put', PATCH: 'patch', DELETE: 'delete' } as const
+            const seen = new Set<string>()
+            const registered = routes.map(({ method, path, handle }) => {
+              const serverMethod = methods[method]
+              const key = method + ' ' + path
+              if (!serverMethod || !path.startsWith('/') || typeof handle !== 'function' || seen.has(key))
+                throw new TypeError('Invalid or duplicate HTTP route: ' + key)
+              seen.add(key)
+              return { serverMethod, path, handle }
+            })
+            const { HttpServerService: Server } = Modules.importNow('http-server-service', true) as {
+              HttpServerService: typeof HttpServerService
+            }
+            if (context.#closed) throw new Error('Stack-chan context is closed')
+            const server = new Server(options)
+            const release = () => {
+              if (!context.#httpListeners.has(release)) return
+              server.close()
+              context.#httpListeners.delete(release)
+            }
+            context.#httpListeners.add(release)
+            try {
+              for (const { serverMethod, path, handle } of registered) server[serverMethod](path, handle)
+              return { port: server.port, close: () => attempt(release, 'lifecycle-failed') }
+            } catch (cause) {
+              release()
+              throw cause
+            }
+          }, 'http-listen-failed')
+        },
       },
       localPeer: localPeer && {
         get id() {

@@ -1,3 +1,4 @@
+import { createCascadedConversation } from 'stackchan/voice/cascaded'
 import TCP from 'embedded:io/socket/tcp'
 import Timer from 'timer'
 import { createPcmSink, createPcmSource, mono, pcmMedia } from 'stackchan/voice/adapters'
@@ -136,9 +137,13 @@ async function conversationTest(host) {
   const owners = new Set()
   const f = fixture({ input:{ button:{ a:button } }, audio:{ pcm:{ createSink:createPcmSink, createSource:createPcmSource } },
     conversation: {
-      createPushToTalk: host.conversation.createPushToTalk,
-      createCascaded: host.conversation.createCascaded,
-      start(options) { return openModConversation({ ...options, microphone, speaker }, owners) },
+      PushToTalk: host.conversation.PushToTalk,
+      CascadedConversation: {
+        start({ provider, ...options }) {
+          return openModConversation({ ...options, microphone, speaker,
+            conversation: createCascadedConversation(provider) }, owners, () => false)
+        },
+      },
     },
   })
   await conversationMod.onContextCreated(f.context,{})
@@ -150,6 +155,43 @@ async function conversationTest(host) {
   assert(f.balloons.some(message => message.includes('(640 bytes)')) && played > 0, '03 did not consume mic and emit TTS fixture')
   await conversationMod.onClose()
   assert(closes === 1 && !button.onEvent && owners.size === 0, '03 did not release audio/button')
+  let releaseCount = 0
+  let signalFailure
+  const fatalOwners = new Set()
+  const engine = {
+    capabilities: { inputRoles: [], textInput: false, imageInput: false },
+    async open({ onEvent }) {
+      signalFailure = () => onEvent({ type:'error', fatal:true, code:'provider_error', message:'test provider stopped' })
+      return { async setInputEnabled() {}, async close() {
+        releaseCount++
+        return { reason:'aborted', remoteFinalization:'not-required' }
+      } }
+    },
+  }
+  const runtime = {
+    async acquire() {
+      return { ...lease, close: async () => {} }
+    },
+  }
+  const open = () => openModConversation({
+    microphone: { id:'m', runtime }, speaker: { id:'s', runtime }, conversation: engine,
+  }, fatalOwners, () => false)
+  for (let repeat = 0; repeat < 8; repeat++) {
+    const session = await open()
+    assert(session.ok && fatalOwners.size === 1, '03 did not track provider startup')
+    signalFailure()
+    await until(() => fatalOwners.size === 0, '03 fatal provider retained its owner')
+    assert((await session.value.close()).ok, '03 explicit close after fatal cleanup was not idempotent')
+  }
+  assert(releaseCount === 8, '03 terminal cleanup repeated or skipped')
+  const busy = {
+    async acquire() { throw Object.assign(new Error('fixture busy'), { code: 'device_busy' }) },
+  }
+  const rejected = await openModConversation({
+    microphone: { id:'m', runtime:busy }, speaker: { id:'s', runtime:busy }, conversation: engine,
+  }, fatalOwners, () => false)
+  assert(!rejected.ok && rejected.error.code === 'audio-busy' && fatalOwners.size === 0, '03 busy ownership or error code')
+
 }
 function touch(content) {
   const behavior = content?.behavior
@@ -193,7 +235,7 @@ async function miniTest(host) {
     await miniMod.onClose()
   }
 }
-function getStatus() {
+function getStatus(port = 8080) {
   return new Promise((resolve, reject) => {
     let socket, response = '', sent = false
     const timeout = Timer.set(() => done(new Error('05 loopback deadline')), 1200)
@@ -209,7 +251,7 @@ function getStatus() {
     }
     try {
       socket = new TCP({
-        address: '127.0.0.1', port: 8080,
+        address: '127.0.0.1', port,
         onWritable(count) { if (!sent && count >= request.byteLength) { sent=true; this.write(request) } },
         onReadable(count) {
           response += String.fromArrayBuffer(this.read(count))
@@ -233,7 +275,17 @@ async function httpTest(host) {
   await httpMod.onContextCreated(f.context,{})
   f.run('api-study-05-http-start')
   await getStatus()
+  const routes = [{ method: 'GET', path: '/status', handle: c =>
+    c.json({ device: 'Stack-chan', status: 'ready', readOnly: true }) }]
+  const late = connectivity.HttpServer.start({ port: 8080, routes })
+  assert(!late.ok && late.error.code === 'http-listen-failed', '05 port conflict should return Err')
+  const invalid = connectivity.HttpServer.start({ port: 8081, routes: [...routes, ...routes] })
+  assert(!invalid.ok, '05 duplicate route should return Err without borrowing the port')
+  const other = connectivity.HttpServer.start({ port: 8081, routes })
+  assert(other.ok, '05 invalid request retained the port')
   f.run('api-study-05-http-stop')
+  await getStatus(8081)
+  assert(other.value.close().ok && other.value.close().ok, '05 close is idempotent')
   f.run('api-study-05-http-start')
   await getStatus()
   await httpMod.onClose()

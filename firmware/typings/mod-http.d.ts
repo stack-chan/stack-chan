@@ -1,3 +1,5 @@
+import type { ModOperationError } from 'capabilities'
+import type { Result } from 'stackchan-result'
 import type { JsonValue } from 'local-peer-types'
 
 export interface HttpServerRequest {
@@ -33,7 +35,17 @@ export type HttpServerHandler = (context: HttpServerContext) => Response | Promi
 
 export type HttpServerOptions = { port?: number; maxRequestBodyBytes?: number; onNotFound?: HttpServerHandler }
 
-export type HttpListener = Pick<HttpServerService, 'port' | 'get' | 'post' | 'put' | 'patch' | 'delete' | 'close'>
+export type HttpRoute = Readonly<{
+  method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
+  path: string
+  handle: HttpServerHandler
+}>
+
+export type HttpServerStartOptions = Readonly<HttpServerOptions & { routes: readonly HttpRoute[] }>
+export type HttpListener = {
+  readonly port: number
+  close(): Result<void, ModOperationError>
+}
 
 export class HttpServerService {
   constructor(options?: HttpServerOptions)

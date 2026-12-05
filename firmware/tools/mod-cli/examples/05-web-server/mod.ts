@@ -11,20 +11,24 @@ const setup: ModSetup = (context, _options, scope) => {
   function stop() {
     const current = server
     server = undefined
-    current?.close()
+    const closed = current?.close()
+    if (closed && !closed.ok) trace(closed.error.message + '\n')
   }
 
   function start() {
     if (server) return
     // This is a deliberately read-only fixture; the listener is not private.
-    const opened = context.connectivity.listenHttp({ port: PORT, maxRequestBodyBytes: 0 })
+    const opened = context.connectivity.HttpServer.start({
+      port: PORT,
+      maxRequestBodyBytes: 0,
+      routes: [{ method: 'GET', path: '/status', handle: c => c.json({ device: 'Stack-chan', status: 'ready', readOnly: true }) }],
+    })
     if (!opened.ok) {
       context.ui.showBalloon(`HTTP: ${opened.error.code}`)
       trace(`[api-study] 05-web-server start failed: ${opened.error.code}\n`)
       return
     }
     server = opened.value
-    server.get('/status', c => c.json({ device: 'Stack-chan', status: 'ready', readOnly: true }))
     trace(`[api-study] 05-web-server listening on port ${server.port}\n`)
   }
 

@@ -14,7 +14,12 @@ npm run mod:pack-tools -- ./packages --bundle-linux-x64
 Omit `--bundle-linux-x64` to pack the CLI and declarations without the
 compiler tools. That variant needs the matching Moddable tools on the PATH.
 
-Use `context.connectivity.listenHttp()` and `context.conversation.start()`:
+Use `context.connectivity.HttpServer.start()` and
+`context.conversation.CascadedConversation.start()` or `LiveConversation.start()`.
+Both return a Result with an owned handle on success; close the handle to end
+only that server or session. Closing the context also releases active handles.
+Because these APIs perform I/O at start, HTTP binds the port immediately and
+voice waits for the microphone, speaker, and provider.
 the CLI rejects direct runtime imports of the host HTTP and voice modules.
 Plain HTTP listeners are visible on the device's network. Do not expose
 private data or device controls with this sample.

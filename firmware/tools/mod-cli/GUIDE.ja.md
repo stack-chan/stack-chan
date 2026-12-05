@@ -81,17 +81,20 @@ npm pkg set 'scripts.build=stackchan-mod build'
 吹き出しを出すだけの操作は値を返しません。ポートを開く、マイクを借りる、Sceneを最後まで再生するといった、**起こりうる失敗を持つ操作**は `Result` で返すのが公開APIの方針です。`ok` を見ると、成功側の `value` と失敗側の `error` に型が分かれます。確認しないまま `value` を取るコードはビルドで止まります。
 
 ```ts
-const opened = context.connectivity.listenHttp({ port: PORT, maxRequestBodyBytes: 0 })
+const opened = context.connectivity.HttpServer.start({
+  port: PORT,
+  maxRequestBodyBytes: 0,
+  routes: [{ method: 'GET', path: '/status', handle: c => c.json({ device: 'Stack-chan', status: 'ready', readOnly: true }) }],
+})
 if (!opened.ok) {
   context.ui.showBalloon(`HTTP: ${opened.error.code}`)
   trace(`[api-study] 05-web-server start failed: ${opened.error.code}\n`)
   return
 }
 server = opened.value
-server.get('/status', c => c.json({ device: 'Stack-chan', status: 'ready', readOnly: true }))
 ```
 
-**HTTPもResultにする方が自然です。** ポートの競合はアプリの動作中に起こります。既存ホストのHTTP実装は例外を投げますが、公開APIでResultに変換するので、MOD作者が `try/catch` を覚えて使い分ける必要はありません。会話は `context.conversation.start()` で始め、使用するマイクとスピーカーをホストが決めます。既存のBLE、カメラ、メディア等の低い層の戻り方まで、この変更ですべて置き換えたわけではありません。
+**HTTPもResultにする方が自然です。** ポートの競合はアプリの動作中に起こります。既存ホストのHTTP実装は例外を投げますが、公開APIでResultに変換するので、MOD作者が `try/catch` を覚えて使い分ける必要はありません。会話は `context.conversation.CascadedConversation.start()` または `LiveConversation.start()` で始め、使用するマイクとスピーカーをホストが決めます。いずれも `start()` が成功したときだけ、停止できるハンドルを返します。HTTPは待ち受けを閉じ、会話はそのセッションだけを閉じてマイクとスピーカーを返します。ホストがこのMODのコンテキストを閉じるときにも、まだ動いているものは終了します。既存のBLE、カメラ、メディア等の戻り方は変更していません。内蔵ウェイクワードとローカル音声エンジンの選択は、ここで扱う外部MOD用APIの対象外です。
 
 呼び出しの入口を一つにするため、HTTPとvoiceの内部モジュールの実行用importは同梱のビルドツールが拒否します。`import type` で型だけを参照することはできます。これは開発時のチェックであり、セキュリティのために端末のコードを隔離する仕組みとは別です。
 
@@ -148,20 +151,21 @@ const played = await context.audio.playAudio(captured.value)
 Aボタン、マイク、スピーカー、吹き出しを使います。このサンプルは録音バイト数を模擬の聞き取り結果にして、固定の返事とテスト音を出します。本番の文字起こし・エージェント・音声合成は同じ入出力で差し替えます。
 
 ```ts
-const ptt = context.conversation.createPushToTalk()
-const created = context.conversation.createCascaded({
-  stt: makeLocalStt(context.audio.pcm),
-  agent: localAgent,
-  tts: makeLocalToneTts(context.audio.pcm),
-  turnDetector: ptt.detector,
-  voice: 'local-tone-fixture',
-})
-if (!created.ok) {
-  context.ui.showBalloon(created.error.message)
+const turn = context.conversation.PushToTalk.create()
+if (!turn.ok) {
+  context.ui.showBalloon(turn.error.message)
   return
 }
-const opened = await context.conversation.start({
-  conversation: created.value,
+const ptt = turn.value
+let closed = false
+const opened = await context.conversation.CascadedConversation.start({
+  provider: {
+    stt: makeLocalStt(context.audio.pcm),
+    agent: localAgent,
+    tts: makeLocalToneTts(context.audio.pcm),
+    turnDetector: ptt.detector,
+    voice: 'local-tone-fixture',
+  },
   microphoneMuted: false,
   onEvent(event) {
     if (closed) return
@@ -198,14 +202,17 @@ scope.own(() => {
 Wi-FiとTCPポートを使います。メニューで「Start local HTTP」を選びます。たとえば端末のIPが `192.168.1.20` なら、同じネットワークのブラウザで `http://192.168.1.20:8080/status` を開きます。認証は付かないため、サンプルは固定の状態だけを返します。停止後に、同じポートで開き直せます。
 
 ```ts
-const opened = context.connectivity.listenHttp({ port: PORT, maxRequestBodyBytes: 0 })
+const opened = context.connectivity.HttpServer.start({
+  port: PORT,
+  maxRequestBodyBytes: 0,
+  routes: [{ method: 'GET', path: '/status', handle: c => c.json({ device: 'Stack-chan', status: 'ready', readOnly: true }) }],
+})
 if (!opened.ok) {
   context.ui.showBalloon(`HTTP: ${opened.error.code}`)
   trace(`[api-study] 05-web-server start failed: ${opened.error.code}\n`)
   return
 }
 server = opened.value
-server.get('/status', c => c.json({ device: 'Stack-chan', status: 'ready', readOnly: true }))
 ```
 
 出典：`examples/05-web-server/mod.ts`
@@ -301,7 +308,7 @@ PCで型と失敗分岐を確認してから、実機で物理的な結果を確
 ## 6. 困ったら
 
 - `npm ci` が止まる：同梱の `.tgz` が展開されていることと、Node.js/npmの版を確認します。Linuxに `make` とGLib 2がなければOS側で用意します。
-- `use context for HTTP and voice`：HTTPには `context.connectivity.listenHttp`、会話には `context.conversation.start` を使います。
+- `use context for HTTP and voice`：HTTPには `context.connectivity.HttpServer.start()`、会話には `context.conversation.CascadedConversation.start()` または `LiveConversation.start()` を使います。
 - `Property 'value' does not exist...`：`Result` の失敗側には `value` がありません。先に `if (!opened.ok) return` などで失敗を扱います。
 - XSAが起動しない：使用中のホストの世代を確認します。ModdableのXSAとESP-IDFのMODは別です。
 - ミニアプリを閉じたのに音が続く：停止をMOD全体の終了だけに登録していないか確認します。画面を閉じる操作は、MOD全体の終了ではありません。

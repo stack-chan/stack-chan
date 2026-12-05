@@ -11,7 +11,7 @@ import type {
 } from 'stackchan/voice/contracts'
 import { createVoiceScope, requireActive, voiceError } from 'stackchan/voice/scope'
 
-export function createConversationPipeline(options: PipelineOptions): ConversationPipeline {
+export function createConversationPipeline(options: PipelineOptions, onClosed?: () => void): ConversationPipeline {
   const { microphone, speaker, conversation } = options
   let startTask: Promise<void> | undefined
   let started = false
@@ -50,7 +50,10 @@ export function createConversationPipeline(options: PipelineOptions): Conversati
         await release()
         return result ?? { reason: 'aborted' as const, remoteFinalization: 'not-required' as const }
       })
-      .finally(() => scope?.dispose())
+      .finally(() => {
+        scope?.dispose()
+        onClosed?.()
+      })
     return closeTask
   }
   function start(parent?: Scope) {

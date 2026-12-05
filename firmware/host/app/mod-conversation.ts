@@ -1,5 +1,5 @@
 import type { ModOperationError } from 'capabilities'
-import type { CloseOptions, ConversationPipeline, PipelineOptions } from 'stackchan/voice/contracts'
+import type { ConversationPipeline, PipelineOptions } from 'stackchan/voice/contracts'
 import { createConversationPipeline } from 'stackchan/voice/pipeline'
 import { type AsyncResult, err, ok } from 'stackchan-result'
 
@@ -19,28 +19,46 @@ async function attempt<T>(run: () => Promise<T>): AsyncResult<T, ModOperationErr
   try {
     return ok(await run())
   } catch (cause) {
-    return err({ code: 'conversation-failed', message: cause instanceof Error ? cause.message : String(cause) })
+    const voiceCode = cause instanceof Error && 'code' in cause ? cause.code : undefined
+    const code =
+      voiceCode === 'device_busy'
+        ? 'audio-busy'
+        : voiceCode === 'unsupported_capability'
+          ? 'unsupported'
+          : 'conversation-failed'
+    return err({ code, message: cause instanceof Error ? cause.message : 'Conversation operation failed' })
   }
 }
 
 export async function openModConversation(
   options: PipelineOptions,
   owners: Set<() => Promise<void>>,
+  isContextClosed: () => boolean,
 ): AsyncResult<ModConversation, ModOperationError> {
   return attempt(async () => {
-    const pipeline = createConversationPipeline(options)
     let closing = false
-    function close(args?: CloseOptions) {
-      closing = true
-      return pipeline.close(args).finally(() => owners.delete(release))
-    }
+    const pipeline = createConversationPipeline(
+      {
+        ...options,
+        onEvent(event) {
+          if (closing || isContextClosed()) return
+          if (event.type === 'error' && event.fatal) closing = true
+          options.onEvent?.(event)
+        },
+      },
+      () => {
+        closing = true
+        owners.delete(release)
+      },
+    )
     async function release() {
-      await close({ mode: 'abort' })
+      closing = true
+      await pipeline.close({ mode: 'abort' })
     }
     owners.add(release)
     try {
       await pipeline.start()
-      if (closing) throw new Error('Conversation closed during startup')
+      if (closing || isContextClosed()) throw new Error('Conversation closed during startup')
     } catch (error) {
       await release().catch(() => {})
       throw error
@@ -50,7 +68,10 @@ export async function openModConversation(
       submit: (...args) => attempt(() => pipeline.submit(...args)),
       interrupt: () => attempt(() => pipeline.interrupt()),
       setMicrophoneMuted: (muted) => attempt(() => pipeline.setMicrophoneMuted(muted)),
-      close: (options) => attempt(() => close(options)),
+      close: (options) => {
+        closing = true
+        return attempt(() => pipeline.close(options))
+      },
     }
   })
 }

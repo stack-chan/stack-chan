@@ -20,12 +20,12 @@ import type TouchPanel from 'touch-panel'
 import type { MediaCapability, WebRadioCapability } from '../modules/audio/media-types.js'
 import type { Microphone as VoiceMicrophone, Speaker as VoiceSpeaker } from '../modules/voice/contracts.js'
 
-import type { HttpListener, HttpServerOptions } from '../../typings/mod-http.js'
+import type { HttpListener, HttpRoute, HttpServerStartOptions } from '../../typings/mod-http.js'
 import type { ModConversation } from './mod-conversation.js'
 import type { LiveOptions } from '../modules/voice/live-options.js'
 import type { createPcmSink, createPcmSource } from '../modules/voice/media.js'
 import type { createVoiceScope } from '../modules/voice/scope.js'
-import type { CascadedOptions, Conversation, PipelineOptions } from '../modules/voice/contracts.js'
+import type { CascadedOptions, PipelineOptions } from '../modules/voice/contracts.js'
 import type { createPushToTalk } from '../modules/voice/cascaded.js'
 
 export type {
@@ -236,11 +236,18 @@ export type ModRemoteConversationSession = Omit<
 
 export type { ModConversation }
 
+export type ConversationStartOptions<Provider> = Omit<PipelineOptions, 'microphone' | 'speaker' | 'conversation'> & {
+  readonly provider: Provider
+}
+
 export type ConversationCapability = {
-  createPushToTalk(): ReturnType<typeof createPushToTalk>
-  createCascaded(options: CascadedOptions): Result<Conversation, ModOperationError>
-  createLive(options: LiveOptions): Result<Conversation, ModOperationError>
-  start(options: Omit<PipelineOptions, 'microphone' | 'speaker'>): AsyncResult<ModConversation, ModOperationError>
+  readonly PushToTalk: { create(): Result<ReturnType<typeof createPushToTalk>, ModOperationError> }
+  readonly CascadedConversation: {
+    start(options: ConversationStartOptions<CascadedOptions>): AsyncResult<ModConversation, ModOperationError>
+  }
+  readonly LiveConversation: {
+    start(options: ConversationStartOptions<LiveOptions>): AsyncResult<ModConversation, ModOperationError>
+  }
   say(text: string, volume?: number): AsyncResult<string, ModOperationError>
   remoteSession?: ModRemoteConversationSession
   /** Open after network readiness, before connecting. The host also closes the session at context shutdown. */
@@ -274,10 +281,12 @@ export type HostConnectivity = {
   localPeer?: LocalPeerCapability
 }
 
-export type { HttpListener, HttpServerOptions }
+export type { HttpListener, HttpRoute, HttpServerStartOptions }
 
 export type ConnectivityCapability = HostConnectivity & {
-  listenHttp(options?: HttpServerOptions): Result<HttpListener, ModOperationError>
+  readonly HttpServer: {
+    start(options: HttpServerStartOptions): Result<HttpListener, ModOperationError>
+  }
 }
 
 export type LifecycleCapability = {

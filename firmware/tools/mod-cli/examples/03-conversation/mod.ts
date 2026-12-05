@@ -106,21 +106,21 @@ export const { onContextCreated, onClose } = defineMod({
       context.ui.showBalloon('Button A is required.')
       return
     }
-    const ptt = context.conversation.createPushToTalk()
-    const created = context.conversation.createCascaded({
-      stt: makeLocalStt(context.audio.pcm),
-      agent: localAgent,
-      tts: makeLocalToneTts(context.audio.pcm),
-      turnDetector: ptt.detector,
-      voice: 'local-tone-fixture',
-    })
-    if (!created.ok) {
-      context.ui.showBalloon(created.error.message)
+    const turn = context.conversation.PushToTalk.create()
+    if (!turn.ok) {
+      context.ui.showBalloon(turn.error.message)
       return
     }
+    const ptt = turn.value
     let closed = false
-    const opened = await context.conversation.start({
-      conversation: created.value,
+    const opened = await context.conversation.CascadedConversation.start({
+      provider: {
+        stt: makeLocalStt(context.audio.pcm),
+        agent: localAgent,
+        tts: makeLocalToneTts(context.audio.pcm),
+        turnDetector: ptt.detector,
+        voice: 'local-tone-fixture',
+      },
       microphoneMuted: false,
       onEvent(event) {
         if (closed) return

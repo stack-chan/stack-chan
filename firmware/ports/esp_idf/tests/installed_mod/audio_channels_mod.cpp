@@ -5,6 +5,25 @@ using namespace stackchan;
 
 AudioLease speech;
 uint32_t speaking{};
+bool checkedTransport{};
+
+Status verifyDock(StackchanContext& ctx) {
+    if (ctx.conversation.say("こんにちは").isErr())
+        return Status::err(SC_IO);
+    constexpr uint32_t operations[]{SC_USB_DOCK_START, SC_REMOTE_ACTIVATE};
+    for (const auto op : operations) {
+        sc_budget budget{40, 2048};
+        if (stackchan_call(op, nullptr, 0) != SC_OK ||
+            stackchan_call(SC_AUDIO_ACQUIRE, &budget, sizeof(budget)) != SC_OK ||
+            stackchan_call(SC_USB_DOCK_POLL, nullptr, 0) != SC_BUSY ||
+            stackchan_call(SC_AUDIO_RELEASE, nullptr, 0) != SC_OK ||
+            stackchan_call(SC_USB_DOCK_POLL, nullptr, 0) != SC_OK ||
+            stackchan_call(SC_AUDIO_ACQUIRE, &budget, sizeof(budget)) != SC_BUSY ||
+            stackchan_call(SC_USB_DOCK_CLOSE, nullptr, 0) != SC_OK)
+            return Status::err(SC_IO);
+    }
+    return Status::ok({});
+}
 Status release(StackchanContext& ctx) {
     const auto sfx = ctx.audio.acquire(AudioChannel::sfx);
     if (sfx.isOk()) {
@@ -19,6 +38,12 @@ Status release(StackchanContext& ctx) {
 Status tap(StackchanContext& ctx) {
     if (speaking)
         return speech.abort();
+    if (!checkedTransport) {
+        const auto checked = verifyDock(ctx);
+        if (checked.isErr())
+            return checked;
+        checkedTransport = true;
+    }
 
     auto opened = ctx.audio.acquire(AudioChannel::speech);
     if (opened.isErr())

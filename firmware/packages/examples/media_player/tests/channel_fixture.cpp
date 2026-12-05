@@ -65,8 +65,8 @@ ChannelFixture::ChannelFixture() : impl_(std::make_unique<Impl>()) {
 }
 ChannelFixture::~ChannelFixture() = default;
 
-int32_t ChannelFixture::call(uint32_t op, void* data, uint32_t size, bool rawOwned) {
-    return impl_->channels.call(op, static_cast<uint8_t*>(data), size, rawOwned);
+int32_t ChannelFixture::call(uint32_t op, void* data, uint32_t size) {
+    return impl_->channels.call(op, static_cast<uint8_t*>(data), size);
 }
 bool ChannelFixture::mediaPlaying() const {
     return impl_->channels.mediaPlaying();

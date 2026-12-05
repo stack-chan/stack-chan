@@ -58,7 +58,7 @@ extern "C" int32_t stackchan_call(uint32_t op, void* data, uint32_t size) {
         return SC_OK;
     }
     if (op >= SC_AUDIO_LEASE_OPEN && op <= SC_AUDIO_MEDIA_GAIN)
-        return channels ? audio.call(op, data, size, leased) : SC_UNAVAILABLE;
+        return channels ? audio.call(op, data, size) : SC_UNAVAILABLE;
     switch (op) {
     case SC_MP3_OPEN: return decoder.open();
     case SC_MP3_CLOSE: decoder.close(); return SC_OK;

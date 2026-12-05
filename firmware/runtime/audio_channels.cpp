@@ -37,6 +37,95 @@ ModAudioChannels::~ModAudioChannels() {
     reset();
 }
 
+Status ModAudioChannels::OutputLease::finish(bool discard) {
+    auto* output = std::exchange(output_, nullptr);
+    if (!output)
+        return success();
+    return discard ? output->abortPlayback() : output->release();
+}
+
+bool ModAudioChannels::permits(Use use) const {
+    if (closing_ || raw_ || dock_)
+        return false;
+    switch (use) {
+    case Use::raw:
+    case Use::dock:
+        return !media_ && !pending();
+    case Use::media:
+        return !media_;
+    case Use::resumeMedia:
+        return media_ && !pending();
+    case Use::transient:
+        return !pending();
+    }
+    return false;
+}
+
+Outcome<ModAudioChannels::OutputLease> ModAudioChannels::acquireOutput(Use use, MediaBudget budget,
+                                                                       Runtime& runtime) {
+    if (!permits(use))
+        return Failure::device_busy;
+    const auto result = runtime.acquire(budget);
+    if (const auto* failure = std::get_if<Failure>(&result))
+        return *failure;
+    return OutputLease(runtime);
+}
+
+sc_status ModAudioChannels::acquireRaw(MediaBudget budget) {
+    auto result = acquireOutput(Use::raw, budget);
+    if (const auto* failure = std::get_if<Failure>(&result))
+        return status(*failure);
+    raw_.emplace(std::get<OutputLease>(std::move(result)));
+    return SC_OK;
+}
+
+sc_status ModAudioChannels::releaseRaw(bool discard) {
+    if (!raw_)
+        return SC_OK;
+    auto result = raw_->finish(discard);
+    raw_.reset();
+    return status(result);
+}
+
+std::optional<ModAudioChannels::DockPort> ModAudioChannels::dockPort() {
+    if (!permits(Use::dock))
+        return {};
+    return DockPort(*this);
+}
+
+bool ModAudioChannels::DockPort::begin(bool mic) {
+    if (!owner_)
+        return false;
+    auto output = owner_->acquireOutput(Use::dock, {300, 12288});
+    auto* lease = std::get_if<OutputLease>(&output);
+    if (!lease || status(lease->runtime().setInputEnabled(mic)) != SC_OK)
+        return false;
+    owner_->dock_.emplace(std::move(*lease));
+    return true;
+}
+
+bool ModAudioChannels::DockPort::read(int16_t* samples, unsigned count) {
+    return owner_ && owner_->dock_ &&
+           status(owner_->dock_->runtime().read({16000, 1}, samples, count)) == SC_OK;
+}
+
+bool ModAudioChannels::DockPort::write(const int16_t* samples, unsigned count, unsigned rate) {
+    return owner_ && owner_->dock_ &&
+           status(owner_->dock_->runtime().write({rate, 1}, samples, count)) == SC_OK;
+}
+
+Status ModAudioChannels::finishDock(bool discard) {
+    if (!dock_)
+        return success();
+    auto result = dock_->finish(discard);
+    dock_.reset();
+    return result;
+}
+
+bool ModAudioChannels::DockPort::finish(bool discard) {
+    return !owner_ || status(owner_->finishDock(discard)) == SC_OK;
+}
+
 uint32_t ModAudioChannels::id() {
     do {
         ++lastId_;
@@ -48,61 +137,67 @@ uint32_t ModAudioChannels::id() {
 sc_status ModAudioChannels::suspendMedia() {
     if (!mediaPlaying())
         return SC_OK;
-    media_->playing = false;
-    media_->error = status(runtime_.release());
+    media_->error = status(media_->output->finish(false));
+    media_->output.reset();
     return media_->error;
 }
 
 void ModAudioChannels::restoreMedia() {
-    if (pending() || !media_ || media_->playing || media_->error != SC_OK)
+    if (!media_ || mediaPlaying() || media_->error != SC_OK)
         return;
-    const auto outcome = status(runtime_.acquire(media_->budget));
-    if (outcome == SC_BUSY)
+    auto acquired = acquireOutput(Use::resumeMedia, media_->budget);
+    if (const auto* failure = std::get_if<Failure>(&acquired)) {
+        if (*failure != Failure::device_busy)
+            media_->error = status(*failure);
         return; // Another host consumer may still own the physical output.
-    media_->error = outcome;
-    if (outcome != SC_OK)
-        return;
-    media_->error = status(runtime_.setVolume(media_->gain));
-    media_->playing = media_->error == SC_OK;
-    if (!media_->playing)
-        runtime_.abortPlayback();
+    }
+    auto& lease = std::get<OutputLease>(acquired);
+    media_->error = status(lease.runtime().setVolume(media_->gain));
+    if (media_->error == SC_OK)
+        media_->output.emplace(std::move(lease));
 }
 
 sc_status ModAudioChannels::stopMedia(bool discard) {
-    const bool playing = mediaPlaying();
+    if (!media_)
+        return SC_OK;
+    const auto result = mediaPlaying() ? status(media_->output->finish(discard)) : SC_OK;
     media_.reset();
-    return playing ? status(discard ? runtime_.abortPlayback() : runtime_.release()) : SC_OK;
+    return result;
 }
 
-sc_status ModAudioChannels::say(std::string_view text, bool rawOwned) {
-    if (rawOwned || pending())
+sc_status ModAudioChannels::say(Speaker legacy, std::string_view text) {
+    if (!permits(Use::transient))
         return SC_BUSY;
     if (const auto paused = suspendMedia(); paused != SC_OK)
         return paused;
-    auto outcome = runtime_.acquire(speechBudget);
-    if (std::holds_alternative<std::monostate>(outcome)) {
-        outcome = render_({runtime_}, text, {});
-        const auto released = runtime_.release();
-        if (status(outcome) == SC_OK)
-            outcome = released;
+    // Keep the legacy Conversation speaker when there is no channel to
+    // interrupt. With media reserved, speech uses the shared channel output.
+    auto output = acquireOutput(Use::transient, speechBudget, media_ ? runtime_ : legacy.runtime);
+    auto* lease = std::get_if<OutputLease>(&output);
+    if (!lease) {
+        restoreMedia();
+        return status(std::get<Failure>(output));
     }
+    const auto rendered = status(render_({lease->runtime()}, text, {}));
+    const auto released = status(lease->finish(false));
     restoreMedia();
-    return status(outcome);
+    return rendered == SC_OK ? released : rendered;
 }
 
-sc_status ModAudioChannels::start(Job& job, bool rawOwned) {
-    if (rawOwned || pending())
-        return SC_BUSY;
+sc_status ModAudioChannels::start(Job& job) {
     if (!startWorker_)
         return SC_UNAVAILABLE;
     if (const auto paused = suspendMedia(); paused != SC_OK)
         return paused;
-    if (const auto acquired = status(runtime_.acquire(speechBudget)); acquired != SC_OK) {
+    auto output = acquireOutput(Use::transient, speechBudget);
+    auto* lease = std::get_if<OutputLease>(&output);
+    if (!lease) {
         restoreMedia();
-        return acquired;
+        return status(std::get<Failure>(output));
     }
+    job.output.emplace(std::move(*lease));
     if (!startWorker_([](void* data) { run(*static_cast<Job*>(data)); }, &job)) {
-        runtime_.abortPlayback();
+        job.output->finish(true);
         restoreMedia();
         return SC_LIMIT;
     }
@@ -126,7 +221,7 @@ Status ModAudioChannels::playTone(const Job& job) {
             phase = (phase + job.tone.frequency_hz) % sampleRate;
             ++offset;
         }
-        auto result = job.runtime.write({sampleRate, 1}, pcm.data(), part);
+        auto result = job.output->runtime().write({sampleRate, 1}, pcm.data(), part);
         if (status(result) != SC_OK)
             return result;
     }
@@ -136,12 +231,11 @@ Status ModAudioChannels::playTone(const Job& job) {
 void ModAudioChannels::run(Job& job) {
     const auto cancelled = [&job]() { return job.cancelled(); };
     const auto result =
-        cancelled()
-            ? Status(Failure::cancelled)
-            : (job.text ? job.render({job.runtime}, {job.text.get(), job.size}, cancelled) : playTone(job));
+        cancelled() ? Status(Failure::cancelled)
+                    : (job.text ? job.render({job.output->runtime()}, {job.text.get(), job.size}, cancelled)
+                                : playTone(job));
     const bool aborted = cancelled();
-    const auto released =
-        aborted || status(result) != SC_OK ? job.runtime.abortPlayback() : job.runtime.release();
+    const auto released = job.output->finish(aborted || status(result) != SC_OK);
     auto ended = status(result);
     if (aborted || ended == SC_OK)
         ended = status(released);
@@ -170,6 +264,8 @@ bool ModAudioChannels::Job::cancel() {
 
 void ModAudioChannels::reset() {
     stopMedia(true);
+    finishDock(true);
+    releaseRaw(true);
     leases_.fill(0);
     if (!job_)
         return;
@@ -179,9 +275,11 @@ void ModAudioChannels::reset() {
     job_.reset();
 }
 
-int32_t ModAudioChannels::call(uint32_t op, uint8_t* data, uint32_t size, bool rawOwned) {
+int32_t ModAudioChannels::call(uint32_t op, uint8_t* data, uint32_t size) {
     switch (op) {
     case SC_AUDIO_LEASE_OPEN: {
+        if (closing_)
+            return SC_BUSY;
         sc_audio_lease request{};
         if (!read(data, size, request) || request.channel > SC_AUDIO_SFX || request.id)
             return SC_INVALID;
@@ -212,6 +310,8 @@ int32_t ModAudioChannels::call(uint32_t op, uint8_t* data, uint32_t size, bool r
     }
     case SC_AUDIO_START_SAY:
     case SC_AUDIO_PLAY_SFX: {
+        if (closing_)
+            return SC_BUSY;
         uint32_t token{};
         sc_audio_sfx tone{};
         if (op == SC_AUDIO_START_SAY) {
@@ -232,9 +332,9 @@ int32_t ModAudioChannels::call(uint32_t op, uint8_t* data, uint32_t size, bool r
             if (!token || token != leases_[SC_AUDIO_SFX])
                 return SC_UNAVAILABLE;
         }
-        if (rawOwned || pending())
+        if (!permits(Use::transient))
             return SC_BUSY;
-        auto work = std::unique_ptr<Job>(new (std::nothrow) Job(runtime_, render_, token, id()));
+        auto work = std::unique_ptr<Job>(new (std::nothrow) Job(render_, token, id()));
         if (!work)
             return SC_LIMIT;
         if (op == SC_AUDIO_START_SAY) {
@@ -246,7 +346,7 @@ int32_t ModAudioChannels::call(uint32_t op, uint8_t* data, uint32_t size, bool r
         } else {
             work->tone = tone;
         }
-        const auto started = start(*work, rawOwned);
+        const auto started = start(*work);
         if (started != SC_OK)
             return started;
         std::memcpy(data, &work->id, sizeof(work->id));
@@ -254,6 +354,8 @@ int32_t ModAudioChannels::call(uint32_t op, uint8_t* data, uint32_t size, bool r
         return SC_OK;
     }
     case SC_AUDIO_MEDIA_START: {
+        if (closing_)
+            return SC_BUSY;
         sc_audio_media_start request{};
         if (!read(data, size, request) || !request.id || request.bytes < 2 || !request.milliseconds)
             return SC_INVALID;
@@ -261,9 +363,9 @@ int32_t ModAudioChannels::call(uint32_t op, uint8_t* data, uint32_t size, bool r
             return SC_LIMIT;
         if (request.id != leases_[SC_AUDIO_MEDIA])
             return SC_UNAVAILABLE;
-        if (media_ || rawOwned)
+        if (!permits(Use::media))
             return SC_BUSY;
-        media_.emplace(Media{{request.milliseconds, request.bytes}});
+        media_.emplace(Media{{request.milliseconds, request.bytes}, 1.0f, {}, SC_OK});
         restoreMedia();
         const auto outcome = media_->error != SC_OK          ? media_->error
                              : !pending() && !mediaPlaying() ? SC_BUSY
@@ -283,7 +385,7 @@ int32_t ModAudioChannels::call(uint32_t op, uint8_t* data, uint32_t size, bool r
         restoreMedia();
         if (media_->error != SC_OK)
             return media_->error;
-        request.state = media_->playing ? SC_AUDIO_MEDIA_PLAYING : SC_AUDIO_MEDIA_PAUSED;
+        request.state = mediaPlaying() ? SC_AUDIO_MEDIA_PLAYING : SC_AUDIO_MEDIA_PAUSED;
         std::memcpy(data, &request, sizeof(request));
         return SC_OK;
     }
@@ -293,7 +395,8 @@ int32_t ModAudioChannels::call(uint32_t op, uint8_t* data, uint32_t size, bool r
             return SC_INVALID;
         if (!request.id || request.id != leases_[SC_AUDIO_MEDIA] || !media_)
             return SC_UNAVAILABLE;
-        const auto applied = mediaPlaying() ? status(runtime_.setVolume(request.gain)) : SC_OK;
+        const auto applied =
+            mediaPlaying() ? status(media_->output->runtime().setVolume(request.gain)) : SC_OK;
         if (applied == SC_OK)
             media_->gain = request.gain;
         return applied;

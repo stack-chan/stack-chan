@@ -26,8 +26,9 @@ test('new archives use the API generation, independent of the XS bytecode versio
   assert.equal(checkModHostApi(old, 4).compatible, true)
   assert.equal(checkModHostApi(old, 5).compatible, false)
   assert.equal(checkModHostApi(current, 4).compatible, false)
-  assert.equal(checkModHostApi(current, 5).compatible, true)
-  assert.equal(checkModHostApi(current, 6).compatible, false)
+  assert.equal(checkModHostApi(current, STACKCHAN_HOST_API_VERSION).compatible, true)
+  assert.equal(checkModHostApi(current, STACKCHAN_HOST_API_VERSION - 1).compatible, false)
+  assert.equal(checkModHostApi(current, STACKCHAN_HOST_API_VERSION + 1).compatible, false)
 })
 
 test('non-resource lookalikes, truncated atoms, invalid values and duplicate resource markers are not declarations', () => {

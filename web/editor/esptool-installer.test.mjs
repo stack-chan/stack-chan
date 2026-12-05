@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
-import { firmwareDescriptorVersion } from '../../firmware/scripts/lib/moddable-version.mjs'
+import { firmwareDescriptorVersion, STACKCHAN_HOST_API_VERSION } from '../../firmware/scripts/lib/moddable-version.mjs'
 import { inspectDeploymentCompatibility } from './capabilities.mjs'
 import { xsArchiveVersion } from './mod-builder.mjs'
 
@@ -198,7 +198,7 @@ test('Legacy Media Player uses the old capability floor and rejects the new host
       assert.equal(writes, 1)
       assert.equal(confirmations, 1)
     } else {
-      await assert.rejects(install, version === current ? /API 5/ : /VP_HOST_CAPABILITY_UNAVAILABLE/)
+      await assert.rejects(install, version === current ? new RegExp(`API ${STACKCHAN_HOST_API_VERSION} `) : /VP_HOST_CAPABILITY_UNAVAILABLE/)
       assert.equal(writes, 0)
       assert.equal(confirmations, 0)
     }

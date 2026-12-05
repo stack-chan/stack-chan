@@ -588,11 +588,12 @@ assert(leftHand.shape !== initialRockPaperScissorsState, 'rock-paper-scissors sh
 
 controller.setHandAnimation('clap')
 const outerClapLeft = leftHand.x
+const outerClapRight = rightHand.x
 const closingClapDuration = hands.duration
 finishHandTransition()
-const closedClapLeft = leftHand.x
-assert(closedClapLeft > outerClapLeft + 16, 'clapping should move both hands toward the face center')
-assert(closedClapLeft < outerClapLeft + 32, 'clapping should use a compact lateral motion')
+const clapTravel = leftHand.x - outerClapLeft
+assert(clapTravel >= 16 && clapTravel < 32, 'clapping should move the left hand inward by a compact distance')
+equal(outerClapRight - rightHand.x, clapTravel, 'clapping should move the right hand inward symmetrically')
 equal(leftHand.shape, 'side-open', 'clapping should remain edge-on while the hands meet')
 equal(rightHand.shape, 'side-open', 'both hands should remain edge-on while meeting')
 equal(leftHand.direction, 'up', 'the meeting left hand should be upright')

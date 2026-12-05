@@ -17,7 +17,7 @@ host generation marker. It does not bundle host implementations. Use the
 [normal firmware commands](../../docs/flashing-firmware.md) with your
 manifest's absolute path, for example
 `npm run mod:build -- /path/to/my-mod/manifest.json` in the firmware directory.
-Do not use that command to flash an ESP-IDF port: its MOD format is different.
+This command builds an XSA without flashing the device. An ESP-IDF host uses a different MOD format and cannot load this archive.
 
 For a no-hardware smoke test, run `bash scripts/smoke-external-mod-lin.sh` in
 the firmware directory with Moddable and Xvfb configured. The test creates a

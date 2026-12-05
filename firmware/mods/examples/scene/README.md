@@ -3,7 +3,7 @@
 首・表情・エフェクト・手・小物を一つのタイムラインで制御する MOD です。ドロワーの **Play scene** で始め、**Pause scene**、**Seek scene**、**Stop scene** で操作できます。
 
 ```ts
-const { scene: Scene } = robot
+const Scene = context.scene
 const created = Scene.create({
   durationMs: 1600,
   cues: [

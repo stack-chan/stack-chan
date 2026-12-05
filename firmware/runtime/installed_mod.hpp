@@ -36,9 +36,8 @@ struct ModPlatform {
     int32_t (*preferenceCall)(uint32_t, uint8_t*, uint32_t){};
     bool (*usbApprovalTap)(uint32_t, uint32_t){};
     void (*usbCloseDock)(bool){};
-    int32_t (*usbRemoteCall)(stackchan::voice::AudioRuntime&, stackchan::expression::DrawerModel*, uint32_t,
-                             uint8_t*, uint32_t){};
-    int32_t (*usbStartDock)(stackchan::voice::AudioRuntime&){};
+    int32_t (*usbRemoteCall)(uint32_t, uint8_t*, uint32_t){};
+    int32_t (*usbStartDock)(ModAudioChannels::DockPort, bool remote, stackchan::expression::DrawerModel*){};
     int32_t (*usbPollDock)(){};
     int32_t (*sampleTemperature)(void*, uint32_t){};
     void (*log)(int, const char*, const char*){};
@@ -104,8 +103,8 @@ class InstalledMod {
     bool motionTick_{};
     stackchan::expression::DrawerModel::CanvasCallback* callbackCanvas_{};
     bool disposeRequested_{}, disposingApp_{};
-    bool available_{}, active_{}, closeRequested_{}, audioOwned_{}, torqueOwned_{}, poseOwned_{},
-        lightsOwned_{}, directLightsActive_{}, lightsTrace_{};
+    bool available_{}, active_{}, closeRequested_{}, torqueOwned_{}, poseOwned_{}, lightsOwned_{},
+        directLightsActive_{}, lightsTrace_{};
 #if CONFIG_STACKCHAN_TRACE_PLAYBACK_RENDER
     bool sawCapture_{}, traceDialogue_{};
     uint32_t timerSerial_{};

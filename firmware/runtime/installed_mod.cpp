@@ -119,6 +119,7 @@ mod_loader::Installed InstalledMod::start() {
     auto startCandidate = [](void* opaque, const char* slot, uint32_t generation) -> const char* {
         auto& mod = *static_cast<InstalledMod*>(opaque);
         mod.ownsRuntime_ = true;
+        mod.audioChannels_.beginSession();
         if (!++mod.sceneOwner_)
             ++mod.sceneOwner_;
         const char* why = nullptr;
@@ -172,6 +173,8 @@ void InstalledMod::release(bool discardPlayback) {
     if (!ownsRuntime_)
         return;
     ownsRuntime_ = false;
+    audioChannels_.beginClose();
+    audioChannels_.releaseRaw(discardPlayback);
     audioChannels_.reset();
     speechEnded_.reset();
     sceneNotice_.reset();
@@ -215,13 +218,6 @@ void InstalledMod::release(bool discardPlayback) {
         ctx_.camera->stop();
     if (ctx_.inputDevices)
         ctx_.inputDevices->reset();
-    if (audioOwned_) {
-        auto& audio = ctx_.audio.speaker.runtime;
-        if (discardPlayback)
-            audio.abortPlayback();
-        else
-            audio.release();
-    }
     if (torqueOwned_ || poseOwned_)
         ctx_.motion->detach();
     if (ctx_.servoMaintenance)
@@ -234,7 +230,7 @@ void InstalledMod::release(bool discardPlayback) {
     if (lightsTrace_)
         ctx_.lighting->enableTrace(false);
     lightsTrace_ = false;
-    audioOwned_ = torqueOwned_ = lightsOwned_ = directLightsActive_ = false;
+    torqueOwned_ = lightsOwned_ = directLightsActive_ = false;
     ctx_.ui.reset();
     avatars_ = {};
     if (ctx_.drawer)
@@ -425,6 +421,7 @@ void InstalledMod::close() {
     if (!ownsRuntime_)
         return;
     closeRequested_ = true;
+    audioChannels_.beginClose();
     disposeMiniApp();
     const bool closeFailed = active_ && !module_.event(SC_CLOSE);
     if (closeFailed)
@@ -479,7 +476,8 @@ int32_t InstalledMod::dispatch(void* self, uint32_t op, uint8_t* data, uint32_t 
 }
 
 int32_t InstalledMod::transfer(bool record, uint8_t* data, uint32_t size) {
-    if (!audioOwned_)
+    auto* output = audioChannels_.rawOutput();
+    if (!output)
         return SC_UNAVAILABLE;
     if (size <= sizeof(sc_pcm) || (size % 2) || size > 24000 + sizeof(sc_pcm))
         return SC_INVALID;
@@ -498,7 +496,7 @@ int32_t InstalledMod::transfer(bool record, uint8_t* data, uint32_t size) {
     auto format = voice::PcmFormat{header.sample_rate, 1};
     if (!record) {
         std::memcpy(pcmScratch_.get(), samples, count * sizeof(int16_t));
-        return status(ctx_.audio.speaker.write(format, pcmScratch_.get(), count));
+        return status(output->write(format, pcmScratch_.get(), count));
     }
     auto result = status(ctx_.audio.microphone.read(format, pcmScratch_.get(), count));
     if (result == SC_OK)
@@ -509,10 +507,6 @@ int32_t InstalledMod::transfer(bool record, uint8_t* data, uint32_t size) {
 int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
     if (!available_)
         return SC_UNAVAILABLE;
-    if (closeRequested_ && (op == SC_AUDIO_LEASE_OPEN || op == SC_AUDIO_START_SAY ||
-                            op == SC_AUDIO_PLAY_SFX || op == SC_AUDIO_MEDIA_START || op == SC_AUDIO_ACQUIRE ||
-                            op == SC_SAY || op == SC_REMOTE_ACTIVATE || op == SC_USB_DOCK_START))
-        return SC_BUSY;
     const auto text = std::string_view(size ? reinterpret_cast<const char*>(data) : "", size);
     uint32_t value{};
     float gain{};
@@ -803,23 +797,21 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
             return SC_INVALID;
         platform_.usbCloseDock(active_);
         return SC_OK;
-    case SC_REMOTE_ACTIVATE:
     case SC_REMOTE_START:
     case SC_REMOTE_STOP:
     case SC_REMOTE_STATUS:
-        if (!platform_.usbRemoteCall)
-            return SC_UNAVAILABLE;
-        if (op == SC_REMOTE_ACTIVATE && (audioOwned_ || audioChannels_.blocksRaw()))
-            return SC_BUSY;
-        return platform_.usbRemoteCall(audio, ctx_.drawer, op, data, size);
-    case SC_USB_DOCK_START:
+        return platform_.usbRemoteCall ? platform_.usbRemoteCall(op, data, size) : SC_UNAVAILABLE;
+    case SC_REMOTE_ACTIVATE:
+    case SC_USB_DOCK_START: {
         if (!platform_.usbStartDock)
             return SC_UNAVAILABLE;
         if (size)
             return SC_INVALID;
-        if (audioOwned_ || audioChannels_.blocksRaw())
+        auto port = audioChannels_.dockPort();
+        if (!port)
             return SC_BUSY;
-        return platform_.usbStartDock(audio);
+        return platform_.usbStartDock(std::move(*port), op == SC_REMOTE_ACTIVATE, ctx_.drawer);
+    }
     case SC_USB_DOCK_POLL:
         if (!platform_.usbPollDock)
             return SC_UNAVAILABLE;
@@ -1060,8 +1052,7 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
     case SC_SAY:
         if (size > SC_AUDIO_SAY_MAX_BYTES)
             return SC_LIMIT;
-        return audioChannels_.blocksRaw() ? audioChannels_.say(text, audioOwned_)
-                                          : status(ctx_.conversation.say(text));
+        return audioChannels_.say(ctx_.conversation.speaker, text);
     case SC_AUDIO_LEASE_OPEN:
     case SC_AUDIO_LEASE_CLOSE:
     case SC_AUDIO_LEASE_ABORT:
@@ -1070,7 +1061,7 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
     case SC_AUDIO_MEDIA_START:
     case SC_AUDIO_MEDIA_STATE:
     case SC_AUDIO_MEDIA_GAIN:
-        return audioChannels_.call(op, data, size, audioOwned_);
+        return audioChannels_.call(op, data, size);
     case SC_AUDIO_END_READ:
         if (size != sizeof(sc_audio_end))
             return SC_INVALID;
@@ -1104,17 +1095,14 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
         return SC_OK;
     }
     case SC_AUDIO_ACQUIRE: {
-        if (audioOwned_ || audioChannels_.blocksRaw())
-            return SC_BUSY;
         sc_budget budget;
         if (!read(data, size, budget) || !budget.bytes || !budget.milliseconds)
             return SC_INVALID;
         if (budget.bytes > SC_AUDIO_MAX_BUFFER_BYTES)
             return SC_LIMIT;
-        auto code = status(audio.acquire({budget.milliseconds, budget.bytes}));
-        audioOwned_ = code == SC_OK;
+        auto code = audioChannels_.acquireRaw({budget.milliseconds, budget.bytes});
 #if CONFIG_STACKCHAN_TRACE_PLAYBACK_RENDER
-        if (audioOwned_) {
+        if (code == SC_OK) {
             readUs = writeUs = 0;
             transferStartUs = nowUs();
         }
@@ -1124,11 +1112,15 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
     case SC_AUDIO_INPUT:
         if (!read(data, size, value) || value > 1)
             return SC_INVALID;
-        return audioOwned_ ? status(audio.setInputEnabled(value)) : SC_UNAVAILABLE;
+        if (auto* output = audioChannels_.rawOutput())
+            return status(output->setInputEnabled(value));
+        return SC_UNAVAILABLE;
     case SC_AUDIO_VOLUME:
         if (!read(data, size, gain) || !(gain >= 0 && gain <= 1))
             return SC_INVALID;
-        return audioOwned_ ? status(audio.setVolume(gain)) : SC_UNAVAILABLE;
+        if (auto* output = audioChannels_.rawOutput())
+            return status(output->setVolume(gain));
+        return SC_UNAVAILABLE;
     case SC_AUDIO_READ:
         return transfer(true, data, size);
     case SC_AUDIO_WRITE: {
@@ -1140,20 +1132,21 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
     case SC_AUDIO_DRAIN:
         if (size)
             return SC_INVALID;
-        return audioOwned_ ? status(audio.drainPlayback()) : SC_UNAVAILABLE;
+        if (auto* output = audioChannels_.rawOutput())
+            return status(output->drainPlayback());
+        return SC_UNAVAILABLE;
     case SC_AUDIO_ABORT:
     case SC_AUDIO_RELEASE: {
         if (size)
             return SC_INVALID;
-        if (!audioOwned_)
+        if (!audioChannels_.rawOutput())
             return SC_OK;
-        audioOwned_ = false;
         pcmScratch_.reset();
         pcmCapacity_ = 0;
 #if CONFIG_STACKCHAN_TRACE_PLAYBACK_RENDER
         auto drainStart = nowUs();
 #endif
-        auto result = status(op == SC_AUDIO_ABORT ? audio.abortPlayback() : audio.release());
+        auto result = audioChannels_.releaseRaw(op == SC_AUDIO_ABORT);
 #if CONFIG_STACKCHAN_TRACE_PLAYBACK_RENDER
         const auto measured = audio.playbackStats();
         hostLog(platform_, LogLevel::info, "voice-render",
@@ -1354,14 +1347,15 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
         return SC_OK;
     case SC_MP3_PUMP: {
         sc_media_frame frame{};
-        if (!audioOwned_ && !audioChannels_.mediaPlaying())
+        auto* output = audioChannels_.mediaOutput();
+        if (!output)
             return SC_UNAVAILABLE;
         if (!read(data, size, frame) || frame.discard > 1)
             return SC_INVALID;
         const int16_t* samples{};
         auto code = mp3_.next(frame, samples);
         if (code == SC_OK && samples && !frame.discard)
-            code = status(ctx_.audio.speaker.write({frame.sample_rate, 1}, samples, frame.frames));
+            code = status(output->write({frame.sample_rate, 1}, samples, frame.frames));
         if (code == SC_OK)
             std::memcpy(data, &frame, sizeof(frame));
         return code;
@@ -1726,6 +1720,7 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
         if (size)
             return SC_INVALID;
         closeRequested_ = true;
+        audioChannels_.beginClose();
         return SC_OK;
     default:
         return SC_UNAVAILABLE;

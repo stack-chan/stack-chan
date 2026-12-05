@@ -1,7 +1,6 @@
 #include "stackchan_usb_dock.hpp"
 #include "../../../core/conversation/usb_mouth.hpp"
 #include "../../../runtime/remote_conversation.hpp"
-#include "stackchan/audio_runtime.hpp"
 #include "stackchan/remote_session_abi.h"
 #include "stackchan/usb_audio_wire.hpp"
 #include "stackchan_approval_view.hpp"
@@ -24,43 +23,37 @@
 
 namespace stackchan::usb {
 namespace {
-bool ok(voice::Status status) { return !std::holds_alternative<voice::Failure>(status); }
 std::mutex captionLock;
 expression::BalloonModel* captionSource{};
 uint64_t captionGeneration{};
 std::atomic<bool> captionActive{};
 class BoardAudio final : public Audio, public CaptionPort {
-    voice::AudioRuntime &runtime_;
+    ModAudioChannels::DockPort output_;
     expression::BalloonModel captionBalloon_;
     conversation::UsbPlaybackMouth mouth_;
-    bool enabled_ = true;
 
   public:
-    explicit BoardAudio(voice::AudioRuntime &runtime) : runtime_(runtime) {}
+    explicit BoardAudio(ModAudioChannels::DockPort output) : output_(std::move(output)) {}
     bool begin(bool mic) override {
-        if (!enabled_ || !ok(runtime_.acquire({300, 12288})))
+        if (!output_.begin(mic))
             return false;
-        if (!ok(runtime_.setInputEnabled(mic))) {
-            runtime_.abortPlayback();
-            return false;
-        }
         if (!mic)
             mouth_.start(uint32_t(esp_timer_get_time() / 1000));
         return true;
     }
-    bool read(int16_t *samples, unsigned n) override { return ok(runtime_.read({16000, 1}, samples, n)); }
+    bool read(int16_t* samples, unsigned n) override { return output_.read(samples, n); }
     bool write(const int16_t *samples, unsigned n, unsigned rate) override {
-        if (!ok(runtime_.write({rate, 1}, samples, n)))
+        if (!output_.write(samples, n, rate))
             return false;
         mouth_.samples(samples, n);
         return true;
     }
     bool finish(bool abort) override {
         mouth_.stop();
-        return ok(abort ? runtime_.abortPlayback() : runtime_.release());
+        return output_.finish(abort);
     }
     int mouthStep() { return mouth_.step(uint32_t(esp_timer_get_time() / 1000)); }
-    void disable() { enabled_ = false; }
+    void detach() { output_.detach(); }
     void showCaption(const std::string& text) override {
         std::lock_guard lock(captionLock);
         if (!showCaptionBalloon(captionBalloon_, text))
@@ -77,8 +70,8 @@ class BoardAudio final : public Audio, public CaptionPort {
     }
 };
 struct Active {
-    Active(voice::AudioRuntime& runtime, bool remote, expression::DrawerModel* drawer)
-        : audio(runtime), control(esp_random()), dock(audio, remote ? &control : nullptr, &audio),
+    Active(ModAudioChannels::DockPort output, bool remote, expression::DrawerModel* drawer)
+        : audio(std::move(output)), control(esp_random()), dock(audio, remote ? &control : nullptr, &audio),
           remoteEnabled(remote), approval(drawer) {}
     BoardAudio audio;
     RemoteControl control;
@@ -128,7 +121,7 @@ static void destroyDock() {
     heap_caps_free(active);
     active = nullptr;
 }
-static int32_t start(voice::AudioRuntime& audio, bool remote, expression::DrawerModel* drawer = nullptr) {
+int32_t startDock(ModAudioChannels::DockPort audio, bool remote, expression::DrawerModel* drawer) {
     std::lock_guard lock(consoleLock);
     if (active && active->retiring)
         destroyDock();
@@ -137,7 +130,7 @@ static int32_t start(voice::AudioRuntime& audio, bool remote, expression::Drawer
     void *storage = heap_caps_malloc(sizeof(Active), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (!storage)
         return SC_LIMIT;
-    auto* state = new (storage) Active(audio, remote, drawer);
+    auto* state = new (storage) Active(std::move(audio), remote, remote ? drawer : nullptr);
     state->installed = !usb_serial_jtag_is_driver_installed();
     if (state->installed) {
         usb_serial_jtag_driver_config_t cfg{};
@@ -153,12 +146,7 @@ static int32_t start(voice::AudioRuntime& audio, bool remote, expression::Drawer
     active = state;
     return SC_OK;
 }
-int32_t startDock(voice::AudioRuntime& audio) {
-    return start(audio, false);
-}
-int32_t remoteCall(voice::AudioRuntime& audio, expression::DrawerModel* drawer, uint32_t op, uint8_t* data, uint32_t size) {
-    if (op == SC_REMOTE_ACTIVATE)
-        return size ? SC_INVALID : start(audio, true, drawer);
+int32_t remoteCall(uint32_t op, uint8_t* data, uint32_t size) {
     std::lock_guard lock(consoleLock);
     if (!active || active->retiring || !active->remoteEnabled)
         return SC_UNAVAILABLE;
@@ -301,8 +289,8 @@ void closeDock(bool finishRequest) {
     approvalSession.store(0);
     active->approval.close();
     if (finishRequest && active->remoteEnabled && active->control.session().lastRequest()) {
-        active->audio.disable();
         active->dock.abortAudio();
+        active->audio.detach();
         active->control.request(conversation::Operation::stop, esp_timer_get_time() / 1000);
         if (!++retirementGeneration)
             ++retirementGeneration;

@@ -178,14 +178,24 @@ int main(int argc, char** argv) {
         using namespace std::chrono_literals;
         audio.outputRate = 24000;
         ModPlatform platform{};
-        platform.usbStartDock = [](voice::AudioRuntime&) -> int32_t {
-            assert(false && "dock acquired audio while reserved");
-            return SC_IO;
+        static std::optional<ModAudioChannels::DockPort> dock;
+        static unsigned activations, remoteActivations;
+        platform.usbStartDock = [](ModAudioChannels::DockPort port, bool remote,
+                                   expression::DrawerModel*) -> int32_t {
+            assert(!dock && activations < 2 && "dock activated while reserved");
+            ++activations;
+            if (remote)
+                ++remoteActivations;
+            dock.emplace(std::move(port));
+            return SC_OK;
         };
-        platform.usbRemoteCall = [](voice::AudioRuntime&, expression::DrawerModel*, uint32_t, uint8_t*,
-                                    uint32_t) -> int32_t {
-            assert(false && "remote acquired audio while reserved");
-            return SC_IO;
+        platform.usbPollDock = []() -> int32_t {
+            assert(dock);
+            return dock->begin(false) ? SC_OK : SC_BUSY;
+        };
+        platform.usbCloseDock = [](bool) {
+            assert(dock && dock->finish(false));
+            dock.reset();
         };
         static unsigned workers;
 
@@ -194,7 +204,14 @@ int main(int argc, char** argv) {
             std::thread(run, argument).detach();
             return true;
         };
-        InstalledMod test(context, platform);
+        AudioDevice conversation;
+        conversation.outputRate = 24000;
+        StackchanContext audioContext{.ui = scene,
+                                      .audio = {{audio}, {audio}},
+                                      .connectivity = {network},
+                                      .conversation = {{conversation}},
+                                      .drawer = &drawer};
+        InstalledMod test(audioContext, platform);
         select(argv[2]);
         assert(test.start() == mod_loader::Installed::loaded);
         auto await = [&](Emotion expected) {
@@ -211,7 +228,9 @@ int main(int argc, char** argv) {
         test.touchEnded();
         assert(scene.snapshot().emotion == Emotion::sleepy && test.timerDelayMs());
         await(Emotion::happy);
-        assert(audio.writes && !audio.outputSamples.empty() && !audio.leases && audio.released == 1);
+        assert(audio.writes && !audio.outputSamples.empty() && !audio.leases && audio.released == 5);
+        assert(activations == 2 && remoteActivations == 1 && !dock);
+        assert(conversation.writes && conversation.released == 1 && !conversation.leases);
 
         audio.holdWriting = true;
         audio.writeStarted = false;
@@ -222,11 +241,11 @@ int main(int argc, char** argv) {
         test.touchEnded();
         audio.holdWriting = false;
         await(Emotion::sad);
-        assert(!audio.leases && audio.released == 2 && audio.aborted == 1);
+        assert(!audio.leases && audio.released == 6 && audio.aborted == 1);
 
         test.touchEnded();
         test.close();
-        assert(!test.timerDelayMs() && !audio.leases && audio.released == 3);
+        assert(!test.timerDelayMs() && !audio.leases && audio.released == 7);
         assert(test.start() == mod_loader::Installed::loaded);
         test.fireTimer();
         assert(scene.snapshot().emotion == Emotion::neutral);

@@ -10,7 +10,7 @@ class ChannelFixture {
   public:
     ChannelFixture();
     ~ChannelFixture();
-    int32_t call(uint32_t op, void* data, uint32_t size, bool rawOwned);
+    int32_t call(uint32_t op, void* data, uint32_t size);
     bool mediaPlaying() const;
     float gain() const;
     unsigned nonzeroSamples() const;

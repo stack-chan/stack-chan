@@ -6,7 +6,9 @@ struct WidgetHandle {
     uint32_t session{};
     uint16_t id{};
 };
-using TimelineCurve = Curve;
+enum class TimelineCurve : uint8_t { linear = 0, quadEaseOut = 1 };
+static_assert(uint16_t(TimelineCurve::linear) == SC_TIMELINE_LINEAR);
+static_assert(uint16_t(TimelineCurve::quadEaseOut) == SC_TIMELINE_QUAD_OUT);
 struct TimelineStart {
     bool specified{};
     int32_t value{};
@@ -35,18 +37,14 @@ struct TimelineHandle {
                 starts.mask |= 1u << i;
                 starts.values[i] = s.start.value;
             }
-            uint16_t curve;
             switch (s.curve) {
-            case Curve::linear:
-                curve = SC_TIMELINE_LINEAR;
-                break;
-            case Curve::quadEaseOut:
-                curve = SC_TIMELINE_QUAD_OUT;
+            case TimelineCurve::linear:
+            case TimelineCurve::quadEaseOut:
                 break;
             default:
                 return Status::err(SC_INVALID);
             }
-            packet.plan.steps[i] = {s.lane, s.offsetMs, s.durationMs, curve, s.target};
+            packet.plan.steps[i] = {s.lane, s.offsetMs, s.durationMs, uint16_t(s.curve), s.target};
         }
         uint32_t bytes = offsetof(sc_timeline_plan, steps) + count * sizeof(sc_timeline_step);
         if (starts.mask) {

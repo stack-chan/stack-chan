@@ -16,7 +16,7 @@ set(embedded "${CMAKE_CURRENT_BINARY_DIR}/embedded_assets.c")
 add_custom_command(OUTPUT "${embedded}"
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/embed.py" "${embedded}" ${assets}
     DEPENDS ${assets} "${CMAKE_CURRENT_LIST_DIR}/embed.py" VERBATIM)
-add_executable(installed_mod_test "${firmware}/runtime/stackchan_mp3.cpp" "${root}/main/stackchan_dictionary.cpp" "${firmware}/vendor/stackchan-voice/src/aqk2r_compat.c" "${firmware}/vendor/stackchan-voice/src/aq_synth.c" "${embedded}" "${expression}/drawer_model.cpp" "${expression}/localization.cpp" "${expression}/mini_canvas.cpp" "${expression}/expression.cpp" "${expression}/face_design.cpp" harness.cpp lighting.cpp
+add_executable(installed_mod_test "${firmware}/runtime/stackchan_mp3.cpp" "${root}/main/stackchan_dictionary.cpp" "${firmware}/vendor/stackchan-voice/src/aqk2r_compat.c" "${firmware}/vendor/stackchan-voice/src/aq_synth.c" "${embedded}" "${expression}/drawer_model.cpp" "${expression}/localization.cpp" "${expression}/mini_canvas.cpp" "${expression}/expression.cpp" "${expression}/face_design.cpp" harness.cpp lighting.cpp scene_motion.cpp
     "${components}/mod_loader/mod_loader.cpp" "${components}/voice/voice.cpp"
     "${components}/speech/formant_tts.cpp")
 target_compile_definitions(installed_mod_test PRIVATE STACKCHAN_TEST_DICTIONARY="${firmware}/vendor/stackchan-voice/data/stackchan-ja.aqd")
@@ -35,7 +35,7 @@ if(CMAKE_C_COMPILER_ID MATCHES "^(GNU|Clang|AppleClang)$")
     target_compile_options(m3 PRIVATE -O2 -foptimize-sibling-calls)
 endif()
 target_sources(installed_mod_test PRIVATE "${firmware}/core/mod/package.cpp"
-    "${firmware}/runtime/mod_slots.cpp" "${firmware}/runtime/installed_mod.cpp" "${firmware}/runtime/audio_channels.cpp"
+    "${firmware}/runtime/mod_slots.cpp" "${firmware}/runtime/installed_mod.cpp" "${firmware}/runtime/audio_channels.cpp" "${firmware}/runtime/installed_scene.cpp" "${firmware}/core/scene/scene.c"
     "${root}/target/mod_partitions.cpp")
 target_include_directories(installed_mod_test PRIVATE "${root}/tests/stubs/esp_idf")
 target_link_libraries(installed_mod_test PRIVATE jtts m3 ZLIB::ZLIB)
@@ -46,6 +46,13 @@ else()
 endif()
 
 enable_testing()
+add_test(NAME package-scene-events COMMAND "${Python3_EXECUTABLE}" "${root}/tools/mod.py" build --std c++20
+    "${CMAKE_CURRENT_LIST_DIR}/scene_mod.cpp" -o "${CMAKE_CURRENT_BINARY_DIR}/scene-events.scmod")
+set_tests_properties(package-scene-events PROPERTIES FIXTURES_SETUP scene_events_package)
+add_test(NAME installed-scene-events COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/run.py"
+    "$<TARGET_FILE:installed_mod_test>" --scene-events "${CMAKE_CURRENT_BINARY_DIR}/scene-events.scmod")
+set_tests_properties(installed-scene-events PROPERTIES FIXTURES_REQUIRED scene_events_package)
+
 set(STACKCHAN_WEBRTC_SOLUTION "${root}/.webrtc" CACHE PATH "ESP WebRTC solution used by the device")
 set(STACKCHAN_LIVE_CJSON "$ENV{IDF_PATH}/components/json/cJSON" CACHE PATH "cJSON source used for the native signaling test")
 if(EXISTS "${STACKCHAN_WEBRTC_SOLUTION}/components/esp_peer/include/esp_peer.h" AND EXISTS "${STACKCHAN_LIVE_CJSON}/cJSON.c")

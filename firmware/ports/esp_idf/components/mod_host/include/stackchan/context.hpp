@@ -50,6 +50,11 @@ struct Frame {
     std::optional<expression::EffectRect> effectBounds;
 };
 
+struct SceneOverlay {
+    std::optional<Emotion> emotion;
+    std::optional<Animation> hand, prop, effect;
+};
+
 struct FrameTiming {
     uint32_t frames{};
     uint64_t elapsedUs{}, firstUs{}, lastUs{}, maxGapUs{};
@@ -58,6 +63,7 @@ struct FrameTiming {
 class ExpressionState {
     mutable std::mutex mutex_;
     Frame frame_;
+    SceneOverlay scene_;
     std::optional<MotionPose> motionPose_;
     std::atomic<uint32_t> renderedFrames_{};
     bool measuring_ = false;
@@ -110,15 +116,38 @@ public:
         return true;
     }
     uint32_t renderedFrames() const { return renderedFrames_.load(); }
-    void reset() { std::lock_guard guard(mutex_); frame_ = Frame{}; motionPose_.reset(); measuring_ = false; }
-    Frame snapshot(bool applyMotion=true) const {
+    void reset() {
+        std::lock_guard guard(mutex_);
+        frame_ = Frame{};
+        scene_ = {};
+        motionPose_.reset();
+        measuring_ = false;
+    }
+    void setSceneOverlay(SceneOverlay scene) {
+        std::lock_guard guard(mutex_);
+        scene_ = scene;
+    }
+    // With composed=false, return only the base face (for the MOD face-motion callback).
+    Frame snapshot(bool composed = true) const {
         std::lock_guard guard(mutex_);
         auto f=frame_;
-        if (applyMotion && f.faceMotionEnabled && motionPose_) {
+        if (!composed)
+            return f;
+        if (f.faceMotionEnabled && motionPose_) {
             const auto& p=*motionPose_;
             f.leftEye=p.left; f.rightEye=p.right; f.mouth=p.mouth; f.customBreath=p.breath;
             f.leftGaze=p.leftGaze; f.rightGaze=p.rightGaze; f.emotion=p.emotion;
             f.primary=p.primary; f.secondary=p.secondary;
+        }
+        if (scene_.emotion)
+            f.emotion = *scene_.emotion;
+        if (scene_.hand)
+            f.hand = *scene_.hand;
+        if (scene_.prop)
+            f.prop = *scene_.prop;
+        if (scene_.effect) {
+            f.effect = *scene_.effect;
+            f.effectBounds.reset();
         }
         return f;
     }

@@ -717,9 +717,10 @@ struct Camera {
     Status close() const { return stop(); }
 };
 
-}
-#include "inputs.hpp"
+} // namespace stackchan
 #include "i18n.hpp"
+#include "inputs.hpp"
+#include "scene_event.hpp"
 namespace stackchan {
 struct StackchanContext {
     Inputs input;
@@ -752,6 +753,7 @@ struct Mod {
     Status (*onDrawerSelection)(StackchanContext&, uint16_t, Text) = nullptr;
     Status (*onFaceButton)(StackchanContext&, uint32_t, bool) = nullptr;
     Status (*onSpeechEnded)(StackchanContext&, SpeechEnded) = nullptr;
+    Status (*onSceneEvent)(StackchanContext&, SceneEvent) = nullptr;
 };
 inline sc_status dispatch(Mod mod, uint32_t event) {
     static StackchanContext ctx;
@@ -762,6 +764,19 @@ inline sc_status dispatch(Mod mod, uint32_t event) {
             .andThen([&](sc_audio_end ended) {
                 return mod.onSpeechEnded(ctx, {ended.id, static_cast<SpeechEndReason>(ended.reason),
                                                static_cast<sc_status>(ended.status)});
+            })
+            .error();
+    }
+    if (event == SC_SCENE_EVENT_BASE) {
+        if (!mod.onSceneEvent)
+            return SC_OK;
+        return detail::read<sc_scene_notice>(SC_SCENE_EVENT_READ)
+            .andThen([&](sc_scene_notice notice) {
+                if (!notice.id || notice.reserved ||
+                    (notice.kind > SC_SCENE_REPLACED && notice.kind != SC_SCENE_SFX))
+                    return Status::err(SC_IO);
+                return mod.onSceneEvent(
+                    ctx, {notice.id, SceneEventKind(notice.kind), notice.tag, notice.offset_ms});
             })
             .error();
     }

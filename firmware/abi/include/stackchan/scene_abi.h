@@ -13,7 +13,8 @@ enum {
     SC_SCENE_WIRE_HANDS = 1u << 2,
     SC_SCENE_WIRE_EFFECT = 1u << 3,
     SC_SCENE_WIRE_LIGHT = 1u << 4,
-    SC_SCENE_WIRE_AUDIO = 1u << 5
+    SC_SCENE_WIRE_AUDIO = 1u << 5,
+    SC_SCENE_WIRE_RESOURCES = (1u << 6) - 1u
 };
 
 enum sc_scene_wire_kind {
@@ -64,3 +65,59 @@ struct sc_scene_notice {
     int32_t tag;
     uint16_t kind, reserved;
 };
+
+// Rules shared by the guest builder and host ABI decoder. No allocation or I/O.
+static inline uint32_t sc_scene_wire_cue_resource(uint16_t kind) {
+    switch (kind) {
+    case SC_SCENE_EXPRESSION:
+        return SC_SCENE_WIRE_EXPRESSION;
+    case SC_SCENE_HAND:
+    case SC_SCENE_PROP:
+        return SC_SCENE_WIRE_HANDS;
+    case SC_SCENE_EFFECT:
+        return SC_SCENE_WIRE_EFFECT;
+    case SC_SCENE_SFX:
+        return SC_SCENE_WIRE_AUDIO;
+    default:
+        return 0;
+    }
+}
+
+static inline int sc_scene_wire_cue_named(uint16_t kind) {
+    return kind == SC_SCENE_HAND || kind == SC_SCENE_PROP || kind == SC_SCENE_EFFECT;
+}
+
+static inline int sc_scene_wire_offset_valid(const struct sc_scene_start* scene, uint32_t offset) {
+    return !scene->duration_ms || offset < scene->duration_ms ||
+           (!scene->loop && offset == scene->duration_ms);
+}
+
+// prefix_count excludes candidate and is bounded by SC_SCENE_WIRE_SEGMENTS.
+static inline int sc_scene_wire_segment_ordered(const struct sc_scene_start* scene, unsigned prefix_count,
+                                                uint16_t track, uint32_t offset) {
+    for (unsigned i = prefix_count; i != 0; --i) {
+        const struct sc_scene_wire_segment* prev = &scene->segments[i - 1];
+        if (prev->track != track)
+            continue;
+        const uint64_t end = (uint64_t)prev->offset_ms + prev->duration_ms;
+        return offset > end || (offset == end && prev->duration_ms);
+    }
+    return 1;
+}
+
+static inline int sc_scene_wire_light_ordered(const struct sc_scene_start* scene, unsigned prefix_count,
+                                              uint32_t offset) {
+    return !prefix_count || offset >= scene->lights[prefix_count - 1].offset_ms;
+}
+
+// Counts must already be bounded by the packet array sizes.
+static inline uint32_t sc_scene_wire_usage(const struct sc_scene_start* scene) {
+    uint32_t used = 0;
+    if (scene->segment_count)
+        used |= SC_SCENE_WIRE_NECK;
+    if (scene->light_count)
+        used |= SC_SCENE_WIRE_LIGHT;
+    for (unsigned i = 0; i < scene->event_count; ++i)
+        used |= sc_scene_wire_cue_resource(scene->events[i].kind);
+    return used;
+}

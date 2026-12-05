@@ -1,5 +1,6 @@
 #pragma once
 #include "audio_channels.hpp"
+#include "installed_scene.hpp"
 #include "stackchan/context.hpp"
 #include "stackchan/drawer_model.hpp"
 #include "stackchan/mod_loader.hpp"
@@ -94,11 +95,17 @@ class InstalledMod {
     std::optional<std::chrono::steady_clock::time_point> widgetTimer_;
     uint32_t motionInterval_{};
     std::optional<std::chrono::steady_clock::time_point> motionTimer_;
+    std::optional<std::chrono::steady_clock::time_point> sceneTimer_;
+    std::unique_ptr<InstalledScene> scene_;
+    std::optional<sc_scene_notice> sceneNotice_;
+    uint32_t sceneOwner_{};
+    void scheduleScene();
+    void fireScene();
     bool motionTick_{};
     stackchan::expression::DrawerModel::CanvasCallback* callbackCanvas_{};
     bool disposeRequested_{}, disposingApp_{};
     bool available_{}, active_{}, closeRequested_{}, audioOwned_{}, torqueOwned_{}, poseOwned_{},
-        lightsOwned_{}, lightsTrace_{};
+        lightsOwned_{}, directLightsActive_{}, lightsTrace_{};
 #if CONFIG_STACKCHAN_TRACE_PLAYBACK_RENDER
     bool sawCapture_{}, traceDialogue_{};
     uint32_t timerSerial_{};

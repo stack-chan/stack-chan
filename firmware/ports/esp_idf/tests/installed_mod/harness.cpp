@@ -2,6 +2,7 @@
 #include "esp_rom_crc.h"
 #include "hand_props.hpp"
 #include "installed_mod.hpp"
+#include "installed_scene.hpp"
 #include "stackchan/balloon_model.hpp"
 #include "stackchan/drawer_model.hpp"
 
@@ -231,6 +232,105 @@ int main(int argc, char** argv) {
         assert(scene.snapshot().emotion == Emotion::neutral);
         test.close();
         assert(workers == 3);
+        return 0;
+    }
+    if (argc == 3 && std::strcmp(argv[1], "--scene-events") == 0) {
+        extern void sceneMotionContract(StackchanContext&);
+        sceneMotionContract(context);
+        extern void sceneCallbackContract(StackchanContext&);
+        sceneCallbackContract(context);
+        struct SceneLights final : robot_io::Lighting {
+            uint8_t red{};
+            bool lightOn(std::string_view, uint8_t r, uint8_t, uint8_t, uint32_t, int, int) override {
+                red = r;
+                return true;
+            }
+            bool lightOff(std::string_view, int, int) override {
+                red = 0;
+                return true;
+            }
+            bool lightBlink(std::string_view, uint8_t, uint8_t, uint8_t, uint32_t, int, int) override {
+                return false;
+            }
+            bool lightRainbow(std::string_view, int, int) override { return false; }
+        } lights;
+        context.lighting = &lights;
+        {
+            InstalledScene fade(context);
+            sc_scene_start request{};
+            request.resource_mask = SC_SCENE_WIRE_LIGHT;
+            request.duration_ms = 1000;
+            request.light_count = 1;
+            request.lights[0] = {0,
+                                 100,
+                                 0,
+                                 0.f,
+                                 1.f,
+                                 1.f,
+                                 scene_core::SC_LIGHT_FADE,
+                                 scene_core::SC_CURVE_LINEAR,
+                                 scene_core::SC_HUE_SHORTEST,
+                                 0};
+            assert(fade.start(request, 1) == SC_OK);
+            const auto t = std::chrono::duration_cast<std::chrono::milliseconds>(
+                               std::chrono::steady_clock::now().time_since_epoch())
+                               .count();
+            fade.tick(t + 10);
+            assert(fade.delay() > 0 && fade.delay() <= 20);
+            fade.tick(t + 150);
+            assert(lights.red == 255 && fade.delay() > 700);
+        }
+        audio.outputRate = 24000;
+        ModPlatform platform{};
+        platform.startAudioWorker = [](void (*run)(void*), void* argument) {
+            std::thread(run, argument).detach();
+            return true;
+        };
+        platform.log = [](int level, const char*, const char*) { assert(level != 0); };
+        InstalledMod test(context, platform);
+        expression::BalloonModel balloon;
+        context.balloon = &balloon;
+        auto text = [&] {
+            uint64_t revision{};
+            expression::BalloonLayout layout{};
+            balloon.snapshot(revision, layout);
+            return layout.width && layout.lineCount ? std::string(layout.text.data() + layout.lines[0].begin,
+                                                                  layout.lines[0].end - layout.lines[0].begin)
+                                                    : std::string{};
+        };
+        select(argv[2]);
+        assert(test.start() == mod_loader::Installed::loaded);
+        test.fireTimer();
+        assert(scene.snapshot().emotion == Emotion::happy && lights.red == 255);
+        assert(scene.snapshot().hand.key() == "applause");
+        const auto base = scene.snapshot(false);
+        assert(base.emotion == Emotion::neutral && base.hand.key().empty());
+        assert(text() == "marker");
+        for (unsigned i = 0; i < 500 && text() == "marker"; ++i) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            test.fireTimer();
+        }
+        assert(text() == "speech ended" && !audio.outputSamples.empty());
+        std::this_thread::sleep_for(std::chrono::milliseconds(820));
+        test.fireTimer(); // Completion starts the next scene from its callback.
+        assert(scene.snapshot().emotion == Emotion::neutral && lights.red == 0);
+        test.fireTimer();
+        assert(scene.snapshot().emotion == Emotion::sad && text() == "next");
+        const auto delay = test.timerDelayMs();
+        std::this_thread::sleep_for(std::chrono::milliseconds(15));
+        test.touchEnded(); // Closing an ended Scene cannot postpone another Scene.
+        assert(delay && test.timerDelayMs() && *test.timerDelayMs() + 5 < *delay);
+        test.touchEnded(); // Cancel before the next tick, including its pending marker.
+        test.fireTimer();
+        assert(scene.snapshot().emotion == Emotion::neutral && text() == "cancelled");
+        test.touchEnded(); // Starts a scene but closes the module before event delivery.
+        test.close();
+        test.fireTimer();
+        assert(!test.timerDelayMs() && text().empty());
+        assert(test.start() == mod_loader::Installed::loaded);
+        test.fireTimer();
+        assert(scene.snapshot().emotion == Emotion::happy && text() == "marker");
+        test.close();
         return 0;
     }
     if (argc == 3 && std::strcmp(argv[1], "--hello-balloon") == 0) {

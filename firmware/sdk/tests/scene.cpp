@@ -4,6 +4,11 @@
 
 using namespace stackchan;
 
+template <class T>
+concept TimelineAccepts = requires(TimelineHandle timeline, T curve) { timeline.to(0, 1, curve); };
+static_assert(TimelineAccepts<TimelineCurve>);
+static_assert(!TimelineAccepts<Curve>);
+
 template <class Builder>
 concept HasLight = requires(Builder b, SceneLightStep step) { b.addLight(step); };
 template <class Builder>
@@ -39,6 +44,7 @@ Status release(uint32_t id) {
 int main() {
     SceneBuilder<SC_RES_NECK | SC_RES_LIGHT | SC_RES_EXPRESSION | SC_RES_HANDS | SC_RES_EFFECT | SC_RES_AUDIO>
         builder({250, SceneLane::reaction, ScenePolicy::reject});
+    assert(builder.build().value().native().resource_mask == 0);
     assert(builder.addNeck({SceneAxis::yaw, 0, 200, 0.25f, SceneTrackMode::absolute, Curve::native}).isOk());
     assert(builder.addLight({50, 180, 80, SceneLightPattern::blink, 40, 0.9f, 0.5f}).isOk());
     assert(builder.addHand(20, "open").isOk());
@@ -92,6 +98,10 @@ int main() {
     assert(ordered.addLight({100, 0, 0, SceneLightPattern::solid, 30, .3f, .4f}).isOk());
     assert(ordered.addLight({99, 0, 0, SceneLightPattern::solid, 30, .3f, .4f}).error() == SC_INVALID);
     assert(ordered.addLight({100, 0, 0, SceneLightPattern::solid, 30, .3f, .4f}).isOk());
+    SceneBuilder<SC_RES_NECK | SC_RES_LIGHT> unusedLight({500});
+    assert(unusedLight.addNeck({SceneAxis::pitch, 0, 100, .2f}).isOk());
+    assert(unusedLight.build().value().native().resource_mask == SC_RES_NECK);
+
     auto orderedPlan = ordered.build().value();
     assert(orderedPlan.native().segment_count == 4 && orderedPlan.native().light_count == 2);
 
@@ -106,6 +116,6 @@ int main() {
     const TimelineStep defaultCurve{.lane = 0, .offsetMs = 0, .durationMs = 100, .target = 42};
     assert(timeline.play(&defaultCurve, 1).isOk() && timelineCurve == SC_TIMELINE_LINEAR);
     assert(timeline.to(42, 100, TimelineCurve::linear).isOk() && timelineCurve == SC_TIMELINE_LINEAR);
-    assert(timeline.to(42, 100, Curve::quadEaseOut).isOk() && timelineCurve == SC_TIMELINE_QUAD_OUT);
-    assert(timeline.to(42, 100, Curve::cosineInOut).error() == SC_INVALID && calls == 3);
+    assert(timeline.to(42, 100, TimelineCurve::quadEaseOut).isOk() && timelineCurve == SC_TIMELINE_QUAD_OUT);
+    assert(timeline.to(42, 100, static_cast<TimelineCurve>(2)).error() == SC_INVALID && calls == 3);
 }

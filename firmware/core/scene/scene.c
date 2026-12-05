@@ -177,8 +177,13 @@ static int sc_validate_desc(const struct sc_scene_desc* desc, uint32_t* out_trac
         }
     }
 
-    *out_track_mask = track_mask;
+    if (out_track_mask)
+        *out_track_mask = track_mask;
     return 1;
+}
+
+int sc_scene_validate(const struct sc_scene_desc* desc) {
+    return sc_validate_desc(desc, NULL);
 }
 
 static void sc_init_tracks(struct sc_scene_engine* engine) {
@@ -207,73 +212,111 @@ void sc_scene_reset(struct sc_scene_engine* engine) {
     sc_init_tracks(engine);
 }
 
-uint32_t sc_scene_start(struct sc_scene_engine* engine, const struct sc_scene_desc* desc, int64_t now_ms) {
-    uint32_t track_mask = 0u;
+static void sc_end_scene(struct sc_scene_engine* engine, struct sc_scene_slot* slot, uint8_t reason) {
+    struct sc_scene_ended* ended = &engine->pending_ends[engine->pending_end_count++];
+    ended->scene_id = slot->scene_id;
+    ended->reason = reason;
+    slot->active = 0u;
+
+    for (int i = 0; i < SC_SCENE_MAX_ACTIVE; ++i) {
+        struct sc_scene_slot* other = &engine->slots[i];
+        if (other->active && other->start_order > slot->start_order)
+            --other->start_order;
+    }
+}
+
+static int sc_scene_id_in_use(const struct sc_scene_engine* engine, uint32_t id) {
+    for (int i = 0; i < SC_SCENE_MAX_ACTIVE; ++i) {
+        if (engine->slots[i].active && engine->slots[i].scene_id == id)
+            return 1;
+    }
+    for (int i = 0; i < engine->pending_end_count; ++i) {
+        if (engine->pending_ends[i].scene_id == id)
+            return 1;
+    }
+    for (int i = 0; i < SC_SCENE_MAX_TRACKS; ++i) {
+        if (engine->tracks[i].owner_scene_id == id)
+            return 1;
+    }
+    return engine->light.owner_scene_id == id;
+}
+
+/* Both admission paths must reserve room for the new scene's terminal record. */
+static int sc_scene_admission(const struct sc_scene_engine* engine, const struct sc_scene_desc* desc,
+                              uint8_t* active_count) {
     int free_idx = -1;
-    int evict_idx = -1;
-    int i;
-    uint32_t id;
-    struct sc_scene_slot* slot;
-
-    if (!engine || !sc_validate_desc(desc, &track_mask))
-        return 0u;
-
-    for (i = 0; i < SC_SCENE_MAX_ACTIVE; ++i) {
+    *active_count = 0u;
+    for (int i = 0; i < SC_SCENE_MAX_ACTIVE; ++i) {
         const struct sc_scene_slot* s = &engine->slots[i];
         if (!s->active) {
             if (free_idx < 0)
                 free_idx = i;
             continue;
         }
-        if (s->desc.lane == desc->lane && (s->desc.resource_mask & desc->resource_mask) != 0u) {
-            if (desc->policy == SC_POLICY_REJECT)
-                return 0u;
-            if (evict_idx < 0)
-                evict_idx = i;
-        }
+        ++*active_count;
+        if (desc->policy == SC_POLICY_REJECT && s->desc.lane == desc->lane &&
+            (s->desc.resource_mask & desc->resource_mask) != 0u)
+            return -1;
     }
 
-    if (free_idx < 0 && evict_idx < 0)
+    if (*active_count + engine->pending_end_count >= SC_SCENE_MAX_ACTIVE)
+        return -1;
+
+    return free_idx;
+}
+
+int sc_scene_can_start(const struct sc_scene_engine* engine, const struct sc_scene_desc* desc) {
+    uint8_t active_count;
+    return engine && sc_validate_desc(desc, NULL) && sc_scene_admission(engine, desc, &active_count) >= 0;
+}
+
+uint32_t sc_scene_start(struct sc_scene_engine* engine, const struct sc_scene_desc* desc, int64_t now_ms) {
+    uint32_t track_mask = 0u;
+    uint8_t active_count;
+    uint32_t id;
+
+    if (!engine || !sc_validate_desc(desc, &track_mask))
+        return 0u;
+    const int free_idx = sc_scene_admission(engine, desc, &active_count);
+    if (free_idx < 0)
         return 0u;
 
+    id = engine->next_scene_id;
+    do {
+        ++id;
+    } while (id == 0u || sc_scene_id_in_use(engine, id));
+    engine->next_scene_id = id;
+
     if (desc->policy == SC_POLICY_REPLACE) {
-        for (i = 0; i < SC_SCENE_MAX_ACTIVE; ++i) {
+        for (int i = 0; i < SC_SCENE_MAX_ACTIVE; ++i) {
             struct sc_scene_slot* s = &engine->slots[i];
             if (s->active && s->desc.lane == desc->lane &&
                 (s->desc.resource_mask & desc->resource_mask) != 0u) {
-                s->active = 0u;
-                if (free_idx < 0)
-                    free_idx = i;
+                sc_end_scene(engine, s, SC_SCENE_END_REPLACED);
+                --active_count;
             }
         }
     }
 
-    id = engine->next_scene_id + 1u;
-    if (id == 0u)
-        id = 1u;
-    engine->next_scene_id = id;
-
-    slot = &engine->slots[free_idx];
+    struct sc_scene_slot* slot = &engine->slots[free_idx];
     const struct sc_scene_slot empty = SC_ZERO_INIT;
     *slot = empty;
     slot->active = 1u;
-    slot->has_stepped = 0u;
+    slot->start_order = active_count;
     slot->scene_id = id;
     slot->track_mask = track_mask;
     slot->start_ms = now_ms;
     slot->prev_elapsed_ms = -1;
-    slot->prev_cycle = 0u;
     slot->desc = *desc;
     return id;
 }
 
 int sc_scene_cancel(struct sc_scene_engine* engine, uint32_t scene_id) {
-    int i;
     if (!engine || scene_id == 0u)
         return 0;
-    for (i = 0; i < SC_SCENE_MAX_ACTIVE; ++i) {
+    for (int i = 0; i < SC_SCENE_MAX_ACTIVE; ++i) {
         if (engine->slots[i].active && engine->slots[i].scene_id == scene_id) {
-            engine->slots[i].active = 0u;
+            sc_end_scene(engine, &engine->slots[i], SC_SCENE_END_CANCELLED);
             return 1;
         }
     }
@@ -281,28 +324,29 @@ int sc_scene_cancel(struct sc_scene_engine* engine, uint32_t scene_id) {
 }
 
 uint32_t sc_scene_cancel_owner(struct sc_scene_engine* engine, uint32_t owner_id) {
-    int i;
     uint32_t count = 0u;
     if (!engine)
         return 0u;
-    for (i = 0; i < SC_SCENE_MAX_ACTIVE; ++i) {
+    for (int i = 0; i < SC_SCENE_MAX_ACTIVE; ++i) {
         if (engine->slots[i].active && engine->slots[i].desc.owner_id == owner_id) {
-            engine->slots[i].active = 0u;
+            sc_end_scene(engine, &engine->slots[i], SC_SCENE_END_CANCELLED);
             ++count;
         }
     }
     return count;
 }
 
-static void sc_emit_events_range(const struct sc_scene_desc* desc, int64_t lo_exclusive, int64_t hi_inclusive,
+static void sc_emit_events_range(const struct sc_scene_slot* slot, int64_t lo_exclusive, int64_t hi_inclusive,
                                  struct sc_scene_step_out* out) {
-    uint8_t i;
-    for (i = 0u; i < desc->event_count; ++i) {
-        int64_t off = (int64_t)desc->events[i].offset_ms;
+    for (uint8_t i = 0u; i < slot->desc.event_count; ++i) {
+        const struct sc_scene_event* event = &slot->desc.events[i];
+        int64_t off = (int64_t)event->offset_ms;
         if (off > lo_exclusive && off <= hi_inclusive) {
-            if (out->event_count < SC_SCENE_MAX_EVENTS) {
-                out->events[out->event_count++] = desc->events[i];
-            }
+            struct sc_scene_event_fired* fired = &out->events[out->event_count++];
+            fired->scene_id = slot->scene_id;
+            fired->offset_ms = event->offset_ms;
+            fired->kind = event->kind;
+            fired->payload = event->payload;
         }
     }
 }
@@ -473,7 +517,7 @@ void sc_scene_step(struct sc_scene_engine* engine, int64_t now_ms, struct sc_sce
             int64_t clamped = (raw_elapsed > dur) ? dur : raw_elapsed;
             int64_t lo = s->has_stepped ? s->prev_elapsed_ms : -1;
 
-            sc_emit_events_range(&s->desc, lo, clamped, out);
+            sc_emit_events_range(s, lo, clamped, out);
             s->prev_elapsed_ms = clamped;
             s->has_stepped = 1u;
 
@@ -497,7 +541,7 @@ void sc_scene_step(struct sc_scene_engine* engine, int64_t now_ms, struct sc_sce
                     sc_eval_light_step(lstep, &engine->light, (uint64_t)dur, &engine->light.cur_hue_deg,
                                        &engine->light.cur_sat, &engine->light.cur_val);
                 }
-                s->active = 0u;
+                sc_end_scene(engine, s, SC_SCENE_END_COMPLETED);
                 continue;
             }
             slot_elapsed[i] = (uint64_t)raw_elapsed;
@@ -508,12 +552,12 @@ void sc_scene_step(struct sc_scene_engine* engine, int64_t now_ms, struct sc_sce
             uint64_t cyc_elapsed = (uint64_t)raw_elapsed % dur;
 
             if (!s->has_stepped) {
-                sc_emit_events_range(&s->desc, -1, (int64_t)cyc_elapsed, out);
+                sc_emit_events_range(s, -1, (int64_t)cyc_elapsed, out);
             } else if (new_cycle == s->prev_cycle) {
-                sc_emit_events_range(&s->desc, s->prev_elapsed_ms, (int64_t)cyc_elapsed, out);
+                sc_emit_events_range(s, s->prev_elapsed_ms, (int64_t)cyc_elapsed, out);
             } else {
-                sc_emit_events_range(&s->desc, s->prev_elapsed_ms, (int64_t)(dur - 1u), out);
-                sc_emit_events_range(&s->desc, -1, (int64_t)cyc_elapsed, out);
+                sc_emit_events_range(s, s->prev_elapsed_ms, (int64_t)(dur - 1u), out);
+                sc_emit_events_range(s, -1, (int64_t)cyc_elapsed, out);
             }
 
             s->prev_cycle = new_cycle;
@@ -524,13 +568,18 @@ void sc_scene_step(struct sc_scene_engine* engine, int64_t now_ms, struct sc_sce
         } else {
             /* Infinite duration (duration_ms == 0) */
             int64_t lo = s->has_stepped ? s->prev_elapsed_ms : -1;
-            sc_emit_events_range(&s->desc, lo, raw_elapsed, out);
+            sc_emit_events_range(s, lo, raw_elapsed, out);
             s->prev_elapsed_ms = raw_elapsed;
             s->has_stepped = 1u;
             slot_elapsed[i] = (uint64_t)raw_elapsed;
             slot_cycle[i] = 0u;
         }
     }
+
+    out->ended_count = engine->pending_end_count;
+    for (i = 0; i < out->ended_count; ++i)
+        out->ended[i] = engine->pending_ends[i];
+    engine->pending_end_count = 0u;
 
     /* 3. Compute active_resources, exclusive_active, and next_delay_ms across surviving scenes. */
     for (i = 0; i < SC_SCENE_MAX_ACTIVE; ++i) {
@@ -611,7 +660,7 @@ void sc_scene_step(struct sc_scene_engine* engine, int64_t now_ms, struct sc_sce
                 continue;
             if (win_idx < 0 || s->desc.lane > engine->slots[win_idx].desc.lane ||
                 (s->desc.lane == engine->slots[win_idx].desc.lane &&
-                 s->scene_id > engine->slots[win_idx].scene_id)) {
+                 s->start_order > engine->slots[win_idx].start_order)) {
                 win_idx = i;
             }
         }
@@ -746,7 +795,7 @@ void sc_scene_step(struct sc_scene_engine* engine, int64_t now_ms, struct sc_sce
                 continue;
             if (light_win_idx < 0 || s->desc.lane > engine->slots[light_win_idx].desc.lane ||
                 (s->desc.lane == engine->slots[light_win_idx].desc.lane &&
-                 s->scene_id > engine->slots[light_win_idx].scene_id)) {
+                 s->start_order > engine->slots[light_win_idx].start_order)) {
                 light_win_idx = i;
             }
         }

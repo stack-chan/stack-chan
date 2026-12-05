@@ -15,7 +15,7 @@ struct TimelineStart {
 };
 struct TimelineStep {
     uint16_t lane, offsetMs, durationMs;
-    TimelineCurve curve;
+    TimelineCurve curve = TimelineCurve::linear;
     int32_t target;
     TimelineStart start{};
 };

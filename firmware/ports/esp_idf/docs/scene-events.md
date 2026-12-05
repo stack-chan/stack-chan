@@ -31,7 +31,13 @@ An active native neck movement must finish or be closed before starting another
 neck Scene; replacing it mid-move would otherwise reuse an unconfirmed pose.
 Scene and direct MOD calls cannot own the neck or head LED simultaneously.
 Before handing off direct control, release torque or turn the full head strip off.
-The host only takes a temporary motion lease after validating the packet.
+A neck or light resource requires at least one corresponding cue; it cannot
+be claimed by a marker-only scene. Same-axis neck cues may not overlap, and
+light steps must be added in chronological order. Hand, prop and effect names
+must be nonempty. The host checks admission before it powers the neck.
+When all six active-or-pending completion records are reserved, even a
+replacement returns `SC_BUSY`; retry after the next step drains completions.
+Native neck segments longer than 65,535 ms use sampled positions.
 
 The host schedules sparse cues and uses sampled RGB for animated light steps.
 No policy relies on the background media decoder sharing a physical PCM

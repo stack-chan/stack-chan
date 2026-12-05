@@ -140,6 +140,7 @@ struct sc_scene_ended {
     uint8_t reason;
 };
 
+/* Large scratch buffer: embed in long-lived storage on embedded targets. */
 struct sc_scene_step_out {
     struct sc_track_sample samples[SC_SCENE_MAX_TRACKS];
     uint8_t cmd_count;
@@ -213,6 +214,10 @@ void sc_scene_init(struct sc_scene_engine* engine);
 void sc_scene_reset(struct sc_scene_engine* engine);
 
 int sc_scene_validate(const struct sc_scene_desc* desc);
+
+/* Non-mutating admission check, including validation. Recheck on start if the
+ * engine may have changed. A full queue rejects REPLACE as well as REJECT. */
+int sc_scene_can_start(const struct sc_scene_engine* engine, const struct sc_scene_desc* desc);
 
 /* Each successful start reserves one ended record until it is reported by step.
  * If all records are reserved, returns 0 without evicting or changing any

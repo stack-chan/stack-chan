@@ -509,9 +509,9 @@ int32_t InstalledMod::transfer(bool record, uint8_t* data, uint32_t size) {
 int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
     if (!available_)
         return SC_UNAVAILABLE;
-    if (closeRequested_ &&
-        (op == SC_AUDIO_LEASE_OPEN || op == SC_AUDIO_START_SAY || op == SC_AUDIO_PLAY_SFX ||
-         op == SC_AUDIO_MEDIA_START || op == SC_AUDIO_ACQUIRE || op == SC_SAY))
+    if (closeRequested_ && (op == SC_AUDIO_LEASE_OPEN || op == SC_AUDIO_START_SAY ||
+                            op == SC_AUDIO_PLAY_SFX || op == SC_AUDIO_MEDIA_START || op == SC_AUDIO_ACQUIRE ||
+                            op == SC_SAY || op == SC_REMOTE_ACTIVATE || op == SC_USB_DOCK_START))
         return SC_BUSY;
     const auto text = std::string_view(size ? reinterpret_cast<const char*>(data) : "", size);
     uint32_t value{};
@@ -541,15 +541,17 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
             return SC_INVALID;
         if (closeRequested_ || disposingApp_)
             return SC_BUSY;
-        if ((request.light_count && directLightsActive_) ||
-            (request.segment_count && (torqueOwned_ || poseOwned_)))
-            return SC_BUSY;
         if (!scene_) {
             scene_.reset(new (std::nothrow) InstalledScene(ctx_));
             if (!scene_)
                 return SC_LIMIT;
         }
-        const auto result = scene_->start(request, sceneOwner_);
+        uint32_t directResources = 0;
+        if (directLightsActive_)
+            directResources |= SC_SCENE_WIRE_LIGHT;
+        if (torqueOwned_ || poseOwned_)
+            directResources |= SC_SCENE_WIRE_NECK;
+        const auto result = scene_->start(request, sceneOwner_, directResources);
         if (result == SC_OK) {
             std::memcpy(data, &request, sizeof(request));
             scheduleScene();
@@ -807,7 +809,7 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
     case SC_REMOTE_STATUS:
         if (!platform_.usbRemoteCall)
             return SC_UNAVAILABLE;
-        if (op == SC_REMOTE_ACTIVATE && audioOwned_)
+        if (op == SC_REMOTE_ACTIVATE && (audioOwned_ || audioChannels_.blocksRaw()))
             return SC_BUSY;
         return platform_.usbRemoteCall(audio, ctx_.drawer, op, data, size);
     case SC_USB_DOCK_START:
@@ -815,7 +817,7 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
             return SC_UNAVAILABLE;
         if (size)
             return SC_INVALID;
-        if (audioOwned_)
+        if (audioOwned_ || audioChannels_.blocksRaw())
             return SC_BUSY;
         return platform_.usbStartDock(audio);
     case SC_USB_DOCK_POLL:

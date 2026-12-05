@@ -2,6 +2,7 @@
 #include "gaze_tracking.hpp"
 #include "stackchan/mod_abi.h"
 #include <cstring>
+#include <limits>
 
 using namespace stackchan;
 using namespace scene_core;
@@ -44,8 +45,9 @@ bool parse(const struct ::sc_scene_start& packet, uint32_t owner, sc_scene_desc&
         packet.segment_count > SC_SCENE_WIRE_SEGMENTS || packet.event_count > SC_SCENE_WIRE_MARKERS ||
         packet.light_count > SC_SCENE_WIRE_LIGHTS)
         return false;
-    if ((packet.segment_count && !(packet.resource_mask & SC_RES_NECK)) ||
-        (packet.light_count && !(packet.resource_mask & SC_RES_LIGHT)))
+    // NECK and LIGHT are physical leases, not reservation-only flags.
+    if ((packet.segment_count != 0) != ((packet.resource_mask & SC_RES_NECK) != 0) ||
+        (packet.light_count != 0) != ((packet.resource_mask & SC_RES_LIGHT) != 0))
         return false;
     desc.owner_id = owner;
     desc.resource_mask = packet.resource_mask;
@@ -72,7 +74,8 @@ bool parse(const struct ::sc_scene_start& packet, uint32_t owner, sc_scene_desc&
         if (src.reserved || (!required && src.kind != SC_SCENE_MARKER) ||
             (required && !(packet.resource_mask & required)) ||
             (src.kind == SC_SCENE_EXPRESSION && (src.tag < 0 || src.tag > int(Emotion::hot))) ||
-            (named && (!std::memchr(src.key, 0, sizeof(src.key)) || src.tag)) || (!named && src.key[0]))
+            (named && (!src.key[0] || !std::memchr(src.key, 0, sizeof(src.key)) || src.tag)) ||
+            (!named && src.key[0]))
             return false;
         desc.events[i] = {src.offset_ms, src.kind, int32_t(i)};
     }
@@ -89,7 +92,7 @@ bool parse(const struct ::sc_scene_start& packet, uint32_t owner, sc_scene_desc&
 bool needsSamples(const sc_scene_desc& desc) {
     for (unsigned i = 0; i < desc.segment_count; ++i) {
         const auto& a = desc.segments[i];
-        if (a.curve != SC_CURVE_NATIVE)
+        if (a.curve != SC_CURVE_NATIVE || a.duration_ms > std::numeric_limits<uint16_t>::max())
             return true;
         for (unsigned j = i + 1; j < desc.segment_count; ++j) {
             const auto& b = desc.segments[j];
@@ -139,17 +142,19 @@ InstalledScene::Entry* InstalledScene::find(uint32_t id) {
     return nullptr;
 }
 
-int32_t InstalledScene::start(struct ::sc_scene_start& request, uint32_t owner) {
+int32_t InstalledScene::start(struct ::sc_scene_start& request, uint32_t owner, uint32_t directResources) {
     sc_scene_desc desc{};
     if (!owner || !parse(request, owner, desc))
         return SC_INVALID;
     if (!sc_scene_validate(&desc))
         return SC_INVALID;
+    if (desc.resource_mask & directResources)
+        return SC_BUSY;
     if ((request.segment_count && (!context_.motion || !context_.gaze)) ||
         (request.light_count && !context_.lighting))
         return SC_UNAVAILABLE;
     auto* slot = find(0);
-    if (!slot)
+    if (!slot || !sc_scene_can_start(&engine_, &desc))
         return SC_BUSY;
 
     const bool hasMotion = request.segment_count != 0;
@@ -303,7 +308,8 @@ void InstalledScene::refreshLight() {
         light_ = true;
         rgb_ = next;
     }
-    if (out_.light.pattern >= scene_core::SC_LIGHT_BLINK)
+    if (out_.light.pattern >= scene_core::SC_LIGHT_BLINK &&
+        (out_.light.pattern != scene_core::SC_LIGHT_FADE || out_.light.remaining_ms > 0))
         delay_ = delay_ < 0 ? samplePeriod : std::min(delay_, samplePeriod);
 }
 
@@ -333,10 +339,12 @@ void InstalledScene::tick(int64_t now) {
     marker_ = terminal_ = 0;
     delay_ = out_.next_delay_ms;
     for (unsigned i = 0; i < out_.event_count; ++i) {
-        const auto& event = out_.events[i];
+        auto& event = out_.events[i];
         auto* entry = find(event.scene_id);
-        if (!entry || event.payload < 0 || event.payload >= SC_SCENE_WIRE_MARKERS)
+        if (!entry || event.payload < 0 || event.payload >= SC_SCENE_WIRE_MARKERS) {
+            event.kind = SC_SCENE_COMPLETED; // Not a deliverable cue.
             continue;
+        }
         const auto& cue = entry->cues[unsigned(event.payload)];
         switch (event.kind) {
         case SC_SCENE_EXPRESSION:
@@ -351,6 +359,11 @@ void InstalledScene::tick(int64_t now) {
         case SC_SCENE_EFFECT:
             entry->overlay.effect = animation(cue);
             break;
+        case SC_SCENE_MARKER:
+        case SC_SCENE_SFX:
+            // After resolving the cue there is no need to pin the entry for callbacks.
+            event.payload = cue.tag;
+            break;
         default:
             break;
         }
@@ -358,15 +371,17 @@ void InstalledScene::tick(int64_t now) {
     refreshOverlay();
     refreshMotion();
     refreshLight();
+    // Free all completed slots before delivering even the first marker. A MOD
+    // may start again from that callback, while terminal notices remain queued.
+    for (unsigned i = 0; i < out_.ended_count; ++i)
+        if (auto* entry = find(out_.ended[i].scene_id))
+            *entry = {};
 }
 
 std::optional<sc_scene_notice> InstalledScene::next() {
     while (marker_ < out_.event_count) {
         const auto& event = out_.events[marker_++];
         if (event.kind != SC_SCENE_MARKER && event.kind != SC_SCENE_SFX)
-            continue;
-        const auto* entry = find(event.scene_id);
-        if (!entry || event.payload < 0 || event.payload >= SC_SCENE_WIRE_MARKERS)
             continue;
         const auto live = std::any_of(std::begin(engine_.slots), std::end(engine_.slots), [&](const auto& s) {
             return s.active && s.scene_id == event.scene_id;
@@ -376,20 +391,16 @@ std::optional<sc_scene_notice> InstalledScene::next() {
             completed |=
                 out_.ended[i].scene_id == event.scene_id && out_.ended[i].reason == SC_SCENE_END_COMPLETED;
         if (live || completed)
-            return sc_scene_notice{event.scene_id, event.offset_ms, entry->cues[unsigned(event.payload)].tag,
-                                   event.kind, 0};
+            return sc_scene_notice{event.scene_id, event.offset_ms, event.payload, event.kind, 0};
     }
-    while (terminal_ < out_.ended_count) {
+    if (terminal_ < out_.ended_count) {
         const auto& ended = out_.ended[terminal_++];
-        if (auto* entry = find(ended.scene_id)) {
-            *entry = {};
-            uint16_t kind = SC_SCENE_COMPLETED;
-            if (ended.reason == SC_SCENE_END_CANCELLED)
-                kind = SC_SCENE_CANCELLED;
-            else if (ended.reason == SC_SCENE_END_REPLACED)
-                kind = SC_SCENE_REPLACED;
-            return sc_scene_notice{ended.scene_id, 0, 0, kind, 0};
-        }
+        uint16_t kind = SC_SCENE_COMPLETED;
+        if (ended.reason == SC_SCENE_END_CANCELLED)
+            kind = SC_SCENE_CANCELLED;
+        else if (ended.reason == SC_SCENE_END_REPLACED)
+            kind = SC_SCENE_REPLACED;
+        return sc_scene_notice{ended.scene_id, 0, 0, kind, 0};
     }
     return {};
 }

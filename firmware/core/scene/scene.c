@@ -241,15 +241,11 @@ static int sc_scene_id_in_use(const struct sc_scene_engine* engine, uint32_t id)
     return engine->light.owner_scene_id == id;
 }
 
-uint32_t sc_scene_start(struct sc_scene_engine* engine, const struct sc_scene_desc* desc, int64_t now_ms) {
-    uint32_t track_mask = 0u;
+/* Both admission paths must reserve room for the new scene's terminal record. */
+static int sc_scene_admission(const struct sc_scene_engine* engine, const struct sc_scene_desc* desc,
+                              uint8_t* active_count) {
     int free_idx = -1;
-    uint8_t active_count = 0u;
-    uint32_t id;
-
-    if (!engine || !sc_validate_desc(desc, &track_mask))
-        return 0u;
-
+    *active_count = 0u;
     for (int i = 0; i < SC_SCENE_MAX_ACTIVE; ++i) {
         const struct sc_scene_slot* s = &engine->slots[i];
         if (!s->active) {
@@ -257,13 +253,32 @@ uint32_t sc_scene_start(struct sc_scene_engine* engine, const struct sc_scene_de
                 free_idx = i;
             continue;
         }
-        ++active_count;
+        ++*active_count;
         if (desc->policy == SC_POLICY_REJECT && s->desc.lane == desc->lane &&
             (s->desc.resource_mask & desc->resource_mask) != 0u)
-            return 0u;
+            return -1;
     }
 
-    if (active_count + engine->pending_end_count >= SC_SCENE_MAX_ACTIVE)
+    if (*active_count + engine->pending_end_count >= SC_SCENE_MAX_ACTIVE)
+        return -1;
+
+    return free_idx;
+}
+
+int sc_scene_can_start(const struct sc_scene_engine* engine, const struct sc_scene_desc* desc) {
+    uint8_t active_count;
+    return engine && sc_validate_desc(desc, NULL) && sc_scene_admission(engine, desc, &active_count) >= 0;
+}
+
+uint32_t sc_scene_start(struct sc_scene_engine* engine, const struct sc_scene_desc* desc, int64_t now_ms) {
+    uint32_t track_mask = 0u;
+    uint8_t active_count;
+    uint32_t id;
+
+    if (!engine || !sc_validate_desc(desc, &track_mask))
+        return 0u;
+    const int free_idx = sc_scene_admission(engine, desc, &active_count);
+    if (free_idx < 0)
         return 0u;
 
     id = engine->next_scene_id;

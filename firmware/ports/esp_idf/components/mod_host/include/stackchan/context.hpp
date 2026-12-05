@@ -127,10 +127,13 @@ public:
         std::lock_guard guard(mutex_);
         scene_ = scene;
     }
-    Frame snapshot(bool applyMotion=true) const {
+    // With composed=false, return only the base face (for the MOD face-motion callback).
+    Frame snapshot(bool composed = true) const {
         std::lock_guard guard(mutex_);
         auto f=frame_;
-        if (applyMotion && f.faceMotionEnabled && motionPose_) {
+        if (!composed)
+            return f;
+        if (f.faceMotionEnabled && motionPose_) {
             const auto& p=*motionPose_;
             f.leftEye=p.left; f.rightEye=p.right; f.mouth=p.mouth; f.customBreath=p.breath;
             f.leftGaze=p.leftGaze; f.rightGaze=p.rightGaze; f.emotion=p.emotion;

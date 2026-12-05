@@ -8,7 +8,8 @@ uint32_t speechId;
 bool second{}, cancelled{}, checkedStale{};
 
 Status start(bool initial) {
-    SceneBuilder<SC_RES_EXPRESSION | SC_RES_HANDS | SC_RES_LIGHT> builder({800u});
+    const auto mask = SC_RES_EXPRESSION | SC_RES_HANDS | (initial ? SC_RES_LIGHT : 0u);
+    auto builder = SceneDesc::dynamic(mask, {800u}).value();
     return builder.addExpression(0, initial ? Emotion::happy : Emotion::sad)
         .andThen([&] { return builder.addHand(0, "applause"); })
         .andThen([&] {
@@ -17,8 +18,7 @@ Status start(bool initial) {
         })
         .andThen([&] { return builder.addMarker(0, initial ? 1 : 2); })
         .andThen([&] { return initial ? Status::ok({}) : builder.addMarker(300, 3); })
-        .andThen([&] { return builder.build(); })
-        .andThen([](const SceneDesc& desc) { return Scene::start(desc); })
+        .andThen([&] { return Scene::start(builder); })
         .map([](SceneHandle handle) {
             current = handle;
             return Unit{};
@@ -29,7 +29,11 @@ Status entered(StackchanContext& ctx) {
     second = cancelled = checkedStale = false;
     speechId = 0;
     return ctx.lighting.lightOn(16, 0, 0).andThen([&] {
-        if (start(true).error() != SC_BUSY)
+        auto emptyLight = SceneDesc::dynamic(SC_RES_LIGHT, {800u}).value();
+        // Send the malformed packet directly so a guest cannot bypass host validation.
+        auto invalid = emptyLight.native();
+        if (stackchan_call(SC_SCENE_START, &invalid, sizeof(invalid)) != SC_INVALID ||
+            start(true).error() != SC_BUSY)
             return Status::err(SC_IO);
         return ctx.lighting.lightOff().andThen([&] { return start(true); });
     });

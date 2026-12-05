@@ -17,7 +17,7 @@ class InstalledScene {
         sc_scene_init(&engine_);
     }
     ~InstalledScene();
-    int32_t start(struct sc_scene_start& request, uint32_t owner);
+    int32_t start(struct sc_scene_start& request, uint32_t owner, uint32_t directResources = 0);
     bool cancel(uint32_t id, uint32_t owner);
     void release(uint32_t owner);
     void tick(int64_t now);

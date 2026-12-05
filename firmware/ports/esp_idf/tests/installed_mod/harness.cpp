@@ -2,6 +2,7 @@
 #include "esp_rom_crc.h"
 #include "hand_props.hpp"
 #include "installed_mod.hpp"
+#include "installed_scene.hpp"
 #include "stackchan/balloon_model.hpp"
 #include "stackchan/drawer_model.hpp"
 
@@ -177,7 +178,19 @@ int main(int argc, char** argv) {
         using namespace std::chrono_literals;
         audio.outputRate = 24000;
         ModPlatform platform{};
+        platform.usbStartDock = [](voice::AudioRuntime&) -> int32_t {
+            assert(false && "dock acquired audio while reserved");
+            return SC_IO;
+        };
+        platform.usbRemoteCall = [](voice::AudioRuntime&, expression::DrawerModel*, uint32_t, uint8_t*,
+                                    uint32_t) -> int32_t {
+            assert(false && "remote acquired audio while reserved");
+            return SC_IO;
+        };
+        static unsigned workers;
+
         platform.startAudioWorker = [](void (*run)(void*), void* argument) {
+            ++workers;
             std::thread(run, argument).detach();
             return true;
         };
@@ -218,11 +231,14 @@ int main(int argc, char** argv) {
         test.fireTimer();
         assert(scene.snapshot().emotion == Emotion::neutral);
         test.close();
+        assert(workers == 3);
         return 0;
     }
     if (argc == 3 && std::strcmp(argv[1], "--scene-events") == 0) {
         extern void sceneMotionContract(StackchanContext&);
         sceneMotionContract(context);
+        extern void sceneCallbackContract(StackchanContext&);
+        sceneCallbackContract(context);
         struct SceneLights final : robot_io::Lighting {
             uint8_t red{};
             bool lightOn(std::string_view, uint8_t r, uint8_t, uint8_t, uint32_t, int, int) override {
@@ -239,6 +255,31 @@ int main(int argc, char** argv) {
             bool lightRainbow(std::string_view, int, int) override { return false; }
         } lights;
         context.lighting = &lights;
+        {
+            InstalledScene fade(context);
+            sc_scene_start request{};
+            request.resource_mask = SC_SCENE_WIRE_LIGHT;
+            request.duration_ms = 1000;
+            request.light_count = 1;
+            request.lights[0] = {0,
+                                 100,
+                                 0,
+                                 0.f,
+                                 1.f,
+                                 1.f,
+                                 scene_core::SC_LIGHT_FADE,
+                                 scene_core::SC_CURVE_LINEAR,
+                                 scene_core::SC_HUE_SHORTEST,
+                                 0};
+            assert(fade.start(request, 1) == SC_OK);
+            const auto t = std::chrono::duration_cast<std::chrono::milliseconds>(
+                               std::chrono::steady_clock::now().time_since_epoch())
+                               .count();
+            fade.tick(t + 10);
+            assert(fade.delay() > 0 && fade.delay() <= 20);
+            fade.tick(t + 150);
+            assert(lights.red == 255 && fade.delay() > 700);
+        }
         audio.outputRate = 24000;
         ModPlatform platform{};
         platform.startAudioWorker = [](void (*run)(void*), void* argument) {
@@ -262,6 +303,8 @@ int main(int argc, char** argv) {
         test.fireTimer();
         assert(scene.snapshot().emotion == Emotion::happy && lights.red == 255);
         assert(scene.snapshot().hand.key() == "applause");
+        const auto base = scene.snapshot(false);
+        assert(base.emotion == Emotion::neutral && base.hand.key().empty());
         assert(text() == "marker");
         for (unsigned i = 0; i < 500 && text() == "marker"; ++i) {
             std::this_thread::sleep_for(std::chrono::milliseconds(1));

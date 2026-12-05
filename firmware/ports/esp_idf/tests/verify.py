@@ -38,6 +38,17 @@ CASES = {
         "../../core/scene/scene.c",
         "../../core/scene/tests/scene_test.c",
     ],
+    "sdk-scope-value": [
+        "-Wno-attributes",
+        "-I../../sdk/core/include",
+        "../../sdk/tests/scope_value.cpp",
+    ],
+    "sdk-scene-builder": [
+        "-std=c++20",
+        "-Wno-attributes",
+        "-I../../sdk/core/include",
+        "../../sdk/tests/scene.cpp",
+    ],
     "scservo-calibration-example": [
         "-Wno-attributes",
         "-Wno-missing-field-initializers",

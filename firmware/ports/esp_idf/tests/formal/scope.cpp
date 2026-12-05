@@ -37,6 +37,42 @@ Result<Lease*> openSecond() {
     return acquired;
 }
 
+struct ValueLease {
+    Lease* state{};
+    void close() {
+        Lease::release(state);
+        state = nullptr;
+    }
+};
+
+void verifyValueAcquire() {
+    ModScope<2> transaction;
+    ValueLease firstSlot, secondSlot;
+    Lease firstState, secondState;
+    auto open = [](Lease& resource) {
+        auto acquired = resource.open();
+        return Result<ValueLease>::ok({acquired.value()});
+    };
+    assert(transaction.acquire(firstSlot, [&] { return open(firstState); }).isOk());
+    auto acquired = transaction.acquire(secondSlot, [&] {
+        auto opened = open(secondState);
+#ifdef CHECK_LATE_ACQUIRE
+        if (nondet_uint() == 0)
+            transaction.close();
+#endif
+        return opened;
+    });
+    if (acquired.isOk()) {
+        assert(firstState.live && secondState.live);
+    } else {
+        assert(!firstState.live && !secondState.live && acquired.error() == SC_UNAVAILABLE);
+    }
+    transaction.close();
+    transaction.close();
+    assert(!firstSlot.state && !secondSlot.state);
+    assert(!firstState.live && !secondState.live && firstState.releases == 1 && secondState.releases == 1);
+}
+
 int main() {
     Lease first;
     auto initial = scope.acquire([&] { return first.open(); }, Lease::release);
@@ -61,4 +97,5 @@ int main() {
     scope.close();
     assert(!first.live && first.releases == 1);
     assert(!second.live && second.releases == second.opens);
+    verifyValueAcquire();
 }

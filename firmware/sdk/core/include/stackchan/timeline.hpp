@@ -1,13 +1,12 @@
 #pragma once
+#include "stackchan/curve.hpp"
 #include "stackchan/timeline_abi.h"
 namespace stackchan {
 struct WidgetHandle {
     uint32_t session{};
     uint16_t id{};
 };
-// Keep the public curve type the same width as sc_timeline_step::curve.
-// NOLINTNEXTLINE(performance-enum-size)
-enum class TimelineCurve : uint16_t { linear = SC_TIMELINE_LINEAR, quadEaseOut = SC_TIMELINE_QUAD_OUT };
+using TimelineCurve = Curve;
 struct TimelineStart {
     bool specified{};
     int32_t value{};
@@ -16,7 +15,7 @@ struct TimelineStart {
 };
 struct TimelineStep {
     uint16_t lane, offsetMs, durationMs;
-    TimelineCurve curve;
+    TimelineCurve curve = TimelineCurve::linear;
     int32_t target;
     TimelineStart start{};
 };
@@ -36,7 +35,18 @@ struct TimelineHandle {
                 starts.mask |= 1u << i;
                 starts.values[i] = s.start.value;
             }
-            packet.plan.steps[i] = {s.lane, s.offsetMs, s.durationMs, uint16_t(s.curve), s.target};
+            uint16_t curve;
+            switch (s.curve) {
+            case Curve::linear:
+                curve = SC_TIMELINE_LINEAR;
+                break;
+            case Curve::quadEaseOut:
+                curve = SC_TIMELINE_QUAD_OUT;
+                break;
+            default:
+                return Status::err(SC_INVALID);
+            }
+            packet.plan.steps[i] = {s.lane, s.offsetMs, s.durationMs, curve, s.target};
         }
         uint32_t bytes = offsetof(sc_timeline_plan, steps) + count * sizeof(sc_timeline_step);
         if (starts.mask) {

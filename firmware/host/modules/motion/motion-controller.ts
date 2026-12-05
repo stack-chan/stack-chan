@@ -147,25 +147,21 @@ export class MotionController {
   withTemporaryTorque(
     move: (setPose: WriteMotionPose, done: MotionCompletion, assertCurrent: () => void) => void,
     callback: MotionCompletion,
-    options?: { readonly reportSuperseded?: boolean },
   ): void {
-    const supersededError = () =>
-      options?.reportSuperseded ? new MotionOwnershipLost('Temporary motion was superseded') : undefined
     if (this.#temporaryMotion || this.#gaze.isMoving || this.#closingGazeDriver) {
-      callback(options?.reportSuperseded ? new MotionBusy('Motion is already owned') : undefined)
+      callback(new MotionBusy('Motion is already owned'))
       return
     }
     const driver = this.#driver
     const owner: TemporaryMotion = { driver, superseded: false }
     this.#temporaryMotion = owner
-    const blockedError = () =>
-      owner.superseded
-        ? new MotionOwnershipLost('Temporary motion was superseded')
-        : new MotionTorqueCanceled('Temporary motion was canceled for shutdown')
-    const blocked = () => owner.superseded || owner.shutdownRequested
+    const interruption = () => {
+      if (owner.superseded) return new MotionOwnershipLost('Temporary motion was superseded')
+      if (owner.shutdownRequested) return new MotionTorqueCanceled('Temporary motion was canceled for shutdown')
+    }
     const finish: MotionCompletion = (motionError) => {
       if (owner.releaseCallbacks) return
-      if (owner.superseded) motionError ??= supersededError()
+      motionError ??= interruption()
       owner.superseded = true
       const callbacks: NonNullable<TemporaryMotion['releaseCallbacks']> = []
       owner.releaseCallbacks = callbacks
@@ -191,20 +187,24 @@ export class MotionController {
       restore()
     }
     const setPose: WriteMotionPose = (pose, time, done) => {
-      if (blocked()) done(options?.reportSuperseded ? blockedError() : undefined)
-      else if (options?.reportSuperseded) {
-        const reportCompletion: MotionCompletion = (error) => done(error ?? (blocked() ? blockedError() : undefined))
-        driver.applyRotation(pose.rotation, time, reportCompletion)
-      } else driver.applyRotation(pose.rotation, time, done)
+      const error = interruption()
+      if (error) {
+        done(error)
+        return
+      }
+      const complete: MotionCompletion = (cause) => done(cause ?? interruption())
+      driver.applyRotation(pose.rotation, time, complete)
     }
     const begin: MotionCompletion = (error) => {
-      if (error != null || blocked()) {
-        finish(error ?? (options?.reportSuperseded ? blockedError() : undefined))
+      const failure = error ?? interruption()
+      if (failure != null) {
+        finish(failure)
         return
       }
       try {
         move(setPose, finish, () => {
-          if (blocked()) throw blockedError()
+          const error = interruption()
+          if (error) throw error
         })
       } catch (moveError) {
         finish(moveError)

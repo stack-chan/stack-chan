@@ -122,12 +122,10 @@ function acquireNeck(withTemporaryTorque: RuntimeScenePorts['withTemporaryTorque
         })
       },
       (error) => {
-        if (!ready)
-          reject(error == null || error instanceof MotionBusy ? new SceneOutputBusy() : sceneMotionError(error))
-        else if (error == null) resolveClosed()
+        if (!ready) reject(error instanceof MotionBusy ? new SceneOutputBusy() : sceneMotionError(error))
+        else if (error == null || (finish === undefined && error instanceof MotionTorqueCanceled)) resolveClosed()
         else rejectClosed(error)
       },
-      { reportSuperseded: true },
     )
   })
 }

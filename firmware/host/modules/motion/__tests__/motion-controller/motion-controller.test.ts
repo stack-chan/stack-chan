@@ -1,9 +1,11 @@
 import {
+  MotionBusy,
   type MotionCompletion,
   MotionController,
   type MotionDriver,
   MotionOwnershipLost,
   type MotionResultCallback,
+  MotionTorqueCanceled,
   motionDurationSecondsToCentiseconds,
   motionDurationSecondsToMilliseconds,
 } from 'motion-controller'
@@ -83,11 +85,13 @@ async function testTemporaryTorqueRelease(pose: Pose) {
   })
   const finishRelease = await released
   let moves = 0
-  await withTemporaryTorque(controller, async () => {
+  const busy = await withTemporaryTorque(controller, async () => {
     moves++
-  })
+  }).catch((error) => error)
+  equal(busy instanceof MotionBusy, true, 'A second temporary move reports busy during torque release')
   equal(moves, 0, 'A second temporary move must wait for torque release')
-  await update?.(pose)
+  const stale = await update?.(pose).catch((error) => error)
+  equal(stale instanceof MotionOwnershipLost, true, 'A released move cannot apply another pose')
   controller.lookAt([0, 2, 0])
   controller.lookAway()
   equal(driver.appliedRotation, null, 'Old pose callbacks and gaze must stay idle during release')
@@ -97,9 +101,10 @@ async function testTemporaryTorqueRelease(pose: Pose) {
   equal(driver.torqueStates.join(','), 'true,false', 'Explicit torque-on must follow the pending torque-off')
   finishRelease()
   const finishRestore = await restored
-  await withTemporaryTorque(controller, async () => {
+  const restoring = await withTemporaryTorque(controller, async () => {
     moves++
-  })
+  }).catch((error) => error)
+  equal(restoring instanceof MotionBusy, true)
   equal(moves, 0, 'Motion stays exclusive until explicit torque restore is acknowledged')
   finishRestore()
   await moving
@@ -121,11 +126,11 @@ async function testSupersededTorqueAcquisition(pose: Pose) {
   let moves = 0
   const temporary = withTemporaryTorque(controller, async () => {
     moves++
-  })
+  }).catch((error) => error)
   const finishEnable = await enabled
   await waitForCompletion((callback) => controller.setPose(pose, undefined, callback))
   finishEnable()
-  await temporary
+  equal((await temporary) instanceof MotionOwnershipLost, true, 'Superseded acquisition reports lost ownership')
   equal(moves, 0, 'A pose that supersedes acquisition must skip the temporary move')
   equal(driver.torqueStates.join(','), 'true,false', 'Superseded acquisition must release its hold')
 
@@ -169,13 +174,13 @@ async function testCloseBeforeTemporaryMotion() {
   const move = async () => {
     moves++
   }
-  await withTemporaryTorque(controller, move)
+  equal((await withTemporaryTorque(controller, move).catch((error) => error)) instanceof MotionBusy, true)
   equal(moves, 0, 'Temporary motion must wait for a closed gaze enable')
 
   const released = deferTorque(driver, false)
   finishEnable()
   const finishRelease = await released
-  await withTemporaryTorque(controller, move)
+  equal((await withTemporaryTorque(controller, move).catch((error) => error)) instanceof MotionBusy, true)
   equal(moves, 0, 'Temporary motion must wait for the gaze torque-off acknowledgment')
   finishRelease()
   await withTemporaryTorque(controller, move)
@@ -195,7 +200,7 @@ async function testCloseDuringGazeSettle() {
   const move = async () => {
     moves++
   }
-  await withTemporaryTorque(controller, move)
+  equal((await withTemporaryTorque(controller, move).catch((error) => error)) instanceof MotionBusy, true)
   equal(moves, 0, 'Temporary motion must wait for the torque-off sent while settling')
   finishRelease()
   await withTemporaryTorque(controller, move)
@@ -320,30 +325,20 @@ async function runTest() {
   equal(nextDriver.appliedTime, 0.25, 'setPose should pass motion time to the active driver')
 
   const newerPose: Pose = { ...pose, rotation: { y: 0, p: 0.3, r: 0 } }
-  await withTemporaryTorque(controller, async (setPose) => {
+  const lost = await withTemporaryTorque(controller, async (setPose) => {
     await setPose(pose)
     await waitForCompletion((callback) => controller.setPose(newerPose, undefined, callback))
     await setPose(pose)
-  })
-  equal(nextDriver.appliedRotation, newerPose.rotation, 'A newer pose supersedes the temporary motion and its restore')
-  let rejected: unknown
-  await waitForCompletion((closed) =>
-    controller.withTemporaryTorque(
-      (apply, finish) => {
-        void (async () => {
-          await waitForCompletion((done) => apply(pose, 0.15, done))
-          await waitForCompletion((done) => controller.setPose(newerPose, undefined, done))
-          rejected = await waitForCompletion((done) => apply(pose, 0.15, done)).catch((error) => error)
-          finish()
-        })().catch(finish)
-      },
-      closed,
-      { reportSuperseded: true },
-    ),
-  )
-  if (!(rejected instanceof MotionOwnershipLost)) throw new Error('Scene-owned motion must observe loss of ownership')
-  equal(rejected.code, 'motion-ownership-lost')
-  equal(nextDriver.appliedRotation, newerPose.rotation, 'Rejected scene writes leave the foreign pose intact')
+  }).catch((error) => error)
+  if (!(lost instanceof MotionOwnershipLost)) throw new Error('A superseded temporary move must report lost ownership')
+  equal(lost.code, 'motion-ownership-lost')
+  equal(nextDriver.appliedRotation, newerPose.rotation, 'Rejected temporary writes leave the new pose intact')
+
+  const canceled = await withTemporaryTorque(controller, async () => {
+    controller.cancelTorqueRestore()
+  }).catch((error) => error)
+  equal(canceled instanceof MotionTorqueCanceled, true, 'Shutdown must cancel even a move with no further writes')
+  equal(nextDriver.torqueStates.at(-1), false, 'Shutdown must release torque')
   await testTemporaryTorqueRelease(pose)
   await testSupersededTorqueAcquisition(newerPose)
   await testCloseBeforeDriverReplacement()

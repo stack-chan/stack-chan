@@ -189,7 +189,7 @@ export class StackchanRuntimeContext implements StackchanContext {
         this.#sceneRuntime = create({
           getOverlayPort: () => this.#uiRuntime.ui,
           openSceneExpression: () => this.#uiRuntime.openSceneExpression(),
-          withTemporaryTorque: (move, done, options) => this.#motionController.withTemporaryTorque(move, done, options),
+          withTemporaryTorque: (move, done) => this.#motionController.withTemporaryTorque(move, done),
         })
       }
       return this.#sceneRuntime.create(source)
@@ -547,7 +547,6 @@ export class StackchanRuntimeContext implements StackchanContext {
               }
             },
             (cause) => resolve(cause == null ? ok(undefined) : err(motionError(cause))),
-            { reportSuperseded: true },
           )
         })
       },

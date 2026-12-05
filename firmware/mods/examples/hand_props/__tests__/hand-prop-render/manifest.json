@@ -1,5 +1,8 @@
 {
-  "include": ["../../../../../host/modules/ui/manifest.json", "../../manifest.sprites.json"],
+  "include": [
+    "../../../../../host/modules/ui/manifest.json",
+    "../../manifest.sprites.json"
+  ],
   "modules": {
     "main": "./main",
     "app-behavior": "../../../../../host/app/default-behavior/__tests__/face-init/app-behavior-stub",

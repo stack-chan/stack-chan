@@ -9,10 +9,10 @@ const setup: ModSetup = (context, _options, scope) => {
   let server: HttpListener | undefined
 
   function stop() {
-    const current = server
-    server = undefined
-    const closed = current?.close()
-    if (closed && !closed.ok) trace(closed.error.message + '\n')
+    if (!server) return
+    const closed = server.close()
+    if (!closed.ok) trace(closed.error.message + '\n')
+    else server = undefined
   }
 
   function start() {

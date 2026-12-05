@@ -95,6 +95,7 @@ export function createConversationPipeline(options: PipelineOptions, onClosed?: 
         requireActive(scope.signal)
         await applyMute(muted)
         requireActive(scope.signal)
+        if (closeTask) throw voiceError('cancelled', 'conversation closed during startup')
         started = true
       })
       .catch(async (error) => {

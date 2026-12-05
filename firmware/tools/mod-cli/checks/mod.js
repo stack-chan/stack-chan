@@ -169,7 +169,8 @@ async function conversationTest(host) {
     },
   }
   const runtime = {
-    async acquire() {
+    async acquire(_mic, _speaker, _media, { onLevel }) {
+      assert(onLevel === undefined, '03 started unused volume polling')
       return { ...lease, close: async () => {} }
     },
   }

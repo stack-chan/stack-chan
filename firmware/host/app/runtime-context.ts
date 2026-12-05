@@ -720,8 +720,9 @@ export class StackchanRuntimeContext implements StackchanContext {
       },
       LiveConversation: {
         start: (options) =>
-          start(options, (provider, microphone, speaker) =>
-            voice().getLiveConversation(microphone, speaker)?.create(provider),
+          start(
+            { ...options, mediaBudget: options.mediaBudget ?? { maxBufferedBytes: 128 * 1024, maxBufferedMs: 1000 } },
+            (provider, microphone, speaker) => voice().getLiveConversation(microphone, speaker)?.create(provider),
           ),
       },
       say: (text, volume) => this.audio.say(text, volume),

@@ -40,11 +40,13 @@ export async function openModConversation(
     const pipeline = createConversationPipeline(
       {
         ...options,
-        onEvent(event) {
-          if (closing || isContextClosed()) return
-          if (event.type === 'error' && event.fatal) closing = true
-          options.onEvent?.(event)
-        },
+        onEvent:
+          options.onEvent &&
+          ((event) => {
+            if (closing || isContextClosed()) return
+            if (event.type === 'error' && event.fatal) closing = true
+            options.onEvent?.(event)
+          }),
       },
       () => {
         closing = true

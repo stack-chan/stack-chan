@@ -3,7 +3,7 @@ export class LiveSession {
     createConversation,
     createPipeline,
     networkReady,
-    acquireLowLatency,
+    openRealtimePerformance,
     settings,
     reactions,
     onState,
@@ -13,7 +13,7 @@ export class LiveSession {
       createConversation,
       createPipeline,
       networkReady,
-      acquireLowLatency,
+      openRealtimePerformance,
       settings,
       reactions,
       onState,
@@ -52,7 +52,7 @@ export class LiveSession {
       const ready = await this.networkReady
       if (entry.cancelled || this.active !== entry) return false
       if (ready?.status !== 'connected') throw new Error('network unavailable')
-      entry.radio = this.acquireLowLatency()
+      entry.performance = this.openRealtimePerformance()
       const conversation = this.createConversation({
         apiKey: this.settings.apiKey,
         model: this.settings.model,
@@ -87,6 +87,11 @@ export class LiveSession {
       entry.pipeline.setVolume(this.settings.volume ?? 0.1)
       await entry.pipeline.start()
       if (entry.cancelled || this.active !== entry) return false
+      try {
+        entry.performance?.connected?.()
+      } catch {
+        trace('[openai-live] realtime UI scheduling failed\n')
+      }
       entry.connected = true
       this.onState('connected', entry.standby)
       return true
@@ -122,7 +127,7 @@ export class LiveSession {
     } finally {
       await motion
       try {
-        entry.radio?.close()
+        entry.performance?.close()
       } catch {
         entry.failure = 'error'
       }

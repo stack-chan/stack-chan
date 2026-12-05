@@ -95,7 +95,7 @@ test('generated singScore helper calls robot.audio.sing and surfaces provider fa
     audio: {
       sing: async (koe) => {
         received = koe
-        return { success: true, value: koe }
+        return { ok: true, value: koe }
       },
     },
   }
@@ -103,8 +103,17 @@ test('generated singScore helper calls robot.audio.sing and surfaces provider fa
   await evaluateModule(source).onContextCreated(robot)
   assert.equal(received, '#C4,500ki#R,250')
 
-  const unavailable = { audio: { sing: async () => ({ success: false, reason: 'singing unavailable' }) } }
+  const unavailable = { audio: { sing: async () => ({ ok: false, error: { message: 'singing unavailable' } }) } }
   await assert.rejects(evaluateModule(source).onContextCreated(unavailable), /singing unavailable/)
+})
+
+test('generated torque command surfaces a MOD-visible error result', async () => {
+  const generator = { forBlock: {} }
+  registerStackchanBlocks({ defineBlocksWithJsonArray() {} }, generator, { NONE: 0 })
+  const body = generator.forBlock.stackchan_set_torque({ getFieldValue: () => 'true' })
+  const behavior = evaluateModule(assembleModSource(body))
+  const motion = { setTorque: async () => ({ ok: false, error: { message: 'servo unavailable' } }) }
+  await assert.rejects(behavior.onContextCreated({ motion }), /servo unavailable/)
 })
 
 test('singing blocks compile a typed score into tempo-exact koe notation', () => {
@@ -131,7 +140,7 @@ test('singing blocks compile a typed score into tempo-exact koe notation', () =>
 
   assert.equal(
     generator.forBlock.stackchan_sing(song),
-    "await robot.audio.sing('#C4,500ki#C+4,250ra#G4,1000a#R,250')\n"
+    "await requireCommand(robot.audio.sing('#C4,500ki#C+4,250ra#G4,1000a#R,250'))\n"
   )
   const legacyParent = { type: 'stackchan_sing' }
   assert.equal(generator.forBlock.stackchan_song_note({ getParent: () => legacyParent }), '')
@@ -620,10 +629,10 @@ test('assembleModSource emits valid JavaScript for the new event blocks', () => 
   // on_drawer_button / set_pose / light_blink / drawer_control
   const body =
     "onButton(robot, 'a', 'release', (event) => {\n  void (async () => {\n    robot.face.setEmotion(Emotion.HAPPY)\n  })().catch((error) => trace('button a handler failed: ' + error + '\\n'))\n})\n" +
-    "onImu(robot, 'shake', (event) => {\n  void (async () => {\n    await robot.audio.say(String('わっ'))\n  })().catch((error) => trace('imu handler failed: ' + error + '\\n'))\n})\n" +
+    "onImu(robot, 'shake', (event) => {\n  void (async () => {\n    await requireCommand(robot.audio.say(String('わっ')))\n  })().catch((error) => trace('imu handler failed: ' + error + '\\n'))\n})\n" +
     "onHeadTouch(robot, 'petting', (event) => {\n  void (async () => {\n    robot.ui.toggleDrawer()\n  })().catch((error) => trace('head touch handler failed: ' + error + '\\n'))\n})\n" +
     "robot.ui.drawer?.addDrawerButton({ key: 'k', label: 'ボタン', callback: () => {\n  void (async () => {\n    robot.ui.showFace()\n  })().catch((error) => trace('drawer handler failed: ' + error + '\\n'))\n} })\n" +
-    'await robot.motion.setPose({ rotation: { p: (30 * Math.PI) / 180, y: (-45 * Math.PI) / 180, r: 0 } }, 0.5)\n' +
+    'await requireCommand(robot.motion.setPose({ rotation: { p: (30 * Math.PI) / 180, y: (-45 * Math.PI) / 180, r: 0 } }, 0.5))\n' +
     "robot.lighting.lightBlink('a', ...hexToRgb('#ff4040'), 250)\n"
   const source = assembleModSource(body)
   assert.match(source, /function onButton/)

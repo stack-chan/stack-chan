@@ -1,3 +1,4 @@
+import { checkModHostApi } from './mod-host-api.mjs'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
@@ -66,6 +67,8 @@ test('buildModArchive compiles a mod to a valid XS archive via wasm mcrun', asyn
   assert.ok(archive instanceof Uint8Array)
   assert.ok(archive.length > 100, `archive too small: ${archive.length}`)
   assert.ok(isXsArchive(archive), 'archive must start with XS_A atom')
+  assert.equal(checkModHostApi(archive, 5).compatible, true)
+  assert.equal(checkModHostApi(archive, 4).compatible, false)
   const version = xsArchiveVersion(archive)
   assert.deepEqual(version, profileFor('m5stackchan-cores3').xsArchiveVersion)
   assert.equal(inspectDeploymentCompatibility('simulator', {

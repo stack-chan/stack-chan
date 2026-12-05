@@ -91,10 +91,10 @@ export function onContextCreated(robot) {
 
         try {
           const result = await robot.audio.say(message)
-          if (result.success) {
+          if (result.ok) {
             return `Robot said: "${result.value}"`
           }
-          return `Error speaking message: ${result.reason}`
+          return `Error speaking message: ${result.error.message}`
         } catch (error) {
           return `Error speaking message: ${error}`
         }

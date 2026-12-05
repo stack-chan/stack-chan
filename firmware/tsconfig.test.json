@@ -11,6 +11,7 @@
     "module": "NodeNext",
     "moduleResolution": "NodeNext",
     "paths": {
+      "mod-host-api": ["./host/app/mod-host-api.d.ts"],
       "Resource": ["./host/modules/audio/__tests__/stackchan-voice-device/resource-stub.ts"],
       "stackchanvoice": ["./typings/stackchanvoice.d.ts"],
       "headers": ["./node_modules/@moddable/typings/web/headers.d.ts"],

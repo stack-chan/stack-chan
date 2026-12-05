@@ -279,9 +279,11 @@ test('Drawer presets preserve arbitrary saved volume and recover from mute witho
         writes++
       },
     },
-    drawer: {
-      addDrawerButton(value) {
-        button = value
+    ui: {
+      drawer: {
+        addDrawerButton(value) {
+          button = value
+        },
       },
     },
     i18n: {

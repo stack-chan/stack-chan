@@ -1,4 +1,5 @@
 import { Emotion } from 'face-state'
+import { ok } from 'stackchan-result'
 
 const INPUT_TRANSCRIPT = 'session.input_transcript.delta'
 const OUTPUT_TRANSCRIPT = 'session.output_transcript.delta'
@@ -72,15 +73,21 @@ export function createDecisionsReactions(robot, wait) {
     const rotation = { ...body.rotation }
     const current = generation
     lastNodAt = Date.now()
-    await motion.withTemporaryTorque(async (setPose) => {
-      if (current !== generation) return
+    return motion.withTemporaryTorque(async (setPose) => {
+      if (current !== generation) return ok(undefined)
+      let forward
+      let restore
       try {
-        await setPose({ position, rotation: { ...rotation, p: rotation.p + NOD_PITCH_RADIANS } }, NOD_STEP_MS / 1000)
-        await wait(NOD_STEP_MS)
+        forward = await setPose(
+          { position, rotation: { ...rotation, p: rotation.p + NOD_PITCH_RADIANS } },
+          NOD_STEP_MS / 1000,
+        )
+        if (forward.ok) await wait(NOD_STEP_MS)
       } finally {
-        await setPose({ position, rotation }, NOD_STEP_MS / 1000)
-        await wait(NOD_STEP_MS)
+        restore = await setPose({ position, rotation }, NOD_STEP_MS / 1000)
+        if (restore.ok) await wait(NOD_STEP_MS)
       }
+      return forward.ok ? restore : forward
     })
   }
 

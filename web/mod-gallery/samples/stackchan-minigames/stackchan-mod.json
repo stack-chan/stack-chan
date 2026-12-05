@@ -14,12 +14,5 @@
   },
   "entrypoints": ["miniapp"],
   "targets": ["m5stackchan-cores3", "simulator"],
-  "capabilities": [],
-  "artifacts": [
-    {
-      "format": "xsa",
-      "path": "stackchan-minigames.xsa",
-      "target": "m5stackchan-cores3"
-    }
-  ]
+  "capabilities": []
 }

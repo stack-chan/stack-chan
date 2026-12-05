@@ -17,12 +17,5 @@
     "entrypoint": "mod/mod.js"
   },
   "targets": ["m5stackchan-cores3"],
-  "capabilities": ["audio.usb", "conversation.remote", "input.headTouch", "ui.approval"],
-  "artifacts": [
-    {
-      "format": "xsa",
-      "path": "codex-voice.xsa",
-      "target": "m5stackchan-cores3"
-    }
-  ]
+  "capabilities": ["audio.usb", "conversation.remote", "input.headTouch", "ui.approval"]
 }

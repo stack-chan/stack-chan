@@ -835,7 +835,33 @@ static void test_velocity_stops_at_scene_or_segment_end(void) {
     }
 }
 
+static void test_admission_multi_replace_and_reset(void) {
+    struct sc_scene_engine eng;
+    struct sc_scene_step_out out;
+    struct sc_scene_desc a = make_desc(1u, SC_RES_NECK, 100u, SC_LANE_ACTIVITY, SC_POLICY_REPLACE);
+    struct sc_scene_desc b = make_desc(1u, SC_RES_LIGHT, 100u, SC_LANE_ACTIVITY, SC_POLICY_REPLACE);
+    struct sc_scene_desc both =
+        make_desc(1u, SC_RES_NECK | SC_RES_LIGHT, 100u, SC_LANE_ACTIVITY, SC_POLICY_REJECT);
+    sc_scene_init(&eng);
+    assert(sc_scene_can_start(&eng, &a));
+    uint32_t ai = sc_scene_start(&eng, &a, 0);
+    uint32_t bi = sc_scene_start(&eng, &b, 0);
+    assert(ai && bi && !sc_scene_can_start(&eng, &both));
+    both.policy = SC_POLICY_REPLACE;
+    assert(sc_scene_can_start(&eng, &both));
+    assert(sc_scene_start(&eng, &both, 0));
+    sc_scene_step(&eng, 0, &out);
+    assert(out.ended_count == 2);
+    assert(out.ended[0].scene_id == ai && out.ended[0].reason == SC_SCENE_END_REPLACED);
+    assert(out.ended[1].scene_id == bi && out.ended[1].reason == SC_SCENE_END_REPLACED);
+    assert(sc_scene_cancel_owner(&eng, 1u) == 1u);
+    sc_scene_reset(&eng);
+    sc_scene_step(&eng, 0, &out);
+    assert(out.ended_count == 0 && sc_scene_can_start(&eng, &both));
+}
+
 int main(void) {
+    test_admission_multi_replace_and_reset();
     test_position_boundary_is_independent_of_sampling();
     test_velocity_stops_at_scene_or_segment_end();
     test_validation();

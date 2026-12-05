@@ -3,6 +3,7 @@
 #include "stackchan/scene_event.hpp"
 
 namespace stackchan {
+// In code that also includes the C engine, qualify these as stackchan::SC_RES_*.
 inline constexpr uint32_t SC_RES_NECK = SC_SCENE_WIRE_NECK;
 inline constexpr uint32_t SC_RES_EXPRESSION = SC_SCENE_WIRE_EXPRESSION;
 inline constexpr uint32_t SC_RES_HANDS = SC_SCENE_WIRE_HANDS;
@@ -68,7 +69,9 @@ class SceneDesc {
 
     Status cue(uint32_t mask, SceneEventKind kind, uint32_t offsetMs, int32_t tag, Text key = {}) {
         if (!has(mask) || !startsWithin(offsetMs) || key.size >= SC_SCENE_ASSET_KEY ||
-            (key.size && !key.data))
+            (key.size && !key.data) ||
+            (!key.size && (kind == SceneEventKind::hand || kind == SceneEventKind::prop ||
+                           kind == SceneEventKind::effect)))
             return Status::err(SC_INVALID);
         for (uint32_t i = 0; i < key.size; ++i)
             if (!key.data[i])
@@ -102,6 +105,17 @@ class SceneDesc {
             return Status::err(SC_INVALID);
         if (native_.segment_count == SC_SCENE_WIRE_SEGMENTS)
             return Status::err(SC_LIMIT);
+        for (unsigned i = native_.segment_count; i != 0; --i) {
+            const auto& prev = native_.segments[i - 1];
+            if (prev.track != uint16_t(step.axis))
+                continue;
+            const auto end = uint64_t(prev.offset_ms) + prev.duration_ms;
+            if (step.offsetMs < end ||
+                (!prev.duration_ms &&
+                 (prev.mode == uint8_t(SceneTrackMode::velocity) || step.offsetMs == end)))
+                return Status::err(SC_INVALID);
+            break;
+        }
         native_.segments[native_.segment_count++] = {step.offsetMs,      step.durationMs,
                                                      step.value,         uint16_t(step.axis),
                                                      uint8_t(step.mode), uint8_t(step.curve)};
@@ -131,6 +145,8 @@ class SceneDesc {
             uint8_t(step.pattern) > uint8_t(SceneLightPattern::fade) ||
             uint16_t(step.curve) > uint16_t(Curve::native) ||
             uint8_t(step.hueMode) > uint8_t(SceneHueMode::direct))
+            return Status::err(SC_INVALID);
+        if (native_.light_count && step.offsetMs < native_.lights[native_.light_count - 1].offset_ms)
             return Status::err(SC_INVALID);
         if (native_.light_count == SC_SCENE_WIRE_LIGHTS)
             return Status::err(SC_LIMIT);

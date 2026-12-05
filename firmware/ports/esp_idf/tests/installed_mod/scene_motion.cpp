@@ -208,6 +208,24 @@ void sceneCallbackContract(StackchanContext& context) {
         assert(end && end->id == request.id && end->kind == SC_SCENE_COMPLETED);
         assert(!scene.next());
     }
+    {
+        InstalledScene scene(context);
+        sc_scene_start request{};
+        request.duration_ms = 1000;
+        request.event_count = 2;
+        request.events[0] = {0, 11, SC_SCENE_MARKER, 0, {}};
+        request.events[1] = {0, 22, SC_SCENE_MARKER, 0, {}};
+        assert(scene.start(request, 1) == SC_OK);
+        scene.tick(now() + 100);
+        const auto first = scene.next();
+        assert(first && first->id == request.id && first->tag == 11);
+        assert(scene.cancel(first->id, 1)); // Same operation as closing in the first callback.
+        assert(!scene.next());              // The other marker was queued before the callback.
+        scene.tick(now() + 200);
+        const auto end = scene.next();
+        assert(end && end->id == request.id && end->kind == SC_SCENE_CANCELLED);
+        assert(!scene.next());
+    }
     run(false);
     run(true);
 }

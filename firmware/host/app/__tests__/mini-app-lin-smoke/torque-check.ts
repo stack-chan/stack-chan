@@ -72,6 +72,10 @@ export async function checkTorqueShutdown(exerciseFailures = false) {
   if (exerciseFailures) {
     await checkOperationFailures()
     await checkCanceledRestore()
+    await checkSceneShutdown(false, false)
+    await checkSceneShutdown(false, true)
+    await checkSceneShutdown(true, false)
+    await checkSceneShutdown(true, true)
   }
 }
 
@@ -169,4 +173,77 @@ async function checkCanceledRestore() {
   assert(request.ok === false && request.error.code === 'motion-failed', 'canceled enable must report failure')
   assert((await closing).ok, 'pending restore must not block close')
   assert(calls.join() === 'true,false', 'the same acknowledged off must satisfy shutdown without restoring torque')
+}
+
+async function checkSceneShutdown(delayedEnable: boolean, rejectRelease: boolean) {
+  const calls: boolean[] = []
+  let moves = 0
+  let enabled: MotionCompletion | undefined
+  let released: MotionCompletion | undefined
+  let notifyEnable = () => {}
+  let notifyRelease = () => {}
+  const enabling = new Promise<void>((resolve) => {
+    notifyEnable = resolve
+  })
+  const releasing = new Promise<void>((resolve) => {
+    notifyRelease = resolve
+  })
+  const context = new StackchanRuntimeContext({
+    ui: { isFaceForeground: false, showFace() {} } as ConstructorParameters<typeof StackchanRuntimeContext>[0]['ui'],
+    speechPlayback: { stream() {} },
+    createVoiceRuntime() {
+      throw new Error('audio is unused')
+    },
+    driver: {
+      setTorque(on, callback) {
+        calls.push(on)
+        if (on) {
+          enabled = callback
+          notifyEnable()
+        } else {
+          released = callback
+          notifyRelease()
+        }
+      },
+      applyRotation(_rotation, _duration, done) {
+        moves++
+        done?.()
+      },
+      getRotation() {
+        throw new Error('gaze is unused')
+      },
+    },
+  })
+  const scene = context.scene.create({ neck: { yaw: 0.1, pitch: 0.2 } })
+  assert(scene.ok, 'create a neck scene in the real context')
+  const play = scene.value.play()
+  await enabling
+  if (!delayedEnable) {
+    enabled?.()
+    assert((await play).ok, 'scene must own its neck and have applied its first pose')
+  }
+
+  const closing = context.lifecycle.close()
+  if (delayedEnable) enabled?.()
+  await releasing
+  assert(calls.join() === 'true,false', 'shutdown requests exactly one OFF with no restore')
+  assert(moves === (delayedEnable ? 0 : 1), 'closing does not apply any new neck pose')
+  released?.(rejectRelease ? new Error('scene torque-off rejected') : undefined)
+  const result = await closing
+  if (rejectRelease) {
+    assert(
+      result.ok === false && result.error.message.includes('scene torque-off rejected'),
+      'real torque-off failure is visible',
+    )
+  } else {
+    assert(result.ok, 'intentional shutdown of a healthy scene is not ownership loss')
+  }
+  if (delayedEnable) {
+    const playback = await play
+    assert(
+      playback.ok === false && playback.error.kind === (rejectRelease ? 'output-failed' : 'closed'),
+      'pending playback reports closed or the actual off failure',
+    )
+  }
+  assert(calls.join() === 'true,false', 'finished shutdown did not retry OFF or turn torque back on')
 }

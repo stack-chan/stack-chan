@@ -212,3 +212,34 @@ test('StackchanRuntimeUI rejects out-of-range eye and mouth openness via domain-
   assert.throws(() => runtimeUI.setMouthOpen(1.2), /between 0 and 1/)
   assert.throws(() => runtimeUI.setMouthOpen(Number.POSITIVE_INFINITY), /between 0 and 1/)
 })
+
+test('scene expression overlays the latest base, and stale scene ownership cannot clear its replacement', async () => {
+  installAliases()
+  const { StackchanRuntimeUI } = await import('../runtime-ui.js')
+  const { ui, updates } = createFakeUI()
+  const runtimeUI = new StackchanRuntimeUI(ui, {
+    getContext: () => {
+      throw new Error('context not needed')
+    },
+    getPose: () => defaultPose,
+    getGazePoint: () => null,
+    isPaused: () => false,
+  })
+  runtimeUI.setEmotion(Emotion.ANGRY)
+  const first = runtimeUI.openSceneExpression()
+  first.set(Emotion.HAPPY)
+  assert.equal(updates.at(-1)?.emotion, Emotion.HAPPY)
+  runtimeUI.setEmotion(Emotion.SLEEPY)
+  runtimeUI.setMouthOpen(0.25)
+  runtimeUI.updateFace(30)
+  assert.equal(updates.at(-1)?.emotion, Emotion.HAPPY)
+  assert.equal(updates.at(-1)?.mouth, 0.25)
+  const second = runtimeUI.openSceneExpression()
+  second.set(Emotion.COLD)
+  first.set(Emotion.SAD)
+  first.close()
+  assert.equal(updates.at(-1)?.emotion, Emotion.COLD)
+  second.close()
+  assert.equal(updates.at(-1)?.emotion, Emotion.SLEEPY)
+  assert.equal(updates.at(-1)?.mouth, 0.25)
+})

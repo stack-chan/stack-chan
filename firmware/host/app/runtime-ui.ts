@@ -10,7 +10,14 @@ import type {
 } from 'capabilities'
 import { isMouthOpenRatio, isNormalizedGain } from 'domain-values'
 import { SpeechBalloon } from 'effects/speech-balloon'
-import type { Emotion, FaceEyeKey, FaceThemeKey } from 'face-state'
+import {
+  copyFaceState,
+  createFaceState,
+  type Emotion,
+  type FaceEyeKey,
+  type FaceState,
+  type FaceThemeKey,
+} from 'face-state'
 import type { Pose, Vector3 } from 'stackchan-util'
 
 type RuntimeUIPose = {
@@ -50,6 +57,8 @@ export class StackchanRuntimeUI {
   #drawerButtonStates = new Map<string, boolean>()
   #drawerRegistry: DrawerCapability
   #expression = new AvatarExpression()
+  #sceneExpression?: { emotion?: Emotion }
+  #sceneFaceState?: FaceState
   #faceMotionEnabled = true
   #faceMotionPauses = 0
   #options: RuntimeUIOptions
@@ -130,7 +139,7 @@ export class StackchanRuntimeUI {
     this.#ui = ui
     this.#ui.setFaceMotionEnabled?.(this.faceMotionAllowed)
     this.rebuildDrawerBindings()
-    this.#ui.update(0, this.#expression.faceState)
+    this.#ui.update(0, this.#presentedFace())
   }
 
   showBalloon(text: string, option: ShowBalloonOptions = {}) {
@@ -174,6 +183,35 @@ export class StackchanRuntimeUI {
     this.#expression.setEmotion(emotion)
   }
 
+  openSceneExpression() {
+    const previous = this.#sceneExpression
+    const owner: { emotion?: Emotion } = {}
+    this.#sceneExpression = owner
+    if (previous?.emotion !== undefined) this.updateFace(0, true)
+    return {
+      set: (emotion: Emotion | undefined) => {
+        if (this.#sceneExpression !== owner || owner.emotion === emotion) return
+        owner.emotion = emotion
+        this.updateFace(0, true)
+      },
+      close: () => {
+        if (this.#sceneExpression !== owner) return
+        this.#sceneExpression = undefined
+        if (owner.emotion !== undefined) this.updateFace(0, true)
+      },
+    }
+  }
+
+  #presentedFace(): FaceState {
+    const state = this.#expression.faceState
+    const emotion = this.#sceneExpression?.emotion
+    if (emotion === undefined) return state
+    this.#sceneFaceState ??= createFaceState()
+    copyFaceState(state, this.#sceneFaceState)
+    this.#sceneFaceState.emotion = emotion
+    return this.#sceneFaceState
+  }
+
   setEyeOpen(key: FaceEyeKey, value: number) {
     if (!isNormalizedGain(value)) {
       throw new Error('value must be between 0 and 1')
@@ -201,7 +239,7 @@ export class StackchanRuntimeUI {
       return
     }
 
-    this.#ui.update(interval, this.#expression.faceState)
+    this.#ui.update(interval, this.#presentedFace())
   }
 
   private addDrawerButton({ key, label, callback, kind, initialState, value, options, icon }: DrawerButtonSpec): void {

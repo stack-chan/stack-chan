@@ -1,0 +1,14 @@
+{
+  "include": [
+    "../../../ui/manifest.json",
+    "../../../testing/manifest.json",
+    "../../manifest.json"
+  ],
+  "modules": {
+    "main": "./scene-renderer.test",
+    "mod-kit": "../../../../app/mod-kit",
+    "scene-demo": "../../../../../mods/examples/scene/mod",
+    "motion-controller": "../../../motion/motion-controller",
+    "gaze-tracking-state": "../../../motion/internal/gaze-tracking-state"
+  }
+}

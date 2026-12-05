@@ -1,0 +1,6 @@
+{
+  "modules": {
+    "stackchan/scene": "./scene",
+    "scene-runtime": "./scene-runtime"
+  }
+}

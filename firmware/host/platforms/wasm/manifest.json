@@ -9,6 +9,7 @@
     "$(MODULES)/data/crc/manifest.json",
     "../../modules/ui/manifest_wasm.json",
     "../../modules/audio/manifest_wasm.json",
+    "../../modules/scene/manifest.json",
     "../../modules/motion/manifest_wasm.json",
     "../../modules/camera/manifest_wasm.json",
     "../../modules/connectivity/manifest_wasm.json",

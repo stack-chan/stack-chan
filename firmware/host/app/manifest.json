@@ -13,6 +13,7 @@
     "$(MODULES)/data/crc/manifest.json",
     "$(MODULES)/network/http/manifest.json",
     "$(MODDABLE)/modules/embedded/system/manifest.json",
+    "../modules/scene/manifest.json",
     "../modules/motion/manifest.json",
     "../modules/audio/manifest.json",
     "../modules/voice/manifest.json",

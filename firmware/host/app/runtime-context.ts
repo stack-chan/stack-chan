@@ -19,6 +19,7 @@ import type {
 import type { Emotion, FaceEyeKey, FaceThemeKey } from 'face-state'
 import { LocalPeerError, type LocalPeerSession } from 'local-peer-types'
 import { createI18nCapability } from 'localization'
+import Modules from 'modules'
 import { MotionController, type MotionControllerConstructorParam, MotionTorqueCanceled } from 'motion-controller'
 import { OwnedResources } from 'owned-resources'
 import { createRealtimePerformanceScope, type RealtimeQoSPort } from 'realtime-qos'
@@ -27,7 +28,9 @@ import { type RuntimeCameraConstructorParam, StackchanRuntimeCamera } from 'runt
 import { type RuntimeInputConstructorParam, StackchanRuntimeInput } from 'runtime-input'
 import { type RuntimeLightingConstructorParam, StackchanRuntimeLighting } from 'runtime-lighting'
 import { StackchanRuntimeUI } from 'runtime-ui'
+import type { createRuntimeScene } from 'scene-runtime'
 import { type ScreenChangeListener, ScreenKind } from 'screen-coordinator'
+import type { SceneFactory } from 'stackchan/scene'
 import { err, fromMaybe, fromPromise, ok, type Result } from 'stackchan-result'
 import { type Maybe, type Pose, type Vector3, waitForCompletion } from 'stackchan-util'
 import Timer from 'timer'
@@ -113,6 +116,7 @@ export class StackchanRuntimeContext implements StackchanContext {
   #localPeerSessions = new Set<LocalPeerSession>()
   #motionCapability: MotionCapability
   #motionController: MotionController
+  #sceneRuntime?: ReturnType<typeof createRuntimeScene>
   #paused: boolean
   #faceForeground: boolean
   #realtimePerformance?: ReturnType<typeof createRealtimePerformanceScope>
@@ -173,6 +177,23 @@ export class StackchanRuntimeContext implements StackchanContext {
 
   get motion(): MotionCapability {
     return this.#motionCapability
+  }
+
+  readonly scene: SceneFactory = {
+    create: (source) => {
+      if (this.#closed) return err({ kind: 'closed' })
+      if (!this.#sceneRuntime) {
+        const { createRuntimeScene: create } = Modules.importNow('scene-runtime', true) as {
+          createRuntimeScene: typeof createRuntimeScene
+        }
+        this.#sceneRuntime = create({
+          getOverlayPort: () => this.#uiRuntime.ui,
+          openSceneExpression: () => this.#uiRuntime.openSceneExpression(),
+          withTemporaryTorque: (move, done) => this.#motionController.withTemporaryTorque(move, done),
+        })
+      }
+      return this.#sceneRuntime.create(source)
+    },
   }
 
   get audio(): AudioCapability {
@@ -526,7 +547,6 @@ export class StackchanRuntimeContext implements StackchanContext {
               }
             },
             (cause) => resolve(cause == null ? ok(undefined) : err(motionError(cause))),
-            { reportSuperseded: true },
           )
         })
       },
@@ -857,6 +877,15 @@ export class StackchanRuntimeContext implements StackchanContext {
     try {
       ;(this.#uiRuntime.ui as HostControllerUI).exitMiniApp?.()
       this.#uiRuntime.ui.showFace()
+    } catch (error) {
+      rememberCloseError(error)
+    }
+    try {
+      const result = await this.#sceneRuntime?.close()
+      if (result?.ok === false) {
+        const error = result.error
+        rememberCloseError(error.kind === 'output-failed' ? error.cause : new Error(error.kind))
+      }
     } catch (error) {
       rememberCloseError(error)
     }

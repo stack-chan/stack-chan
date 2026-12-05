@@ -1,5 +1,11 @@
 import { readFile } from 'node:fs/promises'
 import { createCanvas, loadImage } from '@napi-rs/canvas'
+import {
+  DIRECTIONS,
+  handAtlasCellSize,
+  SHAPES,
+  SIDES,
+} from '../../../../host/modules/ui/components/hands/tools/atlas-layout.mjs'
 
 export const SCREEN_WIDTH = 320
 export const SCREEN_HEIGHT = 240
@@ -9,10 +15,6 @@ export const OUTLINE = '#0000ff'
 export const FILL = '#ffff00'
 export const ACCENT = '#00ffff'
 
-const CELL = 88
-const SIDES = ['right', 'left']
-const SHAPES = ['fist', 'point', 'peace', 'open', 'side-open']
-const DIRECTIONS = ['up', 'up-right', 'right', 'down-right', 'down', 'down-left', 'left', 'up-left']
 const HAND_ASSETS = new URL('../../../../host/modules/ui/components/hands/assets/', import.meta.url)
 const markerRgb = [PRIMARY, SECONDARY, OUTLINE, FILL, ACCENT].map((color) => {
   const rgb = Number.parseInt(color.slice(1), 16)
@@ -151,6 +153,7 @@ function maskBounds(mask, col, row) {
 const [outer, inner] = await Promise.all(
   ['outer', 'inner'].map((layer) => openMask(new URL(`hands-${layer}-mask.png`, HAND_ASSETS))),
 )
+const CELL = handAtlasCellSize(outer, inner)
 const sprites = new Map()
 
 function handSprite(side, shape, direction, size) {

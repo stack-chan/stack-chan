@@ -40,7 +40,7 @@ built-in image generation results. `hands-source-right-alpha.png` is the same
 five-row source after chroma-key removal. The fifth source row records the
 original side-open artwork. The Node.js generator replaces both runtime
 side-open rows with a foreshortened `open/up` hand rotated in eight directions.
-The downward variant is the horizontal open hand used for bongos.
+This changes the default clap silhouette from the source edge-on hand to a foreshortened palm. The downward variant is the horizontal open hand used for bongos.
 The left-hand rows are generated from the right-hand rows. The direction is
 remapped before mirroring so that, for example, both `right/up-right` and
 `left/up-right` still gesture toward the upper right.

@@ -19,16 +19,18 @@ npm run mod:build -- mods/examples/hand_props/manifest.json
 ```ts
 import { HandPropAnimation } from 'stackchan/ui/hand-props'
 
-const player = HandPropAnimation.create({ ui, primary, secondary, animations })
+const player = HandPropAnimation.create({ ui, primary, secondary, colorLayers, animations })
 scope.own(() => player.close())
 player.play('sing', { x: 160, y: 128 })
 ```
 
-`ui` と `scope` は `defineMod` の `setup` から受け取り、`primary` と `secondary` はMODのマスクを読み込んだPiuの `Texture` を渡します。座標は顔のエフェクト領域の左上を原点とするピクセル指定です。位置を省略すると、アニメーションの定義にある位置で再生します。実際の定義と呼び出しは [sprites.ts](sprites.ts) と [mod.ts](mod.ts) にあります。
+`ui` と `scope` は `defineMod` の `setup` から受け取り、`primary` と `secondary` はMODのマスクを読み込んだPiuの `Texture` を渡します。座標は顔のエフェクト領域の左上を原点とするピクセル指定です。位置を省略すると、アニメーションの定義にある位置で再生します。この例の `colorLayers` には輪郭・塗り・アクセントの順に、`mod.ts` と同じ3枚の `Texture` を渡します。実際の定義と呼び出しは [sprites.ts](sprites.ts) と [mod.ts](mod.ts) にあります。
 
 ## アトラスとプレビューGIFの再生成
 
 ジェスチャのコマは [build-prop-atlas.mjs](tools/build-prop-atlas.mjs)、[music-and-controls.mjs](tools/music-and-controls.mjs)、[tools-and-props.mjs](tools/tools-and-props.mjs) で編集します。
+
+GIFを生成する場合は、各コマの表示時間（`holdMs`）を10ミリ秒の正の倍数にします。MOD再生自体はこの制約を受けません。
 
 Node.jsとModdable SDKを使えるLinux環境で、`firmware/` から実行します。最初に `npm ci` で開発用依存関係をインストールします。
 

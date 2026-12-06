@@ -4,7 +4,7 @@ import type {
   ConnectivityCapability,
   HostConnectivity,
   ConversationCapability,
-  ConversationStartOptions,
+  ConversationCreateOptions,
   FaceCapability,
   I18nCapability,
   InputCapability,
@@ -682,7 +682,7 @@ export class StackchanRuntimeContext implements StackchanContext {
   private createConversationCapability(remoteSession?: RemoteConversationSession): ConversationCapability {
     const voice = () => Modules.importNow('stackchan/voice', true) as typeof import('stackchan/voice')
     const start = async <Provider>(
-      options: ConversationStartOptions<Provider>,
+      options: ConversationCreateOptions<Provider>,
       resolve: (provider: Provider, microphone: Microphone, speaker: Speaker) => Conversation | undefined,
     ) => {
       if (this.#closed) return contextClosed()
@@ -710,17 +710,25 @@ export class StackchanRuntimeContext implements StackchanContext {
       )
       return this.#closed ? contextClosed() : opened
     }
+    const create = <Provider>(
+      options: ConversationCreateOptions<Provider>,
+      resolve: (provider: Provider, microphone: Microphone, speaker: Speaker) => Conversation | undefined,
+    ) => {
+      if (this.#closed) return contextClosed()
+      const configuration = { ...options }
+      return ok({ start: () => start(configuration, resolve) })
+    }
     const capability: ConversationCapability = {
       PushToTalk: {
         create: () =>
           this.#closed ? contextClosed() : attempt(() => voice().PushToTalk.create(), 'conversation-failed'),
       },
       CascadedConversation: {
-        start: (options) => start(options, (provider) => voice().CascadedConversation.create(provider)),
+        create: (options) => create(options, (provider) => voice().CascadedConversation.create(provider)),
       },
       LiveConversation: {
-        start: (options) =>
-          start(
+        create: (options) =>
+          create(
             { ...options, mediaBudget: options.mediaBudget ?? { maxBufferedBytes: 128 * 1024, maxBufferedMs: 1000 } },
             (provider, microphone, speaker) => voice().getLiveConversation(microphone, speaker)?.create(provider),
           ),
@@ -767,12 +775,25 @@ export class StackchanRuntimeContext implements StackchanContext {
     return {
       ...connectivity,
       HttpServer: {
-        start(configuration) {
+        create(configuration) {
           if (context.#closed) return contextClosed()
           if (!Modules.has('http-server-service'))
             return err({ code: 'unsupported', message: 'HTTP server is not supported' })
           return attempt(() => {
             const { routes, ...options } = configuration
+            const { port, maxRequestBodyBytes, onNotFound } = options
+            if (port !== undefined && (!Number.isInteger(port) || port < 0 || port > 65535)) {
+              throw new RangeError('port must be an integer from 0 to 65535')
+            }
+            if (
+              maxRequestBodyBytes !== undefined &&
+              (!Number.isSafeInteger(maxRequestBodyBytes) || maxRequestBodyBytes < 0)
+            ) {
+              throw new RangeError('maxRequestBodyBytes must be a non-negative safe integer')
+            }
+            if (onNotFound !== undefined && typeof onNotFound !== 'function') {
+              throw new TypeError('onNotFound must be a function')
+            }
             const methods = { GET: 'get', POST: 'post', PUT: 'put', PATCH: 'patch', DELETE: 'delete' } as const
             const seen = new Set<string>()
             const registered = routes.map(({ method, path, handle }) => {
@@ -783,25 +804,32 @@ export class StackchanRuntimeContext implements StackchanContext {
               seen.add(key)
               return { serverMethod, path, handle }
             })
-            const { HttpServerService: Server } = Modules.importNow('http-server-service', true) as {
-              HttpServerService: typeof HttpServerService
+            return {
+              start() {
+                if (context.#closed) return contextClosed()
+                return attempt(() => {
+                  const { HttpServerService: Server } = Modules.importNow('http-server-service', true) as {
+                    HttpServerService: typeof HttpServerService
+                  }
+                  if (context.#closed) throw new Error('Stack-chan context is closed')
+                  const server = new Server(options)
+                  const release = () => {
+                    if (!context.#httpListeners.has(release)) return
+                    server.close()
+                    context.#httpListeners.delete(release)
+                  }
+                  context.#httpListeners.add(release)
+                  try {
+                    for (const { serverMethod, path, handle } of registered) server[serverMethod](path, handle)
+                    return { port: server.port, close: () => attempt(release, 'lifecycle-failed') }
+                  } catch (cause) {
+                    release()
+                    throw cause
+                  }
+                }, 'http-listen-failed')
+              },
             }
-            if (context.#closed) throw new Error('Stack-chan context is closed')
-            const server = new Server(options)
-            const release = () => {
-              if (!context.#httpListeners.has(release)) return
-              server.close()
-              context.#httpListeners.delete(release)
-            }
-            context.#httpListeners.add(release)
-            try {
-              for (const { serverMethod, path, handle } of registered) server[serverMethod](path, handle)
-              return { port: server.port, close: () => attempt(release, 'lifecycle-failed') }
-            } catch (cause) {
-              release()
-              throw cause
-            }
-          }, 'http-listen-failed')
+          }, 'http-invalid-options')
         },
       },
       localPeer: localPeer && {

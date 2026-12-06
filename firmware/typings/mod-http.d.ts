@@ -41,7 +41,11 @@ export type HttpRoute = Readonly<{
   handle: HttpServerHandler
 }>
 
-export type HttpServerStartOptions = Readonly<HttpServerOptions & { routes: readonly HttpRoute[] }>
+export type HttpServerCreateOptions = Readonly<HttpServerOptions & { routes: readonly HttpRoute[] }>
+export type HttpServer = {
+  start(): Result<HttpListener, ModOperationError>
+}
+
 export type HttpListener = {
   readonly port: number
   close(): Result<void, ModOperationError>

@@ -113,6 +113,19 @@ async function pttTest() {
   await close2
 }
 async function conversationTest(host) {
+  let contacts = 0
+  const live = host.conversation.LiveConversation.create({
+    provider: { signaling: {
+      async createSession() { contacts++; throw new Error('unexpected signaling during create') },
+      async hangup() { contacts++ },
+    } },
+  })
+  const options = { get stt() { contacts++; throw new Error('unexpected provider access during create') } }
+  const cascaded = host.conversation.CascadedConversation.create({ provider: options })
+  assert(live.ok && cascaded.ok &&
+    typeof live.value.start === 'function' && typeof cascaded.value.start === 'function' &&
+    typeof live.value.submit === 'undefined' && typeof cascaded.value.submit === 'undefined' &&
+    contacts === 0, '03 create must only prepare a start handle')
   const capture = createPcmSource(mono(16000), 2560)
   let played = 0
   let closes = 0
@@ -139,9 +152,11 @@ async function conversationTest(host) {
     conversation: {
       PushToTalk: host.conversation.PushToTalk,
       CascadedConversation: {
-        start({ provider, ...options }) {
-          return openModConversation({ ...options, microphone, speaker,
-            conversation: createCascadedConversation(provider) }, owners, () => false)
+        create({ provider, ...options }) {
+          return { ok: true, value: {
+            start: () => openModConversation({ ...options, microphone, speaker,
+              conversation: createCascadedConversation(provider) }, owners, () => false),
+          } }
         },
       },
     },
@@ -278,15 +293,25 @@ async function httpTest(host) {
   await getStatus()
   const routes = [{ method: 'GET', path: '/status', handle: c =>
     c.json({ device: 'Stack-chan', status: 'ready', readOnly: true }) }]
-  const late = connectivity.HttpServer.start({ port: 8080, routes })
-  assert(!late.ok && late.error.code === 'http-listen-failed', '05 port conflict should return Err')
-  const invalid = connectivity.HttpServer.start({ port: 8081, routes: [...routes, ...routes] })
-  assert(!invalid.ok, '05 duplicate route should return Err without borrowing the port')
-  const other = connectivity.HttpServer.start({ port: 8081, routes })
-  assert(other.ok, '05 invalid request retained the port')
+  const pending = connectivity.HttpServer.create({ port: 8080, routes })
+  assert(pending.ok, '05 create should not try to bind an occupied port')
+  const late = pending.value.start()
+  assert(!late.ok && late.error.code === 'http-listen-failed', '05 port conflict should return Err from start')
+  const invalid = connectivity.HttpServer.create({ port: 8081, routes: [...routes, ...routes] })
+  assert(!invalid.ok && invalid.error.code === 'http-invalid-options', '05 should reject duplicate routes at create')
+  const prepared = connectivity.HttpServer.create({ port: 8081, routes })
+  assert(prepared.ok, '05 valid configuration should be accepted')
+  const samePort = connectivity.HttpServer.create({ port: 8081, routes })
+  assert(samePort.ok, '05 second configuration should be accepted')
+  const active = samePort.value.start()
+  assert(active.ok, '05 create must not borrow the port')
+  const other = prepared.value.start()
+  assert(!other.ok && other.error.code === 'http-listen-failed', '05 start must detect an occupied port')
   f.run('api-study-05-http-stop')
   await getStatus(8081)
-  assert(other.value.close().ok && other.value.close().ok, '05 close is idempotent')
+  assert(active.value.close().ok, '05 independent listener closes')
+  const reopened = pending.value.start()
+  assert(reopened.ok && reopened.value.close().ok && reopened.value.close().ok, '05 retries start after release; close is idempotent')
   f.run('api-study-05-http-start')
   await getStatus()
   await httpMod.onClose()

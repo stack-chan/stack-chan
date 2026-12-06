@@ -1,6 +1,6 @@
 # 音声APIの移行
 
-> For external MODs using the host API 7 npm tool, start with the [MOD guide](../tools/mod-cli/GUIDE.ja.md). The direct voice imports below describe the repository-level examples, not the npm MOD API.
+> For external MODs using the host API 8 npm tool, start with the [MOD guide](../tools/mod-cli/GUIDE.ja.md). The direct voice imports below describe the repository-level examples, not the npm MOD API.
 
 このAPI変更のrelease impactは`major`です。会話MODは更新したホストと組み合わせて再ビルドしてください。既存のMODアーカイブを新しいホストへそのままロードすることはできません。
 

@@ -1,4 +1,4 @@
-export const STACKCHAN_HOST_API_VERSION = 7
+export const STACKCHAN_HOST_API_VERSION = 8
 export const EXACT_MOD_HOST_API_VERSION = 5
 export const MOD_HOST_API_RESOURCE = 'stackchan-host-api.txt'
 

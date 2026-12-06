@@ -8,6 +8,19 @@ const STOP_KEY = 'api-study-05-http-stop'
 const setup: ModSetup = (context, _options, scope) => {
   let server: HttpListener | undefined
 
+  // This is a deliberately read-only fixture; the listener is not private.
+  const prepared = context.connectivity.HttpServer.create({
+    port: PORT,
+    maxRequestBodyBytes: 0,
+    routes: [{ method: 'GET', path: '/status', handle: c => c.json({ device: 'Stack-chan', status: 'ready', readOnly: true }) }],
+  })
+  if (!prepared.ok) {
+    context.ui.showBalloon('HTTP: ' + prepared.error.code)
+    return
+  }
+
+  const configuration = prepared.value
+
   function stop() {
     if (!server) return
     const closed = server.close()
@@ -17,19 +30,14 @@ const setup: ModSetup = (context, _options, scope) => {
 
   function start() {
     if (server) return
-    // This is a deliberately read-only fixture; the listener is not private.
-    const opened = context.connectivity.HttpServer.start({
-      port: PORT,
-      maxRequestBodyBytes: 0,
-      routes: [{ method: 'GET', path: '/status', handle: c => c.json({ device: 'Stack-chan', status: 'ready', readOnly: true }) }],
-    })
+    const opened = configuration.start()
     if (!opened.ok) {
       context.ui.showBalloon(`HTTP: ${opened.error.code}`)
       trace(`[api-study] 05-web-server start failed: ${opened.error.code}\n`)
       return
     }
     server = opened.value
-    trace(`[api-study] 05-web-server listening on port ${server.port}\n`)
+    trace(`[api-study] 05-web-server listening on port ${opened.value.port}\n`)
   }
 
   const drawer = context.ui.drawer

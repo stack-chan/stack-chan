@@ -1,6 +1,6 @@
 # ｽﾀｯｸﾁｬﾝ MOD実装ガイド
 
-対象：Moddable版のM5StackChan CoreS3、ホストAPI 7の変更候補。今使っているファームがそのまま対応するという意味ではありません。ESP-IDF版のMODには別の形式があります。
+対象：Moddable版のM5StackChan CoreS3、ホストAPI 8の変更候補。今使っているファームがそのまま対応するという意味ではありません。ESP-IDF版のMODには別の形式があります。
 
 ## 1. 最初のMODを書く
 
@@ -34,7 +34,7 @@ MODは起動後の振る舞いをまとめたものです。ミニアプリは�
 
 ## 2. npmでMODだけをビルドする
 
-`npm run build` は型を確認し、`.xsa` を作ります。ホストのビルド、ESP-IDF、USB書き込みは行いません。実機でこのMODを動かすには、事前にホストAPI 7の対応ファームが必要です。従来のAPI 5および試作版のAPI 6とは互換性がありません。
+`npm run build` は型を確認し、`.xsa` を作ります。ホストのビルド、ESP-IDF、USB書き込みは行いません。実機でこのMODを動かすには、事前にホストAPI 8の対応ファームが必要です。従来のAPI 5および試作版のAPI 6とは互換性がありません。
 
 同梱のビルドツールはLinux x64（WSLを含む）用です。Node.js 22以上、npm、GNU Make、glibcとGLib 2が必要です。ModdableのMODコンパイラーはnpmパッケージに入っているので、SDKを別にセットアップする必要はありません。Windowsネイティブ、macOS、Linux ARMの同梱版は未検証です。
 
@@ -81,20 +81,23 @@ npm pkg set 'scripts.build=stackchan-mod build'
 吹き出しを出すだけの操作は値を返しません。ポートを開く、マイクを借りる、Sceneを最後まで再生するといった、**起こりうる失敗を持つ操作**は `Result` で返すのが公開APIの方針です。`ok` を見ると、成功側の `value` と失敗側の `error` に型が分かれます。確認しないまま `value` を取るコードはビルドで止まります。
 
 ```ts
-const opened = context.connectivity.HttpServer.start({
+const prepared = context.connectivity.HttpServer.create({
   port: PORT,
-  maxRequestBodyBytes: 0,
-  routes: [{ method: 'GET', path: '/status', handle: c => c.json({ device: 'Stack-chan', status: 'ready', readOnly: true }) }],
+  routes: [{ method: 'GET', path: '/status', handle: c => c.json({ status: 'ready' }) }],
 })
+if (!prepared.ok) {
+  context.ui.showBalloon(prepared.error.message)
+  return
+}
+const opened = prepared.value.start()
 if (!opened.ok) {
-  context.ui.showBalloon(`HTTP: ${opened.error.code}`)
-  trace(`[api-study] 05-web-server start failed: ${opened.error.code}\n`)
+  context.ui.showBalloon(opened.error.message)
   return
 }
 server = opened.value
 ```
 
-**HTTPもResultにする方が自然です。** ポートの競合はアプリの動作中に起こります。既存ホストのHTTP実装は例外を投げますが、公開APIでResultに変換するので、MOD作者が `try/catch` を覚えて使い分ける必要はありません。会話は `context.conversation.CascadedConversation.start()` または `LiveConversation.start()` で始め、使用するマイクとスピーカーをホストが決めます。いずれも `start()` が成功したときだけ、停止できるハンドルを返します。HTTPは待ち受けを閉じ、会話はそのセッションだけを閉じてマイクとスピーカーを返します。ホストがこのMODのコンテキストを閉じるときにも、まだ動いているものは終了します。既存のBLE、カメラ、メディア等の戻り方は変更していません。内蔵ウェイクワードとローカル音声エンジンの選択は、ここで扱う外部MOD用APIの対象外です。
+HTTPも会話も、`create(options)` は設定を受け取るだけです。HTTPはポートを開かず、会話はマイク・スピーカーを借りたり、外部サービスに接続したりしません。準備した値の `start()` が成功すると、動作中のハンドルが返ります。HTTPのポート競合や会話の音声機器の競合はこの段階で `Err` になります。ハンドルの `close()` は、その待ち受けまたは会話だけを終了します。コンテキストの終了時には、ホストが動作中のものを終了します。
 
 呼び出しの入口を一つにするため、HTTPとvoiceの内部モジュールの実行用importは同梱のビルドツールが拒否します。`import type` で型だけを参照することはできます。これは開発時のチェックであり、セキュリティのために端末のコードを隔離する仕組みとは別です。
 
@@ -158,7 +161,7 @@ if (!turn.ok) {
 }
 const ptt = turn.value
 let closed = false
-const opened = await context.conversation.CascadedConversation.start({
+const prepared = context.conversation.CascadedConversation.create({
   provider: {
     stt: makeLocalStt(context.audio.pcm),
     agent: localAgent,
@@ -175,6 +178,11 @@ const opened = await context.conversation.CascadedConversation.start({
     else if (event.type === 'error') context.ui.showBalloon(`Conversation fixture: ${event.code}`)
   },
 })
+if (!prepared.ok) {
+  context.ui.showBalloon(prepared.error.message)
+  return
+}
+const opened = await prepared.value.start()
 if (!opened.ok) {
   context.ui.showBalloon(opened.error.message)
   return
@@ -202,17 +210,37 @@ scope.own(() => {
 Wi-FiとTCPポートを使います。メニューで「Start local HTTP」を選びます。たとえば端末のIPが `192.168.1.20` なら、同じネットワークのブラウザで `http://192.168.1.20:8080/status` を開きます。認証は付かないため、サンプルは固定の状態だけを返します。停止後に、同じポートで開き直せます。
 
 ```ts
-const opened = context.connectivity.HttpServer.start({
+// This is a deliberately read-only fixture; the listener is not private.
+const prepared = context.connectivity.HttpServer.create({
   port: PORT,
   maxRequestBodyBytes: 0,
   routes: [{ method: 'GET', path: '/status', handle: c => c.json({ device: 'Stack-chan', status: 'ready', readOnly: true }) }],
 })
-if (!opened.ok) {
-  context.ui.showBalloon(`HTTP: ${opened.error.code}`)
-  trace(`[api-study] 05-web-server start failed: ${opened.error.code}\n`)
+if (!prepared.ok) {
+  context.ui.showBalloon('HTTP: ' + prepared.error.code)
   return
 }
-server = opened.value
+
+const configuration = prepared.value
+
+function stop() {
+  if (!server) return
+  const closed = server.close()
+  if (!closed.ok) trace(closed.error.message + '\n')
+  else server = undefined
+}
+
+function start() {
+  if (server) return
+  const opened = configuration.start()
+  if (!opened.ok) {
+    context.ui.showBalloon(`HTTP: ${opened.error.code}`)
+    trace(`[api-study] 05-web-server start failed: ${opened.error.code}\n`)
+    return
+  }
+  server = opened.value
+  trace(`[api-study] 05-web-server listening on port ${opened.value.port}\n`)
+}
 ```
 
 出典：`examples/05-web-server/mod.ts`
@@ -308,7 +336,7 @@ PCで型と失敗分岐を確認してから、実機で物理的な結果を確
 ## 6. 困ったら
 
 - `npm ci` が止まる：同梱の `.tgz` が展開されていることと、Node.js/npmの版を確認します。Linuxに `make` とGLib 2がなければOS側で用意します。
-- `use context for HTTP and voice`：HTTPには `context.connectivity.HttpServer.start()`、会話には `context.conversation.CascadedConversation.start()` または `LiveConversation.start()` を使います。
+- HTTPと会話は `create(options)` で準備し、返った値の `start()` で開始します。
 - `Property 'value' does not exist...`：`Result` の失敗側には `value` がありません。先に `if (!opened.ok) return` などで失敗を扱います。
 - XSAが起動しない：使用中のホストの世代を確認します。ModdableのXSAとESP-IDFのMODは別です。
 - ミニアプリを閉じたのに音が続く：停止をMOD全体の終了だけに登録していないか確認します。画面を閉じる操作は、MOD全体の終了ではありません。

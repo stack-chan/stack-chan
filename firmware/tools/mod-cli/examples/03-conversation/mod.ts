@@ -113,7 +113,7 @@ export const { onContextCreated, onClose } = defineMod({
     }
     const ptt = turn.value
     let closed = false
-    const opened = await context.conversation.CascadedConversation.start({
+    const prepared = context.conversation.CascadedConversation.create({
       provider: {
         stt: makeLocalStt(context.audio.pcm),
         agent: localAgent,
@@ -130,6 +130,11 @@ export const { onContextCreated, onClose } = defineMod({
         else if (event.type === 'error') context.ui.showBalloon(`Conversation fixture: ${event.code}`)
       },
     })
+    if (!prepared.ok) {
+      context.ui.showBalloon(prepared.error.message)
+      return
+    }
+    const opened = await prepared.value.start()
     if (!opened.ok) {
       context.ui.showBalloon(opened.error.message)
       return

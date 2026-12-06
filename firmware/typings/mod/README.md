@@ -14,8 +14,8 @@ npm run mod:pack-tools -- ./packages --bundle-linux-x64
 Omit `--bundle-linux-x64` to pack the CLI and declarations without the
 compiler tools. That variant needs the matching Moddable tools on the PATH.
 
-Use `context.connectivity.HttpServer.start()` and
-`context.conversation.CascadedConversation.start()` or `LiveConversation.start()`.
+Use the context factories to configure HTTP and Conversation, then call
+`start()` on the returned value. Creating one does not bind the port or acquire audio.
 Both return a Result with an owned handle on success; close the handle to end
 only that server or session. Closing the context also releases active handles.
 Because these APIs perform I/O at start, HTTP binds the port immediately and
@@ -24,5 +24,5 @@ the CLI rejects direct runtime imports of the host HTTP and voice modules.
 Plain HTTP listeners are visible on the device's network. Do not expose
 private data or device controls with this sample.
 
-These MODs require host API 7. The firmware is a separate artifact.
+These MODs require host API 8. The firmware is a separate artifact.
 ESP-IDF uses a different MOD format and does not load XSA.

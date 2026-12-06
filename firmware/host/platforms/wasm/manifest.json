@@ -43,6 +43,7 @@
       "../../app/runtime-ui",
       "../../app/owned-resources",
       "../../app/mod-kit",
+      "../../app/mod-conversation",
       "../../app/mod-host-api",
       "../../app/realtime-qos"
     ],
@@ -59,6 +60,9 @@
     "app-default-behavior/features/emotion-control": "../../app/default-behavior/features/emotion-control",
     "app-default-behavior/features/hand-gesture": "../../app/default-behavior/features/hand-gesture",
     "app-default-behavior/features/camera-preview-feature": "../../app/default-behavior/features/camera-preview-feature",
+    "stackchan/voice": "../../modules/voice/index-classic",
+    "stackchan/voice/cascaded": "../../modules/voice/cascaded",
+    "stackchan/voice/pipeline": "../../modules/voice/pipeline",
     "stackchan/voice/audio-arbiter": "../../modules/voice/audio-arbiter",
     "embedded:system": "./system"
   },

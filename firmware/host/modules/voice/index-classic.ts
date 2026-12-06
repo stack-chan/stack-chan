@@ -1,5 +1,6 @@
+import type { getLiveConversation as getLiveConversationType } from './available-conversations.js'
 import { createCascadedConversation, createPushToTalk } from 'stackchan/voice/cascaded'
-import type { ConversationPipeline as Pipeline } from 'stackchan/voice/contracts'
+import type { ConversationPipeline as Pipeline, Microphone, Speaker } from 'stackchan/voice/contracts'
 import { createConversationPipeline } from 'stackchan/voice/pipeline'
 import { createVoiceScope } from 'stackchan/voice/scope'
 
@@ -19,4 +20,11 @@ export type { LocalTTS, WakeWordSupport } from './available-conversations.js'
 
 const unavailable = () => undefined
 
-export { unavailable as getLiveConversation, unavailable as getLocalTTS, unavailable as getWakeWordSupport }
+export function getLiveConversation(
+  _microphone: Microphone | undefined,
+  _speaker: Speaker,
+): ReturnType<typeof getLiveConversationType> {
+  return undefined
+}
+
+export { unavailable as getLocalTTS, unavailable as getWakeWordSupport }

@@ -20,6 +20,14 @@ import type TouchPanel from 'touch-panel'
 import type { MediaCapability, WebRadioCapability } from '../modules/audio/media-types.js'
 import type { Microphone as VoiceMicrophone, Speaker as VoiceSpeaker } from '../modules/voice/contracts.js'
 
+import type { HttpListener, HttpRoute, HttpServer, HttpServerCreateOptions } from '../../typings/mod-http.js'
+import type { ModConversation } from './mod-conversation.js'
+import type { LiveOptions } from '../modules/voice/live-options.js'
+import type { createPcmSink, createPcmSource } from '../modules/voice/media.js'
+import type { createVoiceScope } from '../modules/voice/scope.js'
+import type { CascadedOptions, PipelineOptions } from '../modules/voice/contracts.js'
+import type { createPushToTalk } from '../modules/voice/cascaded.js'
+
 export type {
   JsonValue,
   LocalPeerBroadcastReceipt,
@@ -131,11 +139,22 @@ export type MotionCapability = {
 }
 
 export type ModOperationError = Readonly<{
-  code: 'context-closed' | 'audio-busy' | 'audio-failed' | 'motion-failed' | 'conversation-failed' | 'lifecycle-failed'
+  code:
+    | 'context-closed'
+    | 'audio-busy'
+    | 'audio-failed'
+    | 'motion-failed'
+    | 'conversation-failed'
+    | 'lifecycle-failed'
+    | 'unsupported'
+    | 'http-invalid-options'
+    | 'http-listen-failed'
   message: string
 }>
 
 export type AudioCapability = {
+  createScope: typeof createVoiceScope
+  pcm: { createSink: typeof createPcmSink; createSource: typeof createPcmSource }
   /** Shared saved audio volume, 0..1 linear gain. Media scales it to its output limit. */
   volume?: number
   speaker: VoiceSpeaker
@@ -216,7 +235,24 @@ export type ModRemoteConversationSession = Omit<
   requestStop(): Result<string, ModOperationError>
 }
 
+export type { ModConversation }
+
+export type ConversationCreateOptions<Provider> = Omit<PipelineOptions, 'microphone' | 'speaker' | 'conversation'> & {
+  readonly provider: Provider
+}
+
+export type PreparedConversation = {
+  start(): AsyncResult<ModConversation, ModOperationError>
+}
+
 export type ConversationCapability = {
+  readonly PushToTalk: { create(): Result<ReturnType<typeof createPushToTalk>, ModOperationError> }
+  readonly CascadedConversation: {
+    create(options: ConversationCreateOptions<CascadedOptions>): Result<PreparedConversation, ModOperationError>
+  }
+  readonly LiveConversation: {
+    create(options: ConversationCreateOptions<LiveOptions>): Result<PreparedConversation, ModOperationError>
+  }
   say(text: string, volume?: number): AsyncResult<string, ModOperationError>
   remoteSession?: ModRemoteConversationSession
   /** Open after network readiness, before connecting. The host also closes the session at context shutdown. */
@@ -244,10 +280,18 @@ export type NetworkCapability = {
   ready: Promise<NetworkReadyResult>
 }
 
-export type ConnectivityCapability = {
+export type HostConnectivity = {
   network?: NetworkCapability
   /** Nearby peer messaging over a platform-supported transport such as ESP-NOW or BLE Serial. */
   localPeer?: LocalPeerCapability
+}
+
+export type { HttpListener, HttpRoute, HttpServer, HttpServerCreateOptions }
+
+export type ConnectivityCapability = HostConnectivity & {
+  readonly HttpServer: {
+    create(options: HttpServerCreateOptions): Result<HttpServer, ModOperationError>
+  }
 }
 
 export type LifecycleCapability = {

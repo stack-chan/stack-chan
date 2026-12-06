@@ -1,5 +1,7 @@
 # Build a voice conversation
 
+> For external MODs using the host API 8 npm tool, start with the [MOD guide](../tools/mod-cli/GUIDE.ja.md). The direct voice imports below describe the repository-level examples, not the npm MOD API.
+
 Start with [minimal_voice](../mods/examples/minimal_voice/README.md). It imports the public API, constructs a conversation, sends two requests in order, waits for both spoken responses, and releases audio. It uses no UI, camera, or registered tools. Building and offline testing do not call a provider; intentionally running the MOD does.
 
 ## Construct the conversation

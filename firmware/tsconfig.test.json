@@ -11,6 +11,9 @@
     "module": "NodeNext",
     "moduleResolution": "NodeNext",
     "paths": {
+      "find-hub-types": ["./typings/find-hub-types.d.ts"],
+      "find-hub-capability": ["./host/modules/connectivity/find-hub/find-hub-capability.ts"],
+      "find-hub/*": ["./host/modules/connectivity/find-hub/*.ts"],
       "mod-host-api": ["./host/app/mod-host-api.d.ts"],
       "Resource": ["./host/modules/audio/__tests__/stackchan-voice-device/resource-stub.ts"],
       "stackchanvoice": ["./typings/stackchanvoice.d.ts"],

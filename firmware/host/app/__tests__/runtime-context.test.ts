@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
 import { registerHooks } from 'node:module'
 import { test } from 'node:test'
-import type { StackchanContext } from '../capabilities.js'
 import type { MiniAppContext } from 'mini-app'
-import type { LocalPeerCapability, LocalPeerSession } from '../../modules/connectivity/local-peer-types.js'
+import type { LocalPeerSession } from '../../modules/connectivity/local-peer-types.js'
+import type { HostConnectivity, StackchanContext } from '../capabilities.js'
 
 const host = new URL('../../../../host/', import.meta.url)
 const aliases: Record<string, string> = {
@@ -79,7 +79,7 @@ const { defineMod } = await import(new URL('app/mod-kit.ts', host).href)
 hooks.deregister()
 
 function createContext(
-  connectivity?: { localPeer?: LocalPeerCapability },
+  connectivity?: HostConnectivity,
   overrides?: Partial<ConstructorParameters<typeof StackchanRuntimeContext>[0]>,
 ) {
   const runtime = {}
@@ -1331,4 +1331,108 @@ test('touch-panel callbacks follow scope ownership and preserve a newer assignme
   assert.ok((await second.lifecycle.close()).ok)
   assert.equal(panel.onEvent, undefined)
   await root.lifecycle.close()
+})
+
+test('Find Hub leases and subscriptions follow their owning context', async () => {
+  const deviceId = 'test-find-hub'
+  const snapshot = {
+    deviceId,
+    radioState: 'off' as const,
+    statusText: 'Radio off',
+    provisioned: false,
+    registered: false,
+    separated: false,
+    ownerRecordLocked: false,
+    cryptoSelfTestPassed: true,
+    ringing: 'none' as const,
+    identifyActive: false,
+    recoveryActive: false,
+  }
+  let leases = 0
+  let releases = 0
+  let activeListeners = 0
+  const root = createContext(
+    {
+      findHub: {
+        deviceId,
+        async open(options, hostPorts) {
+          assert.deepEqual(options, { autoResume: false })
+          assert.equal(typeof hostPorts?.startTone, 'function')
+          assert.equal(hostPorts?.motionReady?.(), false)
+          assert.equal(hostPorts?.sampleAccelerometer?.(), undefined)
+          leases++
+          let closed = false
+          const change = () => ({ ok: true as const, value: snapshot })
+          const listeners = new Set<(value: typeof snapshot) => void>()
+          return {
+            ok: true,
+            value: {
+              deviceId,
+              getSnapshot: () => snapshot,
+              subscribe(listener) {
+                listeners.add(listener)
+                activeListeners++
+                return () => {
+                  if (listeners.delete(listener)) activeListeners--
+                }
+              },
+              enableRadio: change,
+              disableRadio: change,
+              allowIdentify: change,
+              allowKeyRecovery: change,
+              eraseOwner: change,
+              stopSound: change,
+              close() {
+                if (!closed) releases++
+                closed = true
+                activeListeners -= listeners.size
+                listeners.clear()
+                return { ok: true, value: undefined }
+              },
+              [Symbol.dispose]() {
+                this.close()
+              },
+            },
+          }
+        },
+      },
+    },
+    {
+      speaker: {
+        volume: 0.5,
+        async tone() {},
+        async play() {
+          return true
+        },
+      },
+    },
+  )
+  const app = root.createScopedContext()
+  const findHub = app.connectivity!.findHub!
+  assert.equal(findHub.deviceId, deviceId)
+  const first = await findHub.open({ autoResume: false })
+  assert.ok(first.ok)
+  const detach = first.value.subscribe(() => {})
+  assert.equal(activeListeners, 1)
+  first.value[Symbol.dispose]()
+  detach()
+  assert.equal(activeListeners, 0)
+  assert.equal(releases, 1)
+
+  const second = await findHub.open({ autoResume: false })
+  assert.ok(second.ok)
+  second.value.subscribe(() => {})
+  assert.equal(activeListeners, 1)
+  assert.ok((await app.lifecycle.close()).ok)
+  assert.equal(activeListeners, 0)
+  assert.equal(releases, 2)
+  expectError(second.value.enableRadio(), 'context-closed')
+  expectError(await findHub.open({ autoResume: false }), 'context-closed')
+  assert.equal(leases, 2)
+
+  const third = await root.connectivity.findHub!.open({ autoResume: false })
+  assert.ok(third.ok)
+  assert.ok((await root.lifecycle.close()).ok)
+  assert.equal(releases, 3)
+  expectError(await root.connectivity.findHub!.open(), 'context-closed')
 })

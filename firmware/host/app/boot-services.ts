@@ -5,10 +5,12 @@ import {
   shouldRetryBootWiFiAttempt,
 } from 'boot-network-recovery'
 import type { NetworkReadyResult } from 'capabilities'
+import type { FindHubCapability } from 'find-hub-types'
 import { createLocalPeerCapability } from 'local-peer-capability'
 import type { LocalPeerCapability } from 'local-peer-types'
 import { localize } from 'localization'
 import config from 'mc/config'
+import Modules from 'modules'
 import { wait } from 'stackchan-util'
 import { connectStoredWiFi, stopStoredWiFiConnection } from 'stored-wifi'
 
@@ -20,6 +22,7 @@ export type HostBootServices = {
       ready: Promise<NetworkReadyResult>
     }
     localPeer?: LocalPeerCapability
+    findHub?: FindHubCapability
   }
 }
 
@@ -66,13 +69,30 @@ let bootServices: HostBootServices = {
 
 export function startHostBootServices(options: HostBootServicesOptions = {}): HostBootServices {
   const networkReady = startStoredWiFi(options.wifi)
-  const localPeer = createLocalPeerCapability()
+  let localPeer: LocalPeerCapability | undefined
+  try {
+    localPeer = createLocalPeerCapability()
+  } catch {
+    trace('[local peer] Capability initialization failed\n')
+  }
+  let findHub: FindHubCapability | undefined
+  if (Modules.has('find-hub-capability')) {
+    try {
+      const { createFindHubCapability } = Modules.importNow('find-hub-capability', true) as {
+        createFindHubCapability(): FindHubCapability
+      }
+      findHub = createFindHubCapability()
+    } catch {
+      trace('[Find Hub] Capability initialization failed\n')
+    }
+  }
   bootServices = {
     connectivity: {
       network: {
         ready: networkReady,
       },
       localPeer,
+      ...(findHub && { findHub }),
     },
   }
   return bootServices

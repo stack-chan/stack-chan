@@ -1,0 +1,34 @@
+{
+  "include": [
+    "$(MODULES)/crypt/digest/manifest.json",
+    "$(MODULES)/embedded/crypt/random/manifest.json"
+  ],
+  "modules": {
+    "*": [
+      "$(MODULES)/crypt/arith/ec",
+      "$(MODULES)/crypt/arith/ecp",
+      "$(MODULES)/crypt/arith/modular",
+      "$(MODULES)/crypt/arith/xsBigIntEx",
+      "$(MODULES)/crypt/bin/bin",
+      "$(MODULES)/crypt/etc/hmac",
+      "./sdk-types"
+    ],
+    "find-hub/crypto": "./crypto",
+    "find-hub/crypto-moddable": "./crypto-moddable",
+    "find-hub/vectors": "./vectors",
+    "find-hub/beacon": "./beacon",
+    "find-hub/device-id": "./device-id",
+    "find-hub/dult": "./dult",
+    "find-hub-capability": "./find-hub-capability",
+    "find-hub/find-hub-radio": "./find-hub-radio",
+    "find-hub/find-hub-service": "./find-hub-service",
+    "find-hub/find-hub-types": "./find-hub-types",
+    "find-hub/owner-store": "./owner-store",
+    "find-hub/pairing": "./pairing",
+    "find-hub/privacy": "./privacy",
+    "find-hub/protocol-types": "./protocol-types"
+  },
+  "ble": {
+    "*": ["./bleservices/*"]
+  }
+}

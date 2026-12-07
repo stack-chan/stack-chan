@@ -67,12 +67,23 @@ test('bare high-risk context calls report ignored Results, including bare await'
 test('resource calls through aliases and destructured MOD or mini-app capabilities report ignored Results', () => {
   for (const body of [
     'const cam = ctx.camera; await cam.open()',
+    'const { findHub } = ctx.connectivity; await findHub.open()',
     'const { motion } = ctx; await motion.acquireTorque()',
     'const { audio: { media: player } } = ctx; await player.open()',
     'ctx.ui.miniApps.register({ async create({ context: app }) { await app.motion.acquireTorque() } })',
   ]) {
     assert.deepEqual(check(setup(body)), ['src/mod.ts:1: check the Result and manage the returned handle'])
   }
+})
+
+test('Find Hub accepts a checked open Result and a scoped lease', () => {
+  assert.deepEqual(check(setup(`
+    const opened = await ctx.connectivity.findHub?.open()
+    if (opened?.ok) {
+      using session = opened.value
+      session.getSnapshot()
+    }
+  `)), [])
 })
 
 test('unrelated helpers and shadowed aliases do not produce resource diagnostics', () => {

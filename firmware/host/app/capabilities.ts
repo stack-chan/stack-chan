@@ -3,6 +3,7 @@ import type { BorrowedAudioBuffer, OwnedAudioBuffer } from 'audio-buffer'
 import type { ModCameraFrame, RobotCamera } from 'camera'
 import type { DrawerButtonViewSpec, DrawerOption, IconName } from 'drawer'
 import type { Emotion, FaceEyeKey, FaceState, FaceThemeKey } from 'face-state'
+import type { FindHubCapability, ModFindHubCapability } from 'find-hub-types'
 import type { HandAnimationName } from 'hands'
 import type IMU from 'imu'
 import type { ButtonInputEvent } from 'input-event'
@@ -285,6 +286,7 @@ export type HostConnectivity = {
   network?: NetworkCapability
   /** Nearby peer messaging over a platform-supported transport such as ESP-NOW or BLE Serial. */
   localPeer?: LocalPeerCapability
+  findHub?: FindHubCapability
 }
 
 export type { HttpListener, HttpRoute, HttpServer, HttpServerCreateOptions }
@@ -293,8 +295,9 @@ export type ModLocalPeerCapability = Pick<LocalPeerCapability, 'id'> & {
   open(options: LocalPeerOpenOptions): AsyncResult<LocalPeerSession, ModOperationError>
 }
 
-export type ConnectivityCapability = Omit<HostConnectivity, 'localPeer'> & {
+export type ConnectivityCapability = Omit<HostConnectivity, 'localPeer' | 'findHub'> & {
   localPeer?: ModLocalPeerCapability
+  findHub?: ModFindHubCapability
   readonly HttpServer: {
     create(options: HttpServerCreateOptions): Result<HttpServer, ModOperationError>
   }
@@ -374,3 +377,13 @@ export type StackchanCapabilityNamespaces = {
 }
 
 export type StackchanContext = StackchanCapabilityNamespaces
+
+export type {
+  FindHubCapability,
+  FindHubOpenOptions,
+  FindHubRadioState,
+  FindHubRingSource,
+  FindHubSession,
+  FindHubSnapshot,
+  ModFindHubCapability,
+} from 'find-hub-types'

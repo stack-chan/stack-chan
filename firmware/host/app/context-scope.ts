@@ -245,6 +245,7 @@ export function createScopedContext(base: StackchanContext, siblings?: Lifecycle
   const radio = audio?.webRadio
   const miniApps = ui?.miniApps
   const peer = connectivity?.localPeer
+  const findHub = connectivity?.findHub
   const remote = conversation?.remoteSession
   const scopedAudio: AudioCapability | undefined = audio && {
     get volume() {
@@ -391,6 +392,51 @@ export function createScopedContext(base: StackchanContext, siblings?: Lifecycle
     conversation: scopedConversation!,
     connectivity: connectivity && {
       network: connectivity.network,
+      ...(findHub && {
+        findHub: {
+          get deviceId() {
+            return findHub.deviceId
+          },
+          open: (options) =>
+            open(async () => {
+              const result = await findHub.open(options)
+              if (!result.ok) return result
+              const session = result.value
+              const subscriptions = new Set<() => void>()
+              const add = subscribe(session.subscribe.bind(session))
+              let released = false
+              const scoped = {
+                deviceId: session.deviceId,
+                getSnapshot: () => session.getSnapshot(),
+                subscribe(listener: Parameters<typeof session.subscribe>[0]) {
+                  if (released || closed()) return () => {}
+                  const unsubscribe = add(listener)
+                  const release = () => {
+                    subscriptions.delete(release)
+                    unsubscribe()
+                  }
+                  subscriptions.add(release)
+                  return release
+                },
+                enableRadio: () => closed() ?? session.enableRadio(),
+                disableRadio: () => closed() ?? session.disableRadio(),
+                allowIdentify: () => closed() ?? session.allowIdentify(),
+                allowKeyRecovery: () => closed() ?? session.allowKeyRecovery(),
+                eraseOwner: () => closed() ?? session.eraseOwner(),
+                stopSound: () => closed() ?? session.stopSound(),
+                close() {
+                  released = true
+                  for (const release of subscriptions) release()
+                  return session.close()
+                },
+                [Symbol.dispose]() {
+                  checkCleanup(this.close())
+                },
+              }
+              return ok(scoped)
+            }),
+        },
+      }),
       localPeer: peer && {
         get id() {
           return peer.id

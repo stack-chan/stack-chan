@@ -27,6 +27,7 @@ import type { TranscriptDecisionTrigger } from 'stackchan/voice/live-options'
 import { createVoiceScope, deferred } from 'stackchan/voice/scope'
 import { createPcmSink, createPcmSource } from 'stackchan/voice/media'
 import type { Emotion, FaceEyeKey, FaceThemeKey } from 'face-state'
+import type { FindHubSession } from 'find-hub-types'
 import { LocalPeerError, type LocalPeerSession } from 'local-peer-types'
 import { createI18nCapability } from 'localization'
 import Modules from 'modules'
@@ -232,6 +233,7 @@ export class StackchanRuntimeContext implements StackchanContext {
   #lightingRuntime: StackchanRuntimeLighting
   #httpListeners = new Set<() => void>()
   #conversationClosers = new Set<() => Promise<void>>()
+  #findHubSessions = new Set<FindHubSession>()
   #localPeerSessions = new Set<LocalPeerSession>()
   #motionCapability: MotionCapability
   #motionController: MotionController
@@ -953,6 +955,7 @@ export class StackchanRuntimeContext implements StackchanContext {
 
   private createConnectivityCapability(connectivity: HostConnectivity): ConnectivityCapability {
     const localPeer = connectivity.localPeer
+    const findHub = connectivity.findHub
     const context = this
     return {
       ...connectivity,
@@ -1028,6 +1031,55 @@ export class StackchanRuntimeContext implements StackchanContext {
           }, 'http-invalid-options')
         },
       },
+      ...(findHub && {
+        findHub: {
+          get deviceId() {
+            return findHub.deviceId
+          },
+          async open(options) {
+            if (context.#closed) return contextClosed()
+            try {
+              const result = await findHub.open(options, {
+                startTone: context.#audioRuntime.hasSpeaker
+                  ? (hz, durationMs) => context.#audioRuntime.tone(hz, durationMs, undefined, true)
+                  : undefined,
+                sampleAccelerometer: () => context.#inputRuntime.imu?.sampleAccelerometer(),
+                motionReady: () => !!context.#inputRuntime.imu,
+              })
+              if (context.#closed) {
+                if (result.ok) result.value.close()
+                return contextClosed()
+              }
+              if (!result.ok) return result
+              const session = result.value
+              const tracked: FindHubSession = {
+                deviceId: session.deviceId,
+                getSnapshot: () => session.getSnapshot(),
+                subscribe: (listener) => (context.#closed ? () => {} : session.subscribe(listener)),
+                enableRadio: () => (context.#closed ? contextClosed() : session.enableRadio()),
+                disableRadio: () => (context.#closed ? contextClosed() : session.disableRadio()),
+                allowIdentify: () => (context.#closed ? contextClosed() : session.allowIdentify()),
+                allowKeyRecovery: () => (context.#closed ? contextClosed() : session.allowKeyRecovery()),
+                eraseOwner: () => (context.#closed ? contextClosed() : session.eraseOwner()),
+                stopSound: () => (context.#closed ? contextClosed() : session.stopSound()),
+                close() {
+                  if (!context.#findHubSessions.delete(tracked)) return ok(undefined)
+                  return session.close()
+                },
+                [Symbol.dispose]() {
+                  const closed = this.close()
+                  if (!closed.ok) throw new Error(closed.error.message)
+                },
+              }
+              context.#findHubSessions.add(tracked)
+              return ok(tracked)
+            } catch {
+              if (context.#closed) return contextClosed()
+              return err<ModOperationError>({ code: 'connectivity-failed', message: 'Find Hub open failed' })
+            }
+          },
+        },
+      }),
       localPeer: localPeer && {
         get id() {
           return localPeer.id
@@ -1228,6 +1280,15 @@ export class StackchanRuntimeContext implements StackchanContext {
     } catch (error) {
       rememberCloseError(error)
     }
+    for (const session of this.#findHubSessions) {
+      try {
+        const result = session.close()
+        if (!result.ok) rememberCloseError(new Error(result.error.message))
+      } catch (error) {
+        rememberCloseError(error)
+      }
+    }
+    this.#findHubSessions.clear()
     for (const session of this.#localPeerSessions) {
       try {
         session.close()

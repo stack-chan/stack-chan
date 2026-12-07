@@ -18,6 +18,9 @@
     "sourceMap": true,
     "target": "es2024",
     "paths": {
+      "find-hub-types": ["./typings/find-hub-types.d.ts"],
+      "find-hub-capability": ["./host/modules/connectivity/find-hub/find-hub-capability.ts"],
+      "find-hub/*": ["./host/modules/connectivity/find-hub/*.ts"],
       "mod-host-api": ["./host/app/mod-host-api.d.ts"],
       "stackchan-ai-*": ["./host/modules/ai/ai-*"],
       "realtimeConversation/http-core": ["./host/modules/realtime-conversation/http-core.js"],
@@ -296,6 +299,7 @@
       "ecma-wifi": [
         "./host/modules/connectivity/ecma-wifi"
       ],
+      "embedded:crypt/random": ["./node_modules/@moddable/typings/embedded_crypt/random.d.ts"],
       "embedded:system": [
         "./node_modules/@moddable/typings/embedded/system.d.ts"
       ]

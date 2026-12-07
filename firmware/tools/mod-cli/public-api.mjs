@@ -2,6 +2,7 @@ import ts from 'typescript-syntax'
 
 const hostInternal = (name) => name === 'http-server-service' || /^stackchan\/voice(?:\/|$)/.test(name)
 const resourceMethods = new Set([
+  'connectivity.findHub.open',
   'camera.open', 'audio.media.open', 'connectivity.localPeer.open', 'motion.acquireTorque', 'audio.record', 'scene.create',
 ])
 

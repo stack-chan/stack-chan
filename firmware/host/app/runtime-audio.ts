@@ -104,6 +104,7 @@ export class StackchanRuntimeAudio {
   #radioStarting?: object
   #radioStopping?: Promise<void>
   #activeOperations = 0
+  #exclusiveTone = false
   #utterance?: Promise<UtterancePlayback>
   #closed = false
   #volume: number | undefined
@@ -141,8 +142,17 @@ export class StackchanRuntimeAudio {
     return this.#microphone !== undefined
   }
 
+  get hasSpeaker() {
+    return this.#speaker !== undefined
+  }
+
   get #unavailable() {
-    return this.#closed || this.#arbiter.state !== AudioArbiterState.Free || this.#utterance !== undefined
+    return (
+      this.#closed ||
+      this.#exclusiveTone ||
+      this.#arbiter.state !== AudioArbiterState.Free ||
+      this.#utterance !== undefined
+    )
   }
 
   get #busy() {
@@ -475,17 +485,19 @@ export class StackchanRuntimeAudio {
     }
   }
 
-  async tone(hz: number, duration: number, volume?: number): Promise<void> {
-    if (this.#unavailable) throw new Error('audio busy')
+  async tone(hz: number, duration: number, volume?: number, exclusive = false): Promise<void> {
+    if (exclusive ? this.#busy : this.#unavailable) throw new Error('audio busy')
     if (volume !== undefined && !isNormalizedGain(volume)) {
       throw new Error('Volume must be between 0 and 1')
     }
     this.#activeOperations += 1
+    this.#exclusiveTone = exclusive
     try {
       const stopping = this.#stopMedia()
       if (stopping) await stopping
       await this.#speaker?.tone(hz, duration, volume ?? this.#volume)
     } finally {
+      this.#exclusiveTone = false
       this.#activeOperations -= 1
     }
   }

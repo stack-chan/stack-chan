@@ -238,7 +238,8 @@ export class AppController extends Behavior {
 
     let content: PiuContainer | null = null
     try {
-      scopedContext = (this.#miniAppRegistry.getContextFactory(id) ?? this.createMiniAppContext)?.()
+      const createContext = this.#miniAppRegistry.getContextFactory(id)
+      scopedContext = (createContext === undefined ? this.createMiniAppContext : createContext)?.()
       const context: MiniAppContext = Object.freeze({
         width: app.width || 320,
         height: Math.max(0, (app.height || 240) - MINI_APP_BAR_HEIGHT),

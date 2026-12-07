@@ -7,6 +7,8 @@
   "modules": {
     "main": "./scene-renderer.test",
     "mod-kit": "../../../../app/mod-kit",
+    "context-scope": "../../../../app/context-scope",
+    "stackchan/voice/scope": "../../../voice/scope",
     "scene-demo": "../../../../../mods/examples/scene/mod",
     "motion-controller": "../../../motion/motion-controller",
     "gaze-tracking-state": "../../../motion/internal/gaze-tracking-state"

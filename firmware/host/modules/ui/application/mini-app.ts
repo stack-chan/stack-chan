@@ -25,7 +25,7 @@ export type RegisteredMiniApp = Readonly<Pick<MiniAppDefinition, 'id' | 'title' 
 export type MiniAppContextFactory = () => StackchanContext
 
 export type MiniAppRegistryCapability = Readonly<{
-  register(definition: MiniAppDefinition, createContext?: MiniAppContextFactory): () => void
+  register(definition: MiniAppDefinition, createContext?: MiniAppContextFactory | null): () => void
 }>
 
 type RegistryListener = () => void
@@ -59,14 +59,14 @@ function validateDefinition(definition: MiniAppDefinition): MiniAppDefinition {
 
 export class MiniAppRegistry implements MiniAppRegistryCapability {
   #definitions = new Map<string, MiniAppDefinition>()
-  #contextFactories = new Map<string, MiniAppContextFactory>()
+  #contextFactories = new Map<string, MiniAppContextFactory | null>()
   #listeners = new Set<RegistryListener>()
 
-  register(definition: MiniAppDefinition, createContext?: MiniAppContextFactory): () => void {
+  register(definition: MiniAppDefinition, createContext?: MiniAppContextFactory | null): () => void {
     const validated = validateDefinition(definition)
     if (this.#definitions.has(validated.id)) throw new Error(`mini app id is already registered: ${validated.id}`)
     this.#definitions.set(validated.id, validated)
-    if (createContext) this.#contextFactories.set(validated.id, createContext)
+    if (createContext !== undefined) this.#contextFactories.set(validated.id, createContext)
     this.#notify()
     let registered = true
     return () => {
@@ -83,7 +83,7 @@ export class MiniAppRegistry implements MiniAppRegistryCapability {
     return this.#definitions.get(id)
   }
 
-  getContextFactory(id: string): MiniAppContextFactory | undefined {
+  getContextFactory(id: string): MiniAppContextFactory | null | undefined {
     return this.#contextFactories.get(id)
   }
 

@@ -817,7 +817,11 @@ export class StackchanRuntimeContext implements StackchanContext {
         () => this.#closed || signal?.aborted === true,
         signal,
       )
-      return this.#closed || signal?.aborted ? contextClosed() : opened
+      if (this.#closed || signal?.aborted) {
+        if (opened.ok) await opened.value.close({ mode: 'abort' }).catch(() => {})
+        return contextClosed()
+      }
+      return opened
     }
     const create = <Provider>(
       options: ConversationCreateOptions<Provider>,

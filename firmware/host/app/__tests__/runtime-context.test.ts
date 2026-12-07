@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { registerHooks } from 'node:module'
 import { test } from 'node:test'
 import type { StackchanContext } from '../capabilities.js'
+import type { MiniAppContext } from 'mini-app'
 import type { LocalPeerCapability, LocalPeerSession } from '../../modules/connectivity/local-peer-types.js'
 
 const host = new URL('../../../../host/', import.meta.url)
@@ -10,6 +11,7 @@ const aliases: Record<string, string> = {
   'context-scope': 'app/context-scope.ts',
   'domain-values': 'modules/util/domain-values.ts',
   'effects/speech-balloon': 'app/__tests__/fakes/speech-balloon.ts',
+  'experimental-mini-app-registration': 'app/experimental-mini-app-registration.ts',
   'face-state': 'modules/ui/state/face-state.ts',
   'gaze-tracking-state': 'modules/motion/internal/gaze-tracking-state.ts',
   'input-event': 'modules/input/input-event.ts',
@@ -44,6 +46,8 @@ class TestContainer {
 }
 class TestBehavior {}
 const testModules = {
+  'experimental-mini-app-piu': {},
+  'piu/Timeline': {},
   'piu/MC': { Container: TestContainer, Application: TestContainer },
   'face-view': { FaceView: TestContainer, FaceMainTemplate: TestContainer },
   'mini-app-launcher': { MiniAppLauncher: TestContainer, createMiniAppViewport: (content: unknown) => content },
@@ -70,6 +74,7 @@ const { StackchanRuntimeInput } = await import('../runtime-input.js')
 const { openModConversation } = await import(new URL('app/mod-conversation.ts', host).href)
 const { StackchanRuntimeContext } = await import(new URL('app/runtime-context.ts', host).href)
 const { AppController } = await import(new URL('modules/ui/application/app-controller.ts', host).href)
+const { registerExperimentalMiniApps } = await import(new URL('app/experimental-mini-app-loader.ts', host).href)
 const { defineMod } = await import(new URL('app/mod-kit.ts', host).href)
 hooks.deregister()
 
@@ -1020,4 +1025,183 @@ test('scope close waits for an in-flight camera open and releases the late sessi
   assert.ok((await closing).ok)
   assert.deepEqual(events, ['stop'])
   assert.ok((await root.lifecycle.close()).ok)
+})
+
+test('experimental archive mini-apps launch without access to the host context', async (t) => {
+  const original = globalThis.trace
+  globalThis.trace = (() => {}) as typeof trace
+  t.after(() => {
+    globalThis.trace = original
+  })
+  const controller = new AppController()
+  controller.onCreate({ width: 320, height: 240, empty() {}, add() {} } as never, {} as never)
+  const root = createContext(undefined, { ui: controller })
+  let received: StackchanContext | undefined
+  let cleaned = false
+  registerExperimentalMiniApps(
+    {
+      definitions: [
+        {
+          id: 'archive',
+          title: 'Archive',
+          create(app: MiniAppContext) {
+            received = app.context
+            app.scope.own(() => {
+              cleaned = true
+            })
+            return new TestContainer() as never
+          },
+        },
+      ],
+    },
+    root.ui.miniApps,
+  )
+  assert.equal(controller.launchMiniApp('archive'), true)
+  controller.exitMiniApp()
+  assert.equal(received, undefined)
+  assert.equal(cleaned, true)
+  await root.lifecycle.close()
+})
+
+test('mini-app replacement drains synchronous cleanup before creating the next app', async () => {
+  const controller = new AppController()
+  controller.onCreate({ width: 320, height: 240, empty() {}, add() {} } as never, {} as never)
+  const root = createContext(undefined, { ui: controller })
+  const parent = root.createScopedContext()
+  const events: string[] = []
+  parent.ui.miniApps.register({
+    id: 'first',
+    title: 'First',
+    create(app) {
+      assert.ok(app.context)
+      app.context.lifecycle.signal.addEventListener('abort', () => events.push('abort'))
+      app.scope.own(() => events.push('first cleanup'))
+      app.scope.own(() => events.push('second cleanup'))
+      return new TestContainer() as never
+    },
+  })
+  parent.ui.miniApps.register({
+    id: 'second',
+    title: 'Second',
+    create() {
+      events.push('create')
+      return new TestContainer() as never
+    },
+  })
+  assert.equal(controller.launchMiniApp('first'), true)
+  assert.equal(controller.launchMiniApp('second'), true)
+  assert.deepEqual(events, ['abort', 'second cleanup', 'first cleanup', 'create'])
+  await root.lifecycle.close()
+})
+
+test('conversation startup releases the audio lease when the scope closes before handoff', async () => {
+  let leased = false
+  let closes = 0
+  const runtime = {
+    async acquire() {
+      leased = true
+      return {
+        setInputEnabled() {},
+        async close() {
+          leased = false
+        },
+      }
+    },
+  }
+  const provider = {
+    async open() {
+      return {
+        setInputEnabled() {},
+        async close() {
+          closes++
+          return { reason: 'aborted', remoteFinalization: 'not-required' }
+        },
+      }
+    },
+  }
+  const root = createContext(undefined, {
+    createVoiceRuntime: () => ({ microphone: { runtime }, speaker: { runtime } }),
+  })
+  const scope = root.createScopedContext()
+  resetModules({
+    'stackchan/voice': { CascadedConversation: { create: () => provider } },
+    'mod-conversation': {
+      async openModConversation(...args: Parameters<typeof openModConversation>) {
+        const result = await openModConversation(...args)
+        assert.ok(result.ok)
+        assert.equal(leased, true)
+        void scope.lifecycle.close()
+        return result
+      },
+    },
+  })
+  const prepared = scope.conversation.CascadedConversation.create({ provider: {} })
+  assert.ok(prepared.ok)
+  expectError(await prepared.value.start(), 'context-closed')
+  assert.ok((await scope.lifecycle.close()).ok)
+  assert.equal(leased, false)
+  assert.equal(closes, 1)
+  await root.lifecycle.close()
+})
+
+test('settled media sessions detach from the scope while active sessions are closed', async () => {
+  const stopCalls: number[] = []
+  const playbacks = Array.from({ length: 3 }, () => Promise.withResolvers<'ended'>())
+  let next = 0
+  const root = createContext(undefined, {
+    media: {
+      async open() {
+        const index = next++
+        return {
+          state: 'playing' as const,
+          progress: { position: 0, estimated: false, seekable: false },
+          done: playbacks[index].promise,
+          setVolume() {},
+          async stop() {
+            stopCalls.push(index)
+          },
+        }
+      },
+      async stop() {},
+    },
+  })
+  const scope = root.createScopedContext()
+  for (const playback of playbacks) {
+    const opened = await scope.audio.media!.open(
+      { mode: 'live', url: 'https://example.com/audio' },
+      {
+        signal: scope.lifecycle.signal,
+      },
+    )
+    assert.ok(opened.ok)
+    if (playback === playbacks[0]) {
+      playback.resolve('ended')
+      await opened.value.done
+    } else if (playback === playbacks[1]) {
+      playback.reject(new Error('playback failed'))
+      await assert.rejects(opened.value.done, /playback failed/)
+    }
+  }
+  assert.ok((await scope.lifecycle.close()).ok)
+  assert.deepEqual(stopCalls, [2])
+  await root.lifecycle.close()
+})
+
+test('touch-panel callbacks follow scope ownership and preserve a newer assignment', async () => {
+  const panel = { onEvent: undefined, start() {}, close() {} }
+  const root = createContext(undefined, { touchPanel: panel })
+  const first = root.createScopedContext()
+  const second = root.createScopedContext()
+  const initial = () => {}
+  const replacement = () => {}
+  first.input.touchPanel!.onEvent = initial
+  first.input.touchPanel!.onEvent = replacement
+  second.input.touchPanel!.onEvent = initial
+  assert.ok((await first.lifecycle.close()).ok)
+  assert.equal(panel.onEvent, initial)
+  first.input.touchPanel!.onEvent = replacement
+  assert.equal(panel.onEvent, initial)
+  assert.ok((await second.lifecycle.close()).ok)
+  assert.equal(panel.onEvent, undefined)
+  await root.lifecycle.close()
 })

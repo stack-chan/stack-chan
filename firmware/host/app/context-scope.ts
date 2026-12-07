@@ -38,7 +38,7 @@ export function createContextLifecycle(beforeDrain?: CloseHandler, afterDrain?: 
   let drained = false
   const state = {
     rollback() {
-      startClose(true)
+      startClose()
       return drained
     },
     failure: undefined as { cause: unknown } | undefined,
@@ -64,14 +64,14 @@ export function createContextLifecycle(beforeDrain?: CloseHandler, afterDrain?: 
   async function drain(): ReturnType<LifecycleCapability['close']> {
     try {
       const pending = beforeDrain?.()
-      if (pending) await pending
+      if (pending && typeof pending.then === 'function') await pending
     } catch (cause) {
       state.failure = { cause }
     }
     while (handlers.length) {
       try {
         const pending = handlers.pop()!()
-        if (pending) await pending
+        if (pending && typeof pending.then === 'function') await pending
       } catch (cause) {
         state.failure ??= { cause }
       }
@@ -88,16 +88,12 @@ export function createContextLifecycle(beforeDrain?: CloseHandler, afterDrain?: 
     }
   }
 
-  function startClose(immediate: boolean): ReturnType<LifecycleCapability['close']> {
+  function startClose(): ReturnType<LifecycleCapability['close']> {
     if (!closing) {
       const completion = deferred<Result<void, ModOperationError>>()
       closing = completion.promise
       cancellation.abort()
-      const run = () => {
-        void drain().then(completion.resolve)
-      }
-      if (immediate) run()
-      else void Promise.resolve().then(run)
+      void drain().then(completion.resolve)
     }
     return closing
   }
@@ -110,7 +106,7 @@ export function createContextLifecycle(beforeDrain?: CloseHandler, afterDrain?: 
     onClose(cleanup) {
       register(cleanup)
     },
-    close: () => startClose(false),
+    close: startClose,
   }
   getLifecycleState().set(lifecycle, state)
   return { lifecycle, register }
@@ -174,6 +170,7 @@ export function createScopedContext(base: StackchanContext, siblings?: Lifecycle
   }
   const ownClose = <Handle extends { close: (...args: never[]) => CloseResult | Promise<CloseResult> }>(
     handle: Handle,
+    done?: Promise<unknown>,
   ) => {
     const close = handle.close.bind(handle) as Handle['close']
     let closing: Promise<CloseResult> | undefined
@@ -185,6 +182,7 @@ export function createScopedContext(base: StackchanContext, siblings?: Lifecycle
       if (outcome instanceof Promise) return outcome.then(checkCleanup)
       checkCleanup(outcome)
     })
+    void done?.then(detach, detach)
     const complete = (result: CloseResult) => {
       if (!result || result.ok) {
         released = true
@@ -206,7 +204,7 @@ export function createScopedContext(base: StackchanContext, siblings?: Lifecycle
     }) as Handle['close']
     return handle
   }
-  const open = async <Handle extends { close: () => CloseResult | Promise<CloseResult> }>(
+  const open = async <Handle extends { close: () => CloseResult | Promise<CloseResult>; done?: Promise<unknown> }>(
     acquire: () => AsyncResult<Handle, ModOperationError>,
   ): AsyncResult<Handle, ModOperationError> => {
     const unavailable = closed()
@@ -219,7 +217,7 @@ export function createScopedContext(base: StackchanContext, siblings?: Lifecycle
     const result = await pending
     if (closed()) return closed()!
     detach()
-    if (result.ok) ownClose(result.value)
+    if (result.ok) ownClose(result.value, result.value.done)
     return result
   }
   const prepareConversation = <Options>(
@@ -241,6 +239,7 @@ export function createScopedContext(base: StackchanContext, siblings?: Lifecycle
   const conversation = base.conversation
   const connectivity = base.connectivity
   const panel = input?.touchPanel
+  let detachTouchHandler: (() => void) | undefined
   const media = audio?.media
   const radio = audio?.webRadio
   const miniApps = ui?.miniApps
@@ -310,7 +309,15 @@ export function createScopedContext(base: StackchanContext, siblings?: Lifecycle
         return panel.onEvent
       },
       set onEvent(value) {
+        if (closed()) return
         panel.onEvent = value
+        detachTouchHandler?.()
+        detachTouchHandler =
+          value &&
+          register(() => {
+            if (panel.onEvent === value) panel.onEvent = undefined
+            detachTouchHandler = undefined
+          })
       },
       subscribe: (listener) => subscribe(panel.subscribe.bind(panel))(listener),
       configure: (options) => panel.configure(options),
@@ -492,7 +499,9 @@ export function createScopedContext(base: StackchanContext, siblings?: Lifecycle
         return ui.faceMotionEnabled
       },
       miniApps: miniApps && {
-        register: subscribe((definition) => miniApps.register(definition, createChild)),
+        register: subscribe((definition, createContext) =>
+          miniApps.register(definition, createContext === null ? null : createChild),
+        ),
       },
       pauseFaceMotion: ui.pauseFaceMotion && subscribe(() => ui.pauseFaceMotion!()),
       setMain(content, options) {

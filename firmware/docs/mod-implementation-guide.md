@@ -13,7 +13,7 @@ Inside Stack-chan, software is split into two parts:
 - **Host (base firmware)**: The foundation that draws the face, connects to Wi-Fi, and drives the screen, audio, and motors.
 - **MOD**: Your custom add-on, packaged into a small `.xsa` file that loads on top of the host without reflashing the whole firmware.
 
-![Host and MOD](./images/host-and-mod.jpg)
+![Host and MOD](./images/mod-host-and-mod.png)
 
 Think of it like installing an app on a phone or a mod in a game. Here is the smallest possible MOD:
 

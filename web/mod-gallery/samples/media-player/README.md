@@ -16,7 +16,7 @@ npm run mod:build -- mods/examples/media_player/manifest.json --mode=release
 node mods/examples/media_player/sync-gallery.mjs
 ```
 
-再生セッションに対応したホストAPI 4以上が必要です。ファームウェア版の末尾は `+stackchan.4` 以上になります。Galleryは `audio.media` の要件から対応を判定し、API 0〜3のホストには更新を案内します。ホストとMODを併せて更新してください。
+この版のMODはホストAPI 9用です。ファームウェア版の末尾が`+stackchan.9`のホストを使い、MODも同じAPI向けにビルドしてください。
 
 CoreS3では、Podcastの再生開始・再開時のGCに備え、ホストのCスタックを15KiB確保します。10KiBの旧ホストで起きるスタック不足による再起動は、MODだけの更新では直りません。ホストも再ビルドして書き込んでください。[原因と実機での確認手順](../../../../docs/operations/cores3-podcast-native-stack.md)を記録しています。
 
@@ -32,14 +32,16 @@ CoreS3では、Podcastの再生開始・再開時のGCに備え、ホストのC�
 import { createVoiceScope } from 'stackchan/voice/scope'
 
 const scope = createVoiceScope()
-const episode = await context.audio.media.open(
+const opened = await context.audio.media.open(
   { mode: 'finite', url: 'https://example.com/episode.mp3', duration: 180 },
   { signal: scope.signal, volume: 0.1 },
 )
+if (!opened.ok) throw new Error(opened.error.message)
+const episode = opened.value
 await episode.pause()
 await episode.seek(30)
 await episode.resume()
-await episode.stop()
+await episode.close()
 trace(`${await episode.done}\n`)
 ```
 
@@ -49,22 +51,24 @@ trace(`${await episode.done}\n`)
 
 `progress.positionEstimated` は現在位置が推定であることを表し、既存の `progress.estimated` は再生時間の推定を表します。両者は独立しています。推定位置からの再生終了だけでは、時刻や長さを正確と判定しません。VBRの検出やRange非対応などで高速経路を使えない場合は、フレームを走査する待ち時間が残ります。SDカードや事前ダウンロードは必要ありません。
 
-`done` は末尾の音声を出力して解放を終えると `'ended'`、停止・別セッションへの切り替え・Scopeの取消では `'stopped'` で完了します。再生や解放に失敗した場合はrejectします。`await session.stop()` の正常完了時には、そのセッションの通信・Worker・スピーカーを解放済みです。古いセッションの `stop()` は、そのセッションだけを対象にします。
+`done` は末尾の音声を出力して解放を終えると `'ended'`、停止・別セッションへの切り替え・Scopeの取消では `'stopped'` で完了します。再生や解放に失敗した場合はrejectします。`await session.close()` の正常完了時には、そのセッションの通信・Worker・スピーカーを解放済みです。古いセッションの `close()` は、そのセッションだけを対象にします。
 
 ラジオには `mode: 'live'` を指定します。`reconnect` の既定値は `true` です。
 
 ```js
 const radioScope = createVoiceScope()
-const radio = await context.audio.media.open(
+const live = await context.audio.media.open(
   { mode: 'live', url: 'https://example.com/radio', reconnect: true },
   { signal: radioScope.signal },
 )
+if (!live.ok) throw new Error(live.error.message)
+const radio = live.value
 radio.setVolume(0.1)
 radioScope.abort()
-await radio.stop()
+await radio.close()
 ```
 
-ライブの返り値は `MediaSession`、有限長音声の返り値は `FiniteMediaSession` です。両方で `state`、`progress`、`done`、`setVolume()`、`stop()` を使えます。`pause()`、`resume()`、`seek()` は `FiniteMediaSession` が提供します。通知は `open()` のoptionsに `onStateChanged` と `onProgress` を渡します。
+`open()`の成功結果には、ライブ音源なら`MediaSession`、有限長音源なら`FiniteMediaSession`が入ります。失敗時は`error.code`で原因を判定できます。両方で `state`、`progress`、`done`、`setVolume()`、`close()` を使えます。`pause()`、`resume()`、`seek()` は `FiniteMediaSession` が提供します。通知は `open()` のoptionsに `onStateChanged` と `onProgress` を渡します。
 
 ホスト外でプレイヤーを直接構築するコードは、コンストラクタにスピーカー取得関数を渡してください。
 
@@ -74,7 +78,7 @@ import MediaPlayer from 'media-player'
 const media = new MediaPlayer(() => context.audio.speaker)
 ```
 
-`WebRadioPlayer` を直接構築する場合も同じ関数を渡します。このスピーカーの音声ランタイムが、発話・会話とメディアの所有権を管理します。`context.audio.media` を使うMODではホストが構築します。既存の `audio.media.start()` と `audio.webRadio` は互換用に利用できます。
+`WebRadioPlayer` を直接構築する場合も同じ関数を渡します。このスピーカーの音声ランタイムが、発話・会話とメディアの所有権を管理します。`context.audio.media` を使うMODではホストが構築します。`context.audio.webRadio.open()`でもライブ再生セッションを取得できます。
 
 ## 共通音量
 

@@ -57,6 +57,12 @@ API 1では、標準CoreS3 hostへ`audio.usb`、`conversation.remote`、`ui.appr
 
 API 2では、標準CoreS3 hostへ共有音量の`audio.volume`を追加します。これを要求するメディアプレイヤーMODはAPI 0・1のhostへ書き込めません。従来のcapabilityを要求するMODは引き続き利用できます。
 
+API 5 は、flat API の削除などを含む互換性のない世代です。`+stackchan.5` のホストには、同じ世代を宣言した MOD だけをインストールできます。API 4 以前の無印アーカイブは、従来の機能要件に従って旧ホストで利用できます。
+
+世代は、XS アーカイブの通常のリソース `stackchan-host-api.txt` に ASCII 十進数で格納します。これは XS のバイトコードバージョンとは別で、既存のアーカイブ形式は変更しません。値がない旧アーカイブは API 5 のホストで起動しません。更新済みの CLI、Web 書き込み、シミュレーターは世代が違うアーカイブを拒否します。旧ホストの実装自体には新しい判定がないため、旧ツールで書き込みを強行しないでください。
+
+同梱のサンプルの manifest は世代を宣言します。旧 MOD を更新するときは、公開 API の呼び出しを移行したうえで、対象ホストと同じ checkout から再ビルドしてください。Gallery の古い配布済みファイルは旧ホスト向けです。
+
 ## 実行入口
 
 任意の`entrypoints`は、XS archiveが公開する実行入口を列挙します。
@@ -89,3 +95,15 @@ Galleryは編集ソースと実行成果物を別々に扱い、`type`から実�
 ## スキーマ
 
 機械検証には[`stackchan-mod.schema.json`](./stackchan-mod.schema.json)を使用します。
+
+### Gallery のソースから API 5 用にビルドする
+
+ダウンロード済みの `.xsa` ではなく、対象ホストと同じ checkout の `firmware/mods/examples/` にある正本を使います。Gallery の掲載ソースは閲覧用のコピーです。リポジトリ内の型定義やアセットに対する相対参照があるため、Gallery コピーを直接のビルド起点にはしません。
+
+`firmware/` から、たとえば MediaPipe BLE 用 MOD を次のようにビルドできます。
+
+```sh
+npm run mod:build -- mods/examples/mediapipe_ble/manifest.json --mode=release
+```
+
+他の正本は `codex_voice`、`mcp`、`media_player`、`stackchan_minigames`、`mini_app_ui_sample` です。すでに配布されている旧版 `.xsa` は旧ホスト向けのままです。新しい配布物に切り替えるには、対象ホストに合わせてビルド・検証した成果物を改めて公開します。

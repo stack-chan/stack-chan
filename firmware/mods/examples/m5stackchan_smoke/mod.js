@@ -7,6 +7,11 @@ function delay(ms) {
   return new Promise((resolve) => Timer.set(resolve, ms))
 }
 
+async function requireMotion(operation) {
+  const result = await operation
+  if (!result.ok) throw new Error(result.error.message)
+}
+
 async function runSmoke(robot) {
   trace('[M5StackChan CoreS3 smoke] start\n')
   trace(
@@ -15,21 +20,21 @@ async function runSmoke(robot) {
 
   try {
     trace('[M5StackChan CoreS3 smoke] servo: torque on\n')
-    await robot.motion.setTorque(true)
+    await requireMotion(robot.motion.setTorque(true))
     trace('[M5StackChan CoreS3 smoke] servo: neutral pose\n')
-    await robot.motion.setPose({ rotation: { y: 0, p: 0, r: 0 } }, 0.5)
+    await requireMotion(robot.motion.setPose({ rotation: { y: 0, p: 0, r: 0 } }, 0.5))
     await delay(STEP_MS)
     trace('[M5StackChan CoreS3 smoke] servo: small yaw/pitch check\n')
-    await robot.motion.setPose({ rotation: { y: 0.08, p: -0.06, r: 0 } }, 0.5)
+    await requireMotion(robot.motion.setPose({ rotation: { y: 0.08, p: -0.06, r: 0 } }, 0.5))
     await delay(STEP_MS)
     trace('[M5StackChan CoreS3 smoke] servo: neutral pose\n')
-    await robot.motion.setPose({ rotation: { y: 0, p: 0, r: 0 } }, 0.5)
+    await requireMotion(robot.motion.setPose({ rotation: { y: 0, p: 0, r: 0 } }, 0.5))
   } catch (error) {
     trace(`[M5StackChan CoreS3 smoke] servo: error ${error}\n`)
   } finally {
     try {
       trace('[M5StackChan CoreS3 smoke] servo: torque off\n')
-      await robot.motion.setTorque(false)
+      await requireMotion(robot.motion.setTorque(false))
     } catch (error) {
       trace(`[M5StackChan CoreS3 smoke] servo: torque off error ${error}\n`)
     }

@@ -84,33 +84,10 @@ function createVisualRuntime(robot) {
   return runtime
 }`
 
-// Event dispatch helpers. A driver exposes a single \`onEvent\`, so multiple
-// blocks for the same driver (e.g. button press + release, or several IMU
-// motions) must share one handler. Each helper stores per-key handlers on the
-// driver object and installs one dispatching \`onEvent\` the first time.
 const HELPER_ON_BUTTON = `function onButton(robot, name, edge, handler) {
-  const button = robot.input.button?.[name]
-  if (!button) return undefined
-  const handlers = (button.__handlers ??= {})
-  const callbacks = (handlers[edge] ??= new Set())
-  callbacks.add(handler)
-  if (!button.__visualWired) {
-    button.__visualWired = true
-    button.__visualPrevious = button.onEvent
-    button.onEvent = (event) => {
-      for (const callback of [...(button.__handlers?.[event.pressed ? 'press' : 'release'] ?? [])]) callback(event)
-      button.__visualPrevious?.(event)
-    }
-  }
-  return () => {
-    callbacks.delete(handler)
-    if (callbacks.size === 0) delete handlers[edge]
-    if (Object.keys(button.__handlers ?? {}).length === 0) {
-      button.onEvent = button.__visualPrevious
-      delete button.__visualPrevious
-      button.__visualWired = false
-    }
-  }
+  return robot.input.button?.[name]?.subscribe((event) => {
+    if ((event.pressed ? 'press' : 'release') === edge) handler(event)
+  })
 }`
 
 const HELPER_ON_IMU = `function onImu(robot, motion, handler) {
@@ -180,6 +157,12 @@ const HELPER_ON_HEAD_TOUCH = `function onHeadTouch(robot, gesture, handler) {
   }
 }`
 
+async function requireCommand(operation) {
+  const result = await operation
+  if (!result.ok) throw new Error(result.error.message)
+  return result.value
+}
+
 /**
  * Wrap generated workspace code into a complete mod.js source.
  * Imports and helpers are included only when the body references them.
@@ -192,6 +175,7 @@ export function assembleModSource(body) {
   if (/\bEmotion\s*\./.test(body)) imports.push("import { Emotion } from 'face-state'")
 
   const helpers = [HELPER_VISUAL_RUNTIME]
+  if (/\brequireCommand\s*\(/.test(body)) helpers.push(requireCommand.toString())
   if (/\bhexToRgb\s*\(/.test(body)) helpers.push(HELPER_HEX_TO_RGB)
   if (/\bonButton\s*\(/.test(body)) helpers.push(HELPER_ON_BUTTON)
   if (/\bonImu\s*\(/.test(body)) helpers.push(HELPER_ON_IMU)
@@ -955,7 +939,7 @@ export function singingScoreToKoe(bpmValue, scoreValue) {
 async function singScore(robot, bpm, score) {
   const koe = singingScoreToKoe(bpm, score)
   const result = await robot.audio.sing(koe)
-  if (!result?.success) throw new Error(result?.reason || '歌唱に失敗しました')
+  if (!result.ok) throw new Error(result.error.message || '歌唱に失敗しました')
   return result
 }
 
@@ -1114,11 +1098,11 @@ export function registerStackchanBlocks(Blockly, generator, Order) {
 
   forBlock['stackchan_say'] = (block, gen) => {
     const text = gen.valueToCode(block, 'TEXT', Order.NONE) || "''"
-    return `await robot.audio.say(String(${text}))\n`
+    return `await requireCommand(robot.audio.say(String(${text})))\n`
   }
 
   forBlock['stackchan_sing'] = (block) => {
-    return `await robot.audio.sing('${escapeSingleQuoted(singingKoeFromBlock(block))}')\n`
+    return `await requireCommand(robot.audio.sing('${escapeSingleQuoted(singingKoeFromBlock(block))}'))\n`
   }
 
   forBlock['stackchan_sing_score'] = (block, gen) => {
@@ -1155,7 +1139,7 @@ export function registerStackchanBlocks(Blockly, generator, Order) {
   forBlock['stackchan_tone'] = (block) => {
     const note = Number(block.getFieldValue('NOTE'))
     const duration = Number(block.getFieldValue('DURATION'))
-    return `await robot.audio.tone(${note}, ${duration})\n`
+    return `await requireCommand(robot.audio.tone(${note}, ${duration}))\n`
   }
 
   forBlock['stackchan_look_at'] = (block) => {
@@ -1168,14 +1152,14 @@ export function registerStackchanBlocks(Blockly, generator, Order) {
   forBlock['stackchan_look_away'] = () => `robot.motion.lookAway()\n`
 
   forBlock['stackchan_set_torque'] = (block) => {
-    return `await robot.motion.setTorque(${block.getFieldValue('TORQUE')})\n`
+    return `await requireCommand(robot.motion.setTorque(${block.getFieldValue('TORQUE')}))\n`
   }
 
   forBlock['stackchan_set_pose'] = (block) => {
     const pitch = Number(block.getFieldValue('PITCH'))
     const yaw = Number(block.getFieldValue('YAW'))
     const time = Number(block.getFieldValue('TIME'))
-    return `await robot.motion.setPose({ rotation: { p: (${pitch} * Math.PI) / 180, y: (${yaw} * Math.PI) / 180, r: 0 } }, ${time})\n`
+    return `await requireCommand(robot.motion.setPose({ rotation: { p: (${pitch} * Math.PI) / 180, y: (${yaw} * Math.PI) / 180, r: 0 } }, ${time}))\n`
   }
 
   forBlock['stackchan_light_on'] = (block) => {

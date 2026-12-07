@@ -165,7 +165,9 @@ export class PodcastController {
   }
 
   #indicator(visible) {
-    this.#context.ui.application?.distribute?.('onConnectionIndicator', visible)
+    const ui = this.#context.ui
+    if (ui.setConnectionIndicator) ui.setConnectionIndicator(visible)
+    else ui.application?.distribute?.('onConnectionIndicator', visible)
   }
   #restore() {
     this.#indicator(false)
@@ -330,7 +332,7 @@ export class PodcastController {
         source === 'radio'
           ? { url: item.url, mode: 'live' }
           : { url: item.url, mode: 'finite', duration: item.duration, seekAccuracy: 'approximate' }
-      const session = await context.audio.media.open(mediaSource, {
+      const opened = await context.audio.media.open(mediaSource, {
         signal: scope.signal,
         onProgress: (progress) => {
           if (generation !== this.#playGeneration || this.#closed) return
@@ -365,8 +367,10 @@ export class PodcastController {
           if (state === 'error') this.#notice(`Playback error: ${reason ?? 'unknown'}`)
         },
       })
+      if (!opened.ok) throw new Error(opened.error.message)
+      const session = opened.value
       if (generation !== this.#playGeneration || this.#closed) {
-        await session.stop()
+        await session.close()
         return
       }
       this.#session = session

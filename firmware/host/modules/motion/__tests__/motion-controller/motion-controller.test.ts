@@ -1,8 +1,11 @@
 import {
+  MotionBusy,
   type MotionCompletion,
   MotionController,
   type MotionDriver,
+  MotionOwnershipLost,
   type MotionResultCallback,
+  MotionTorqueCanceled,
   motionDurationSecondsToCentiseconds,
   motionDurationSecondsToMilliseconds,
 } from 'motion-controller'
@@ -82,11 +85,13 @@ async function testTemporaryTorqueRelease(pose: Pose) {
   })
   const finishRelease = await released
   let moves = 0
-  await withTemporaryTorque(controller, async () => {
+  const busy = await withTemporaryTorque(controller, async () => {
     moves++
-  })
+  }).catch((error) => error)
+  equal(busy instanceof MotionBusy, true, 'A second temporary move reports busy during torque release')
   equal(moves, 0, 'A second temporary move must wait for torque release')
-  await update?.(pose)
+  const stale = await update?.(pose).catch((error) => error)
+  equal(stale instanceof MotionOwnershipLost, true, 'A released move cannot apply another pose')
   controller.lookAt([0, 2, 0])
   controller.lookAway()
   equal(driver.appliedRotation, null, 'Old pose callbacks and gaze must stay idle during release')
@@ -96,9 +101,10 @@ async function testTemporaryTorqueRelease(pose: Pose) {
   equal(driver.torqueStates.join(','), 'true,false', 'Explicit torque-on must follow the pending torque-off')
   finishRelease()
   const finishRestore = await restored
-  await withTemporaryTorque(controller, async () => {
+  const restoring = await withTemporaryTorque(controller, async () => {
     moves++
-  })
+  }).catch((error) => error)
+  equal(restoring instanceof MotionBusy, true)
   equal(moves, 0, 'Motion stays exclusive until explicit torque restore is acknowledged')
   finishRestore()
   await moving
@@ -120,11 +126,11 @@ async function testSupersededTorqueAcquisition(pose: Pose) {
   let moves = 0
   const temporary = withTemporaryTorque(controller, async () => {
     moves++
-  })
+  }).catch((error) => error)
   const finishEnable = await enabled
   await waitForCompletion((callback) => controller.setPose(pose, undefined, callback))
   finishEnable()
-  await temporary
+  equal((await temporary) instanceof MotionOwnershipLost, true, 'Superseded acquisition reports lost ownership')
   equal(moves, 0, 'A pose that supersedes acquisition must skip the temporary move')
   equal(driver.torqueStates.join(','), 'true,false', 'Superseded acquisition must release its hold')
 
@@ -139,6 +145,66 @@ async function testSupersededTorqueAcquisition(pose: Pose) {
   })
   equal(moves, 1, 'A failed release still clears the exclusion')
   controller.close()
+}
+
+async function testCloseBeforeDriverReplacement() {
+  const driver = new FakeMotionDriver()
+  const controller = new MotionController({ driver }, { isPaused: () => false })
+  const enabled = deferTorque(driver, true)
+  controller.lookAt([1, 2, 2])
+  const finishEnable = await enabled
+  controller.close()
+  const replacement = new FakeMotionDriver()
+  controller.useDriver(replacement)
+  finishEnable()
+  equal(driver.torqueStates.join(','), 'true,false', 'The detached driver must release its pending torque hold')
+  equal(replacement.torqueStates.length, 0, 'The detached driver completion must leave the replacement untouched')
+  equal(replacement.appliedRotation, null, 'The detached driver completion must not move the replacement')
+}
+
+async function testCloseBeforeTemporaryMotion() {
+  const driver = new FakeMotionDriver()
+  const controller = new MotionController({ driver }, { isPaused: () => false })
+  const enabled = deferTorque(driver, true)
+  controller.lookAt([1, 2, 2])
+  const finishEnable = await enabled
+  controller.close()
+
+  let moves = 0
+  const move = async () => {
+    moves++
+  }
+  equal((await withTemporaryTorque(controller, move).catch((error) => error)) instanceof MotionBusy, true)
+  equal(moves, 0, 'Temporary motion must wait for a closed gaze enable')
+
+  const released = deferTorque(driver, false)
+  finishEnable()
+  const finishRelease = await released
+  equal((await withTemporaryTorque(controller, move).catch((error) => error)) instanceof MotionBusy, true)
+  equal(moves, 0, 'Temporary motion must wait for the gaze torque-off acknowledgment')
+  finishRelease()
+  await withTemporaryTorque(controller, move)
+  equal(moves, 1, 'Temporary motion can start after gaze releases torque')
+  equal(driver.torqueStates.join(','), 'true,false,true,false', 'Gaze and temporary motion have separate torque holds')
+}
+
+async function testCloseDuringGazeSettle() {
+  const driver = new FakeMotionDriver()
+  const controller = new MotionController({ driver }, { isPaused: () => false })
+  controller.lookAt([1, 2, 2])
+
+  const released = deferTorque(driver, false)
+  controller.close()
+  const finishRelease = await released
+  let moves = 0
+  const move = async () => {
+    moves++
+  }
+  equal((await withTemporaryTorque(controller, move).catch((error) => error)) instanceof MotionBusy, true)
+  equal(moves, 0, 'Temporary motion must wait for the torque-off sent while settling')
+  finishRelease()
+  await withTemporaryTorque(controller, move)
+  equal(moves, 1, 'Temporary motion can start after close during settle releases torque')
 }
 
 async function runTest() {
@@ -202,10 +268,25 @@ async function runTest() {
   closingController.lookAt([1, 2, 2])
   equal(closingDriver.torqueStates[0], true, 'lookAt should enable torque before close')
   closingController.close()
+  equal(closingDriver.torqueStates[1], false, 'close during settle should immediately release torque')
   const callsAfterClose = closingDriver.getRotationCalls
   await wait(1200)
-  equal(closingDriver.torqueStates.length, 1, 'close should cancel the pending torque release timer')
+  equal(closingDriver.torqueStates.length, 2, 'close should cancel the pending torque release timer')
   equal(closingDriver.getRotationCalls, callsAfterClose, 'close should stop pose polling')
+
+  const doubleCloseDriver = new FakeMotionDriver()
+  const doubleCloseController = new MotionController({ driver: doubleCloseDriver }, { isPaused: () => false })
+  const pendingEnable = deferTorque(doubleCloseDriver, true)
+  doubleCloseController.lookAt([1, 2, 2])
+  const finishPendingEnable = await pendingEnable
+  doubleCloseController.close()
+  doubleCloseController.close()
+  finishPendingEnable()
+  equal(
+    doubleCloseDriver.torqueStates.join(','),
+    'true,false',
+    'calling close twice while enabling torque must still release torque when enable completes',
+  )
 
   equal(motionDurationSecondsToMilliseconds(0.5), 500, 'seconds should convert to milliseconds')
   equal(motionDurationSecondsToMilliseconds(0.1234), 123, 'millisecond conversion should round to integers')
@@ -244,14 +325,25 @@ async function runTest() {
   equal(nextDriver.appliedTime, 0.25, 'setPose should pass motion time to the active driver')
 
   const newerPose: Pose = { ...pose, rotation: { y: 0, p: 0.3, r: 0 } }
-  await withTemporaryTorque(controller, async (setPose) => {
+  const lost = await withTemporaryTorque(controller, async (setPose) => {
     await setPose(pose)
     await waitForCompletion((callback) => controller.setPose(newerPose, undefined, callback))
     await setPose(pose)
-  })
-  equal(nextDriver.appliedRotation, newerPose.rotation, 'A newer pose supersedes the temporary motion and its restore')
+  }).catch((error) => error)
+  if (!(lost instanceof MotionOwnershipLost)) throw new Error('A superseded temporary move must report lost ownership')
+  equal(lost.code, 'motion-ownership-lost')
+  equal(nextDriver.appliedRotation, newerPose.rotation, 'Rejected temporary writes leave the new pose intact')
+
+  const canceled = await withTemporaryTorque(controller, async () => {
+    controller.cancelTorqueRestore()
+  }).catch((error) => error)
+  equal(canceled instanceof MotionTorqueCanceled, true, 'Shutdown must cancel even a move with no further writes')
+  equal(nextDriver.torqueStates.at(-1), false, 'Shutdown must release torque')
   await testTemporaryTorqueRelease(pose)
   await testSupersededTorqueAcquisition(newerPose)
+  await testCloseBeforeDriverReplacement()
+  await testCloseBeforeTemporaryMotion()
+  await testCloseDuringGazeSettle()
 
   trace('@@STACKCHAN_TEST:PASS@@\n')
 }

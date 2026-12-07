@@ -12,21 +12,24 @@ function context(volume, releaseFails = false) {
     away: 0,
     audio: volume === undefined ? {} : { volume, media: { open() {} } },
     i18n: { localize: (key) => key },
-    showBalloon(message) {
-      state.balloons.push(message)
-    },
-    drawer: {
-      addDrawerButton(button) {
-        state.buttons.set(button.key, button)
+    ui: {
+      showBalloon(message) {
+        state.balloons.push(message)
       },
-      setDrawerButtonState(key, enabled) {
-        state.buttons.get(key).enabled = enabled
+      drawer: {
+        addDrawerButton(button) {
+          state.buttons.set(button.key, button)
+        },
+        setDrawerButtonState(key, enabled) {
+          state.buttons.get(key).enabled = enabled
+        },
       },
     },
     motion: {
       async setTorque(enabled) {
         state.torque.push(enabled)
-        if (!enabled && releaseFails) throw new Error('servo unavailable')
+        if (!enabled && releaseFails) return { ok: false, error: { message: 'servo unavailable' } }
+        return { ok: true, value: undefined }
       },
       lookAway() {
         state.away++
@@ -66,7 +69,7 @@ async function run() {
   equal(next.registrations.length, 1, 'failed old release does not prevent new player registration')
   equal(next.registrations[0][0].title, STATIONS[0].label)
   assert(next.buttons.has('media:volume') && next.buttons.has('media:look-around'))
-  next.buttons.get('media:volume').callback(next, '0')
+  next.buttons.get('media:volume').callback('0')
   equal(next.audio.volume, 0, 'new volume controls remain usable')
   const look = next.buttons.get('media:look-around')
   await look.callback()

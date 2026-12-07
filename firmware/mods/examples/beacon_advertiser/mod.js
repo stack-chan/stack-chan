@@ -20,13 +20,19 @@ class Advertiser extends BLEServer {
   onDisconnected(_connection) {}
 }
 
+const buttonSubscriptions = []
+export function onClose() {
+  for (const unsubscribe of buttonSubscriptions.splice(0)) unsubscribe()
+}
+
 export function onContextCreated(robot) {
   let count = 0
   /**
    * @note A workaround due to the sample rate of the mod resource being fixed at 11025.
    * M5Stack CoreS3 cannot play at a sample rate of 11025, so we use a nearby valid common value.
    **/
-  robot.audio.setSpeechPlayback(new LocalPlayback({ sampleRate: 11000 }))
+  const configured = robot.audio.setSpeechPlayback(new LocalPlayback({ sampleRate: 11000 }))
+  if (!configured.ok) throw new Error(configured.error.message)
   const dataPacket = new BeaconDataPacket(UUID, 0, 1, -40)
   const advertiser = new Advertiser()
   const sendCommand = (command) => {
@@ -49,16 +55,20 @@ export function onContextCreated(robot) {
     sendCommand(command)
   }
 
-  robot.input.button.a.onEvent = (event) => {
-    if (event.pressed) {
-      const hello = hellos[Math.floor(randomBetween(0, hellos.length))]
-      sayAndSend(hello, 1).catch((error) => trace(`hello failed: ${error}\n`))
-    }
-  }
-  robot.input.button.b.onEvent = (event) => {
-    if (event.pressed) {
-      const bye = byes[Math.floor(randomBetween(0, byes.length))]
-      sayAndSend(bye, 2).catch((error) => trace(`bye failed: ${error}\n`))
-    }
-  }
+  buttonSubscriptions.push(
+    robot.input.button.a.subscribe((event) => {
+      if (event.pressed) {
+        const hello = hellos[Math.floor(randomBetween(0, hellos.length))]
+        sayAndSend(hello, 1).catch((error) => trace(`hello failed: ${error}\n`))
+      }
+    }),
+  )
+  buttonSubscriptions.push(
+    robot.input.button.b.subscribe((event) => {
+      if (event.pressed) {
+        const bye = byes[Math.floor(randomBetween(0, byes.length))]
+        sayAndSend(bye, 2).catch((error) => trace(`bye failed: ${error}\n`))
+      }
+    }),
+  )
 }

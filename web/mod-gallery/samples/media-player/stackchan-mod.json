@@ -14,12 +14,5 @@
     "entrypoint": "mod/media_player/mod.js"
   },
   "targets": ["m5stackchan-cores3"],
-  "capabilities": ["face", "ui.drawer", "connectivity.network", "motion", "audio.volume", "audio.media"],
-  "artifacts": [
-    {
-      "format": "xsa",
-      "path": "media-player.xsa",
-      "target": "m5stackchan-cores3"
-    }
-  ]
+  "capabilities": ["face", "ui.drawer", "connectivity.network", "motion", "audio.volume", "audio.media"]
 }

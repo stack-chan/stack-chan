@@ -31,7 +31,7 @@ async function runTest() {
       localPeer: {
         async open(options) {
           openOptions = options
-          return session
+          return { ok: true, value: session }
         },
       },
     },
@@ -51,7 +51,7 @@ async function runTest() {
   await settle()
 
   equal(openOptions, undefined, 'local peer should remain stopped until a role is selected')
-  await drawerButton.callback(robot, 'sender')
+  await drawerButton.callback('sender')
   await settle()
 
   equal(openOptions.displayName, 'stackchan-sender', 'sender selection should open the sender role')
@@ -61,7 +61,7 @@ async function runTest() {
   equal(sendCall.payload.text, 'hello world 1', 'sender should include the incremental sequence')
   equal(balloons[3], '送信: hello world 1', 'sender should report the transmitted text')
 
-  await drawerButton.callback(robot, 'stopped')
+  await drawerButton.callback('stopped')
   equal(closeCount, 1, 'stopped selection should close the sender session')
   equal(balloons[4], 'P2P: 停止', 'stopped selection should report the stopped state')
 

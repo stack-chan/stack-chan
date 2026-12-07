@@ -26,7 +26,7 @@ function onContextCreated(robot) {
   })
   Timer.repeat(() => {
     if (!advertisement) return
-    const { y, p } = robot.pose.body.rotation
+    const { y, p } = robot.motion.pose.body.rotation
     advertisement.updateTXT(
       new Map([
         ['yaw', String(y)],

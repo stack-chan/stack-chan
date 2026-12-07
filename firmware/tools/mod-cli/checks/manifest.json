@@ -1,0 +1,14 @@
+{
+  "include": ["../../../typings/mod/manifest.json"],
+  "modules": {
+    "mod": "./mod",
+    "study-scene": "../examples/01-scene/mod",
+    "study-ptt": "../examples/02-ptt/mod",
+    "study-conversation": "../examples/03-conversation/mod",
+    "study-counter": "../examples/04-miniapp/mod",
+    "study-http": "../examples/05-web-server/mod",
+    "study-ble": "../examples/06-ble/mod",
+    "study-media": "../examples/07-media/mod",
+    "study-camera": "../examples/08-camera/mod"
+  }
+}

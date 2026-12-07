@@ -54,9 +54,9 @@ const behavior: StackchanAppBehavior = {
 export default behavior
 ```
 
-`create` は Piu の `Container`、または `{ content, dispose }` を返します。
-ホストは終了時に `content.behavior.onDispose(content)` と `dispose()` をそれぞれ一度呼びます。
-タイマーやソケットなど、Piu ツリーを外れて生存する資源は `dispose()` で解放してください。
+`create` はPiuの `Container` を返します。タイマーやソケットなどの資源を確保したら、`context.scope.own` に同期的な解放処理を登録してください。
+ホストはミニアプリの終了時や、`create` が例外を投げたり同期的に `close()` を呼んだりしたときに、登録と逆の順序で解放処理を実行します。スコープが閉じた後に登録した処理は、その場で実行されます。
+コンテナのBehaviorに `onDispose` があれば、ホストは解放処理を実行する前に呼び出します。
 
 ## 外部 archive の形式
 

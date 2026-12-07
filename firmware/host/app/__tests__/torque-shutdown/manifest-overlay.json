@@ -1,0 +1,6 @@
+{
+  "modules": {
+    "app-default-behavior": "./torque-shutdown.test",
+    "mini-app-torque-check": "../mini-app-lin-smoke/torque-check"
+  }
+}

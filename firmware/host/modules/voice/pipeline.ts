@@ -1,3 +1,4 @@
+import { isNormalizedGain } from 'domain-values'
 import type {
   CloseOptions,
   CloseResult,
@@ -10,7 +11,7 @@ import type {
 } from 'stackchan/voice/contracts'
 import { createVoiceScope, requireActive, voiceError } from 'stackchan/voice/scope'
 
-export function createConversationPipeline(options: PipelineOptions): ConversationPipeline {
+export function createConversationPipeline(options: PipelineOptions, onClosed?: () => void): ConversationPipeline {
   const { microphone, speaker, conversation } = options
   let startTask: Promise<void> | undefined
   let started = false
@@ -49,7 +50,10 @@ export function createConversationPipeline(options: PipelineOptions): Conversati
         await release()
         return result ?? { reason: 'aborted' as const, remoteFinalization: 'not-required' as const }
       })
-      .finally(() => scope?.dispose())
+      .finally(() => {
+        scope?.dispose()
+        onClosed?.()
+      })
     return closeTask
   }
   function start(parent?: Scope) {
@@ -91,6 +95,7 @@ export function createConversationPipeline(options: PipelineOptions): Conversati
         requireActive(scope.signal)
         await applyMute(muted)
         requireActive(scope.signal)
+        if (closeTask) throw voiceError('cancelled', 'conversation closed during startup')
         started = true
       })
       .catch(async (error) => {
@@ -141,7 +146,7 @@ export function createConversationPipeline(options: PipelineOptions): Conversati
       return result
     },
     setVolume(gain: number) {
-      if (!Number.isFinite(gain) || gain < 0 || gain > 1) throw new RangeError('volume')
+      if (!isNormalizedGain(gain)) throw new RangeError('volume')
       if (closeTask) throw voiceError('cancelled', 'pipeline is closed')
       volume = gain
       lease?.setVolume(gain)

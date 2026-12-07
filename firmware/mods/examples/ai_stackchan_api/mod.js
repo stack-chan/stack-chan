@@ -91,7 +91,7 @@ function onContextCreated(robot, option) {
   const state = { id: 'text-session', nextTurn: 0, history: [] }
   const reply = (text) => runTextTurn(agent, state, text, scope)
 
-  robot.input.button.a.onEvent = (event) => {
+  const unsubscribeA = robot.input.button.a.subscribe((event) => {
     if (event.pressed) {
       robot.ui.showBalloon('TTS test...')
       robot.audio.say('TTSテスト。TTSテスト').then(
@@ -102,15 +102,17 @@ function onContextCreated(robot, option) {
         },
       )
     }
-  }
-  robot.input.button.b.onEvent = (event) => {
+  })
+  const unsubscribeB = robot.input.button.b.subscribe((event) => {
     if (event.pressed) {
       chatAndSay(robot, reply, 'おはようございます', scope).catch((error) => trace(`chat failed: ${error}\n`))
     }
-  }
+  })
 
   const server = new HttpServerService()
   stop = () => {
+    unsubscribeA()
+    unsubscribeB()
     scope.abort()
     server.close()
   }

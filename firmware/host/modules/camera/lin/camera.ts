@@ -1,6 +1,6 @@
 import type { CameraCaptureOptions, CameraFrame, RobotCamera } from '../camera.js'
 
-export type { CameraCaptureOptions, CameraFrame, CameraImageType, RobotCamera } from '../camera.js'
+export type { CameraCaptureOptions, CameraFrame, CameraImageType, ModCameraFrame, RobotCamera } from '../camera.js'
 
 export default class Camera implements RobotCamera {
   readonly available = false

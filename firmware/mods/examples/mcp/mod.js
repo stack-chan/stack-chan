@@ -91,10 +91,10 @@ export function onContextCreated(robot) {
 
         try {
           const result = await robot.audio.say(message)
-          if (result.success) {
+          if (result.ok) {
             return `Robot said: "${result.value}"`
           }
-          return `Error speaking message: ${result.reason}`
+          return `Error speaking message: ${result.error.message}`
         } catch (error) {
           return `Error speaking message: ${error}`
         }
@@ -113,16 +113,16 @@ export function onContextCreated(robot) {
     label: 'MCP Server',
     kind: 'toggle',
     initialState: false,
-    callback: async (context) => {
+    callback: async () => {
       endpointVisible = !endpointVisible
-      context.ui.drawer.setDrawerButtonState(DRAWER_KEY, endpointVisible)
+      robot.ui.drawer.setDrawerButtonState(DRAWER_KEY, endpointVisible)
       if (!endpointVisible) {
-        context.ui.hideBalloon()
+        robot.ui.hideBalloon()
         return
       }
 
-      const message = await endpointMessage(context, mcpServer)
-      if (endpointVisible) context.ui.showBalloon(message)
+      const message = await endpointMessage(robot, mcpServer)
+      if (endpointVisible) robot.ui.showBalloon(message)
     },
   })
 

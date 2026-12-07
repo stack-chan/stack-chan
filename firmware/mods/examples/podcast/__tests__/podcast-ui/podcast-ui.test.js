@@ -66,14 +66,24 @@ const model = {
     listener?.(this.snapshot)
   },
 }
-const dimensions = { width: 320, height: 196, close() {} }
+let cleanup
+const dimensions = {
+  width: 320,
+  height: 196,
+  close() {},
+  scope: {
+    own(callback) {
+      cleanup = callback
+    },
+  },
+}
 let view = createPodcastView(model, dimensions, i18n)
-const app = new Application(null, { displayListLength: 4096, contents: [view.content] })
+const app = new Application(null, { displayListLength: 4096, contents: [view] })
 function find(name) {
-  for (let node = view.content.first; node; node = node.next) if (node.name === name) return node
+  for (let node = view.first; node; node = node.next) if (node.name === name) return node
 }
 function named(name) {
-  for (let node = view.content.first; node; node = node.next) if (node.name === name) return node
+  for (let node = view.first; node; node = node.next) if (node.name === name) return node
   throw new Error(`missing ${name}`)
 }
 function tap(name) {
@@ -88,10 +98,10 @@ function tap(name) {
 assert(named('episode').y + named('episode').height <= named('seek').y, 'episode group must not cover playback')
 assert(!find('refresh'), 'normal playback has no refresh button')
 assert(
-  named('episode').x + named('episode').width === view.content.x + dimensions.width - 8,
+  named('episode').x + named('episode').width === view.x + dimensions.width - 8,
   'episode uses the former action space',
 )
-for (let node = view.content.first; node; node = node.next) assert(node.name !== 'status', 'no detached status row')
+for (let node = view.first; node; node = node.next) assert(node.name !== 'status', 'no detached status row')
 
 tap('episode')
 assert(!named('previous').active)
@@ -151,14 +161,14 @@ screen.context.onTouchEnded(0, bar.x + bar.width / 2, bar.y + 15, 150)
 equal(seeks[0], 60)
 bar.behavior.onTouchCancelled(bar)
 equal(named('time').string, '0:12 / 2:00')
-view.dispose()
-view.dispose()
+cleanup()
+cleanup()
 equal(stops, 0, 'closing mini app keeps playback')
 equal(model.snapshot.state, 'playing')
-assert(!listener, 'dispose removes subscriptions')
+assert(!listener, 'scope cleanup removes subscriptions')
 app.empty()
 view = createPodcastView(model, dimensions, i18n)
-app.add(view.content)
+app.add(view)
 equal(named('time').string, '0:12 / 2:00', 'reopening restores progress')
 tap('play')
 equal(pauses, 2, 'reopened control pauses running playback')
@@ -173,22 +183,22 @@ assert(!find('refresh'), 'retry button disappears during acquisition')
 assert(!named('stop').active, 'playback stop does not represent RSS cancellation')
 assert(named('episode').first.string.includes('取得中'), 'loading is shown inside the episode field')
 assert(!named('episode').active)
-view.dispose()
-view.dispose()
-equal(stops, 1, 'dispose does not stop playback or loading')
-assert(!listener, 'dispose removes subscriptions')
+cleanup()
+cleanup()
+equal(stops, 1, 'scope cleanup keeps playback and loading active')
+assert(!listener, 'scope cleanup removes subscriptions')
 app.empty()
 model.snapshot.loading = false
 view = createPodcastView(model, dimensions, i18n)
-app.add(view.content)
+app.add(view)
 assert(named('play').active, 'reopening keeps selection usable')
 model.snapshot.artEnabled = false
 model.snapshot.feedError = 'podcast.feedFailed'
 listener(model.snapshot)
 assert(named('episode').first.string.includes('取得できませんでした'), 'RSS error belongs to episode field')
 assert(named('refresh').active, 'retry stays next to the failed episode list')
-assert(named('episode').x === view.content.x + 8, 'no empty artwork column when artwork is disabled')
-view.dispose()
+assert(named('episode').x === view.x + 8, 'no empty artwork column when artwork is disabled')
+cleanup()
 app.empty()
 // The same native catalog as MOD resources supplies all three host languages.
 for (const [locale, field, failure, retry, paused] of [
@@ -200,7 +210,7 @@ for (const [locale, field, failure, retry, paused] of [
   model.snapshot.state = 'paused'
   model.snapshot.feedError = 'podcast.feedFailed'
   view = createPodcastView(model, dimensions, i18n)
-  app.add(view.content)
+  app.add(view)
   assert(named('episode').first.string.includes(field))
   assert(named('episode').first.string.includes(failure))
   equal(named('refresh').first.string, retry)
@@ -211,7 +221,7 @@ for (const [locale, field, failure, retry, paused] of [
   model.snapshot.loading = false
   listener(model.snapshot)
   assert(!find('refresh'), `${locale}: successful acquisition has no retry`)
-  view.dispose()
+  cleanup()
   app.empty()
 }
 // Radio uses the same selection controls, with manual start and no finite seek UI.
@@ -246,16 +256,13 @@ for (const [locale, stationLabel] of [
 ]) {
   setLocale(locale)
   view = createRadioView(model, dimensions, i18n)
-  app.add(view.content)
+  app.add(view)
   assert(named('station').first.string.includes(stationLabel))
   assert(!find('seek') && !find('episode'), 'live playback has no episode or seek controls')
   assert(named('play').active)
   assert(!named('stop').active)
-  for (let node = view.content.first; node; node = node.next) {
-    assert(
-      node.y >= view.content.y && node.y + node.height <= view.content.y + dimensions.height,
-      'radio stays in viewport',
-    )
+  for (let node = view.first; node; node = node.next) {
+    assert(node.y >= view.y && node.y + node.height <= view.y + dimensions.height, 'radio stays in viewport')
   }
   tap('station')
   tap('next')
@@ -265,11 +272,11 @@ for (const [locale, stationLabel] of [
   assert(named('play').active, 'selection does not start playback')
   tap('play')
   assert(!named('play').active && named('stop').active, 'connecting can be stopped')
-  view.dispose()
+  cleanup()
   app.empty()
   const before = radioStops
   view = createRadioView(model, dimensions, i18n)
-  app.add(view.content)
+  app.add(view)
   equal(radioStops, before, 'closing and reopening do not stop radio')
   assert(named('stop').active)
   model.snapshot.radioState = 'retrying'
@@ -278,8 +285,8 @@ for (const [locale, stationLabel] of [
   screen.context.onIdle()
   tap('stop')
   assert(named('play').active)
-  view.dispose()
-  view.dispose()
+  cleanup()
+  cleanup()
   assert(!listener)
   app.empty()
 }

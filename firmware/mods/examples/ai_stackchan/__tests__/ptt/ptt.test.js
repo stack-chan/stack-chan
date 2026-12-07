@@ -115,17 +115,35 @@ equal(voice.closes, 2)
 assert(!menus.has('ai-end-conversation'))
 await onClose()
 
-const previous = () => {}
-robot.input.button = { a: { onEvent: previous } }
+function createButton() {
+  const listeners = new Set()
+  return {
+    subscribe(handler) {
+      listeners.add(handler)
+      return () => listeners.delete(handler)
+    },
+    emit(event) {
+      for (const handler of [...listeners]) handler(event)
+    },
+  }
+}
+
+let previousCalls = 0
+robot.input.button = { a: createButton() }
+robot.input.button.a.subscribe(() => previousCalls++)
 onContextCreated(robot, options)
 equal(app.length, 0)
-robot.input.button.a.onEvent({ pressed: true })
+robot.input.button.a.emit({ pressed: true })
 await settle()
 equal(voice.presses, 5)
-robot.input.button.a.onEvent({ pressed: false })
+robot.input.button.a.emit({ pressed: false })
 equal(voice.releases, 5)
 await onClose()
-equal(robot.input.button.a.onEvent, defaults.handler)
+robot.input.button.a.emit({ pressed: true })
+await settle()
+equal(previousCalls, 3)
+equal(defaults.events, 2)
+equal(voice.presses, 5)
 equal(defaults.calls, 2)
 equal(robot.ui.faceMotionEnabled, true, 'shutdown during transcription restores face motions')
 
@@ -138,12 +156,12 @@ await settle()
 equal(voice.presses, 5, 'closing during startup cannot begin recording')
 equal(app.length, 0)
 
-robot.input.button = { a: {} }
+robot.input.button = { a: createButton() }
 onContextCreated(robot, options)
 async function utterance() {
-  robot.input.button.a.onEvent({ pressed: true })
+  robot.input.button.a.emit({ pressed: true })
   await settle()
-  robot.input.button.a.onEvent({ pressed: false })
+  robot.input.button.a.emit({ pressed: false })
 }
 await utterance()
 startTurn('old')
@@ -189,7 +207,7 @@ voice.pipeline.onEvent({ type: 'turn.ended', turnId: 'after-input-error', status
 equal(robot.ui.faceMotionEnabled, true, 'remaining input completion restores face motions')
 
 await utterance()
-robot.input.button.a.onEvent({ pressed: true })
+robot.input.button.a.emit({ pressed: true })
 await settle()
 const releasesBeforeError = voice.releases
 voice.pipeline.onEvent({ type: 'error', code: 'provider_failed', fatal: false })
@@ -407,14 +425,23 @@ const retryMessage = new Promise((resolve, reject) => {
     resolve(message)
   }
 })
-robot.input.button.a.onEvent({ pressed: true })
+robot.input.button.a.emit({ pressed: true })
 equal(await retryMessage, 'Error: device_busy', 'the retry reports its own reservation failure')
 equal(voice.starts, startsBeforeCloseFailure + 1, 'a later request reaches a fresh pipeline after cleanup failure')
 equal(voice.presses, pressesBeforeCloseFailure, 'the quarantined device does not start recording')
 equal(visibleBalloon, 'Error: device_busy', 'the new reservation failure replaces the old close error')
 quarantined.onEvent({ type: 'turn.started', turnId: 'quarantined-stale' })
 equal(robot.ui.faceMotionEnabled, true, 'callbacks from failed cleanup cannot change the next presentation')
-robot.input.button.a.onEvent({ pressed: false })
+robot.input.button.a.emit({ pressed: false })
 voice.onStart = undefined
+await onClose()
+
+const stockSpeechCreations = speech.creates
+const startsBeforeUnsupportedTTS = voice.starts
+onContextCreated(robot, { ...options, config: { ...options.config, tts: { type: 'sanotts' } } })
+equal(speech.creates, stockSpeechCreations, 'an explicit local TTS setting never falls back to cloud speech')
+equal(voice.starts, startsBeforeUnsupportedTTS, 'unsupported local speech must not start a session')
+assert(!menus.has('ai-end-conversation'))
+assert(visibleBalloon.includes('sanoTTS') && visibleBalloon.includes('更新'))
 await onClose()
 trace('@@STACKCHAN_TEST:PASS@@\n')

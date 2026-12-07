@@ -7,8 +7,8 @@ export function onContextCreated(context) {
   context.ui.drawer.addDrawerButton({
     key: DRAWER_KEY,
     label: localize('localizedDrawer.label'),
-    callback(nextContext) {
-      nextContext.ui.closeDrawer()
+    callback() {
+      context.ui.closeDrawer()
     },
   })
 }

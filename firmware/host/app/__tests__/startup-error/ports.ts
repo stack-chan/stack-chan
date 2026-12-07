@@ -6,7 +6,7 @@ import Timer from 'timer'
 
 export type StackchanContext = {
   ui: { miniApps: unknown }
-  lifecycle: { close(): Promise<void> }
+  lifecycle: { close(): Promise<{ ok: true; value: undefined } | { ok: false; error: { code: string } }> }
 }
 export type StackchanDockRuntime = {
   close(): void
@@ -113,6 +113,7 @@ export function createStackchanContext(
   options: {
     connectivity?: unknown
     remoteConversationSession?: unknown
+    realtimeQoS?: unknown
     closeHandlers?: ReadonlyArray<CloseHandler>
   },
 ): StackchanContext {
@@ -137,7 +138,8 @@ export function createStackchanContext(
             new Label(null, { string: 'New screen', top: 0, left: 0, width: 320, height: 40 }),
           )
         }
-        if (state.closeError !== undefined) throw state.closeError
+        if (state.closeError !== undefined) return { ok: false, error: { code: 'lifecycle-failed' } }
+        return { ok: true, value: undefined }
       },
     },
   }

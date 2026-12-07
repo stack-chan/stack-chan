@@ -1,10 +1,12 @@
 {
-  "include": ["$(MODDABLE)/examples/manifest_mod.json"],
+  "include": [
+    "$(MODDABLE)/examples/manifest_mod.json",
+    "../../../typings/mod/manifest-host-api.json"
+  ],
   "modules": {
     "*": ["./mod"],
     "openai-live-decisions-reactions": "./decisions-reactions",
-    "openai-live-session": "./session",
-    "openai-live-wake-audio": "./wake-audio"
+    "openai-live-session": "./session"
   },
   "config": {
     "openaiLive": {

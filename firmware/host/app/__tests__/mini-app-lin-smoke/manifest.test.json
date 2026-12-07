@@ -1,5 +1,6 @@
 {
   "modules": {
-    "app-default-behavior": "./default-behavior"
+    "app-default-behavior": "./default-behavior",
+    "mini-app-torque-check": "./torque-check"
   }
 }

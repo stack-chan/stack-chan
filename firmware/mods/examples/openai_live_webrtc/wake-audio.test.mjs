@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { openLocalWake } from './wake-audio.js'
+import { openLocalWake } from '../../../host/modules/voice/wake-audio.ts'
 
 function fixture(opts = {}) {
   const events = []

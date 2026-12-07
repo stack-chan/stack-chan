@@ -106,7 +106,7 @@ export function registerExperimentalMiniApps(
   if (!pack) return
   const unregister: Array<() => void> = []
   try {
-    for (const definition of pack.definitions) unregister.push(registry.register(definition))
+    for (const definition of pack.definitions) unregister.push(registry.register(definition, null))
   } catch (error) {
     rollbackExperimentalMiniAppRegistrations(unregister, (rollbackError) => {
       trace(`[MiniApp] experimental archive rollback failed error=${String(rollbackError)}\n`)

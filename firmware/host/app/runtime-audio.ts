@@ -6,17 +6,40 @@ import type {
   MediaCapability,
   MediaOpenOptions,
   MediaSession,
-  MediaStartOptions,
-  SpeechPlayback,
+  ModMediaCapability,
+  ModWebRadioCapability,
   WebRadioCapability,
+  WebRadioSession,
   WebRadioStartOptions,
-} from 'capabilities'
+  WebRadioState,
+} from '../modules/audio/media-types.js'
+import type { ModOperationError } from '../modules/util/mod-operation-error.js'
+import { isNormalizedGain } from 'domain-values'
 import type Microphone from 'microphone'
 import type Speaker from 'speaker'
-import type { SpeakerSpeechPlayback, UtterancePlayback } from 'speech-playback-types'
+import type { SpeakerSpeechPlayback, SpeechPlayback, UtterancePlayback } from 'speech-playback-types'
+import { AudioArbiter, AudioArbiterState, type AudioRole } from 'stackchan/voice/audio-arbiter'
 import type { AudioLevel, Speaker as VoiceSpeaker } from 'stackchan/voice/contracts'
+import { createVoiceScope } from 'stackchan/voice/scope'
+import { type AsyncResult, err, ok } from 'stackchan-result'
 import { type Maybe, noop, waitForCompletion } from 'stackchan-util'
 import { DEFAULT_VOLUME, MAX_MEDIA_VOLUME } from 'volume-model'
+
+function operationError(code: ModOperationError['code'], message: string) {
+  return err<ModOperationError>({ code, message })
+}
+
+function audioFailure(cause: unknown) {
+  let message = 'Audio operation failed'
+  try {
+    if (cause != null) message = String(cause)
+  } catch {}
+  return operationError('audio-failed', message)
+}
+
+function radioState(state: MediaSession['state']): WebRadioState {
+  return state === 'ended' || state === 'paused' ? 'idle' : state
+}
 
 type StandalonePlayback = SpeechPlayback | SpeakerSpeechPlayback
 type LazySpeechPlayback = SpeechPlayback & { readonly playUtterance?: SpeakerSpeechPlayback['playUtterance'] }
@@ -65,6 +88,7 @@ export type RuntimeAudioConstructorParam = {
 }
 
 type RuntimeAudioOptions = {
+  isContextClosed?: () => boolean
   getVoiceSpeaker?: () => VoiceSpeaker
   onMouthOpenChanged?: (value: number) => void
 }
@@ -76,12 +100,15 @@ export class StackchanRuntimeAudio {
   #speechPlayback: StandalonePlayback
   #webRadio: WebRadioCapability | undefined
   #media: MediaCapability | undefined
+  #radioOwner?: object
+  #radioStarting?: object
+  #radioStopping?: Promise<void>
   #activeOperations = 0
   #utterance?: Promise<UtterancePlayback>
   #closed = false
   #volume: number | undefined
   #onVolumeChanged: RuntimeAudioConstructorParam['onVolumeChanged']
-  #exclusive = false
+  #arbiter = new AudioArbiter()
 
   constructor(params: RuntimeAudioConstructorParam, options: RuntimeAudioOptions = {}) {
     this.#options = options
@@ -100,7 +127,7 @@ export class StackchanRuntimeAudio {
   }
 
   set volume(volume: number) {
-    if (!Number.isFinite(volume) || volume < 0 || volume > 1) throw new Error('Volume must be between 0 and 1')
+    if (!isNormalizedGain(volume)) throw new Error('Volume must be between 0 and 1')
     if (volume === this.#volume) return
     this.#onVolumeChanged?.(volume)
     this.#volume = volume
@@ -115,7 +142,7 @@ export class StackchanRuntimeAudio {
   }
 
   get #unavailable() {
-    return this.#closed || this.#exclusive || this.#utterance !== undefined
+    return this.#closed || this.#arbiter.state !== AudioArbiterState.Free || this.#utterance !== undefined
   }
 
   get #busy() {
@@ -124,7 +151,9 @@ export class StackchanRuntimeAudio {
 
   #stopMedia() {
     const stopped = this.#media?.stop()
-    const radio = this.#webRadio?.stop()
+    this.#radioOwner = undefined
+    this.#radioStarting = undefined
+    const radio = this.#radioStopping ?? this.#webRadio?.stop()
     if (stopped && radio) return Promise.all([stopped, radio]).then(() => {})
     return stopped || radio
   }
@@ -135,30 +164,37 @@ export class StackchanRuntimeAudio {
   ): (() => void) | Promise<() => void> {
     if (
       this.#closed ||
-      this.#exclusive ||
       this.#activeOperations ||
       this.#microphone?.recording ||
       (this.#utterance && (kind === 'conversation' || interruptible))
     )
       throw new Error('audio busy')
-    if (interruptible) return noop
-    this.#exclusive = true
+    if (interruptible) {
+      if (this.#arbiter.state !== AudioArbiterState.Free) throw new Error('audio busy')
+      return noop
+    }
+    const role: AudioRole = kind === 'conversation' ? 'realtime-conversation' : 'short-utterance'
+    if (!this.#arbiter.beginAcquire(role)) throw new Error('audio busy')
     let released = false
     const release = () => {
       if (released) return
       released = true
-      this.#exclusive = false
+      this.#arbiter.release(role)
     }
     try {
       const stopping = this.#stopMedia()
       if (stopping)
         return stopping.then(
-          () => release,
+          () => {
+            this.#arbiter.confirmAcquire(role)
+            return release
+          },
           (error) => {
             release()
             throw error
           },
         )
+      this.#arbiter.confirmAcquire(role)
       return release
     } catch (error) {
       release()
@@ -166,126 +202,191 @@ export class StackchanRuntimeAudio {
     }
   }
 
-  get media(): MediaCapability | undefined {
-    const media = this.#media
-    if (!media) return undefined
+  #closedContext() {
+    if (this.#closed || this.#options.isContextClosed?.())
+      return operationError('context-closed', 'Stack-chan context is closed')
+  }
+
+  #mediaUnavailable() {
+    const closed = this.#closedContext()
+    if (closed) return closed
+    if (this.#busy || this.#radioStarting || this.#radioStopping) return operationError('audio-busy', 'audio busy')
+  }
+
+  #mediaVolume(volume?: number) {
+    return volume ?? (this.#volume === undefined ? undefined : this.#volume * MAX_MEDIA_VOLUME)
+  }
+
+  get media(): ModMediaCapability | undefined {
+    const player = this.#media
+    if (!player) return undefined
     const runtime = this
-    const player = media
+
     function requireAvailable() {
-      if (runtime.#busy) throw new Error('audio busy')
+      const failure = runtime.#mediaUnavailable()
+      if (failure) throw new Error(failure.error.message)
     }
-    function open(source: LiveMediaSource, options: MediaOpenOptions): Promise<MediaSession>
-    function open(source: FiniteMediaSource, options: MediaOpenOptions): Promise<FiniteMediaSession>
+
+    function open(source: LiveMediaSource, options: MediaOpenOptions): AsyncResult<MediaSession, ModOperationError>
+    function open(
+      source: FiniteMediaSource,
+      options: MediaOpenOptions,
+    ): AsyncResult<FiniteMediaSession, ModOperationError>
     async function open(source: LiveMediaSource | FiniteMediaSource, options: MediaOpenOptions) {
-      requireAvailable()
-      const settings = {
-        ...options,
-        volume: options.volume ?? (runtime.#volume === undefined ? undefined : runtime.#volume * MAX_MEDIA_VOLUME),
-      }
-      if (source.mode === 'live') return player.open(source, settings)
-      const session = await player.open(source, settings)
-      return {
-        get state() {
-          return session.state
-        },
-        get progress() {
-          return session.progress
-        },
-        done: session.done,
-        setVolume: (volume: number) => session.setVolume(volume),
-        stop: () => session.stop(),
-        pause: () => session.pause(),
-        async resume() {
-          requireAvailable()
-          await session.resume()
-        },
-        async seek(seconds: number) {
-          requireAvailable()
-          await session.seek(seconds)
-        },
+      const unavailable = runtime.#mediaUnavailable()
+      if (unavailable) return unavailable
+      try {
+        const settings = { ...options, volume: runtime.#mediaVolume(options.volume) }
+        const { live, finite } =
+          source.mode === 'live'
+            ? { live: await player.open(source, settings) }
+            : { finite: await player.open(source, settings) }
+        const session = finite ?? live
+        const closed = runtime.#closedContext()
+        if (closed) {
+          await session.stop()
+          return closed
+        }
+        let closing: AsyncResult<void, ModOperationError> | undefined
+        const handle: MediaSession = {
+          get state() {
+            return session.state
+          },
+          get progress() {
+            return session.progress
+          },
+          done: session.done,
+          setVolume: (volume) => session.setVolume(volume),
+          close: () =>
+            (closing ??= Promise.resolve().then(async () => {
+              try {
+                await session.stop()
+                return ok(undefined)
+              } catch (cause) {
+                return audioFailure(cause)
+              }
+            })),
+          async [Symbol.asyncDispose]() {
+            const closed = await this.close()
+            if (!closed.ok) throw Object.assign(new Error(closed.error.message), { code: closed.error.code })
+          },
+        }
+        if (!finite) return ok(handle)
+        return ok(
+          Object.assign(handle, {
+            pause: () => finite.pause(),
+            async resume() {
+              requireAvailable()
+              await finite.resume()
+            },
+            async seek(seconds: number) {
+              requireAvailable()
+              await finite.seek(seconds)
+            },
+          }),
+        )
+      } catch (cause) {
+        return runtime.#closedContext() ?? audioFailure(cause)
       }
     }
+    return { open }
+  }
+
+  get webRadio(): ModWebRadioCapability | undefined {
+    const media = this.media
+    const radio = this.#webRadio
+    if (!media && !radio) return undefined
     return {
-      open,
-      get state() {
-        return media.state
-      },
-      get progress() {
-        return media.progress
-      },
-      pause() {
-        return media.pause()
-      },
-      async resume() {
-        requireAvailable()
-        await media.resume()
-      },
-      async seek(seconds: number) {
-        requireAvailable()
-        await media.seek(seconds)
-      },
-      async start(options: MediaStartOptions) {
-        requireAvailable()
-        return media.start({
-          ...options,
-          volume: options.volume ?? (runtime.#volume === undefined ? undefined : runtime.#volume * MAX_MEDIA_VOLUME),
-        })
-      },
-      stop() {
-        return media.stop()
-      },
-      setVolume(volume: number) {
-        media.setVolume(volume)
+      open: async (options) => {
+        const unavailable = this.#mediaUnavailable()
+        if (unavailable) return unavailable
+        try {
+          if ((options.sampleRate ?? 44100) !== 44100)
+            return operationError('unsupported', 'WebRadio supports only 44100 Hz sampleRate options')
+          if (media) {
+            const opened = await media.open(
+              { mode: 'live', url: options.url, reconnect: options.reconnect },
+              {
+                signal: createVoiceScope().signal,
+                volume: options.volume,
+                onStateChanged: (state, reason) => options.onStateChanged?.(radioState(state), reason),
+              },
+            )
+            if (opened.ok === false) return opened
+            const session = opened.value
+            return ok<WebRadioSession>({
+              get state() {
+                return radioState(session.state)
+              },
+              setVolume: (volume) => session.setVolume(volume),
+              close: () => session.close(),
+              async [Symbol.asyncDispose]() {
+                const closed = await this.close()
+                if (!closed.ok) throw Object.assign(new Error(closed.error.message), { code: closed.error.code })
+              },
+            })
+          }
+          if (radio) return this.#openStandaloneRadio(radio, options)
+          return operationError('unsupported', 'WebRadio is unavailable')
+        } catch (cause) {
+          return audioFailure(cause)
+        }
       },
     }
   }
 
-  get webRadio(): WebRadioCapability | undefined {
-    const media = this.media
-    if (media)
-      return {
-        get state() {
-          return media.state === 'ended' || media.state === 'paused' ? 'idle' : media.state
+  async #openStandaloneRadio(
+    radio: WebRadioCapability,
+    options: WebRadioStartOptions,
+  ): AsyncResult<WebRadioSession, ModOperationError> {
+    const owner = {}
+    this.#radioStarting = owner
+    const isCurrent = () => this.#radioOwner === owner
+    try {
+      await radio.start({
+        ...options,
+        volume: this.#mediaVolume(options.volume),
+        onStateChanged: (state, reason) => {
+          if (this.#radioStarting === owner || isCurrent()) options.onStateChanged?.(state, reason)
         },
-        async start(options: WebRadioStartOptions) {
-          if ((options.sampleRate ?? 44100) !== 44100)
-            throw new Error('WebRadio supports only 44100 Hz sampleRate options')
-          return media.start({
-            ...options,
-            mode: 'live',
-            onStateChanged: (state, reason) =>
-              options.onStateChanged?.(state === 'ended' || state === 'paused' ? 'idle' : state, reason),
-          })
-        },
-        stop() {
-          return media.stop()
-        },
-        setVolume(volume: number) {
-          media.setVolume(volume)
-        },
-      }
-    if (!this.#webRadio) return undefined
-    const runtime = this
-    return {
-      get state() {
-        return runtime.#webRadio?.state ?? 'idle'
-      },
-      start(options: WebRadioStartOptions) {
-        if (runtime.#busy) return Promise.reject(new Error('audio busy'))
-        const webRadio = runtime.#webRadio
-        if (!webRadio) return Promise.reject(new Error('WebRadio is not supported'))
-        return webRadio.start({
-          ...options,
-          volume: options.volume ?? (runtime.#volume === undefined ? undefined : runtime.#volume * MAX_MEDIA_VOLUME),
-        })
-      },
-      stop() {
-        return runtime.#webRadio?.stop()
-      },
-      setVolume(volume: number) {
-        runtime.#webRadio?.setVolume(volume)
-      },
+      })
+    } catch (cause) {
+      if (this.#radioStarting === owner) this.#radioStarting = undefined
+      return this.#closedContext() ?? audioFailure(cause)
     }
+    if (this.#radioStarting === owner) {
+      this.#radioStarting = undefined
+      this.#radioOwner = owner
+    }
+    const closed = this.#closedContext()
+    if (closed) return closed
+    let closing: AsyncResult<void, ModOperationError> | undefined
+    return ok<WebRadioSession>({
+      get state() {
+        return isCurrent() ? radio.state : 'idle'
+      },
+      setVolume(volume) {
+        if (isCurrent()) radio.setVolume(volume)
+      },
+      close: () => {
+        if (closing) return closing
+        if (!isCurrent()) return Promise.resolve(ok(undefined))
+        this.#radioOwner = undefined
+        this.#radioStarting = undefined
+        const stopping = Promise.resolve().then(() => radio.stop())
+        this.#radioStopping = stopping
+        closing = stopping
+          .then(() => ok(undefined), audioFailure)
+          .finally(() => {
+            this.#radioStopping = undefined
+          })
+        return closing
+      },
+      async [Symbol.asyncDispose]() {
+        const closed = await this.close()
+        if (!closed.ok) throw Object.assign(new Error(closed.error.message), { code: closed.error.code })
+      },
+    })
   }
 
   setSpeechPlayback(speechPlayback: StandalonePlayback): StandalonePlayback {
@@ -376,7 +477,7 @@ export class StackchanRuntimeAudio {
 
   async tone(hz: number, duration: number, volume?: number): Promise<void> {
     if (this.#unavailable) throw new Error('audio busy')
-    if (volume !== undefined && (volume < 0 || volume > 1)) {
+    if (volume !== undefined && !isNormalizedGain(volume)) {
       throw new Error('Volume must be between 0 and 1')
     }
     this.#activeOperations += 1

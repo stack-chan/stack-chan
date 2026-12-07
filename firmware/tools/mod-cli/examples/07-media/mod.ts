@@ -16,7 +16,7 @@ export function createMediaMod(mediaUrl: string | undefined) {
     }
 
     let closed = false
-    let opening: ReturnType<typeof context.audio.createScope> | undefined
+    let opening: ReturnType<typeof context.audio.createCancelScope> | undefined
     let session: FiniteMediaSession | undefined
     let pending: Promise<void> | undefined
     let stopping: Promise<void> | undefined
@@ -57,7 +57,7 @@ export function createMediaMod(mediaUrl: string | undefined) {
           trace('[07-media] start skipped: MEDIA_URL is not configured\n')
           return
         }
-        const playback = context.audio.createScope()
+        const playback = context.audio.createCancelScope()
         opening = playback
         try {
           const opened = await media.open({ mode: 'finite', url: mediaUrl }, {

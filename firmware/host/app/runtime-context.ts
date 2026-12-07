@@ -675,7 +675,7 @@ export class StackchanRuntimeContext implements StackchanContext {
     const getEndpoints = () =>
       (endpoints ??= createRuntime((kind, interruptible) => this.#audioRuntime.acquireExclusive(kind, interruptible)))
     return {
-      createScope: createVoiceScope,
+      createCancelScope: createVoiceScope,
       pcm: { createSink: createPcmSink, createSource: createPcmSource },
       get volume() {
         return context.#audioRuntime.volume
@@ -860,7 +860,6 @@ export class StackchanRuntimeContext implements StackchanContext {
             { maxBufferedBytes: 128 * 1024, maxBufferedMs: 1000 },
           ),
       },
-      say: (text, volume) => this.audio.say(text, volume),
       ...(remoteSession
         ? {
             remoteSession: {
@@ -1002,9 +1001,6 @@ export class StackchanRuntimeContext implements StackchanContext {
       get miniApps() {
         return context.#uiRuntime.ui.miniApps
       },
-      update(interval, faceState) {
-        context.#uiRuntime.ui.update(interval, faceState)
-      },
       addEffect(effect, key) {
         context.#uiRuntime.ui.addEffect(effect, key)
       },
@@ -1037,24 +1033,6 @@ export class StackchanRuntimeContext implements StackchanContext {
       },
       showFace() {
         context.#uiRuntime.ui.showFace()
-      },
-      setDrawerButtons(buttons) {
-        context.#uiRuntime.ui.setDrawerButtons(buttons)
-      },
-      addDrawerButton(button) {
-        context.#uiRuntime.ui.addDrawerButton(button)
-      },
-      removeDrawerButton(key) {
-        context.#uiRuntime.ui.removeDrawerButton(key)
-      },
-      setDrawerButtonState(key, active) {
-        context.#uiRuntime.ui.setDrawerButtonState(key, active)
-      },
-      bindDrawerAction(key, callback) {
-        return context.#uiRuntime.ui.bindDrawerAction(key, callback)
-      },
-      unbindDrawerAction(key) {
-        context.#uiRuntime.ui.unbindDrawerAction(key)
       },
       openDrawer() {
         context.#uiRuntime.ui.openDrawer()

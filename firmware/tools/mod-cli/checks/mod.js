@@ -354,7 +354,7 @@ async function mediaTest() {
     async resume() { resumed++; this.state='playing' },
     async stop() { stopped++; playback.release() },
   }
-  const f=fixture({audio:{createScope:createVoiceScope, media:{
+  const f=fixture({audio:{createCancelScope:createVoiceScope, media:{
     async open({url,mode}) { assert(url==='http://127.0.0.1/fixture' && mode==='finite','07 wrong open'); return handle },
     async stop() { throw new Error('07 may never stop other owner') },
   }}})

@@ -265,7 +265,7 @@ session = opened
 Wi-Fiとスピーカーを使い、指定したURLのMP3を鳴らします。URLは初期状態では未設定です。一時停止・再開・停止の操作は、自分が開いた再生にだけ送ります。
 
 ```ts
-const playback = context.audio.createScope()
+const playback = context.audio.createCancelScope()
 opening = playback
 try {
   const opened = await media.open({ mode: 'finite', url: mediaUrl }, {

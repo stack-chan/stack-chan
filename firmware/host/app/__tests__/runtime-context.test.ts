@@ -55,6 +55,33 @@ function createContext() {
   })
 }
 
+test('audio exposes cancellation scopes and speech', () => {
+  const { audio, conversation } = createContext()
+  const scope = audio.createCancelScope()
+  assert.equal(scope.signal.aborted, false)
+  scope.abort()
+  assert.equal(scope.signal.aborted, true)
+  assert.equal('createScope' in audio, false)
+  assert.equal(typeof audio.say, 'function')
+  assert.equal('say' in conversation, false)
+})
+
+test('ui exposes drawer operations through drawer', () => {
+  const { ui } = createContext()
+  assert.equal(typeof ui.drawer.addDrawerButton, 'function')
+  for (const method of [
+    'update',
+    'setDrawerButtons',
+    'addDrawerButton',
+    'removeDrawerButton',
+    'setDrawerButtonState',
+    'bindDrawerAction',
+    'unbindDrawerAction',
+  ]) {
+    assert.equal(method in ui, false, `ui exposes ${method}`)
+  }
+})
+
 function expectError(result: { ok: boolean; error?: { code: string } }, code: string) {
   assert.ok(!result.ok && result.error.code === code, `expected ${code}`)
 }

@@ -153,7 +153,7 @@ export type ModOperationError = Readonly<{
 }>
 
 export type AudioCapability = {
-  createScope: typeof createVoiceScope
+  createCancelScope: typeof createVoiceScope
   pcm: { createSink: typeof createPcmSink; createSource: typeof createPcmSource }
   /** Shared saved audio volume, 0..1 linear gain. Media scales it to its output limit. */
   volume?: number
@@ -253,7 +253,6 @@ export type ConversationCapability = {
   readonly LiveConversation: {
     create(options: ConversationCreateOptions<LiveOptions>): Result<PreparedConversation, ModOperationError>
   }
-  say(text: string, volume?: number): AsyncResult<string, ModOperationError>
   remoteSession?: ModRemoteConversationSession
   /** Open after network readiness, before connecting. The host also closes the session at context shutdown. */
   openRealtimePerformance?(): RealtimeConversationPerformance
@@ -314,7 +313,16 @@ export type ShowBalloonOptions = {
   tail?: BalloonTail
 }
 
-export type RuntimeUICapability = RobotUI & {
+export type RuntimeUICapability = Omit<
+  RobotUI,
+  | 'update'
+  | 'setDrawerButtons'
+  | 'addDrawerButton'
+  | 'removeDrawerButton'
+  | 'setDrawerButtonState'
+  | 'bindDrawerAction'
+  | 'unbindDrawerAction'
+> & {
   controller: RobotUI
   /** Value requested via setFaceMotionEnabled, independent of scoped pauses. */
   readonly faceMotionEnabled?: boolean

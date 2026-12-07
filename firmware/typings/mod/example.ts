@@ -11,23 +11,18 @@ const timeline: Timeline = {
   ],
 }
 
-export const { onContextCreated, onClose } = defineMod({
-  async setup(context, _options, scope) {
+export default defineMod({
+  async setup(context) {
     const Scene = context.scene
     if (typeof Scene?.create !== 'function') {
       const message = 'Update the Stack-chan host and Scene MOD together.'
       context.ui.showBalloon(message)
-      scope.own(() => context.ui.hideBalloon())
-      trace(`[scene] ${message}\n`)
+      context.log.warn(`[scene] ${message}`)
       return
     }
     const created = Scene.create(timeline)
     if (isErr(created)) throw new Error(created.error.code)
     const scene = created.value
-    scope.own(async () => {
-      await scene.stop()
-      context.ui.hideBalloon()
-    })
 
     for (const operation of [() => scene.start(), () => scene.pause(), () => scene.seekTo(500), () => scene.stop()]) {
       const result = await operation()

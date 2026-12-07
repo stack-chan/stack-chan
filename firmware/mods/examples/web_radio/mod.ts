@@ -4,9 +4,9 @@ import { STATIONS } from 'web-radio-config'
 import { createRadioApp } from 'web-radio-workflow'
 
 export const { onContextCreated, onClose } = defineMod({
-  setup(context, _option, scope) {
+  setup(context) {
     const app = createRadioApp(createWebRadioDeps(context, STATIONS))
-    scope.own(() => app.stop())
+    context.lifecycle.onClose(() => app.stop())
     void app.start().catch(() => {})
   },
 })

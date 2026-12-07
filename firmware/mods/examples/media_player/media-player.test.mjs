@@ -304,10 +304,10 @@ test('Drawer presets preserve arbitrary saved volume and recover from mute witho
   assert.equal(button.label, 'media.volume:35')
   assert.equal(button.options.length, 4)
   for (const value of ['1', '0.5', '0.25', '0', '0.5']) {
-    button.callback(context, value)
+    button.callback(value)
     assert.equal(volume, Number(value))
     assert.equal(button.value, value)
   }
-  button.callback(context, 'unexpected')
+  button.callback('unexpected')
   assert.equal(writes, 5)
 })

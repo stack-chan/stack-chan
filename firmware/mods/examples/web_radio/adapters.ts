@@ -57,7 +57,7 @@ export function createWebRadioDeps(context: StackchanContext, stations: readonly
         kind: 'choice',
         value: options.value,
         options: options.options,
-        callback: (_nextContext, value) => {
+        callback: (value) => {
           if (value) options.onSelect(value)
         },
       })

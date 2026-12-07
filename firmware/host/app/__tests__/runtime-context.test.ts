@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict'
 import { registerHooks } from 'node:module'
 import { test } from 'node:test'
+import type { StackchanContext } from '../capabilities.js'
 import type { LocalPeerCapability, LocalPeerSession } from '../../modules/connectivity/local-peer-types.js'
 
 const host = new URL('../../../../host/', import.meta.url)
 const aliases: Record<string, string> = {
   'avatar-expression': 'modules/ui/state/avatar-expression.ts',
+  'context-scope': 'app/context-scope.ts',
   'domain-values': 'modules/util/domain-values.ts',
   'effects/speech-balloon': 'app/__tests__/fakes/speech-balloon.ts',
   'face-state': 'modules/ui/state/face-state.ts',
@@ -15,6 +17,8 @@ const aliases: Record<string, string> = {
   localization: 'modules/testing/fakes/localization.ts',
   'mac-address': 'modules/util/sim/mac-address.ts',
   modules: 'modules/testing/fakes/modules.ts',
+  'mod-kit': 'app/mod-kit.ts',
+  'mini-app': 'modules/ui/application/mini-app.ts',
   'motion-controller': 'modules/motion/motion-controller.ts',
   'owned-resources': 'app/owned-resources.ts',
   'realtime-qos': 'app/realtime-qos.ts',
@@ -35,8 +39,26 @@ const aliases: Record<string, string> = {
   'volume-model': 'modules/preferences/volume-model.ts',
 }
 
+class TestContainer {
+  behavior = { setMain() {} }
+}
+class TestBehavior {}
+const testModules = {
+  'piu/MC': { Container: TestContainer, Application: TestContainer },
+  'face-view': { FaceView: TestContainer, FaceMainTemplate: TestContainer },
+  'mini-app-launcher': { MiniAppLauncher: TestContainer, createMiniAppViewport: (content: unknown) => content },
+}
+Object.assign(globalThis, { Behavior: TestBehavior, scopedContextTestModules: testModules })
 const hooks = registerHooks({
   resolve(specifier, context, next) {
+    if (Object.hasOwn(testModules, specifier)) {
+      const exports = Object.keys(testModules[specifier])
+        .map(
+          (name) => `export const ${name} = globalThis.scopedContextTestModules[${JSON.stringify(specifier)}].${name};`,
+        )
+        .join('')
+      return { url: 'data:text/javascript,' + encodeURIComponent(exports), shortCircuit: true }
+    }
     return Object.hasOwn(aliases, specifier)
       ? { url: new URL(aliases[specifier], host).href, shortCircuit: true }
       : next(specifier, context)
@@ -47,6 +69,8 @@ const { resetModules } = await import(new URL(aliases.modules, host).href)
 const { StackchanRuntimeInput } = await import('../runtime-input.js')
 const { openModConversation } = await import(new URL('app/mod-conversation.ts', host).href)
 const { StackchanRuntimeContext } = await import(new URL('app/runtime-context.ts', host).href)
+const { AppController } = await import(new URL('modules/ui/application/app-controller.ts', host).href)
+const { defineMod } = await import(new URL('app/mod-kit.ts', host).href)
 hooks.deregister()
 
 function createContext(
@@ -755,4 +779,245 @@ test('using reports an HTTP listener close failure while close returns an Err', 
   expectError(opened.value.close(), 'lifecycle-failed')
   failClose = false
   assert.ok((await context.lifecycle.close()).ok)
+})
+
+function scopedFixture() {
+  const events: string[] = []
+  const effects = new Set<unknown>()
+  const buttons = new Set<string>()
+  const actions = new Map<string, (value?: string) => void>()
+  const { rawButton } = createButtonInput()
+  resetModules({
+    'http-server-service': {
+      HttpServerService: class {
+        close() {
+          events.push('http')
+        }
+      },
+    },
+  })
+  const root = createContext(undefined, {
+    button: { a: rawButton },
+    ui: {
+      isFaceForeground: false,
+      showFace() {},
+      addDrawerButton: ({ key }) => buttons.add(key),
+      removeDrawerButton: (key) => {
+        buttons.delete(key)
+        events.push(key)
+      },
+      bindDrawerAction: (key, callback) => !!actions.set(key, callback),
+      unbindDrawerAction: (key) => actions.delete(key),
+      addEffect: (effect) => effects.add(effect),
+      removeEffect: (effect) => {
+        effects.delete(effect)
+        events.push('balloon')
+      },
+    },
+    camera: {
+      start() {},
+      stop() {
+        events.push('camera')
+      },
+      close() {},
+      async capture() {
+        return undefined
+      },
+    },
+  })
+  return { root, events, buttons, actions, effects, rawButton }
+}
+
+for (const mode of ['close', 'throw', 'reject'] as const) {
+  test(`scoped MOD cleans up acquired resources in LIFO order on ${mode}`, async () => {
+    const { root, events, buttons, actions, effects, rawButton } = scopedFixture()
+    let scoped!: StackchanContext
+    let presses = 0
+    const setup = (context: StackchanContext) => {
+      scoped = context
+      context.lifecycle.signal.addEventListener('abort', () => {
+        assert.equal(context.lifecycle.closed, true)
+        events.push('abort')
+      })
+      context.ui.drawer.addDrawerButton({ key: 'drawer', label: 'Drawer', callback: (value) => events.push(value!) })
+      actions.get('drawer')?.('choice')
+      context.ui.showBalloon('Scoped')
+      context.input.button!.a!.subscribe(() => presses++)
+      const prepared = context.connectivity.HttpServer.create({ routes: [] })
+      assert.ok(prepared.ok)
+      assert.ok(prepared.value.start().ok)
+      context.lifecycle.onClose(() => {
+        events.push('cleanup')
+      })
+      rawButton.emit(true)
+      if (mode === 'throw') throw new Error('setup failed')
+    }
+    const mod = defineMod({
+      setup(context) {
+        setup(context)
+        return context.camera!.open().then((opened) => {
+          assert.ok(opened.ok)
+          if (mode === 'reject') throw new Error('setup failed')
+        })
+      },
+    })
+    const start = async () => mod.onContextCreated?.(root, { config: {} as never })
+    if (mode === 'close') {
+      await start()
+      assert.deepEqual([...buttons], ['drawer'])
+      assert.equal(effects.size, 1)
+      assert.equal(scoped.lifecycle.closed, false)
+      assert.equal(scoped.lifecycle.signal.aborted, false)
+      await mod.onClose?.()
+      await mod.onClose?.()
+    } else {
+      await assert.rejects(start, /setup failed/)
+    }
+    assert.equal(scoped.lifecycle.closed, true)
+    assert.equal(scoped.lifecycle.signal.aborted, true)
+    assert.equal(buttons.size, 0)
+    assert.equal(effects.size, 0)
+    rawButton.emit(false)
+    assert.equal(presses, 1)
+    assert.deepEqual(events, [
+      'choice',
+      'abort',
+      ...(mode === 'throw' ? [] : ['camera']),
+      'cleanup',
+      'http',
+      'balloon',
+      'drawer',
+    ])
+    assert.ok((await root.lifecycle.close()).ok)
+  })
+}
+
+test('scoped UI handles preserve newer drawers and balloons, and release an early removal once', async () => {
+  const { root, events, buttons, effects } = scopedFixture()
+  const first = root.createScopedContext()
+  const second = root.createScopedContext()
+  const oldButton = first.ui.drawer.addDrawerButton({ key: 'same', label: 'Old', callback() {} })
+  const oldBalloon = first.ui.showBalloon('Old')
+  second.ui.drawer.addDrawerButton({ key: 'same', label: 'New', callback() {} })
+  const balloon = second.ui.showBalloon('New')
+  const currentEffect = [...effects][0]
+  oldButton[Symbol.dispose]()
+  oldBalloon[Symbol.dispose]()
+  assert.ok((await first.lifecycle.close()).ok)
+  assert.deepEqual([...buttons], ['same'])
+  assert.deepEqual([...effects], [currentEffect])
+  balloon[Symbol.dispose]()
+  assert.ok((await second.lifecycle.close()).ok)
+  assert.deepEqual(events, ['balloon', 'same'])
+  assert.ok((await root.lifecycle.close()).ok)
+})
+
+test('closing the runtime closes child contexts before runtime callbacks', async () => {
+  const root = createContext()
+  const first = root.createScopedContext()
+  const events: string[] = []
+  first.lifecycle.onClose(() => {
+    events.push('child')
+  })
+  root.lifecycle.onClose(() => {
+    events.push('root')
+  })
+  assert.ok((await root.lifecycle.close()).ok)
+  assert.deepEqual(events, ['child', 'root'])
+})
+
+test('a scoped context logs through newline-terminated trace calls', async (t) => {
+  const original = globalThis.trace
+  const events: string[] = []
+  globalThis.trace = ((message: string) => {
+    events.push(message)
+  }) as typeof trace
+  t.after(() => {
+    globalThis.trace = original
+  })
+  const root = createContext()
+  const { log } = root.createScopedContext()
+  log.info('information')
+  log.warn('warning')
+  log.error('failure\n')
+  log.debug('details')
+  assert.deepEqual(events, ['information\n', '[warn] warning\n', '[error] failure\n', '[debug] details\n'])
+  await root.lifecycle.close()
+})
+
+test('Mini-App exit, create failure, and synchronous close release only the Mini-App resources', async (t) => {
+  const original = globalThis.trace
+  globalThis.trace = (() => {}) as typeof trace
+  t.after(() => {
+    globalThis.trace = original
+  })
+  const controller = new AppController()
+  controller.onCreate({ width: 320, height: 240, empty() {}, add() {} } as never, {} as never)
+  const { rawButton } = createButtonInput()
+  const root = createContext(undefined, { button: { a: rawButton }, ui: controller })
+  const parent = root.createScopedContext()
+  let parentPresses = 0
+  let miniPresses = 0
+  parent.input.button!.a!.subscribe(() => parentPresses++)
+  for (const exit of ['normal', 'throw', 'sync'] as const) {
+    let mini!: StackchanContext
+    const owner = exit === 'normal' ? root : parent
+    const unregister = owner.ui.miniApps.register({
+      id: exit,
+      title: exit,
+      create(app) {
+        assert.ok(app.context)
+        mini = app.context
+        mini.input.button!.a!.subscribe(() => miniPresses++)
+        rawButton.emit(true)
+        if (exit === 'throw') throw new Error('create failed')
+        if (exit === 'sync') {
+          app.close()
+          assert.ok(mini.lifecycle.closed)
+        }
+        return new TestContainer() as never
+      },
+    })
+    assert.equal(controller.launchMiniApp(exit), exit !== 'throw')
+    if (exit === 'normal') controller.exitMiniApp()
+    assert.ok(mini.lifecycle.closed)
+    assert.ok(mini.lifecycle.signal.aborted)
+    assert.ok((await mini.lifecycle.close()).ok)
+    rawButton.emit(false)
+    if (owner === root) unregister()
+  }
+  assert.equal(miniPresses, 3)
+  assert.equal(parentPresses, 6)
+  assert.equal(parent.lifecycle.closed, false)
+  assert.ok((await parent.lifecycle.close()).ok)
+  assert.equal(controller.launchMiniApp('throw'), false)
+  assert.equal(controller.launchMiniApp('sync'), false)
+  await root.lifecycle.close()
+})
+
+test('scope close waits for an in-flight camera open and releases the late session', async () => {
+  const events: string[] = []
+  const { promise: starting, resolve: finishStart } = Promise.withResolvers<void>()
+  const root = createContext(undefined, {
+    camera: {
+      start: () => starting,
+      stop() {
+        events.push('stop')
+      },
+      close() {},
+      async capture() {
+        return undefined
+      },
+    },
+  })
+  const scope = root.createScopedContext()
+  const opening = scope.camera!.open()
+  const closing = scope.lifecycle.close()
+  assert.equal(scope.lifecycle.closed, true)
+  assert.deepEqual(events, [])
+  finishStart()
+  expectError(await opening, 'context-closed')
+  assert.ok((await closing).ok)
+  assert.deepEqual(events, ['stop'])
+  assert.ok((await root.lifecycle.close()).ok)
 })

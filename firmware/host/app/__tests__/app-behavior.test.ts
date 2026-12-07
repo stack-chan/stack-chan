@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url'
 
 import type { AppBehaviorModules } from 'app-behavior-resolver'
 import type { ButtonInputEvent } from 'input-event'
-import { writeAliasPackage } from '../../modules/testing/node-alias-package.js'
+import { writeAliasPackage, writeAliasPackageSubpath } from '../../modules/testing/node-alias-package.js'
 
 type AppBehavior = {
   onLaunch?: () => boolean
@@ -19,6 +19,9 @@ function installBareSpecifierPackages(): void {
   const hostRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
   writeAliasPackage(hostRoot, 'app-behavior-resolver', resolve(hostRoot, 'app/app-behavior-resolver.js'))
   writeAliasPackage(hostRoot, 'app-launch', resolve(hostRoot, 'app/app-launch.js'))
+  writeAliasPackage(hostRoot, 'context-scope', resolve(hostRoot, 'app/context-scope.js'))
+  writeAliasPackage(hostRoot, 'stackchan-result', resolve(hostRoot, 'modules/util/result.js'))
+  writeAliasPackageSubpath(hostRoot, 'stackchan', 'voice/scope', resolve(hostRoot, 'modules/voice/scope.js'))
 }
 
 test('resolveAppBehaviors runs only the product default behavior when no MOD is installed', async () => {
@@ -83,6 +86,42 @@ test('resolveAppBehaviors falls back to default launch when MOD only handles con
   const [behavior] = resolveAppBehaviors(modules, defaultBehavior)
   assert.equal(behavior.onLaunch, defaultLaunch)
   assert.equal(behavior.onContextCreated, modContextCreated)
+})
+
+test('resolveAppBehaviors loads an export default defineMod behavior', async () => {
+  installBareSpecifierPackages()
+  const { resolveAppBehaviors } = await import('../app-behavior-resolver.js')
+  const { defineMod } = await import('../mod-kit.js')
+  const calls: string[] = []
+  const onLaunch = () => true
+  const [behavior] = resolveAppBehaviors<import('../app-behavior.js').StackchanAppBehavior>(
+    {
+      has: () => true,
+      importNow: () => ({
+        default: defineMod({
+          setup(context) {
+            calls.push('setup')
+            context.lifecycle.onClose(() => {
+              calls.push('cleanup')
+            })
+          },
+        }),
+        onContextCreated() {
+          calls.push('namespace hook')
+        },
+      }),
+    },
+    {
+      onLaunch,
+      onContextCreated() {
+        calls.push('fallback')
+      },
+    },
+  )
+  assert.equal(behavior.onLaunch, onLaunch)
+  await behavior.onContextCreated?.({} as import('../capabilities.js').StackchanContext, { config: {} as never })
+  await behavior.onClose?.()
+  assert.deepEqual(calls, ['setup', 'cleanup'])
 })
 
 test('resolveAppBehaviors imports MOD independently from other archive entrypoints', async () => {

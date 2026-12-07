@@ -73,9 +73,6 @@ test('StackchanRuntimeUI passes public balloon layout options to the displayed e
     balloons.push(effect)
   }
   const runtimeUI = new StackchanRuntimeUI(ui, {
-    getContext: () => {
-      throw new Error('context not needed')
-    },
     getPose: () => defaultPose,
     getGazePoint: () => null,
     isPaused: () => false,
@@ -100,9 +97,6 @@ test('StackchanRuntimeUI routes the connection indicator through controllers wit
     },
   }
   const runtimeUI = new StackchanRuntimeUI(ui, {
-    getContext: () => {
-      throw new Error('context not needed')
-    },
     getPose: () => defaultPose,
     getGazePoint: () => null,
     isPaused: () => false,
@@ -126,7 +120,6 @@ test('StackchanRuntimeUI skips redundant ui.update calls when AvatarExpression i
   let gazePoint: [number, number, number] | null = null
 
   const runtimeUI = new StackchanRuntimeUI(ui, {
-    getContext: () => ({}) as never,
     getPose: () => defaultPose,
     getGazePoint: () => gazePoint,
     isPaused: () => paused,
@@ -169,7 +162,6 @@ test('StackchanRuntimeUI resumes face motion only when the last pause is release
   const scheduler: boolean[] = []
   ui.setFaceMotionEnabled = (enabled) => display.push(enabled)
   const runtimeUI = new StackchanRuntimeUI(ui, {
-    getContext: () => ({}) as never,
     getPose: () => defaultPose,
     getGazePoint: () => null,
     isPaused: () => false,
@@ -201,7 +193,6 @@ test('StackchanRuntimeUI rejects out-of-range eye and mouth openness via domain-
   const { StackchanRuntimeUI } = (await import('../runtime-ui.js')) as RuntimeUIModule
   const { ui } = createFakeUI()
   const runtimeUI = new StackchanRuntimeUI(ui, {
-    getContext: () => ({}) as never,
     getPose: () => defaultPose,
     getGazePoint: () => null,
     isPaused: () => false,
@@ -218,9 +209,6 @@ test('scene expression overlays the latest base, and stale scene ownership canno
   const { StackchanRuntimeUI } = await import('../runtime-ui.js')
   const { ui, updates } = createFakeUI()
   const runtimeUI = new StackchanRuntimeUI(ui, {
-    getContext: () => {
-      throw new Error('context not needed')
-    },
     getPose: () => defaultPose,
     getGazePoint: () => null,
     isPaused: () => false,

@@ -18,6 +18,7 @@ import type {
   ShowBalloonOptions,
   StackchanContext,
 } from 'capabilities'
+import { closeContextChildren, contextLog, createContextLifecycle, createScopedContext } from 'context-scope'
 import type { HttpServerService } from '../../typings/mod-http.js'
 import type { openModConversation } from 'mod-conversation'
 import type { Conversation, Microphone, Speaker } from 'stackchan/voice/contracts'
@@ -193,6 +194,7 @@ type HostControllerUI = RobotUI & {
   readonly isFaceForeground?: boolean
   subscribeScreenChange?: (listener: ScreenChangeListener) => () => void
   exitMiniApp?: () => void
+  createMiniAppContext?: () => StackchanContext
 }
 
 type RuntimeContextConstructorParam = RuntimeAudioConstructorParam &
@@ -244,7 +246,8 @@ export class StackchanRuntimeContext implements StackchanContext {
   #releasingOwnedResources = false
   #torquePending: Promise<void> | undefined
   #torqueHeld = false
-  #closePromise: ReturnType<LifecycleCapability['close']> | undefined
+  #children = new Set<LifecycleCapability>()
+  readonly log = contextLog
   #ownedResources: OwnedResources
 
   constructor(params: RuntimeContextConstructorParam) {
@@ -256,7 +259,6 @@ export class StackchanRuntimeContext implements StackchanContext {
       isPaused: () => this.#paused,
     })
     this.#uiRuntime = new StackchanRuntimeUI(params.ui, {
-      getContext: () => this,
       getPose: () => this.#motionController.pose,
       getGazePoint: () => this.#motionController.gazePoint,
       isPaused: () => this.#paused || !this.#faceForeground,
@@ -286,6 +288,7 @@ export class StackchanRuntimeContext implements StackchanContext {
     this.#conversationCapability = this.createConversationCapability(params.remoteConversationSession)
     this.#connectivityCapability = this.createConnectivityCapability(params.connectivity ?? {})
     this.#uiCapability = this.createUICapability()
+    if ('createMiniAppContext' in params.ui) params.ui.createMiniAppContext = () => this.createScopedContext()
   }
 
   get face(): FaceCapability {
@@ -461,7 +464,7 @@ export class StackchanRuntimeContext implements StackchanContext {
    * @param text - the text on the balloon
    */
   #showBalloon(text: string, option: ShowBalloonOptions = {}) {
-    this.#uiRuntime.showBalloon(text, option)
+    return this.#uiRuntime.showBalloon(text, option)
   }
 
   /**
@@ -747,23 +750,19 @@ export class StackchanRuntimeContext implements StackchanContext {
     }
   }
 
+  createScopedContext(): StackchanContext {
+    if (this.#closed) throw new Error('Stack-chan context is closed')
+    return createScopedContext(this, this.#children)
+  }
+
   private createLifecycleCapability(): LifecycleCapability {
-    return {
-      close: () => {
-        if (!this.#closePromise) {
-          this.#closed = true
-          this.#motionController.cancelTorqueRestore()
-          this.#closePromise = fromPromise(
-            Promise.resolve().then(() => this.#close()),
-            (cause) => ({
-              code: 'lifecycle-failed',
-              message: cause instanceof Error ? cause.message : String(cause),
-            }),
-          )
-        }
-        return this.#closePromise
-      },
-    }
+    const { lifecycle } = createContextLifecycle(() => closeContextChildren(this.#children))
+    lifecycle.signal.addEventListener('abort', () => {
+      this.#closed = true
+      this.#motionController.cancelTorqueRestore()
+    })
+    lifecycle.onClose(() => this.#close())
+    return lifecycle
   }
 
   private createLightingCapability(): LightingCapability {
@@ -792,6 +791,7 @@ export class StackchanRuntimeContext implements StackchanContext {
     const start = async <Provider>(
       options: ConversationCreateOptions<Provider>,
       resolve: (provider: Provider, microphone: Microphone, speaker: Speaker) => Conversation | undefined,
+      signal?: LifecycleCapability['signal'],
     ) => {
       if (this.#closed) return contextClosed()
       const prepared = attempt(() => {
@@ -814,9 +814,10 @@ export class StackchanRuntimeContext implements StackchanContext {
       const opened = await module.value.openModConversation(
         prepared.value,
         this.#conversationClosers,
-        () => this.#closed,
+        () => this.#closed || signal?.aborted === true,
+        signal,
       )
-      return this.#closed ? contextClosed() : opened
+      return this.#closed || signal?.aborted ? contextClosed() : opened
     }
     const create = <Provider>(
       options: ConversationCreateOptions<Provider>,
@@ -841,7 +842,7 @@ export class StackchanRuntimeContext implements StackchanContext {
               ? defaultMediaBudget
               : { maxBufferedMs: mediaBudget.maxBufferedMs, maxBufferedBytes: mediaBudget.maxBufferedBytes },
         }
-        return { start: () => start(configuration, resolve) }
+        return { start: (signal?: LifecycleCapability['signal']) => start(configuration, resolve, signal) }
       }, 'conversation-failed')
     }
     const capability: ConversationCapability = {
@@ -1004,7 +1005,9 @@ export class StackchanRuntimeContext implements StackchanContext {
             if (context.#closed) return contextClosed()
             return err<ModOperationError>({
               code:
-                cause instanceof LocalPeerError && cause.code === 'not-supported' ? 'unsupported' : 'connectivity-failed',
+                cause instanceof LocalPeerError && cause.code === 'not-supported'
+                  ? 'unsupported'
+                  : 'connectivity-failed',
               message: errorMessage(cause, 'Local peer open failed'),
             })
           }
@@ -1068,10 +1071,10 @@ export class StackchanRuntimeContext implements StackchanContext {
         return context.#drawer
       },
       showBalloon(text, option) {
-        context.#showBalloon(text, option)
+        return context.#showBalloon(text, option)
       },
       showBalloonLines(lines, option) {
-        context.#uiRuntime.showBalloonLines(lines, option)
+        return context.#uiRuntime.showBalloonLines(lines, option)
       },
       hideBalloon() {
         context.#hideBalloon()

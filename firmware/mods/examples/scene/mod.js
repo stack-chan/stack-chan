@@ -30,12 +30,11 @@ function report(result) {
 }
 
 export const { onContextCreated, onClose } = defineMod({
-  setup(robot, _options, scope) {
+  setup(robot) {
     const { scene: Scene } = robot
     if (typeof Scene?.create !== 'function') {
       const message = 'Update the Stack-chan host and Scene MOD together.'
       robot.ui.showBalloon(message)
-      scope.own(() => robot.ui.hideBalloon())
       trace(`[scene] ${message}\n`)
       return
     }
@@ -59,11 +58,7 @@ export const { onContextCreated, onClose } = defineMod({
           report(await command())
         },
       })
-      scope.own(() => {
-        robot.ui.drawer.removeDrawerButton(label)
-      })
     }
-    scope.own(async () => report(await scene.stop()))
     trace('[scene-demo] ready\n')
   },
 })

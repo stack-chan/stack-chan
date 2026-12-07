@@ -16,7 +16,7 @@ export function installVolume(context) {
       kind: 'choice',
       value: String(nearest),
       options: LEVELS.map((value, index) => ({ value: String(value), label: localize(`media.${KEYS[index]}`) })),
-      callback(_context, value) {
+      callback(value) {
         if (!LEVELS.some((level) => String(level) === value)) return
         context.audio.volume = Number(value)
         sync()

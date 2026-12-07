@@ -18,7 +18,7 @@ function readAiConfig(option: StackchanAppBehaviorOption): VoiceAiConfig {
 }
 
 export const { onContextCreated, onClose } = defineMod({
-  setup(context, option, scope) {
+  setup(context, option) {
     const { token, model = 'gpt-4o-mini' } = readAiConfig(option)
 
     const validMicrophone = ensure(
@@ -51,7 +51,7 @@ export const { onContextCreated, onClose } = defineMod({
       microphoneMuted: true,
     })
 
-    scope.own(async () => {
+    context.lifecycle.onClose(async () => {
       await pipeline.close()
     })
 

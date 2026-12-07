@@ -9,15 +9,15 @@
 ```ts
 import { defineMod } from 'mod-kit'
 
-export const { onContextCreated, onClose } = defineMod({
+export default defineMod({
   setup(context) {
     context.ui.showBalloon('Hello, Stack-chan!')
-    trace('[mod-guide] hello shown\n')
+    context.log.info('[mod-guide] hello shown')
   },
 })
 ```
 
-まず `context.ui.showBalloon(...)` の文字を変えてみましょう。`context` はホストから渡される、ｽﾀｯｸﾁｬﾝの機能の入口です。吹き出しは `context.ui`、音は `context.audio`、会話は `context.conversation`、通信は `context.connectivity` にあります。`trace` はデバッガーなどで動作を確認するためのログです。
+まず `context.ui.showBalloon(...)` の文字を変えてみましょう。`context` はホストから渡される、ｽﾀｯｸﾁｬﾝの機能の入口です。吹き出しは `context.ui`、音は `context.audio`、会話は `context.conversation`、通信は `context.connectivity` にあります。`context.log` の `info`、`warn`、`error`、`debug` でデバッガーにログを出せます。各メソッドは末尾に改行を付けます。
 
 ### MODとミニアプリの違い
 
@@ -78,7 +78,7 @@ npm pkg set 'scripts.build=stackchan-mod build'
 
 最初の例では、ホストが呼ぶ関数を `defineMod` でまとめています。`setup` に「起動した後に何をするか」を書きます。`defineMod` 自体が画面を出すわけではありません。実際に吹き出しが出るのはホストから `setup` が呼ばれたときです。
 
-吹き出しを出すだけの操作は値を返しません。ポートを開く、マイクを借りる、Sceneを最後まで再生するといった、**起こりうる失敗を持つ操作**は `Result` で返すのが公開APIの方針です。`ok` を見ると、成功側の `value` と失敗側の `error` に型が分かれます。確認しないまま `value` を取るコードはビルドで止まります。
+吹き出しとドロワーボタンを登録する操作は `Disposable` を返します。ポートを開く、マイクを借りる、Sceneを最後まで再生するといった、**起こりうる失敗を持つ操作**は `Result` で返すのが公開APIの方針です。`ok` を見ると、成功側の `value` と失敗側の `error` に型が分かれます。確認しないまま `value` を取るコードはビルドで止まります。
 
 ```ts
 const prepared = context.connectivity.HttpServer.create({
@@ -103,13 +103,11 @@ HTTPも会話も、`create(options)` は設定を受け取るだけです。HTTP
 
 ### 片付けを書く場所
 
-吹き出しを出すだけの例で片付けを学ぶ必要はありません。実際に「起動と停止」を持つ機能から考えます。例えばHTTPは「停止」ボタンで、このMODが開いた待ち受けだけを閉じます。ミニアプリで録音してから再生する場合に、録音途中で画面が閉じられることもあります。
+`setup(context)` の `context` は、そのMOD専用です。吹き出し、ドロワーボタン、ミニアプリの登録、入力の購読、通信や音声のセッション、カメラ、Sceneなどは、この `context` の終了時にホストが解放します。`setup` が途中で失敗した場合も、登録した順序の逆順で片付けます。
 
-1. Aボタンの登録を外し、新しい録音を始めない。
-2. すでに始めた録音が終わって音声データが返っても、それを再生しない。
-3. 録音処理が終わり、次の利用者がマイクを使えるようにする。
+終了前に自分で解放することもできます。吹き出しとドロワーボタンは、返されたハンドルの `[Symbol.dispose]()` を呼びます。吹き出しのハンドルは、その吹き出しがまだ表示中の場合だけ閉じます。ドロワーボタンのコールバックには、選択肢の値がある場合に `value` が渡されます。
 
-ミニアプリではその画面の `onClose` が入口です。MODの `scope.own(...)` は、初期設定が途中で失敗したときに、すでに登録したボタンや開いた通信を元に戻す用途があります。通常の電源断・再起動で必ず実行されるわけではありません。
+タイマーなどを自分で作ったら、`context.lifecycle.onClose(() => Timer.clear(timer))` のように終了時の処理を登録します。録音などの処理が `await` から戻ったら、`context.lifecycle.closed` を確認して、終了後に再生や描画を始めないようにします。キャンセルに対応する操作には `context.lifecycle.signal` を渡せます。電源断時に終了処理が実行されることは保証されません。
 
 ## 4. やりたいことからコードを選ぶ
 
@@ -122,8 +120,8 @@ HTTPも会話も、`create(options)` は設定を受け取るだけです。HTTP
 ```ts
 const result = await scene.play()
 if (stopped) return
-if (isErr(result)) {
-  trace(`[01-scene] play: ${result.error.code}\n`)
+if (!result.ok) {
+  context.log.error(`[01-scene] play: ${result.error.code}`)
 }
 ```
 
@@ -133,20 +131,20 @@ if (isErr(result)) {
 
 Aを押すと、2秒だけ録音し、その音を本体から出します。Aボタン、マイク、スピーカーを使います。もう一度Aを押すと録音結果は捨てられます。録音した音はサーバーへ送りません。
 
-`button.subscribe(onButton)` は購読を解除する関数を返します。`scope.own` に渡すと、MODを閉じるときに購読を解除します。
+`button.subscribe(onButton)` は購読を解除する関数を返します。MODを閉じると、ホストが購読を解除します。先に解除したいときは、返された関数を呼びます。
 
 ```ts
-scope.own(button.subscribe(onButton))
+button.subscribe(onButton)
 ```
 
 ```ts
 const captured = await context.audio.record(RECORDING_MS)
-if (closed) return
-if (isErr(captured)) {
+if (context.lifecycle.closed) return
+if (!captured.ok) {
   context.ui.showBalloon(`Record failed: ${captured.error.code}`)
   return
 }
-if (closed || cancelRecording) return
+if (context.lifecycle.closed || cancelRecording) return
 
 state = 'playing'
 context.ui.showBalloon('Playing recording.')
@@ -166,7 +164,6 @@ if (!turn.ok) {
   return
 }
 const ptt = turn.value
-let closed = false
 const prepared = context.conversation.CascadedConversation.create({
   provider: {
     stt: makeLocalStt(context.audio.pcm),
@@ -177,7 +174,7 @@ const prepared = context.conversation.CascadedConversation.create({
   },
   microphoneMuted: false,
   onEvent(event) {
-    if (closed) return
+    if (context.lifecycle.closed) return
     if (event.type === 'input.transcript') context.ui.showBalloon(`Local STT fixture: ${event.value.text}`)
     else if (event.type === 'output.text') context.ui.showBalloon(event.delta)
     else if (event.type === 'turn.ended') context.ui.showBalloon(`Local turn ${event.status}; press/release A to retry.`)
@@ -193,18 +190,11 @@ if (!opened.ok) {
   context.ui.showBalloon(opened.error.message)
   return
 }
-const session = opened.value
-scope.own(async () => {
-  closed = true
-  const stopped = await session.close({ mode: 'abort' })
-  if (!stopped.ok) trace(stopped.error.message + '\n')
-  context.ui.hideBalloon()
-})
-scope.own(button.subscribe((event) => {
-  if (closed || event.kind !== 'button') return
+button.subscribe((event) => {
+  if (context.lifecycle.closed || event.kind !== 'button') return
   if (event.pressed) ptt.press()
   else ptt.release()
-}))
+})
 ```
 
 出典：`examples/03-conversation/mod.ts`
@@ -214,13 +204,10 @@ scope.own(button.subscribe((event) => {
 画面とタッチを使います。カウンターを押すと数字が増えます。閉じてもう一度開くと、最初の状態から始まります。別のミニアプリを同じMODから登録することもできます。
 
 ```ts
-const unregister = context.ui.miniApps.register(counterApp)
-scope.own(() => {
-  unregister()
-})
+context.ui.miniApps.register(counterApp)
 ```
 
-上の `scope.own` はMODの終了時にカウンターの登録を解除します。カウンターを開くたびに、`createCounter` はミニアプリの `context.scope.own` に解放処理を登録します。画面を閉じるとその処理が実行され、閉じた画面へのタッチ入力を無効にします。
+MODが終了すると、ホストがカウンターの登録を解除します。ミニアプリの `create(app)` に渡される `app.context` は、画面を開くたびに作られる専用のコンテキストです。画面で使う購読やセッションはこのコンテキストから開きます。画面を閉じるとそれらが解放され、MOD本体の購読やセッションは引き続き使えます。カウンターでは `app.context.lifecycle.onClose` に画面の状態を更新する処理を登録しています。
 
 出典：`examples/04-miniapp/mod.ts`
 
@@ -245,7 +232,7 @@ const configuration = prepared.value
 function stop() {
   if (!server) return
   const closed = server.close()
-  if (!closed.ok) trace(closed.error.message + '\n')
+  if (!closed.ok) context.log.error(closed.error.message)
   else server = undefined
 }
 
@@ -254,11 +241,11 @@ function start() {
   const opened = configuration.start()
   if (!opened.ok) {
     context.ui.showBalloon(`HTTP: ${opened.error.code}`)
-    trace(`[api-study] 05-web-server start failed: ${opened.error.code}\n`)
+    context.log.error(`[api-study] 05-web-server start failed: ${opened.error.code}`)
     return
   }
   server = opened.value
-  trace(`[api-study] 05-web-server listening on port ${opened.value.port}\n`)
+  context.log.info(`[api-study] 05-web-server listening on port ${opened.value.port}`)
 }
 ```
 
@@ -270,7 +257,7 @@ BLEを使います。対応する対向機がPINGを送ると、このｽﾀｯ�
 
 ```ts
 const result = await localPeer.open({ transport: 'ble', service: SERVICE, displayName: 'api-study-06' })
-if (result.ok === false) throw new Error(result.error.message)
+if (!result.ok) throw new Error(result.error.message)
 const opened = result.value
 if (selectedGeneration !== generation) {
   opened.close()
@@ -291,14 +278,14 @@ opening = playback
 try {
   const result = await media.open({ mode: 'finite', url: mediaUrl }, {
     signal: playback.signal,
-    onStateChanged: (state) => { if (!closed) trace(`[07-media] state=${state}\n`) },
+    onStateChanged: (state) => { if (!context.lifecycle.closed) context.log.info(`[07-media] state=${state}`) },
   })
-  if (result.ok === false) {
+  if (!result.ok) {
     if (!playback.signal.aborted) throw new Error(result.error.message)
     return
   }
   const opened = result.value
-  if (closed || playback.signal.aborted) {
+  if (context.lifecycle.closed || playback.signal.aborted) {
     await opened.close()
     return
   }
@@ -325,10 +312,10 @@ try {
 ```ts
 const opened = await context.camera?.open(CAPTURE)
 if (!opened) return
-if (opened.ok === false) throw new Error(opened.error.message)
+if (!opened.ok) throw new Error(opened.error.message)
 await using session = opened.value
 const captured = await session.capture(CAPTURE)
-if (captured.ok === false) throw new Error(captured.error.message)
+if (!captured.ok) throw new Error(captured.error.message)
 const frame = captured.value
 try {
   if (frame) context.ui.showBalloon(`Captured ${frame.width}x${frame.height}`)
@@ -372,6 +359,6 @@ PCで型と失敗分岐を確認してから、実機で物理的な結果を確
 - HTTPと会話は `create(options)` で準備し、返った値の `start()` で開始します。
 - `Property 'value' does not exist...`：`Result` の失敗側には `value` がありません。先に `if (!opened.ok) return` などで失敗を扱います。
 - XSAが起動しない：使用中のホストの世代を確認します。ModdableのXSAとESP-IDFのMODは別です。
-- ミニアプリを閉じたのに音が続く：停止をMOD全体の終了だけに登録していないか確認します。画面を閉じる操作は、MOD全体の終了ではありません。
+- ミニアプリを閉じたのに音が続く：メディアを開くときに `create(app)` が受け取った `app.context.audio` を使っているか確認します。
 
 章立ては [VS Code Extension API](https://code.visualstudio.com/api) の「最初のサンプル → 基本の仕組み → 機能別の例 → テスト」を参考にしています。XSAの仕組みは [ModdableのMOD公式ガイド](https://github.com/Moddable-OpenSource/moddable/blob/public/documentation/xs/mods.md) を参照できます。

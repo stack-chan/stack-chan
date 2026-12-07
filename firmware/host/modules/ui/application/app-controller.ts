@@ -12,6 +12,7 @@ import type { HandAnimationName } from 'hands'
 import {
   MINI_APP_BAR_HEIGHT,
   type MiniAppContext,
+  type MiniAppContextFactory,
   type MiniAppDefinition,
   MiniAppRegistry,
   type MiniAppRegistryCapability,
@@ -62,6 +63,7 @@ export class AppController extends Behavior {
   #activeMainScreen: ActiveMainScreen | null = null
   #activeMiniApp: ActiveMiniApp | null = null
   #drawerActions = new Map<string, (value?: string) => void>()
+  createMiniAppContext: MiniAppContextFactory | undefined = undefined
   #miniAppRegistry = new MiniAppRegistry()
   #pendingScreenTransitions: (() => void)[] | undefined
   #screens = new ScreenCoordinator()
@@ -203,6 +205,7 @@ export class AppController extends Behavior {
 
     this.#disposeActiveMainScreen()
     if (this.#activeMiniApp) this.#exitMiniApp()
+    let scopedContext: MiniAppContext['context']
     let activeSessionId = 0
     let closeRequested = false
     let resourcesRevoked = false
@@ -222,6 +225,7 @@ export class AppController extends Behavior {
     const revokeResources = () => {
       if (resourcesRevoked) return
       resourcesRevoked = true
+      void scopedContext?.lifecycle.close()
       for (let index = cleanups.length - 1; index >= 0; index -= 1) {
         try {
           cleanups[index]()
@@ -234,13 +238,16 @@ export class AppController extends Behavior {
 
     let content: PiuContainer | null = null
     try {
+      scopedContext = (this.#miniAppRegistry.getContextFactory(id) ?? this.createMiniAppContext)?.()
       const context: MiniAppContext = Object.freeze({
         width: app.width || 320,
         height: Math.max(0, (app.height || 240) - MINI_APP_BAR_HEIGHT),
-        scope: Object.freeze({ own: trackResource }),
+        context: scopedContext,
+        scope: Object.freeze({ own: scopedContext?.lifecycle.onClose ?? trackResource }),
         close: () => {
           if (activeSessionId === 0) {
             closeRequested = true
+            void scopedContext?.lifecycle.close()
             return
           }
           this.#runScreenTransition(() => {

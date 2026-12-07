@@ -4,14 +4,15 @@ import Timer from 'timer'
 import { createPcmSink, createPcmSource, mono, pcmMedia } from 'stackchan/voice/adapters'
 import { openModConversation } from 'mod-conversation'
 import { createVoiceScope } from 'stackchan/voice/scope'
-import * as sceneMod from 'study-scene'
-import * as pttMod from 'study-ptt'
-import * as conversationMod from 'study-conversation'
-import * as miniMod from 'study-counter'
-import * as httpMod from 'study-http'
-import * as bleMod from 'study-ble'
-import { createMediaMod } from 'study-media'
-import * as cameraMod from 'study-camera'
+import sceneMod from 'study-scene'
+import pttMod from 'study-ptt'
+import conversationMod from 'study-conversation'
+import miniMod from 'study-counter'
+import httpMod from 'study-http'
+import bleMod from 'study-ble'
+import { defineMod } from 'mod-kit'
+import { createMediaSetup } from 'study-media'
+import cameraMod from 'study-camera'
 
 const pause = ms => new Promise(resolve => Timer.set(resolve, ms))
 const ok = value => ({ ok: true, value })
@@ -37,10 +38,16 @@ function fixture(parts = {}) {
     ...parts,
     ui: {
       drawer: {
-        addDrawerButton(action) { actions.set(action.key, action.callback) },
+        addDrawerButton(action) {
+          actions.set(action.key, action.callback)
+          return { [Symbol.dispose]() { actions.delete(action.key) } }
+        },
         removeDrawerButton(key) { actions.delete(key) },
       },
-      showBalloon(message) { balloons.push(message) },
+      showBalloon(message) {
+        balloons.push(message)
+        return { [Symbol.dispose]() {} }
+      },
       hideBalloon() {},
     },
   }
@@ -376,7 +383,7 @@ async function mediaTest() {
     async open({url,mode}) { assert(url==='http://127.0.0.1/fixture' && mode==='finite','07 wrong open'); return {ok:true,value:handle} },
     async stop() { throw new Error('07 may never stop other owner') },
   }}})
-  const mod=createMediaMod('http://127.0.0.1/fixture')
+  const mod=defineMod({ setup: createMediaSetup('http://127.0.0.1/fixture') })
   await mod.onContextCreated(f.context,{})
   await f.run('api-study-07-media-start')
   await f.run('api-study-07-media-pause')
@@ -393,7 +400,7 @@ async function cameraTest() {
       started++
       return {ok:true,value:{
         async capture() { return {ok:true,value:await frame.promise} },
-        async close() { stopped++; return {ok:true,value:undefined} },
+        async close() { await frame.promise; stopped++; return {ok:true,value:undefined} },
         async [Symbol.asyncDispose]() { await this.close() },
       }}
     },

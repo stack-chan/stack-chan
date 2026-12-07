@@ -61,21 +61,21 @@ async function runTest() {
   equal(button.kind, 'toggle', 'endpoint control should be a toggle')
   equal(button.initialState, false, 'endpoint balloon should start hidden')
 
-  await button.callback(connected.context)
+  await button.callback()
   equal(connected.states[0][1], true, 'first toggle should become active')
   equal(
     connected.balloons[0],
     'MCP server:\nhttp://192.168.7.146:8080/mcp',
     'connected server should show its MCP endpoint',
   )
-  await button.callback(connected.context)
+  await button.callback()
   equal(connected.states[1][1], false, 'second toggle should become inactive')
   equal(connected.hidden, 1, 'second toggle should hide the endpoint balloon')
 
   setMCPServerResult('running')
   const offline = createContext({ status: 'failed', reason: 'connection failed' })
   onContextCreated(offline.context)
-  await offline.buttons[0].callback(offline.context)
+  await offline.buttons[0].callback()
   equal(
     offline.balloons[0],
     'MCP server unavailable:\nconnection failed',
@@ -85,20 +85,20 @@ async function runTest() {
   const rejected = createContext()
   rejected.context.connectivity.network.ready = Promise.reject(new Error('Wi-Fi initialization failed'))
   onContextCreated(rejected.context)
-  await rejected.buttons[0].callback(rejected.context)
+  await rejected.buttons[0].callback()
   assert(rejected.balloons[0].includes('Wi-Fi initialization failed'), 'network readiness rejection should be visible')
 
   setMCPServerResult('failed', 'port already in use')
   const failed = createContext()
   onContextCreated(failed.context)
-  await failed.buttons[0].callback(failed.context)
+  await failed.buttons[0].callback()
   equal(failed.balloons[0], 'MCP server error:\nport already in use', 'listener failure should be visible')
 
   setMCPServerResult('running')
   setIPAddress(undefined)
   const missingAddress = createContext()
   onContextCreated(missingAddress.context)
-  await missingAddress.buttons[0].callback(missingAddress.context)
+  await missingAddress.buttons[0].callback()
   assert(missingAddress.balloons[0].includes('IP address is not available'), 'missing IP address should be visible')
 
   trace('@@STACKCHAN_TEST:PASS@@\n')

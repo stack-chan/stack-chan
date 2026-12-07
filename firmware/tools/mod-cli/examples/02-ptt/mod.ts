@@ -1,25 +1,22 @@
 import { defineMod } from 'mod-kit'
-import { isErr } from 'stackchan-result'
 
 const RECORDING_MS = 2000
 
-export const { onContextCreated, onClose } = defineMod({
-  async setup(context, _options, scope) {
+export default defineMod({
+  async setup(context) {
     const button = context.input.button?.a
     if (!button || !context.audio.microphone) {
-      trace('[api-study] 02-ptt unsupported\n')
+      context.log.info('[api-study] 02-ptt unsupported')
       context.ui.showBalloon('A button and microphone are required.')
-      scope.own(() => context.ui.hideBalloon())
       return
     }
 
-    let closed = false
     let state: 'idle' | 'recording' | 'playing' = 'idle'
     let cancelRecording = false
     let pending: Promise<void> | undefined
 
     const onButton = (event: { pressed: boolean }) => {
-      if (!event.pressed || closed) return
+      if (!event.pressed || context.lifecycle.closed) return
 
       if (state === 'recording') {
         cancelRecording = true
@@ -40,39 +37,35 @@ export const { onContextCreated, onClose } = defineMod({
       context.ui.showBalloon(`Recording for ${RECORDING_MS / 1000}s. Press A again to discard.`)
       try {
         const captured = await context.audio.record(RECORDING_MS)
-        if (closed) return
-        if (isErr(captured)) {
+        if (context.lifecycle.closed) return
+        if (!captured.ok) {
           context.ui.showBalloon(`Record failed: ${captured.error.code}`)
           return
         }
-        if (closed || cancelRecording) return
+        if (context.lifecycle.closed || cancelRecording) return
 
         state = 'playing'
         context.ui.showBalloon('Playing recording.')
         const played = await context.audio.playAudio(captured.value)
-        if (closed) return
-        if (isErr(played)) {
+        if (context.lifecycle.closed) return
+        if (!played.ok) {
           context.ui.showBalloon(`Playback failed: ${played.error.code}`)
           return
         }
-        if (!closed) context.ui.showBalloon('Press A to record again.')
+        if (!context.lifecycle.closed) context.ui.showBalloon('Press A to record again.')
       } catch (error) {
-        if (!closed) trace(`[ptt] unexpected error: ${String(error)}\n`)
+        if (!context.lifecycle.closed) context.log.error(`[ptt] unexpected error: ${String(error)}`)
       } finally {
         state = 'idle'
         cancelRecording = false
       }
     }
 
-    scope.own(async () => {
-      closed = true
-      await pending
-      context.ui.hideBalloon()
-    })
+    context.lifecycle.onClose(() => pending)
 
-    scope.own(button.subscribe(onButton))
+    button.subscribe(onButton)
 
     context.ui.showBalloon('Press A to record for 2s and play it locally.')
-    trace('[api-study] 02-ptt ready\n')
+    context.log.info('[api-study] 02-ptt ready')
   },
 })

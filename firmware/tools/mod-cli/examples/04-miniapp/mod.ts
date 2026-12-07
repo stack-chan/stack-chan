@@ -42,11 +42,11 @@ class CloseBehavior extends Behavior {
   }
 }
 
-function createCounter({ width, height, close, scope }: MiniAppContext): Container {
+function createCounter({ width, height, close, scope, context }: MiniAppContext): Container {
   const state: CounterState = { count: 0, disposed: false }
-  scope.own(() => {
-    state.disposed = true
-  })
+  const markDisposed = () => { state.disposed = true }
+  if (context) context.lifecycle.onClose(markDisposed)
+  else scope.own(markDisposed)
   const launch = ++launches
   const title = new Label(null, {
     left: 0,
@@ -99,15 +99,12 @@ export const counterApp: MiniAppDefinition = {
   create: createCounter,
 }
 
-export const { onContextCreated, onClose } = defineMod({
-  setup(context, _options, scope) {
-    const unregister = context.ui.miniApps.register(counterApp)
-    scope.own(() => {
-      unregister()
-    })
+export default defineMod({
+  setup(context) {
+    context.ui.miniApps.register(counterApp)
     // This trace means the host MiniApp registry accepted the definition.
-    trace('[api-study] 04-miniapp ready\n')
+    context.log.info('[api-study] 04-miniapp ready')
     context.ui.showBalloon('Counter registered. Open it from the mini-app launcher; close and reopen to check lifecycle.')
-    trace('[04-miniapp] registered api-study.counter\n')
+    context.log.info('[04-miniapp] registered api-study.counter')
   },
 })

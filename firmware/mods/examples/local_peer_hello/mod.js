@@ -179,7 +179,7 @@ function initialize(robot) {
     kind: 'choice',
     value: ROLE_STOPPED,
     options: ROLE_OPTIONS,
-    callback: (_context, role) => controller.select(role),
+    callback: (role) => controller.select(role),
   })
   report(robot, 'P2P: 停止')
 }

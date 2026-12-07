@@ -76,11 +76,11 @@ export type DrawerButtonViewSpec = {
   icon?: string
 }
 export type DrawerButtonSpec = DrawerButtonViewSpec & {
-  callback: (context: StackchanContext, value?: string) => unknown
+  callback: (value?: string) => unknown
   initialState?: boolean
 }
 export type DrawerCapability = {
-  addDrawerButton: (button: DrawerButtonSpec) => void
+  addDrawerButton: (button: DrawerButtonSpec) => Disposable
   removeDrawerButton: (key: string) => void
   clearDrawerButtons: () => void
   setDrawerButtonState: (key: string, active: boolean) => void

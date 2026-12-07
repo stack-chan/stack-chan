@@ -1,5 +1,6 @@
 import type { StackchanAppBehavior, StackchanAppBehaviorOption } from 'app-behavior'
-import type { StackchanContext } from 'capabilities'
+import type { StackchanContext } from './capabilities.js'
+import { createScopedContext, lifecycleFailure, rollbackContext } from 'context-scope'
 import type { CloseHandler } from 'owned-resources'
 import { type AsyncResult, isErr, type Result } from 'stackchan-result'
 
@@ -12,11 +13,7 @@ export type ModScope = Readonly<{
   own(cleanup: CloseHandler): void
 }>
 
-export type ModSetup = (
-  context: StackchanContext,
-  option: StackchanAppBehaviorOption,
-  scope: ModScope,
-) => Promise<void> | void
+export type ModSetup = (context: StackchanContext, option: StackchanAppBehaviorOption) => Promise<void> | void
 
 export type ModDefinition = Readonly<{
   onLaunch?: StackchanAppBehavior['onLaunch']
@@ -33,106 +30,35 @@ function isPromiseLike<T>(value: unknown): value is PromiseLike<T> {
 }
 
 export function defineMod(spec: ModDefinition): StackchanAppBehavior {
-  let closeActive: (() => Promise<void>) | undefined
+  let active: StackchanContext | undefined
 
   return {
     ...(spec.onLaunch ? { onLaunch: spec.onLaunch } : {}),
     onContextCreated(context, option) {
-      const handlers: CloseHandler[] = []
-      let closing: Promise<void> | undefined
-      let closingStarted = false
-      let drainActive = false
-
-      const drainRemainingAsync = async (initialError?: unknown): Promise<void> => {
-        let firstError = initialError
-        let hasError = initialError !== undefined
-        try {
-          while (handlers.length > 0) {
-            const handler = handlers.shift()
-            if (!handler) continue
-            try {
-              await handler()
-            } catch (error) {
-              if (!hasError) {
-                firstError = error
-                hasError = true
-              }
-            }
-          }
-        } finally {
-          drainActive = false
-        }
-        if (hasError) throw firstError
-      }
-
-      const close = (): Promise<void> => {
-        if (!closing) {
-          closingStarted = true
-          drainActive = true
-          closing = Promise.resolve().then(() => drainRemainingAsync())
-        }
-        return closing
-      }
-
-      const scope: ModScope = {
-        own(cleanup) {
-          if (closingStarted && !drainActive) {
-            void Promise.resolve()
-              .then(() => cleanup())
-              .catch((error) => {
-                if (typeof trace === 'function') trace(`[mod-kit] late cleanup failed: ${String(error)}\n`)
-              })
-            return
-          }
-          handlers.unshift(cleanup)
-        },
-      }
-
-      closeActive = close
-      const rollbackAsync = async (error: unknown): Promise<never> => {
-        if (closeActive === close) closeActive = undefined
-        try {
-          await close()
-        } catch {}
-        throw error
-      }
-      const rollbackSync = (error: unknown): Promise<never> | never => {
-        if (closeActive === close) closeActive = undefined
-        if (!closingStarted) {
-          closingStarted = true
-          drainActive = true
-          while (handlers.length > 0) {
-            const handler = handlers.shift()
-            if (!handler) continue
-            try {
-              const step = handler()
-              if (isPromiseLike<void>(step)) {
-                closing = Promise.resolve(step)
-                  .catch(() => {})
-                  .then(() => drainRemainingAsync().catch(() => {}))
-                return closing.then(() => {
-                  throw error
-                })
-              }
-            } catch {}
-          }
-          drainActive = false
-          closing = Promise.resolve()
-        }
+      const host = context as StackchanContext & { createScopedContext?(): StackchanContext }
+      const scoped = host.createScopedContext?.() ?? createScopedContext(context)
+      active = scoped
+      const rollback = async (error: unknown): Promise<never> => {
+        await scoped.lifecycle.close()
+        if (active === scoped) active = undefined
         throw error
       }
       try {
-        const result = spec.setup(context, option, scope)
-        if (isPromiseLike<void>(result)) {
-          return Promise.resolve(result).catch(rollbackAsync)
-        }
-        return undefined
+        const result = spec.setup(scoped, option)
+        if (isPromiseLike<void>(result)) return Promise.resolve(result).catch(rollback)
       } catch (error) {
-        return rollbackSync(error)
+        if (rollbackContext(scoped.lifecycle)) {
+          if (active === scoped) active = undefined
+          throw error
+        }
+        return rollback(error)
       }
     },
-    onClose() {
-      return closeActive?.()
+    async onClose() {
+      const scoped = active
+      const result = await scoped?.lifecycle.close()
+      if (active === scoped) active = undefined
+      if (scoped && result?.ok === false) throw lifecycleFailure(scoped.lifecycle, result.error.message)
     },
   }
 }

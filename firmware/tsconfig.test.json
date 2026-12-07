@@ -240,6 +240,7 @@
       "boot-network-recovery": [
         "./host/app/boot-network-recovery.ts"
       ],
+      "context-scope": ["./host/app/context-scope.ts"],
       "app-behavior": [
         "./host/app/app-behavior.ts"
       ],

@@ -1,3 +1,4 @@
+import type { VoiceSignal as AbortSignal } from 'stackchan/voice/contracts'
 import type { BorrowedAudioBuffer, OwnedAudioBuffer } from 'audio-buffer'
 import type { ModCameraFrame, RobotCamera } from 'camera'
 import type { DrawerButtonViewSpec, DrawerOption, IconName } from 'drawer'
@@ -106,7 +107,7 @@ export type Button = {
 export type DrawerButtonSpec = {
   key: string
   label: string
-  callback: (context: StackchanContext, value?: string) => unknown
+  callback: (value?: string) => unknown
   kind?: 'action' | 'choice' | 'swatch' | 'toggle'
   initialState?: boolean
   value?: string
@@ -115,7 +116,7 @@ export type DrawerButtonSpec = {
 }
 
 export type DrawerCapability = {
-  addDrawerButton: (button: DrawerButtonSpec) => void
+  addDrawerButton: (button: DrawerButtonSpec) => Disposable
   removeDrawerButton: (key: string) => void
   clearDrawerButtons: () => void
   setDrawerButtonState: (key: string, active: boolean) => void
@@ -174,7 +175,7 @@ export type InputCapability = {
   /** Present only when the target platform exposes a screen touch driver as `config.Touch`. */
   touch?: Touch
   /** Present only when the target platform exposes a top touch-panel driver as `config.TouchPanel`. */
-  touchPanel?: TouchPanel
+  touchPanel?: Pick<TouchPanel, keyof TouchPanel>
   /** Present only when the target platform exposes an IMU through the device sensor environment. */
   imu?: IMU
 }
@@ -292,7 +293,18 @@ export type ConnectivityCapability = Omit<HostConnectivity, 'localPeer'> & {
   }
 }
 
+export type LogCapability = Readonly<{
+  info(message: string): void
+  warn(message: string): void
+  error(message: string): void
+  debug(message: string): void
+}>
+
 export type LifecycleCapability = {
+  readonly closed: boolean
+  readonly signal: AbortSignal
+  onClose(cleanup: () => void | Promise<void>): void
+
   /**
    * Releases resources owned by the app runtime context.
    * The method is idempotent and returns a failure when an owned resource cannot be closed.
@@ -328,9 +340,9 @@ export type RuntimeUICapability = Omit<
   /** Pause automatic face motion. Calling the returned function releases only this pause. */
   pauseFaceMotion?(): () => void
   drawer: DrawerCapability
-  showBalloon(text: string, option?: ShowBalloonOptions): void
+  showBalloon(text: string, option?: ShowBalloonOptions): Disposable
   /** Display pre-wrapped rows with fixed-height Labels; rows are reused. */
-  showBalloonLines?(lines: readonly string[], option?: ShowBalloonOptions): void
+  showBalloonLines?(lines: readonly string[], option?: ShowBalloonOptions): Disposable
   hideBalloon(): void
 }
 
@@ -350,6 +362,7 @@ export type StackchanCapabilityNamespaces = {
   conversation: ConversationCapability
   connectivity: ConnectivityCapability
   lifecycle: LifecycleCapability
+  log: LogCapability
   ui: RuntimeUICapability
 }
 

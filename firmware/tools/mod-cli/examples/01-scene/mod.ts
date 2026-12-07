@@ -1,7 +1,6 @@
 import { Emotion } from 'face-state'
 import { defineMod } from 'mod-kit'
 import type { Timeline } from 'stackchan/scene'
-import { isErr } from 'stackchan-result'
 
 const timeline: Timeline = {
   durationMs: 1200,
@@ -11,29 +10,28 @@ const timeline: Timeline = {
   ],
 }
 
-export const { onContextCreated, onClose } = defineMod({
-  setup(context, _options, scope) {
-    trace('[api-study] 01-scene ready\n')
+export default defineMod({
+  setup(context) {
+    context.log.info('[api-study] 01-scene ready')
     const panel = context.input.touchPanel
     if (!panel) {
       context.ui.showBalloon('Top touch is not available on this device.')
-      scope.own(() => context.ui.hideBalloon())
       return
     }
 
     const created = context.scene.create(timeline)
-    if (isErr(created)) throw new Error(created.error.code)
+    if (!created.ok) throw new Error(created.error.code)
     const scene = created.value
     let stopped = false
     let running: Promise<void> | undefined
     let cancellation: Promise<void> | undefined
 
     async function repeat() {
-      while (!stopped) {
+      while (!stopped && !context.lifecycle.closed) {
         const result = await scene.play()
-        if (stopped) return
-        if (isErr(result)) {
-          trace(`[01-scene] play: ${result.error.code}\n`)
+        if (stopped || context.lifecycle.closed) return
+        if (!result.ok) {
+          context.log.info(`[01-scene] play: ${result.error.code}`)
           return
         }
       }
@@ -45,24 +43,20 @@ export const { onContextCreated, onClose } = defineMod({
       stopped = true
       cancellation = Promise.resolve().then(async () => {
         const result = await scene.stop()
-        if (isErr(result)) trace(`[01-scene] stop: ${result.error.code}\n`)
+        if (!result.ok) context.log.info(`[01-scene] stop: ${result.error.code}`)
         await active
       }).finally(() => { cancellation = undefined })
       return cancellation
     }
 
-    const unsubscribe = panel.subscribe(event => {
-      if (!event.tap || cancellation) return
+    panel.subscribe(event => {
+      if (!event.tap || cancellation || context.lifecycle.closed) return
       if (running) {
         void cancel()
         return
       }
       stopped = false
       running = repeat().finally(() => { running = undefined })
-    })
-    scope.own(async () => {
-      unsubscribe()
-      await cancel()
     })
   },
 })

@@ -1,8 +1,8 @@
 import { defineMod } from 'mod-kit'
 
-export const { onContextCreated, onClose } = defineMod({
+export default defineMod({
   setup(context) {
     context.ui.showBalloon('Hello, Stack-chan!')
-    trace('[mod-guide] hello shown\n')
+    context.log.info('[mod-guide] hello shown')
   },
 })

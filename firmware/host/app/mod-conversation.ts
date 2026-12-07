@@ -1,5 +1,5 @@
 import type { ModOperationError } from '../modules/util/mod-operation-error.js'
-import type { ConversationPipeline, PipelineOptions } from 'stackchan/voice/contracts'
+import type { ConversationPipeline, PipelineOptions, VoiceSignal } from 'stackchan/voice/contracts'
 import { createConversationPipeline } from 'stackchan/voice/pipeline'
 import { type AsyncResult, err, ok } from 'stackchan-result'
 
@@ -35,6 +35,7 @@ export async function openModConversation(
   options: PipelineOptions,
   owners: Set<() => Promise<void>>,
   isContextClosed: () => boolean,
+  signal?: VoiceSignal,
 ): AsyncResult<ModConversation, ModOperationError> {
   return attempt(async () => {
     let closing = false
@@ -52,15 +53,22 @@ export async function openModConversation(
       () => {
         closing = true
         owners.delete(release)
+        signal?.removeEventListener('abort', abortStartup)
       },
     )
     async function release() {
       closing = true
       await pipeline.close({ mode: 'abort' })
     }
+    function abortStartup() {
+      void release().catch(() => {})
+    }
     owners.add(release)
+    signal?.addEventListener('abort', abortStartup)
     try {
+      if (isContextClosed()) throw new Error('Conversation closed during startup')
       await pipeline.start()
+      signal?.removeEventListener('abort', abortStartup)
       if (closing || isContextClosed()) throw new Error('Conversation closed during startup')
     } catch (error) {
       await release().catch(() => {})

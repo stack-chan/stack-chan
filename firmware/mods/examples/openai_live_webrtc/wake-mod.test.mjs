@@ -3,7 +3,6 @@ import { registerHooks } from 'node:module'
 import test from 'node:test'
 import { createRealtimePerformanceScope, createRealtimeQoS } from '../../../host/app/realtime-qos.ts'
 import { Emotion } from '../../../host/modules/ui/state/face-state.ts'
-import { createWakeConversation } from '../../../host/modules/voice/wake-conversation.ts'
 
 const scopeKey = '__openaiLiveWakeFixture'
 const fromFixture = (source) => `data:text/javascript,${encodeURIComponent(source.replaceAll('FIXTURE', scopeKey))}`
@@ -14,18 +13,38 @@ const exportsBySpecifier = new Map([
       'export default { has: (name) => globalThis.FIXTURE.modules.has(name), importNow: (name) => globalThis.FIXTURE.modules.get(name) }',
     ),
   ],
-  ['timer', fromFixture('export default {}')],
+
+  [
+    'stackchan/voice/available-conversations',
+    new URL('../../../host/modules/voice/available-conversations.ts', import.meta.url).href,
+  ],
+  [
+    'stackchan/voice/cascaded',
+    fromFixture('export function createCascadedConversation() {}; export function createPushToTalk() {}'),
+  ],
+  ['stackchan/voice/pipeline', fromFixture('export function createConversationPipeline() {}')],
+  ['stackchan/voice/scope', fromFixture('export function createVoiceScope() { return { signal: {}, abort() {} } }')],
+  [
+    'stackchan/voice/media',
+    fromFixture(
+      'export const readSource = (...args) => globalThis.FIXTURE.modules.get("stackchan/voice/media").readSource(...args)',
+    ),
+  ],
+  [
+    'stackchan/voice/wake-conversation',
+    new URL('../../../host/modules/voice/wake-conversation.ts', import.meta.url).href,
+  ],
+  ['stackchan/voice/wake-audio', new URL('../../../host/modules/voice/wake-audio.ts', import.meta.url).href],
   [
     'stackchan/voice',
     fromFixture(
-      'export const VoiceScope = { create: () => ({ signal: {}, abort() {} }) }; export const ConversationPipeline = { create: (options) => globalThis.FIXTURE.createPipeline(options) };',
+      'export { getLiveConversation, getWakeWordSupport } from "stackchan/voice/available-conversations"; export const ConversationPipeline = { create: (options) => globalThis.FIXTURE.createPipeline(options) };',
     ),
   ],
   ['face-state', new URL('../../../host/modules/ui/state/face-state.ts', import.meta.url).href],
   ['stackchan-util', fromFixture('export const wait = (ms) => globalThis.FIXTURE.wait(ms)')],
   ['openai-live-decisions-reactions', new URL('./decisions-reactions.js', import.meta.url).href],
   ['openai-live-session', new URL('./session.js', import.meta.url).href],
-  ['openai-live-wake-audio', new URL('./wake-audio.js', import.meta.url).href],
 ])
 const hook = registerHooks({
   resolve(specifier, context, nextResolve) {
@@ -34,6 +53,15 @@ const hook = registerHooks({
 })
 test.after(() => hook.deregister())
 
+test('the classic host exposes all standard voice factories without loading optional providers', async () => {
+  const voice = await import('../../../host/modules/voice/index-classic.ts')
+  assert.equal(voice.getLiveConversation(undefined, {}), undefined)
+  assert.equal(voice.getWakeWordSupport(undefined, {}), undefined)
+  assert.equal(voice.getLocalTTS(), undefined)
+  for (const factory of [voice.CascadedConversation, voice.ConversationPipeline, voice.PushToTalk, voice.VoiceScope])
+    assert.equal(typeof factory.create, 'function')
+})
+
 const names = { wake: 'openai-live:wake', session: 'openai-live:session', mute: 'openai-live:mute' }
 const settle = () => new Promise((resolve) => setImmediate(resolve))
 let nextId = 0
@@ -41,6 +69,7 @@ async function fixture({
   decisionsReactions = false,
   wait = () => Promise.resolve(),
   hasDetector = true,
+  hasLiveAudio = true,
   apiKey = 'test-only',
   pendingNetwork,
   pendingDetectorClaim,
@@ -48,15 +77,18 @@ async function fixture({
   uiPerformance = false,
   realtimePerformance = false,
   pendingConversationClose,
+  legacyVoice = false,
 } = {}) {
   const events = [],
     buttons = new Map(),
     states = new Map(),
     balloons = [],
     emotions = [],
-    motion = []
+    motion = [],
+    mouth = [],
+    faceMotion = []
   const format = { encoding: 'pcm_s16le', sampleRate: 16000, channels: 1 }
-  let owner, read, readError, conversation
+  let owner, read, readError, conversation, pipelineEvent
   const modules = new Map([
     [
       'realtimeConversation',
@@ -79,7 +111,7 @@ async function fixture({
       },
     ],
     ['mod/config', { openaiLive: { apiKey, decisionsReactions } }],
-    ['stackchan/voice/wake-conversation', { createWakeConversation }],
+    ['stackchan/voice/wake-provider', await import('../../../host/modules/voice/wake-provider.ts')],
     [
       'stackchan/voice/media',
       {
@@ -139,7 +171,8 @@ async function fixture({
     wait,
     createPipeline(options) {
       assert.equal(owner, undefined, 'local detector must release before conversation dispatch')
-      assert.deepEqual(Object.keys(options).sort(), ['conversation', 'mediaBudget', 'microphone', 'speaker'])
+      assert.deepEqual(Object.keys(options).sort(), ['conversation', 'mediaBudget', 'microphone', 'onEvent', 'speaker'])
+      pipelineEvent = options.onEvent
       events.push('conversation created')
       return {
         setVolume() {},
@@ -156,9 +189,24 @@ async function fixture({
       }
     },
   }
-  globalThis.amp = Object.create(null)
+  if (hasLiveAudio) globalThis.amp = Object.create(null)
+  else delete globalThis.amp
   globalThis.trace = () => {}
-  const mod = await import(`./mod.js?test=${++nextId}`)
+  const currentVoice = exportsBySpecifier.get('stackchan/voice')
+  if (legacyVoice) {
+    exportsBySpecifier.set(
+      'stackchan/voice',
+      fromFixture(
+        'export const ConversationPipeline = { create: (options) => globalThis.FIXTURE.createPipeline(options) };',
+      ),
+    )
+  }
+  let mod
+  try {
+    mod = await import(`./mod.js?test=${++nextId}`)
+  } finally {
+    exportsBySpecifier.set('stackchan/voice', currentVoice)
+  }
   const performanceScope = realtimePerformance
     ? createRealtimePerformanceScope(
         createRealtimeQoS({
@@ -174,7 +222,7 @@ async function fixture({
       )
     : undefined
   mod.onContextCreated({
-    face: { setEmotion: (emotion) => emotions.push(emotion) },
+    face: { setEmotion: (emotion) => emotions.push(emotion), setMouthOpen: (value) => mouth.push(value) },
     conversation: { openRealtimePerformance: performanceScope?.open },
     motion: {
       pose: { body: { position: { x: 0, y: 0, z: 0 }, rotation: { y: 0, p: 0, r: 0 } } },
@@ -190,6 +238,10 @@ async function fixture({
     audio: { microphone: { runtime }, speaker: { runtime } },
     connectivity: { network: { ready: pendingNetwork ?? Promise.resolve({ status: 'connected' }) } },
     ui: {
+      pauseFaceMotion() {
+        faceMotion.push('pause')
+        return () => faceMotion.push('release')
+      },
       drawer: {
         addDrawerButton(button) {
           buttons.set(button.key, button)
@@ -211,6 +263,9 @@ async function fixture({
     balloons,
     emotions,
     motion,
+    mouth,
+    faceMotion,
+    level: (value) => pipelineEvent({ type: 'output.level', value }),
     conversation: () => conversation,
     fire: (name) => buttons.get(names[name]).callback(),
     wake: () => read(new Uint8Array([1, 0])),
@@ -263,6 +318,24 @@ test('natural acknowledged conversation end rearms; explicit waiting mute clears
   await f.shutdown()
 })
 
+test('API 4 host without the new provider exports loads the MOD and shows the unsupported-host warning', async () => {
+  const legacy = await fixture({ legacyVoice: true })
+  const unsupported = await fixture({ hasLiveAudio: false })
+  assert.equal(legacy.buttons.size, 0)
+  assert.equal(legacy.balloons.length, 1)
+  assert.match(legacy.balloons[0], /更新/)
+  assert.notDeepEqual(legacy.balloons, unsupported.balloons)
+  await legacy.shutdown()
+  await unsupported.shutdown()
+})
+
+test('host with no Live audio exposes a warning and no conversation controls', async () => {
+  const f = await fixture({ hasLiveAudio: false })
+  assert.equal(f.buttons.size, 0)
+  assert.deepEqual(f.balloons, ['OpenAI WebRTC 対応ホストが必要です'])
+  await f.shutdown()
+})
+
 test('unsupported host and missing safe configuration do not get a wake toggle', async () => {
   for (const options of [{ hasDetector: false }, { apiKey: '' }]) {
     const f = await fixture(options)
@@ -301,7 +374,7 @@ const inputTranscript = 'session.input_transcript.delta'
 const outputTranscript = 'session.output_transcript.delta'
 
 function transcript(conversation, type, id, end) {
-  conversation.onEvent({ type, event_id: id, delta: 'test', start_ms: end - 100, end_ms: end })
+  conversation.onDecisionEvent({ type, event_id: id, delta: 'test', start_ms: end - 100, end_ms: end })
 }
 
 function decision(conversation, type, id, { expression, gesture, delegation = null }) {
@@ -309,7 +382,7 @@ function decision(conversation, type, id, { expression, gesture, delegation = nu
     { type: 'choice', name: 'expression', choice: expression },
     { type: 'choice', name: 'gesture', choice: gesture },
   ]
-  conversation.onEvent({
+  conversation.onDecisionEvent({
     type: 'decision.event',
     delegation_id: delegation,
     trigger_id: 'trigger',
@@ -337,7 +410,7 @@ test('Decisions opt-in adds transcript triggers alongside Responses delegation',
       )
     else {
       assert.equal(conversation.triggers, undefined)
-      assert.equal(conversation.onEvent, undefined)
+      assert.equal(conversation.onDecisionEvent, undefined)
     }
     await f.shutdown()
   }
@@ -363,7 +436,7 @@ test('reactions use matched Decisions results and ignore stale, duplicate and cl
   transcript(conversation, outputTranscript, 'reply', 500)
   transcript(conversation, inputTranscript, 'new-input', 520)
   transcript(conversation, outputTranscript, 'next-reply', 540)
-  conversation.onEvent(null)
+  conversation.onDecisionEvent(null)
   decision(conversation, inputTranscript, 'new-input', { expression: 'sad' })
   decision(conversation, outputTranscript, 'reply', { expression: 'concerned' })
   assert.deepEqual(f.emotions, [Emotion.HAPPY, Emotion.DOUBTFUL])
@@ -461,28 +534,17 @@ test('late proven no-claim after manual handoff does not leave a stale Wake draw
   await f.shutdown()
 })
 
-test('session UI scheduling spans active audio and is released after each kind of close', async () => {
-  for (const close of ['shutdown', 'remoteClose', 'remoteError']) {
-    let finish
-    const f = await fixture({
-      uiPerformance: true,
-      pendingConversationClose: new Promise((resolve) => {
-        finish = resolve
-      }),
-    })
-    assert.deepEqual(f.events, [])
-    f.fire('session')
-    await settle()
-    assert.deepEqual(f.events, ['conversation created', 'conversation started', 'UI scheduler acquired'])
-    const closing = f[close]()
-    await settle()
-    assert.equal(f.events.at(-1), 'UI scheduler acquired')
-    finish()
-    await closing
-    await settle()
-    assert.deepEqual(f.events.slice(-2), ['conversation released', 'UI scheduler released'])
-    await f.shutdown()
-  }
+test('standard output level events drive lip sync and close resets it', async () => {
+  const f = await fixture()
+  f.fire('session')
+  await settle()
+  f.level(1000 / 32768)
+  f.level(2000 / 32768)
+  assert.deepEqual(f.mouth, [0.5], 'level updates faster than 100 ms do not increase draw load')
+  assert.deepEqual(f.faceMotion, ['pause'])
+  await f.shutdown()
+  assert.deepEqual(f.mouth, [0.5, 0])
+  assert.deepEqual(f.faceMotion, ['pause', 'release'])
 })
 
 test('host performance follows connection and teardown without direct network-power calls', async () => {

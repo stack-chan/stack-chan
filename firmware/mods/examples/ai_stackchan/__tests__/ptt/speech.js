@@ -1,4 +1,4 @@
-export const state = { writes: [], finishes: 0, flushes: 0, closes: 0 }
+export const state = { writes: [], finishes: 0, flushes: 0, closes: 0, creates: 0 }
 class Synthesis {
   output = {}
   async write(text) {
@@ -17,12 +17,15 @@ class Synthesis {
     await state.onClose?.()
   }
 }
-const createOpenAISpeechTTS = () => ({
-  capabilities: { input: 'segmented', output: 'streaming' },
-  async open() {
-    return new Synthesis()
-  },
-})
+const createOpenAISpeechTTS = () => {
+  state.creates++
+  return {
+    capabilities: { input: 'segmented', output: 'streaming' },
+    async open() {
+      return new Synthesis()
+    },
+  }
+}
 const createWhisperSTT = () => ({})
 
 export const OpenAISpeechTTS = { create: createOpenAISpeechTTS }

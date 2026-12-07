@@ -1,0 +1,14 @@
+{
+  "modules": {
+    "hand-prop-sprites": "./sprites"
+  },
+  "resources": {
+    "*-mask": [
+      "./assets/hand-props-outer-mask",
+      "./assets/hand-props-inner-mask",
+      "./assets/hand-props-color-outline",
+      "./assets/hand-props-color-fill",
+      "./assets/hand-props-color-accent"
+    ]
+  }
+}

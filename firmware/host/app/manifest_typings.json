@@ -2,7 +2,8 @@
   "modules": {
     "*": ["../../typings/*"],
     "effects/*": ["../../typings/effects/*"],
-    "piu/*": ["../../typings/piu/*"]
+    "piu/*": ["../../typings/piu/*"],
+    "stackchan/ui/hand-props": "../../typings/hand-props.d.ts"
   },
   "typescript": {
     "tsconfig": {

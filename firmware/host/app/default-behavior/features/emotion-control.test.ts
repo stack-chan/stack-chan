@@ -573,9 +573,10 @@ test('hand-gesture updates animation on valid selection and resets to none on sc
       closeDrawer() {
         drawerClosed += 1
       },
+      localize: (key) => key,
       addDrawerButton(button) {
         assert.equal(button.key, 'handAnimation')
-        assert.equal(button.label, '手')
+        assert.equal(button.label, 'drawer.hands')
         onSelect = button.callback
       },
     },

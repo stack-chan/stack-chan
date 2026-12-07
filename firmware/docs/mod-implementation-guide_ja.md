@@ -13,6 +13,8 @@ Stack-chan の中身は、大きく 2 つに分かれています。
 - **本体（Host）**: 顔を表示したり、Wi-Fi につないだり、画面やモーターを動かす土台のプログラム。
 - **MOD（モッド）**: あなたが書く追加機能。`.xsa` という小さなファイルにまとめて、本体を丸ごと書き換えずに後から載せられます。
 
+![Host と MOD の関係](./images/host-and-mod.jpg)
+
 スマホにアプリを入れたり、ゲームに MOD を入れたりする感覚に近いです。まずは一番シンプルな MOD を見てみましょう。
 
 ```ts
@@ -33,6 +35,8 @@ export default defineMod({
 パソコンのブラウザと違い、Stack-chan のマイコンにはカメラ・マイク・スピーカー・首のモーター・画面が **物理的に 1 つずつ** しかありません。しかも本体もそれらを使っています。
 
 もし MOD がハードウェアを直接いじってしまうと、本体と取り合いになって画面が崩れたり、動かなくなったりします。そこで Stack-chan では、**すべての操作を `context` という窓口から呼ぶ** 仕組みになっています。
+
+![context を通してハードウェアを操作する仕組み](./images/mod-context-gateway.png)
 
 - 画面・表情・首・音声・カメラ・通信は、すべて `context.○○` から呼び出します。
 - 本体の内部モジュール（`http-server-service` や `stackchan/voice` など）を直接 `import` すると、ビルド時のチェックがエラーで止めてくれます（型だけ参照する `import type` は使えます）。
@@ -69,6 +73,8 @@ export default defineMod({
 
 #### Stack-chan MOD でのルールは 2 つだけ
 
+![自動解放と using による即時解放](./images/mod-ownership-using.png)
+
 こうした事故を防ぐため、Stack-chan の MOD では「借りたら誰が返すか（所有権）」を次の 2 つのルールで管理します。
 
 1. **基本は自動で返してくれる**
@@ -92,6 +98,8 @@ await motion.setPose({ yaw: 0.3, pitch: -0.1 }, 0.5)
 | `await using h = ...` | `MotionTorqueLease`（首のトルク）、`CameraSession`、`ModConversation`、`MediaSession`、`WebRadioSession` | 停止完了まで待ってから解放される |
 
 ### 4. なぜ `try / catch` ではなく `if (!res.ok)` で書くの？（Fail と Defect の違い）
+
+![Fail（Result）と Defect（例外）の違い](./images/mod-fail-vs-defect.png)
 
 エラーには大きく 2 種類あります。関数型プログラミングや ROP（Railway Oriented Programming）の考え方では、これらを **Fail** と **Defect** に分けて扱います。
 
@@ -129,14 +137,7 @@ using session = opened.value // ここでは必ず成功していることが保
 
 Stack-chan の拡張機能には 2 つの置き場所があります。
 
-```text
-電源オン
-  └─ setup(modContext) が 1 回だけ動く（ずっと常駐）
-       ├─ 普段の顔画面にボタン反応やメニューを追加する
-       └─ Mini-App をランチャーに登録する
-            ├─ ユーザーがランチャーから開く -> create({ context: appContext })
-            └─ ユーザーが画面を閉じる       -> appContext で借りたものだけ自動返却
-```
+![常駐 MOD と Mini-App のライフサイクル](./images/mod-vs-miniapp.png)
 
 - **常駐 MOD（`setup(context)`）**: 電源を入れている間ずっと動かしたい機能（ボタンを押したら喋る、メニューを追加する、HTTP サーバーを立てるなど）。
 - **Mini-App（`context.ui.miniApps.register`）**: ランチャーから開いて使い、終わったら閉じる専用画面（カウンター、タイマー、リモコン画面など）。

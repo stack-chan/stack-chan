@@ -129,13 +129,20 @@ export type FaceCapability = {
   setMouthOpen(value: number, immediate?: boolean): void
 }
 
+export type MotionTorqueLease = Readonly<{
+  setPose(pose: Pose, time?: MotionDurationSeconds): AsyncResult<void, ModOperationError>
+  close(): AsyncResult<void, ModOperationError>
+  [Symbol.asyncDispose](): Promise<void>
+}>
+
 export type MotionCapability = {
   pose: MotionControllerPose
   lookAt(position: Vector3): void
   lookAway(): void
   setPose(pose: Pose, time?: MotionDurationSeconds): AsyncResult<void, ModOperationError>
   setTorque(torque: boolean): AsyncResult<void, ModOperationError>
-  withTemporaryTorque?(
+  acquireTorque(): AsyncResult<MotionTorqueLease, ModOperationError>
+  withTemporaryTorque(
     move: (setPose: MotionCapability['setPose']) => AsyncResult<void, ModOperationError>,
   ): AsyncResult<void, ModOperationError>
 }

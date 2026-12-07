@@ -236,6 +236,7 @@ export function createScopedContext(base: StackchanContext, siblings?: Lifecycle
   const ui = base.ui
   const input = base.input
   const audio = base.audio
+  const motion = base.motion
   const conversation = base.conversation
   const connectivity = base.connectivity
   const panel = input?.touchPanel
@@ -368,8 +369,12 @@ export function createScopedContext(base: StackchanContext, siblings?: Lifecycle
     get face() {
       return base.face
     },
-    get motion() {
-      return base.motion
+    motion: motion && {
+      ...motion,
+      get pose() {
+        return motion.pose
+      },
+      acquireTorque: () => open(() => motion.acquireTorque()),
     },
     get i18n() {
       return base.i18n

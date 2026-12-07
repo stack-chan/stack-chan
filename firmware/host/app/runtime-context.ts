@@ -12,6 +12,7 @@ import type {
   LightingCapability,
   ModOperationError,
   MotionCapability,
+  MotionTorqueLease,
   RemoteConversationSession,
   RobotUI,
   RuntimeUICapability,
@@ -23,7 +24,7 @@ import type { HttpServerService } from '../../typings/mod-http.js'
 import type { openModConversation } from 'mod-conversation'
 import type { Conversation, Microphone, Speaker } from 'stackchan/voice/contracts'
 import type { TranscriptDecisionTrigger } from 'stackchan/voice/live-options'
-import { createVoiceScope } from 'stackchan/voice/scope'
+import { createVoiceScope, deferred } from 'stackchan/voice/scope'
 import { createPcmSink, createPcmSource } from 'stackchan/voice/media'
 import type { Emotion, FaceEyeKey, FaceThemeKey } from 'face-state'
 import { LocalPeerError, type LocalPeerSession } from 'local-peer-types'
@@ -246,6 +247,7 @@ export class StackchanRuntimeContext implements StackchanContext {
   #releasingOwnedResources = false
   #torquePending: Promise<void> | undefined
   #torqueHeld = false
+  #torqueLeases = new Set<MotionTorqueLease>()
   #children = new Set<LifecycleCapability>()
   readonly log = contextLog
   #ownedResources: OwnedResources
@@ -644,6 +646,54 @@ export class StackchanRuntimeContext implements StackchanContext {
       setTorque(torque) {
         if (context.#closed && (torque || !context.#releasingOwnedResources)) return Promise.resolve(contextClosed())
         return fromPromise(context.#setTorque(torque), motionError)
+      },
+      async acquireTorque() {
+        if (context.#closed) return contextClosed()
+        const acquired = deferred<Result<MotionTorqueLease, ModOperationError>>()
+        const completion = deferred<Result<void, ModOperationError>>()
+        let lease: MotionTorqueLease | undefined
+        let closing = false
+        context.#motionController.withTemporaryTorque(
+          (setPose, finish) => {
+            lease = {
+              async setPose(pose, time) {
+                if (closing || context.#closed) return contextClosed()
+                return fromPromise(
+                  waitForCompletion((done) => setPose(pose, time, done)),
+                  motionError,
+                )
+              },
+              close() {
+                if (!closing) {
+                  closing = true
+                  finish()
+                }
+                return completion.promise
+              },
+              async [Symbol.asyncDispose]() {
+                const result = await this.close()
+                if (!result.ok) throw new Error(result.error.message)
+              },
+            }
+            context.#torqueLeases.add(lease)
+            acquired.resolve(ok(lease))
+          },
+          (cause) => {
+            if (lease) context.#torqueLeases.delete(lease)
+            const result =
+              cause == null || (closing && cause instanceof MotionTorqueCanceled)
+                ? ok(undefined)
+                : err(motionError(cause))
+            completion.resolve(result)
+            if (!result.ok) acquired.resolve(result)
+          },
+        )
+        const result = await acquired.promise
+        if (context.#closed) {
+          if (result.ok) await result.value.close()
+          return contextClosed()
+        }
+        return result
       },
       withTemporaryTorque(move) {
         if (context.#closed) return Promise.resolve(contextClosed())
@@ -1147,6 +1197,10 @@ export class StackchanRuntimeContext implements StackchanContext {
       }
     } catch (error) {
       rememberCloseError(error)
+    }
+    for (const lease of this.#torqueLeases) {
+      const result = await lease.close()
+      if (!result.ok) rememberCloseError(new Error(result.error.message))
     }
     try {
       this.#motionController.close()

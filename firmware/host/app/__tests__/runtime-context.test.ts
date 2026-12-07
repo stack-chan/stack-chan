@@ -125,6 +125,133 @@ function expectError(result: { ok: boolean; error?: { code: string } }, code: st
   assert.ok(!result.ok && result.error.code === code, `expected ${code}`)
 }
 
+function createMotionContext() {
+  const torque: boolean[] = []
+  const rotations: unknown[] = []
+  const context = createContext(undefined, {
+    driver: {
+      setTorque(enabled: boolean, done?: () => void) {
+        torque.push(enabled)
+        done?.()
+      },
+      applyRotation(rotation: unknown, _time?: number, done?: () => void) {
+        rotations.push(rotation)
+        done?.()
+      },
+    },
+  })
+  return { context, torque, rotations }
+}
+
+const leasePose = { rotation: { y: 0.1, p: 0, r: 0 } }
+
+test('await using releases temporary torque after applying a pose', async () => {
+  const { context, torque, rotations } = createMotionContext()
+  const scoped = context.createScopedContext()
+  {
+    const acquired = await scoped.motion.acquireTorque()
+    assert.ok(acquired.ok)
+    await using lease = acquired.value
+    assert.equal((await lease.setPose(leasePose)).ok, true)
+    assert.deepEqual(rotations, [leasePose.rotation])
+    assert.deepEqual(torque, [true])
+  }
+  assert.deepEqual(torque, [true, false])
+  assert.equal((await scoped.lifecycle.close()).ok, true)
+  assert.deepEqual(torque, [true, false])
+  await context.lifecycle.close()
+})
+
+test('torque leases share motion ownership and close idempotently', async () => {
+  const { context, torque, rotations } = createMotionContext()
+  const [acquired, busy] = await Promise.all([context.motion.acquireTorque(), context.motion.acquireTorque()])
+  assert.ok(acquired.ok)
+  expectError(busy, 'motion-failed')
+  assert.match(busy.ok ? '' : busy.error.message, /Motion is already owned/)
+  const lease = acquired.value
+  const closing = lease.close()
+  assert.equal((await closing).ok, true)
+  assert.equal((await lease.close()).ok, true)
+  expectError(await lease.setPose(leasePose), 'context-closed')
+  assert.deepEqual(rotations, [])
+  assert.deepEqual(torque, [true, false])
+  await context.lifecycle.close()
+})
+
+test('closing a scoped context releases its unclosed torque lease', async () => {
+  const { context, torque } = createMotionContext()
+  const scoped = context.createScopedContext()
+  const acquired = await scoped.motion.acquireTorque()
+  assert.ok(acquired.ok)
+  assert.deepEqual(torque, [true])
+  assert.equal((await scoped.lifecycle.close()).ok, true)
+  assert.deepEqual(torque, [true, false])
+  expectError(await acquired.value.setPose(leasePose), 'context-closed')
+  await context.lifecycle.close()
+})
+
+for (const owner of ['root', 'scoped'] as const) {
+  test(`closing the root releases an open ${owner} torque lease`, async () => {
+    const { context, torque } = createMotionContext()
+    const leaseContext = owner === 'root' ? context : context.createScopedContext()
+    const acquired = await leaseContext.motion.acquireTorque()
+    assert.ok(acquired.ok)
+    assert.deepEqual(torque, [true])
+    assert.deepEqual(await context.lifecycle.close(), { ok: true, value: undefined })
+    assert.deepEqual(torque, [true, false])
+    assert.equal((await acquired.value.close()).ok, true)
+    assert.deepEqual(torque, [true, false])
+  })
+}
+
+test('closing the root reports a driver failure releasing torque', async () => {
+  const context = createContext(undefined, {
+    driver: {
+      setTorque(enabled: boolean, done?: (cause?: unknown) => void) {
+        done?.(enabled ? undefined : new Error('Torque release failed'))
+      },
+    },
+  })
+  const acquired = await context.motion.acquireTorque()
+  assert.ok(acquired.ok)
+  expectError(await context.lifecycle.close(), 'lifecycle-failed')
+  const released = await acquired.value.close()
+  expectError(released, 'motion-failed')
+  assert.match(released.ok ? '' : released.error.message, /Torque release failed/)
+})
+
+test('acquiring torque while the context closes returns context-closed after restoring torque', async () => {
+  const torque: boolean[] = []
+  let enabled: (() => void) | undefined
+  const context = createContext(undefined, {
+    driver: {
+      setTorque(value: boolean, done?: () => void) {
+        torque.push(value)
+        if (value) enabled = done
+        else done?.()
+      },
+    },
+  })
+  const acquiring = context.motion.acquireTorque()
+  const closing = context.lifecycle.close()
+  assert.deepEqual(torque, [true])
+  assert.ok(enabled)
+  enabled()
+  expectError(await acquiring, 'context-closed')
+  assert.deepEqual(torque, [true, false])
+  await closing
+})
+
+test('a torque lease granted before context close is released if it has not reached the caller', async () => {
+  const { context, torque } = createMotionContext()
+  const acquiring = context.motion.acquireTorque()
+  assert.deepEqual(torque, [true])
+  const closing = context.lifecycle.close()
+  expectError(await acquiring, 'context-closed')
+  assert.deepEqual(torque, [true, false])
+  await closing
+})
+
 test('local peer maps open failures and closes owned sessions', async () => {
   let closes = 0
   const device: LocalPeerSession = {

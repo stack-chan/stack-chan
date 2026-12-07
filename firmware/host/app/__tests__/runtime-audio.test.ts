@@ -937,3 +937,33 @@ test('runtime shutdown waits for the utterance and reports its teardown error', 
   await assert.rejects(closing, failure)
   assert.deepEqual(await speech, { success: false, reason: 'Error: speaker close failed' })
 })
+
+test('a failed standalone WebRadio replacement keeps the playing station closable', async () => {
+  installBareSpecifierPackages()
+  const { StackchanRuntimeAudio } = await import('../runtime-audio.js')
+  let station: string | undefined
+  const runtime = new StackchanRuntimeAudio({
+    speechPlayback: fakeSpeechPlayback(),
+    webRadio: {
+      get state() {
+        return station ? 'playing' : 'idle'
+      },
+      async start({ url }) {
+        if (new URL(url).protocol !== 'https:') throw new Error('Invalid station URL')
+        station = url
+      },
+      stop() {
+        station = undefined
+      },
+      setVolume() {},
+    },
+  })
+  const radio = runtime.webRadio!
+  const url = 'https://example.test/first'
+  const first = unwrap(await radio.open({ url }))
+  await expectAudioError(radio.open({ url: 'ftp://example.test/bad' }), 'audio-failed')
+  assert.equal(first.state, 'playing')
+  assert.equal(station, url)
+  assert.equal((await first.close()).ok, true)
+  assert.equal(station, undefined)
+})

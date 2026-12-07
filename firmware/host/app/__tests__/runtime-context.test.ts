@@ -727,3 +727,32 @@ test('closing input clears button registrations', () => {
   rawButton.emit(true)
   assert.equal(events, 1)
 })
+
+test('using reports an HTTP listener close failure while close returns an Err', async () => {
+  let failClose = true
+  resetModules({
+    'http-server-service': {
+      HttpServerService: class {
+        port = 8080
+        close() {
+          if (failClose) throw new Error('HTTP close failed')
+        }
+      },
+    },
+  })
+  const context = createContext()
+  const prepared = context.connectivity.HttpServer.create({ routes: [] })
+  assert.ok(prepared.ok)
+  const opened = prepared.value.start()
+  assert.ok(opened.ok)
+  assert.throws(
+    () => {
+      using listener = opened.value
+      assert.equal(listener.port, 8080)
+    },
+    { message: /HTTP close failed/, code: 'lifecycle-failed' },
+  )
+  expectError(opened.value.close(), 'lifecycle-failed')
+  failClose = false
+  assert.ok((await context.lifecycle.close()).ok)
+})

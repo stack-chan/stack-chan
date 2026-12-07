@@ -8,7 +8,7 @@ import { waitForInitialCameraFrame } from 'camera-initial-frame'
 import Bitmap from 'commodetto/Bitmap'
 import type { CameraCaptureOptions, CameraFrame, CameraImageType, RobotCamera } from '../camera.js'
 
-export type { CameraCaptureOptions, CameraFrame, CameraImageType, RobotCamera } from '../camera.js'
+export type { CameraCaptureOptions, CameraFrame, CameraImageType, ModCameraFrame, RobotCamera } from '../camera.js'
 
 const DEFAULT_WIDTH = 176
 const DEFAULT_HEIGHT = 144

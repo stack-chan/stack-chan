@@ -1,4 +1,4 @@
-import type { RobotCamera } from 'camera'
+import type { ModCameraFrame, RobotCamera } from 'camera'
 import type { CameraSession, ModCameraCapability, ModOperationError } from './capabilities.js'
 import { type AsyncResult, err, ok } from 'stackchan-result'
 
@@ -49,22 +49,49 @@ export class StackchanRuntimeCamera {
       traceMessage('[runtime-camera] start done\n')
     })
     let closing: AsyncResult<void, ModOperationError> | undefined
+    const captures = new Set<ReturnType<CameraSession['capture']>>()
     const session: CameraSession = {
-      capture: async (captureOptions) => {
-        if (closing || closed()) return err({ code: 'lifecycle-failed', message: 'Camera session is closed' })
-        try {
-          traceMessage('[runtime-camera] capture begin\n')
-          const frame = await device.capture(captureOptions)
-          traceMessage(`[runtime-camera] capture done frame=${frame ? 'yes' : 'no'}\n`)
-          return ok(frame)
-        } catch (cause) {
-          return cameraFailure(cause)
+      capture: (captureOptions) => {
+        if (closing || closed()) {
+          return Promise.resolve(err({ code: 'lifecycle-failed', message: 'Camera session is closed' }))
         }
+        const capture = (async (): ReturnType<CameraSession['capture']> => {
+          await Promise.resolve()
+          try {
+            traceMessage('[runtime-camera] capture begin\n')
+            const frame = await device.capture(captureOptions)
+            traceMessage(`[runtime-camera] capture done frame=${frame ? 'yes' : 'no'}\n`)
+            if (closing || closed()) {
+              frame?.close?.()
+              return err<ModOperationError>({ code: 'camera-failed', message: 'Camera session closed during capture' })
+            }
+            if (!frame) return ok(undefined)
+
+            let released = false
+            const release = () => {
+              if (released) return
+              released = true
+              frame.close?.()
+            }
+            return ok<ModCameraFrame>({
+              ...frame,
+              ...(frame.close ? { close: release } : {}),
+              [Symbol.dispose]: release,
+            })
+          } catch (cause) {
+            return cameraFailure(cause)
+          } finally {
+            captures.delete(capture)
+          }
+        })()
+        captures.add(capture)
+        return capture
       },
       close: () =>
         (closing ??= (async () => {
           try {
             await started
+            await Promise.all([...captures])
             traceMessage('[runtime-camera] stop begin\n')
             await device.stop()
             traceMessage('[runtime-camera] stop camera done\n')
@@ -77,7 +104,8 @@ export class StackchanRuntimeCamera {
           }
         })()),
       async [Symbol.asyncDispose]() {
-        await this.close()
+        const closed = await this.close()
+        if (!closed.ok) throw Object.assign(new Error(closed.error.message), { code: closed.error.code })
       },
     }
     this.#session = session

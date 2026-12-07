@@ -101,6 +101,7 @@ export class StackchanRuntimeAudio {
   #webRadio: WebRadioCapability | undefined
   #media: MediaCapability | undefined
   #radioOwner?: object
+  #radioStarting?: object
   #radioStopping?: Promise<void>
   #activeOperations = 0
   #utterance?: Promise<UtterancePlayback>
@@ -151,6 +152,7 @@ export class StackchanRuntimeAudio {
   #stopMedia() {
     const stopped = this.#media?.stop()
     this.#radioOwner = undefined
+    this.#radioStarting = undefined
     const radio = this.#radioStopping ?? this.#webRadio?.stop()
     if (stopped && radio) return Promise.all([stopped, radio]).then(() => {})
     return stopped || radio
@@ -208,7 +210,7 @@ export class StackchanRuntimeAudio {
   #mediaUnavailable() {
     const closed = this.#closedContext()
     if (closed) return closed
-    if (this.#busy || this.#radioStopping) return operationError('audio-busy', 'audio busy')
+    if (this.#busy || this.#radioStarting || this.#radioStopping) return operationError('audio-busy', 'audio busy')
   }
 
   #mediaVolume(volume?: number) {
@@ -265,7 +267,8 @@ export class StackchanRuntimeAudio {
               }
             })),
           async [Symbol.asyncDispose]() {
-            await this.close()
+            const closed = await this.close()
+            if (!closed.ok) throw Object.assign(new Error(closed.error.message), { code: closed.error.code })
           },
         }
         if (!finite) return ok(handle)
@@ -318,7 +321,8 @@ export class StackchanRuntimeAudio {
               setVolume: (volume) => session.setVolume(volume),
               close: () => session.close(),
               async [Symbol.asyncDispose]() {
-                await this.close()
+                const closed = await this.close()
+                if (!closed.ok) throw Object.assign(new Error(closed.error.message), { code: closed.error.code })
               },
             })
           }
@@ -336,19 +340,23 @@ export class StackchanRuntimeAudio {
     options: WebRadioStartOptions,
   ): AsyncResult<WebRadioSession, ModOperationError> {
     const owner = {}
-    this.#radioOwner = owner
+    this.#radioStarting = owner
     const isCurrent = () => this.#radioOwner === owner
     try {
       await radio.start({
         ...options,
         volume: this.#mediaVolume(options.volume),
         onStateChanged: (state, reason) => {
-          if (isCurrent()) options.onStateChanged?.(state, reason)
+          if (this.#radioStarting === owner || isCurrent()) options.onStateChanged?.(state, reason)
         },
       })
     } catch (cause) {
-      if (isCurrent()) this.#radioOwner = undefined
+      if (this.#radioStarting === owner) this.#radioStarting = undefined
       return this.#closedContext() ?? audioFailure(cause)
+    }
+    if (this.#radioStarting === owner) {
+      this.#radioStarting = undefined
+      this.#radioOwner = owner
     }
     const closed = this.#closedContext()
     if (closed) return closed
@@ -364,6 +372,7 @@ export class StackchanRuntimeAudio {
         if (closing) return closing
         if (!isCurrent()) return Promise.resolve(ok(undefined))
         this.#radioOwner = undefined
+        this.#radioStarting = undefined
         const stopping = Promise.resolve().then(() => radio.stop())
         this.#radioStopping = stopping
         closing = stopping
@@ -374,7 +383,8 @@ export class StackchanRuntimeAudio {
         return closing
       },
       async [Symbol.asyncDispose]() {
-        await this.close()
+        const closed = await this.close()
+        if (!closed.ok) throw Object.assign(new Error(closed.error.message), { code: closed.error.code })
       },
     })
   }

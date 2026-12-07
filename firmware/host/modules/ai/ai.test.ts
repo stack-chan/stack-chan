@@ -40,6 +40,9 @@ test('the MOD camera adapter releases the native frame and session before return
                   events.push('frame.close')
                   buffer.transfer()
                 },
+                [Symbol.dispose]() {
+                  this.close()
+                },
               },
             }
           },

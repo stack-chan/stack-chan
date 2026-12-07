@@ -79,7 +79,15 @@ function createButtonInputs(buttons: RuntimeInputConstructorParam['button']) {
     rawButton.onChanged = function () {
       if (listeners.size === 0) return
       const event = createButtonInputEvent(name, Boolean(this.read()), Time.ticks)
-      for (const listener of [...listeners]) listener(event)
+      for (const listener of [...listeners]) {
+        try {
+          listener(event)
+        } catch (error) {
+          ;(globalThis as typeof globalThis & { trace?: (message: string) => void }).trace?.(
+            `[Button] ${name} listener error ${error instanceof Error ? error.message : 'unknown error'}\n`,
+          )
+        }
+      }
     }
   }
   return {

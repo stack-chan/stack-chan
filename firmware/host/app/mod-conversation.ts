@@ -76,7 +76,8 @@ export async function openModConversation(
         return attempt(() => pipeline.close(options))
       },
       async [Symbol.asyncDispose]() {
-        await this.close()
+        const closed = await this.close()
+        if (!closed.ok) throw Object.assign(new Error(closed.error.message), { code: closed.error.code })
       },
     }
     return session

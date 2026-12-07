@@ -958,7 +958,9 @@ export class StackchanRuntimeContext implements StackchanContext {
                       port: server.port,
                       close: () => attempt(release, 'lifecycle-failed'),
                       [Symbol.dispose]() {
-                        this.close()
+                        const closed = this.close()
+                        if (!closed.ok)
+                          throw Object.assign(new Error(closed.error.message), { code: closed.error.code })
                       },
                     }
                   } catch (cause) {

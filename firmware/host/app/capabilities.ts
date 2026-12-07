@@ -1,5 +1,5 @@
 import type { BorrowedAudioBuffer, OwnedAudioBuffer } from 'audio-buffer'
-import type { RobotCamera } from 'camera'
+import type { ModCameraFrame, RobotCamera } from 'camera'
 import type { DrawerButtonViewSpec, DrawerOption, IconName } from 'drawer'
 import type { Emotion, FaceEyeKey, FaceState, FaceThemeKey } from 'face-state'
 import type { HandAnimationName } from 'hands'
@@ -188,9 +188,7 @@ export type LightingCapability = {
 }
 
 export type CameraSession = {
-  capture(
-    options?: Parameters<RobotCamera['capture']>[0],
-  ): AsyncResult<Awaited<ReturnType<RobotCamera['capture']>>, ModOperationError>
+  capture(options?: Parameters<RobotCamera['capture']>[0]): AsyncResult<ModCameraFrame | undefined, ModOperationError>
   close(): AsyncResult<void, ModOperationError>
   [Symbol.asyncDispose](): Promise<void>
 }

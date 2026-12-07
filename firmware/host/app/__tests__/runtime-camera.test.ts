@@ -54,7 +54,9 @@ for (const shouldThrow of [false, true]) {
     assert.ok(opened.ok)
     const run = async () => {
       await using session = opened.value
-      assert.deepEqual(await session.capture(), { ok: true, value: frame })
+      const captured = await session.capture()
+      assert.ok(captured.ok && captured.value)
+      assert.equal(captured.value.buffer, frame.buffer)
       if (shouldThrow) throw new Error('scope failed')
     }
     if (shouldThrow) await assert.rejects(run, /scope failed/)
@@ -116,3 +118,118 @@ test('camera resumes touch and releases ownership when startup fails', async () 
   const retry = await camera.open()
   assert.ok(retry.ok === false && retry.error.code === 'camera-failed')
 })
+
+test('camera close drains pending captures and discards their frames before reopening', async () => {
+  const began = Promise.withResolvers<void>()
+  const secondBegan = Promise.withResolvers<void>()
+  const firstFrame = Promise.withResolvers<NonNullable<Awaited<ReturnType<RobotCamera['capture']>>>>()
+  const secondFrame = Promise.withResolvers<undefined>()
+  const events: string[] = []
+  const nextFrame = { width: 1, height: 1, imageType: 'rgb565le' as const, buffer: new ArrayBuffer(2) }
+  let captures = 0
+  const { camera } = fixture({
+    capture() {
+      captures++
+      if (captures === 1) {
+        began.resolve()
+        return firstFrame.promise
+      }
+      if (captures === 2) {
+        secondBegan.resolve()
+        return secondFrame.promise
+      }
+      return Promise.resolve(nextFrame)
+    },
+    stop() {
+      events.push('stop')
+    },
+  })
+  const opened = await camera.open()
+  assert.ok(opened.ok)
+  const first = opened.value.capture()
+  const second = opened.value.capture()
+  await Promise.all([began.promise, secondBegan.promise])
+  const closing = opened.value.close()
+  const busy = await camera.open()
+  const captureAfterClose = await opened.value.capture()
+  assert.equal(captureAfterClose.ok, false)
+  assert.ok(busy.ok === false && busy.error.code === 'camera-busy')
+  assert.deepEqual(events, [])
+
+  firstFrame.resolve({
+    ...nextFrame,
+    close() {
+      events.push('release')
+    },
+  })
+  const late = await first
+  assert.ok(late.ok === false && late.error.code === 'camera-failed')
+  assert.deepEqual(events, ['release'])
+  secondFrame.resolve(undefined)
+  assert.equal((await second).ok, false)
+  assert.ok((await closing).ok)
+  assert.deepEqual(events, ['release', 'stop'])
+
+  const reopened = await camera.open()
+  assert.ok(reopened.ok)
+  assert.equal((await opened.value.capture()).ok, false)
+  const captured = await reopened.value.capture()
+  assert.ok(captured.ok && captured.value)
+  assert.equal(captured.value.buffer, nextFrame.buffer)
+  assert.ok((await reopened.value.close()).ok)
+})
+
+test('await using reports a camera stop failure while close returns an Err', async () => {
+  const { camera } = fixture({
+    stop() {
+      throw new Error('camera stop failed')
+    },
+  })
+  const opened = await camera.open()
+  assert.ok(opened.ok)
+  await assert.rejects(
+    async () => {
+      await using session = opened.value
+    },
+    { message: 'camera stop failed', code: 'camera-failed' },
+  )
+  assert.deepEqual(await opened.value.close(), {
+    ok: false,
+    error: { code: 'camera-failed', message: 'camera stop failed' },
+  })
+})
+
+for (const hasNativeBuffer of [true, false]) {
+  test(`using disposes a captured frame with${hasNativeBuffer ? '' : 'out'} a native buffer release`, async () => {
+    let releases = 0
+    const frame = {
+      width: 1,
+      height: 1,
+      imageType: 'rgb565le' as const,
+      buffer: new ArrayBuffer(2),
+      ...(hasNativeBuffer
+        ? {
+            close() {
+              assert.equal(this, frame)
+              releases++
+            },
+          }
+        : {}),
+    }
+    const { camera } = fixture({ capture: async () => frame })
+    const opened = await camera.open()
+    assert.ok(opened.ok)
+    await using session = opened.value
+    const captured = await session.capture()
+    assert.ok(captured.ok && captured.value)
+    {
+      using frame = captured.value
+      assert.equal(frame.buffer.byteLength, 2)
+      assert.equal(releases, 0)
+    }
+    const expectedReleases = hasNativeBuffer ? 1 : 0
+    assert.equal(releases, expectedReleases)
+    captured.value.close?.()
+    assert.equal(releases, expectedReleases)
+  })
+}

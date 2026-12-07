@@ -3,6 +3,15 @@ on:
   pull_request:
     paths:
       - firmware/experiments/find-hub/**
+      - firmware/host/modules/connectivity/find-hub/**
+      - firmware/host/app/manifest_m5stackchan_cores3_find_hub.json
+      - firmware/host/app/context-scope.ts
+      - firmware/host/app/runtime-context.ts
+      - firmware/host/app/__tests__/runtime-context.test.ts
+      - firmware/mods/examples/find_hub/**
+      - firmware/tools/mod-cli/public-api*
+      - firmware/package*.json
+      - firmware/tsconfig*.json
       - .github/workflows/find-hub-poc.yml
 permissions:
   contents: read
@@ -14,6 +23,13 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup
+      - name: Test Host Find Hub, MOD workflow, and public API
+        working-directory: firmware
+        run: |
+          npx tsc --project tsconfig.test.json
+          node --test --test-concurrency=1 "dist-tests/host/modules/connectivity/find-hub/**/*.test.js" "dist-tests/host/app/__tests__/runtime-context.test.js"
+          npm run test:find-hub-example
+          node --test tools/mod-cli/public-api.test.mjs
       - name: Test protocol and build standalone firmware
         working-directory: firmware
         shell: bash

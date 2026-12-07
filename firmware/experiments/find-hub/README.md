@@ -1,27 +1,35 @@
 # M5StackChan Find Hub 実験
 
-CoreS3 に単独で書き込む実験用ファームウェア。標準 Host の代わりに起動する。初回の無線はオフ。製品資格情報がないビルドでも、画面、スピーカー、GATT と暗号の検査ができる。
+CoreS3では、MOD API 9対応のHostとFind Hub MODを組み合わせて使う。Hostの [Find Hub manifest](../../host/app/manifest_m5stackchan_cores3_find_hub.json) がBLE、暗号、所有者情報の保存を担当する機能を組み込む。[Find Hub MOD](../../mods/examples/find_hub/manifest.json) はDrawerに操作画面を追加し、`context.connectivity.findHub` を通じてHostに操作を依頼する。
+
+`context.connectivity.findHub.deviceId` は機体ごとに固定のUUID形式のID。Hostは機体のMACアドレスを用途固有の文字列とともにハッシュする。MACアドレスを取得できない場合は、Hostが生成したランダムなIDを保存して再利用する。起動時の吹き出しと操作画面には先頭8文字を表示し、起動ログには短縮IDと完全なIDを記録する。
+
+MODは `findHub.open()` と各操作の `Result` を確認してから、成功値を使う。画面はセッションのスナップショットを購読する。`defineMod` のScoped ContextがセッションとDrawerボタンを管理し、MOD終了時にはワークフローも購読を解除してセッションを閉じる。
 
 ## セットアップ
 
-Moddable 10.1.1 と、このリポジトリの ESP32 用開発環境を使用する。以下は Bash で `firmware/` をカレントディレクトリにした例。SDK パッチは専用の SDK チェックアウトに適用する。
+Moddable 10.1.1と、このリポジトリのESP32用開発環境を使う。以下はBashで `firmware/` をカレントディレクトリにした例。無線経由でFind Hubへ登録するには、専用のSDKチェックアウトに2つのパッチを適用する。`privacy-moddable.patch` はNimBLEでNRPAを指定できるようにし、`beacon-att-moddable.patch` はBeacon Actionsの書き込み検証結果をATTステータスとして返せるようにする。
 
 ```sh
 npm ci
+npm run test:find-hub-example
 node --experimental-vm-modules --test experiments/find-hub/*.test.mjs
-git -C "$MODDABLE" apply --check "$PWD/experiments/find-hub/privacy-moddable.patch"
-git -C "$MODDABLE" apply "$PWD/experiments/find-hub/privacy-moddable.patch"
-git -C "$MODDABLE" apply "$PWD/experiments/find-hub/beacon-att-moddable.patch"
-npm run build -- --manifest=experiments/find-hub/manifest.json
-# 接続した M5StackChan のポートを確認してから実行
-npm run deploy -- --manifest=experiments/find-hub/manifest.json --port=/dev/ttyACM1
+git -C "$MODDABLE" apply --check "$PWD/experiments/find-hub/privacy-moddable.patch" "$PWD/experiments/find-hub/beacon-att-moddable.patch"
+git -C "$MODDABLE" apply "$PWD/experiments/find-hub/privacy-moddable.patch" "$PWD/experiments/find-hub/beacon-att-moddable.patch"
+npm run build -- --manifest=host/app/manifest_m5stackchan_cores3_find_hub.json
+npm run mod:build -- mods/examples/find_hub/manifest.json
+# 接続したCoreS3のポートを確認し、Host、MODの順に書き込む
+npm run deploy -- --manifest=host/app/manifest_m5stackchan_cores3_find_hub.json --port=/dev/ttyACM1
+npm run mod -- mods/examples/find_hub/manifest.json --port=/dev/ttyACM1
 ```
+
+初回起動時は無線がオフになる。製品資格情報がない構成でも、DrawerのFind Hub画面、スピーカー、ローカルGATTと暗号の動作を検査できる。従来の単独版PoCは `npm run build -- --manifest=experiments/find-hub/manifest.json` でビルドできる。
 
 ### 正規のテスト機
 
 Google に組み込み機器として device proposal を提出し、専用 Model ID の登録、Find Hub capability の有効化、パートナー向けテストへのアクセスを取得する。開発用認証情報は各自のモデルのものを使う。自己試験と第三者認証には別の手続きがある。[Partner Integration Guide](https://developers.google.com/nearby/fast-pair/landing-page-find-hub) · [Locator Tag Requirements](https://developers.google.com/nearby/fast-pair/specifications/devicefeaturerequirement/devicefeaturerequirement_locatortags)
 
-承認済みの評価機では、Git 管理外のローカル manifest から、この実験の manifest を絶対パスで include する。`config.findHub` に以下を指定し、上記コマンドの `--manifest` をそのファイルに変更する。設定はイメージに埋め込まれるため、個人のテスト用イメージとビルド出力は配布しない。
+承認済みの評価機では、Git 管理外のローカル manifest から、Find Hub対応Hostのmanifest を絶対パスで include する。`config.findHub` に以下を指定し、Hostのビルドと書き込みにこのローカルmanifestを使う。設定はイメージに埋め込まれるため、個人のテスト用イメージとビルド出力は配布しない。
 
 | フィールド | 入力 |
 | --- | --- |
@@ -38,9 +46,9 @@ Google に組み込み機器として device proposal を提出し、専用 Mode
 | --- | --- |
 | Enable radio | 未登録なら 5 分間の受付。資格情報を持たないビルドはローカル GATT 検査用 |
 | Disable radio | 広告を停止。所有者情報は保持し、再起動後も停止 |
-| Test / stop sound | 本体で試聴、または鳴動中に停止 |
+| Test / stop sound | 1500 Hzの試聴音を1秒間再生する。Find Hubの鳴動中は停止を要求する。試聴音は再生開始から1秒で終了する |
 | Identify を 2 秒長押しし、10 秒以内にもう一度 2 秒長押し | 識別モードを 5 分間開く |
-| Hold 3s: allow key recovery | 認証付き EIK 復旧を 60 秒間許可 |
+| Hold 3s: key recovery | 認証付き EIK 復旧を 60 秒間許可 |
 | Hold 5s: erase owner | EIK、アカウント鍵、保存したアドレスを消去して無線を停止 |
 
 EIK とアカウント鍵は正規 Seeker が発行し、デバイスは認証された書き込みから保存する。チャレンジ、広告用ソルト、NRPA の乱数源は SDK の Random。試験ベクトルの公開鍵材はセルフテスト専用。所有者情報の論理的な消去は NVS の Preference を使う。フラッシュ暗号化や消去済みセクタの物理的な残留確認は試験対象外。

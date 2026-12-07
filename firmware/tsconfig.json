@@ -18,6 +18,7 @@
     "sourceMap": true,
     "target": "es2024",
     "paths": {
+      "find-hub-workflow": ["./mods/examples/find_hub/workflow"],
       "find-hub-types": ["./typings/find-hub-types.d.ts"],
       "find-hub-capability": ["./host/modules/connectivity/find-hub/find-hub-capability.ts"],
       "find-hub/*": ["./host/modules/connectivity/find-hub/*.ts"],
@@ -313,5 +314,6 @@
   "include": [
     "./host/**/*",
     "./mods/**/*"
-  ]
+  ],
+  "exclude": ["./mods/examples/find_hub/workflow.test.ts"]
 }

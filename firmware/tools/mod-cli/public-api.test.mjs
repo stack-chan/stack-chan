@@ -152,3 +152,8 @@ test('all nine bundled examples pass the public API checks', () => {
     }
   }
 })
+
+test('find_hub example MOD passes the public API checks', () => {
+  const modFile = new URL('../../mods/examples/find_hub/mod.ts', import.meta.url)
+  assert.deepEqual(checkImports('mods/examples/find_hub/mod.ts', readFileSync(modFile, 'utf8')), [])
+})

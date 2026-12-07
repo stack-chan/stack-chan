@@ -89,13 +89,12 @@ export function createContextLifecycle(beforeDrain?: CloseHandler, afterDrain?: 
   }
 
   function startClose(): ReturnType<LifecycleCapability['close']> {
-    if (!closing) {
-      const completion = deferred<Result<void, ModOperationError>>()
-      closing = completion.promise
-      cancellation.abort()
-      void drain().then(completion.resolve)
-    }
-    return closing
+    if (closing) return closing
+    const completion = deferred<Result<void, ModOperationError>>()
+    closing = completion.promise
+    cancellation.abort()
+    void drain().then(completion.resolve)
+    return completion.promise
   }
 
   const lifecycle: LifecycleCapability = {

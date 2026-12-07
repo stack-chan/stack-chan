@@ -1,0 +1,9 @@
+{
+  "extends": "../../../tsconfig.test.json",
+  "compilerOptions": {
+    "outDir": "../../../dist/find-hub-tests",
+    "rootDir": "../../..",
+    "types": ["node", "../../../typings/xs-runtime"]
+  },
+  "include": ["workflow.ts", "workflow.test.ts"]
+}

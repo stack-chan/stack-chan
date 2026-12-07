@@ -354,7 +354,7 @@ async function bleTest() {
     },
     close() { closed++ },
   }
-  const f=fixture({connectivity:{localPeer:{ async open(options) { assert(options.transport==='ble','06 not BLE'); return session } }}})
+  const f=fixture({connectivity:{localPeer:{ async open(options) { assert(options.transport==='ble','06 not BLE'); return {ok:true,value:session} } }}})
   await bleMod.onContextCreated(f.context,{})
   await f.run('api-study-06-ble-start')
   receiving({peer:{id:'peer-a'},payload:{text:'NOOP'}})
@@ -370,10 +370,10 @@ async function mediaTest() {
     state:'playing', done:playback.promise,
     async pause() { paused++; this.state='paused' },
     async resume() { resumed++; this.state='playing' },
-    async stop() { stopped++; playback.release() },
+    async close() { stopped++; playback.release(); return {ok:true,value:undefined} },
   }
   const f=fixture({audio:{createCancelScope:createVoiceScope, media:{
-    async open({url,mode}) { assert(url==='http://127.0.0.1/fixture' && mode==='finite','07 wrong open'); return handle },
+    async open({url,mode}) { assert(url==='http://127.0.0.1/fixture' && mode==='finite','07 wrong open'); return {ok:true,value:handle} },
     async stop() { throw new Error('07 may never stop other owner') },
   }}})
   const mod=createMediaMod('http://127.0.0.1/fixture')

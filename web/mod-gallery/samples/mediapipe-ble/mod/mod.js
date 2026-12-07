@@ -13,11 +13,13 @@ async function startTracking(robot) {
     return
   }
 
-  const session = await localPeer.open({
+  const opened = await localPeer.open({
     transport: 'ble',
     service: MEDIAPIPE_BLE_SERVICE,
     displayName: DISPLAY_NAME,
   })
+  if (!opened.ok) throw new Error(opened.error.message)
+  const session = opened.value
   // Keep the face clock running: it applies both the built-in blink/breath
   // motions and face-state updates received from this MOD.
   const hands = new Hands({})

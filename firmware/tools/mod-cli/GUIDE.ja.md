@@ -1,6 +1,6 @@
 # ｽﾀｯｸﾁｬﾝ MOD実装ガイド
 
-対象：Moddable版のM5StackChan CoreS3、ホストAPI 8の変更候補。今使っているファームがそのまま対応するという意味ではありません。ESP-IDF版のMODには別の形式があります。
+対象：Moddable版のM5StackChan CoreS3、ホストAPI 9の変更候補。今使っているファームがそのまま対応するという意味ではありません。ESP-IDF版のMODには別の形式があります。
 
 ## 1. 最初のMODを書く
 
@@ -34,7 +34,7 @@ MODは起動後の振る舞いをまとめたものです。ミニアプリは�
 
 ## 2. npmでMODだけをビルドする
 
-`npm run build` は型を確認し、`.xsa` を作ります。ホストのビルド、ESP-IDF、USB書き込みは行いません。実機でこのMODを動かすには、事前にホストAPI 8の対応ファームが必要です。従来のAPI 5および試作版のAPI 6とは互換性がありません。
+`npm run build` は型を確認し、`.xsa` を作ります。ホストのビルド、ESP-IDF、USB書き込みは行いません。実機でこのMODを動かすには、事前にホストAPI 9の対応ファームが必要です。ホストとMODは同じAPIバージョンにそろえてください。
 
 同梱のビルドツールはLinux x64（WSLを含む）用です。Node.js 22以上、npm、GNU Make、glibcとGLib 2が必要です。ModdableのMODコンパイラーはnpmパッケージに入っているので、SDKを別にセットアップする必要はありません。Windowsネイティブ、macOS、Linux ARMの同梱版は未検証です。
 
@@ -123,7 +123,7 @@ HTTPも会話も、`create(options)` は設定を受け取るだけです。HTTP
 const result = await scene.play()
 if (stopped) return
 if (isErr(result)) {
-  trace(`[01-scene] play: ${result.error.kind}\n`)
+  trace(`[01-scene] play: ${result.error.code}\n`)
 }
 ```
 
@@ -269,7 +269,9 @@ function start() {
 BLEを使います。対応する対向機がPINGを送ると、このｽﾀｯｸﾁｬﾝがPONGを返します。Wi-Fiは不要です。接続できる対向機がないと、往復の確認はできません。
 
 ```ts
-const opened = await localPeer.open({ transport: 'ble', service: SERVICE, displayName: 'api-study-06' })
+const result = await localPeer.open({ transport: 'ble', service: SERVICE, displayName: 'api-study-06' })
+if (result.ok === false) throw new Error(result.error.message)
+const opened = result.value
 if (selectedGeneration !== generation) {
   opened.close()
   return
@@ -287,12 +289,17 @@ Wi-Fiとスピーカーを使い、指定したURLのMP3を鳴らします。URL
 const playback = context.audio.createCancelScope()
 opening = playback
 try {
-  const opened = await media.open({ mode: 'finite', url: mediaUrl }, {
+  const result = await media.open({ mode: 'finite', url: mediaUrl }, {
     signal: playback.signal,
     onStateChanged: (state) => { if (!closed) trace(`[07-media] state=${state}\n`) },
   })
+  if (result.ok === false) {
+    if (!playback.signal.aborted) throw new Error(result.error.message)
+    return
+  }
+  const opened = result.value
   if (closed || playback.signal.aborted) {
-    await opened.stop()
+    await opened.close()
     return
   }
   session = opened
@@ -306,6 +313,8 @@ try {
   if (!session) playback.dispose()
 }
 ```
+
+`audio.webRadio.open(options)`でもライブ再生を開始できます。成功時は`result.value`から再生状態を確認し、音量を調整できます。再生を終了するにはセッションの`close()`を呼びます。
 
 出典：`examples/07-media/mod.ts`
 

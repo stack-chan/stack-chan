@@ -20,10 +20,16 @@ function harness() {
       }
       options.signal.addEventListener('abort', stop)
       return {
-        stop,
-        seek: (...args) => this.seek(...args),
-        resume: () => this.resume(),
-        pause: async () => this.pause(),
+        ok: true,
+        value: {
+          close: async () => {
+            stop()
+            return { ok: true, value: undefined }
+          },
+          seek: (...args) => this.seek(...args),
+          resume: () => this.resume(),
+          pause: async () => this.pause(),
+        },
       }
     },
     start(options) {

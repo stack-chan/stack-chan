@@ -5,7 +5,7 @@ import type { Emotion, FaceEyeKey, FaceState, FaceThemeKey } from 'face-state'
 import type { HandAnimationName } from 'hands'
 import type IMU from 'imu'
 import type { ButtonInputEvent } from 'input-event'
-import type { LocalPeerCapability } from 'local-peer-types'
+import type { LocalPeerCapability, LocalPeerOpenOptions, LocalPeerSession } from 'local-peer-types'
 import type { I18nCapability } from 'localization'
 import type { MiniAppRegistryCapability } from 'mini-app'
 import type { MotionControllerPose, MotionDurationSeconds } from 'motion-controller'
@@ -17,7 +17,8 @@ import type { AsyncResult, Result } from 'stackchan-result'
 import type { Pose, Vector3 } from 'stackchan-util'
 import type Touch from 'touch'
 import type TouchPanel from 'touch-panel'
-import type { MediaCapability, WebRadioCapability } from '../modules/audio/media-types.js'
+import type { ModMediaCapability, ModWebRadioCapability } from '../modules/audio/media-types.js'
+import type { ModOperationError } from '../modules/util/mod-operation-error.js'
 import type { Microphone as VoiceMicrophone, Speaker as VoiceSpeaker } from '../modules/voice/contracts.js'
 
 import type { HttpListener, HttpRoute, HttpServer, HttpServerCreateOptions } from '../../typings/mod-http.js'
@@ -138,20 +139,6 @@ export type MotionCapability = {
   ): AsyncResult<void, ModOperationError>
 }
 
-export type ModOperationError = Readonly<{
-  code:
-    | 'context-closed'
-    | 'audio-busy'
-    | 'audio-failed'
-    | 'motion-failed'
-    | 'conversation-failed'
-    | 'lifecycle-failed'
-    | 'unsupported'
-    | 'http-invalid-options'
-    | 'http-listen-failed'
-  message: string
-}>
-
 export type AudioCapability = {
   createCancelScope: typeof createVoiceScope
   pcm: { createSink: typeof createPcmSink; createSource: typeof createPcmSource }
@@ -174,12 +161,13 @@ export type AudioCapability = {
    */
   playAudio(buffer: BorrowedAudioBuffer): AsyncResult<void, ModOperationError>
   /** Continuous MP3 streaming, available only on supported targets. */
-  webRadio?: WebRadioCapability
+  webRadio?: ModWebRadioCapability
   /** Live or finite MP3 playback on supported targets. */
-  media?: MediaCapability
+  media?: ModMediaCapability
 }
 
 export type * from '../modules/audio/media-types.js'
+export type { ModOperationError } from '../modules/util/mod-operation-error.js'
 
 export type InputCapability = {
   button?: Partial<Record<'a' | 'b' | 'c' | 'power', Button>>
@@ -287,7 +275,12 @@ export type HostConnectivity = {
 
 export type { HttpListener, HttpRoute, HttpServer, HttpServerCreateOptions }
 
-export type ConnectivityCapability = HostConnectivity & {
+export type ModLocalPeerCapability = Pick<LocalPeerCapability, 'id'> & {
+  open(options: LocalPeerOpenOptions): AsyncResult<LocalPeerSession, ModOperationError>
+}
+
+export type ConnectivityCapability = Omit<HostConnectivity, 'localPeer'> & {
+  localPeer?: ModLocalPeerCapability
   readonly HttpServer: {
     create(options: HttpServerCreateOptions): Result<HttpServer, ModOperationError>
   }

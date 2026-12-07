@@ -41,7 +41,8 @@ export function createMediaMod(mediaUrl: string | undefined) {
         await current
         const owned = session
         if (owned) {
-          await owned.stop()
+          const result = await owned.close()
+          if (result.ok === false) throw new Error(result.error.message)
           if (session === owned) session = undefined
         }
       }).finally(() => { stopping = undefined })
@@ -60,12 +61,18 @@ export function createMediaMod(mediaUrl: string | undefined) {
         const playback = context.audio.createCancelScope()
         opening = playback
         try {
-          const opened = await media.open({ mode: 'finite', url: mediaUrl }, {
+          const result = await media.open({ mode: 'finite', url: mediaUrl }, {
             signal: playback.signal,
             onStateChanged: (state) => { if (!closed) trace(`[07-media] state=${state}\n`) },
           })
+          if (result.ok === false) {
+            if (!playback.signal.aborted) throw new Error(`${result.error.code}: ${result.error.message}`)
+            return
+          }
+          const opened = result.value
           if (closed || playback.signal.aborted) {
-            await opened.stop()
+            const released = await opened.close()
+            if (released.ok === false) throw new Error(released.error.message)
             return
           }
           session = opened

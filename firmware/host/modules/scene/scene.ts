@@ -27,8 +27,8 @@ export type SceneCue = Readonly<{ atMs: number; frame: Frame }>
 export type Timeline = Readonly<{ durationMs: number; cues: readonly SceneCue[] }>
 
 export type SceneError =
-  | { readonly kind: 'invalid-timeline' | 'invalid-position' | 'busy' | 'closed' | 'canceled' }
-  | { readonly kind: 'output-failed'; readonly cause: unknown }
+  | { readonly code: 'invalid-timeline' | 'invalid-position' | 'busy' | 'closed' | 'canceled' }
+  | { readonly code: 'output-failed'; readonly cause: unknown }
 
 export type SceneStatus = 'idle' | 'playing' | 'paused' | 'finished' | 'failed'
 export interface Scene {
@@ -203,14 +203,14 @@ export function createSceneRuntime(
   let closing: AsyncResult<void, SceneError> | undefined
   return {
     create(source) {
-      if (closed) return err({ kind: 'closed' })
+      if (closed) return err({ code: 'closed' })
       let compiled: CompiledTimeline | undefined
       try {
         compiled = compile(source)
       } catch {
-        return err({ kind: 'invalid-timeline' })
+        return err({ code: 'invalid-timeline' })
       }
-      if (!compiled) return err({ kind: 'invalid-timeline' })
+      if (!compiled) return err({ code: 'invalid-timeline' })
       return ok(
         new ScenePlayer(compiled, output, clock, {
           claim(scene) {
@@ -317,7 +317,7 @@ class ScenePlayer implements Scene {
 
   seekTo(positionMs: number): AsyncResult<void, SceneError> {
     return this.#command(async () => {
-      if (!validTime(positionMs) || positionMs > this.timeline.durationMs) return err({ kind: 'invalid-position' })
+      if (!validTime(positionMs) || positionMs > this.timeline.durationMs) return err({ code: 'invalid-position' })
       const error = await this.#open()
       if (error) return err(error)
       const resume = this.#status === 'playing'
@@ -351,7 +351,7 @@ class ScenePlayer implements Scene {
       this.#lastError = undefined
       this.#status = 'idle'
       this.#positionMs = 0
-      this.#settle(err({ kind: this.owner.isClosed() ? 'closed' : 'canceled' }))
+      this.#settle(err({ code: this.owner.isClosed() ? 'closed' : 'canceled' }))
       return ok(undefined)
     })
   }
@@ -368,18 +368,18 @@ class ScenePlayer implements Scene {
       } catch (cause) {
         let error: SceneError =
           cause instanceof SceneOutputBusy
-            ? { kind: 'busy' }
+            ? { code: 'busy' }
             : cause instanceof SceneOutputClosed
-              ? { kind: 'closed' }
-              : { kind: 'output-failed', cause }
+              ? { code: 'closed' }
+              : { code: 'output-failed', cause }
         try {
           await this.#release()
         } catch (releaseError) {
-          if (error.kind !== 'output-failed') error = { kind: 'output-failed', cause: releaseError }
+          if (error.code !== 'output-failed') error = { code: 'output-failed', cause: releaseError }
         }
-        if (error.kind === 'output-failed' && this.owner.isClosed()) this.#shutdownFailure ??= error
+        if (error.code === 'output-failed' && this.owner.isClosed()) this.#shutdownFailure ??= error
         this.#lastError = error
-        this.#status = error.kind === 'output-failed' ? 'failed' : 'idle'
+        this.#status = error.code === 'output-failed' ? 'failed' : 'idle'
         this.#settle(err(error))
         return err(error)
       }
@@ -389,21 +389,21 @@ class ScenePlayer implements Scene {
   }
 
   async #open(): Promise<SceneError | undefined> {
-    if (this.owner.isClosed()) return { kind: 'closed' }
+    if (this.owner.isClosed()) return { code: 'closed' }
     if (this.#lease) return
-    const kind = this.owner.claim(this)
-    if (kind) return { kind }
+    const code = this.owner.claim(this)
+    if (code) return { code }
     try {
       this.#lease = await this.output.acquire(this.timeline.channels)
     } catch (error) {
       if (!(error instanceof SceneOutputBusy)) throw error
       this.owner.release(this)
-      return { kind: 'busy' }
+      return { code: 'busy' }
     }
     this.#lastError = undefined
     if (this.owner.isClosed()) {
       await this.#release()
-      return { kind: 'closed' }
+      return { code: 'closed' }
     }
   }
 
@@ -426,7 +426,7 @@ class ScenePlayer implements Scene {
     try {
       await lease?.close(reason)
     } catch (cause) {
-      if (this.owner.isClosed()) this.#shutdownFailure = { kind: 'output-failed', cause }
+      if (this.owner.isClosed()) this.#shutdownFailure = { code: 'output-failed', cause }
       throw cause
     } finally {
       this.owner.release(this)

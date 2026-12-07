@@ -31,7 +31,7 @@ async function runTest() {
       localPeer: {
         async open(options) {
           openOptions = options
-          return session
+          return { ok: true, value: session }
         },
       },
     },

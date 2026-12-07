@@ -42,7 +42,9 @@ const setup: ModSetup = (context, _options, scope) => {
     const selectedGeneration = generation
     opening = Promise.resolve().then(async () => {
       if (selectedGeneration !== generation) return
-      const opened = await localPeer.open({ transport: 'ble', service: SERVICE, displayName: 'api-study-06' })
+      const result = await localPeer.open({ transport: 'ble', service: SERVICE, displayName: 'api-study-06' })
+      if (result.ok === false) throw new Error(`${result.error.code}: ${result.error.message}`)
+      const opened = result.value
       if (selectedGeneration !== generation) {
         opened.close()
         return

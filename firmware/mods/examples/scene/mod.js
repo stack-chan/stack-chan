@@ -26,7 +26,7 @@ const timeline = {
 }
 
 function report(result) {
-  if (!result.ok) trace(`[scene] ${result.error.kind}\n`)
+  if (!result.ok) trace(`[scene] ${result.error.code}\n`)
 }
 
 export const { onContextCreated, onClose } = defineMod({

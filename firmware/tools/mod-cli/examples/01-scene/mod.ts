@@ -22,7 +22,7 @@ export const { onContextCreated, onClose } = defineMod({
     }
 
     const created = context.scene.create(timeline)
-    if (isErr(created)) throw new Error(created.error.kind)
+    if (isErr(created)) throw new Error(created.error.code)
     const scene = created.value
     let stopped = false
     let running: Promise<void> | undefined
@@ -33,7 +33,7 @@ export const { onContextCreated, onClose } = defineMod({
         const result = await scene.play()
         if (stopped) return
         if (isErr(result)) {
-          trace(`[01-scene] play: ${result.error.kind}\n`)
+          trace(`[01-scene] play: ${result.error.code}\n`)
           return
         }
       }
@@ -45,7 +45,7 @@ export const { onContextCreated, onClose } = defineMod({
       stopped = true
       cancellation = Promise.resolve().then(async () => {
         const result = await scene.stop()
-        if (isErr(result)) trace(`[01-scene] stop: ${result.error.kind}\n`)
+        if (isErr(result)) trace(`[01-scene] stop: ${result.error.code}\n`)
         await active
       }).finally(() => { cancellation = undefined })
       return cancellation

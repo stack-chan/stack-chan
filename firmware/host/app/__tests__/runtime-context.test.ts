@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { registerHooks } from 'node:module'
 import { test } from 'node:test'
+import type { LocalPeerCapability, LocalPeerSession } from '../../modules/connectivity/local-peer-types.js'
 
 const host = new URL('../../../../host/', import.meta.url)
 const aliases: Record<string, string> = {
@@ -40,12 +41,13 @@ const hooks = registerHooks({
       : next(specifier, context)
   },
 })
+const { LocalPeerError } = await import(new URL(aliases['local-peer-types'], host).href)
 const { resetModules } = await import(new URL(aliases.modules, host).href)
 const { StackchanRuntimeInput } = await import('../runtime-input.js')
 const { StackchanRuntimeContext } = await import(new URL('app/runtime-context.ts', host).href)
 hooks.deregister()
 
-function createContext() {
+function createContext(connectivity?: { localPeer?: LocalPeerCapability }) {
   const runtime = {}
   return new StackchanRuntimeContext({
     driver: {},
@@ -53,6 +55,7 @@ function createContext() {
     microphone: { stop() {} },
     speechPlayback: {},
     createVoiceRuntime: () => ({ microphone: { runtime }, speaker: { runtime } }),
+    connectivity,
   })
 }
 
@@ -86,6 +89,63 @@ test('ui exposes drawer operations through drawer', () => {
 function expectError(result: { ok: boolean; error?: { code: string } }, code: string) {
   assert.ok(!result.ok && result.error.code === code, `expected ${code}`)
 }
+
+test('local peer maps open failures and closes owned sessions', async () => {
+  let closes = 0
+  const device: LocalPeerSession = {
+    async discover() {
+      return []
+    },
+    async send() {
+      throw new Error('unused')
+    },
+    async broadcast() {
+      return { messageId: 'one' }
+    },
+    subscribe() {
+      return () => {}
+    },
+    close() {
+      closes++
+    },
+  }
+  const context = createContext({
+    localPeer: {
+      id: 'peer',
+      async open({ service }) {
+        if (service === 'unsupported') throw new LocalPeerError('not-supported', 'Transport unavailable')
+        if (service === 'failed') throw new Error('Transport failed')
+        return device
+      },
+    },
+  })
+  const peer = context.connectivity.localPeer!
+  assert.equal(peer.id, 'peer')
+  expectError(await peer.open({ service: 'unsupported' }), 'unsupported')
+  expectError(await peer.open({ service: 'failed' }), 'connectivity-failed')
+  const opened = await peer.open({ service: 'manual' })
+  assert.ok(opened.ok)
+  assert.deepEqual(await opened.value.broadcast('message', null), { messageId: 'one' })
+  opened.value.close()
+  opened.value.close()
+  assert.equal(closes, 1)
+  let resolveOpen!: (session: LocalPeerSession) => void
+  const delayed = createContext({
+    localPeer: {
+      id: 'delayed',
+      open: () =>
+        new Promise((resolve) => {
+          resolveOpen = resolve
+        }),
+    },
+  })
+  const pending = delayed.connectivity.localPeer!.open({ service: 'pending' })
+  assert.equal((await delayed.lifecycle.close()).ok, true)
+  resolveOpen(device)
+  expectError(await pending, 'context-closed')
+  assert.equal(closes, 2)
+  expectError(await delayed.connectivity.localPeer!.open({ service: 'after-close' }), 'context-closed')
+})
 
 function captureConversation<Provider>(resolveProvider: (provider: Provider) => unknown = (provider) => provider) {
   const factory = { create: resolveProvider }

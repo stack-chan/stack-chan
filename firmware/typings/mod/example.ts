@@ -22,7 +22,7 @@ export const { onContextCreated, onClose } = defineMod({
       return
     }
     const created = Scene.create(timeline)
-    if (isErr(created)) throw new Error(created.error.kind)
+    if (isErr(created)) throw new Error(created.error.code)
     const scene = created.value
     scope.own(async () => {
       await scene.stop()
@@ -31,7 +31,7 @@ export const { onContextCreated, onClose } = defineMod({
 
     for (const operation of [() => scene.start(), () => scene.pause(), () => scene.seekTo(500), () => scene.stop()]) {
       const result = await operation()
-      if (isErr(result)) throw new Error(result.error.kind)
+      if (isErr(result)) throw new Error(result.error.code)
     }
     context.ui.showBalloon('Hello from an external TypeScript MOD')
     trace('[external-mod] setup ran\n')

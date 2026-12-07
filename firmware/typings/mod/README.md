@@ -24,5 +24,5 @@ the CLI rejects direct runtime imports of the host HTTP and voice modules.
 Plain HTTP listeners are visible on the device's network. Do not expose
 private data or device controls with this sample.
 
-These MODs require host API 8. The firmware is a separate artifact.
+These MODs require host API 9. The firmware is a separate artifact.
 ESP-IDF uses a different MOD format and does not load XSA.

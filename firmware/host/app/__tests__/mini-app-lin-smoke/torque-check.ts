@@ -241,7 +241,7 @@ async function checkSceneShutdown(delayedEnable: boolean, rejectRelease: boolean
   if (delayedEnable) {
     const playback = await play
     assert(
-      playback.ok === false && playback.error.kind === (rejectRelease ? 'output-failed' : 'closed'),
+      playback.ok === false && playback.error.code === (rejectRelease ? 'output-failed' : 'closed'),
       'pending playback reports closed or the actual off failure',
     )
   }

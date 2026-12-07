@@ -263,6 +263,7 @@ export class StackchanRuntimeContext implements StackchanContext {
       onFaceMotionChanged: () => this.#syncFaceUpdateTimer(),
     })
     this.#audioRuntime = new StackchanRuntimeAudio(params, {
+      isContextClosed: () => this.#closed,
       getVoiceSpeaker: () => this.#audioCapability.speaker,
       onMouthOpenChanged: (value) => this.#setMouthOpen(value),
     })
@@ -969,24 +970,33 @@ export class StackchanRuntimeContext implements StackchanContext {
           return localPeer.id
         },
         async open(options) {
-          if (context.#closed) throw new LocalPeerError('closed', 'Stack-chan context is closed')
-          const session = await localPeer.open(options)
-          if (context.#closed) {
-            session.close()
-            throw new LocalPeerError('closed', 'Stack-chan context is closed')
-          }
-          const trackedSession: LocalPeerSession = {
-            discover: (discoverOptions) => session.discover(discoverOptions),
-            send: (peerId, type, payload) => session.send(peerId, type, payload),
-            broadcast: (type, payload) => session.broadcast(type, payload),
-            subscribe: (type, handler) => session.subscribe(type, handler),
-            close() {
-              if (!context.#localPeerSessions.delete(trackedSession)) return
+          if (context.#closed) return contextClosed()
+          try {
+            const session = await localPeer.open(options)
+            if (context.#closed) {
               session.close()
-            },
+              return contextClosed()
+            }
+            const trackedSession: LocalPeerSession = {
+              discover: (discoverOptions) => session.discover(discoverOptions),
+              send: (peerId, type, payload) => session.send(peerId, type, payload),
+              broadcast: (type, payload) => session.broadcast(type, payload),
+              subscribe: (type, handler) => session.subscribe(type, handler),
+              close() {
+                if (!context.#localPeerSessions.delete(trackedSession)) return
+                session.close()
+              },
+            }
+            context.#localPeerSessions.add(trackedSession)
+            return ok(trackedSession)
+          } catch (cause) {
+            if (context.#closed) return contextClosed()
+            return err<ModOperationError>({
+              code:
+                cause instanceof LocalPeerError && cause.code === 'not-supported' ? 'unsupported' : 'connectivity-failed',
+              message: errorMessage(cause, 'Local peer open failed'),
+            })
           }
-          context.#localPeerSessions.add(trackedSession)
-          return trackedSession
         },
       },
     }
@@ -1115,7 +1125,7 @@ export class StackchanRuntimeContext implements StackchanContext {
       const result = await this.#sceneRuntime?.close()
       if (result?.ok === false) {
         const error = result.error
-        rememberCloseError(error.kind === 'output-failed' ? error.cause : new Error(error.kind))
+        rememberCloseError(error.code === 'output-failed' ? error.cause : new Error(error.code))
       }
     } catch (error) {
       rememberCloseError(error)

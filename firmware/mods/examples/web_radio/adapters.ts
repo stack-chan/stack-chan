@@ -1,6 +1,6 @@
 import type { StackchanContext } from 'capabilities'
 import { MusicNotes } from 'effects/music-notes'
-import { fromPromise } from 'stackchan-result'
+import { fromPromise, mapErr } from 'stackchan-result'
 import type { RadioError, Station } from 'web-radio-domain'
 import type { RadioNetworkPort, RadioPlaybackPort, RadioUiPort, RadioWorkflowDeps } from 'web-radio-workflow'
 
@@ -23,10 +23,10 @@ export function createWebRadioDeps(context: StackchanContext, stations: readonly
 
   const radio: RadioPlaybackPort | undefined = media
     ? {
-        open: ({ url, signal, onStateChanged }) =>
-          fromPromise(
-            media.open({ mode: 'live', url, reconnect: true }, { signal, onStateChanged }),
-            (cause): RadioError => ({ kind: 'playback-failed', reason: String(cause) }),
+        open: async ({ url, signal, onStateChanged }) =>
+          mapErr(
+            await media.open({ mode: 'live', url, reconnect: true }, { signal, onStateChanged }),
+            (error): RadioError => ({ kind: 'playback-failed', reason: error.message }),
           ),
       }
     : undefined

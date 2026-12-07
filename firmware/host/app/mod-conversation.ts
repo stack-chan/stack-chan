@@ -1,4 +1,4 @@
-import type { ModOperationError } from 'capabilities'
+import type { ModOperationError } from '../modules/util/mod-operation-error.js'
 import type { ConversationPipeline, PipelineOptions } from 'stackchan/voice/contracts'
 import { createConversationPipeline } from 'stackchan/voice/pipeline'
 import { type AsyncResult, err, ok } from 'stackchan-result'
@@ -13,6 +13,7 @@ export type ModConversation = {
   interrupt: SessionCommand<'interrupt'>
   setMicrophoneMuted: SessionCommand<'setMicrophoneMuted'>
   close: SessionCommand<'close'>
+  [Symbol.asyncDispose](): Promise<void>
 }
 
 async function attempt<T>(run: () => Promise<T>): AsyncResult<T, ModOperationError> {
@@ -65,7 +66,7 @@ export async function openModConversation(
       await release().catch(() => {})
       throw error
     }
-    return {
+    const session: ModConversation = {
       capabilities: pipeline.capabilities,
       submit: (...args) => attempt(() => pipeline.submit(...args)),
       interrupt: () => attempt(() => pipeline.interrupt()),
@@ -74,6 +75,10 @@ export async function openModConversation(
         closing = true
         return attempt(() => pipeline.close(options))
       },
+      async [Symbol.asyncDispose]() {
+        await this.close()
+      },
     }
+    return session
   })
 }

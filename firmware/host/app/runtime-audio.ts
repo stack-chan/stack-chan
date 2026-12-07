@@ -264,6 +264,9 @@ export class StackchanRuntimeAudio {
                 return audioFailure(cause)
               }
             })),
+          async [Symbol.asyncDispose]() {
+            await this.close()
+          },
         }
         if (!finite) return ok(handle)
         return ok(
@@ -308,12 +311,15 @@ export class StackchanRuntimeAudio {
             )
             if (opened.ok === false) return opened
             const session = opened.value
-            return ok({
+            return ok<WebRadioSession>({
               get state() {
                 return radioState(session.state)
               },
               setVolume: (volume) => session.setVolume(volume),
               close: () => session.close(),
+              async [Symbol.asyncDispose]() {
+                await this.close()
+              },
             })
           }
           if (radio) return this.#openStandaloneRadio(radio, options)
@@ -347,7 +353,7 @@ export class StackchanRuntimeAudio {
     const closed = this.#closedContext()
     if (closed) return closed
     let closing: AsyncResult<void, ModOperationError> | undefined
-    return ok({
+    return ok<WebRadioSession>({
       get state() {
         return isCurrent() ? radio.state : 'idle'
       },
@@ -366,6 +372,9 @@ export class StackchanRuntimeAudio {
             this.#radioStopping = undefined
           })
         return closing
+      },
+      async [Symbol.asyncDispose]() {
+        await this.close()
       },
     })
   }

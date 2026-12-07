@@ -79,6 +79,7 @@ export type WebRadioCapability = {
 
 export interface MediaSession extends Omit<DeviceMediaSession, 'stop'> {
   close(): AsyncResult<void, ModOperationError>
+  [Symbol.asyncDispose](): Promise<void>
 }
 
 export interface FiniteMediaSession extends MediaSession, Pick<DeviceFiniteMediaSession, 'pause' | 'resume' | 'seek'> {}
@@ -92,6 +93,7 @@ export interface WebRadioSession {
   readonly state: WebRadioState
   setVolume(volume: number): void
   close(): AsyncResult<void, ModOperationError>
+  [Symbol.asyncDispose](): Promise<void>
 }
 
 export interface ModWebRadioCapability {

@@ -323,18 +323,23 @@ try {
 カメラと画面を使います。撮影した画像は外部へ送らず、画像のサイズを表示したら解放します。最初は対応機で明るい被写体を置いて確認してください。
 
 ```ts
-await camera.start(CAPTURE)
-started = true
-if (closed) return
-frame = await camera.capture(CAPTURE)
-if (closed) return
-if (!frame) {
-  context.ui.showBalloon('Camera returned no image.')
-  trace('[08-camera] capture returned no frame\n')
-  return
+const opened = await context.camera?.open(CAPTURE)
+if (!opened) return
+if (opened.ok === false) throw new Error(opened.error.message)
+await using session = opened.value
+const captured = await session.capture(CAPTURE)
+if (captured.ok === false) throw new Error(captured.error.message)
+const frame = captured.value
+try {
+  if (frame) context.ui.showBalloon(`Captured ${frame.width}x${frame.height}`)
+} finally {
+  frame?.close?.()
 }
-const size = `${frame.width}x${frame.height} ${frame.imageType}, ${frame.buffer.byteLength} bytes`
 ```
+
+カメラ非対応の機種では `context.camera` は `undefined` です。`await using` を使うと、そのスコープを抜けるときに撮影セッションが閉じ、タッチパネルが再開します。例外でスコープを抜けた場合も同じです。画像は使い終わった時点で `frame.close?.()` で解放します。
+
+HTTPリスナーとローカルピアセッションには `using`、会話・メディア再生・Webラジオのセッションには `await using` を使えます。
 
 出典：`examples/08-camera/mod.ts`
 

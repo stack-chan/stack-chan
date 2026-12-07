@@ -49,6 +49,7 @@ export type HttpServer = {
 export type HttpListener = {
   readonly port: number
   close(): Result<void, ModOperationError>
+  [Symbol.dispose](): void
 }
 
 export class HttpServerService {

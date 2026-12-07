@@ -66,7 +66,7 @@ MODは`onContextCreated`から`StackchanContext`を受け取ります。
 - `context.i18n.locale`、`context.i18n.localize(...)`
 - `context.ui.showBalloon(...)`、`context.ui.drawer.addDrawerButton(...)`
 - `context.input.touch`、`context.input.touchPanel`、`context.input.imu`
-- `context.lighting.lightOn(...)`、`context.camera.capture(...)`、`context.connectivity.network?.ready`、`context.connectivity.localPeer`
+- `context.lighting.lightOn(...)`、`context.camera?.open(...)`、`context.connectivity.network?.ready`、`context.connectivity.localPeer`
 - runtime が所有する Timer、sensor、camera session、motion timer を解放する `context.lifecycle.close()`
 
 input device は optional です。

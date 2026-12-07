@@ -268,7 +268,7 @@ export class StackchanRuntimeContext implements StackchanContext {
       onMouthOpenChanged: (value) => this.#setMouthOpen(value),
     })
     this.#inputRuntime = new StackchanRuntimeInput(params)
-    this.#cameraRuntime = new StackchanRuntimeCamera(params)
+    this.#cameraRuntime = new StackchanRuntimeCamera(params, () => this.#closed)
     this.#lightingRuntime = new StackchanRuntimeLighting(params)
     this.#syncFaceUpdateTimer()
     this.#unsubscribeScreenChange = params.ui.subscribeScreenChange?.((next) => {
@@ -954,7 +954,13 @@ export class StackchanRuntimeContext implements StackchanContext {
                   context.#httpListeners.add(release)
                   try {
                     for (const { serverMethod, path, handle } of registered) server[serverMethod](path, handle)
-                    return { port: server.port, close: () => attempt(release, 'lifecycle-failed') }
+                    return {
+                      port: server.port,
+                      close: () => attempt(release, 'lifecycle-failed'),
+                      [Symbol.dispose]() {
+                        this.close()
+                      },
+                    }
                   } catch (cause) {
                     release()
                     throw cause
@@ -985,6 +991,9 @@ export class StackchanRuntimeContext implements StackchanContext {
               close() {
                 if (!context.#localPeerSessions.delete(trackedSession)) return
                 session.close()
+              },
+              [Symbol.dispose]() {
+                this.close()
               },
             }
             context.#localPeerSessions.add(trackedSession)

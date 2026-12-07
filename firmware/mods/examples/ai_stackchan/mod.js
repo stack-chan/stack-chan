@@ -67,7 +67,7 @@ export function onContextCreated(robot, option) {
       },
     },
   ]
-  if (robot.camera && robot.camera.available !== false) {
+  if (robot.camera) {
     const vision = Vision.create({ camera: adaptRobotCamera(robot.camera), llm })
     registered.push({
       definition: {

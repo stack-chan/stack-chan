@@ -27,6 +27,7 @@ const aliases: Record<string, string> = {
   'stackchan-result': 'modules/util/result.ts',
   'stackchan-util': 'modules/util/stackchan-util.ts',
   'stackchan/voice/audio-arbiter': 'modules/voice/audio-arbiter.ts',
+  'stackchan/voice/pipeline': 'modules/voice/pipeline.ts',
   'stackchan/voice/media': 'modules/voice/media.ts',
   'stackchan/voice/scope': 'modules/voice/scope.ts',
   time: 'modules/testing/fakes/time.ts',
@@ -44,10 +45,14 @@ const hooks = registerHooks({
 const { LocalPeerError } = await import(new URL(aliases['local-peer-types'], host).href)
 const { resetModules } = await import(new URL(aliases.modules, host).href)
 const { StackchanRuntimeInput } = await import('../runtime-input.js')
+const { openModConversation } = await import(new URL('app/mod-conversation.ts', host).href)
 const { StackchanRuntimeContext } = await import(new URL('app/runtime-context.ts', host).href)
 hooks.deregister()
 
-function createContext(connectivity?: { localPeer?: LocalPeerCapability }) {
+function createContext(
+  connectivity?: { localPeer?: LocalPeerCapability },
+  overrides?: Partial<ConstructorParameters<typeof StackchanRuntimeContext>[0]>,
+) {
   const runtime = {}
   return new StackchanRuntimeContext({
     driver: {},
@@ -56,6 +61,7 @@ function createContext(connectivity?: { localPeer?: LocalPeerCapability }) {
     speechPlayback: {},
     createVoiceRuntime: () => ({ microphone: { runtime }, speaker: { runtime } }),
     connectivity,
+    ...overrides,
   })
 }
 
@@ -108,6 +114,9 @@ test('local peer maps open failures and closes owned sessions', async () => {
     close() {
       closes++
     },
+    [Symbol.dispose]() {
+      this.close()
+    },
   }
   const context = createContext({
     localPeer: {
@@ -125,8 +134,12 @@ test('local peer maps open failures and closes owned sessions', async () => {
   expectError(await peer.open({ service: 'failed' }), 'connectivity-failed')
   const opened = await peer.open({ service: 'manual' })
   assert.ok(opened.ok)
-  assert.deepEqual(await opened.value.broadcast('message', null), { messageId: 'one' })
-  opened.value.close()
+  {
+    using session = opened.value
+    assert.deepEqual(await session.broadcast('message', null), { messageId: 'one' })
+    assert.equal(closes, 0)
+  }
+  assert.equal(closes, 1)
   opened.value.close()
   assert.equal(closes, 1)
   let resolveOpen!: (session: LocalPeerSession) => void
@@ -146,6 +159,175 @@ test('local peer maps open failures and closes owned sessions', async () => {
   assert.equal(closes, 2)
   expectError(await delayed.connectivity.localPeer!.open({ service: 'after-close' }), 'context-closed')
 })
+
+test('camera is optional and context closure disposes an active session', async () => {
+  const events: string[] = []
+  const device = {
+    start() {
+      events.push('start')
+    },
+    stop() {
+      events.push('stop')
+    },
+    close() {
+      events.push('close')
+    },
+    async capture() {
+      return undefined
+    },
+  }
+  assert.equal(createContext().camera, undefined)
+  assert.equal(createContext(undefined, { camera: { ...device, available: false } }).camera, undefined)
+  const context = createContext(undefined, {
+    camera: device,
+    touchPanel: {
+      start() {
+        events.push('touch.start')
+      },
+      stop() {
+        events.push('touch.stop')
+      },
+      close() {},
+    },
+  })
+  const camera = context.camera!
+  const opened = await camera.open()
+  assert.ok(opened.ok)
+  assert.equal((await context.lifecycle.close()).ok, true)
+  expectError(await opened.value.capture(), 'lifecycle-failed')
+  expectError(await camera.open(), 'context-closed')
+  await opened.value.close()
+  assert.deepEqual(events, ['touch.start', 'touch.stop', 'start', 'stop', 'touch.start', 'close'])
+})
+
+test('using closes and unregisters an HTTP listener', async () => {
+  let listening = false
+  let closes = 0
+  resetModules({
+    'http-server-service': {
+      HttpServerService: class {
+        port = 8080
+        constructor() {
+          assert.equal(listening, false)
+          listening = true
+        }
+        close() {
+          closes++
+          listening = false
+        }
+      },
+    },
+  })
+  const context = createContext()
+  const prepared = context.connectivity.HttpServer.create({ routes: [] })
+  assert.ok(prepared.ok)
+  for (let i = 0; i < 2; i++) {
+    const opened = prepared.value.start()
+    assert.ok(opened.ok)
+    using listener = opened.value
+    assert.equal(listener.port, 8080)
+    assert.equal(listening, true)
+  }
+  assert.equal(listening, false)
+  assert.ok((await context.lifecycle.close()).ok)
+  assert.equal(closes, 2)
+})
+
+test('await using releases a conversation audio lease', async () => {
+  let leased = false
+  let closes = 0
+  const runtime = {
+    async acquire() {
+      assert.equal(leased, false)
+      leased = true
+      return {
+        setInputEnabled() {},
+        async close() {
+          leased = false
+        },
+      }
+    },
+  }
+  const provider = {
+    async open() {
+      return {
+        setInputEnabled() {},
+        async close() {
+          closes++
+          return { reason: 'aborted', remoteFinalization: 'not-required' }
+        },
+      }
+    },
+  }
+  resetModules({
+    'stackchan/voice': { CascadedConversation: { create: () => provider } },
+    'mod-conversation': { openModConversation },
+  })
+  const context = createContext(undefined, {
+    createVoiceRuntime: () => ({ microphone: { runtime }, speaker: { runtime } }),
+  })
+  const prepared = context.conversation.CascadedConversation.create({ provider: {} })
+  assert.ok(prepared.ok)
+  for (let i = 0; i < 2; i++) {
+    const opened = await prepared.value.start()
+    assert.ok(opened.ok)
+    await using session = opened.value
+    assert.equal(leased, true)
+  }
+  assert.equal(leased, false)
+  assert.ok((await context.lifecycle.close()).ok)
+  assert.equal(closes, 2)
+})
+
+for (const mode of ['live', 'finite', 'web-radio', 'standalone-radio'] as const) {
+  test(`await using releases ${mode} playback`, async () => {
+    let playing = false
+    let stops = 0
+    const start = () => {
+      assert.equal(playing, false)
+      playing = true
+    }
+    const stop = async () => {
+      if (playing) stops++
+      playing = false
+    }
+    const media = {
+      stop,
+      async open() {
+        start()
+        return {
+          state: 'playing' as const,
+          progress: { position: 0, estimated: false, seekable: false },
+          done: Promise.resolve('stopped' as const),
+          setVolume() {},
+          async pause() {},
+          async resume() {},
+          async seek() {},
+          stop,
+        }
+      },
+    }
+    const webRadio = { state: 'playing' as const, start, setVolume() {}, stop }
+    const context = createContext(undefined, mode === 'standalone-radio' ? { webRadio } : { media })
+    const url = 'https://example.com/audio'
+    const options = { signal: context.audio.createCancelScope().signal }
+    for (let i = 0; i < 2; i++) {
+      const opened =
+        mode === 'live'
+          ? await context.audio.media!.open({ mode, url }, options)
+          : mode === 'finite'
+            ? await context.audio.media!.open({ mode, url }, options)
+            : await context.audio.webRadio!.open({ url })
+      assert.ok(opened.ok)
+      await using session = opened.value
+      assert.equal(session.state, 'playing')
+      assert.equal(playing, true)
+    }
+    assert.equal(playing, false)
+    assert.ok((await context.lifecycle.close()).ok)
+    assert.equal(stops, 2)
+  })
+}
 
 function captureConversation<Provider>(resolveProvider: (provider: Provider) => unknown = (provider) => provider) {
   const factory = { create: resolveProvider }
@@ -276,7 +458,12 @@ test('LiveConversation.create snapshots delegation and trigger settings', async 
         event_type: 'session.input_transcript.delta',
         decisions: {
           questions: [
-            { type: 'choice', name: 'action', instructions: 'Choose an action', choices: [{ value: 'original choice' }] },
+            {
+              type: 'choice',
+              name: 'action',
+              instructions: 'Choose an action',
+              choices: [{ value: 'original choice' }],
+            },
           ],
         },
       },

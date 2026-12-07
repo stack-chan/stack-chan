@@ -388,9 +388,15 @@ async function cameraTest() {
   const frame=gate()
   let started=0,stopped=0,released=0
   const f=fixture({camera:{
-    async start(options) { assert(options.imageType==='rgb565le','08 format mismatch'); started++ },
-    async capture() { return await frame.promise },
-    async stop() { stopped++ },
+    async open(options) {
+      assert(options.imageType==='rgb565le','08 format mismatch')
+      started++
+      return {ok:true,value:{
+        async capture() { return {ok:true,value:await frame.promise} },
+        async close() { stopped++; return {ok:true,value:undefined} },
+        async [Symbol.asyncDispose]() { await this.close() },
+      }}
+    },
   }})
   await cameraMod.onContextCreated(f.context,{})
   const photo=f.run('api-study-08-capture')

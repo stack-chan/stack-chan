@@ -187,8 +187,16 @@ export type LightingCapability = {
   lightRainbow(ledName: string, index?: number, count?: number): void
 }
 
-export type CameraCapability = {
-  camera: RobotCamera
+export type CameraSession = {
+  capture(
+    options?: Parameters<RobotCamera['capture']>[0],
+  ): AsyncResult<Awaited<ReturnType<RobotCamera['capture']>>, ModOperationError>
+  close(): AsyncResult<void, ModOperationError>
+  [Symbol.asyncDispose](): Promise<void>
+}
+
+export type ModCameraCapability = {
+  open(options?: Parameters<RobotCamera['start']>[0]): AsyncResult<CameraSession, ModOperationError>
 }
 
 export type RemoteConversationState = 'standby' | 'connecting' | 'listening' | 'recognizing' | 'speaking' | 'blocked'
@@ -340,7 +348,7 @@ export type StackchanCapabilityNamespaces = {
   i18n: I18nCapability
   input: InputCapability
   lighting: LightingCapability
-  camera: RobotCamera
+  camera?: ModCameraCapability
   conversation: ConversationCapability
   connectivity: ConnectivityCapability
   lifecycle: LifecycleCapability

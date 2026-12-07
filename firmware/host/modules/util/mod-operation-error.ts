@@ -1,6 +1,8 @@
 export type ModOperationError = Readonly<{
   code:
     | 'context-closed'
+    | 'camera-busy'
+    | 'camera-failed'
     | 'audio-busy'
     | 'audio-failed'
     | 'motion-failed'

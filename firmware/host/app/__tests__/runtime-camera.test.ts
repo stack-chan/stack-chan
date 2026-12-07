@@ -1,132 +1,23 @@
 import assert from 'node:assert/strict'
+import { registerHooks } from 'node:module'
 import { test } from 'node:test'
+import type { RobotCamera } from '../../modules/camera/camera.js'
 
-import type { CameraCaptureOptions, CameraFrame, RobotCamera } from '../../modules/camera/camera.js'
-import { StackchanRuntimeCamera } from '../runtime-camera.js'
-
-function frame(width = 1, height = 1): CameraFrame {
-  return {
-    width,
-    height,
-    imageType: 'rgb565le',
-    buffer: new ArrayBuffer(width * height * 2),
-  }
-}
-
-test('StackchanRuntimeCamera pauses touchPanel for an explicit camera session', async () => {
-  const events: unknown[] = []
-  const camera: RobotCamera = {
-    available: true,
-    start(options?: CameraCaptureOptions) {
-      events.push(['camera.start', options])
-    },
-    stop() {
-      events.push(['camera.stop'])
-    },
-    async capture(options?: CameraCaptureOptions) {
-      events.push(['camera.capture', options])
-      return frame(2, 2)
-    },
-  }
-  const touchPanel = {
-    stop() {
-      events.push(['touch.stop'])
-    },
-    start() {
-      events.push(['touch.start'])
-    },
-  }
-
-  const runtime = new StackchanRuntimeCamera({ camera, touchPanel })
-  await runtime.camera.start({ width: 2, height: 2, imageType: 'rgb565le' })
-  const captured = await runtime.camera.capture({ width: 2, height: 2, imageType: 'rgb565le' })
-  await runtime.camera.stop()
-
-  assert.equal(runtime.camera.available, true)
-  assert.equal(captured?.buffer.byteLength, 8)
-  assert.deepEqual(events, [
-    ['touch.stop'],
-    ['camera.start', { width: 2, height: 2, imageType: 'rgb565le' }],
-    ['camera.capture', { width: 2, height: 2, imageType: 'rgb565le' }],
-    ['camera.stop'],
-    ['touch.start'],
-  ])
+const hooks = registerHooks({
+  resolve(specifier, context, next) {
+    if (specifier === 'stackchan-result') {
+      return { url: new URL('../../modules/util/result.js', import.meta.url).href, shortCircuit: true }
+    }
+    return next(specifier, context)
+  },
 })
+const { StackchanRuntimeCamera } = await import('../runtime-camera.js')
+hooks.deregister()
 
-test('StackchanRuntimeCamera completes synchronous stop without adding a promise turn', () => {
+function fixture(overrides: Partial<RobotCamera> = {}) {
   const events: string[] = []
-  const camera: RobotCamera = {
-    start() {
-      events.push('camera.start')
-    },
-    stop() {
-      events.push('camera.stop')
-    },
-    async capture() {
-      events.push('camera.capture')
-      return frame()
-    },
-  }
-  const touchPanel = {
-    stop() {
-      events.push('touch.stop')
-    },
-    start() {
-      events.push('touch.start')
-    },
-  }
-
-  const runtime = new StackchanRuntimeCamera({ camera, touchPanel })
-
-  runtime.camera.start()
-  const result = runtime.camera.stop()
-
-  assert.equal(result, undefined)
-  assert.deepEqual(events, ['touch.stop', 'camera.start', 'camera.stop', 'touch.start'])
-})
-
-test('StackchanRuntimeCamera waits for asynchronous stop before resuming touchPanel', async () => {
-  const events: string[] = []
-  let resolveStop: (() => void) | undefined
-  const camera: RobotCamera = {
-    start() {
-      events.push('camera.start')
-    },
-    stop() {
-      events.push('camera.stop')
-      return new Promise<void>((resolve) => {
-        resolveStop = resolve
-      })
-    },
-    async capture() {
-      events.push('camera.capture')
-      return frame()
-    },
-  }
-  const touchPanel = {
-    stop() {
-      events.push('touch.stop')
-    },
-    start() {
-      events.push('touch.start')
-    },
-  }
-
-  const runtime = new StackchanRuntimeCamera({ camera, touchPanel })
-
-  runtime.camera.start()
-  const pending = runtime.camera.stop()
-  assert.deepEqual(events, ['touch.stop', 'camera.start', 'camera.stop'])
-
-  resolveStop?.()
-  await pending
-
-  assert.deepEqual(events, ['touch.stop', 'camera.start', 'camera.stop', 'touch.start'])
-})
-
-test('StackchanRuntimeCamera close releases the camera without resuming touchPanel', () => {
-  const events: string[] = []
-  const camera: RobotCamera = {
+  const frame = { width: 2, height: 2, imageType: 'rgb565le' as const, buffer: new ArrayBuffer(8) }
+  const device: RobotCamera = {
     start() {
       events.push('camera.start')
     },
@@ -138,82 +29,90 @@ test('StackchanRuntimeCamera close releases the camera without resuming touchPan
     },
     async capture() {
       events.push('camera.capture')
-      return frame()
+      return frame
     },
+    ...overrides,
   }
-  const touchPanel = {
-    stop() {
-      events.push('touch.stop')
+  const runtime = new StackchanRuntimeCamera({
+    camera: device,
+    touchPanel: {
+      stop() {
+        events.push('touch.stop')
+      },
+      start() {
+        events.push('touch.start')
+      },
     },
-    start() {
-      events.push('touch.start')
-    },
-  }
+  })
+  return { runtime, camera: runtime.camera!, events, frame }
+}
 
-  const runtime = new StackchanRuntimeCamera({ camera, touchPanel })
+for (const shouldThrow of [false, true]) {
+  test(`await using releases the camera on ${shouldThrow ? 'throw' : 'normal exit'}`, async () => {
+    const { camera, events, frame } = fixture()
+    const opened = await camera.open()
+    assert.ok(opened.ok)
+    const run = async () => {
+      await using session = opened.value
+      assert.deepEqual(await session.capture(), { ok: true, value: frame })
+      if (shouldThrow) throw new Error('scope failed')
+    }
+    if (shouldThrow) await assert.rejects(run, /scope failed/)
+    else await run()
 
-  runtime.camera.start()
-  const result = runtime.close()
+    assert.equal((await opened.value.capture()).ok, false)
+    await opened.value.close()
+    assert.deepEqual(events, ['touch.stop', 'camera.start', 'camera.capture', 'camera.stop', 'touch.start'])
+    const reopened = await camera.open()
+    assert.ok(reopened.ok)
+    await reopened.value.close()
+  })
+}
 
-  assert.equal(result, undefined)
-  assert.deepEqual(events, ['touch.stop', 'camera.start', 'camera.stop', 'camera.close'])
+test('camera keeps ownership during startup and asynchronous stop', async () => {
+  const start = Promise.withResolvers<void>()
+  const stop = Promise.withResolvers<void>()
+  const { camera, events } = fixture({
+    start: () => start.promise,
+    stop: () => stop.promise,
+  })
+  const opening = camera.open()
+  const busy = await camera.open()
+  assert.ok(busy.ok === false && busy.error.code === 'camera-busy')
+  start.resolve()
+  const opened = await opening
+  assert.ok(opened.ok)
+
+  const closing = opened.value.close()
+  const stillBusy = await camera.open()
+  assert.ok(stillBusy.ok === false && stillBusy.error.code === 'camera-busy')
+  assert.deepEqual(events, ['touch.stop'])
+  stop.resolve()
+  assert.ok((await closing).ok)
+  assert.deepEqual(events, ['touch.stop', 'touch.start'])
 })
 
-test('StackchanRuntimeCamera brackets direct capture calls with touchPanel pause and resume', async () => {
-  const events: string[] = []
-  const camera: RobotCamera = {
-    start() {
-      events.push('camera.start')
-    },
-    stop() {
-      events.push('camera.stop')
-    },
-    async capture() {
-      events.push('camera.capture')
-      return frame()
-    },
-  }
-  const touchPanel = {
-    stop() {
-      events.push('touch.stop')
-    },
-    start() {
-      events.push('touch.start')
-    },
-  }
-
-  const runtime = new StackchanRuntimeCamera({ camera, touchPanel })
-  await runtime.camera.capture()
-
-  assert.deepEqual(events, ['touch.stop', 'camera.capture', 'touch.start'])
+test('closing the runtime closes a session that is still opening', async () => {
+  const start = Promise.withResolvers<void>()
+  const { runtime, camera, events } = fixture({ start: () => start.promise })
+  const opening = camera.open()
+  const closing = runtime.close()
+  start.resolve()
+  const result = await opening
+  assert.ok(result.ok === false && result.error.code === 'context-closed')
+  await closing
+  assert.deepEqual(events, ['touch.stop', 'camera.stop', 'touch.start', 'camera.close'])
 })
 
-test('StackchanRuntimeCamera resumes touchPanel when camera start fails', async () => {
-  const events: string[] = []
-  const camera: RobotCamera = {
+test('camera resumes touch and releases ownership when startup fails', async () => {
+  const { camera, events } = fixture({
     start() {
-      events.push('camera.start')
       throw new Error('camera start failed')
     },
-    stop() {
-      events.push('camera.stop')
-    },
-    async capture() {
-      events.push('camera.capture')
-      return undefined
-    },
-  }
-  const touchPanel = {
-    stop() {
-      events.push('touch.stop')
-    },
-    start() {
-      events.push('touch.start')
-    },
-  }
-
-  const runtime = new StackchanRuntimeCamera({ camera, touchPanel })
-
-  await assert.rejects(async () => runtime.camera.start(), /camera start failed/)
-  assert.deepEqual(events, ['touch.stop', 'camera.start', 'touch.start'])
+  })
+  const result = await camera.open()
+  assert.ok(result.ok === false && result.error.code === 'camera-failed')
+  assert.deepEqual(events, ['touch.stop', 'touch.start'])
+  const retry = await camera.open()
+  assert.ok(retry.ok === false && retry.error.code === 'camera-failed')
 })

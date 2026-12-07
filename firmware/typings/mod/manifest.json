@@ -3,5 +3,12 @@
     "$(MODDABLE)/examples/manifest_mod.json",
     "../voice-api/manifest.json",
     "./manifest-host-api.json"
-  ]
+  ],
+  "typescript": {
+    "tsconfig": {
+      "compilerOptions": {
+        "lib": ["es2025", "esnext.disposable"]
+      }
+    }
+  }
 }

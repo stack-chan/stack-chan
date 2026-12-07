@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url'
 import type { ModScope } from 'mod-kit'
 import FakeTimer from '../../../modules/testing/fakes/timer.js'
 import { writeAliasPackage } from '../../../modules/testing/node-alias-package.js'
-import { isOk } from '../../../modules/util/result.js'
+import { isOk, ok } from '../../../modules/util/result.js'
 import type { CameraPreviewCameraPort, CameraPreviewCapturedFrame } from './camera-preview-feature.js'
 
 const hostRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
@@ -24,7 +24,16 @@ function deferred<T>() {
   return { promise, resolve }
 }
 
-function createFixture(camera: CameraPreviewCameraPort, replaceDuringSetMain = false) {
+type CaptureOptions = Parameters<CameraPreviewCameraPort['open']>[0]
+
+function createFixture(
+  device: {
+    start(options: CaptureOptions): void | Promise<void>
+    capture(options: CaptureOptions): Promise<CameraPreviewCapturedFrame>
+    stop(): void | Promise<void>
+  },
+  replaceDuringSetMain = false,
+) {
   const cleanups: Parameters<ModScope['own']>[0][] = []
   const clearedDelays: number[] = []
   const scheduledDelays: number[] = []
@@ -43,7 +52,20 @@ function createFixture(camera: CameraPreviewCameraPort, replaceDuringSetMain = f
   FakeTimer.reset()
   const installed = installCameraPreviewFeature(
     {
-      camera,
+      camera: {
+        async open(options) {
+          await device.start(options)
+          return ok({
+            async capture(captureOptions) {
+              return ok(await device.capture(captureOptions))
+            },
+            async close() {
+              await device.stop()
+              return ok(undefined)
+            },
+          })
+        },
+      },
       captureImageType: 'rgb565le',
       prepareFrame: () => ({ width: 200, height: 120, imageType: 'rgb565le' }),
       createDialog(preview, { onDismiss }) {
@@ -198,7 +220,7 @@ test('dismiss and restore timeout both close an active preview', async () => {
 })
 
 test('uses the CoreS3 camera native capture mode while rendering a preview', async () => {
-  const requests: Parameters<CameraPreviewCameraPort['start']>[0][] = []
+  const requests: CaptureOptions[] = []
   const fixture = createFixture({
     start(options) {
       requests.push(options)

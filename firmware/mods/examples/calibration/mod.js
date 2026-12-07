@@ -32,54 +32,65 @@ function setOffsetAndSave(servo, label, angle) {
   })
 }
 
+const buttonSubscriptions = []
+function onClose() {
+  for (const unsubscribe of buttonSubscriptions.splice(0)) unsubscribe()
+}
+
 function onContextCreated(context) {
   const pan = context._driver._pan
   const tilt = context._driver._tilt
-  context.input.button.a.onEvent = (event) => {
-    if (!event.pressed) {
-      return
-    }
-    trace('setting pan offset\n')
-    readAngle(pan, 'pan', (panAngle) => {
-      if (panAngle !== undefined) setOffsetAndSave(pan, 'pan', panAngle)
-    })
-  }
-  context.input.button.b.onEvent = (event) => {
-    if (!event.pressed) {
-      return
-    }
-    trace('setting tilt offset\n')
-    readAngle(tilt, 'tilt', (tiltAngle) => {
-      if (tiltAngle !== undefined) setOffsetAndSave(tilt, 'tilt', tiltAngle)
-    })
-  }
-  context.input.button.c.onEvent = (event) => {
-    if (!event.pressed) {
-      return
-    }
-    trace('setting zero\n')
-    tilt.setAngle(100, (tiltError) => {
-      if (tiltError != null) {
-        traceError('tilt angle failed', tiltError)
+  buttonSubscriptions.push(
+    context.input.button.a.subscribe((event) => {
+      if (!event.pressed) {
         return
       }
-      pan.setAngle(100, (panError) => {
-        if (panError != null) {
-          traceError('pan angle failed', panError)
+      trace('setting pan offset\n')
+      readAngle(pan, 'pan', (panAngle) => {
+        if (panAngle !== undefined) setOffsetAndSave(pan, 'pan', panAngle)
+      })
+    }),
+  )
+  buttonSubscriptions.push(
+    context.input.button.b.subscribe((event) => {
+      if (!event.pressed) {
+        return
+      }
+      trace('setting tilt offset\n')
+      readAngle(tilt, 'tilt', (tiltAngle) => {
+        if (tiltAngle !== undefined) setOffsetAndSave(tilt, 'tilt', tiltAngle)
+      })
+    }),
+  )
+  buttonSubscriptions.push(
+    context.input.button.c.subscribe((event) => {
+      if (!event.pressed) {
+        return
+      }
+      trace('setting zero\n')
+      tilt.setAngle(100, (tiltError) => {
+        if (tiltError != null) {
+          traceError('tilt angle failed', tiltError)
           return
         }
-        Timer.set(() => {
-          tilt.setTorque(false, (tiltTorqueError) => {
-            if (tiltTorqueError != null) {
-              traceError('tilt torque failed', tiltTorqueError)
-              return
-            }
-            pan.setTorque(false, (panTorqueError) => traceError('pan torque failed', panTorqueError))
-          })
-        }, 500)
+        pan.setAngle(100, (panError) => {
+          if (panError != null) {
+            traceError('pan angle failed', panError)
+            return
+          }
+          Timer.set(() => {
+            tilt.setTorque(false, (tiltTorqueError) => {
+              if (tiltTorqueError != null) {
+                traceError('tilt torque failed', tiltTorqueError)
+                return
+              }
+              pan.setTorque(false, (panTorqueError) => traceError('pan torque failed', panTorqueError))
+            })
+          }, 500)
+        })
       })
-    })
-  }
+    }),
+  )
 
   pan.setOffsetAngle(0, (error) => traceError('pan reset offset failed', error))
   tilt.setOffsetAngle(0, (error) => traceError('tilt reset offset failed', error))
@@ -124,4 +135,5 @@ function onContextCreated(context) {
 
 export default {
   onContextCreated,
+  onClose,
 }

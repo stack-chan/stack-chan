@@ -99,7 +99,7 @@ export type RobotUI = {
 }
 
 export type Button = {
-  onEvent?: (event: ButtonInputEvent) => void
+  subscribe(handler: (event: ButtonInputEvent) => void): () => void
 }
 
 export type DrawerButtonSpec = {

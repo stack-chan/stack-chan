@@ -4,6 +4,7 @@ import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 import type { AppBehaviorModules } from 'app-behavior-resolver'
+import type { ButtonInputEvent } from 'input-event'
 import { writeAliasPackage } from '../../modules/testing/node-alias-package.js'
 
 type AppBehavior = {
@@ -177,26 +178,34 @@ test('prepareAppLaunch prepares mini-apps after every launch behavior approves',
   assert.deepEqual(events, ['launch:first', 'launch:second', 'prepare'])
 })
 
-test('installLaunchShortcut opens on release without replacing the existing button handler', async () => {
+test('installLaunchShortcut listens for release and unsubscribes independently', async () => {
   installBareSpecifierPackages()
   const { installLaunchShortcut } = (await import('app-launch')) as AppLaunchModule
   const events: string[] = []
+  const listeners = new Set<(event: ButtonInputEvent) => void>()
   const button = {
-    value: 0,
-    read() {
-      return this.value
+    subscribe(handler: (event: ButtonInputEvent) => void) {
+      listeners.add(handler)
+      return () => {
+        listeners.delete(handler)
+      }
     },
-    onChanged() {
-      events.push('button')
+    emit(pressed: boolean) {
+      for (const handler of listeners) handler({ kind: 'button', name: 'power', pressed, ticks: 0 })
     },
   }
-  installLaunchShortcut(button, () => events.push('open'))
+  button.subscribe(() => events.push('button'))
+  const unsubscribe = installLaunchShortcut(button, () => events.push('open'))
 
-  button.value = 1
-  button.onChanged()
-  button.value = 0
-  button.onChanged()
-  button.onChanged()
+  button.emit(true)
+  button.emit(false)
+  button.emit(false)
   await Promise.resolve()
   assert.deepEqual(events, ['button', 'button', 'button', 'open'])
+  await Promise.resolve()
+
+  unsubscribe()
+  button.emit(false)
+  await Promise.resolve()
+  assert.deepEqual(events, ['button', 'button', 'button', 'open', 'button'])
 })

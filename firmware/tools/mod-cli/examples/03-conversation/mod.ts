@@ -140,21 +140,20 @@ export const { onContextCreated, onClose } = defineMod({
       return
     }
     const session = opened.value
-    const previousHandler = button.onEvent
     const handler = (event: ButtonInputEvent) => {
       if (closed) return
       if (event.kind !== 'button') return
       if (event.pressed) ptt.press()
       else ptt.release()
     }
-    button.onEvent = handler
     scope.own(async () => {
       closed = true
-      if (button.onEvent === handler) button.onEvent = previousHandler
       const stopped = await session.close({ mode: 'abort' })
       if (!stopped.ok) trace(stopped.error.message + '\n')
       context.ui.hideBalloon()
     })
+    scope.own(button.subscribe(handler))
+
     context.ui.showBalloon('Local Conversation fixture. Hold A, then release. Mic, agent and tone are local; no service calls.')
     trace('[03-conversation] deterministic local Conversation fixture ready; no network providers\n')
   },

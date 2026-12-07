@@ -32,7 +32,7 @@ class TalkButtonBehavior extends Behavior {
 }
 
 export function onClose() {
-  return stop?.()
+  return stop?.() ?? DefaultBehavior.onClose?.()
 }
 
 export function onContextCreated(robot, option) {
@@ -147,7 +147,6 @@ export function onContextCreated(robot, option) {
   const scope = Voice.VoiceScope.create()
   const heart = new Emoticon({ key: 'heart', left: 20, top: 20 })
   const button = robot.input.button?.a
-  const previous = button?.onEvent
   let talkButton
   let credit
   if (localTTS?.kind === 'sanotts') {
@@ -391,8 +390,8 @@ export function onContextCreated(robot, option) {
       }
     })
   }
-  if (button) button.onEvent = handleButton
-  else {
+  const unsubscribe = button?.subscribe(handleButton)
+  if (!button) {
     talkButton = new Container(handleButton, {
       name: 'ai-push-to-talk',
       width: 144,
@@ -423,7 +422,7 @@ export function onContextCreated(robot, option) {
     },
   })
   const shutdown = async () => {
-    if (button) button.onEvent = previous
+    unsubscribe?.()
     if (talkButton) {
       talkButton.active = false
       robot.ui.removeEffect(talkButton)
@@ -432,6 +431,7 @@ export function onContextCreated(robot, option) {
     if (credit) robot.ui.removeEffect(credit)
     scope.abort()
     await endConversation()
+    await DefaultBehavior.onClose?.()
     if (stop === shutdown) stop = undefined
   }
   stop = shutdown

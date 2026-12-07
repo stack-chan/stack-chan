@@ -97,6 +97,11 @@ function hexToRgb(hex) {
   return [(n >> 16) & 255, (n >> 8) & 255, n & 255]
 }
 
+let unsubscribe
+export function onClose() {
+  unsubscribe?.()
+}
+
 export async function onContextCreated(robot) {
   ;(async () => {
     robot.face.setEmotion(Emotion.HAPPY)
@@ -104,13 +109,13 @@ export async function onContextCreated(robot) {
     robot.ui.showBalloon(String('こんにちは'))
   })().catch((error) => trace('start handler failed: ' + error + '\\n'))
   if (robot.input.button?.a) {
-    robot.input.button.a.onEvent = (event) => {
+    unsubscribe = robot.input.button.a.subscribe((event) => {
       if (!event.pressed) return
       void (async () => {
         await robot.audio.say(String('やあ'))
         await wait(randomBetween(100, 200))
       })().catch((error) => trace('button a handler failed: ' + error + '\\n'))
-    }
+    })
   }
   Timer.repeat(() => {
     robot.motion.lookAt([1, 0.5, 0])

@@ -1,5 +1,6 @@
 export type { SpeechPlayback } from 'speech-playback-types'
 
+import type { ButtonInputEvent } from 'input-event'
 import type { FaceState } from '../../ui/state/face-state.js'
 import type { Microphone as VoiceMicrophone, Speaker as VoiceSpeaker } from '../../voice/contracts.js'
 
@@ -25,6 +26,10 @@ export type RemoteConversationSession = RemoteConversationSessionDelegate & {
   readonly activationState: RemoteConversationActivationState
   activate(): void
   deactivate(): void
+}
+
+export type Button = {
+  subscribe(handler: (event: ButtonInputEvent) => void): () => void
 }
 
 export type StackchanContext = {

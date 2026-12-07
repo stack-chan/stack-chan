@@ -133,6 +133,12 @@ if (isErr(result)) {
 
 Aを押すと、2秒だけ録音し、その音を本体から出します。Aボタン、マイク、スピーカーを使います。もう一度Aを押すと録音結果は捨てられます。録音した音はサーバーへ送りません。
 
+`button.subscribe(onButton)` は購読を解除する関数を返します。`scope.own` に渡すと、MODを閉じるときに購読を解除します。
+
+```ts
+scope.own(button.subscribe(onButton))
+```
+
 ```ts
 const captured = await context.audio.record(RECORDING_MS)
 if (closed) return
@@ -188,6 +194,17 @@ if (!opened.ok) {
   return
 }
 const session = opened.value
+scope.own(async () => {
+  closed = true
+  const stopped = await session.close({ mode: 'abort' })
+  if (!stopped.ok) trace(stopped.error.message + '\n')
+  context.ui.hideBalloon()
+})
+scope.own(button.subscribe((event) => {
+  if (closed || event.kind !== 'button') return
+  if (event.pressed) ptt.press()
+  else ptt.release()
+}))
 ```
 
 出典：`examples/03-conversation/mod.ts`

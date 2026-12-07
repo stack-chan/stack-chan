@@ -74,24 +74,42 @@ async function sceneTest(host) {
   await sceneMod.onClose()
   assert(!event && playCount === 2, 'Scene stopped and unplugged')
 }
+function createButton() {
+  const listeners = new Set()
+  return {
+    subscribe(handler) {
+      listeners.add(handler)
+      return () => listeners.delete(handler)
+    },
+    get listenerCount() {
+      return listeners.size
+    },
+    emit(event) {
+      for (const handler of [...listeners]) handler(event)
+    },
+  }
+}
+
 async function pttTest() {
   const record = gate()
   const play = gate()
   let recordCount = 0
   let playCount = 0
-  const original = () => {}
-  const button = { onEvent: original }
+  const button = createButton()
+  let originalCalls = 0
+  button.subscribe(() => originalCalls++)
   const f = fixture({ input: { button: { a: button } }, audio: {
     microphone: {},
     record() { recordCount++; return record.promise },
     playAudio() { playCount++; return play.promise },
   } })
   await pttMod.onContextCreated(f.context,{})
-  button.onEvent({ pressed: true })
+  button.emit({ pressed: true })
   let closed = false
   const close = pttMod.onClose().then(() => { closed = true })
   await pause(10)
-  assert(recordCount === 1 && !closed && button.onEvent === original, '02 must release button and wait for recording')
+  button.emit({ pressed: true })
+  assert(recordCount === 1 && !closed && originalCalls === 2 && button.listenerCount === 1, '02 must release button and wait for recording')
   record.release(ok(new ArrayBuffer(16)))
   await close
   assert(playCount === 0, '02 started playback after close')
@@ -103,7 +121,7 @@ async function pttTest() {
     playAudio() { playCount++; return donePlay.promise },
   } })
   await pttMod.onContextCreated(f2.context,{})
-  button.onEvent({ pressed: true })
+  button.emit({ pressed: true })
   await until(() => playCount === 1, '02 did not start playback')
   let stopped = false
   const close2 = pttMod.onClose().then(() => { stopped = true })
@@ -144,7 +162,7 @@ async function conversationTest(host) {
     async close() { closes++; capture.end() },
   }
   const audioRuntime = { async acquire() { return lease } }
-  const button = {}
+  const button = createButton()
   const microphone = { id:'test-mic', runtime:audioRuntime }
   const speaker = { id:'test-spk', runtime:audioRuntime }
   const owners = new Set()
@@ -162,14 +180,14 @@ async function conversationTest(host) {
     },
   })
   await conversationMod.onContextCreated(f.context,{})
-  button.onEvent({kind:'button', pressed:true})
+  button.emit({kind:'button', pressed:true})
   await pause(40)
   await capture.push(new Uint8Array(640))
-  button.onEvent({kind:'button', pressed:false})
+  button.emit({kind:'button', pressed:false})
   await until(() => f.balloons.some(message => message.includes('Local turn completed')), '03 did not finish local turn')
   assert(f.balloons.some(message => message.includes('(640 bytes)')) && played > 0, '03 did not consume mic and emit TTS fixture')
   await conversationMod.onClose()
-  assert(closes === 1 && !button.onEvent && owners.size === 0, '03 did not release audio/button')
+  assert(closes === 1 && button.listenerCount === 0 && owners.size === 0, '03 did not release audio/button')
   let releaseCount = 0
   let signalFailure
   const fatalOwners = new Set()

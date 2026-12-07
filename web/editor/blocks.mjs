@@ -84,33 +84,10 @@ function createVisualRuntime(robot) {
   return runtime
 }`
 
-// Event dispatch helpers. A driver exposes a single \`onEvent\`, so multiple
-// blocks for the same driver (e.g. button press + release, or several IMU
-// motions) must share one handler. Each helper stores per-key handlers on the
-// driver object and installs one dispatching \`onEvent\` the first time.
 const HELPER_ON_BUTTON = `function onButton(robot, name, edge, handler) {
-  const button = robot.input.button?.[name]
-  if (!button) return undefined
-  const handlers = (button.__handlers ??= {})
-  const callbacks = (handlers[edge] ??= new Set())
-  callbacks.add(handler)
-  if (!button.__visualWired) {
-    button.__visualWired = true
-    button.__visualPrevious = button.onEvent
-    button.onEvent = (event) => {
-      for (const callback of [...(button.__handlers?.[event.pressed ? 'press' : 'release'] ?? [])]) callback(event)
-      button.__visualPrevious?.(event)
-    }
-  }
-  return () => {
-    callbacks.delete(handler)
-    if (callbacks.size === 0) delete handlers[edge]
-    if (Object.keys(button.__handlers ?? {}).length === 0) {
-      button.onEvent = button.__visualPrevious
-      delete button.__visualPrevious
-      button.__visualWired = false
-    }
-  }
+  return robot.input.button?.[name]?.subscribe((event) => {
+    if ((event.pressed ? 'press' : 'release') === edge) handler(event)
+  })
 }`
 
 const HELPER_ON_IMU = `function onImu(robot, motion, handler) {

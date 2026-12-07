@@ -64,16 +64,13 @@ export const { onContextCreated, onClose } = defineMod({
       }
     }
 
-    const previousHandler = button.onEvent
-    button.onEvent = onButton
-
     scope.own(async () => {
       closed = true
-      // Do not overwrite a handler installed by another owner after this MOD.
-      if (button.onEvent === onButton) button.onEvent = previousHandler
       await pending
       context.ui.hideBalloon()
     })
+
+    scope.own(button.subscribe(onButton))
 
     context.ui.showBalloon('Press A to record for 2s and play it locally.')
     trace('[api-study] 02-ptt ready\n')

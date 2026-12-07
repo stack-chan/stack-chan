@@ -41,6 +41,7 @@ const hooks = registerHooks({
   },
 })
 const { resetModules } = await import(new URL(aliases.modules, host).href)
+const { StackchanRuntimeInput } = await import('../runtime-input.js')
 const { StackchanRuntimeContext } = await import(new URL('app/runtime-context.ts', host).href)
 hooks.deregister()
 
@@ -408,3 +409,74 @@ for (const [method, path] of [
     assert.equal(constructed, 0)
   })
 }
+
+function createButtonInput() {
+  const rawButton = {
+    pressed: false,
+    read() {
+      return Number(this.pressed)
+    },
+    onChanged() {},
+    emit(pressed: boolean) {
+      this.pressed = pressed
+      this.onChanged()
+    },
+  }
+  const input = new StackchanRuntimeInput({ button: { a: rawButton } })
+  const button = input.button?.a
+  assert.ok(button)
+  return { input, button, rawButton }
+}
+
+test('button registrations run in order and can be removed independently', () => {
+  const { button, rawButton } = createButtonInput()
+  const calls: string[] = []
+  const first = button.subscribe((event) => calls.push(`first:${event.kind}:${event.name}:${event.pressed}`))
+  const sibling = () => calls.push('sibling')
+  const second = button.subscribe(sibling)
+  button.subscribe(sibling)
+
+  rawButton.emit(true)
+  assert.deepEqual(calls, ['first:button:a:true', 'sibling', 'sibling'])
+
+  calls.length = 0
+  second()
+  second()
+  rawButton.emit(false)
+  assert.deepEqual(calls, ['first:button:a:false', 'sibling'])
+
+  calls.length = 0
+  first()
+  rawButton.emit(true)
+  assert.deepEqual(calls, ['sibling'])
+})
+
+test('button dispatch uses the registrations present when the event started', () => {
+  const { button, rawButton } = createButtonInput()
+  const calls: string[] = []
+  button.subscribe(() => {
+    calls.push('first')
+    unsubscribeSibling()
+  })
+  const unsubscribeSibling = button.subscribe(() => calls.push('sibling'))
+  button.subscribe(() => calls.push('last'))
+
+  rawButton.emit(true)
+  rawButton.emit(false)
+  assert.deepEqual(calls, ['first', 'sibling', 'last', 'first', 'last'])
+})
+
+test('closing input clears button registrations', () => {
+  const { input, button, rawButton } = createButtonInput()
+  let events = 0
+  const unsubscribe = button.subscribe(() => events++)
+  rawButton.emit(true)
+  assert.equal(events, 1)
+
+  input.close()
+  rawButton.emit(false)
+  unsubscribe()
+  button.subscribe(() => events++)
+  rawButton.emit(true)
+  assert.equal(events, 1)
+})

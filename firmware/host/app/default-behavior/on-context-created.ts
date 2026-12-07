@@ -447,15 +447,9 @@ const motionAudioAndThemeFeature: ModFeature<DefaultBehaviorDeps, DefaultBehavio
       if (!event.pressed) return
       applyColor(colorMode === 'light' ? 'dark' : 'light')
     }
-    if (buttonA != null) buttonA.onEvent = onButtonA
-    if (buttonB != null) buttonB.onEvent = onButtonB
-    if (buttonC != null) buttonC.onEvent = onButtonC
-
-    scope.own(() => {
-      if (buttonA && buttonA.onEvent === onButtonA) buttonA.onEvent = undefined
-      if (buttonB && buttonB.onEvent === onButtonB) buttonB.onEvent = undefined
-      if (buttonC && buttonC.onEvent === onButtonC) buttonC.onEvent = undefined
-    })
+    if (buttonA != null) scope.own(buttonA.subscribe(onButtonA))
+    if (buttonB != null) scope.own(buttonB.subscribe(onButtonB))
+    if (buttonC != null) scope.own(buttonC.subscribe(onButtonC))
   }
 
   scope.own(() => {

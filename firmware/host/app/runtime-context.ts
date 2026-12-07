@@ -298,7 +298,7 @@ export class StackchanRuntimeContext implements StackchanContext {
 
   readonly scene: SceneFactory = {
     create: (source) => {
-      if (this.#closed) return err({ kind: 'closed' })
+      if (this.#closed) return err({ code: 'closed' })
       if (!this.#sceneRuntime) {
         const { createRuntimeScene: create } = Modules.importNow('scene-runtime', true) as {
           createRuntimeScene: typeof createRuntimeScene

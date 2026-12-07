@@ -341,7 +341,7 @@ export class StackchanRuntimeAudio {
   ): AsyncResult<WebRadioSession, ModOperationError> {
     const owner = {}
     this.#radioStarting = owner
-    const isCurrent = () => this.#radioOwner === owner
+    const isCurrent = () => this.#radioOwner === owner && !this.#radioStarting
     try {
       await radio.start({
         ...options,

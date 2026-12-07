@@ -41,7 +41,7 @@ import { StackchanRuntimeUI } from 'runtime-ui'
 import type { createRuntimeScene } from 'scene-runtime'
 import { type ScreenChangeListener, ScreenKind } from 'screen-coordinator'
 import type { SceneFactory } from 'stackchan/scene'
-import { err, fromMaybe, fromPromise, ok, type Result } from 'stackchan-result'
+import { type AsyncResult, err, fromMaybe, fromPromise, ok, type Result } from 'stackchan-result'
 import { type Maybe, type Pose, type Vector3, waitForCompletion } from 'stackchan-util'
 import Timer from 'timer'
 
@@ -247,7 +247,7 @@ export class StackchanRuntimeContext implements StackchanContext {
   #releasingOwnedResources = false
   #torquePending: Promise<void> | undefined
   #torqueHeld = false
-  #torqueLeases = new Set<MotionTorqueLease>()
+  #torqueAcquisitions = new Set<() => AsyncResult<void, ModOperationError>>()
   #children = new Set<LifecycleCapability>()
   readonly log = contextLog
   #ownedResources: OwnedResources
@@ -653,6 +653,8 @@ export class StackchanRuntimeContext implements StackchanContext {
         const completion = deferred<Result<void, ModOperationError>>()
         let lease: MotionTorqueLease | undefined
         let closing = false
+        const release = () => lease?.close() ?? completion.promise
+        context.#torqueAcquisitions.add(release)
         context.#motionController.withTemporaryTorque(
           (setPose, finish) => {
             lease = {
@@ -675,17 +677,16 @@ export class StackchanRuntimeContext implements StackchanContext {
                 if (!result.ok) throw new Error(result.error.message)
               },
             }
-            context.#torqueLeases.add(lease)
             acquired.resolve(ok(lease))
           },
           (cause) => {
-            if (lease) context.#torqueLeases.delete(lease)
+            if (!context.#closed) context.#torqueAcquisitions.delete(release)
             const result =
-              cause == null || (closing && cause instanceof MotionTorqueCanceled)
+              cause == null || (context.#closed && cause instanceof MotionTorqueCanceled)
                 ? ok(undefined)
                 : err(motionError(cause))
             completion.resolve(result)
-            if (!result.ok) acquired.resolve(result)
+            if (!lease) acquired.resolve(result.ok ? contextClosed() : result)
           },
         )
         const result = await acquired.promise
@@ -810,6 +811,7 @@ export class StackchanRuntimeContext implements StackchanContext {
     lifecycle.signal.addEventListener('abort', () => {
       this.#closed = true
       this.#motionController.cancelTorqueRestore()
+      this.#cameraRuntime.cancelPendingStart()
     })
     lifecycle.onClose(() => this.#close())
     return lifecycle
@@ -1198,10 +1200,11 @@ export class StackchanRuntimeContext implements StackchanContext {
     } catch (error) {
       rememberCloseError(error)
     }
-    for (const lease of this.#torqueLeases) {
-      const result = await lease.close()
+    for (const release of this.#torqueAcquisitions) {
+      const result = await release()
       if (!result.ok) rememberCloseError(new Error(result.error.message))
     }
+    this.#torqueAcquisitions.clear()
     try {
       this.#motionController.close()
     } catch (error) {

@@ -69,6 +69,7 @@ const hooks = registerHooks({
   },
 })
 const { LocalPeerError } = await import(new URL(aliases['local-peer-types'], host).href)
+const { default: TestTimer } = await import(new URL(aliases.timer, host).href)
 const { resetModules } = await import(new URL(aliases.modules, host).href)
 const { StackchanRuntimeInput } = await import('../runtime-input.js')
 const { openModConversation } = await import(new URL('app/mod-conversation.ts', host).href)
@@ -220,27 +221,41 @@ test('closing the root reports a driver failure releasing torque', async () => {
   assert.match(released.ok ? '' : released.error.message, /Torque release failed/)
 })
 
-test('acquiring torque while the context closes returns context-closed after restoring torque', async () => {
-  const torque: boolean[] = []
-  let enabled: (() => void) | undefined
-  const context = createContext(undefined, {
-    driver: {
-      setTorque(value: boolean, done?: () => void) {
-        torque.push(value)
-        if (value) enabled = done
-        else done?.()
+for (const owner of ['root', 'scoped'] as const) {
+  test(`root shutdown waits for torque OFF during a pending ${owner} acquisition`, async () => {
+    const enable = Promise.withResolvers<(cause?: unknown) => void>()
+    const disable = Promise.withResolvers<(cause?: unknown) => void>()
+    const context = createContext(undefined, {
+      driver: {
+        setTorque(value: boolean, done?: (cause?: unknown) => void) {
+          assert.ok(done)
+          ;(value ? enable : disable).resolve(done)
+        },
       },
-    },
+    })
+    const leaseContext = owner === 'root' ? context : context.createScopedContext()
+    const acquiring = leaseContext.motion.acquireTorque()
+    const enabled = await enable.promise
+    let closed = false
+    const closing = context.lifecycle.close().then((result) => {
+      closed = true
+      return result
+    })
+    enabled()
+    const disabled = await disable.promise
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    assert.equal(closed, false)
+    disabled(owner === 'scoped' ? new Error('Torque OFF failed') : undefined)
+    expectError(await acquiring, 'context-closed')
+    const result = await closing
+    if (owner === 'scoped') {
+      expectError(result, 'lifecycle-failed')
+      assert.match(result.ok ? '' : result.error.message, /Torque OFF failed/)
+    } else {
+      assert.ok(result.ok)
+    }
   })
-  const acquiring = context.motion.acquireTorque()
-  const closing = context.lifecycle.close()
-  assert.deepEqual(torque, [true])
-  assert.ok(enabled)
-  enabled()
-  expectError(await acquiring, 'context-closed')
-  assert.deepEqual(torque, [true, false])
-  await closing
-})
+}
 
 test('a torque lease granted before context close is released if it has not reached the caller', async () => {
   const { context, torque } = createMotionContext()
@@ -1331,4 +1346,173 @@ test('touch-panel callbacks follow scope ownership and preserve a newer assignme
   assert.ok((await second.lifecycle.close()).ok)
   assert.equal(panel.onEvent, undefined)
   await root.lifecycle.close()
+})
+
+test('scoped input delivery stops as soon as close begins', async () => {
+  const { rawButton } = createButtonInput()
+  const panelListeners = new Set<() => void>()
+  const root = createContext(undefined, {
+    button: { a: rawButton },
+    touchPanel: {
+      start() {},
+      close() {},
+      subscribe(listener: () => void) {
+        panelListeners.add(listener)
+        return () => panelListeners.delete(listener)
+      },
+    },
+  })
+  const scope = root.createScopedContext()
+  const events: string[] = []
+  const parentButton = root.input.button?.a
+  const parentPanel = root.input.touchPanel
+  assert.ok(parentButton && parentPanel)
+  parentButton.subscribe(() => events.push('parent button'))
+  parentPanel.subscribe(() => events.push('parent touch'))
+  const scopedButton = scope.input.button?.a
+  const scopedPanel = scope.input.touchPanel
+  assert.ok(scopedButton && scopedPanel)
+  let unsubscribe = () => {}
+  scopedButton.subscribe(() => {
+    events.push('scope first')
+    unsubscribe()
+  })
+  unsubscribe = scopedButton.subscribe(() => events.push('scope second'))
+  scopedPanel.subscribe(() => events.push('scope touch'))
+  const emit = (pressed: boolean) => {
+    rawButton.emit(pressed)
+    for (const listener of [...panelListeners]) listener()
+  }
+  emit(true)
+  assert.deepEqual(events.splice(0), ['parent button', 'scope first', 'scope second', 'parent touch', 'scope touch'])
+
+  const drain = Promise.withResolvers<void>()
+  scope.lifecycle.onClose(() => drain.promise)
+  const closing = scope.lifecycle.close()
+  emit(false)
+  assert.deepEqual(events, ['parent button', 'parent touch'])
+  drain.resolve()
+  assert.ok((await closing).ok)
+  await root.lifecycle.close()
+})
+
+test('scoped motion rejects work during cleanup while allowing torque OFF', async () => {
+  const torque: boolean[] = []
+  const rotations: unknown[] = []
+  let poseReads = 0
+  const context = createContext(undefined, {
+    driver: {
+      setTorque(enabled: boolean, done?: () => void) {
+        torque.push(enabled)
+        done?.()
+      },
+      applyRotation(rotation: unknown, _time?: number, done?: () => void) {
+        rotations.push(rotation)
+        done?.()
+      },
+      getRotation(done: (result: { success: false }) => void) {
+        poseReads++
+        done({ success: false })
+      },
+    },
+  })
+  const scope = context.createScopedContext()
+  const drain = Promise.withResolvers<void>()
+  scope.lifecycle.onClose(() => drain.promise)
+  const closing = scope.lifecycle.close()
+  expectError(await scope.motion.setPose(leasePose), 'context-closed')
+  expectError(await scope.motion.setTorque(true), 'context-closed')
+  expectError(await scope.motion.withTemporaryTorque(() => assert.fail('unexpected motion')), 'context-closed')
+  scope.motion.lookAt({ x: 1, y: 0, z: 0 })
+  assert.equal(poseReads, 0)
+  context.motion.lookAt({ x: 1, y: 0, z: 0 })
+  assert.equal(poseReads, 1)
+  scope.motion.lookAway()
+  TestTimer.advance(100)
+  assert.equal(poseReads, 2)
+  assert.ok((await scope.motion.setTorque(false)).ok)
+  assert.deepEqual(rotations, [])
+  assert.deepEqual(torque, [false])
+  drain.resolve()
+  assert.ok((await closing).ok)
+  await context.lifecycle.close()
+})
+
+for (const replacement of ['mini-app', 'main screen'] as const) {
+  test(`asynchronous mini-app cleanup cannot close its replacement ${replacement}`, async () => {
+    const controller = new AppController()
+    controller.onCreate({ width: 320, height: 240, empty() {}, add() {} } as never, {} as never)
+    const root = createContext(undefined, { ui: controller })
+    const parent = root.createScopedContext()
+    const drain = Promise.withResolvers<void>()
+    let departing!: StackchanContext
+    let replacementClosed = false
+    parent.ui.miniApps.register({
+      id: 'departing',
+      title: 'Departing',
+      create(app) {
+        assert.ok(app.context)
+        departing = app.context
+        app.scope.own(async () => {
+          await drain.promise
+          departing.ui.showFace()
+        })
+        return new TestContainer() as never
+      },
+    })
+    parent.ui.miniApps.register({
+      id: 'replacement',
+      title: 'Replacement',
+      create(app) {
+        app.scope.own(() => {
+          replacementClosed = true
+        })
+        return new TestContainer() as never
+      },
+    })
+    assert.equal(controller.launchMiniApp('departing'), true)
+    if (replacement === 'mini-app') assert.equal(controller.launchMiniApp('replacement'), true)
+    else
+      controller.setMain(new TestContainer() as never, () => {
+        replacementClosed = true
+      })
+    drain.resolve()
+    assert.ok((await departing.lifecycle.close()).ok)
+    assert.equal(replacementClosed, false)
+    await root.lifecycle.close()
+    assert.equal(replacementClosed, true)
+  })
+}
+
+test('root shutdown cancels a camera start pending in a child scope', async () => {
+  const started = Promise.withResolvers<void>()
+  const permission = Promise.withResolvers<void>()
+  let stops = 0
+  const root = createContext(undefined, {
+    camera: {
+      start() {
+        started.resolve()
+        return permission.promise
+      },
+      stop() {
+        stops++
+      },
+      async capture() {
+        return undefined
+      },
+    },
+  })
+  const scope = root.createScopedContext()
+  assert.ok(scope.camera)
+  const opening = scope.camera.open()
+  await started.promise
+  const closing = root.lifecycle.close()
+  try {
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    assert.equal(stops, 1)
+    assert.ok((await closing).ok)
+    expectError(await opening, 'context-closed')
+  } finally {
+    permission.resolve()
+  }
 })

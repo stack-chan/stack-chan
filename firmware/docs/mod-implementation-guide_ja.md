@@ -87,7 +87,7 @@ export default defineMod({
 const acquired = await context.motion.acquireTorque()
 if (!acquired.ok) return
 await using motion = acquired.value // このブロック { } を抜けた瞬間に自動で返却される
-await motion.setPose({ yaw: 0.3, pitch: -0.1 }, 0.5)
+await motion.setPose({ position: { x: 0, y: 0, z: 0 }, rotation: { r: 0, p: -0.1, y: 0.3 } }, 0.5)
 ```
 
 `using` / `await using` を付けておけば、途中で `return` してもエラーが起きても、ブロックを抜けた瞬間に必ず片付け（返却）が実行されます。手動で返却したものは自動片付けリストからも外れるため、二重に返してしまう心配もありません。
@@ -203,7 +203,10 @@ if (!acquired.ok) {
 	return
 }
 await using motion = acquired.value
-const moved = await motion.setPose({ yaw: 0.3, pitch: -0.1 }, 0.5)
+const moved = await motion.setPose(
+	{ position: { x: 0, y: 0, z: 0 }, rotation: { r: 0, p: -0.1, y: 0.3 } },
+	0.5,
+)
 if (!moved.ok) {
 	context.log.warn(`motion failed: ${moved.error.code}`)
 }
@@ -308,6 +311,10 @@ if (!opened.ok) {
 	context.ui.showBalloon(`Start failed: ${opened.error.code}`)
 	return
 }
+context.input.button?.a?.subscribe((event) => {
+	if (event.pressed) ptt.press()
+	else ptt.release()
+})
 ```
 
 1 回の関数内で会話してすぐ終わらせたい場合は `await using session = opened.value` も使えます。`LiveConversation` も同じ流れで開始します。

@@ -148,11 +148,11 @@ test('installModToDevice returns cancellation without writing when preflight is 
   assert.deepEqual(calls, ['disconnect'])
 })
 
-test('Legacy Media Player uses the old capability floor and rejects the new host before writing', async () => {
+test('Media Player archive targets the current Host API and rejects older hosts before writing', async () => {
   const base = new URL('../mod-gallery/samples/media-player/', import.meta.url)
   const definition = JSON.parse(readFileSync(new URL('stackchan-mod.json', base), 'utf8'))
   const archive = new Uint8Array(readFileSync(new URL('media-player.xsa', base)))
-  const current = firmwareDescriptorVersion('10.0.1')
+  const current = firmwareDescriptorVersion('10.1.1')
   for (const version of ['10.0.1', '10.0.1+stackchan.1', '10.0.1+stackchan.4', current]) {
     let writes = 0,
       confirmations = 0,
@@ -193,12 +193,13 @@ test('Legacy Media Player uses the old capability floor and rejects the new host
         return true
       },
     })
-    if (version.endsWith('.4')) {
+    if (version === current) {
       assert.equal((await install).status, DEVICE_OPERATION_STATUS.INSTALLED)
       assert.equal(writes, 1)
       assert.equal(confirmations, 1)
     } else {
-      await assert.rejects(install, version === current ? new RegExp(`API ${STACKCHAN_HOST_API_VERSION} `) : /VP_HOST_CAPABILITY_UNAVAILABLE/)
+      const hostApi = version.includes('+stackchan.') ? version.split('+stackchan.')[1] : '0'
+      await assert.rejects(install, new RegExp(`API ${hostApi} `))
       assert.equal(writes, 0)
       assert.equal(confirmations, 0)
     }

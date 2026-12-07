@@ -94,15 +94,28 @@ test('camera keeps ownership during startup and asynchronous stop', async () => 
   assert.deepEqual(events, ['touch.stop', 'touch.start'])
 })
 
-test('closing the runtime closes a session that is still opening', async () => {
+test('runtime shutdown stops the device before pending camera startup settles', async () => {
   const start = Promise.withResolvers<void>()
-  const { runtime, camera, events } = fixture({ start: () => start.promise })
+  const stop = Promise.withResolvers<void>()
+  const { runtime, camera, events } = fixture({
+    start: () => start.promise,
+    stop() {
+      events.push('camera.stop')
+      return stop.promise
+    },
+  })
   const opening = camera.open()
+  await Promise.resolve()
   const closing = runtime.close()
-  start.resolve()
+  const reopening = await camera.open()
+  assert.ok(reopening.ok === false && reopening.error.code === 'context-closed')
+  assert.deepEqual(events, ['touch.stop', 'camera.stop'])
+  stop.resolve()
   const result = await opening
   assert.ok(result.ok === false && result.error.code === 'context-closed')
   await closing
+  start.resolve()
+  await Promise.resolve()
   assert.deepEqual(events, ['touch.stop', 'camera.stop', 'touch.start', 'camera.close'])
 })
 

@@ -458,6 +458,7 @@ test('StackchanRuntimeAudio forwards completion of a standalone WebRadio stop', 
 test('an older WebRadio handle cannot change or stop its replacement', async () => {
   installBareSpecifierPackages()
   const { StackchanRuntimeAudio } = await import('../runtime-audio.js')
+  const replacement = Promise.withResolvers<void>()
   const volumes: number[] = []
   let stops = 0
   const runtime = new StackchanRuntimeAudio({
@@ -466,6 +467,7 @@ test('an older WebRadio handle cannot change or stop its replacement', async () 
       state: 'playing',
       async start({ url }) {
         if (url === 'bad') throw new Error('Connection failed')
+        if (url === 'second') await replacement.promise
       },
       stop() {
         stops++
@@ -479,7 +481,13 @@ test('an older WebRadio handle cannot change or stop its replacement', async () 
   await expectAudioError(radio.open({ url: 'bad' }), 'audio-failed')
   await expectAudioError(radio.open({ url: 'first', sampleRate: 8000 }), 'unsupported')
   const first = unwrap(await radio.open({ url: 'first' }))
-  const second = unwrap(await radio.open({ url: 'second' }))
+  const opening = radio.open({ url: 'second' })
+  first.setVolume(0.3)
+  assert.ok((await first.close()).ok)
+  assert.deepEqual(volumes, [])
+  assert.equal(stops, 0)
+  replacement.resolve()
+  const second = unwrap(await opening)
   first.setVolume(0.1)
   assert.equal((await first.close()).ok, true)
   assert.equal(first.state, 'idle')

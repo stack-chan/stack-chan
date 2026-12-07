@@ -13,9 +13,9 @@ function unwrap(expression) {
   return expression
 }
 
-function propertyCall(expression) {
+function callTarget(expression) {
   const call = unwrap(expression)
-  if (call && ts.isCallExpression(call) && ts.isPropertyAccessExpression(call.expression)) return call.expression
+  if (call && ts.isCallExpression(call)) return call.expression
 }
 
 function member(object, name) {
@@ -49,11 +49,16 @@ export function checkImports(file, text) {
   }
 
   function resolveValue(node) {
+    const seen = new Set()
     node = unwrap(node)
-    if (!node || !ts.isIdentifier(node)) return node
-    const binding = declaration(node)
-    if (binding && ts.isVariableDeclaration(binding)) return unwrap(binding.initializer)
-    return binding
+    while (node && ts.isIdentifier(node)) {
+      const binding = declaration(node)
+      if (!binding || seen.has(binding)) return
+      if (!ts.isVariableDeclaration(binding)) return binding
+      seen.add(binding)
+      node = unwrap(binding.initializer)
+    }
+    return node
   }
 
   function propertyOrigin(base, name) {
@@ -80,7 +85,7 @@ export function checkImports(file, text) {
     if (!node) return
     if (ts.isIdentifier(node)) return bindingOrigin(declaration(node), seen)
     if (ts.isPropertyAccessExpression(node)) return propertyOrigin(origin(node.expression, seen), node.name.text)
-    const target = propertyCall(node)
+    const target = callTarget(node)
     if (!target) return
     const called = origin(target, seen)
     if (called?.path === 'camera.open') return { ...called, path: 'camera.open()' }
@@ -138,25 +143,62 @@ export function checkImports(file, text) {
       const value = origin(expression)
       return value?.path === 'capture().value' && value.capture === capture
     }
-    function releasesFrame(node) {
-      if (ts.isFunctionLike(node)) return false
-      if (ts.isVariableDeclarationList(node) && (node.flags & ts.NodeFlags.Using)
-        && node.declarations.some((binding) => isFrame(binding.initializer))) return true
-      if (ts.isCallExpression(node)) {
-        const target = unwrap(node.expression)
-        if (ts.isPropertyAccessExpression(target) && target.name.text === 'close' && isFrame(target.expression)) {
-          return true
+    function exitsBlock(statement) {
+      if (ts.isFunctionLike(statement)) return false
+      if (ts.isReturnStatement(statement) || ts.isThrowStatement(statement)) return true
+      return ts.forEachChild(statement, exitsBlock)
+    }
+
+    function reachesRelease(call) {
+      let statement = call.parent
+      while (statement && unwrap(statement) === call) statement = statement.parent
+      if (!statement || !ts.isExpressionStatement(statement)) return false
+      const frameStart = node.getStart()
+      while (ts.isBlock(statement.parent) || ts.isSourceFile(statement.parent)) {
+        const block = statement.parent
+        for (const earlier of block.statements) {
+          if (earlier === statement) break
+          if (earlier.end > frameStart && exitsBlock(earlier)) return false
         }
-        if (ts.isElementAccessExpression(target) && ts.isPropertyAccessExpression(target.argumentExpression)
-          && ts.isIdentifier(target.argumentExpression.expression) && target.argumentExpression.expression.text === 'Symbol'
-          && target.argumentExpression.name.text === 'dispose' && isFrame(target.expression)) return true
+        if (block.getStart() <= frameStart && node.end <= block.end) return true
+        const parent = block.parent
+        if (parent && ts.isTryStatement(parent) && parent.finallyBlock === block) {
+          if (parent.getStart() <= frameStart && node.end <= parent.end) return true
+          statement = parent
+        } else {
+          statement = block
+        }
       }
-      return ts.forEachChild(node, releasesFrame)
+      return false
+    }
+
+    function releasesFrame(candidate) {
+      if (ts.isFunctionLike(candidate)) return false
+      if (ts.isReturnStatement(candidate) && isFrame(candidate.expression)) return true
+      if (
+        ts.isVariableDeclarationList(candidate) &&
+        candidate.flags & ts.NodeFlags.Using &&
+        candidate.declarations.some((binding) => isFrame(binding.initializer))
+      )
+        return true
+      if (ts.isCallExpression(candidate)) {
+        const target = unwrap(candidate.expression)
+        const closes = ts.isPropertyAccessExpression(target) && target.name.text === 'close'
+        const disposes =
+          ts.isElementAccessExpression(target) &&
+          ts.isPropertyAccessExpression(target.argumentExpression) &&
+          ts.isIdentifier(target.argumentExpression.expression) &&
+          target.argumentExpression.expression.text === 'Symbol' &&
+          target.argumentExpression.name.text === 'dispose'
+        if ((closes || disposes) && isFrame(target.expression) && reachesRelease(candidate)) return true
+      }
+      return ts.forEachChild(candidate, releasesFrame)
     }
     let scope = capture.parent
     while (scope.parent && !ts.isFunctionLike(scope)) scope = scope.parent
     checkedCaptures.add(capture)
-    if (!releasesFrame(ts.isFunctionLike(scope) ? scope.body : scope)) {
+    const body = ts.isFunctionLike(scope) ? scope.body : scope
+    if (!isFrame(body) && !releasesFrame(body)) {
       diagnose(node, 'release CameraFrame with using frame = ... or frame.close()')
     }
   }
@@ -185,7 +227,7 @@ export function checkImports(file, text) {
       if (node.arguments.length > 0) report(node.arguments[0])
     }
     if (contextParameters.size && ts.isExpressionStatement(node)) {
-      const target = propertyCall(node.expression)
+      const target = callTarget(node.expression)
       if (resourceMethods.has(origin(target)?.path)) {
         diagnose(node, 'check the Result and manage the returned handle')
       }

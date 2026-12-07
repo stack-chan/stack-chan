@@ -162,6 +162,13 @@ export function createScopedContext(base: StackchanContext, siblings?: Lifecycle
         unsubscribe?.()
       })
     }
+  const subscribeInput = <Event>(add: (listener: (event: Event) => void) => () => void) => {
+    const subscribeScoped = subscribe(add)
+    return (listener: (event: Event) => void) =>
+      subscribeScoped((event) => {
+        if (!closed()) listener(event)
+      })
+  }
   const disposable = (handle: Disposable | undefined) => {
     if (!handle) return inactiveDisposable
     const release = handle[Symbol.dispose].bind(handle)
@@ -299,7 +306,7 @@ export function createScopedContext(base: StackchanContext, siblings?: Lifecycle
       Object.fromEntries(
         Object.entries(input.button).map(([key, button]) => [
           key,
-          { subscribe: subscribe(button.subscribe.bind(button)) },
+          { subscribe: subscribeInput(button.subscribe.bind(button)) },
         ]),
       ),
     touchPanel: panel && {
@@ -320,7 +327,7 @@ export function createScopedContext(base: StackchanContext, siblings?: Lifecycle
             detachTouchHandler = undefined
           })
       },
-      subscribe: (listener) => subscribe(panel.subscribe.bind(panel))(listener),
+      subscribe: (listener) => subscribeInput(panel.subscribe.bind(panel))(listener),
       configure: (options) => panel.configure(options),
       start: () => panel.start(),
       stop: () => panel.stop(),
@@ -374,7 +381,16 @@ export function createScopedContext(base: StackchanContext, siblings?: Lifecycle
       get pose() {
         return motion.pose
       },
+      setPose: async (...args) => closed() ?? motion.setPose(...args),
+      setTorque: async (torque) => (torque ? closed() : undefined) ?? motion.setTorque(torque),
       acquireTorque: () => open(() => motion.acquireTorque()),
+      withTemporaryTorque: async (move) => closed() ?? motion.withTemporaryTorque(move),
+      lookAt(position) {
+        if (!closed()) motion.lookAt(position)
+      },
+      lookAway() {
+        if (!closed()) motion.lookAway()
+      },
     },
     get i18n() {
       return base.i18n
@@ -509,6 +525,9 @@ export function createScopedContext(base: StackchanContext, siblings?: Lifecycle
         ),
       },
       pauseFaceMotion: ui.pauseFaceMotion && subscribe(() => ui.pauseFaceMotion!()),
+      showFace() {
+        if (!closed()) ui.showFace()
+      },
       setMain(content, options) {
         if (closed()) return () => {}
         const onClose = typeof options === 'function' ? options : options?.onClose

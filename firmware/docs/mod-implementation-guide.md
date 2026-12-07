@@ -87,7 +87,7 @@ Microcontrollers have very little RAM and only one of each peripheral. Forgettin
 const acquired = await context.motion.acquireTorque()
 if (!acquired.ok) return
 await using motion = acquired.value // Automatically released when leaving this { } block
-await motion.setPose({ yaw: 0.3, pitch: -0.1 }, 0.5)
+await motion.setPose({ position: { x: 0, y: 0, z: 0 }, rotation: { r: 0, p: -0.1, y: 0.3 } }, 0.5)
 ```
 
 With `using` / `await using`, the resource is always returned when leaving the block, even on an early `return` or an exception. Releasing early also detaches it from automatic teardown so it is never closed twice.
@@ -201,7 +201,10 @@ if (!acquired.ok) {
 	return
 }
 await using motion = acquired.value
-const moved = await motion.setPose({ yaw: 0.3, pitch: -0.1 }, 0.5)
+const moved = await motion.setPose(
+	{ position: { x: 0, y: 0, z: 0 }, rotation: { r: 0, p: -0.1, y: 0.3 } },
+	0.5,
+)
 if (!moved.ok) {
 	context.log.warn(`motion failed: ${moved.error.code}`)
 }
@@ -299,6 +302,10 @@ if (!opened.ok) {
 	context.ui.showBalloon(`Start failed: ${opened.error.code}`)
 	return
 }
+context.input.button?.a?.subscribe((event) => {
+	if (event.pressed) ptt.press()
+	else ptt.release()
+})
 ```
 
 For a single-function session, you can also use `await using session = opened.value`. `LiveConversation` follows the same `create` -> `start` pattern.

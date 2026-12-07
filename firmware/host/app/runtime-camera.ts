@@ -22,6 +22,7 @@ export class StackchanRuntimeCamera {
   #touchPanelPaused = false
   #session?: CameraSession
   #closing?: Promise<void>
+  #cancelStart?: () => void
   readonly camera?: ModCameraCapability
 
   constructor(params: RuntimeCameraConstructorParam, isContextClosed = () => false) {
@@ -42,11 +43,21 @@ export class StackchanRuntimeCamera {
     if (closed()) return err({ code: 'context-closed', message: 'Stack-chan context is closed' })
     if (this.#session) return err({ code: 'camera-busy', message: 'Camera already has an open session' })
 
+    let startCanceled = false
+    const canceled = new Promise<void>((resolve) => {
+      this.#cancelStart = () => {
+        startCanceled = true
+        resolve()
+      }
+    })
     const started = Promise.resolve().then(async () => {
       this.#pauseTouchPanel()
       traceMessage('[runtime-camera] start begin\n')
       await device.start(options)
       traceMessage('[runtime-camera] start done\n')
+    })
+    const startup = Promise.race([started, canceled]).finally(() => {
+      this.#cancelStart = undefined
     })
     let closing: AsyncResult<void, ModOperationError> | undefined
     const captures = new Set<ReturnType<CameraSession['capture']>>()
@@ -90,8 +101,10 @@ export class StackchanRuntimeCamera {
       close: () =>
         (closing ??= (async () => {
           try {
-            await started
-            await Promise.all([...captures])
+            if (!startCanceled) {
+              await startup
+              await Promise.all([...captures])
+            }
             traceMessage('[runtime-camera] stop begin\n')
             await device.stop()
             traceMessage('[runtime-camera] stop camera done\n')
@@ -110,7 +123,7 @@ export class StackchanRuntimeCamera {
     }
     this.#session = session
     try {
-      await started
+      await startup
     } catch (cause) {
       await session.close()
       return cameraFailure(cause)
@@ -122,16 +135,22 @@ export class StackchanRuntimeCamera {
     return ok(session)
   }
 
+  cancelPendingStart(): void {
+    if (this.#cancelStart) void this.close().catch(() => {})
+  }
+
   close(): Promise<void> {
-    return (this.#closing ??= Promise.resolve().then(async () => {
+    this.#closing ??= Promise.resolve().then(async () => {
       try {
+        this.#cancelStart?.()
         const result = await this.#session?.close()
         if (result?.ok === false) throw new Error(result.error.message)
       } finally {
         await this.#device?.close?.()
         traceMessage('[runtime-camera] close done\n')
       }
-    }))
+    })
+    return this.#closing
   }
 
   #pauseTouchPanel(): void {

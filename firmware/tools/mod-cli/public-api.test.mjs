@@ -10,6 +10,7 @@ test('mini-app create detects outer context in methods, inline callbacks, and lo
     'ctx.ui.miniApps.register({ create({ context }) { ctx.log.info("captured") } })',
     'ctx.ui.miniApps.register(({ context }) => ({ ctx }))',
     'const app = { create: () => ctx.ui }; ctx.ui.miniApps.register(app)',
+    'const app = { create() { return ctx.ui } }; const alias = app; const next = alias; ctx.ui.miniApps.register(next)',
   ]) {
     assert.deepEqual(check(`defineMod({
       setup(ctx) {
@@ -67,6 +68,10 @@ test('bare high-risk context calls report ignored Results, including bare await'
 test('resource calls through aliases and destructured MOD or mini-app capabilities report ignored Results', () => {
   for (const body of [
     'const cam = ctx.camera; await cam.open()',
+    'const { acquireTorque } = ctx.motion; await acquireTorque()',
+    'const { open: start } = ctx.audio.media; await start()',
+    'const { record } = ctx.audio; await record()',
+    'const { create } = ctx.scene; create()',
     'const { motion } = ctx; await motion.acquireTorque()',
     'const { audio: { media: player } } = ctx; await player.open()',
     'ctx.ui.miniApps.register({ async create({ context: app }) { await app.motion.acquireTorque() } })',
@@ -119,7 +124,11 @@ test('capture accepts async or sync using, explicit release, and unused failure 
     'await using frame = captured.value; render(frame)',
     'const frame = captured.value; try { render(frame) } finally { frame.close() }',
     'const frame = captured.value; frame[Symbol.dispose]()',
+    'const frame = captured.value; (frame.close())',
     'const frame = captured.value; const alias = frame; alias.close()',
+    'return captured.value',
+    'const frame = captured.value; return frame',
+    'const frame = captured.value; try { return render(frame) } finally { frame.close() }',
     'captured.value?.close?.()',
     'captured.value[Symbol.dispose]()',
     'const { value: frame } = captured; frame.close()',
@@ -140,4 +149,33 @@ test('all nine bundled examples pass the public API checks', () => {
       assert.deepEqual(checkImports(`${name}/${file}`, readFileSync(new URL(file, dir), 'utf8')), [])
     }
   }
+})
+
+test('an early exit can bypass explicit camera frame release', () => {
+  for (const exit of ['return', 'throw new Error()']) {
+    assert.match(check(camera(`const frame = captured.value; if (skip) ${exit}; frame.close()`))[0], releaseDiagnostic)
+  }
+  assert.match(
+    check(camera('const frame = captured.value; if (skip) return; frame[Symbol.dispose]()'))[0],
+    releaseDiagnostic,
+  )
+})
+
+test('camera frame tracing follows destructured open and capture methods', () => {
+  assert.match(
+    check(
+      setup(`
+    const { open } = ctx.camera
+    const opened = await open()
+    const { capture: take } = opened.value
+    const captured = await take()
+    render(captured.value)
+  `),
+    )[0],
+    releaseDiagnostic,
+  )
+})
+
+test('mini-app definition alias cycles terminate without a diagnostic', () => {
+  assert.deepEqual(check(setup('const first = second; const second = first; ctx.ui.miniApps.register(second)')), [])
 })

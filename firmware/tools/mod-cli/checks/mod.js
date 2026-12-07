@@ -261,7 +261,7 @@ async function miniTest(host) {
     await pause(54)
     assert(v.main === v.faceMain, 'counter close did not return to the face')
     touch(first)
-    assert(first.string.includes('Counter: 1'), 'disposed counter continued receiving inputs')
+    assert(first.string.includes('Counter: 1'), 'counter continued accepting input after its scope closed')
     await launch()
     touch(back)
     await pause(54)

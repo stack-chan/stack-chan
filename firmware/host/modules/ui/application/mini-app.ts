@@ -2,23 +2,20 @@ import type { Container as PiuContainer } from 'piu/MC'
 
 export const MINI_APP_BAR_HEIGHT = 44
 
+export type MiniAppScope = Readonly<{ own(cleanup: () => void): void }>
+
 export type MiniAppContext = Readonly<{
   width: number
   height: number
   close(): void
-  trackResource?(cleanup: () => void): void
-}>
-
-export type MiniAppInstance = Readonly<{
-  content: PiuContainer
-  dispose?(): void
+  scope: MiniAppScope
 }>
 
 export type MiniAppDefinition = Readonly<{
   id: string
   title: string
   icon?: 'play'
-  create(context: MiniAppContext): PiuContainer | MiniAppInstance
+  create(context: MiniAppContext): PiuContainer
 }>
 
 export type RegisteredMiniApp = Readonly<Pick<MiniAppDefinition, 'id' | 'title' | 'icon'>>

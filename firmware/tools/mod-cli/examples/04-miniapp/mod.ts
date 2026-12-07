@@ -1,7 +1,7 @@
 import { defineMod } from 'mod-kit'
 import { Behavior, Container, Label, Skin, Style } from 'piu/MC'
 import type { Content } from 'piu/MC'
-import type { MiniAppContext, MiniAppDefinition, MiniAppInstance } from 'mini-app'
+import type { MiniAppContext, MiniAppDefinition } from 'mini-app'
 
 type CounterState = { count: number; disposed: boolean }
 type CounterBehaviorData = { state: CounterState; render: (count: number) => void }
@@ -42,8 +42,11 @@ class CloseBehavior extends Behavior {
   }
 }
 
-function createCounter({ width, height, close }: MiniAppContext): MiniAppInstance {
+function createCounter({ width, height, close, scope }: MiniAppContext): Container {
   const state: CounterState = { count: 0, disposed: false }
+  scope.own(() => {
+    state.disposed = true
+  })
   const launch = ++launches
   const title = new Label(null, {
     left: 0,
@@ -80,7 +83,7 @@ function createCounter({ width, height, close }: MiniAppContext): MiniAppInstanc
     string: 'Close mini app',
     Behavior: CloseBehavior,
   })
-  const content = new Container(null, {
+  return new Container(null, {
     left: 0,
     top: 0,
     width,
@@ -88,15 +91,6 @@ function createCounter({ width, height, close }: MiniAppContext): MiniAppInstanc
     skin: background,
     contents: [title, counter, closeButton],
   })
-  let disposed = false
-  return {
-    content,
-    dispose() {
-      if (disposed) return
-      disposed = true
-      state.disposed = true
-    },
-  }
 }
 
 export const counterApp: MiniAppDefinition = {

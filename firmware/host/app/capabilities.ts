@@ -56,8 +56,8 @@ export type { I18nCapability } from 'localization'
 export type {
   MiniAppContext,
   MiniAppDefinition,
-  MiniAppInstance,
   MiniAppRegistryCapability,
+  MiniAppScope,
 } from 'mini-app'
 export type { DrawerButtonViewSpec, DrawerOption }
 

@@ -13,7 +13,6 @@ import {
   MINI_APP_BAR_HEIGHT,
   type MiniAppContext,
   type MiniAppDefinition,
-  type MiniAppInstance,
   MiniAppRegistry,
   type MiniAppRegistryCapability,
 } from 'mini-app'
@@ -45,7 +44,6 @@ type ActiveMainScreen = {
 type ActiveMiniApp = {
   definition: MiniAppDefinition
   content: PiuContainer
-  dispose?: () => void
   revokeResources: () => void
   sessionId: number
 }
@@ -57,12 +55,6 @@ type MiniAppContentBehavior = {
 type AppBarBehavior = {
   onAppBarMode?: (content: PiuContent, mode: AppBarMode) => void
   onMiniAppAvailability?: (content: PiuContent, available: boolean) => void
-}
-
-function unwrapMiniAppInstance(created: PiuContainer | MiniAppInstance): MiniAppInstance {
-  if (created instanceof Container) return { content: created }
-  if (created && created.content instanceof Container) return created
-  throw new TypeError('mini app create must return a Piu Container or MiniAppInstance')
 }
 
 export class AppController extends Behavior {
@@ -161,7 +153,7 @@ export class AppController extends Behavior {
     if (this.#activeMiniApp) {
       const miniApp = this.#activeMiniApp
       this.#activeMiniApp = null
-      this.#disposeMiniAppContent(miniApp.content, miniApp.dispose, miniApp.revokeResources)
+      this.#disposeMiniAppContent(miniApp.content, miniApp.revokeResources)
     }
     const isFace = active.content === this.#viewBehavior?.faceMain
     if (!isFace) this.#activeMainScreen = active
@@ -240,13 +232,12 @@ export class AppController extends Behavior {
       cleanups.length = 0
     }
 
-    let instance: MiniAppInstance | null = null
-    let dispose: (() => void) | undefined
+    let content: PiuContainer | null = null
     try {
       const context: MiniAppContext = Object.freeze({
         width: app.width || 320,
         height: Math.max(0, (app.height || 240) - MINI_APP_BAR_HEIGHT),
-        trackResource,
+        scope: Object.freeze({ own: trackResource }),
         close: () => {
           if (activeSessionId === 0) {
             closeRequested = true
@@ -257,20 +248,20 @@ export class AppController extends Behavior {
           })
         },
       })
-      instance = unwrapMiniAppInstance(definition.create(context))
-      dispose = instance.dispose?.bind(instance)
+      const created = definition.create(context)
+      if (!(created instanceof Container)) throw new TypeError('mini app create must return a Piu Container')
+      content = created
       if (closeRequested) {
-        this.#disposeMiniAppContent(instance.content, dispose, revokeResources)
+        this.#disposeMiniAppContent(content, revokeResources)
         this.#showFace()
         return true
       }
-      const viewport = createMiniAppViewport(instance.content)
+      const viewport = createMiniAppViewport(content)
       const sessionId = this.#screens.enterMiniApp(definition.id, definition.title)
       activeSessionId = sessionId
       this.#activeMiniApp = {
         definition,
-        content: instance.content,
-        dispose,
+        content,
         revokeResources,
         sessionId,
       }
@@ -283,7 +274,7 @@ export class AppController extends Behavior {
       return true
     } catch (error) {
       trace(`[MiniApp] launch failed id=${id} error=${String(error)}\n`)
-      this.#disposeMiniAppContent(instance?.content ?? null, dispose, revokeResources)
+      this.#disposeMiniAppContent(content, revokeResources)
       this.#activeMiniApp = null
       this.#renderMiniAppLauncher()
       return false
@@ -305,7 +296,7 @@ export class AppController extends Behavior {
     this.#viewBehavior?.showFace?.()
     this.#setAppBarMode({ kind: 'face' })
     this.#screens.exitMiniApp(active.sessionId)
-    this.#disposeMiniAppContent(active.content, active.dispose, active.revokeResources)
+    this.#disposeMiniAppContent(active.content, active.revokeResources)
   }
 
   setDrawerButtons(buttons: DrawerButtonViewSpec[]): void {
@@ -450,7 +441,7 @@ export class AppController extends Behavior {
     this.#disposeMiniAppContent(active.content, active.onClose)
   }
 
-  #disposeMiniAppContent(content: PiuContainer | null, dispose?: () => void, revokeResources?: () => void): void {
+  #disposeMiniAppContent(content: PiuContainer | null, cleanup?: () => void): void {
     if (content) {
       try {
         ;(content.behavior as MiniAppContentBehavior | undefined)?.onDispose?.(content)
@@ -459,11 +450,10 @@ export class AppController extends Behavior {
       }
     }
     try {
-      dispose?.()
+      cleanup?.()
     } catch (error) {
-      trace(`[MiniApp] dispose failed error=${String(error)}\n`)
+      trace(`[MiniApp] screen cleanup failed error=${String(error)}\n`)
     }
-    revokeResources?.()
   }
 }
 

@@ -44,8 +44,19 @@ const model = {
     }
   },
 }
-const view = createPodcastView(model, { width: 320, height: 196 }, i18n)
-const app = new Application(null, { displayListLength: 4096, contents: [view.content] })
+let cleanup
+const miniContext = {
+  width: 320,
+  height: 196,
+  close() {},
+  scope: {
+    own(callback) {
+      cleanup = callback
+    },
+  },
+}
+const view = createPodcastView(model, miniContext, i18n)
+const app = new Application(null, { displayListLength: 4096, contents: [view] })
 const pixels = new DataView(output.buffer)
 const sample = (x, y) => pixels.getUint16((y * 320 + x) * 2)
 const context = screen.context
@@ -58,12 +69,12 @@ assert(sample(18, 40) !== before, 'arrival invalidates and redraws the artwork r
 assert((sample(18, 40) & 0xf800) > 0xf000, 'Piu emits red pixels from decoded JPEG')
 assert((sample(58, 40) & 0x001f) > 28, 'Piu emits blue pixels from decoded JPEG')
 // Reopening must draw the already loaded thumbnail too.
-view.dispose()
+cleanup()
 app.empty()
-const reopened = createPodcastView(model, { width: 320, height: 196 }, i18n)
-app.add(reopened.content)
+const reopened = createPodcastView(model, miniContext, i18n)
+app.add(reopened)
 context.onIdle()
 assert((sample(18, 40) & 0xf800) > 0xf000, 'reopening renders the retained image')
-reopened.dispose()
+cleanup()
 app.empty()
 globalThis.screen = simulatorScreen

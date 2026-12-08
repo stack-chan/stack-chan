@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
-import test from 'node:test'
+import { cpSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, relative, sep } from 'node:path'
+import test, { after } from 'node:test'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
 import { isXsArchive, xsArchiveVersion } from '../editor/mod-builder.mjs'
 import { checkModHostApi } from '../editor/mod-host-api.mjs'
@@ -15,9 +18,15 @@ import { parseVisualProject } from '../editor/project-format.mjs'
 import { analyzeWorkspace } from '../editor/project-validator.mjs'
 import { loadModCatalog, parseModDefinition, validatePackagePath } from './mod-definition.mjs'
 
-import { gallerySources } from '../../firmware/mods/examples/media_player/sync-gallery.mjs'
+import { gallerySourceFiles, stageGallerySamples } from '../scripts/gallery-samples.mjs'
 
-const catalogUrl = new URL('./catalog.json', import.meta.url)
+const fixture = mkdtempSync(join(tmpdir(), 'stackchan-gallery-'))
+after(() => rmSync(fixture, { recursive: true, force: true }))
+const samples = join(fixture, 'mod-gallery/samples')
+stageGallerySamples(samples)
+cpSync(new URL('./catalog.json', import.meta.url), join(fixture, 'mod-gallery/catalog.json'))
+cpSync(new URL('../simulator/samples/', import.meta.url), join(fixture, 'simulator/samples'), { recursive: true })
+const catalogUrl = pathToFileURL(join(fixture, 'mod-gallery/catalog.json'))
 
 async function fileFetch(url) {
   try {
@@ -78,87 +87,35 @@ test('テキストMODの成果物は既存の実行互換性を維持する', as
   }
 })
 
-test('MediaPipe GalleryパッケージはFirmwareサンプルと同じ実行ソースを公開する', () => {
-  const firmware = new URL('../../firmware/mods/examples/mediapipe_ble/', import.meta.url)
-  const gallery = new URL('./samples/mediapipe-ble/mod/', import.meta.url)
-  for (const filename of ['manifest.json', 'mod.js', 'tracking-message.js', 'tracking-receiver.js']) {
-    assert.equal(
-      readFileSync(new URL(filename, gallery), 'utf8'),
-      readFileSync(new URL(filename, firmware), 'utf8'),
-      `${filename} should not drift between the firmware example and gallery package`
-    )
-  }
-})
+test('gallery sources are staged deterministically from firmware', () => {
+  const second = join(fixture, 'second-build')
+  stageGallerySamples(second)
+  const listFiles = (root) =>
+    readdirSync(root, { recursive: true, withFileTypes: true })
+      .filter((entry) => entry.isFile())
+      .map((entry) => relative(root, join(entry.parentPath, entry.name)).split(sep).join('/'))
+      .sort()
 
-test('MCP GalleryパッケージはFirmwareサンプルと同じ実行ソースを公開する', () => {
-  const firmware = new URL('../../firmware/mods/examples/mcp/', import.meta.url)
-  const gallery = new URL('./samples/mcp/mod/', import.meta.url)
-  for (const filename of ['manifest.json', 'mod.js']) {
-    assert.equal(
-      readFileSync(new URL(filename, gallery), 'utf8'),
-      readFileSync(new URL(filename, firmware), 'utf8'),
-      `${filename} should not drift between the firmware example and gallery package`
-    )
+  const stagedFiles = listFiles(samples)
+  assert.deepEqual(listFiles(second), stagedFiles)
+  for (const path of stagedFiles) {
+    assert.deepEqual(readFileSync(join(samples, path)), readFileSync(join(second, path)), path)
   }
-})
 
-test('Dock Bridge GalleryパッケージはFirmwareサンプルと同じ実行ソースを公開する', () => {
-  const firmware = new URL('../../firmware/mods/examples/dock_bridge/', import.meta.url)
-  const gallery = new URL('./samples/codex-voice/mod/', import.meta.url)
-  for (const filename of ['manifest.json', 'mod.js']) {
-    assert.equal(
-      readFileSync(new URL(filename, gallery), 'utf8'),
-      readFileSync(new URL(filename, firmware), 'utf8'),
-      `${filename} should not drift between the firmware example and gallery package`
-    )
+  const checkedInFiles = listFiles(fileURLToPath(new URL('./samples', import.meta.url)))
+  assert.deepEqual(
+    checkedInFiles.filter((path) => path.includes('/mod/') || path.includes('/miniapp/')),
+    []
+  )
+  for (const [path, source] of gallerySourceFiles()) {
+    assert.deepEqual(readFileSync(join(samples, path)), readFileSync(source), path)
+    assert.ok(!checkedInFiles.includes(path), path)
   }
-})
 
-test('Stack-chanミニゲーム集GalleryパッケージはFirmwareサンプルと同じ実行ソースを公開する', () => {
-  const firmware = new URL('../../firmware/mods/examples/stackchan_minigames/', import.meta.url)
-  const gallery = new URL('./samples/stackchan-minigames/miniapp/', import.meta.url)
-  for (const filename of [
-    'manifest.json',
-    'miniapp.ts',
-    'README.md',
-    'README_ja.md',
-    'LICENSE.mouse-follower',
-    'assets/stack-chan.png',
-    'assets/player-left.png',
-    'assets/player-center.png',
-    'assets/player-right.png',
-    'assets/screw.png',
-    'assets/m5stack.png',
-    'assets/bubble.png',
-    'assets/bomb.png',
-    'assets/miss.png',
-  ]) {
-    assert.deepEqual(
-      readFileSync(new URL(filename, gallery)),
-      readFileSync(new URL(filename, firmware)),
-      `${filename} should not drift between the firmware example and gallery package`
-    )
-  }
-})
-
-test('UI Playground GalleryパッケージはFirmwareサンプルと同じ実行ソースを公開する', () => {
-  const firmware = new URL('../../firmware/mods/examples/stackchan_minigames/mini_app_ui_sample/', import.meta.url)
-  const gallery = new URL('./samples/ui-playground/miniapp/', import.meta.url)
-  for (const filename of ['manifest.json', 'miniapp.ts']) {
-    assert.equal(
-      readFileSync(new URL(filename, gallery), 'utf8'),
-      readFileSync(new URL(filename, firmware), 'utf8'),
-      `${filename} should not drift between the firmware example and gallery package`
-    )
-  }
-})
-
-test('Media Player Gallery exposes the same shared Podcast and Radio sources as the firmware', () => {
-  const firmware = new URL('../../firmware/mods/examples/', import.meta.url)
-  const gallery = new URL('./samples/media-player/mod/', import.meta.url)
-  for (const file of gallerySources()) {
-    assert.deepEqual(readFileSync(new URL(file, gallery)), readFileSync(new URL(file, firmware)), file)
-  }
+  const playgroundUrl = new URL('samples/ui-playground/stackchan-mod.json', catalogUrl)
+  const playground = parseModDefinition(JSON.parse(readFileSync(playgroundUrl, 'utf8')))
+  assert.doesNotThrow(() => readFileSync(new URL(playground.source.path, playgroundUrl)))
+  assert.doesNotThrow(() => readFileSync(new URL(playground.source.entrypoint, playgroundUrl)))
 })
 
 test('published media sessions require the declared host API before Gallery installation', async () => {

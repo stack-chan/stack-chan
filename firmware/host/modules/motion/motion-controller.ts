@@ -205,6 +205,7 @@ export class MotionController {
         }
         if (this.#temporaryMotion !== owner) return
         this.#temporaryMotion = undefined
+        if (releaseError != null && driver === this.#driver) this.#torqueRequested = false
         callback(releaseError ?? motionError)
         for (const { enable, notify } of callbacks) {
           const notEnabled = enable && !appliedTorque ? new MotionTorqueCanceled('Torque enable canceled') : undefined

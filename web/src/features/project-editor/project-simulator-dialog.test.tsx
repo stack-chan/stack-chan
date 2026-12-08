@@ -25,6 +25,7 @@ const simulatorController = {
   clearMod: vi.fn(async () => {}),
   connectCamera: vi.fn(async () => {}),
   pushButton: vi.fn(),
+  pushGesture: vi.fn(),
 }
 
 describe('ProjectSimulatorDialog', () => {
@@ -55,6 +56,11 @@ describe('ProjectSimulatorDialog', () => {
         persistence: 'session',
       })
     )
+
+    await user.click(screen.getByRole('button', { name: '本体をゆさぶる' }))
+    await user.click(screen.getByRole('button', { name: '頭にタッチ' }))
+    await user.click(screen.getByRole('button', { name: '頭をなでる' }))
+    expect(simulatorController.pushGesture.mock.calls).toEqual([['shake'], ['head-tap'], ['head-pet']])
 
     await user.click(screen.getByRole('button', { name: '閉じる' }))
     expect(onOpenChange).toHaveBeenCalledWith(false)

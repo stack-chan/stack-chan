@@ -10,6 +10,7 @@ import {
   createHostAudioInBridge,
   createHostAudioOutBridge,
   createHostButtonBridge,
+  createHostGestureBridge,
   createHostCameraBridge,
   createHostDriverBridge,
   installModArchiveIntoWasm,
@@ -354,12 +355,13 @@ class StackchanScene {
   }
 }
 
-class WasmView {
+export class WasmView {
   constructor({
     scene,
     screen,
     modStorage,
     hostBridge,
+    clearGestures,
     runtimeBaseUrl,
     onStatus = () => {},
     onTrace = () => {},
@@ -370,6 +372,7 @@ class WasmView {
     this.scene = scene
     this.screen = screen
     this.modStorage = modStorage
+    this.clearGestures = clearGestures
     this.runtimeBaseUrl = runtimeBaseUrl
     this.onStatus = onStatus
     this.onTrace = onTrace
@@ -574,6 +577,7 @@ class WasmView {
   }
 
   launch(archive) {
+    this.clearGestures()
     console.log('[bridge] launch', {
       width: this.screen.width,
       height: this.screen.height,
@@ -590,6 +594,7 @@ class WasmView {
       throw new Error('WASM is not ready')
     }
     console.log('[bridge] restart simulator')
+    this.clearGestures()
     this.fxMainQuit?.()
     this.interval = 0
     this.when = 0
@@ -768,6 +773,7 @@ export class SimulatorEngine {
     this.onError = onError
     this.modStorage = modStorage
     this.buttonBridge = createHostButtonBridge({ logger: (message) => this.onTrace(message) })
+    this.gestureBridge = createHostGestureBridge()
     this.audioOutBridge = createHostAudioOutBridge()
     this.audioInBridge = createHostAudioInBridge()
     this.cameraBridge = createHostCameraBridge()
@@ -778,6 +784,7 @@ export class SimulatorEngine {
     })
     this.hostBridge = {
       Button: this.buttonBridge.Button,
+      Gestures: this.gestureBridge.Gestures,
       AudioOut: this.audioOutBridge,
       AudioIn: this.audioInBridge,
       Camera: this.cameraBridge,
@@ -788,6 +795,7 @@ export class SimulatorEngine {
       screen,
       modStorage: this.modStorage,
       hostBridge: this.hostBridge,
+      clearGestures: this.gestureBridge.clear,
       runtimeBaseUrl,
       onStatus,
       onTrace,
@@ -871,10 +879,15 @@ export class SimulatorEngine {
     this.buttonBridge.push(name)
   }
 
+  pushGesture(name) {
+    if (!this.disposed) this.gestureBridge.push(name)
+  }
+
   dispose() {
     if (this.disposed) return
     this.disposed = true
     if (this.animationFrame) window.cancelAnimationFrame(this.animationFrame)
+    this.gestureBridge.clear()
     this.unbindViewport?.()
     this.wasmView.dispose()
     this.scene.dispose()

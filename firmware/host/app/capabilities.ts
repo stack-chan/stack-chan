@@ -193,7 +193,7 @@ export type InputCapability = {
   /** Present only when the target platform exposes a top touch-panel driver as `config.TouchPanel`. */
   touchPanel?: Pick<TouchPanel, keyof TouchPanel>
   /** Present only when the target platform exposes an IMU through the device sensor environment. */
-  imu?: IMU
+  imu?: Pick<IMU, keyof IMU>
 }
 
 export type LightingCapability = {

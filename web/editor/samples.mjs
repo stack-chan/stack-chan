@@ -1,6 +1,24 @@
 const text = (value) => ({ shadow: { type: 'text', fields: { TEXT: value } } })
 const variable = (id, name) => ({ id, name, type: '' })
 
+function preset(id, title, description, ...blocks) {
+  return {
+    id,
+    title,
+    description,
+    workspace: {
+      blocks: {
+        languageVersion: 0,
+        blocks: blocks.map((block, index) => ({ id: `${id}-${index}`, x: 24, y: 24 + index * 150, ...block })),
+      },
+    },
+  }
+}
+
+const command = (name, options = {}) => ({ type: `stackchan_${name}`, ...options })
+const event = (name, block, fields) => command(name, { fields, inputs: { DO: { block } } })
+const button = (name, block) => event('on_button', block, { BUTTON: name })
+
 export const VISUAL_SAMPLES = Object.freeze([
   {
     id: 'hello',
@@ -209,6 +227,19 @@ export const VISUAL_SAMPLES = Object.freeze([
       },
     },
   },
+  preset('scene', '表情シーン', 'Aボタンで短い笑顔のシーンを再生します。',
+    button('a', command('play_scene', { fields: { EMOTION: 'HAPPY' } }))),
+  preset('web-radio', 'ウェブラジオ', 'Aボタンでラジオを再生し、Bボタンで止めます。Wi-Fi接続が必要です。',
+    button('a', command('play_radio', { inputs: { URL: text('http://ice2.somafm.com/groovesalad-128-mp3') } })),
+    button('b', command('stop_audio'))),
+  preset('local-peer', '近くのｽﾀｯｸﾁｬﾝと通信', '2台でこのMODを起動します。Aボタンでメッセージを送り、受信した側が笑顔になります。',
+    event('on_peer', command('set_emotion', { fields: { EMOTION: 'HAPPY' } })),
+    button('a', command('send_peer_text', { inputs: { TEXT: text('こんにちは!') } }))),
+  preset('camera', 'カメラで撮影', 'Aボタンで写真を撮り、画像サイズをログに表示します。',
+    button('a', command('capture_frame'))),
+  preset('conversation', 'USB音声会話', 'USB音声会話に接続して、Aボタンで会話をはじめ、Bボタンで止めます。',
+    button('a', command('start_conversation')),
+    button('b', command('stop_conversation'))),
 ])
 
 export function sampleById(id) {

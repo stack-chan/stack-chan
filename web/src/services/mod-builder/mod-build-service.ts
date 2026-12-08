@@ -1,5 +1,6 @@
 import { isXsArchive, manifestForProjectAssets, xsArchiveVersion } from '../../../editor/mod-builder.mjs'
 import { assetBytes } from '../../../editor/project-format.mjs'
+import { flattenWorkspace } from '../../../editor/project-validator.mjs'
 
 import { type ProjectAsset, type VisualProject } from '@/features/project-editor/project-types'
 import { type ModBuildWorkerRequest, type ModBuildWorkerResponse } from '@/services/mod-builder/mod-build-protocol'
@@ -53,6 +54,7 @@ export async function buildVisualProjectMod({
 }): Promise<ModBuildResult> {
   const startedAt = performance.now()
   const embeddedAssets = project.settings.embedAssets ? project.assets : []
+  const usbAudio = flattenWorkspace(project.workspace).some((block) => block.type === 'stackchan_start_conversation')
   const files = embeddedAssets.map((asset: ProjectAsset) => {
     const bytes = Uint8Array.from(assetBytes(asset))
     return {
@@ -65,7 +67,7 @@ export async function buildVisualProjectMod({
       type: 'build',
       modJs: source,
       name: project.name,
-      manifest: manifestForProjectAssets(embeddedAssets),
+      manifest: manifestForProjectAssets(embeddedAssets, { usbAudio }),
       files,
     },
     onLog

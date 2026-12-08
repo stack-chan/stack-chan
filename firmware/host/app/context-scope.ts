@@ -360,6 +360,51 @@ export function createScopedContext(
   const conversation = base.conversation
   const connectivity = base.connectivity
   const panel = input?.touchPanel
+  const imu = input?.imu
+  type ImuListener = NonNullable<NonNullable<InputCapability['imu']>['onEvent']>
+  let imuHandler: ImuListener | undefined
+  const imuListeners = new Set<ImuListener>()
+  let releaseImu: (() => void) | undefined
+  let imuEnabled = true
+  let imuStarted = false
+  const updateImu = () => {
+    if (!imu || closed() || !imuEnabled || !(imuStarted || imuHandler || imuListeners.size)) {
+      releaseImu?.()
+      releaseImu = undefined
+      return
+    }
+    releaseImu ??= imu.subscribe((event) => {
+      if (closed() || !imuEnabled) return
+      const listeners = Array.from(imuListeners)
+      if (imuHandler) {
+        try {
+          imuHandler(event)
+        } catch (error) {
+          trace(`[IMU] listener error ${error instanceof Error ? error.message : String(error)}\n`)
+        }
+      }
+      for (const listener of listeners) {
+        if (closed() || !imuEnabled) break
+        if (!imuListeners.has(listener)) continue
+        try {
+          listener(event)
+        } catch (error) {
+          trace(`[IMU] listener error ${error instanceof Error ? error.message : String(error)}\n`)
+        }
+      }
+    })
+  }
+  const stopImu = () => {
+    imuEnabled = false
+    imuStarted = false
+    updateImu()
+  }
+  const closeImu = () => {
+    imuHandler = undefined
+    imuListeners.clear()
+    stopImu()
+  }
+  if (imu) register(closeImu)
   let clearTouchHandler: (() => void) | undefined
   let touchHandler: NonNullable<InputCapability['touchPanel']>['onEvent']
   const touchSubscriptions = new Set<() => void>()
@@ -420,8 +465,35 @@ export function createScopedContext(
     get touch() {
       return input.touch
     },
-    get imu() {
-      return input.imu
+    imu: imu && {
+      get onEvent() {
+        return imuHandler
+      },
+      set onEvent(listener) {
+        if (closed()) return
+        imuHandler = listener
+        if (listener) imuEnabled = true
+        updateImu()
+      },
+      subscribe(listener) {
+        if (closed()) return () => {}
+        const subscription: ImuListener = (event) => listener(event)
+        imuListeners.add(subscription)
+        imuEnabled = true
+        updateImu()
+        return () => {
+          imuListeners.delete(subscription)
+          updateImu()
+        }
+      },
+      start() {
+        if (closed()) return
+        imuEnabled = true
+        imuStarted = true
+        updateImu()
+      },
+      stop: stopImu,
+      close: closeImu,
     },
     button:
       input.button &&

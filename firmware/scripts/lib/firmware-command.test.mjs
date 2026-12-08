@@ -146,7 +146,7 @@ process.exit(Number(process.env.STACKCHAN_TEST_MCPACK_STATUS))
   }
 })
 
-test('firmware wrapper prepares CoreS3 dependencies once before the requested command', () => {
+test('CoreS3 host commands pass the selected version overlay after the board manifest', () => {
   for (const command of ['build', 'flash', 'deploy', 'debug']) {
     const fixture = createFirmwareWrapperFixture()
     try {
@@ -154,7 +154,14 @@ test('firmware wrapper prepares CoreS3 dependencies once before the requested co
       assert.equal(count(result.stdout, 'prepared IDF dependencies:'), 1)
       const invocations = readInvocations(fixture.commandLog)
       assert.equal(invocations.length, 1)
-      assertMainCommand(invocations[0], command, fixture.normalManifest)
+      assertMainCommand(invocations[0], command)
+      const manifest = invocations[0].at(-1)
+      assert.equal(path.dirname(manifest), path.dirname(fixture.normalManifest))
+      assert.equal(existsSync(manifest), false, 'remove the transient wrapper')
+      const resolved = JSON.parse(readFileSync(`${fixture.commandLog}.config`, 'utf8'))
+      assert.equal(resolved.application, fixture.normalManifest)
+      assert.match(resolved.defaults, /^CONFIG_APP_PROJECT_VER="8\.3\.1\+stackchan\.\d+"$/m)
+      assert.equal(resolved.partitions, '# test partition table\n')
     } finally {
       rmSync(fixture.root, { recursive: true, force: true })
     }
@@ -547,6 +554,14 @@ const path = require('node:path')
 
 const args = process.argv.slice(2)
 appendFileSync(process.env.STACKCHAN_TEST_COMMAND_LOG, JSON.stringify(args) + '\\n')
+const { include } = JSON.parse(readFileSync(args.at(-1), 'utf8'))
+if (Array.isArray(include)) {
+  const directory = JSON.parse(readFileSync(include.at(-1), 'utf8')).build.SDKCONFIGPATH
+  const defaults = readFileSync(path.join(directory, 'sdkconfig.defaults'), 'utf8')
+  const partitions = readFileSync(path.join(directory, 'partitions.csv'), 'utf8')
+  require('node:fs').writeFileSync(process.env.STACKCHAN_TEST_COMMAND_LOG + '.config',
+    JSON.stringify({ application: include[0], defaults, partitions }))
+}
 const outputIndex = args.indexOf('-o')
 const outputDirectory = args[outputIndex + 1]
 const idfManifest = path.join(
@@ -628,9 +643,8 @@ function readInvocations(commandLog) {
     .map((line) => JSON.parse(line))
 }
 
-function assertMainCommand(invocation, command, manifestPath) {
+function assertMainCommand(invocation, command) {
   assert.equal(invocation[invocation.indexOf('-p') + 1], 'esp32:./host/platforms/m5stackchan_cores3')
-  assert.equal(invocation.at(-1), manifestPath)
   if (command === 'build' || command === 'deploy') {
     assert.equal(invocation[invocation.indexOf('-t') + 1], command)
   } else {

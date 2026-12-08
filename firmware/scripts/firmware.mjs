@@ -59,6 +59,7 @@ const platform = `esp32:${device.platform}`
 const manifest = readOption(rawArgs, 'manifest') ?? process.env.STACKCHAN_MANIFEST ?? device.manifest
 let toolManifest = manifest
 let expectedDescriptorVersion
+let sdkconfigDirectory
 const dryRun = process.env.STACKCHAN_DRY_RUN === '1'
 const { mode: buildMode, args: buildModeArgs } = readBuildConfiguration(rawArgs, command)
 const outputArgs = moddableOutputArguments()
@@ -118,7 +119,8 @@ if (!dryRun && deviceName === 'm5stackchan_cores3' && command !== 'mod' && comma
       realtime,
       manifestPath: manifest,
     })
-    subprocessEnvironment = { ...subprocessEnvironment, SDKCONFIGPATH: versionSdkconfig.directory }
+    sdkconfigDirectory = versionSdkconfig.directory
+    subprocessEnvironment = { ...subprocessEnvironment, SDKCONFIGPATH: sdkconfigDirectory }
     if (versionSdkconfig.wakewordUi) expectedDescriptorVersion = versionSdkconfig.version
   } catch (error) {
     console.error(`[stack-chan] CoreS3 firmware version could not be prepared: ${error.message}`)
@@ -142,22 +144,24 @@ if (!dryRun && device.sdkconfigTarget && ['build', 'flash', 'deploy', 'debug'].i
       ),
     })
     expectedDescriptorVersion = versionSdkconfig.version
-    // The included board manifest overrides SDKCONFIGPATH from the environment.
-    // Apply this last, as the standard release bundle wrapper does.
-    const overrideDirectory = path.join(buildOutputDirectory, 'generated', 'host-manifests', deviceName)
-    const overrideManifest = path.join(overrideDirectory, 'sdkconfig.json')
-    mkdirSync(overrideDirectory, { recursive: true })
-    writeFileSync(overrideManifest, JSON.stringify({ build: { SDKCONFIGPATH: versionSdkconfig.directory } }))
-    toolManifest = path.join(
-      path.dirname(path.resolve(manifest)),
-      `stack-chan-host.${deviceName}.${process.pid}.manifest.json`,
-    )
-    writeFileSync(toolManifest, JSON.stringify({ include: [path.resolve(manifest), overrideManifest] }))
-    process.on('exit', () => rmSync(toolManifest, { force: true }))
+    sdkconfigDirectory = versionSdkconfig.directory
   } catch (error) {
     console.error(`[stack-chan] firmware version could not be prepared: ${error.message}`)
     process.exit(1)
   }
+}
+
+if (sdkconfigDirectory) {
+  // The included board manifest overrides SDKCONFIGPATH from the environment.
+  // Apply this last, as the standard release bundle wrapper does.
+  const overrideManifest = path.join(sdkconfigDirectory, 'sdkconfig.json')
+  writeFileSync(overrideManifest, JSON.stringify({ build: { SDKCONFIGPATH: sdkconfigDirectory } }))
+  toolManifest = path.join(
+    path.dirname(path.resolve(manifest)),
+    `stack-chan-host.${deviceName}.${process.pid}.manifest.json`,
+  )
+  writeFileSync(toolManifest, JSON.stringify({ include: [path.resolve(manifest), overrideManifest] }))
+  process.on('exit', () => rmSync(toolManifest, { force: true }))
 }
 
 switch (command) {

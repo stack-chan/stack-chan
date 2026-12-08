@@ -61,7 +61,8 @@ const unsubscribe = session.subscribe('pose.changed', (message) => {
 
 await session.broadcast('presence', { online: true })
 
-unsubscribe()
+// Keep subscribed while the MOD is running, or call unsubscribe() earlier when done.
+context.lifecycle.onClose(unsubscribe)
 ```
 
 Use `subscribe('*', handler)` to receive all message types.

@@ -64,7 +64,8 @@ const unsubscribe = session.subscribe('pose.changed', (message) => {
 
 await session.broadcast('presence', { online: true })
 
-unsubscribe()
+// MOD 稼働中は購読を維持し、終了時（または不要になった時点）に unsubscribe() を呼びます。
+context.lifecycle.onClose(unsubscribe)
 ```
 
 `subscribe('*', handler)` では全 type を購読できます。

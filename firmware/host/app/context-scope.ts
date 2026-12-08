@@ -373,7 +373,7 @@ export function createScopedContext(
       releaseImu = undefined
       return
     }
-    releaseImu ??= imu.subscribe((event) => {
+    const dispatchImu: ImuListener = (event) => {
       if (closed() || !imuEnabled) return
       const listeners = Array.from(imuListeners)
       if (imuHandler) {
@@ -392,7 +392,19 @@ export function createScopedContext(
           trace(`[IMU] listener error ${error instanceof Error ? error.message : String(error)}\n`)
         }
       }
-    })
+    }
+    if (!releaseImu) {
+      if (typeof imu.subscribe === 'function') {
+        releaseImu = imu.subscribe(dispatchImu)
+      } else {
+        imu.onEvent = dispatchImu
+        imu.start?.()
+        releaseImu = () => {
+          if (imu.onEvent === dispatchImu) imu.onEvent = undefined
+          imu.stop?.()
+        }
+      }
+    }
   }
   const stopImu = () => {
     imuEnabled = false

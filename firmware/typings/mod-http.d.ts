@@ -1,6 +1,6 @@
-import type { ModOperationError } from 'capabilities'
-import type { Result } from 'stackchan-result'
 import type { JsonValue } from 'local-peer-types'
+import type { Result } from 'stackchan-result'
+import type { ModOperationError } from './mod-operation-error.js'
 
 export interface HttpServerRequest {
   readonly method: string

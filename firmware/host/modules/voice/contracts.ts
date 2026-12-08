@@ -7,6 +7,10 @@ export interface VoiceSignal {
   removeEventListener(type: 'abort', listener: () => void): void
 }
 export type Scope = { readonly signal: VoiceSignal }
+export type VoiceScope = Scope & {
+  abort(cause?: unknown): void
+  dispose(): void
+}
 
 export type Image =
   | { readonly format: 'jpeg' | 'png'; readonly data: Uint8Array }
@@ -160,6 +164,14 @@ export interface AudioSource {
   readonly [audioSourceBrand]: true
   readonly format: PcmFormat
 }
+export type PcmProducer = {
+  readonly output: AudioSource
+  offer(bytes: Uint8Array): void | Promise<void>
+  push(bytes: Uint8Array): Promise<void>
+  clearHistory(): void
+  end(error?: unknown): void
+}
+
 export interface AudioSink {
   readonly [audioSinkBrand]: true
   readonly format: PcmFormat
@@ -280,6 +292,12 @@ export type TurnSignal =
   | { readonly type: 'speech-start'; readonly utteranceId: string }
   | { readonly type: 'speech-end'; readonly utteranceId: string }
   | { readonly type: 'turn-ready'; readonly utteranceId: string }
+export type PushToTalkController = {
+  detector: TurnDetector
+  press(): void
+  release(): void
+}
+
 export interface TurnDetector {
   readonly preRollMs?: number
   start(

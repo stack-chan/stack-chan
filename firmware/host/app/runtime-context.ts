@@ -34,7 +34,7 @@ import { StackchanRuntimeUI } from 'runtime-ui'
 import type { createRuntimeScene } from 'scene-runtime'
 import { type ScreenChangeListener, ScreenKind } from 'screen-coordinator'
 import type { SceneFactory } from 'stackchan/scene'
-import type { Conversation, Microphone, Speaker } from 'stackchan/voice/contracts'
+import type { Conversation, InputItem, Microphone, Speaker } from 'stackchan/voice/contracts'
 import type { TranscriptDecisionTrigger } from 'stackchan/voice/live-options'
 import { createPcmSink, createPcmSource } from 'stackchan/voice/media'
 import { createVoiceScope } from 'stackchan/voice/scope'
@@ -151,6 +151,7 @@ function snapshotConversationProvider<Provider>(provider: Provider, snapshotLive
       const descriptor = Object.getOwnPropertyDescriptor(ancestor, key)
       if (descriptor?.get || descriptor?.set) {
         bindProviderAccessors(descriptor, provider)
+        if (snapshotLiveFields && descriptor.get) descriptor.enumerable = true
         Object.defineProperty(snapshot, key, descriptor)
       } else if (descriptor) {
         if (snapshotLiveFields && LIVE_CALLBACK_KEYS.has(key) && typeof descriptor.value === 'function') {
@@ -179,6 +180,21 @@ function snapshotConversationProvider<Provider>(provider: Provider, snapshotLive
     if (Array.isArray(triggers?.value)) triggers.value = snapshotTriggers(triggers.value)
   }
   return Object.defineProperties(snapshot, descriptors)
+}
+
+function snapshotHistory(history: readonly InputItem[]): InputItem[] {
+  return history.map((item) => {
+    if (item.type !== 'message') return { ...item }
+    if (item.role === 'assistant') return { ...item, content: item.content.map((part) => ({ ...part })) }
+    return {
+      ...item,
+      content: item.content.map((part) =>
+        part.type === 'input_image' && 'image' in part
+          ? { ...part, image: { ...part.image, data: new Uint8Array(part.image.data) } }
+          : { ...part },
+      ),
+    }
+  })
 }
 
 async function speechResult(operation: Promise<Maybe<string>>): Promise<Result<string, ModOperationError>> {
@@ -233,6 +249,7 @@ export class StackchanRuntimeContext implements StackchanContext {
   #lightingCapability: LightingCapability
   #lightingRuntime: StackchanRuntimeLighting
   #httpListeners = new Set<() => void>()
+  #pendingConversationClosers = new Set<() => Promise<void>>()
   #conversationClosers = new Set<() => Promise<void>>()
   #localPeerSessions = new Set<LocalPeerSession>()
   #motionCapability: MotionCapability
@@ -838,6 +855,7 @@ export class StackchanRuntimeContext implements StackchanContext {
         prepared.value,
         this.#conversationClosers,
         () => this.#closed,
+        this.#pendingConversationClosers,
       )
       return this.#closed ? contextClosed() : opened
     }
@@ -852,12 +870,14 @@ export class StackchanRuntimeContext implements StackchanContext {
         if (options === null || typeof options !== 'object') {
           throw new TypeError('Conversation options must be an object')
         }
-        const { provider, mediaBudget, ...session } = options
+        const { provider, mediaBudget, microphoneMuted, history, onEvent } = options
         if (mediaBudget != null && typeof mediaBudget !== 'object') {
           throw new TypeError('Conversation media budget must be an object')
         }
         const configuration = {
-          ...session,
+          microphoneMuted,
+          history: history === undefined ? undefined : snapshotHistory(history),
+          onEvent: onEvent?.bind(options),
           provider: snapshotConversationProvider(provider, snapshotLiveFields),
           mediaBudget:
             mediaBudget == null
@@ -931,8 +951,7 @@ export class StackchanRuntimeContext implements StackchanContext {
           if (!Modules.has('http-server-service'))
             return err({ code: 'unsupported', message: 'HTTP server is not supported' })
           return attempt(() => {
-            const { routes, ...options } = configuration
-            const { port, maxRequestBodyBytes, onNotFound } = options
+            const { routes, port, maxRequestBodyBytes, onNotFound } = configuration
             if (port !== undefined && (!Number.isInteger(port) || port < 0 || port > 65535)) {
               throw new RangeError('port must be an integer from 0 to 65535')
             }
@@ -951,9 +970,9 @@ export class StackchanRuntimeContext implements StackchanContext {
               if (typeof method !== 'string' || typeof path !== 'string' || !Object.hasOwn(methods, method)) {
                 throw new TypeError('Invalid HTTP route method or path')
               }
-              const key = method + ' ' + path
+              const key = `${method} ${path}`
               if (!path.startsWith('/') || typeof handle !== 'function' || seen.has(key))
-                throw new TypeError('Invalid or duplicate HTTP route: ' + key)
+                throw new TypeError(`Invalid or duplicate HTTP route: ${key}`)
               seen.add(key)
               return { serverMethod: methods[method], path, handle }
             })
@@ -965,7 +984,7 @@ export class StackchanRuntimeContext implements StackchanContext {
                     HttpServerService: typeof HttpServerService
                   }
                   if (context.#closed) throw new Error('Stack-chan context is closed')
-                  const server = new Server(options)
+                  const server = new Server({ port, maxRequestBodyBytes, onNotFound })
                   const release = () => {
                     if (!context.#httpListeners.has(release)) return
                     server.close()
@@ -1147,6 +1166,15 @@ export class StackchanRuntimeContext implements StackchanContext {
       closeError = error
       hasCloseError = true
     }
+    const pendingConversations = Promise.all(
+      Array.from(this.#pendingConversationClosers, async (close) => {
+        try {
+          await close()
+        } catch (error) {
+          rememberCloseError(error)
+        }
+      }),
+    )
     try {
       ;(this.#uiRuntime.ui as HostControllerUI).exitMiniApp?.()
       this.#uiRuntime.ui.showFace()
@@ -1175,6 +1203,7 @@ export class StackchanRuntimeContext implements StackchanContext {
     } finally {
       this.#releasingOwnedResources = false
     }
+    await pendingConversations
     await this.#torquePending?.catch(() => {})
     if (this.#torqueHeld) {
       try {

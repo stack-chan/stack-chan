@@ -1,19 +1,9 @@
-import type { ModOperationError } from 'capabilities'
-import type { ConversationPipeline, PipelineOptions } from 'stackchan/voice/contracts'
+import type { ModConversation, ModOperationError } from 'capabilities'
+import type { PipelineOptions } from 'stackchan/voice/contracts'
 import { createConversationPipeline } from 'stackchan/voice/pipeline'
 import { type AsyncResult, err, ok } from 'stackchan-result'
 
-type SessionCommand<K extends 'submit' | 'interrupt' | 'setMicrophoneMuted' | 'close'> = (
-  ...args: Parameters<ConversationPipeline[K]>
-) => AsyncResult<Awaited<ReturnType<ConversationPipeline[K]>>, ModOperationError>
-
-export type ModConversation = {
-  readonly capabilities: ConversationPipeline['capabilities']
-  submit: SessionCommand<'submit'>
-  interrupt: SessionCommand<'interrupt'>
-  setMicrophoneMuted: SessionCommand<'setMicrophoneMuted'>
-  close: SessionCommand<'close'>
-}
+export type { ModConversation } from 'capabilities'
 
 async function attempt<T>(run: () => Promise<T>): AsyncResult<T, ModOperationError> {
   try {
@@ -34,6 +24,7 @@ export async function openModConversation(
   options: PipelineOptions,
   owners: Set<() => Promise<void>>,
   isContextClosed: () => boolean,
+  pendingStartups?: Set<() => Promise<void>>,
 ): AsyncResult<ModConversation, ModOperationError> {
   return attempt(async () => {
     let closing = false
@@ -58,12 +49,15 @@ export async function openModConversation(
       await pipeline.close({ mode: 'abort' })
     }
     owners.add(release)
+    pendingStartups?.add(release)
     try {
       await pipeline.start()
       if (closing || isContextClosed()) throw new Error('Conversation closed during startup')
     } catch (error) {
       await release().catch(() => {})
       throw error
+    } finally {
+      pendingStartups?.delete(release)
     }
     return {
       capabilities: pipeline.capabilities,

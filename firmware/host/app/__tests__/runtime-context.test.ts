@@ -26,6 +26,7 @@ const aliases: Record<string, string> = {
   'stackchan-result': 'modules/util/result.ts',
   'stackchan-util': 'modules/util/stackchan-util.ts',
   'stackchan/voice/audio-arbiter': 'modules/voice/audio-arbiter.ts',
+  'stackchan/voice/pipeline': 'modules/voice/pipeline.ts',
   'stackchan/voice/media': 'modules/voice/media.ts',
   'stackchan/voice/scope': 'modules/voice/scope.ts',
   time: 'modules/testing/fakes/time.ts',
@@ -42,12 +43,13 @@ const hooks = registerHooks({
 })
 const { resetModules } = await import(new URL(aliases.modules, host).href)
 const { StackchanRuntimeContext } = await import(new URL('app/runtime-context.ts', host).href)
+const { openModConversation } = await import(new URL('app/mod-conversation.ts', host).href)
 hooks.deregister()
 
-function createContext() {
-  const runtime = {}
+function createContext({ runtime = {}, closeHandlers = [] } = {}) {
   return new StackchanRuntimeContext({
     driver: {},
+    closeHandlers,
     ui: { isFaceForeground: false, showFace() {} },
     microphone: { stop() {} },
     speechPlayback: {},
@@ -64,8 +66,8 @@ function captureConversation<Provider>(resolveProvider: (provider: Provider) => 
   resetModules({
     'stackchan/voice': { CascadedConversation: factory, getLiveConversation: () => factory },
     'mod-conversation': {
-      async openModConversation({ conversation: provider, mediaBudget }) {
-        return { ok: true, value: { provider, mediaBudget } }
+      async openModConversation({ conversation: provider, ...session }) {
+        return { ok: true, value: { provider, ...session } }
       },
     },
   })
@@ -188,7 +190,12 @@ test('LiveConversation.create snapshots delegation and trigger settings', async 
         event_type: 'session.input_transcript.delta',
         decisions: {
           questions: [
-            { type: 'choice', name: 'action', instructions: 'Choose an action', choices: [{ value: 'original choice' }] },
+            {
+              type: 'choice',
+              name: 'action',
+              instructions: 'Choose an action',
+              choices: [{ value: 'original choice' }],
+            },
           ],
         },
       },
@@ -381,3 +388,176 @@ for (const [method, path] of [
     assert.equal(constructed, 0)
   })
 }
+
+test('context close aborts a conversation startup awaited by MOD cleanup', { timeout: 1000 }, async () => {
+  const entered = Promise.withResolvers<void>()
+  let aborted = false
+  const conversation = {
+    open({ signal }) {
+      return new Promise((_, reject) => {
+        signal.addEventListener('abort', () => {
+          aborted = true
+          reject(signal.reason)
+        })
+        entered.resolve()
+      })
+    },
+  }
+  resetModules({
+    'stackchan/voice': { CascadedConversation: { create: () => conversation } },
+    'mod-conversation': { openModConversation },
+  })
+  let startup: Promise<{ ok: boolean; error?: { code: string } }>
+  let cleaned = false
+  const context = createContext({
+    runtime: {
+      async acquire() {
+        return { close() {} }
+      },
+    },
+    closeHandlers: [
+      async () => {
+        expectError(await startup, 'context-closed')
+        cleaned = true
+      },
+    ],
+  })
+  const prepared = context.conversation.CascadedConversation.create({ provider: {} })
+  assert.ok(prepared.ok)
+  startup = prepared.value.start()
+  await entered.promise
+  assert.equal((await context.lifecycle.close()).ok, true)
+  assert.equal(aborted, true)
+  assert.equal(cleaned, true)
+})
+
+for (const name of ['CascadedConversation', 'LiveConversation']) {
+  test(`${name}.create reads prototype session options and binds the event handler`, async () => {
+    captureConversation()
+    class Options {
+      #event: unknown
+      get provider() {
+        return { voice: 'configured' }
+      }
+      get microphoneMuted() {
+        return true
+      }
+      get event() {
+        return this.#event
+      }
+      onEvent(event: unknown) {
+        this.#event = event
+      }
+    }
+    const options = new Options()
+    const prepared = createContext().conversation[name].create(options)
+    assert.ok(prepared.ok)
+    const started = await prepared.value.start()
+    assert.ok(started.ok)
+    assert.equal(started.value.microphoneMuted, true)
+    assert.equal(started.value.provider.voice, 'configured')
+    started.value.onEvent('started')
+    assert.equal(options.event, 'started')
+  })
+}
+
+test('LiveConversation provider getters survive the settings spread', async () => {
+  const signaling = { createSession() {}, hangup() {} }
+  class ApiKeyProvider {
+    #apiKey = 'configured'
+    get apiKey() {
+      return this.#apiKey
+    }
+    get voice() {
+      return 'configured voice'
+    }
+  }
+  class SignalingProvider {
+    get signaling() {
+      return signaling
+    }
+  }
+  captureConversation((provider: object) => ({ ...provider }))
+  const { LiveConversation } = createContext().conversation
+  for (const [provider, expected] of [
+    [new ApiKeyProvider(), { apiKey: 'configured', voice: 'configured voice' }],
+    [new SignalingProvider(), { signaling }],
+  ]) {
+    const prepared = LiveConversation.create({ provider })
+    assert.ok(prepared.ok)
+    const started = await prepared.value.start()
+    assert.ok(started.ok)
+    assert.deepEqual(started.value.provider, expected)
+  }
+})
+
+test('prepared history owns messages, content, and image bytes', async () => {
+  captureConversation()
+  const text = { type: 'input_text', text: 'original' }
+  const image = { format: 'jpeg', data: new Uint8Array([1, 2]) }
+  const message = { type: 'message', role: 'user', content: [text, { type: 'input_image', image }] }
+  const history = [message]
+  const prepared = createContext().conversation.CascadedConversation.create({ provider: {}, history })
+  assert.ok(prepared.ok)
+  text.text = 'changed'
+  image.data[0] = 3
+  message.content.pop()
+  message.role = 'system'
+  history.pop()
+  const started = await prepared.value.start()
+  assert.ok(started.ok)
+  assert.deepEqual(started.value.history, [
+    {
+      type: 'message',
+      role: 'user',
+      content: [
+        { type: 'input_text', text: 'original' },
+        { type: 'input_image', image: { format: 'jpeg', data: new Uint8Array([1, 2]) } },
+      ],
+    },
+  ])
+})
+
+test('HttpServer.create validates and forwards inherited HTTP options', () => {
+  let received: unknown
+  const routes: string[] = []
+  resetModules({
+    'http-server-service': {
+      HttpServerService: class {
+        port: number
+        constructor(options: { port: number }) {
+          received = options
+          this.port = options.port
+        }
+        get(path: string) {
+          routes.push(path)
+        }
+      },
+    },
+  })
+  class Options {
+    get port() {
+      return 8080
+    }
+    get maxRequestBodyBytes() {
+      return 256
+    }
+    get routes() {
+      return [{ method: 'GET', path: '/health', handle() {} }]
+    }
+  }
+  class InvalidOptions extends Options {
+    get maxRequestBodyBytes() {
+      return -1
+    }
+  }
+  const { HttpServer } = createContext().connectivity
+  expectError(HttpServer.create(new InvalidOptions()), 'http-invalid-options')
+  const created = HttpServer.create(new Options())
+  assert.ok(created.ok)
+  const started = created.value.start()
+  assert.ok(started.ok)
+  assert.equal(started.value.port, 8080)
+  assert.deepEqual(received, { port: 8080, maxRequestBodyBytes: 256, onNotFound: undefined })
+  assert.deepEqual(routes, ['/health'])
+})

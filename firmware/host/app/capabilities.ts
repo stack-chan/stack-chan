@@ -17,16 +17,23 @@ import type { AsyncResult, Result } from 'stackchan-result'
 import type { Pose, Vector3 } from 'stackchan-util'
 import type Touch from 'touch'
 import type TouchPanel from 'touch-panel'
-import type { MediaCapability, WebRadioCapability } from '../modules/audio/media-types.js'
-import type { Microphone as VoiceMicrophone, Speaker as VoiceSpeaker } from '../modules/voice/contracts.js'
-
 import type { HttpListener, HttpRoute, HttpServer, HttpServerCreateOptions } from '../../typings/mod-http.js'
-import type { ModConversation } from './mod-conversation.js'
+import type { ModOperationError } from '../../typings/mod-operation-error.js'
+import type { MediaCapability, WebRadioCapability } from '../modules/audio/media-types.js'
+import type {
+  AudioSink,
+  CascadedOptions,
+  ConversationPipeline,
+  PcmFormat,
+  PcmProducer,
+  PipelineOptions,
+  PushToTalkController,
+  Microphone as VoiceMicrophone,
+  VoiceScope,
+  VoiceSignal,
+  Speaker as VoiceSpeaker,
+} from '../modules/voice/contracts.js'
 import type { LiveOptions } from '../modules/voice/live-options.js'
-import type { createPcmSink, createPcmSource } from '../modules/voice/media.js'
-import type { createVoiceScope } from '../modules/voice/scope.js'
-import type { CascadedOptions, PipelineOptions } from '../modules/voice/contracts.js'
-import type { createPushToTalk } from '../modules/voice/cascaded.js'
 
 export type {
   JsonValue,
@@ -43,6 +50,7 @@ export { LocalPeerError } from 'local-peer-types'
 
 export type { RealtimeConversationPerformance } from 'realtime-qos'
 export type { SpeakerSpeechPlayback, SpeechPlayback } from 'speech-playback-types'
+export type { ModOperationError } from '../../typings/mod-operation-error.js'
 
 export type UIEffect = PiuContent
 export type RobotLed = {
@@ -138,23 +146,12 @@ export type MotionCapability = {
   ): AsyncResult<void, ModOperationError>
 }
 
-export type ModOperationError = Readonly<{
-  code:
-    | 'context-closed'
-    | 'audio-busy'
-    | 'audio-failed'
-    | 'motion-failed'
-    | 'conversation-failed'
-    | 'lifecycle-failed'
-    | 'unsupported'
-    | 'http-invalid-options'
-    | 'http-listen-failed'
-  message: string
-}>
-
 export type AudioCapability = {
-  createScope: typeof createVoiceScope
-  pcm: { createSink: typeof createPcmSink; createSource: typeof createPcmSource }
+  createScope(parent?: VoiceSignal): VoiceScope
+  pcm: {
+    createSink(format: PcmFormat, write: (bytes: Uint8Array) => void | Promise<void>): AudioSink
+    createSource(format: PcmFormat, historyBytes?: number): PcmProducer
+  }
   /** Shared saved audio volume, 0..1 linear gain. Media scales it to its output limit. */
   volume?: number
   speaker: VoiceSpeaker
@@ -235,7 +232,17 @@ export type ModRemoteConversationSession = Omit<
   requestStop(): Result<string, ModOperationError>
 }
 
-export type { ModConversation }
+type SessionCommand<K extends 'submit' | 'interrupt' | 'setMicrophoneMuted' | 'close'> = (
+  ...args: Parameters<ConversationPipeline[K]>
+) => AsyncResult<Awaited<ReturnType<ConversationPipeline[K]>>, ModOperationError>
+
+export type ModConversation = {
+  readonly capabilities: ConversationPipeline['capabilities']
+  submit: SessionCommand<'submit'>
+  interrupt: SessionCommand<'interrupt'>
+  setMicrophoneMuted: SessionCommand<'setMicrophoneMuted'>
+  close: SessionCommand<'close'>
+}
 
 export type ConversationCreateOptions<Provider> = Omit<PipelineOptions, 'microphone' | 'speaker' | 'conversation'> & {
   readonly provider: Provider
@@ -246,7 +253,7 @@ export type PreparedConversation = {
 }
 
 export type ConversationCapability = {
-  readonly PushToTalk: { create(): Result<ReturnType<typeof createPushToTalk>, ModOperationError> }
+  readonly PushToTalk: { create(): Result<PushToTalkController, ModOperationError> }
   readonly CascadedConversation: {
     create(options: ConversationCreateOptions<CascadedOptions>): Result<PreparedConversation, ModOperationError>
   }

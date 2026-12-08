@@ -1,4 +1,4 @@
-import type { Delegation } from 'stackchan/voice/contracts'
+import type { Delegation } from './contracts.js'
 
 export type Transcript = { role: 'user' | 'assistant'; delta: string; start_ms: number; end_ms: number }
 export type LiveTranscriptEventType = 'session.input_transcript.delta' | 'session.output_transcript.delta'

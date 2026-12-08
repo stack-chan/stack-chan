@@ -13,6 +13,7 @@ import type {
   Interruption,
   MediaLink,
   OutputMessage,
+  PushToTalkController,
   Transcription,
   TurnDetector,
   TurnResult,
@@ -76,7 +77,7 @@ function owned<T>(item: T, budget: { left: number }): T {
   return item
 }
 
-export function createPushToTalk() {
+export function createPushToTalk(): PushToTalkController {
   let target: Parameters<TurnDetector['start']>[0] | undefined
   let current: string | undefined
   const detector: TurnDetector = {

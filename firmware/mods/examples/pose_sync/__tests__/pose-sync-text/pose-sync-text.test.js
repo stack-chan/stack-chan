@@ -1,4 +1,4 @@
-import { extractReceivedText, MAX_BALLOON_CODE_POINTS, sanitizeReceivedText } from 'local-peer-hello-text'
+import { extractReceivedText, MAX_BALLOON_CODE_POINTS, sanitizeReceivedText } from 'pose-sync-text'
 import { equal } from 'testing/assert'
 
 function countCodePoints(value) {
@@ -7,7 +7,7 @@ function countCodePoints(value) {
   return count
 }
 
-trace('=== local-peer-hello-text test ===\n')
+trace('=== pose-sync-text test ===\n')
 
 equal(sanitizeReceivedText('hello world 42'), 'hello world 42', 'ordinary text should remain unchanged')
 equal(

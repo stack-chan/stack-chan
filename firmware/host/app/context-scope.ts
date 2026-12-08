@@ -603,6 +603,11 @@ export function createScopedContext(
         get pose() {
           return motion.pose
         },
+        refreshPose:
+          motion.refreshPose &&
+          (() => {
+            if (!closed()) motion.refreshPose?.()
+          }),
         setPose: async (...args) => closed() ?? motion.setPose(...args),
         async setTorque(torque) {
           if (!torque) {

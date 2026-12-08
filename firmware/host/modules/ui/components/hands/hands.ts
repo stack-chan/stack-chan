@@ -4,7 +4,9 @@ import {
   HAND_SPRITE_CELL_SIZE,
   type HandDirection,
   type Handedness,
+  type HandPairState,
   type HandSpriteState,
+  type HandState,
   handDirectionFromRotationUnits,
   handSpriteColumnFromRotationUnits,
   handSpriteRow,
@@ -22,20 +24,7 @@ export const HAND_ANIMATION_NAMES = ['none', 'rock-paper-scissors', 'clap', 'thi
 
 export type HandAnimationName = (typeof HAND_ANIMATION_NAMES)[number]
 
-export type HandScreenPose = Readonly<{
-  position: Readonly<{ x: number; y: number }>
-  rotation: Readonly<{ r: number }>
-}>
-
-export type HandState = Readonly<{
-  shape: HandSpriteState
-  pose: HandScreenPose
-}>
-
-export type HandPairState = Readonly<{
-  left?: HandState
-  right?: HandState
-}>
+export type { HandPairState, HandScreenPose, HandState } from 'hand-sprites'
 
 export type HandAnimationFrame = Readonly<{
   hands: HandPairState

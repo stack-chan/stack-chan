@@ -1,7 +1,8 @@
 import { EffectSprite, effectFrames, type SpriteFrame } from 'effects/effect-sprites'
+import type { EmoticonKey } from 'effects/emoticon-keys'
 import { Container, type Container as PiuContainer, type Port as PiuPort, Port } from 'piu/MC'
 
-export type EmoticonKey = keyof typeof animations
+export type { EmoticonKey } from 'effects/emoticon-keys'
 
 export type EmoticonOptions = {
   name?: string
@@ -22,6 +23,8 @@ export type EmoticonOptions = {
 export type EmoticonParams = EmoticonOptions & {
   key: EmoticonKey
 }
+
+type EmoticonTemplateParams = EmoticonParams & { sceneTime?: true }
 
 type EffectLayout = {
   left: number
@@ -209,7 +212,20 @@ const tear: DropAnimation = {
   minScale: 0.3,
 }
 
-const animations = { heart, angry, sweat, tear, sleepy, gloom, thinking, idea, listening, surprised, blush, shiver }
+const animations: Record<EmoticonKey, Animation> = {
+  heart,
+  angry,
+  sweat,
+  tear,
+  sleepy,
+  gloom,
+  thinking,
+  idea,
+  listening,
+  surprised,
+  blush,
+  shiver,
+}
 type Animation = PoseAnimation | DropAnimation | BubbleAnimation
 
 class EmoticonPortBehavior extends Behavior {
@@ -218,10 +234,12 @@ class EmoticonPortBehavior extends Behavior {
   #sprites: EffectSprite[] = []
   #duration: number
   #growUntil = 0
+  #sceneTime: boolean
 
-  constructor(options: EmoticonOptions, animation: Animation) {
+  constructor(options: EmoticonTemplateParams, animation: Animation) {
     super()
     this.#animation = animation
+    this.#sceneTime = options.sceneTime === true
     this.#duration = animation.kind === 'pose' ? animation.sequence.length * POSE_DURATION : animation.duration
     const requestedCount = options.count ?? 2
     const count =
@@ -244,13 +262,24 @@ class EmoticonPortBehavior extends Behavior {
   }
 
   onDisplaying(port: PiuPort) {
-    if (this.#animation.kind === 'pose' && this.#animation.once) this.#elapsed = 0
+    if (!this.#sceneTime && this.#animation.kind === 'pose' && this.#animation.once) this.#elapsed = 0
     this.#update(port)
-    port.start()
+    if (!this.#sceneTime) port.start()
   }
 
   onUndisplaying(port: PiuPort) {
     port.stop()
+  }
+
+  onSceneTime(port: PiuPort, elapsedMs: number) {
+    if (!this.#sceneTime) return
+    const elapsed =
+      this.#animation.kind === 'pose' && this.#animation.once
+        ? Math.min(elapsedMs, this.#duration - 1)
+        : elapsedMs % this.#duration
+    if (elapsed === this.#elapsed) return
+    this.#elapsed = elapsed
+    this.#update(port)
   }
 
   onTimeChanged(port: PiuPort) {
@@ -351,26 +380,32 @@ class EmoticonPortBehavior extends Behavior {
   }
 }
 
-const EmoticonPort = Port.template(({ options, animation }: { options: EmoticonOptions; animation: Animation }) => ({
-  left: options.left ?? animation.left,
-  right: options.right,
-  top: options.top ?? animation.top,
-  bottom: options.bottom,
-  width: options.width ?? animation.width,
-  height: options.height ?? animation.height,
-  interval: options.interval ?? ANIMATION_INTERVAL,
-  Behavior: class extends EmoticonPortBehavior {
-    constructor() {
-      super(options, animation)
-    }
-  },
-}))
+const EmoticonPort = Port.template(
+  ({ options, animation }: { options: EmoticonTemplateParams; animation: Animation }) => ({
+    left: options.left ?? animation.left,
+    right: options.right,
+    top: options.top ?? animation.top,
+    bottom: options.bottom,
+    width: options.width ?? animation.width,
+    height: options.height ?? animation.height,
+    interval: options.interval ?? ANIMATION_INTERVAL,
+    Behavior: class extends EmoticonPortBehavior {
+      constructor() {
+        super(options, animation)
+      }
+    },
+  }),
+)
 
 class EmoticonBehavior extends Behavior {
   #enabled = true
   #visible = true
   #running = false
   #displayed = false
+
+  onSceneTime(container: PiuContainer, elapsedMs: number) {
+    container.first?.delegate('onSceneTime', elapsedMs)
+  }
 
   setMotionsEnabled(container: PiuContainer, enabled: boolean) {
     if (this.#enabled === enabled) return
@@ -402,7 +437,7 @@ class EmoticonBehavior extends Behavior {
   }
 }
 
-export const Emoticon = Container.template((params: EmoticonParams) => {
+export const Emoticon = Container.template((params: EmoticonTemplateParams) => {
   const options = params ?? { key: 'heart' }
   const animation = Object.hasOwn(animations, options.key) ? animations[options.key] : heart
   return {

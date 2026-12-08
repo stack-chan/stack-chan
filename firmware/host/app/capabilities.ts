@@ -12,6 +12,7 @@ import type { MotionControllerPose, MotionDurationSeconds } from 'motion-control
 import type { Container as PiuContainer, Content as PiuContent } from 'piu/MC'
 import type { RealtimeConversationPerformance } from 'realtime-qos'
 import type { SpeakerSpeechPlayback, SpeechPlayback } from 'speech-playback-types'
+import type { SceneFactory } from 'stackchan/scene'
 import type { AsyncResult, Result } from 'stackchan-result'
 import type { Pose, Vector3 } from 'stackchan-util'
 import type Touch from 'touch'
@@ -59,7 +60,7 @@ export type MainScreenOptions = {
 export type RobotUI = {
   readonly miniApps: MiniAppRegistryCapability
   update: (interval: number, faceState: FaceState) => void
-  addEffect(effect: UIEffect, key?: string): void
+  addEffect(effect: UIEffect, key?: string | symbol): void
   removeEffect(effect: UIEffect): void
   application?: unknown
   setFace(face: PiuContainer): void
@@ -285,6 +286,7 @@ export type RuntimeUICapability = RobotUI & {
 export type StackchanCapabilityNamespaces = {
   face: FaceCapability
   motion: MotionCapability
+  scene: SceneFactory
   audio: AudioCapability
   /**
    * Host-owned localization boundary for MOD UI. Keeping this on the context

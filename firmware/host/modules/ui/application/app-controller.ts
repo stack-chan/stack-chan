@@ -117,7 +117,7 @@ export class AppController extends Behavior {
     this.#viewBehavior.onFaceUpdate?.(this.#view, faceState)
   }
 
-  addEffect(effect: PiuContent, key?: string): void {
+  addEffect(effect: PiuContent, key?: string | symbol): void {
     this.#viewBehavior?.addEffect?.(effect, key)
   }
 

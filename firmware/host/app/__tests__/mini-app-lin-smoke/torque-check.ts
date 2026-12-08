@@ -73,8 +73,16 @@ export async function checkTorqueShutdown(exerciseFailures = false) {
   await checkExplicitOwner(false, false)
   await checkExplicitOwner(true, exerciseFailures)
   if (exerciseFailures) {
+    await checkSceneWaitsForExplicitTorque(false)
+    await checkSceneWaitsForExplicitTorque(true)
     await checkOperationFailures()
     await checkCanceledRestore()
+    await checkSceneShutdown(false, false)
+    await checkSceneShutdown(false, true)
+    await checkSceneShutdown(true, false)
+    await checkSceneShutdown(true, true)
+    await checkSceneShutdown(false, false, true)
+    await checkSceneShutdown(false, true, true)
     await checkPendingTemporaryMotion(false)
     await checkPendingTemporaryMotion(true)
     await checkImmediateTemporaryMotionClose()
@@ -343,4 +351,129 @@ async function checkCanceledRestore() {
   assert(request.ok === false && request.error.code === 'motion-failed', 'canceled enable must report failure')
   assert((await closing).ok, 'pending restore must not block close')
   assert(calls.join() === 'true,false', 'the same acknowledged off must satisfy shutdown without restoring torque')
+}
+
+async function checkSceneShutdown(delayedEnable: boolean, rejectRelease: boolean, synchronousRelease = false) {
+  const calls: boolean[] = []
+  const releaseError = rejectRelease ? new Error('scene torque-off rejected') : undefined
+  let moves = 0
+  let enabled: MotionCompletion | undefined
+  let released: MotionCompletion | undefined
+  let notifyEnable = () => {}
+  let notifyRelease = () => {}
+  const enabling = new Promise<void>((resolve) => {
+    notifyEnable = resolve
+  })
+  const releasing = new Promise<void>((resolve) => {
+    notifyRelease = resolve
+  })
+  const context = new StackchanRuntimeContext({
+    ui: { isFaceForeground: false, showFace() {} } as ConstructorParameters<typeof StackchanRuntimeContext>[0]['ui'],
+    speechPlayback: { stream() {} },
+    createVoiceRuntime() {
+      throw new Error('audio is unused')
+    },
+    driver: {
+      setTorque(on, callback) {
+        calls.push(on)
+        if (on) {
+          enabled = callback
+          notifyEnable()
+        } else {
+          released = callback
+          notifyRelease()
+          if (synchronousRelease) callback?.(releaseError)
+        }
+      },
+      applyRotation(_rotation, _duration, done) {
+        moves++
+        done?.()
+      },
+      getRotation() {
+        throw new Error('gaze is unused')
+      },
+    },
+  })
+  const scene = context.scene.create({ neck: { yaw: 0.1, pitch: 0.2 } })
+  assert(scene.ok, 'create a neck scene in the real context')
+  const start = scene.value.start()
+  await enabling
+  if (!delayedEnable) {
+    enabled?.()
+    const started = await Promise.race([start, releasing.then(() => undefined)])
+    assert(started?.ok, 'scene must apply its first pose without releasing torque')
+    assert(calls.join() === 'true', 'held scene must keep torque on until shutdown')
+  }
+
+  const closing = context.lifecycle.close()
+  if (delayedEnable) enabled?.()
+  await releasing
+  assert(calls.join() === 'true,false', 'shutdown requests exactly one OFF with no restore')
+  assert(moves === (delayedEnable ? 0 : 1), 'closing does not apply any new neck pose')
+  if (!synchronousRelease) released?.(releaseError)
+  const result = await closing
+  if (rejectRelease) {
+    assert(
+      result.ok === false && result.error.message.includes('scene torque-off rejected'),
+      'real torque-off failure is visible',
+    )
+  } else {
+    assert(result.ok, 'intentional shutdown of a healthy scene is not ownership loss')
+  }
+  if (delayedEnable) {
+    const playback = await start
+    assert(
+      playback.ok === false && playback.error.kind === (rejectRelease ? 'output-failed' : 'closed'),
+      'pending playback reports closed or the actual off failure',
+    )
+  }
+  assert(calls.join() === 'true,false', 'finished shutdown did not retry OFF or turn torque back on')
+}
+
+async function checkSceneWaitsForExplicitTorque(rejectEnable: boolean) {
+  const enables: MotionCompletion[] = []
+  let moves = 0
+  const context = createTestContext({
+    driver: {
+      setTorque(on, done) {
+        if (on && done) enables.push(done)
+        else done?.()
+      },
+      applyRotation(_rotation, _duration, done) {
+        moves++
+        done?.()
+      },
+      getRotation() {
+        throw new Error('gaze is unused')
+      },
+    },
+  })
+  const explicit = context.motion.setTorque(true)
+  const scene = context.scene.create({ neck: { yaw: 0.1, pitch: 0.2 } })
+  assert(scene.ok, 'create a scene while explicit enable is pending')
+  const start = scene.value.start()
+  for (let turn = 0; turn < 16; turn++) await Promise.resolve()
+  assert(moves === 0, 'scene must wait for explicit torque acknowledgment')
+  const failure = new Error('explicit enable rejected')
+  const acknowledge = enables.shift()
+  assert(acknowledge, 'explicit enable reached the driver')
+  acknowledge(rejectEnable ? failure : undefined)
+  assert((await explicit).ok === !rejectEnable, 'explicit enable reports the driver result')
+  const result = await start
+  if (rejectEnable) {
+    assert(
+      result.ok === false && result.error.kind === 'output-failed' && result.error.cause === failure,
+      'scene reports the enable failure',
+    )
+    assert(Number(moves) === 0, 'rejected torque enable cannot send a rotation')
+    const retry = scene.value.start()
+    for (let turn = 0; turn < 16; turn++) await Promise.resolve()
+    const confirmRetry = enables.shift()
+    assert(confirmRetry && Number(moves) === 0, 'retry must acquire fresh torque before moving')
+    confirmRetry()
+    assert((await retry).ok && Number(moves) === 1, 'retry moves after its own enable is acknowledged')
+  } else {
+    assert(result.ok && Number(moves) === 1, 'acknowledged torque lets the scene move')
+  }
+  assert((await context.lifecycle.close()).ok, 'context releases explicit torque')
 }

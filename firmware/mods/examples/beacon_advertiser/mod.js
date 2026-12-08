@@ -26,7 +26,8 @@ export function onContextCreated(robot) {
    * @note A workaround due to the sample rate of the mod resource being fixed at 11025.
    * M5Stack CoreS3 cannot play at a sample rate of 11025, so we use a nearby valid common value.
    **/
-  robot.audio.setSpeechPlayback(new LocalPlayback({ sampleRate: 11000 }))
+  const configured = robot.audio.setSpeechPlayback(new LocalPlayback({ sampleRate: 11000 }))
+  if (!configured.ok) throw new Error(configured.error.message)
   const dataPacket = new BeaconDataPacket(UUID, 0, 1, -40)
   const advertiser = new Advertiser()
   const sendCommand = (command) => {

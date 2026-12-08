@@ -399,7 +399,7 @@ export class StackchanRuntimeAudio {
   }
 
   async playAudio(buffer: BorrowedAudioBuffer): Promise<boolean> {
-    if (this.#unavailable) return false
+    if (this.#unavailable) throw new Error('audio busy')
     if (!this.#speaker) return false
     this.#activeOperations += 1
     try {

@@ -55,6 +55,7 @@
       "./runtime-ui",
       "./owned-resources",
       "./mod-kit",
+      "./mod-host-api",
       "./realtime-qos"
     ],
     "startup-splash": "../modules/ui/views/splash/splash-view",

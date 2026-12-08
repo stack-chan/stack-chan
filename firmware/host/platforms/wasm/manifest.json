@@ -42,6 +42,7 @@
       "../../app/runtime-ui",
       "../../app/owned-resources",
       "../../app/mod-kit",
+      "../../app/mod-host-api",
       "../../app/realtime-qos"
     ],
     "startup-splash": "../../modules/ui/views/splash/splash-view",
@@ -80,7 +81,7 @@
       "initial": 512,
       "incremental": 64
     },
-    "stack": 512,
+    "stack": 1024,
     "keys": {
       "available": 512
     }

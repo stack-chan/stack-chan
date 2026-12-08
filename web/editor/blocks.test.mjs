@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { Names, Workspace } from 'blockly'
+import { build } from 'vite'
 
 import {
   assembleModSource,
@@ -95,7 +98,7 @@ test('generated singScore helper calls robot.audio.sing and surfaces provider fa
     audio: {
       sing: async (koe) => {
         received = koe
-        return { success: true, value: koe }
+        return { ok: true, value: koe }
       },
     },
   }
@@ -103,8 +106,43 @@ test('generated singScore helper calls robot.audio.sing and surfaces provider fa
   await evaluateModule(source).onContextCreated(robot)
   assert.equal(received, '#C4,500ki#R,250')
 
-  const unavailable = { audio: { sing: async () => ({ success: false, reason: 'singing unavailable' }) } }
+  const unavailable = { audio: { sing: async () => ({ ok: false, error: { message: 'singing unavailable' } }) } }
   await assert.rejects(evaluateModule(source).onContextCreated(unavailable), /singing unavailable/)
+})
+
+test('generated torque command surfaces a MOD-visible error result', async () => {
+  const generator = { forBlock: {} }
+  registerStackchanBlocks({ defineBlocksWithJsonArray() {} }, generator, { NONE: 0 })
+  const body = generator.forBlock.stackchan_set_torque({ getFieldValue: () => 'true' })
+  const behavior = evaluateModule(assembleModSource(body))
+  const motion = { setTorque: async () => ({ ok: false, error: { message: 'servo unavailable' } }) }
+  await assert.rejects(behavior.onContextCreated({ motion }), /servo unavailable/)
+})
+
+test('production-minified generator exports a working command helper', async () => {
+  const bundle = await build({
+    configFile: false,
+    logLevel: 'silent',
+    build: {
+      write: false,
+      minify: true,
+      lib: { entry: fileURLToPath(new URL('./blocks.mjs', import.meta.url)), formats: ['es'] },
+    },
+  })
+  const { assembleModSource: assembleMinified } = await import(
+    `data:text/javascript;base64,${Buffer.from(bundle[0].output[0].code).toString('base64')}`
+  )
+  const behavior = evaluateModule(assembleMinified('await requireCommand(robot.motion.setTorque(true))'))
+  let torque
+  await behavior.onContextCreated({
+    motion: {
+      async setTorque(enabled) {
+        torque = enabled
+        return { ok: true, value: undefined }
+      },
+    },
+  })
+  assert.equal(torque, true)
 })
 
 test('singing blocks compile a typed score into tempo-exact koe notation', () => {
@@ -131,7 +169,7 @@ test('singing blocks compile a typed score into tempo-exact koe notation', () =>
 
   assert.equal(
     generator.forBlock.stackchan_sing(song),
-    "await robot.audio.sing('#C4,500ki#C+4,250ra#G4,1000a#R,250')\n"
+    "await requireCommand(robot.audio.sing('#C4,500ki#C+4,250ra#G4,1000a#R,250'))\n"
   )
   const legacyParent = { type: 'stackchan_sing' }
   assert.equal(generator.forBlock.stackchan_song_note({ getParent: () => legacyParent }), '')
@@ -250,12 +288,23 @@ test('generator reserves every identifier injected into the visual runtime scope
     'createVisualRuntime',
     'createVisualLoopGuard',
     'reportVisualError',
+    'requireCommand',
     'onButton',
     'onImu',
     'onHeadTouch',
     'event',
   ]) {
     assert.equal(reserved.has(name), true, `${name} must be reserved`)
+  }
+  const workspace = new Workspace()
+  try {
+    const variables = workspace.getVariableMap()
+    const variable = variables.createVariable('requireCommand')
+    const names = new Names(reservedWords)
+    names.setVariableMap(variables)
+    assert.notEqual(names.getName(variable.getId(), Names.NameType.VARIABLE), 'requireCommand')
+  } finally {
+    workspace.dispose()
   }
 })
 
@@ -620,10 +669,10 @@ test('assembleModSource emits valid JavaScript for the new event blocks', () => 
   // on_drawer_button / set_pose / light_blink / drawer_control
   const body =
     "onButton(robot, 'a', 'release', (event) => {\n  void (async () => {\n    robot.face.setEmotion(Emotion.HAPPY)\n  })().catch((error) => trace('button a handler failed: ' + error + '\\n'))\n})\n" +
-    "onImu(robot, 'shake', (event) => {\n  void (async () => {\n    await robot.audio.say(String('わっ'))\n  })().catch((error) => trace('imu handler failed: ' + error + '\\n'))\n})\n" +
+    "onImu(robot, 'shake', (event) => {\n  void (async () => {\n    await requireCommand(robot.audio.say(String('わっ')))\n  })().catch((error) => trace('imu handler failed: ' + error + '\\n'))\n})\n" +
     "onHeadTouch(robot, 'petting', (event) => {\n  void (async () => {\n    robot.ui.toggleDrawer()\n  })().catch((error) => trace('head touch handler failed: ' + error + '\\n'))\n})\n" +
     "robot.ui.drawer?.addDrawerButton({ key: 'k', label: 'ボタン', callback: () => {\n  void (async () => {\n    robot.ui.showFace()\n  })().catch((error) => trace('drawer handler failed: ' + error + '\\n'))\n} })\n" +
-    'await robot.motion.setPose({ rotation: { p: (30 * Math.PI) / 180, y: (-45 * Math.PI) / 180, r: 0 } }, 0.5)\n' +
+    'await requireCommand(robot.motion.setPose({ rotation: { p: (30 * Math.PI) / 180, y: (-45 * Math.PI) / 180, r: 0 } }, 0.5))\n' +
     "robot.lighting.lightBlink('a', ...hexToRgb('#ff4040'), 250)\n"
   const source = assembleModSource(body)
   assert.match(source, /function onButton/)

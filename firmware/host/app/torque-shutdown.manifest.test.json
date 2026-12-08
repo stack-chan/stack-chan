@@ -1,0 +1,10 @@
+{
+  "include": [
+    "./__tests__/torque-shutdown/manifest-overlay.json",
+    "./manifest.json",
+    "./__tests__/torque-shutdown/manifest-output.json"
+  ],
+  "modules": {
+    "main": "./main"
+  }
+}

@@ -2,8 +2,10 @@ import assert from 'node:assert/strict'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { test } from 'node:test'
 import { JSDOM } from 'jsdom'
+import { STACKCHAN_HOST_API_VERSION } from '../../firmware/host/app/mod-host-api.js'
 import { compile } from '../../firmware/tools/avatar-dsl/compiler/compile.js'
 import { buildModArchive, isXsArchive, xsArchiveVersion } from '../editor/mod-builder.mjs'
+import { archiveModHostApiVersion } from '../editor/mod-host-api.mjs'
 import createTools from '../editor/vendor/tools.js'
 import { inspectDeploymentCompatibility } from '../editor/capabilities.mjs'
 import {
@@ -16,10 +18,14 @@ import {
 const fixture = new Uint8Array(compile('fn draw()\n  fill_rect(10, 20, 30, 40, primary)\nend\n'))
 const fixtureArchive = () => {
   const archive = new Uint8Array(32)
-  new DataView(archive.buffer).setUint32(0, archive.length, false)
+  const view = new DataView(archive.buffer)
+  view.setUint32(0, archive.length)
+  view.setUint32(8, 12)
+  view.setUint32(20, 12)
   archive.set(new TextEncoder().encode('XS_A'), 4)
   archive.set(new TextEncoder().encode('VERS'), 12)
   archive.set([17, 8, 2], 16)
+  archive.set(new TextEncoder().encode('CODE'), 24)
   return archive
 }
 
@@ -38,6 +44,7 @@ test('packages shared native adapter and both face resources in a real WASM-buil
   const archive = await buildModArchive(createTools, project)
   assert.ok(isXsArchive(archive))
   const version = xsArchiveVersion(archive)
+  assert.deepEqual(archiveModHostApiVersion(archive), { status: 'declared', version: STACKCHAN_HOST_API_VERSION })
   assert.equal(
     inspectDeploymentCompatibility('m5stackchan-cores3', {
       chip: 'ESP32-S3',
@@ -225,7 +232,7 @@ test('current archive ABI rejects an older firmware before writing', async () =>
   const archive = fixtureArchive()
   archive[17] = 9
   const older = mockDevice({ version: '9.5.0' })
-  await assert.rejects(installTransferArchive({ archive, port: {}, loaderFactory: older.loaderFactory }))
+  await assert.rejects(installTransferArchive({ archive, port: {}, loaderFactory: older.loaderFactory }), /17\.9/)
   assert.equal(
     older.calls.some((call) => Array.isArray(call) && call[0] === 'write'),
     false
@@ -235,4 +242,18 @@ test('current archive ABI rejects an older firmware before writing', async () =>
     (await installTransferArchive({ archive, port: {}, loaderFactory: current.loaderFactory })).verified,
     true
   )
+})
+
+
+test('a newly built avatar MOD requires a matching host API before writing', async () => {
+  const archive = await buildModArchive(createTools, await sharedProject())
+  const older = mockDevice({ version: '10.1.1+stackchan.4' })
+  await assert.rejects(
+    installTransferArchive({ archive, port: {}, loaderFactory: older.loaderFactory }),
+    /API世代が一致しません/
+  )
+  assert.deepEqual(older.calls, ['connect', ['read', 0x8000, 0xc00], ['read', 0x10000, 256], 'disconnect'])
+
+  const current = mockDevice({ version: `10.1.1+stackchan.${STACKCHAN_HOST_API_VERSION}` })
+  assert.equal((await installTransferArchive({ archive, port: {}, loaderFactory: current.loaderFactory })).verified, true)
 })

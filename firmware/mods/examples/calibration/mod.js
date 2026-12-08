@@ -35,7 +35,7 @@ function setOffsetAndSave(servo, label, angle) {
 function onContextCreated(context) {
   const pan = context._driver._pan
   const tilt = context._driver._tilt
-  context.button.a.onEvent = (event) => {
+  context.input.button.a.onEvent = (event) => {
     if (!event.pressed) {
       return
     }
@@ -44,7 +44,7 @@ function onContextCreated(context) {
       if (panAngle !== undefined) setOffsetAndSave(pan, 'pan', panAngle)
     })
   }
-  context.button.b.onEvent = (event) => {
+  context.input.button.b.onEvent = (event) => {
     if (!event.pressed) {
       return
     }
@@ -53,7 +53,7 @@ function onContextCreated(context) {
       if (tiltAngle !== undefined) setOffsetAndSave(tilt, 'tilt', tiltAngle)
     })
   }
-  context.button.c.onEvent = (event) => {
+  context.input.button.c.onEvent = (event) => {
     if (!event.pressed) {
       return
     }

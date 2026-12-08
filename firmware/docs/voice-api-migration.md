@@ -35,7 +35,7 @@ TypeScriptのMODで`stackchan/ai`・`stackchan/voice`・`stackchan/voice/speech`
 
 `pipeline.setMuted(value)`は`pipeline.setMicrophoneMuted(value)`へ変更します。対象はマイク入力です。開始前にも設定でき、開始時に適用されます。出力音量は`pipeline.setVolume(value)`で独立して設定します。
 
-`robot.audio.useSpeechPlayback(player)`は`robot.audio.setSpeechPlayback(player)`へ変更します。戻り値は取り外したplayerです。音声処理が終わった後、戻り値を同じメソッドに渡して元へ戻します。
+`robot.audio.useSpeechPlayback(player)`は`robot.audio.setSpeechPlayback(player)`へ変更します。戻り値は Result です。成功時の `value` が取り外した player です。音声処理が終わった後、その player を同じメソッドに渡して元へ戻します。
 
 `SpeechPlayback`は音声合成から再生までを実行するfacadeです。runtimeは取り付けたplayerを借用して口パクのコールバックを設定し、差し替え時に古いコールバックを外します。runtimeはplayerをcloseしません。playerの作成者が、runtimeから取り外した後に必要な資源の解放を行います。
 

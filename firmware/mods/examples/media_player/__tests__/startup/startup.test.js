@@ -12,21 +12,24 @@ function context(volume, releaseFails = false) {
     away: 0,
     audio: volume === undefined ? {} : { volume, media: { open() {} } },
     i18n: { localize: (key) => key },
-    showBalloon(message) {
-      state.balloons.push(message)
-    },
-    drawer: {
-      addDrawerButton(button) {
-        state.buttons.set(button.key, button)
+    ui: {
+      showBalloon(message) {
+        state.balloons.push(message)
       },
-      setDrawerButtonState(key, enabled) {
-        state.buttons.get(key).enabled = enabled
+      drawer: {
+        addDrawerButton(button) {
+          state.buttons.set(button.key, button)
+        },
+        setDrawerButtonState(key, enabled) {
+          state.buttons.get(key).enabled = enabled
+        },
       },
     },
     motion: {
       async setTorque(enabled) {
         state.torque.push(enabled)
-        if (!enabled && releaseFails) throw new Error('servo unavailable')
+        if (!enabled && releaseFails) return { ok: false, error: { message: 'servo unavailable' } }
+        return { ok: true, value: undefined }
       },
       lookAway() {
         state.away++

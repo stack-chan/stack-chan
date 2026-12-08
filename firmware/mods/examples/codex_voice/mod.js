@@ -41,7 +41,8 @@ export function onContextCreated(robot) {
     if (!remoteSession) return false
     if (remoteSession.activationState === 'active') return true
     try {
-      remoteSession.activate()
+      const activation = remoteSession.activate()
+      if (!activation.ok) throw new Error(activation.error.message)
       activationError = undefined
       return true
     } catch (error) {
@@ -62,7 +63,9 @@ export function onContextCreated(robot) {
       return
     }
     try {
-      const requestId = remoteSession.requestStart()
+      const result = remoteSession.requestStart()
+      if (!result.ok) throw new Error(result.error.message)
+      const requestId = result.value
       setDrawerState(isSessionActive(remoteSession.state))
       hideStatus(robot)
       trace(`[codex-voice] start request=${requestId}\n`)
@@ -80,7 +83,9 @@ export function onContextCreated(robot) {
       return
     }
     try {
-      const requestId = remoteSession.requestStop()
+      const result = remoteSession.requestStop()
+      if (!result.ok) throw new Error(result.error.message)
+      const requestId = result.value
       setDrawerState(isSessionActive(remoteSession.state))
       hideStatus(robot)
       trace(`[codex-voice] stop request=${requestId}\n`)

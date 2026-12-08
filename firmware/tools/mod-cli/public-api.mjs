@@ -92,24 +92,61 @@ export function checkImports(file, text, onRelativeImport = () => {}) {
     return source
   }
 
-  function assignmentReachesUse(assignment, use, assignedCapture) {
+  function mayExitBeforeAssignment(statement) {
+    function exits(node) {
+      if (ts.isFunctionLike(node)) return false
+      if (ts.isReturnStatement(node) || ts.isThrowStatement(node)) return true
+      if (ts.isBreakStatement(node)) {
+        for (let target = node.parent; target && contains(statement, target); target = target.parent) {
+          if (node.label) {
+            if (ts.isLabeledStatement(target) && target.label.text === node.label.text) return false
+          } else if (ts.isIterationStatement(target, false) || ts.isSwitchStatement(target)) {
+            return false
+          }
+        }
+        return true
+      }
+      return ts.forEachChild(node, exits)
+    }
+    return exits(statement)
+  }
+
+  function assignmentOrigin(assignment, binding, use, seen, branchEnd) {
+    if (!ts.isBinaryExpression(assignment) ||
+      assignment.operatorToken.kind !== ts.SyntaxKind.EqualsToken ||
+      !ts.isIdentifier(unwrap(assignment.left))) return
+    const assigned = origin(assignment.right, new Set(seen))
+    if (assigned?.path !== 'capture()' && assigned?.path !== 'capture().value') return
+    const assignedCapture = assigned.capture === unwrap(assignment.right)
+
     let statement = assignment
     while (ts.isParenthesizedExpression(statement.parent)) statement = statement.parent
-    if (!ts.isExpressionStatement(statement.parent)) return false
+    if (!ts.isExpressionStatement(statement.parent)) return
     statement = statement.parent
 
     for (let parent = statement.parent; parent; parent = parent.parent) {
+      if (statement === branchEnd) return assigned
       if (ts.isBlock(parent) || ts.isSourceFile(parent)) {
-        if (contains(parent, use)) return true
+        if (!branchEnd && contains(parent, use)) return assigned
+        for (const earlier of parent.statements) {
+          if (earlier === statement) break
+          if (mayExitBeforeAssignment(earlier)) return
+        }
+      } else if (ts.isIfStatement(parent) && parent.elseStatement && !contains(parent, use)) {
+        const otherBranch = parent.thenStatement === statement ? parent.elseStatement : parent.thenStatement
+        const otherWrite = writes.get(binding)?.findLast(
+          (write) => contains(otherBranch, write) && enclosingFunction(write) === enclosingFunction(assignment),
+        )
+        const other = otherWrite && assignmentOrigin(otherWrite, binding, use, seen, otherBranch)
+        if (other?.capture !== assigned.capture || other?.path !== assigned.path) return
       } else if (
         !ts.isLabeledStatement(parent) &&
         !(assignedCapture && ts.isIterationStatement(parent, false) && parent.statement === statement)
       ) {
-        return false
+        return
       }
       statement = parent
     }
-    return false
   }
 
   function origin(expression, seen = new Set()) {
@@ -121,20 +158,8 @@ export function checkImports(file, text, onRelativeImport = () => {}) {
         (assignment) => assignment.end <= node.getStart() && contains(enclosingFunction(assignment), node),
       )
       if (write && write.getStart() >= binding.end) {
-        if (
-          ts.isBinaryExpression(write) &&
-          write.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
-          ts.isIdentifier(unwrap(write.left))
-        ) {
-          const assigned = origin(write.right, new Set(seen))
-          const assignedCapture = assigned?.capture === unwrap(write.right)
-          if (
-            (assigned?.path === 'capture()' || assigned?.path === 'capture().value') &&
-            assignmentReachesUse(write, node, assignedCapture)
-          ) {
-            return assigned
-          }
-        }
+        const assigned = assignmentOrigin(write, binding, node, seen)
+        if (assigned) return assigned
         const initial = bindingOrigin(binding, seen)
         return initial?.capture ? undefined : initial
       }
@@ -437,8 +462,11 @@ export function checkImports(file, text, onRelativeImport = () => {}) {
   function discoverWrites(node) {
     ts.forEachChild(node, discoverWrites)
     if (ts.isCallExpression(node) && ts.isIdentifier(unwrap(node.expression))) {
-      const called = declaration(unwrap(node.expression))
-      if (called && ts.isFunctionDeclaration(called)) functionCalls.push({ called, node })
+      const binding = declaration(unwrap(node.expression))
+      const called = binding && ts.isVariableDeclaration(binding) ? unwrap(binding.initializer) : binding
+      if (called && (ts.isFunctionDeclaration(called) || ts.isArrowFunction(called) || ts.isFunctionExpression(called))) {
+        functionCalls.push({ called, node })
+      }
     }
     if (ts.isBinaryExpression(node) && node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
       node.operatorToken.kind <= ts.SyntaxKind.LastAssignment) {

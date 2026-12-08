@@ -502,3 +502,31 @@ test('branch and nested function writes do not establish a capture alias', () =>
     releaseDiagnostic,
   )
 })
+
+test('calls to local function values can clear a camera frame alias', () => {
+  for (const clear of ['() => { frame = undefined }', 'function () { frame = undefined }']) {
+    const body = `let frame = captured.value; const clear = ${clear};`
+    assert.deepEqual(check(camera(`${body} frame?.close()`)), [])
+    assert.match(check(camera(`${body} clear(); frame?.close()`))[0], releaseDiagnostic)
+  }
+})
+
+test('an early exit from a block can bypass a camera frame assignment', () => {
+  for (const exit of ['break done', 'return', 'throw new Error()']) {
+    assert.match(
+      check(camera(`let frame; done: { if (flag) ${exit}; frame = captured.value } frame?.close()`))[0],
+      releaseDiagnostic,
+      exit,
+    )
+  }
+  assert.deepEqual(check(camera('let frame; done: { frame = captured.value } frame?.close()')), [])
+})
+
+test('both branches must assign the same camera frame origin before a shared close', () => {
+  const body = (otherwise) =>
+    camera(`let frame; if (flag) { frame = captured.value } else { ${otherwise} } frame?.close()`)
+  assert.deepEqual(check(body('frame = captured.value')), [])
+  for (const otherwise of ['', 'frame = replacement', 'frame = captured']) {
+    assert.match(check(body(otherwise))[0], releaseDiagnostic, otherwise)
+  }
+})

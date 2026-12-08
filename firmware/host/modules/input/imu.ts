@@ -15,6 +15,7 @@ export type IMUOptions = MotionRecognizerOptions & {
 
 type IMUDriver = {
   sample: () => IMUSample
+  readMotion?: () => MotionType | undefined
   configure?: (options: unknown) => void
   close?: () => void
 }
@@ -28,6 +29,8 @@ export default class IMU {
   #interval: number
   #lastSample: IMUSample = {}
   #sampleErrorReported = false
+  #started = false
+  #listeners = new Set<(event: IMUInputEvent) => void>()
   onEvent?: (event: IMUInputEvent) => void
 
   constructor(IMUConstructor: IMUConstructor, options: IMUOptions = {}) {
@@ -42,7 +45,21 @@ export default class IMU {
     return copySample(this.#lastSample)
   }
 
+  subscribe(listener: (event: IMUInputEvent) => void): () => void {
+    this.#listeners.add(listener)
+    this.#startPolling()
+    return () => {
+      this.#listeners.delete(listener)
+      if (!this.#started && this.#listeners.size === 0) this.#stopPolling()
+    }
+  }
+
   start(): void {
+    this.#started = true
+    this.#startPolling()
+  }
+
+  #startPolling(): void {
     if (this.#timer) return
     this.#timer = Timer.repeat(() => {
       const ticks = Time.ticks
@@ -59,12 +76,33 @@ export default class IMU {
         }
         return
       }
-      const motion = this.#recognizer.update(sample, ticks)
-      if (motion) this.onEvent?.(createIMUInputEvent(motion.type, ticks))
+      const motion = this.#driver.readMotion?.() ?? this.#recognizer.update(sample, ticks)?.type
+      if (!motion) return
+      const event = createIMUInputEvent(motion, ticks ?? Date.now())
+      if (this.onEvent) {
+        try {
+          this.onEvent(event)
+        } catch (error) {
+          trace(`[IMU] listener error ${errorMessage(error)}\n`)
+        }
+      }
+      for (const listener of Array.from(this.#listeners)) {
+        if (!this.#listeners.has(listener)) continue
+        try {
+          listener(event)
+        } catch (error) {
+          trace(`[IMU] listener error ${errorMessage(error)}\n`)
+        }
+      }
     }, this.#interval)
   }
 
   stop(): void {
+    this.#started = false
+    if (this.#listeners.size === 0) this.#stopPolling()
+  }
+
+  #stopPolling(): void {
     if (this.#timer) {
       Timer.clear(this.#timer)
       this.#timer = undefined
@@ -72,6 +110,7 @@ export default class IMU {
   }
 
   close(): void {
+    this.#listeners.clear()
     this.stop()
     this.#driver.close?.()
   }

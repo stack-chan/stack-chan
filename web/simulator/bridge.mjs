@@ -534,3 +534,25 @@ export function summarizeImageData(imageData, { sampleLimit = 1024 } = {}) {
     firstPixel: Array.from(data.slice(0, 4)),
   }
 }
+
+export function createHostGestureBridge() {
+  const pending = [[], []]
+
+  function enqueue(channel, ...events) {
+    if (pending[channel].length + events.length <= 32) pending[channel].push(...events)
+  }
+
+  return {
+    Gestures: {
+      read: (channel) => pending[channel]?.shift() ?? 0,
+    },
+    push(name) {
+      if (name === 'shake') enqueue(0, 1)
+      if (name === 'head-tap') enqueue(1, 1, 2)
+      if (name === 'head-pet') enqueue(1, 3, 4)
+    },
+    clear() {
+      for (const queue of pending) queue.length = 0
+    },
+  }
+}

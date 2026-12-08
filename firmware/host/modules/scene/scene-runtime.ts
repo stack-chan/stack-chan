@@ -131,6 +131,14 @@ function acquireNeck(withTemporaryTorque: RuntimeScenePorts['withTemporaryTorque
   })
 }
 
+function currentTick(): number {
+  return Time.ticks ?? Date.now()
+}
+
+function elapsedTicks(start: number, end: number): number {
+  return Time.delta(start, end) ?? Math.max(0, end - start)
+}
+
 function present(ports: RuntimeScenePorts, useExpression: boolean): SceneOutputLease {
   const overlay = ports.getOverlayPort()
   let face: ReturnType<RuntimeScenePorts['openSceneExpression']> | undefined
@@ -165,7 +173,7 @@ function present(ports: RuntimeScenePorts, useExpression: boolean): SceneOutputL
         if (frame.neck.yaw !== position?.yaw || frame.neck.pitch !== position?.pitch) {
           if (isPlaybackExpired()) return
           await neck.move(frame.neck)
-          lastMoveAckAt = Time.ticks
+          lastMoveAckAt = currentTick()
           assertOpen()
           position = frame.neck
         }
@@ -216,7 +224,7 @@ function present(ports: RuntimeScenePorts, useExpression: boolean): SceneOutputL
       // The driver acknowledges the command, not the end of mechanical travel.
       // At natural completion, don't cut torque before the last commanded move has had time to run.
       if (reason === 'finished' && lastMoveAckAt !== undefined) {
-        const remainingMs = MIN_NECK_TRANSITION_SECONDS * 1000 - Time.delta(lastMoveAckAt, Time.ticks)
+        const remainingMs = MIN_NECK_TRANSITION_SECONDS * 1000 - elapsedTicks(lastMoveAckAt, currentTick())
         if (remainingMs > 0) await new Promise<void>((resolve) => Timer.set(() => resolve(), remainingMs))
       }
       let failed = false
@@ -250,7 +258,7 @@ function present(ports: RuntimeScenePorts, useExpression: boolean): SceneOutputL
 }
 
 export function createRuntimeScene(ports: RuntimeScenePorts) {
-  let tick = Time.ticks
+  let tick = currentTick()
   let elapsed = 0
   return createSceneRuntime(
     {
@@ -260,8 +268,8 @@ export function createRuntimeScene(ports: RuntimeScenePorts) {
     },
     {
       now() {
-        const next = Time.ticks
-        elapsed += Time.delta(tick, next)
+        const next = currentTick()
+        elapsed += elapsedTicks(tick, next)
         tick = next
         return elapsed
       },

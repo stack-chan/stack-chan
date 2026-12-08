@@ -2,9 +2,14 @@ import assert from 'node:assert/strict'
 import { registerHooks } from 'node:module'
 import { test } from 'node:test'
 import type { Scene, SceneFactory } from 'stackchan/scene'
+import Timer from '../../modules/testing/fakes/timer.js'
 import type { ModCameraCapability, StackchanContext } from '../capabilities.js'
 
 const aliases = new Map([
+  ['imu-motion', '../../modules/input/imu-motion.js'],
+  ['input-event', '../../modules/input/input-event.js'],
+  ['time', '../../modules/testing/fakes/time.js'],
+  ['timer', '../../modules/testing/fakes/timer.js'],
   ['effects/emoticon-keys', '../../modules/ui/components/effects/emoticon-keys.js'],
   ['stackchan/voice/scope', '../../modules/voice/scope.js'],
   ['stackchan-result', '../../modules/util/result.js'],
@@ -17,6 +22,7 @@ const hooks = registerHooks({
 })
 const { createScopedContext } = await import('../context-scope.js')
 const { createSceneRuntime } = await import('../../modules/scene/scene.js')
+const { default: IMU } = await import('../../modules/input/imu.js')
 hooks.deregister()
 
 test('completed scoped scenes detach and restarted scenes are cleaned up', async () => {
@@ -403,4 +409,82 @@ test('the previous touch handler cannot subscribe a listener to the current disp
 
   await first.lifecycle.close()
   await late.lifecycle.close()
+})
+
+test('IMU delivers motion to later subscribers when a subscriber throws', () => {
+  const imu = new IMU(
+    class {
+      sample() {
+        return {}
+      }
+      readMotion() {
+        return 'shake' as const
+      }
+    },
+    { interval: 10 },
+  )
+  const motions: string[] = []
+  const logs: string[] = []
+  const originalTrace = globalThis.trace
+  globalThis.trace = ((message: string) => logs.push(message)) as typeof trace
+  try {
+    imu.subscribe(() => {
+      throw new Error('subscriber failed')
+    })
+    imu.subscribe((event) => motions.push(event.motion))
+
+    Timer.advance(10)
+    assert.deepEqual(motions, ['shake'])
+    assert.match(logs.join(''), /subscriber failed/)
+  } finally {
+    imu.close()
+    globalThis.trace = originalTrace
+  }
+})
+
+test('scoped IMU stop pauses delivery and polling until start or handler reassignment', async () => {
+  const motions: string[] = []
+  let samples = 0
+  const driver = new IMU(
+    class {
+      sample() {
+        samples++
+        return {}
+      }
+      readMotion() {
+        return 'shake' as const
+      }
+    },
+    { interval: 10 },
+  )
+  const scope = createScopedContext({ input: { imu: driver } } as unknown as StackchanContext)
+  const imu = scope.input.imu
+  assert.ok(imu)
+  const listener = (event: Parameters<NonNullable<typeof imu.onEvent>>[0]) => motions.push(event.motion)
+  let subscribed = 0
+  const unsubscribe = imu.subscribe(() => subscribed++)
+  imu.onEvent = listener
+  Timer.advance(10)
+  imu.stop()
+  Timer.advance(30)
+  assert.equal(samples, 1)
+  assert.deepEqual(motions, ['shake'])
+  assert.equal(subscribed, 1)
+
+  imu.start()
+  Timer.advance(10)
+  imu.stop()
+  imu.onEvent = listener
+  Timer.advance(10)
+  assert.equal(samples, 3)
+  assert.deepEqual(motions, ['shake', 'shake', 'shake'])
+  assert.equal(subscribed, 3)
+  unsubscribe()
+
+  assert.ok((await scope.lifecycle.close()).ok)
+  imu.start()
+  imu.onEvent = listener
+  Timer.advance(30)
+  assert.equal(samples, 3)
+  assert.equal(motions.length, 3)
 })

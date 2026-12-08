@@ -8,6 +8,7 @@ import {
   createHostButtonBridge,
   createHostCameraBridge,
   createHostDriverBridge,
+  createHostGestureBridge,
   installModArchiveIntoWasm,
   summarizeImageData,
 } from './bridge.mjs'
@@ -783,4 +784,21 @@ describe('MOD archive bridge', () => {
     assert.deepEqual(Array.from(heap.slice(4, 6)), [1, 2])
     assert.deepEqual(calls, [['malloc', 2]])
   })
+})
+
+it('forwards gesture input as ordered WASM events on independent sensor channels', () => {
+  const bridge = createHostGestureBridge()
+  bridge.push('head-tap')
+  bridge.push('shake')
+  bridge.push('head-pet')
+  bridge.push('unknown')
+
+  assert.equal(bridge.Gestures.read(0), 1)
+  assert.equal(bridge.Gestures.read(0), 0)
+  assert.deepEqual(Array.from({ length: 5 }, () => bridge.Gestures.read(1)), [1, 2, 3, 4, 0])
+  assert.equal(bridge.Gestures.read(2), 0)
+
+  bridge.push('head-tap')
+  bridge.clear()
+  assert.equal(bridge.Gestures.read(1), 0)
 })

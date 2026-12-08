@@ -21,8 +21,19 @@ import {
 function evaluateModule(source, parameters = {}) {
   const names = Object.keys(parameters)
   const values = Object.values(parameters)
-  const executable = source.replace(/^import .*$/gm, '').replace('export async function', 'async function')
-  return new Function(...names, `${executable}\nreturn { onContextCreated }`)(...values)
+  const executable = source.replace(/^import .*$/gm, '').replace('export default ', 'return ')
+  const { setup } = new Function('defineMod', ...names, executable)((spec) => spec, ...values)
+  let cleanups = []
+  return {
+    onContextCreated(context) {
+      context.lifecycle ??= { onClose: (cleanup) => cleanups.push(cleanup) }
+      return setup(context)
+    },
+    onClose() {
+      while (cleanups.length) cleanups.pop()()
+      cleanups = []
+    },
+  }
 }
 
 test('escapeSingleQuoted keeps a field_input value a valid single-quoted literal', () => {
@@ -265,7 +276,7 @@ test('head touch block exposes head sensor gestures and generates a petting hand
     { id: 'head-touch-id', getFieldValue: () => 'petting' },
     generator
   )
-  assert.match(code, /^runtime\.add\(onHeadTouch\(robot, 'petting',/)
+  assert.match(code, /^onHeadTouch\(robot, 'petting',/)
   assert.match(code, /reportVisualError\('VP_RUNTIME_HANDLER', 'head-touch-id', error, 'head touch'\)/)
 })
 
@@ -283,9 +294,11 @@ test('generator reserves every identifier injected into the visual runtime scope
   assert.equal(generator.INFINITE_LOOP_TRAP, 'visualLoopGuard(%1);\n')
   const reserved = new Set(reservedWords.split(','))
   for (const name of [
-    'runtime',
+    'context',
+    'visualCapabilities',
+    'createVisualCapabilities',
+    'visualTimer',
     'visualLoopGuard',
-    'createVisualRuntime',
     'createVisualLoopGuard',
     'reportVisualError',
     'requireCommand',
@@ -308,10 +321,10 @@ test('generator reserves every identifier injected into the visual runtime scope
   }
 })
 
-test('assembleModSource wraps the body in onContextCreated', () => {
+test('assembleModSource wraps the body in defineMod setup', () => {
   const source = assembleModSource('robot.face.setEmotion(Emotion.HAPPY)\n')
-  assert.match(source, /export async function onContextCreated\(robot\) \{/)
-  assert.match(source, /^  robot\.face\.setEmotion\(Emotion\.HAPPY\)$/m)
+  assert.match(source, /export default defineMod\(\{\n  setup\(context\) \{/)
+  assert.match(source, /^    robot\.face\.setEmotion\(Emotion\.HAPPY\)$/m)
   assert.match(source, /import \{ Emotion \} from 'face-state'/)
   assert.match(source, /function createVisualLoopGuard\(\)/)
   assert.match(source, /return function visualLoopGuard\(blockId\)/)
@@ -319,7 +332,8 @@ test('assembleModSource wraps the body in onContextCreated', () => {
 
 test('assembleModSource only imports what the body uses', () => {
   const plain = assembleModSource('robot.ui.hideBalloon()\n')
-  assert.doesNotMatch(plain, /import/)
+  assert.match(plain, /import { defineMod } from 'mod-kit'/)
+  assert.doesNotMatch(plain, /import .* from '(?:timer|stackchan-util|face-state)'/)
 
   const withTimer = assembleModSource('Timer.repeat(() => {}, 1000)\n')
   assert.match(withTimer, /import Timer from 'timer'/)
@@ -333,7 +347,7 @@ test('assembleModSource includes the hexToRgb helper when used', () => {
   const source = assembleModSource("robot.face.setColor('primary', ...hexToRgb('#ff0000'))\n")
   assert.match(source, /function hexToRgb\(hex\)/)
   const helperIndex = source.indexOf('function hexToRgb')
-  const bodyIndex = source.indexOf('export async function onContextCreated')
+  const bodyIndex = source.indexOf('export default defineMod')
   assert.ok(helperIndex < bodyIndex, 'helper must be defined before the hook')
 })
 
@@ -345,7 +359,7 @@ test('assembleModSource emits valid JavaScript', async () => {
       '}, 1000)\n'
   )
   // module-level syntax check: rewrite imports so plain Function() can parse it
-  const stripped = source.replace(/^import .*$/gm, '').replace('export async function', 'async function')
+  const stripped = source.replace(/^import .*$/gm, '').replace('export default ', 'return ')
   assert.doesNotThrow(() => new Function(stripped))
 })
 
@@ -362,30 +376,6 @@ function createButton() {
   }
 }
 
-test('generated runtime disposes old input handlers before reloading on the same robot', async () => {
-  const source = assembleModSource(
-    "runtime.add(onButton(robot, 'a', 'press', () => { robot.pressCount = (robot.pressCount ?? 0) + 1 }))\n"
-  )
-  const { onContextCreated } = evaluateModule(source)
-  const button = createButton()
-  let originalCalls = 0
-  button.subscribe(() => originalCalls++)
-  const robot = { input: { button: { a: button } } }
-
-  await onContextCreated(robot)
-  button.emit({ pressed: true })
-  assert.equal(robot.pressCount, 1)
-
-  await onContextCreated(robot)
-  button.emit({ pressed: true })
-  assert.equal(robot.pressCount, 2, 'only the reloaded handler must run')
-
-  robot.__visualProgram.dispose()
-  button.emit({ pressed: true })
-  assert.equal(robot.pressCount, 2)
-  assert.equal(originalCalls, 3)
-})
-
 test('generated runtime clears timers on reload and enforces the loop budget', async () => {
   const active = new Set()
   let nextTimer = 0
@@ -399,21 +389,22 @@ test('generated runtime clears timers on reload and enforces the loop budget', a
       active.delete(token)
     },
   }
-  const timerSource = assembleModSource('runtime.addTimer(Timer.repeat(() => {}, 1000))\n').replace(
+  const timerSource = assembleModSource('const timer = Timer.repeat(() => {}, 1000)\ncontext.lifecycle.onClose(() => Timer.clear(timer))\n').replace(
     "import Timer from 'timer'",
     ''
   )
-  const { onContextCreated } = evaluateModule(timerSource, { Timer })
+  const { onContextCreated, onClose } = evaluateModule(timerSource, { Timer })
   const robot = {}
   await onContextCreated(robot)
   assert.equal(active.size, 1)
+  onClose()
   await onContextCreated(robot)
   assert.deepEqual([...active], [2], 'reload must clear the first timer')
-  robot.__visualProgram.dispose()
+  onClose()
   assert.equal(active.size, 0)
 
   const loopSource = assembleModSource('for (let index = 0; index < 10001; index += 1) visualLoopGuard()\n')
-  await assert.rejects(evaluateModule(loopSource).onContextCreated({}), /ループの実行上限/)
+  assert.throws(() => evaluateModule(loopSource).onContextCreated({}), /ループの実行上限/)
 })
 
 test('overlapping event handlers keep independent loop budgets', async () => {
@@ -543,11 +534,11 @@ test('assembleModSource injects event dispatch helpers only when used', () => {
   assert.doesNotMatch(withButton, /function onHeadTouch/)
 
   const withImu = assembleModSource("onImu(robot, 'shake', (event) => {})\n")
-  assert.match(withImu, /function onImu\(robot, motion, handler\)/)
-  assert.match(withImu, /imu\.start\?\.\(\)/) // IMU must be started
+  assert.match(withImu, /function onImu\(context, motion, handler\)/)
+  assert.match(withImu, /imu\.subscribe\(listener\)/)
 
   const withHeadTouch = assembleModSource("onHeadTouch(robot, 'forwardSwipe', (event) => {})\n")
-  assert.match(withHeadTouch, /function onHeadTouch\(robot, gesture, handler\)/)
+  assert.match(withHeadTouch, /function onHeadTouch\(context, gesture, handler\)/)
 
   const plain = assembleModSource('robot.ui.showFace()\n')
   assert.doesNotMatch(plain, /function onButton|function onImu|function onHeadTouch/)
@@ -566,8 +557,10 @@ robot.removeSecondHeadTouch = onHeadTouch(robot, 'press', () => { robot.secondHe
   const previousButton = () => previousCalls.push('button')
   const button = createButton()
   button.subscribe(previousButton)
-  const previousImu = () => previousCalls.push('imu')
-  const previousHeadTouch = () => previousCalls.push('headTouch')
+  const imu = { ...createButton(), start() {} }
+  imu.subscribe(() => previousCalls.push('imu'))
+  const touchPanel = createButton()
+  touchPanel.subscribe(() => previousCalls.push('headTouch'))
   const robot = {
     firstButton: 0,
     secondButton: 0,
@@ -577,15 +570,15 @@ robot.removeSecondHeadTouch = onHeadTouch(robot, 'press', () => { robot.secondHe
     secondHeadTouch: 0,
     input: {
       button: { a: button },
-      imu: { onEvent: previousImu },
-      touchPanel: { onEvent: previousHeadTouch },
+      imu,
+      touchPanel,
     },
   }
   await evaluateModule(source).onContextCreated(robot)
 
   robot.input.button.a.emit({ pressed: true })
-  robot.input.imu.onEvent({ motion: 'shake' })
-  robot.input.touchPanel.onEvent({ gesture: 'press', ticks: 100 })
+  imu.emit({ motion: 'shake' })
+  touchPanel.emit({ gesture: 'press', ticks: 100 })
   assert.deepEqual(
     [
       robot.firstButton,
@@ -603,8 +596,8 @@ robot.removeSecondHeadTouch = onHeadTouch(robot, 'press', () => { robot.secondHe
   robot.removeFirstImu()
   robot.removeFirstHeadTouch()
   robot.input.button.a.emit({ pressed: true })
-  robot.input.imu.onEvent({ motion: 'shake' })
-  robot.input.touchPanel.onEvent({ gesture: 'press', ticks: 200 })
+  imu.emit({ motion: 'shake' })
+  touchPanel.emit({ gesture: 'press', ticks: 200 })
   assert.deepEqual(
     [
       robot.firstButton,
@@ -624,21 +617,20 @@ robot.removeSecondHeadTouch = onHeadTouch(robot, 'press', () => { robot.secondHe
   assert.equal(robot.firstButton, 1)
   assert.equal(robot.secondButton, 2)
   assert.deepEqual(previousCalls, ['button', 'imu', 'headTouch', 'button', 'imu', 'headTouch', 'button'])
-  assert.equal(robot.input.imu.onEvent, previousImu)
-  assert.equal(robot.input.touchPanel.onEvent, previousHeadTouch)
 })
 
 test('head touch helper recognizes petting in both directions within 1.5 seconds', async () => {
   const source = assembleModSource(
-    "runtime.add(onHeadTouch(robot, 'petting', (event) => { robot.pettingEvents.push(event) }))\n"
+    "onHeadTouch(robot, 'petting', (event) => { robot.pettingEvents.push(event) })\n"
   )
   const previousEvents = []
   const previous = (event) => previousEvents.push(event)
-  const touchPanel = { onEvent: previous }
+  const touchPanel = createButton()
+  touchPanel.subscribe(previous)
   const robot = { pettingEvents: [], input: { touchPanel } }
   await evaluateModule(source).onContextCreated(robot)
 
-  const emit = (gesture, ticks) => touchPanel.onEvent({ gesture, position: 0, intensity: 3, ticks })
+  const emit = (gesture, ticks) => touchPanel.emit({ gesture, position: 0, intensity: 3, ticks })
   emit('forwardSwipe', 100)
   emit('backwardSwipe', 1600)
   emit('backwardSwipe', 1700)
@@ -676,10 +668,6 @@ test('head touch helper recognizes petting in both directions within 1.5 seconds
     ]
   )
 
-  robot.__visualProgram.dispose()
-  assert.equal(touchPanel.onEvent, previous)
-  assert.equal(touchPanel.__visualLastForwardSwipeTicks, undefined)
-  assert.equal(touchPanel.__visualLastBackwardSwipeTicks, undefined)
 })
 
 test('assembleModSource emits valid JavaScript for the new event blocks', () => {
@@ -697,7 +685,7 @@ test('assembleModSource emits valid JavaScript for the new event blocks', () => 
   assert.match(source, /function onImu/)
   assert.match(source, /function onHeadTouch/)
   assert.match(source, /function hexToRgb/)
-  const stripped = source.replace(/^import .*$/gm, '').replace('export async function', 'async function')
+  const stripped = source.replace(/^import .*$/gm, '').replace('export default ', 'return ')
   assert.doesNotThrow(() => new Function(stripped))
 })
 
@@ -772,4 +760,173 @@ test('procedure generators are async so speech and wait blocks remain valid insi
   }
   assert.deepEqual(generator.forBlock.procedures_callreturn(call, generator), ['await greet(visualLoopGuard, 42)', 4])
   assert.equal(generator.forBlock.procedures_callnoreturn(call, generator), 'await greet(visualLoopGuard, 42);\n')
+})
+
+test('camera command disposes the native frame before closing the session when reporting fails', async () => {
+  const source = assembleModSource('await visualCapabilities.captureFrame()')
+  const calls = []
+  const camera = {
+    async open() {
+      return {
+        ok: true,
+        value: {
+          async capture() {
+            return {
+              ok: true,
+              value: {
+                width: 320,
+                height: 240,
+                [Symbol.dispose]: () => calls.push('dispose frame'),
+              },
+            }
+          },
+          async close() {
+            calls.push('close session')
+            return { ok: true }
+          },
+        },
+      }
+    },
+  }
+  const log = {
+    info() {
+      throw new Error('log unavailable')
+    },
+  }
+  await assert.rejects(evaluateModule(source).onContextCreated({ camera, log }), /log unavailable/)
+  assert.deepEqual(calls, ['dispose frame', 'close session'])
+})
+
+test('media commands close the old scoped handle before switching sources or stopping', async () => {
+  const source = assembleModSource(`
+await visualCapabilities.playAudio('https://example.com/song.mp3', false)
+await visualCapabilities.playAudio('https://example.com/radio', true)
+await visualCapabilities.stopAudio()
+`)
+  const calls = []
+  const open = (name) => async (source) => {
+    calls.push([name, source.url])
+    return {
+      ok: true,
+      value: {
+        async close() {
+          calls.push(['close', name])
+          return { ok: true }
+        },
+      },
+    }
+  }
+  await evaluateModule(source).onContextCreated({
+    audio: { media: { open: open('media') }, webRadio: { open: open('radio') } },
+  })
+  assert.deepEqual(calls, [
+    ['media', 'https://example.com/song.mp3'],
+    ['close', 'media'],
+    ['radio', 'https://example.com/radio'],
+    ['close', 'radio'],
+  ])
+})
+
+test('peer message handlers and sends share one scoped session', async () => {
+  const source = assembleModSource(`
+await visualCapabilities.onPeer((event) => context.log.info(event.payload))
+await visualCapabilities.sendPeer('text', 'hello')
+`)
+  let opens = 0
+  let receive
+  const received = []
+  const peer = {
+    subscribe(type, handler) {
+      assert.equal(type, '*')
+      receive = handler
+    },
+    async broadcast(type, payload) {
+      assert.equal(type, 'text')
+      receive({ type, payload })
+    },
+  }
+  await evaluateModule(source).onContextCreated({
+    connectivity: {
+      localPeer: {
+        async open() {
+          opens++
+          return { ok: true, value: peer }
+        },
+      },
+    },
+    log: { info: (value) => received.push(value) },
+  })
+  assert.equal(opens, 1)
+  assert.deepEqual(received, ['hello'])
+})
+
+test('USB conversation stops and releases its activation when the MOD closes', async () => {
+  const source = assembleModSource('visualCapabilities.startConversation()')
+  const calls = []
+  const remoteSession = Object.fromEntries(['activate', 'requestStart', 'requestStop', 'deactivate'].map((name) => [
+    name,
+    () => {
+      calls.push(name)
+      return { ok: true }
+    },
+  ]))
+  const behavior = evaluateModule(source)
+  await behavior.onContextCreated({ conversation: { remoteSession } })
+  behavior.onClose()
+  assert.deepEqual(calls, ['activate', 'requestStart', 'requestStop', 'deactivate'])
+})
+
+test('USB conversation can retry after a timed-out start without pressing stop', async () => {
+  const behavior = evaluateModule(assembleModSource(`
+onButton(robot, 'a', 'press', () => visualCapabilities.startConversation())
+onButton(robot, 'b', 'press', () => visualCapabilities.stopConversation())
+`))
+  const calls = []
+  const buttons = {}
+  const remoteSession = {
+    activationState: 'inactive',
+    state: 'standby',
+    activate() {
+      calls.push('activate')
+      this.activationState = 'active'
+      return { ok: true }
+    },
+    requestStart() {
+      calls.push('start')
+      this.state = 'connecting'
+      return { ok: true, value: String(calls.length) }
+    },
+    requestStop() {
+      calls.push('stop')
+      return { ok: true }
+    },
+    deactivate() {
+      calls.push('deactivate')
+      this.activationState = 'inactive'
+      return { ok: true }
+    },
+  }
+  await behavior.onContextCreated({
+    conversation: { remoteSession },
+    input: {
+      button: Object.fromEntries(['a', 'b'].map((name) => [name, {
+        subscribe(handler) {
+          buttons[name] = () => handler({ pressed: true })
+          return () => delete buttons[name]
+        },
+      }])),
+    },
+  })
+  buttons.a()
+  buttons.a()
+  assert.deepEqual(calls, ['activate', 'start'])
+  remoteSession.state = 'blocked'
+  remoteSession.lastError = 'conversation.start timed out'
+  buttons.a()
+  remoteSession.state = 'listening'
+  buttons.a()
+  assert.deepEqual(calls, ['activate', 'start', 'start'])
+  buttons.b()
+  behavior.onClose()
+  assert.deepEqual(calls, ['activate', 'start', 'start', 'stop', 'deactivate'])
 })

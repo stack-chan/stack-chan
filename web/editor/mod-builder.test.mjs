@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { STACKCHAN_HOST_API_VERSION } from '../../firmware/host/app/mod-host-api.js'
-import { assembleModSource } from './blocks.mjs'
+import * as Blockly from 'blockly'
+import { javascriptGenerator, Order } from 'blockly/javascript'
+import { assembleModSource, generateModSource, registerStackchanBlocks } from './blocks.mjs'
+import { VISUAL_SAMPLES } from './samples.mjs'
 import { inspectDeploymentCompatibility, profileFor } from './capabilities.mjs'
 import { applyFaceAssetToSource, createFaceAsset } from './face-assets.mjs'
 import {
@@ -160,6 +163,24 @@ test('buildModArchive compiles a MOD using the new event/motion/ui blocks', asyn
   const source = assembleModSource(body)
   const archive = await buildModArchive(createTools, { modJs: source, name: 'newblocks' })
   assert.ok(isXsArchive(archive))
+})
+
+test('buildModArchive compiles the API 9 Blockly presets into real XS archives', async () => {
+  registerStackchanBlocks(Blockly, javascriptGenerator, Order)
+  for (const sample of VISUAL_SAMPLES.slice(5)) {
+    const workspace = new Blockly.Workspace()
+    try {
+      Blockly.serialization.workspaces.load(sample.workspace, workspace)
+      const modJs = generateModSource(javascriptGenerator, workspace)
+      const usbAudio = sample.id === 'conversation'
+      const manifest = manifestForProjectAssets([], { usbAudio })
+      const archive = await buildModArchive(createTools, { modJs, name: sample.id, manifest })
+      assert.ok(isXsArchive(archive), sample.id)
+      assert.equal(Buffer.from(archive).includes('PATHmod/config\0'), usbAudio, sample.id)
+    } finally {
+      workspace.dispose()
+    }
+  }
 })
 
 test('buildModArchive surfaces syntax errors from xsc', async () => {

@@ -1,0 +1,23 @@
+{
+  "$schema": "https://stack-chan.github.io/stack-chan/web/schemas/stackchan-mod.schema.json",
+  "format": "tech.stackchan.mod",
+  "schemaVersion": 1,
+  "id": "tech.stackchan.samples.block-conversation",
+  "version": "1.0.0",
+  "type": "block",
+  "name": "USB音声会話",
+  "description": "USB音声会話に接続して、Aボタンで会話をはじめ、Bボタンで止めます。",
+  "author": "Stack-chan Community",
+  "license": "Apache-2.0",
+  "source": {
+    "path": "conversation.stackchan-blocks.json"
+  },
+  "targets": [
+    "m5stackchan-cores3"
+  ],
+  "capabilities": [
+    "audio.usb",
+    "conversation.remote",
+    "input.buttons"
+  ]
+}

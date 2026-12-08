@@ -1,0 +1,64 @@
+{
+  "format": "tech.stackchan.visual-project",
+  "version": 1,
+  "id": "gallery-block-web-radio",
+  "name": "ウェブラジオ",
+  "target": "m5stackchan-cores3",
+  "workspace": {
+    "blocks": {
+      "languageVersion": 0,
+      "blocks": [
+        {
+          "id": "web-radio-0",
+          "x": 24,
+          "y": 24,
+          "type": "stackchan_on_button",
+          "fields": {
+            "BUTTON": "a"
+          },
+          "inputs": {
+            "DO": {
+              "block": {
+                "type": "stackchan_play_radio",
+                "inputs": {
+                  "URL": {
+                    "shadow": {
+                      "type": "text",
+                      "fields": {
+                        "TEXT": "http://ice2.somafm.com/groovesalad-128-mp3"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "id": "web-radio-1",
+          "x": 24,
+          "y": 174,
+          "type": "stackchan_on_button",
+          "fields": {
+            "BUTTON": "b"
+          },
+          "inputs": {
+            "DO": {
+              "block": {
+                "type": "stackchan_stop_audio"
+              }
+            }
+          }
+        }
+      ]
+    }
+  },
+  "assets": [],
+  "settings": {
+    "educationalProfile": true,
+    "embedAssets": true,
+    "faceAsset": null
+  },
+  "createdAt": "2026-12-08T00:00:00.000Z",
+  "updatedAt": "2026-12-08T00:00:00.000Z"
+}

@@ -13,6 +13,19 @@
     "path": "mod/manifest.json",
     "entrypoint": "mod/mod.js"
   },
-  "targets": ["m5stackchan-cores3"],
-  "capabilities": ["motion", "connectivity.localPeer", "ui.drawer"]
+  "targets": [
+    "m5stackchan-cores3"
+  ],
+  "capabilities": [
+    "motion",
+    "connectivity.localPeer",
+    "ui.drawer"
+  ],
+  "artifacts": [
+    {
+      "format": "xsa",
+      "path": "pose-sync.xsa",
+      "target": "m5stackchan-cores3"
+    }
+  ]
 }

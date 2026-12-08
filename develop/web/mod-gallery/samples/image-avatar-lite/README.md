@@ -1,6 +1,8 @@
 # Image Avatar Lite
 
-画像アバターパックを登録し、起動時にスライムの顔を表示します。M5StackChan CoreS3用のMODをビルドするには、リポジトリの `firmware/` で次を実行します。
+画像アバターパックを登録し、起動時にスライムの顔を表示します。スプライトパックが標準の256 KiBのxs MODパーティションに収まらないため、Galleryではソースのみを公開します。
+
+M5StackChan CoreS3用のMODをビルドするには、リポジトリの `firmware/` で次を実行します。
 
 ```sh
 npm run mod:build -- mods/examples/image_avatar_lite/manifest.json

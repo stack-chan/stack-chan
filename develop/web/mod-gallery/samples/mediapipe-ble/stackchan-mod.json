@@ -13,6 +13,18 @@
     "path": "mod/manifest.json",
     "entrypoint": "mod/mod.js"
   },
-  "targets": ["m5stackchan-cores3"],
-  "capabilities": ["face", "motion"]
+  "targets": [
+    "m5stackchan-cores3"
+  ],
+  "capabilities": [
+    "face",
+    "motion"
+  ],
+  "artifacts": [
+    {
+      "format": "xsa",
+      "path": "mediapipe-ble.xsa",
+      "target": "m5stackchan-cores3"
+    }
+  ]
 }

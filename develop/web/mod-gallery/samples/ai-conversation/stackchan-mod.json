@@ -13,6 +13,22 @@
     "path": "mod/manifest.json",
     "entrypoint": "mod/mod.js"
   },
-  "targets": ["m5stackchan-cores3"],
-  "capabilities": ["face", "audio.speech", "audio.volume", "input.buttons", "ui.drawer", "connectivity.network"]
+  "targets": [
+    "m5stackchan-cores3"
+  ],
+  "capabilities": [
+    "face",
+    "audio.speech",
+    "audio.volume",
+    "input.buttons",
+    "ui.drawer",
+    "connectivity.network"
+  ],
+  "artifacts": [
+    {
+      "format": "xsa",
+      "path": "ai-conversation.xsa",
+      "target": "m5stackchan-cores3"
+    }
+  ]
 }

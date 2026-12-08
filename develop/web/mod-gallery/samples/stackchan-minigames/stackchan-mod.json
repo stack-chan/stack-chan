@@ -13,7 +13,19 @@
     "path": "miniapp/manifest.json",
     "entrypoint": "miniapp/miniapp.ts"
   },
-  "entrypoints": ["miniapp"],
-  "targets": ["m5stackchan-cores3", "simulator"],
-  "capabilities": []
+  "entrypoints": [
+    "miniapp"
+  ],
+  "targets": [
+    "m5stackchan-cores3",
+    "simulator"
+  ],
+  "capabilities": [],
+  "artifacts": [
+    {
+      "format": "xsa",
+      "path": "stackchan-minigames.xsa",
+      "target": "m5stackchan-cores3"
+    }
+  ]
 }

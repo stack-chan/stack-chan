@@ -87,7 +87,8 @@ export class StackchanRuntimeCamera {
         if (closing || closed()) {
           return Promise.resolve(err({ code: 'lifecycle-failed', message: 'Camera session is closed' }))
         }
-        const capture = (async (): ReturnType<CameraSession['capture']> => {
+        let capture: ReturnType<CameraSession['capture']> | undefined
+        capture = (async (): ReturnType<CameraSession['capture']> => {
           await Promise.resolve()
           try {
             traceMessage('[runtime-camera] capture begin\n')
@@ -113,7 +114,7 @@ export class StackchanRuntimeCamera {
           } catch (cause) {
             return cameraFailure(cause)
           } finally {
-            captures.delete(capture)
+            if (capture) captures.delete(capture)
           }
         })()
         captures.add(capture)

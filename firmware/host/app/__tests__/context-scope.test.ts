@@ -130,6 +130,49 @@ test('scenes launched with start detach on natural completion and reattach on re
   assert.deepEqual(releases, ['finished', 'finished', 'interrupted'])
 })
 
+test('failed scene starts and plays detach cleanup while the active scene remains owned', async () => {
+  const success = { ok: true, value: undefined } as const
+  const busy = { ok: false, error: { code: 'busy' } } as const
+  const stops: number[] = []
+  let created = 0
+  const scene: SceneFactory = {
+    create() {
+      const id = created++
+      return {
+        ok: true,
+        value: {
+          status: id === 0 ? 'playing' : 'idle',
+          positionMs: 0,
+          lastError: undefined,
+          start: async () => (id === 0 ? success : busy),
+          seekTo: async () => success,
+          pause: async () => success,
+          async play() {
+            if (id === 1) return busy
+            throw new Error('Playback failed')
+          },
+          async stop() {
+            stops.push(id)
+            return success
+          },
+        },
+      }
+    },
+  }
+  const scope = createScopedContext({ scene } as StackchanContext)
+  const active = scope.scene.create({})
+  const busyStart = scope.scene.create({})
+  const rejectedPlay = scope.scene.create({})
+  assert.ok(active.ok && busyStart.ok && rejectedPlay.ok)
+  assert.ok((await active.value.start()).ok)
+  assert.deepEqual(await busyStart.value.play(), busy)
+  assert.deepEqual(await busyStart.value.start(), busy)
+  await assert.rejects(rejectedPlay.value.play(), /Playback failed/)
+  await assert.rejects(active.value.play(), /Playback failed/)
+  assert.ok((await scope.lifecycle.close()).ok)
+  assert.deepEqual(stops, [0])
+})
+
 test('scoped torque releases on request and teardown while preserving a replacement hold', async () => {
   const writes: boolean[] = []
   const base = {
@@ -190,4 +233,76 @@ test('scoped touch stop detaches local listeners and leaves replacement polling 
   if (polling) for (const listener of listeners) listener()
   assert.equal(gestures, 1)
   assert.ok((await replacement.lifecycle.close()).ok)
+})
+
+test('a failed scoped torque release can be retried explicitly or during teardown', async () => {
+  for (const retryOnClose of [false, true]) {
+    const writes: boolean[] = []
+    const base = {
+      motion: {
+        async setTorque(enabled: boolean) {
+          writes.push(enabled)
+          return writes.length === 2 ? { ok: false, error: { code: 'motion-failed' } } : { ok: true, value: undefined }
+        },
+      },
+    } as StackchanContext
+    const child = createScopedContext(base, new Set())
+    assert.ok((await child.motion.setTorque(true)).ok)
+    assert.equal((await child.motion.setTorque(false)).ok, false)
+    if (!retryOnClose) assert.ok((await child.motion.setTorque(false)).ok)
+    assert.ok((await child.lifecycle.close()).ok)
+    assert.deepEqual(writes, [true, false, false])
+  }
+})
+
+test('scoped touch onEvent handlers are independent subscriptions', async () => {
+  const listeners = new Set<() => void>()
+  const sharedHandler = () => {}
+  const panel = {
+    onEvent: sharedHandler,
+    subscribe(listener: () => void) {
+      listeners.add(listener)
+      return () => listeners.delete(listener)
+    },
+  }
+  const base = { input: { touchPanel: panel } } as unknown as StackchanContext
+  const first = createScopedContext(base)
+  const second = createScopedContext(base)
+  const firstPanel = first.input.touchPanel
+  const secondPanel = second.input.touchPanel
+  assert.ok(firstPanel && secondPanel)
+  const gestures: string[] = []
+  const firstHandler = () => gestures.push('first')
+  firstPanel.onEvent = firstHandler
+  secondPanel.onEvent = () => gestures.push('old second')
+  secondPanel.onEvent = () => gestures.push('second')
+  assert.equal(firstPanel.onEvent, firstHandler)
+  assert.equal(panel.onEvent, sharedHandler)
+  for (const listener of listeners) listener()
+  secondPanel.stop()
+  assert.equal(secondPanel.onEvent, undefined)
+  secondPanel.onEvent = () => assert.fail('closed scope still subscribed')
+  assert.ok((await second.lifecycle.close()).ok)
+  for (const listener of listeners) listener()
+  assert.deepEqual(gestures, ['first', 'second', 'first'])
+  assert.ok((await first.lifecycle.close()).ok)
+  assert.equal(listeners.size, 0)
+})
+
+test('scoped touch onEvent preserves other handlers on panels without subscribe', async () => {
+  const calls: string[] = []
+  const original = () => calls.push('panel')
+  const panel = { onEvent: original }
+  const base = { input: { touchPanel: panel } } as unknown as StackchanContext
+  const first = createScopedContext(base)
+  const second = createScopedContext(base)
+  assert.ok(first.input.touchPanel && second.input.touchPanel)
+  first.input.touchPanel.onEvent = () => calls.push('first')
+  second.input.touchPanel.onEvent = () => calls.push('second')
+  panel.onEvent()
+  assert.ok((await second.lifecycle.close()).ok)
+  panel.onEvent()
+  assert.deepEqual(calls, ['panel', 'first', 'second', 'panel', 'first'])
+  assert.ok((await first.lifecycle.close()).ok)
+  assert.equal(panel.onEvent, original)
 })

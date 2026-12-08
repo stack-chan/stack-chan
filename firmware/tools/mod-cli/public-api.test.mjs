@@ -205,6 +205,50 @@ test('camera cleanup can skip paths with an unsuccessful or empty capture', () =
   }
 })
 
+test('camera capture guards recognize boolean and empty-value comparisons', () => {
+  for (const guard of [
+    'captured.ok === false',
+    'false === captured.ok',
+    'captured.ok !== true',
+    'true !== captured.ok',
+    'captured.ok == false',
+    'true != captured.ok',
+    'captured.value === undefined',
+    'null == captured.value',
+    'captured.value == null',
+  ]) {
+    assert.deepEqual(check(camera(`if (${guard}) return; using frame = captured.value`)), [], guard)
+  }
+  for (const guard of ['captured.ok === true', 'captured.value !== undefined', 'captured.ok === undefined']) {
+    assert.match(check(camera(`if (${guard}) return; using frame = captured.value`))[0], releaseDiagnostic, guard)
+  }
+})
+
+test('loop-local camera capture guards allow iteration exits only without a live frame', () => {
+  const loop = (body) => camera(body).replace(
+    /const captured = await session.capture\(\)[\s\S]*/,
+    (capture) => `for (;;) { ${capture} }`,
+  )
+  for (const exit of ['continue', 'break']) {
+    assert.deepEqual(check(loop(`if (!captured.ok) ${exit}; using frame = captured.value`)), [])
+    assert.match(check(loop(`if (captured.ok) ${exit}; using frame = captured.value`))[0], releaseDiagnostic)
+    assert.deepEqual(check(loop(`try { ${exit} } finally { captured.value?.close() }`)), [])
+  }
+  assert.deepEqual(check(loop('while (skip) { break } using frame = captured.value')), [])
+})
+
+test('overwriting a capture binding cannot hide a live camera frame', () => {
+  const mutable = (body) => camera(body).replace('const captured = await', 'let captured = await')
+  assert.match(check(mutable(
+    'captured = { ok: true, value: undefined }; if (!captured.value) return; using frame = captured.value',
+  ))[0], releaseDiagnostic)
+  assert.match(check(camera(
+    'let { value: frame } = captured; frame ??= replacement; frame.close()',
+  ))[0], releaseDiagnostic)
+  assert.deepEqual(check(mutable('captured.value?.close(); captured = replacement')), [])
+  assert.deepEqual(check(mutable('{ let captured; captured = replacement } using frame = captured.value')), [])
+})
+
 test('camera frame tracing follows destructured open and capture methods', () => {
   assert.match(
     check(

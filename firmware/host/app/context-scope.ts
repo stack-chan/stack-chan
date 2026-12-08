@@ -35,6 +35,19 @@ export function lifecycleFailure(lifecycle: LifecycleCapability, fallbackMessage
   return failure ? failure.cause : new Error(fallbackMessage)
 }
 
+export function errorMessage(cause: unknown, fallback: string): string {
+  try {
+    if (cause == null || typeof cause === 'symbol') return fallback
+    if (cause instanceof Error) {
+      const message = cause.message
+      return typeof message === 'string' && message.length > 0 ? message : fallback
+    }
+    return String(cause)
+  } catch {
+    return fallback
+  }
+}
+
 export function createContextLifecycle(beforeDrain?: CloseHandler, afterDrain?: () => void) {
   const cancellation = createVoiceScope()
   const handlers: CloseHandler[] = []
@@ -84,12 +97,7 @@ export function createContextLifecycle(beforeDrain?: CloseHandler, afterDrain?: 
     cancellation.dispose()
     afterDrain?.()
     if (!state.failure) return ok(undefined)
-    const { cause } = state.failure
-    try {
-      return err({ code: 'lifecycle-failed', message: cause instanceof Error ? cause.message : String(cause) })
-    } catch {
-      return err({ code: 'lifecycle-failed', message: 'Stack-chan context cleanup failed' })
-    }
+    return err({ code: 'lifecycle-failed', message: errorMessage(state.failure.cause, 'context shutdown failed') })
   }
 
   function startClose(): ReturnType<LifecycleCapability['close']> {
@@ -140,14 +148,27 @@ type SetTorque = MotionCapability['setTorque']
 
 export function createTorqueHolds(setTorque: SetTorque) {
   const owners = new Set<object>()
+  let pending = Promise.resolve()
   return (owner: object, enabled: boolean, forceRelease = false): ReturnType<SetTorque> => {
-    if (enabled) {
-      owners.add(owner)
-      return setTorque(true)
-    }
-    const held = owners.delete(owner)
-    if (owners.size || (!held && !forceRelease)) return Promise.resolve(ok(undefined))
-    return setTorque(false)
+    const result = pending.then(async () => {
+      if (enabled) {
+        owners.add(owner)
+        return setTorque(true)
+      }
+      const held = owners.has(owner)
+      if (owners.size > Number(held) || (!held && !forceRelease)) {
+        owners.delete(owner)
+        return ok(undefined)
+      }
+      const released = await setTorque(false)
+      if (released.ok === true) owners.delete(owner)
+      return released
+    })
+    pending = result.then(
+      () => {},
+      () => {},
+    )
+    return result
   }
 }
 
@@ -160,6 +181,35 @@ function torqueHoldsFor(motion: MotionCapability) {
     fallbackTorqueHolds.set(motion, holds)
   }
   return holds
+}
+
+type TouchPanel = NonNullable<InputCapability['touchPanel']>
+type TouchHandler = NonNullable<TouchPanel['onEvent']>
+const touchFallbacks = new WeakMap<TouchPanel, (listener: TouchHandler) => () => void>()
+
+function subscribeTouch(panel: TouchPanel, listener: TouchHandler) {
+  if (panel.subscribe) return panel.subscribe(listener)
+  let subscribe = touchFallbacks.get(panel)
+  if (!subscribe) {
+    const handlers = new Set<TouchHandler>()
+    const previous = panel.onEvent
+    const dispatch: TouchHandler = (event) => {
+      previous?.call(panel, event)
+      for (const handler of handlers) handler(event)
+    }
+    subscribe = (handler) => {
+      handlers.add(handler)
+      return () => {
+        if (handlers.delete(handler) && handlers.size === 0) {
+          touchFallbacks.delete(panel)
+          if (panel.onEvent === dispatch) panel.onEvent = previous
+        }
+      }
+    }
+    panel.onEvent = dispatch
+    touchFallbacks.set(panel, subscribe)
+  }
+  return subscribe(listener)
 }
 
 export function createScopedContext(
@@ -208,9 +258,9 @@ export function createScopedContext(
       })
   }
   const disposable = (handle: Disposable | undefined) => {
-    if (!handle) return inactiveDisposable
-    const release = handle[Symbol.dispose].bind(handle)
-    handle[Symbol.dispose] = own(release)
+    const release = handle?.[Symbol.dispose]
+    if (!handle || typeof release !== 'function') return inactiveDisposable
+    handle[Symbol.dispose] = own(() => release.call(handle))
     return handle
   }
   const ownClose = <Handle extends CloseHandle>(handle: Handle, done?: Promise<unknown>) => {
@@ -302,6 +352,7 @@ export function createScopedContext(
   const applyTorqueHold = motion && (setTorqueHold ?? torqueHoldsFor(motion))
   const torqueOwner = {}
   let detachTorque: (() => void) | undefined
+  let torqueRevision = 0
   const conversation = base.conversation
   const connectivity = base.connectivity
   const panel = input?.touchPanel
@@ -371,10 +422,11 @@ export function createScopedContext(
     button:
       input.button &&
       Object.fromEntries(
-        Object.entries(input.button).map(([key, button]) => [
-          key,
-          { subscribe: subscribeInput(button.subscribe.bind(button)) },
-        ]),
+        Object.entries(input.button).flatMap(([key, button]) =>
+          typeof button?.subscribe === 'function'
+            ? [[key, { subscribe: subscribeInput(button.subscribe.bind(button)) }]]
+            : [],
+        ),
       ),
     touchPanel: panel && {
       get sample() {
@@ -390,10 +442,10 @@ export function createScopedContext(
         const listener: typeof value = (...args) => {
           if (!closed()) value(...args)
         }
+        const unsubscribe = subscribeTouch(panel, listener)
         touchHandler = value
-        panel.onEvent = listener
         clearTouchHandler = own(() => {
-          if (panel.onEvent === listener) panel.onEvent = undefined
+          unsubscribe()
           clearTouchHandler = undefined
           touchHandler = undefined
         })
@@ -467,12 +519,18 @@ export function createScopedContext(
         async setTorque(torque) {
           if (!torque) {
             if (!detachTorque) return closed() ?? ok(undefined)
-            detachTorque()
-            detachTorque = undefined
-            return applyTorqueHold(torqueOwner, false)
+            const release = detachTorque
+            const revision = torqueRevision
+            const result = await applyTorqueHold(torqueOwner, false)
+            if (result.ok === true && detachTorque === release && torqueRevision === revision) {
+              release()
+              detachTorque = undefined
+            }
+            return result
           }
           const unavailable = closed()
           if (unavailable) return unavailable
+          torqueRevision++
           detachTorque ??= register(async () => {
             detachTorque = undefined
             checkCleanup(await applyTorqueHold(torqueOwner, false))
@@ -566,12 +624,17 @@ export function createScopedContext(
         },
       },
     },
-    camera: camera && {
-      open: (options) => {
-        const openScoped = camera.openScoped
-        return openScoped ? open(() => openScoped(options, lifecycle.signal), true) : open(() => camera.open(options))
-      },
-    },
+    camera:
+      typeof camera?.open === 'function'
+        ? {
+            open: (options) => {
+              const openScoped = camera.openScoped
+              return openScoped
+                ? open(() => openScoped(options, lifecycle.signal), true)
+                : open(() => camera.open(options))
+            },
+          }
+        : undefined,
     scene: base.scene && {
       create(source) {
         if (closed()) return err({ code: 'closed' })
@@ -606,11 +669,30 @@ export function createScopedContext(
           detach?.()
           detach = register(async () => checkCleanup(await stop()))
         }
-        const run = (operation: () => ReturnType<typeof scene.start>) => {
-          if (closed()) return Promise.resolve(err({ code: 'closed' } as const))
+        const run = async (operation: () => ReturnType<typeof scene.start>) => {
+          if (closed()) return err({ code: 'closed' } as const)
+          const hadOutput = detach && scene.status === 'finished'
           if (!detach || stopping?.owner === detach) trackScene()
-          revision++
-          return operation()
+          const owner = ++revision
+          const detachIfInactive = () => {
+            if (
+              revision === owner &&
+              scene.status !== 'playing' &&
+              scene.status !== 'paused' &&
+              !(hadOutput && scene.status === 'finished')
+            ) {
+              detach?.()
+              detach = undefined
+            }
+          }
+          try {
+            const result = await operation()
+            if (result.ok === false) detachIfInactive()
+            return result
+          } catch (cause) {
+            detachIfInactive()
+            throw cause
+          }
         }
         const detachOnFinish = () => {
           const owner = revision

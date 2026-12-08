@@ -13,7 +13,6 @@ import type { Container as PiuContainer, Content as PiuContent } from 'piu/MC'
 import type { RealtimeConversationPerformance } from 'realtime-qos'
 import type { SpeakerSpeechPlayback, SpeechPlayback } from 'speech-playback-types'
 import type { SceneFactory } from 'stackchan/scene'
-import type { VoiceSignal as AbortSignal } from 'stackchan/voice/contracts'
 import type { AsyncResult, Result } from 'stackchan-result'
 import type { Pose, Vector3 } from 'stackchan-util'
 import type Touch from 'touch'
@@ -22,6 +21,7 @@ import type { HttpListener, HttpRoute, HttpServer, HttpServerCreateOptions } fro
 import type { ModOperationError } from '../../typings/mod-operation-error.js'
 import type { ModMediaCapability, ModWebRadioCapability } from '../modules/audio/media-types.js'
 import type {
+  VoiceSignal as AbortSignal,
   AudioSink,
   CascadedOptions,
   ConversationPipeline,

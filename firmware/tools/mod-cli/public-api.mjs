@@ -147,6 +147,17 @@ export function checkImports(file, text, onRelativeImport = () => {}) {
       const value = origin(expression)
       return value?.path === 'capture().value' && value.capture === capture
     }
+    function comparesAbsentFrame(expression, literal, equal, strict) {
+      const value = origin(expression)
+      if (value?.capture !== capture) return false
+      const other = unwrap(literal)
+      if (value.path === 'capture().ok') {
+        return other.kind === (equal ? ts.SyntaxKind.FalseKeyword : ts.SyntaxKind.TrueKeyword)
+      }
+      return value.path === 'capture().value' && equal &&
+        ((!strict && other.kind === ts.SyntaxKind.NullKeyword) ||
+          (ts.isIdentifier(other) && other.text === 'undefined' && !declaration(other)))
+    }
     function hasNoFrame(condition, branch) {
       const node = unwrap(condition)
       if (ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.ExclamationToken) {
@@ -158,6 +169,15 @@ export function checkImports(file, text, onRelativeImport = () => {}) {
           const left = hasNoFrame(node.left, branch)
           const right = hasNoFrame(node.right, branch)
           return branch === (operator === ts.SyntaxKind.BarBarToken) ? left && right : left || right
+        }
+        const equals = operator === ts.SyntaxKind.EqualsEqualsToken || operator === ts.SyntaxKind.EqualsEqualsEqualsToken
+        const differs = operator === ts.SyntaxKind.ExclamationEqualsToken ||
+          operator === ts.SyntaxKind.ExclamationEqualsEqualsToken
+        if (equals || differs) {
+          const strict = operator === ts.SyntaxKind.EqualsEqualsEqualsToken ||
+            operator === ts.SyntaxKind.ExclamationEqualsEqualsToken
+          return comparesAbsentFrame(node.left, node.right, branch === equals, strict) ||
+            comparesAbsentFrame(node.right, node.left, branch === equals, strict)
         }
       }
       const value = origin(node)
@@ -178,13 +198,50 @@ export function checkImports(file, text, onRelativeImport = () => {}) {
       return (closes || disposes) && isFrame(target.expression)
     }
 
+    let scope = capture
+    let loop
+    while (scope.parent && !ts.isFunctionLike(scope)) {
+      if (ts.isIterationStatement(scope.parent, false) && scope.parent.statement === scope) {
+        loop = scope.parent
+        break
+      }
+      scope = scope.parent
+    }
+    const body = ts.isFunctionLike(scope) ? scope.body : scope
+
+    function exitsIteration(node) {
+      if (!loop || !(ts.isBreakStatement(node) || ts.isContinueStatement(node))) return false
+      for (let target = node.parent; target && !ts.isFunctionLike(target); target = target.parent) {
+        if (target === loop) return true
+        if (node.label) {
+          if (ts.isLabeledStatement(target) && target.label.text === node.label.text) return false
+        } else if (ts.isIterationStatement(target, false) || (ts.isBreakStatement(node) && ts.isSwitchStatement(target))) {
+          return false
+        }
+      }
+      return false
+    }
+
     function hasExit(node) {
       if (ts.isFunctionLike(node)) return false
-      if (ts.isReturnStatement(node) || ts.isThrowStatement(node)) return true
+      if (ts.isReturnStatement(node) || ts.isThrowStatement(node) || exitsIteration(node)) return true
       return ts.forEachChild(node, hasExit)
     }
 
     const frameStart = capture.getStart()
+    function overwritesCapture(node) {
+      if (!node || node.end <= capture.end || ts.isFunctionLike(node)) return false
+      if (ts.isBinaryExpression(node) && node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
+        node.operatorToken.kind <= ts.SyntaxKind.LastAssignment) {
+        const target = unwrap(node.left)
+        if (ts.isIdentifier(target) && target.getStart() >= capture.end) {
+          const value = origin(target)
+          if (value?.capture === capture && ['capture()', 'capture().value'].includes(value.path)) return true
+        }
+      }
+      return ts.forEachChild(node, overwritesCapture)
+    }
+
     function releasesFrame(statement, onNext, onReturn, onThrow) {
       if (!statement || statement.end <= frameStart) return onNext
       if (ts.isBlock(statement) || ts.isSourceFile(statement)) {
@@ -200,6 +257,7 @@ export function checkImports(file, text, onRelativeImport = () => {}) {
         if (statement.elseStatement?.end > frameStart && statement.elseStatement.getStart() <= frameStart) {
           return releasesFrame(statement.elseStatement, onNext, onReturn, onThrow)
         }
+        if (overwritesCapture(statement.expression)) return false
         return (hasNoFrame(statement.expression, true) ||
           releasesFrame(statement.thenStatement, onNext, onReturn, onThrow)) &&
           (hasNoFrame(statement.expression, false) ||
@@ -216,8 +274,10 @@ export function checkImports(file, text, onRelativeImport = () => {}) {
           : thrown
         return releasesFrame(statement.tryBlock, next, returned, caught)
       }
+      if (overwritesCapture(statement)) return false
       if (ts.isReturnStatement(statement)) return transfersFrame(statement.expression) || onReturn
       if (ts.isThrowStatement(statement)) return onThrow
+      if (exitsIteration(statement)) return onReturn
       if (ts.isExpressionStatement(statement) && isRelease(statement.expression)) return true
       if (ts.isVariableStatement(statement)) {
         const list = statement.declarationList
@@ -232,9 +292,6 @@ export function checkImports(file, text, onRelativeImport = () => {}) {
       return value?.capture === capture && ['capture()', 'capture().value'].includes(value.path)
     }
 
-    let scope = capture.parent
-    while (scope.parent && !ts.isFunctionLike(scope)) scope = scope.parent
-    const body = ts.isFunctionLike(scope) ? scope.body : scope
     if (!transfersFrame(body) && !releasesFrame(body, false, false, false)) {
       diagnose(capture, 'release CameraFrame with using frame = ... or frame.close()')
     }

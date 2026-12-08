@@ -1,4 +1,6 @@
+import type { ButtonInputEvent } from 'input-event'
+
 export type Button = {
-  subscribe(listener: (event: { pressed: boolean }) => void): () => void
+  subscribe(listener: (event: ButtonInputEvent) => void): () => void
 }
 export type { StackchanContext } from 'startup-error-ports'

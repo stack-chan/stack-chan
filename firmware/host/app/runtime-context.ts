@@ -25,6 +25,7 @@ import {
   createContextLifecycle,
   createScopedContext,
   createTorqueHolds,
+  errorMessage,
 } from 'context-scope'
 import type { Emotion, FaceEyeKey, FaceThemeKey } from 'face-state'
 import { LocalPeerError, type LocalPeerSession } from 'local-peer-types'
@@ -54,19 +55,6 @@ import type { HttpServerService } from '../../typings/mod-http.js'
 const INTERVAL_FACE = 1000 / 30
 
 const contextClosed = () => err<ModOperationError>({ code: 'context-closed', message: 'Stack-chan context is closed' })
-
-function errorMessage(cause: unknown, fallback: string): string {
-  try {
-    if (cause == null) return fallback
-    if (cause instanceof Error) {
-      const message = cause.message
-      return typeof message === 'string' && message.length > 0 ? message : fallback
-    }
-    return String(cause)
-  } catch {
-    return fallback
-  }
-}
 
 const audioError = (cause: unknown): ModOperationError => {
   const message = errorMessage(cause, 'audio operation failed')

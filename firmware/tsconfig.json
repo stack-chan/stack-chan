@@ -18,6 +18,7 @@
     "sourceMap": true,
     "target": "es2024",
     "paths": {
+      "ai-conversation-*": ["./mods/examples/ai_conversation/*"],
       "mod-host-api": ["./host/app/mod-host-api.d.ts"],
       "stackchan-ai-*": ["./host/modules/ai/ai-*"],
       "realtimeConversation/http-core": ["./host/modules/realtime-conversation/http-core.js"],
@@ -73,9 +74,6 @@
       ],
       "camera-initial-frame": [
         "./host/modules/camera/device/initial-frame"
-      ],
-      "chat-audioio-config": [
-        "./mods/examples/chat_audioio/config"
       ],
       "chat-status-bar": [
         "./host/modules/ui/components/status-bar/chat-status-bar"
@@ -158,7 +156,6 @@
         "./host/modules/connectivity/wasm/*",
         "./host/modules/conversation/*",
         "./host/modules/conversation/chat-audioio/*",
-        "./mods/examples/provider-dialogues/*",
         "./host/modules/input/*",
         "./host/modules/motion/*",
         "./host/modules/motion/internal/*",
@@ -309,5 +306,9 @@
   "include": [
     "./host/**/*",
     "./mods/**/*"
+  ],
+  "exclude": [
+    "./mods/examples/ai_conversation/*.test.mjs",
+    "./mods/examples/ai_conversation/workflow.test.ts"
   ]
 }

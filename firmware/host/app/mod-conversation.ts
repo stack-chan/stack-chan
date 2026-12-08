@@ -71,6 +71,7 @@ export async function openModConversation(
       capabilities: pipeline.capabilities,
       submit: (...args) => attempt(() => pipeline.submit(...args)),
       interrupt: () => attempt(() => pipeline.interrupt()),
+      setVolume: (volume) => pipeline.setVolume(volume),
       setMicrophoneMuted: (muted) => attempt(() => pipeline.setMicrophoneMuted(muted)),
       close: (options) => {
         closing = true

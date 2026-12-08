@@ -256,6 +256,7 @@ export type ModConversation = {
   readonly capabilities: ConversationPipeline['capabilities']
   submit: SessionCommand<'submit'>
   interrupt: SessionCommand<'interrupt'>
+  setVolume: ConversationPipeline['setVolume']
   setMicrophoneMuted: SessionCommand<'setMicrophoneMuted'>
   close: SessionCommand<'close'>
   [Symbol.asyncDispose](): Promise<void>

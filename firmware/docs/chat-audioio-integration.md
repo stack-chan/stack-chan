@@ -36,9 +36,9 @@ await pipeline.close({ mode: 'abort' })
 
 | MOD | PCM 経路に渡す上限 | 送受信の動作 |
 | --- | --- | --- |
-| `ai_stackchan` | 24 KiB、250 ms | マイク入力は 16 kHz、再生は 24 kHz。Whisper への送信用に約6秒分の音声を別途保持する。TTS の HTTP 受信はスピーカーに空きができるまで次の読み出しを待つ。 |
-| `chat_audioio` | 128 KiB、2000 ms | 入力スロットは Worker が送信を終えた範囲から再利用する。SDK の WebSocket 送信待ちは別枠で 64 KiB まで。 |
-| `openai_live_webrtc` | 128 KiB、1000 ms | CoreS3 の I2S と WebRTC の間はネイティブコードが送受信する。再生停止時はキューの静止を待ってデバイスを返す。 |
+| `ai_conversation` のCascadedモード | 24 KiB、250 ms | マイク入力は 16 kHz、再生は 24 kHz。Whisper への送信用に約6秒分の音声を別途保持する。TTS の HTTP 受信はスピーカーに空きができるまで次の読み出しを待つ。 |
+| ChatAudioIOアダプター | 128 KiB、2000 ms | 入力スロットは Worker が送信を終えた範囲から再利用する。SDK の WebSocket 送信待ちは別枠で 64 KiB まで。 |
+| `ai_conversation` のLive WebRTCモード | 128 KiB、1000 ms | CoreS3 の I2S と WebRTC の間はネイティブコードが送受信する。再生停止時はキューの静止を待ってデバイスを返す。 |
 
 これらはキューの設定値。端末全体の空き RAM や会話の遅延を判断するには、実際の基板でネットワーク接続中に測定する。
 
@@ -52,7 +52,7 @@ await pipeline.close({ mode: 'abort' })
 
 生成名とMODの再ビルドについては[音声APIの移行](voice-api-migration.md)を参照する。
 
-- [ボタンを押して話し、カメラで観察する](../mods/examples/ai_stackchan/mod.js)
-- [ChatAudioIO の設定、顔や吹き出しへの反映](../mods/examples/chat_audioio/mod.js)
-- [OpenAI Live の接続と終了](../mods/examples/openai_live_webrtc/session.js)
+- [ボタンを押して話し、カメラで観察する](../mods/examples/ai_conversation/cascaded.js)
+- [ChatAudioIOの設定とアダプター](../host/modules/conversation/chat-audioio/)
+- [OpenAI Live の接続と終了](../mods/examples/ai_conversation/session.js)
 - [TypeScript の公開契約](../host/modules/voice/contracts.ts)

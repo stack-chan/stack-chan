@@ -75,6 +75,7 @@ The [host behavior tests](../host/app/__tests__/app-behavior.test.ts), run by `n
 | Example | What it demonstrates |
 | --- | --- |
 | [`stackchan_minigames`](./examples/stackchan_minigames/) | Mini App Showcase with JUMP, CATCH, and UI Playground |
+| [`ai_conversation`](./examples/ai_conversation/) | Push-to-talk and Live WebRTC conversations |
 | [`pose_sync`](./examples/pose_sync/) | Neck pose synchronization over Local Peer |
 | [`dock_bridge`](./examples/dock_bridge/) | USB Dock conversation controls on M5StackChan CoreS3 |
 | [`media_player`](./examples/media_player/) | Media player with Podcast and WebRadio |

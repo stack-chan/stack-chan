@@ -31,7 +31,7 @@ const agent = Agent.create({
 
 旧名の互換exportはありません。ホストのmanifestは公開module名を維持しますが、XSのMODリンクはnamed exportに依存するため、importの修正とアーカイブの再生成が必要です。通常のMODから`stackchan-ai-core`など内部moduleのfactoryをimportしないでください。
 
-TypeScriptのMODで`stackchan/ai`・`stackchan/voice`・`stackchan/voice/speech`を使うときは、SDKの`manifest_mod.json`に加えて`firmware/typings/voice-api/manifest.json`をincludeしてください。パスはMODのmanifestからの相対パスです。[最小例のmanifest](../mods/examples/minimal_voice/manifest.json)を参照できます。この型専用manifestはホストの実ソースから型を再exportし、実装をMODへ重複収録しません。公開型の変化はMODビルド時に検査されます。
+TypeScriptのMODで`stackchan/ai`・`stackchan/voice`・`stackchan/voice/speech`を使うときは、SDKの`manifest_mod.json`に加えて`firmware/typings/voice-api/manifest.json`をincludeしてください。パスはMODのmanifestからの相対パスです。この型専用manifestはホストの実ソースから型を再exportし、実装をMODへ重複収録しません。公開型の変化はMODビルド時に検査されます。
 
 ## マイクと再生方式
 
@@ -45,4 +45,4 @@ TypeScriptのMODで`stackchan/ai`・`stackchan/voice`・`stackchan/voice/speech`
 
 ## 確認
 
-`firmware`で`npm run test:unit`と`npm run check:architecture`を実行します。XSでのnamed export解決は`provider-dialogues`の`dialogue-smoke`と`dialogue-chatgpt`、最小例の型チェックでも確認します。MODのアーカイブ生成には`npm run mod:build -- mods/examples/ai_stackchan/manifest.json`を使います。`npm run mod`は実機への書き込みを行うため、ビルドだけの確認には使いません。
+`firmware`で`npm run test:unit`と`npm run check:architecture`を実行します。XSでのnamed export解決は、`host/modules/ai/__tests__/`の`dialogue-smoke`と`dialogue-chatgpt`でも確認します。MODのアーカイブ生成には`npm run mod:build -- mods/examples/ai_conversation/manifest.json`を使います。`npm run mod`は実機への書き込みを行うため、ビルドだけの確認には使いません。

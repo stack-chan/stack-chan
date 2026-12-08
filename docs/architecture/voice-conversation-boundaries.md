@@ -30,7 +30,7 @@ Partial recognition and partial model text are useful for display. They must not
 
 ## Opt-in wake-word handoff on M5StackChan CoreS3
 
-The [optional M5StackChan CoreS3 host manifest](../../firmware/host/app/manifest_m5stackchan_cores3_wakeword.json) adds a local WakeNet detector for “Hi, Stack Chan.” It is used by the existing [OpenAI Live WebRTC MOD](../../firmware/mods/examples/openai_live_webrtc/README_ja.md#ウェイクワードで開始対応ホストのみ), with waiting off by default. The stock build does not include the detector or model. An unavailable detector or a known busy state that took no audio ownership does not prevent a later explicit manual conversation if audio is available.
+The [optional M5StackChan CoreS3 host manifest](../../firmware/host/app/manifest_m5stackchan_cores3_wakeword.json) adds a local WakeNet detector for “Hi, Stack Chan.” It is used by the existing [AI conversation MOD](../../firmware/mods/examples/ai_conversation/README.md#wake-word) in Live WebRTC mode, with waiting off by default. The stock build does not include the detector or model. An unavailable detector or a known busy state that took no audio ownership does not prevent a later explicit manual conversation if audio is available.
 
 `AudioRuntime.acquire()` reserves the microphone and speaker together. While waiting, the detector holds that paired lease at 16 kHz mono and cannot run alongside another audio owner. It emits a wake event, not a transcript or a turn. The coordinator waits for confirmed release before letting the conversation acquire a new lease. It neither shares the microphone nor hands over a stream. Detection uses local samples with `preRollMs: 0`; neither the wake utterance nor preceding samples are forwarded to the conversation. The existing turn and provider boundaries stay the same.
 
@@ -40,6 +40,6 @@ The separate `preRollMs` contract is still scoped to one acquired session. It is
 
 ## Make the entry point executable
 
-Agora's [AI developer toolkit](https://docs.agora.io/en/introduction/start-with-ai) separates documentation discovery, environment setup, and runnable recipes. For this repository, the corresponding first step is the checked-in [minimal voice example](../../firmware/mods/examples/minimal_voice/README.md), accompanied by an offline workflow test and a buildable MOD manifest. The example is the starting point for a newcomer; the adapter guide contains the lower-level extension contracts.
+Agora's [AI developer toolkit](https://docs.agora.io/en/introduction/start-with-ai) separates documentation discovery, environment setup, and runnable recipes. For this repository, the corresponding first step is the checked-in [AI conversation example](../../firmware/mods/examples/ai_conversation/README.md), accompanied by offline tests and a buildable MOD manifest. The example is the starting point for a newcomer; the adapter guide contains the lower-level extension contracts.
 
 Source pages above were read on 2026-11-13. They motivate the responsibility boundaries; they do not establish device performance, provider compatibility, or acceptance of this firmware implementation. Those require their own executable tests and hardware validation.

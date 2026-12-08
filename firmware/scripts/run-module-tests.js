@@ -118,7 +118,11 @@ function manifestUsesPiu(manifestPath, seen = new Set()) {
     modules: manifest.modules ?? {},
     platforms: manifest.platforms ?? {},
   })
-  if (/host\/modules\/ui\/manifest|modules\/ui\/manifest|startup-splash|settings-view|piu\/MC/.test(values)) {
+  if (
+    /host\/modules\/ui\/manifest|modules\/ui\/manifest|startup-splash|settings-view|manifest_piu\.json|piu\/MC/.test(
+      values,
+    )
+  ) {
     return true
   }
 

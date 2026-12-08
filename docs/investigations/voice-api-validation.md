@@ -63,7 +63,7 @@ Constructing the repository's minimal example also exposed a public barrel type/
 The environment used Node 24, TypeScript 7.0.2, Moddable SDK 10.1.0 at `2d54ac4308501a03f45d4fcfe33beee45ee44ac4`, and ESP-IDF 6.1 for initial builds. Develop integration uses SDK 10.1.1 at `61c84af99c4f6b4ee191862fa1d07cb284caaf50` in an isolated checkout. Tests never intentionally contacted a live provider or accessed a device.
 
 - Unit tests: 693 passed after follow-up fixes and dependency refresh (676 in the initial run). Parallel execution on WSL over NTFS intermittently failed while separate test processes replaced shared alias packages. `test:unit` now uses `node --test --test-concurrency=1` with the same file list, so the normal command preserves the passing execution order.
-- Minimal example: `npm run test:voice-example`, three tests passed, including public import/construction type-checking.
+- Minimal example: the then-current voice example test command, three tests passed, including public import/construction type-checking.
 - RFID regressions: `npm run test:rfid`, 11 passed.
 - Architecture: `npm run check:architecture`, 78 passed.
 - Static checks: `biome ci . --error-on-warnings` passed; informational legacy-style suggestions remain.

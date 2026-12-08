@@ -27,7 +27,6 @@
       "stackchan/voice/*": ["./host/modules/voice/*.ts"],
       "stackchan/ai": ["./host/modules/ai/index.ts"],
       "stackchan/voice": ["./host/modules/voice/index.ts"],
-      "minimal-voice-workflow": ["./mods/examples/minimal_voice/workflow.ts"],
       "web-radio-config": ["./mods/examples/media_player/web_radio/config.ts"],
       "web-radio-domain": ["./mods/examples/media_player/web_radio/domain.ts"],
       "web-radio-workflow": ["./mods/examples/media_player/web_radio/workflow.ts"],

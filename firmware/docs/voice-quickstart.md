@@ -2,7 +2,7 @@
 
 > For external MODs using the host API 9 npm tool, start with the [MOD guide](../tools/mod-cli/GUIDE.ja.md). The direct voice imports below describe the repository-level examples, not the npm MOD API.
 
-Start with [minimal_voice](../mods/examples/minimal_voice/README.md). It imports the public API, constructs a conversation, sends two requests in order, waits for both spoken responses, and releases audio. It uses no UI, camera, or registered tools. Building and offline testing do not call a provider; intentionally running the MOD does.
+Start with [AI conversation](../mods/examples/ai_conversation/README.md). The Host API 9 MOD uses the scoped host conversation capability for push-to-talk and also provides Live WebRTC. This guide shows how the underlying pipeline can handle sequential text requests and wait for playback.
 
 ## Construct the conversation
 
@@ -58,7 +58,7 @@ try {
 }
 ```
 
-`submit()` resolves on acceptance. For a tracked submission, `id` matches the turn events and `done` resolves after the response's local playback has completed, been interrupted, or failed. A failed or interrupted turn is a result, not a rejected `done` promise. Submitting another request before `done` can fail with `device_busy`. The sample checks the result before sending its second request.
+`submit()` resolves on acceptance. For a tracked submission, `id` matches the turn events and `done` resolves after the response's local playback has completed, been interrupted, or failed. A failed or interrupted turn is a result, not a rejected `done` promise. Submitting another request before `done` can fail with `device_busy`. Check the result before sending the next request.
 
 Some providers cannot correlate a submitted message with a response. They return `{ completion: 'unavailable' }` and have no `done` promise. Do not treat `await submit()` or a local playback event as proof that that request has completed. Check `pipeline.capabilities.submitCompletion` before choosing a workflow that needs sequential replies.
 
@@ -95,7 +95,7 @@ ptt.release()
 await pipeline.close()
 ```
 
-The press and release calls must surround the time the user actually speaks; calling them back-to-back does not record a useful utterance. The example deliberately leaves UI and physical button binding to the application. Do not attach a client TurnDetector to a provider-controlled Live session as a second turn owner.
+The press and release calls must surround the time the user actually speaks; calling them back-to-back does not record a useful utterance. See the [Cascaded mode source](../mods/examples/ai_conversation/cascaded.js) for the Drawer, physical button, and touch integration. Do not attach a client TurnDetector to a provider-controlled Live session as a second turn owner.
 
 Pressing again while the previous utterance is still being transcribed cancels that recognition and starts a new recording. The previous transcript is not queued for a later answer. The cascaded backend closes the previous STT before opening its replacement, keeps at most one STT resource active, and ignores late results from the cancelled utterance. A final transcript received during `finish()` is committed only after that finish succeeds.
 

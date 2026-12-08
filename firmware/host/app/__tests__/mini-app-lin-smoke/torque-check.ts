@@ -77,8 +77,16 @@ export async function checkTorqueShutdown(exerciseFailures = false) {
     await checkCanceledRestore()
     await checkPendingTemporaryMotion(false)
     await checkPendingTemporaryMotion(true)
+    await checkImmediateTemporaryMotionClose()
     await checkBusyBufferPlayback()
-    await checkUnformattableErrors()
+    await checkUnformattableErrors(Object.create(null))
+    await checkUnformattableErrors(
+      Object.defineProperty(new Error(), 'message', {
+        get() {
+          throw new Error('message getter failed')
+        },
+      }),
+    )
   }
 }
 
@@ -202,6 +210,33 @@ async function checkPendingTemporaryMotion(rejectRelease: boolean) {
   assert(calls.join() === 'true,false', 'late callback completion must not change torque')
 }
 
+async function checkImmediateTemporaryMotionClose() {
+  const failure = new Error('temporary torque-off rejected')
+  const context = createTestContext({
+    driver: {
+      setTorque(on, done) {
+        done?.(on ? undefined : failure)
+      },
+      applyRotation() {
+        throw new Error('no move expected')
+      },
+      getRotation() {
+        throw new Error('gaze is unused')
+      },
+    },
+  })
+  const callback = Promise.resolve({ ok: true as const, value: undefined })
+  const motion = context.motion.withTemporaryTorque(() => callback)
+  const closing = context.lifecycle.close()
+  const result = await motion
+  assert(result.ok === false && result.error.message.includes(failure.message), 'motion must report failed torque-off')
+  const closed = await closing
+  assert(
+    closed.ok === false && closed.error.code === 'lifecycle-failed' && closed.error.message === failure.message,
+    'immediate close must report failed torque-off',
+  )
+}
+
 async function checkBusyBufferPlayback() {
   let lease: (() => void) | Promise<() => void> | undefined
   let plays = 0
@@ -230,9 +265,9 @@ async function checkBusyBufferPlayback() {
   assert((await context.lifecycle.close()).ok, 'audio test context must close')
 }
 
-async function checkUnformattableErrors() {
+async function checkUnformattableErrors(cause: unknown) {
   const fail = () => {
-    throw Object.create(null)
+    throw cause
   }
   const context = createTestContext({
     closeHandlers: [fail],
@@ -250,10 +285,20 @@ async function checkUnformattableErrors() {
   })
   const remote = context.conversation.remoteSession
   const started = remote?.requestStart()
-  assert(started?.ok === false && started.error.code === 'conversation-failed', 'remote throws must return an Err')
+  assert(
+    started?.ok === false &&
+      started.error.code === 'conversation-failed' &&
+      started.error.message === 'conversation operation failed',
+    'remote throws must return an Err with the fallback message',
+  )
   const closing = context.lifecycle.close()
   const closed = await closing
-  assert(closed.ok === false && closed.error.code === 'lifecycle-failed', 'cleanup throws must resolve to an Err')
+  assert(
+    closed.ok === false &&
+      closed.error.code === 'lifecycle-failed' &&
+      closed.error.message === 'context shutdown failed',
+    'cleanup throws must resolve to an Err with the fallback message',
+  )
   assert(context.lifecycle.close() === closing, 'close must cache the settled Result promise')
 }
 

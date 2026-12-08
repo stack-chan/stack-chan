@@ -4,6 +4,8 @@
     "../../../typings/mod/manifest-host-api.json"
   ],
   "modules": {
-    "*": "./mod"
+    "*": "./mod",
+    "pose-sync-text": "./message-text",
+    "pose-sync-pose": "./pose"
   }
 }

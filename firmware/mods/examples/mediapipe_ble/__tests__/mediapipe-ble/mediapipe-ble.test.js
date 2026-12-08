@@ -1,6 +1,7 @@
 import { Emotion } from 'face-state'
 import { handPairFromTracking, handSpriteForFingerCount, parseTrackingPayload } from 'mediapipe-tracking-message'
 import { TrackingReceiver } from 'mediapipe-tracking-receiver'
+import mod from 'mod'
 import { assert, equal } from 'testing/assert'
 
 trace('=== MediaPipe BLE receiver test ===\n')
@@ -168,5 +169,44 @@ equal(eyeStates[eyeStates.length - 2].value, 1, 'timeout should reopen the left 
 equal(eyeStates[eyeStates.length - 1].value, 1, 'timeout should reopen the right eye')
 equal(mouthStates[mouthStates.length - 1], 0, 'timeout should close the mouth')
 equal(Object.keys(handStates[handStates.length - 1]).length, 0, 'timeout should hide both hands')
+
+let effect
+let removedEffect
+let closeCount = 0
+let unsubscribeCount = 0
+await mod.onContextCreated({
+  connectivity: {
+    localPeer: {
+      async open() {
+        return {
+          ok: true,
+          value: {
+            subscribe() {
+              return () => unsubscribeCount++
+            },
+            close() {
+              closeCount++
+            },
+          },
+        }
+      },
+    },
+  },
+  motion: robot.motion,
+  face: robot.face,
+  ui: {
+    addEffect(value) {
+      effect = value
+    },
+    removeEffect(value) {
+      removedEffect = value
+    },
+  },
+})
+assert(effect, 'tracking setup should install the hands effect')
+await mod.onClose()
+equal(removedEffect, effect, 'disposal should remove the hands effect')
+equal(closeCount, 1, 'disposal should close the tracking session')
+equal(unsubscribeCount, 1, 'disposal should remove the tracking subscription')
 
 trace('@@STACKCHAN_TEST:PASS@@\n')

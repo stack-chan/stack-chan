@@ -1,4 +1,4 @@
-import { onContextCreated } from 'mod'
+import mod from 'mod'
 import { equal } from 'testing/assert'
 
 function createTouchPanel(events) {
@@ -8,6 +8,7 @@ function createTouchPanel(events) {
       events.push('gesture')
       handler = value
       return () => {
+        events.push('unsubscribeGesture')
         if (handler === value) handler = undefined
       }
     },
@@ -50,11 +51,19 @@ function createRemoteSession(events, activationErrors = []) {
     subscribe(listener) {
       events.push('subscribe')
       stateListener = listener
-      return () => {}
+      return () => {
+        events.push('unsubscribe')
+        stateListener = undefined
+      }
+    },
+    deactivate() {
+      events.push('deactivate')
+      activationState = 'inactive'
+      return { ok: true, value: undefined }
     },
     subscribeTransport() {
       events.push('subscribeTransport')
-      return () => {}
+      return () => events.push('unsubscribeTransport')
     },
     requestStart() {
       if (activationState !== 'active') {
@@ -100,11 +109,12 @@ function createDrawer(events) {
 {
   const events = []
   const touchPanel = createTouchPanel(events)
-  onContextCreated({
+  mod.onContextCreated({
     conversation: {},
     input: { touchPanel },
   })
   equal(events.length, 0, 'missing capability should not activate or install a gesture handler')
+  await mod.onClose()
 }
 
 {
@@ -114,16 +124,14 @@ function createDrawer(events) {
   const drawer = createDrawer(events)
   const statuses = []
   let hiddenStatuses = 0
-  onContextCreated({
+  mod.onContextCreated({
     conversation: { remoteSession },
     input: { touchPanel },
     ui: {
       drawer: drawer.drawer,
       showBalloon(message) {
         statuses.push(message)
-      },
-      hideBalloon() {
-        hiddenStatuses += 1
+        return { [Symbol.dispose]: () => hiddenStatuses++ }
       },
     },
   })
@@ -134,7 +142,7 @@ function createDrawer(events) {
     'activation should precede subscriptions',
   )
   equal(drawer.buttons.length, 1, 'Codex MOD should register one session drawer button')
-  equal(drawer.buttons[0].key, 'codex-voice:session', 'session drawer button should have a stable key')
+  equal(drawer.buttons[0].key, 'dock-bridge:session', 'session drawer button should have a stable key')
   equal(drawer.buttons[0].kind, 'toggle', 'session drawer button should be a toggle')
   equal(drawer.buttons[0].initialState, false, 'session drawer button should start inactive')
   drawer.buttons[0].callback()
@@ -147,8 +155,16 @@ function createDrawer(events) {
     'drawer and swipes should request conversation start and stop',
   )
   equal(statuses.length, 0, 'successful session requests should not leave a status balloon')
-  equal(hiddenStatuses, 4, 'each successful session request should clear an earlier status balloon')
+  equal(hiddenStatuses, 0, 'successful requests should need no diagnostic balloon')
   equal(drawer.states[drawer.states.length - 1][1], false, 'stopping should clear the drawer state')
+  await mod.onClose()
+  equal(
+    events.slice(-4).join(','),
+    'unsubscribeGesture,unsubscribeTransport,unsubscribe,deactivate',
+    'disposal should remove subscriptions before deactivating the dock',
+  )
+  touchPanel.emit({ gesture: 'forwardSwipe' })
+  equal(remoteSession.requests.length, 4, 'disposed touch handler should not start a session')
 }
 
 {
@@ -158,16 +174,14 @@ function createDrawer(events) {
   const remoteSession = createRemoteSession(events, [new Error('USB unavailable'), new Error('USB unavailable')])
   const statuses = []
   let hiddenStatuses = 0
-  onContextCreated({
+  mod.onContextCreated({
     conversation: { remoteSession },
     input: { touchPanel },
     ui: {
       drawer: drawer.drawer,
       showBalloon(message) {
         statuses.push(message)
-      },
-      hideBalloon() {
-        hiddenStatuses += 1
+        return { [Symbol.dispose]: () => hiddenStatuses++ }
       },
     },
   })
@@ -186,6 +200,8 @@ function createDrawer(events) {
     'persistent activation failure should remain visible with its root error',
   )
   equal(hiddenStatuses, 0, 'a failed request should keep its diagnostic balloon visible')
+  await mod.onClose()
+  equal(hiddenStatuses, 1, 'disposal should remove the diagnostic balloon')
 }
 
 {
@@ -193,7 +209,7 @@ function createDrawer(events) {
   const touchPanel = createTouchPanel(events)
   const drawer = createDrawer(events)
   const remoteSession = createRemoteSession(events, [new Error('boot not ready')])
-  onContextCreated({
+  mod.onContextCreated({
     conversation: { remoteSession },
     input: { touchPanel },
     ui: { drawer: drawer.drawer },
@@ -205,13 +221,14 @@ function createDrawer(events) {
     'drawer start should recover from a transient activation failure',
   )
   equal(remoteSession.requests[0], 'start', 'a recovered activation should issue the requested start')
+  await mod.onClose()
 }
 
 {
   const events = []
   const remoteSession = createRemoteSession(events)
   const drawer = createDrawer(events)
-  onContextCreated({
+  mod.onContextCreated({
     conversation: { remoteSession },
     input: {},
     ui: { drawer: drawer.drawer },
@@ -223,18 +240,20 @@ function createDrawer(events) {
   )
   drawer.buttons[0].callback()
   equal(remoteSession.requests[0], 'start', 'drawer should start the session without a touch panel')
+  await mod.onClose()
 }
 
 {
   const events = []
   const drawer = createDrawer(events)
-  onContextCreated({
+  mod.onContextCreated({
     conversation: {},
     input: {},
     ui: { drawer: drawer.drawer },
   })
   equal(events.join(','), 'drawer', 'diagnostic drawer button should be visible without USB capability')
   equal(drawer.buttons[0].initialState, false, 'missing USB capability should leave the button inactive')
+  await mod.onClose()
 }
 
 trace('@@STACKCHAN_TEST:PASS@@\n')

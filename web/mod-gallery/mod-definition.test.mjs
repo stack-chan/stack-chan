@@ -102,8 +102,8 @@ test('MCP GalleryパッケージはFirmwareサンプルと同じ実行ソース�
   }
 })
 
-test('Codex Voice GalleryパッケージはFirmwareサンプルと同じ実行ソースを公開する', () => {
-  const firmware = new URL('../../firmware/mods/examples/codex_voice/', import.meta.url)
+test('Dock Bridge GalleryパッケージはFirmwareサンプルと同じ実行ソースを公開する', () => {
+  const firmware = new URL('../../firmware/mods/examples/dock_bridge/', import.meta.url)
   const gallery = new URL('./samples/codex-voice/mod/', import.meta.url)
   for (const filename of ['manifest.json', 'mod.js']) {
     assert.equal(

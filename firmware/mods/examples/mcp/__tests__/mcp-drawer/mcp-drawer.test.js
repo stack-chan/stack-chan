@@ -1,6 +1,6 @@
 import { setIPAddress } from 'ecma-wifi'
-import { setMCPServerResult } from 'mcp-server'
-import { onContextCreated } from 'mod'
+import { closedServers, setMCPServerResult } from 'mcp-server'
+import mod from 'mod'
 import { assert, equal } from 'testing/assert'
 
 function createContext(ready = { status: 'connected' }) {
@@ -25,9 +25,7 @@ function createContext(ready = { status: 'connected' }) {
       },
       showBalloon(message) {
         balloons.push(message)
-      },
-      hideBalloon() {
-        hidden += 1
+        return { [Symbol.dispose]: () => hidden++ }
       },
     },
     face: {
@@ -54,7 +52,7 @@ async function runTest() {
   setMCPServerResult('running')
   setIPAddress('192.168.7.146')
   const connected = createContext()
-  onContextCreated(connected.context)
+  mod.onContextCreated(connected.context)
   equal(connected.buttons.length, 1, 'MCP MOD should register one drawer button')
   const button = connected.buttons[0]
   equal(button.key, 'mcp-server:endpoint', 'drawer button should have a stable key')
@@ -72,34 +70,53 @@ async function runTest() {
   equal(connected.states[1][1], false, 'second toggle should become inactive')
   equal(connected.hidden, 1, 'second toggle should hide the endpoint balloon')
 
+  await mod.onClose()
+  equal(closedServers, 1, 'disposal should close the MCP listener')
+
   setMCPServerResult('running')
   const offline = createContext({ status: 'failed', reason: 'connection failed' })
-  onContextCreated(offline.context)
+  mod.onContextCreated(offline.context)
   await offline.buttons[0].callback()
   equal(
     offline.balloons[0],
     'MCP server unavailable:\nconnection failed',
     'offline server should show the network failure',
   )
+  await mod.onClose()
 
   const rejected = createContext()
   rejected.context.connectivity.network.ready = Promise.reject(new Error('Wi-Fi initialization failed'))
-  onContextCreated(rejected.context)
+  mod.onContextCreated(rejected.context)
   await rejected.buttons[0].callback()
   assert(rejected.balloons[0].includes('Wi-Fi initialization failed'), 'network readiness rejection should be visible')
+  await mod.onClose()
 
   setMCPServerResult('failed', 'port already in use')
   const failed = createContext()
-  onContextCreated(failed.context)
+  mod.onContextCreated(failed.context)
   await failed.buttons[0].callback()
   equal(failed.balloons[0], 'MCP server error:\nport already in use', 'listener failure should be visible')
+  await mod.onClose()
 
   setMCPServerResult('running')
   setIPAddress(undefined)
   const missingAddress = createContext()
-  onContextCreated(missingAddress.context)
+  mod.onContextCreated(missingAddress.context)
   await missingAddress.buttons[0].callback()
   assert(missingAddress.balloons[0].includes('IP address is not available'), 'missing IP address should be visible')
+  await mod.onClose()
+
+  const closing = createContext()
+  let connect
+  closing.context.connectivity.network.ready = new Promise((resolve) => {
+    connect = resolve
+  })
+  mod.onContextCreated(closing.context)
+  const showing = closing.buttons[0].callback()
+  await mod.onClose()
+  connect({ status: 'connected' })
+  await showing
+  equal(closing.balloons.length, 0, 'disposed MOD should ignore pending endpoint lookup')
 
   trace('@@STACKCHAN_TEST:PASS@@\n')
 }

@@ -144,6 +144,8 @@ export type MotionTorqueLease = Readonly<{
 
 export type MotionCapability = {
   pose: MotionControllerPose
+  /** Requests a feedback sample. The pose cache updates when the driver completes the read. */
+  refreshPose?(): void
   lookAt(position: Vector3): void
   lookAway(): void
   setPose(pose: Pose, time?: MotionDurationSeconds): AsyncResult<void, ModOperationError>
@@ -193,7 +195,7 @@ export type InputCapability = {
   /** Present only when the target platform exposes a top touch-panel driver as `config.TouchPanel`. */
   touchPanel?: Pick<TouchPanel, keyof TouchPanel>
   /** Present only when the target platform exposes an IMU through the device sensor environment. */
-  imu?: IMU
+  imu?: Pick<IMU, keyof IMU>
 }
 
 export type LightingCapability = {

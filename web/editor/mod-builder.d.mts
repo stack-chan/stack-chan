@@ -12,6 +12,7 @@ export type ProjectAsset = {
 export type ModManifest = {
   modules: Record<string, readonly string[]>
   resources?: Record<string, readonly string[]>
+  config?: { usbAudio: { enabled: boolean } }
 }
 
 export const DEFAULT_MOD_MANIFEST: ModManifest
@@ -42,7 +43,10 @@ export type BuildModArchiveOptions = {
   onLog?: (message: string) => void
 }
 
-export function manifestForProjectAssets(assets?: readonly ProjectAsset[]): ModManifest
+export function manifestForProjectAssets(
+  assets?: readonly ProjectAsset[],
+  options?: { usbAudio?: boolean }
+): ModManifest
 export function buildDirectoryName(name: string): string
 export function detectToolsVersionMismatch(logLines: readonly string[]): string | null
 export function findFileWithSuffix(paths: readonly string[], suffix: string): string | undefined

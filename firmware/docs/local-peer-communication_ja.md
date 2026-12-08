@@ -98,4 +98,4 @@ BLEのunicastにも`sharedKey`を指定できます。
 ESP-NOWと同じ共有鍵由来のHMACで送信元、宛先、内容を認証します。
 BLE pairingやbondingの有無だけで`peer.secure`が`true`になることはありません。
 
-動作例は [`local_peer_hello`](../mods/examples/local_peer_hello/README_ja.md) を参照してください。
+動作例は [`pose_sync`](../mods/examples/pose_sync/README_ja.md) を参照してください。

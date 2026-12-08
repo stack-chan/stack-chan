@@ -26,13 +26,12 @@ export const DEFAULT_MOD_MANIFEST = {
 }
 
 /** Create a MOD manifest that includes validated project resource paths. */
-export function manifestForProjectAssets(assets = []) {
-  if (assets.length === 0) return DEFAULT_MOD_MANIFEST
+export function manifestForProjectAssets(assets = [], { usbAudio = false } = {}) {
+  if (assets.length === 0 && !usbAudio) return DEFAULT_MOD_MANIFEST
   return {
     ...DEFAULT_MOD_MANIFEST,
-    resources: {
-      '*': assets.map((asset) => `./${validateProjectPath(asset.path)}`),
-    },
+    ...(assets.length ? { resources: { '*': assets.map((asset) => `./${validateProjectPath(asset.path)}`) } } : {}),
+    ...(usbAudio ? { config: { usbAudio: { enabled: true } } } : {}),
   }
 }
 

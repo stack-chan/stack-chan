@@ -1,3 +1,5 @@
+export type SimulatorGesture = 'shake' | 'head-tap' | 'head-pet'
+
 export type SimulatorStatusCode =
   | 'wasm-loading'
   | 'wasm-load-failed'
@@ -64,5 +66,6 @@ export class SimulatorEngine {
   clearMod(): Promise<void>
   connectCamera(): Promise<void>
   pushButton(name: 'a' | 'b' | 'c'): void
+  pushGesture(name: SimulatorGesture): void
   dispose(): void
 }

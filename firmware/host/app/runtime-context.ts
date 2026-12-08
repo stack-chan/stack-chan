@@ -708,6 +708,9 @@ export class StackchanRuntimeContext implements StackchanContext {
       get pose() {
         return context.#pose
       },
+      refreshPose() {
+        if (!context.#closed) context.#motionController.updatePose()
+      },
       lookAt(position) {
         if (!context.#closed) context.#lookAt(position)
       },

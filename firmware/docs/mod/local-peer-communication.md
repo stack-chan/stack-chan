@@ -24,13 +24,13 @@ if (!opened.ok) {
 	context.ui.showBalloon(`localPeer: ${opened.error.code}`)
 	return
 }
-using session = opened.value
+const session = opened.value
 ```
 
 Sessions with different `service` values do not receive each other's messages.
 Only one session can be open at a time.
 Requesting a transport that the board does not support returns `error.code === 'unsupported'` from `open()`.
-Release a session immediately with `using session` or `session.close()`, or let `context.lifecycle.close()` release it when the MOD exits.
+Keep `const session = opened.value` for MOD-lifetime subscriptions and let `context.lifecycle.close()` release it when the MOD exits. Use `using session` or `session.close()` only when closing a short-lived session before `setup` returns.
 
 ## Discover and send
 
@@ -46,13 +46,17 @@ if (peers.length > 0) {
 ```
 
 `send()` resolves once the remote local-peer layer reassembles the message and returns an acknowledgement. It does not guarantee that the remote MOD handler finished without error.
-If no acknowledgement arrives, the host retries up to 3 times and then rejects with a `LocalPeerError` whose `code` is `'timeout'`.
+If no acknowledgement arrives, the host sends up to 3 total attempts (1 initial attempt and up to 2 retries) and then rejects with a `LocalPeerError` whose `code` is `'timeout'`.
 
 ## Subscribe and broadcast
 
 ```ts
 const unsubscribe = session.subscribe('pose.changed', (message) => {
-	context.log.info(`from=${message.peer.id}, pan=${message.payload.pan}`)
+	const { payload } = message
+	if (typeof payload !== 'object' || payload === null || Array.isArray(payload) || typeof payload.pan !== 'number') {
+		return
+	}
+	context.log.info(`from=${message.peer.id}, pan=${payload.pan}`)
 })
 
 await session.broadcast('presence', { online: true })
@@ -81,13 +85,11 @@ Connect from a Web Bluetooth browser on a PC or phone using the reusable client 
 import BLELocalPeerCapability from './ble-local-peer.mjs'
 
 const localPeer = new BLELocalPeerCapability()
-const opened = await localPeer.open({
+const session = await localPeer.open({
 	transport: 'ble',
 	service: 'com.example.my-mod',
 	displayName: 'browser',
 })
-if (!opened.ok) throw new Error(opened.error.message)
-const session = opened.value
 const [stackchan] = await session.discover()
 await session.send(stackchan.id, 'pose.changed', { pan: 0.2, tilt: -0.1 })
 ```

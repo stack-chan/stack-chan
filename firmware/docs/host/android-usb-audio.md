@@ -26,7 +26,7 @@ DockはUSB物理ブリッジの起動時に保存値を読み、起動設定の�
 USB機能を必要とするMODは、自身のmanifestへ`"usbAudio": { "enabled": true }`をconfigとして宣言する。
 hostはこの`mod/config`を`onLaunch()`より前に読み、USBSerialとworkerを含む物理USBブリッジを起動時に一度だけ確保する。
 MODの`onLaunch()`から動的に有効化する方式ではないため、連続したnative ringをWi-Fiやruntime contextより先に確保できる。
-MOD宣言で有効化した場合は標準manifestの`autoStart=false`を維持し、`defineMod({ setup(context) })`内で`context.conversation.remoteSession.activate()`を呼ぶまで論理セッションを起動しない。
+MOD宣言で有効化した場合は標準manifestの`autoStart=false`を維持し、`defineMod({ setup(context) })`内で`context.conversation.remoteSession`の存在を確認したうえで`activate()`を呼ぶまで論理セッションを起動しない（`remoteSession`はoptionalであり、非対応構成や`usbAudio.enabled=false`では未定義になる）。
 application EVENT runtimeもhost起動時に作り、MOD有効化前に届いたタスク状態を保持する。
 この常駐runtimeはraw EVENT transport、タスク状態のsnapshot、会話要求の再送と結果照合を所有する。
 Androidから`session.created`が先に届いても、MODが`activate()`して実際のtool providerを渡すまでは`session.update`を送らない。

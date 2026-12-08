@@ -26,13 +26,13 @@ if (!opened.ok) {
 	context.ui.showBalloon(`localPeer: ${opened.error.code}`)
 	return
 }
-using session = opened.value
+const session = opened.value
 ```
 
 `service` が異なるセッションは互いのメッセージを受信しません。
 同時に開けるセッションは1つです。
 指定した通信方式を機種がサポートしていない場合、`open()`は`error.code`が`unsupported`の結果を返します。
-セッションは `using session`、`session.close()`、または MOD 終了時の `context.lifecycle.close()` で解放されます。
+MOD の稼働中に購読を維持する場合は `const session = opened.value` として保持し、MOD 終了時の `context.lifecycle.close()` に解放を任せます。`setup` 内で短期的に閉じる場合だけ `using session` または `session.close()` を使います。
 
 ## 発見と個別送信
 
@@ -53,14 +53,18 @@ if (peers.length > 0) {
 
 ## 受信と一斉送信
 
-```js
-const unsubscribe = session.subscribe("pose.changed", (message) => {
-  trace(`from=${message.peer.id}, pan=${message.payload.pan}\n`);
-});
+```ts
+const unsubscribe = session.subscribe('pose.changed', (message) => {
+	const { payload } = message
+	if (typeof payload !== 'object' || payload === null || Array.isArray(payload) || typeof payload.pan !== 'number') {
+		return
+	}
+	context.log.info(`from=${message.peer.id}, pan=${payload.pan}`)
+})
 
-await session.broadcast("presence", { online: true });
+await session.broadcast('presence', { online: true })
 
-unsubscribe();
+unsubscribe()
 ```
 
 `subscribe('*', handler)` では全 type を購読できます。
@@ -82,18 +86,16 @@ Web Bluetooth対応のPCまたはスマートフォンから接続してくだ�
 再利用可能なクライアントは[`web/local-peer/ble-local-peer.mjs`](../../../web/local-peer/ble-local-peer.mjs)にあります。
 
 ```js
-import BLELocalPeerCapability from "./ble-local-peer.mjs";
+import BLELocalPeerCapability from './ble-local-peer.mjs'
 
-const localPeer = new BLELocalPeerCapability();
-const opened = await localPeer.open({
-  transport: "ble",
-  service: "com.example.my-mod",
-  displayName: "browser",
+const localPeer = new BLELocalPeerCapability()
+const session = await localPeer.open({
+	transport: 'ble',
+	service: 'com.example.my-mod',
+	displayName: 'browser',
 })
-if (!opened.ok) throw new Error(opened.error.message)
-const session = opened.value;
-const [stackchan] = await session.discover();
-await session.send(stackchan.id, "pose.changed", { pan: 0.2, tilt: -0.1 });
+const [stackchan] = await session.discover()
+await session.send(stackchan.id, 'pose.changed', { pan: 0.2, tilt: -0.1 })
 ```
 
 BLE transportは同時に1台のcentralだけをpeerとして扱います。

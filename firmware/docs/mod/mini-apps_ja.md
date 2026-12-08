@@ -63,7 +63,7 @@ export default defineMod({
 `create` は Piu の `Container` を返します。ミニアプリ内では外側の `setup(context)` を参照せず、`create({ context })` に渡されるミニアプリ専用の `context` を使ってください（詳細は [MOD 実装ガイド](./implementation-guide_ja.md) のレシピ 7 を参照）。
 `context` 経由で確保したボタン購読や音声などの資源はミニアプリ終了時に自動で解放されます。タイマーやソケットなど `context` の外で確保した資源は、`create({ scope })` の `scope.own` に同期的な解放処理を登録してください。
 ホストはミニアプリの終了時や、`create` が例外を投げたり同期的に `close()` を呼んだりしたときに、登録と逆の順序で解放処理を実行します。スコープが閉じた後に登録した処理は、その場で実行されます。
-コンテナの Behavior に `onDispose` があれば、ホストは解放処理を実行する前に呼び出します。
+コンテナの Behavior に `onDispose` があれば、通常終了時はホストが解放処理を実行する前に呼び出します。ただし、`create` が同期的に `close()` を呼んだ場合は子ライフサイクルが先に閉じるため、`onDispose` 実行時点で `scope.own` に登録した資源がすでに解放されている点に注意してください。
 
 ## 外部 archive の形式
 

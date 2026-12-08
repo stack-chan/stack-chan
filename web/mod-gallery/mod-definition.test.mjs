@@ -4,11 +4,15 @@ import { tmpdir } from 'node:os'
 import { join, relative, sep } from 'node:path'
 import test, { after } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import * as Blockly from 'blockly'
+import { javascriptGenerator, Order } from 'blockly/javascript'
 
+import { generateModSource, registerStackchanBlocks } from '../editor/blocks.mjs'
 import { isXsArchive, xsArchiveVersion } from '../editor/mod-builder.mjs'
 import { checkModHostApi } from '../editor/mod-host-api.mjs'
 import {
   CAPABILITY_HOST_API_VERSIONS,
+  DEVICE_PROFILES,
   inspectDeploymentCompatibility,
   profileFor,
 } from '../editor/capabilities.mjs'
@@ -16,9 +20,12 @@ import { STACKCHAN_HOST_API_VERSION } from '../../firmware/scripts/lib/moddable-
 import { isXsVersionCompatible } from '../editor/xs-compatibility.mjs'
 import { parseVisualProject } from '../editor/project-format.mjs'
 import { analyzeWorkspace } from '../editor/project-validator.mjs'
+import { sampleById } from '../editor/samples.mjs'
 import { loadModCatalog, parseModDefinition, validatePackagePath } from './mod-definition.mjs'
 
 import { gallerySourceFiles, stageGallerySamples } from '../scripts/gallery-samples.mjs'
+
+const schema = JSON.parse(readFileSync(new URL('../../docs/specs/stackchan-mod.schema.json', import.meta.url), 'utf8'))
 
 const fixture = mkdtempSync(join(tmpdir(), 'stackchan-gallery-'))
 after(() => rmSync(fixture, { recursive: true, force: true }))
@@ -39,9 +46,9 @@ async function fileFetch(url) {
 
 test('共通MOD定義からテキストとブロックのGalleryを構成する', async () => {
   const definitions = await loadModCatalog(catalogUrl, fileFetch)
-  assert.equal(definitions.length, 10)
+  assert.equal(definitions.length, 15)
   assert.equal(definitions.filter((definition) => definition.type === 'text').length, 6)
-  assert.equal(definitions.filter((definition) => definition.type === 'block').length, 4)
+  assert.equal(definitions.filter((definition) => definition.type === 'block').length, 9)
   assert.deepEqual(
     definitions.filter((definition) => definition.entrypoints.includes('miniapp')).map((definition) => definition.id),
     ['sample.stackchan-minigames']
@@ -52,12 +59,54 @@ test('共通MOD定義からテキストとブロックのGalleryを構成する'
     assert.equal(definition.sourceUrl.protocol, 'file:')
     assert.doesNotThrow(() => readFileSync(definition.sourceUrl))
     assert.doesNotThrow(() => readFileSync(definition.sourceViewUrl))
-    if (definition.type !== 'block') continue
+  }
+})
+
+test('Blockly Gallery samples validate and generate MODs for their declared targets', async () => {
+  registerStackchanBlocks(Blockly, javascriptGenerator, Order)
+  const definitions = await loadModCatalog(catalogUrl, fileFetch)
+  for (const definition of definitions.filter((item) => item.type === 'block')) {
+    const rawDefinition = JSON.parse(readFileSync(definition.definitionUrl, 'utf8'))
+    for (const field of schema.required) {
+      assert.ok(Object.hasOwn(rawDefinition, field), `${definition.id}: missing required field ${field}`)
+    }
+    assert.equal(rawDefinition.$schema, schema.$id, definition.id)
+
     const project = parseVisualProject(readFileSync(definition.sourceUrl, 'utf8'))
-    const analysis = analyzeWorkspace(project.workspace, { target: project.target })
-    assert.equal(analysis.canBuild, true, `${definition.id}: ${JSON.stringify(analysis.diagnostics)}`)
-    assert.deepEqual(analysis.diagnostics, [], `${definition.id}: 初期状態に診断を残さない`)
-    assert.deepEqual(analysis.requirements, [...definition.capabilities].sort())
+    assert.ok(definition.targets.includes(project.target), `${definition.id}: undeclared project target`)
+    for (const target of definition.targets) {
+      const label = `${definition.id} on ${target}`
+      assert.ok(Object.hasOwn(DEVICE_PROFILES, target), `${label}: unknown target`)
+      const analysis = analyzeWorkspace(project.workspace, { target })
+      assert.equal(analysis.canBuild, true, `${label}: ${JSON.stringify(analysis.diagnostics)}`)
+      assert.deepEqual(analysis.diagnostics, [], label)
+      assert.deepEqual(analysis.requirements, [...definition.capabilities].sort(), label)
+    }
+
+    const workspace = new Blockly.Workspace()
+    try {
+      Blockly.serialization.workspaces.load(project.workspace, workspace)
+      const source = generateModSource(javascriptGenerator, workspace)
+      assert.match(source, /^import \{ defineMod \} from 'mod-kit'$/m, definition.id)
+      assert.match(source, /^export default defineMod\(/m, definition.id)
+      const executable = source.replace(/^import .*$/gm, '').replace('export default ', 'return ')
+      const mod = new Function('defineMod', executable)((spec) => spec)
+      assert.equal(typeof mod.setup, 'function', definition.id)
+    } finally {
+      workspace.dispose()
+    }
+  }
+})
+
+test('Gallery capability samples match the editor presets', async () => {
+  const definitions = await loadModCatalog(catalogUrl, fileFetch)
+  for (const id of ['scene', 'web-radio', 'local-peer', 'camera', 'conversation']) {
+    const definition = definitions.find((item) => item.id === `tech.stackchan.samples.block-${id}`)
+    assert.equal(definition?.type, 'block', id)
+    const project = parseVisualProject(readFileSync(definition.sourceUrl, 'utf8'))
+    const preset = sampleById(id)
+    assert.equal(preset.id, id)
+    assert.deepEqual(project.workspace, JSON.parse(JSON.stringify(preset.workspace)), id)
   }
 })
 
@@ -254,9 +303,6 @@ test('セットアップ手順を持つMODは絶対HTTPS URLを公開する', as
 })
 
 test('JSON Schemaと実装が同じ形式識別子と必須フィールドを持つ', () => {
-  const schema = JSON.parse(
-    readFileSync(new URL('../../docs/specs/stackchan-mod.schema.json', import.meta.url), 'utf8')
-  )
   assert.equal(schema.properties.format.const, 'tech.stackchan.mod')
   assert.equal(schema.properties.schemaVersion.const, 1)
   assert.equal(schema.$id, 'https://stack-chan.github.io/stack-chan/web/schemas/stackchan-mod.schema.json')

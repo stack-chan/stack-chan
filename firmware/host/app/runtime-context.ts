@@ -209,9 +209,10 @@ function snapshotProviderValue(value: unknown, seen: Map<object, unknown>): unkn
     if (value instanceof ArrayBuffer) {
       copy = value.slice(0)
     } else {
-      const buffer = value.buffer.slice(value.byteOffset, value.byteOffset + value.byteLength)
-      const View = value.constructor as new (buffer: ArrayBufferLike) => ArrayBufferView
-      copy = new View(buffer)
+      const bytes = new Uint8Array(value.byteLength)
+      bytes.set(new Uint8Array(value.buffer, value.byteOffset, value.byteLength))
+      const View = value.constructor as new (buffer: ArrayBuffer) => ArrayBufferView
+      copy = new View(bytes.buffer)
     }
     seen.set(value, copy)
     return copy

@@ -1,0 +1,38 @@
+{
+  "format": "tech.stackchan.visual-project",
+  "version": 1,
+  "id": "gallery-block-camera",
+  "name": "カメラで撮影",
+  "target": "m5stackchan-cores3",
+  "workspace": {
+    "blocks": {
+      "languageVersion": 0,
+      "blocks": [
+        {
+          "id": "camera-0",
+          "x": 24,
+          "y": 24,
+          "type": "stackchan_on_button",
+          "fields": {
+            "BUTTON": "a"
+          },
+          "inputs": {
+            "DO": {
+              "block": {
+                "type": "stackchan_capture_frame"
+              }
+            }
+          }
+        }
+      ]
+    }
+  },
+  "assets": [],
+  "settings": {
+    "educationalProfile": true,
+    "embedAssets": true,
+    "faceAsset": null
+  },
+  "createdAt": "2026-12-08T00:00:00.000Z",
+  "updatedAt": "2026-12-08T00:00:00.000Z"
+}

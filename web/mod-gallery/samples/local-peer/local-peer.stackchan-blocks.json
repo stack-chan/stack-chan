@@ -1,0 +1,64 @@
+{
+  "format": "tech.stackchan.visual-project",
+  "version": 1,
+  "id": "gallery-block-local-peer",
+  "name": "近くのｽﾀｯｸﾁｬﾝと通信",
+  "target": "m5stackchan-cores3",
+  "workspace": {
+    "blocks": {
+      "languageVersion": 0,
+      "blocks": [
+        {
+          "id": "local-peer-0",
+          "x": 24,
+          "y": 24,
+          "type": "stackchan_on_peer",
+          "inputs": {
+            "DO": {
+              "block": {
+                "type": "stackchan_set_emotion",
+                "fields": {
+                  "EMOTION": "HAPPY"
+                }
+              }
+            }
+          }
+        },
+        {
+          "id": "local-peer-1",
+          "x": 24,
+          "y": 174,
+          "type": "stackchan_on_button",
+          "fields": {
+            "BUTTON": "a"
+          },
+          "inputs": {
+            "DO": {
+              "block": {
+                "type": "stackchan_send_peer_text",
+                "inputs": {
+                  "TEXT": {
+                    "shadow": {
+                      "type": "text",
+                      "fields": {
+                        "TEXT": "こんにちは!"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  },
+  "assets": [],
+  "settings": {
+    "educationalProfile": true,
+    "embedAssets": true,
+    "faceAsset": null
+  },
+  "createdAt": "2026-12-08T00:00:00.000Z",
+  "updatedAt": "2026-12-08T00:00:00.000Z"
+}

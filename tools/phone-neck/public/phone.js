@@ -42,22 +42,53 @@ function flushMetrics(s, final = false) {
 
 function command(s, type, axes = {}) {
   if (s.dc?.readyState !== 'open') return
-  if (type === 'neck' && (s.pending.size || s.dc.bufferedAmount)) return
+  if (type === 'neck') {
+    if (s.motionDisabled || s.held == null || s.dc.bufferedAmount) return
+    if (s.pending.size) {
+      const pending = s.pending.get(s.seq)
+      if (pending?.type === 'neck' && pending.received && performance.now() - pending.sent < 1000) {
+        try {
+          s.dc.send(JSON.stringify({ type: 'hold', callId: s.id, seq: s.seq }))
+        } catch { finish(s, '首の操作回線が切断されました') }
+      }
+      return
+    }
+  }
   const seq = ++s.seq
   const sent = performance.now()
-  s.pending.set(seq, sent)
+  s.pending.set(seq, { sent, type, received:false })
   try {
     s.dc.send(JSON.stringify({type, callId:s.id, seq, ...axes}))
     report('command-send', {callId:s.id, seq, type})
-  } catch { finish(s, '首の操作回線が切断されました') }
+  } catch { if (!s.motionDisabled) finish(s, '首の操作回線が切断されました') }
 }
 
 function release(s) {
-  if (!s?.held) return
+  if (s?.held == null) return
   clearInterval(s.repeat)
   s.held = null
   command(s, 'stop')
 }
+
+function disableMotion(s, message) {
+  if (s.motionDisabled) return
+  s.motionDisabled = true
+  neck.disabled = true
+  clearInterval(s.repeat)
+  s.held = null
+  command(s, 'stop')
+  s.pending.clear()
+  const error = element('motion-error')
+  error.textContent = message + ' 首操作を再開するには通話をかけ直してください。'
+  error.hidden = false
+}
+
+const driverErrors = new Map([
+  ['write', 'サーボに指令を書き込めませんでした。'],
+  ['feedback', 'サーボから位置を読み取れませんでした。'],
+  ['pose', '本体が安全な首の姿勢を確認できませんでした。'],
+  ['torque', '首のサーボを有効にできませんでした。'],
+])
 
 function finish(s, message) {
   if (active !== s) return
@@ -82,6 +113,7 @@ function finish(s, message) {
   neck.disabled = muteButton.disabled = endButton.disabled = true
   muteButton.setAttribute('aria-pressed', 'false')
   callButton.disabled = false
+  element('motion-error').hidden = true
   status(message)
   if (s.id) api('call/' + s.id + '/end', 'POST', undefined, true).catch(() => {})
 }
@@ -108,7 +140,7 @@ async function sample(s) {
 function update(s) {
   if (active !== s) return
   const connected = s.pc?.connectionState === 'connected'
-  neck.disabled = !connected || s.dc?.readyState !== 'open'
+  neck.disabled = s.motionDisabled || !connected || s.dc?.readyState !== 'open'
   if (connected) status(remote.controls && remote.paused ? '音声を再生してください' : '通話中')
 }
 
@@ -117,11 +149,6 @@ function wireChannel(s, dc) {
   s.dc = dc
   function ping() {
     if (active !== s) return
-    if (performance.now() - s.lastPong >= 10000) {
-      report('pong-timeout', { callId: s.id })
-      finish(s, '本体から10秒間応答がありませんでした')
-      return
-    }
     try {
       dc.send(JSON.stringify({ type: 'ping', callId: s.id }))
     } catch {
@@ -148,12 +175,23 @@ function wireChannel(s, dc) {
       s.lastPong = performance.now()
       return
     }
-    if (ack.type !== 'ack' || !s.pending.has(ack.seq)) return
+    const pending = s.pending.get(ack.seq)
+    if (!pending) return
+    if (ack.type === 'receipt') {
+      pending.received = true
+      report('receipt', {
+        callId:s.id, seq:ack.seq, deviceTicks:ack.deviceTicks,
+        roundTripMs:performance.now()-pending.sent
+      })
+      return
+    }
+    if (ack.type !== 'ack') return
     report('ack', {
-      callId:s.id, seq:ack.seq, applied:ack.applied, deviceTicks:ack.deviceTicks,
-      roundTripMs:performance.now()-s.pending.get(ack.seq)
+      callId:s.id, seq:ack.seq, applied:ack.applied, reason:ack.reason, deviceTicks:ack.deviceTicks,
+      roundTripMs:performance.now()-pending.sent
     })
     s.pending.delete(ack.seq)
+    if (ack.applied === false && driverErrors.has(ack.reason)) disableMotion(s, driverErrors.get(ack.reason))
   }
   if (dc.readyState === 'open') opened()
 }
@@ -199,6 +237,7 @@ async function start() {
   if (active) return
   const s = active = {start:performance.now(), seq:0, pending:new Map(), samples:[]}
   callButton.disabled = true
+  element('motion-error').hidden = true
   endButton.disabled = false
   report('call-start')
   status('マイクを準備しています')
@@ -214,7 +253,18 @@ async function start() {
     s.metricsTimer = setInterval(() => flushMetrics(s), 1000)
     status('本体の応答を待っています')
     s.watch = setInterval(() => {
-      if ([...s.pending.values()].some(at => performance.now()-at > 1000)) finish(s, '操作の受理を確認できませんでした')
+      const now = performance.now()
+      if (s.lastPong !== undefined && now - s.lastPong >= 10000) {
+        report('pong-timeout', { callId: s.id })
+        finish(s, '本体から10秒間応答がありませんでした')
+      } else if (!s.motionDisabled) {
+        for (const [seq, pending] of s.pending) {
+          if (now - pending.sent <= 1000) continue
+          report('motion-timeout', { callId: s.id, seq })
+          disableMotion(s, '本体が首指令を受理したか確認できないため、首操作を停止しました。')
+          break
+        }
+      }
     }, 100)
     while (active === s) {
       const state = await api('call')
@@ -243,7 +293,7 @@ const directions = {left:{pan:1,tilt:0},right:{pan:-1,tilt:0},up:{pan:0,tilt:1},
 for (const button of neck.querySelectorAll('button')) {
   const press = (owner, inputAtMs) => {
     const s = active
-    if (!s || neck.disabled || s.held) return
+    if (!s || neck.disabled || s.held != null) return
     report('control-press', { callId: s.id, direction: button.dataset.dir, inputAtMs })
     s.held = owner
     const send = () => command(s, 'neck', directions[button.dataset.dir])

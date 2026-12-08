@@ -59,17 +59,44 @@ export default defineMod({
       if (c.watchdog !== undefined) Timer.clear(c.watchdog)
       c.watchdog = Timer.set(() => fail(c, 'ping-timeout'), 10000)
     }
+    function clearRing(c) {
+      c.balloon?.[Symbol.dispose]()
+      c.balloon = undefined
+      c.unsubscribeHead?.()
+      c.unsubscribeHead = undefined
+      if (c.bellTimer !== undefined) Timer.clear(c.bellTimer)
+      c.bellTimer = undefined
+    }
+    function setMouth(c, value) {
+      if (c.mouth === value) return
+      const ticks = Time.ticks
+      if (value && c.mouthAt !== undefined && Time.delta(c.mouthAt, ticks) < 100) return
+      c.mouth = value
+      c.mouthAt = value ? ticks : undefined
+      try {
+        robot.face.setMouthOpen(value, true)
+        if (value && !c.mouthSeen) {
+          c.mouthSeen = true
+          log('first-mouth-open', { id: c.id })
+        }
+      } catch {
+        log('mouth-render-error', { id: c.id })
+      }
+    }
     function close(c, notify, reason) {
       if (!c || current !== c) return teardown
       current = undefined
       if (c.watchdog !== undefined) Timer.clear(c.watchdog)
+      clearRing(c)
       c.button?.[Symbol.dispose]()
+      if (c.mouth) setMouth(c, 0)
       const stoppedNeck = c.neck?.close()
       if (c.lease) void c.lease.setInputEnabled(false).catch(() => {})
       log('end', { id: c.id, reason })
       teardown = (async () => {
         try {
           await c.starting?.catch(() => {})
+          await c.bell
         } finally {
           try {
             await c.peer?.close()
@@ -95,6 +122,12 @@ export default defineMod({
       if (current !== c) return
       void close(c, true, reason)
     }
+    function stopNeck(c, reason) {
+      if (c.neckFailed) return
+      c.neckFailed = true
+      log('neck-disabled', { id: c.id, reason })
+      void c.neck?.close().catch(() => log('neck-close-error', { id: c.id }))
+    }
     function handle(c, event) {
       if (current !== c) return
       if (event.type === 'offer') {
@@ -118,7 +151,7 @@ export default defineMod({
             fail(c, 'pong-send')
           }
         } else if (msg.type === 'end') fail(c, 'caller-end')
-        else void c.neck.receive(msg).catch(() => fail(c, 'neck-command'))
+        else if (!c.neckFailed) void c.neck.receive(msg).catch(() => stopNeck(c, 'neck-command'))
       } else if (event.type === 'disconnected') fail(c, 'peer-disconnected')
       else if (event.type === 'error') {
         log('peer-error', { id: c.id, stage: event.stage, code: event.code })
@@ -127,11 +160,16 @@ export default defineMod({
     }
     async function start(c) {
       await post(path(c, 'accept'))
+      await c.bell
       if (current !== c) return
       log('local-answer', { id: c.id })
       c.lease = await microphone.runtime.acquire(microphone, speaker, fullDuplexAudioRequirements, {
         budget: { maxBufferedBytes: 131072, maxBufferedMs: 1000 },
         signal: lifecycle.signal,
+        onLevel({ direction, value }) {
+          if (direction !== 'output' || current !== c || !c.answered) return
+          setMouth(c, Math.min(10, Math.round((value * 32768) / 200)) / 10)
+        },
       })
       if (current !== c) return
       c.lease.setVolume(0.1)
@@ -139,37 +177,72 @@ export default defineMod({
       c.neck = createNeck({
         callId: c.id,
         motion,
-        onFault: () => fail(c, 'neck-release'),
+        onFault: () => stopNeck(c, 'neck-release'),
         now: () => Time.ticks,
         elapsed: (a, b) => Time.delta(a, b),
         arm: (fn, ms) => Timer.set(fn, ms),
         cancel: (t) => Timer.clear(t),
         log: (event, seq, reason) => log(event, { id: c.id, seq, reason }),
-        ack: (seq, applied) =>
-          c.peer.send(JSON.stringify({ type: 'ack', callId: c.id, seq, applied, deviceTicks: Time.ticks })),
+        receipt(seq) {
+          try {
+            c.peer.send(JSON.stringify({ type: 'receipt', callId: c.id, seq, deviceTicks: Time.ticks }))
+          } catch {
+            log('receipt-send-failed', { id: c.id, seq })
+          }
+        },
+        ack: (seq, applied, reason) =>
+          c.peer.send(JSON.stringify({ type: 'ack', callId: c.id, seq, applied, reason, deviceTicks: Time.ticks })),
       })
       c.peer.start()
     }
     function ring(id) {
-      const c = { id }
+      const c = { id, mouth: 0, ringing: true }
       current = c
-      ui.showBalloon('着信があります。メニューの「応答」で通話します')
-      c.button = ui.drawer.addDrawerButton({
-        key: 'phone-call:answer',
-        label: '応答',
-        callback() {
-          if (current !== c || c.starting || stopped) return
-          c.button[Symbol.dispose]()
-          c.button = ui.drawer.addDrawerButton({
-            key: 'phone-call:end',
-            label: '通話終了',
-            callback: () => close(c, true, 'local-end'),
-          })
-          ui.closeDrawer()
-          c.starting = start(c)
-          void c.starting.catch(() => fail(c, 'start'))
-        },
+      const panel = robot.input?.touchPanel
+      c.balloon = ui.showBalloon(
+        panel ? '着信です。頭をタップして応答' : '着信です。メニューの「応答」を押してください',
+      )
+      function answer() {
+        if (current !== c || !c.ringing || stopped) return
+        c.ringing = false
+        clearRing(c)
+        c.button[Symbol.dispose]()
+        c.button = ui.drawer.addDrawerButton({
+          key: 'phone-call:end',
+          label: '通話終了',
+          callback: () => close(c, true, 'local-end'),
+        })
+        ui.closeDrawer()
+        c.starting = start(c)
+        void c.starting.catch(() => fail(c, 'start'))
+      }
+      c.button = ui.drawer.addDrawerButton({ key: 'phone-call:answer', label: '応答', callback: answer })
+      let pressed = false
+      c.unsubscribeHead = panel?.subscribe((event) => {
+        if (event.gesture === 'press') pressed = true
+        if (event.gesture === 'release') {
+          if (pressed && event.tap) answer()
+          pressed = false
+        }
       })
+      function ringTone() {
+        c.bellTimer = undefined
+        if (current !== c || !c.ringing) return
+        c.bell = robot.audio
+          .tone(740, 100, 0.2)
+          .then((result) => {
+            if (!result.ok) log('ring-tone-error', { id })
+            else if (!c.tonePlayed) {
+              c.tonePlayed = true
+              log('first-tone-played', { id })
+            }
+          })
+          .catch(() => log('ring-tone-error', { id }))
+        void c.bell.then(() => {
+          if (current === c && c.ringing) c.bellTimer = Timer.set(ringTone, 1400)
+        })
+      }
+      ringTone()
     }
     async function poll() {
       pollTimer = undefined

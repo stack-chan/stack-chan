@@ -37,7 +37,7 @@ async function readBody(req) {
 const metricEvents = new Set([
   'call-start', 'ring', 'channel-open', 'channel-timeout', 'pong', 'pong-timeout', 'mute',
   'ice-path', 'inbound-rtp', 'outbound-rtp', 'first-observed-duplex-rtp',
-  'control-press', 'command-send', 'ack', 'end',
+  'control-press', 'command-send', 'receipt', 'ack', 'motion-timeout', 'end',
 ])
 const numericMetrics = [
   'atMs', 'epochMs', 'elapsedMs', 'inputAtMs', 'deviceTicks', 'seq', 'roundTripMs',
@@ -48,6 +48,7 @@ const candidateTypes = ['host', 'srflx', 'prflx', 'relay']
 const metricEnums = {
   local: candidateTypes, remote: candidateTypes,
   direction: ['up', 'down', 'left', 'right'], type: ['neck', 'stop'],
+  reason: ['torque', 'feedback', 'pose', 'superseded', 'busy', 'rate', 'release-required', 'write'],
 }
 
 function sanitizeMetrics(samples) {

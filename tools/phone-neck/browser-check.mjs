@@ -95,7 +95,10 @@ async function deviceOffer() {
   pc.addTrack(stream.getAudioTracks()[0], stream)
   const dc = window.channel = pc.createDataChannel('oai-events')
   window.commands = []
+  window.holds = []
+  window.receipt = true
   window.acknowledge = true
+  window.rejected = []
   window.pong = true
   window.pings = 0
   dc.onmessage = event => {
@@ -106,8 +109,16 @@ async function deviceOffer() {
       return
     }
     if (command.type === 'end') return
+    if (command.type === 'hold') {
+      window.holds.push(command)
+      return
+    }
     window.commands.push(command)
-    if (window.acknowledge) dc.send(JSON.stringify({ type: 'ack', callId: command.callId, seq: command.seq, applied: true, deviceTicks: performance.now() }))
+    if (window.receipt) dc.send(JSON.stringify({ type: 'receipt', callId: command.callId, seq: command.seq, deviceTicks: performance.now() }))
+    if (window.acknowledge) {
+      const reason = window.rejected.shift()
+      dc.send(JSON.stringify({ type: 'ack', callId: command.callId, seq: command.seq, applied: !reason, reason, deviceTicks: performance.now() }))
+    }
   }
   await pc.setLocalDescription(await pc.createOffer())
   while (pc.iceGatheringState !== 'complete') await new Promise(resolve => setTimeout(resolve, 20))
@@ -141,8 +152,9 @@ try {
 
   const first = await connect()
   const key = type => phone("document.querySelector('[data-dir=up]').dispatchEvent(new KeyboardEvent('" + type + "',{key:'Enter'}))")
+  await peer("window.rejected = ['busy', 'rate']")
   await key('keydown')
-  await until('repeated direction', () => peer('commands.length >= 2'))
+  await until('direction retried after busy and rate', () => peer('commands.length >= 3'))
   await key('keyup')
   await until('release', () => peer("commands.at(-1)?.type === 'stop'"))
   const commands = await peer('commands')
@@ -154,6 +166,12 @@ try {
     return report.some(row => row.type === 'inbound-rtp' && row.packetsReceived > 0)
       && report.some(row => row.type === 'outbound-rtp' && row.packetsSent > 0)
   })()`))
+  await until('motion and mute metrics', () => {
+    const samples = received.get(first) || []
+    return samples.some(sample => sample.event === 'ack' && sample.applied && sample.seq > 0)
+      && samples.some(sample => sample.event === 'receipt' && sample.seq > 0 && Number.isFinite(sample.roundTripMs))
+      && samples.some(sample => sample.event === 'mute' && sample.muted)
+  })
   await phone("document.querySelector('#end').click()")
   await until('hangup', async () => (await device('call')).state === 'idle')
   await peer('peer.getSenders().forEach(sender => sender.track?.stop()); peer.close()')
@@ -161,15 +179,50 @@ try {
   const second = await connect()
   assert.notEqual(first, second)
   assert.equal(await peer('commands.length'), 0)
-  await peer('window.acknowledge = false')
+  await peer('window.acknowledge = false; window.receipt = false')
   await key('keydown')
   await until('first unacknowledged command', () => peer('commands.length === 1'))
+  await sleep(220)
+  assert.equal(await peer('holds.length'), 0)
+  await peer('channel.send(' + JSON.stringify(JSON.stringify({ type: 'receipt', callId: second, seq: 1 })) + ')')
+  await until('renew received command', () => peer('holds.length >= 2'))
+  assert.ok((await peer('holds')).every(msg => msg.callId === second && msg.seq === 1))
   await peer("channel.send(" + JSON.stringify(JSON.stringify({ type: 'ack', callId: first, seq: 1 })) + ")")
-  await until('missing ACK timeout', async () => (await device('call')).state === 'idle')
+  await until('motion locked after missing ACK', () => phone("document.querySelector('#neck').disabled && !document.querySelector('#motion-error').hidden"))
+  assert.equal((await device('call')).state, 'answered')
+  await until('stop command on timeout', () => peer("commands.at(-1)?.type === 'stop'"))
+  const holdsAtTimeout = await peer('holds.length')
+  await peer('channel.send(' + JSON.stringify(JSON.stringify({ type: 'ack', callId: second, seq: 1 })) + ')')
+  const before = await peer("(async () => [...(await peer.getStats()).values()].find(row => row.type === 'inbound-rtp').packetsReceived)()")
+  await key('keyup')
+  await key('keydown')
+  await until('RTP continues with controls locked', () => peer("(async () => [...(await peer.getStats()).values()].find(row => row.type === 'inbound-rtp').packetsReceived > " + before + " + 5)()"))
+  assert.equal(await phone("document.querySelector('#motion-error').hidden"), false)
+  await until('motion timeout metric', () => received.get(second)?.some(sample => sample.event === 'motion-timeout' && sample.seq === 1))
   assert.equal(await peer("commands.filter(command => command.type === 'neck').length"), 1)
+  assert.equal(await peer('holds.length'), holdsAtTimeout)
   assert.equal(await phone("document.querySelector('#neck').disabled"), true)
+  await phone("document.querySelector('#end').click()")
+  await until('explicit hangup after motion timeout', async () => (await device('call')).state === 'idle')
+  await peer('peer.getSenders().forEach(sender => sender.track?.stop()); peer.close()')
+  const failed = await connect()
+  await peer('window.acknowledge = false')
+  await key('keydown')
+  await until('hold before release', () => peer('holds.length > 0'))
+  await key('keyup')
+  await until('stop after release', () => peer("commands.at(-1)?.type === 'stop'"))
+  const releasedHolds = await peer('holds.length')
+  await sleep(250)
+  assert.equal(await peer('holds.length'), releasedHolds)
+  await peer('channel.send(' + JSON.stringify(JSON.stringify({ type: 'ack', callId: failed, seq: 1, applied: false, reason: 'write' })) + ')')
+  await until('explicit driver error', () => phone("!document.querySelector('#motion-error').hidden && document.querySelector('#motion-error').textContent.includes('サーボに指令を書き込めませんでした')"))
+  assert.equal((await device('call')).state, 'answered')
+  await phone("document.querySelector('#end').click()")
+  await until('hangup following driver error', async () => (await device('call')).state === 'idle')
   await peer('peer.getSenders().forEach(sender => sender.track?.stop()); peer.close()')
   const third = await connect()
+  assert.equal(await phone("document.querySelector('#motion-error').hidden"), true)
+  assert.equal(await peer('commands.length'), 0)
   await until('first ping', () => peer('pings > 0'))
   clearInterval(heartbeat)
   const counts = () => peer(`(async () => {
@@ -198,7 +251,7 @@ try {
   await until('missing pong timeout', () => phone("document.querySelector('#status').textContent === '本体から10秒間応答がありませんでした'"))
   assert.equal(await phone("document.querySelector('#neck').disabled"), true)
   console.log('PASS 20s bidirectional RTP and ping/pong with no device HTTPS poll, missing pong ended call')
-  console.log('PASS Chromium fake microphones: duplex RTP, hold/release, mute UI, hangup, fresh session, stale ACK rejection and missing ACK timeout')
+  console.log('PASS Chromium fake microphones: duplex RTP, hold/release, mute UI, hangup, fresh session, stale ACK rejection, motion-only ACK timeout, audio continues until hangup')
 } finally {
   clearInterval(heartbeat)
   for (const ws of sockets) ws.close()

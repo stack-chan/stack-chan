@@ -178,7 +178,7 @@ describe('Stack-chan platform manifest', () => {
 
   test('the M5StackChan CoreS3 smoke MOD exercises hardware APIs and documents real npm scripts', () => {
     const smokeSource = readFileSync('mods/examples/m5stackchan_smoke/mod.js', 'utf8')
-    const smokeDocs = readFileSync('docs/m5stackchan-cores3-smoke.md', 'utf8')
+    const smokeDocs = readFileSync('docs/host/m5stackchan-cores3-smoke.md', 'utf8')
 
     for (const api of ['lightOn', 'lightBlink', 'lightRainbow', 'lightOff']) {
       assert.match(

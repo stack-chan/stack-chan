@@ -72,7 +72,7 @@ xsbugの書き込み経路を使わないため、ホストはデバッグビル
 - 対象ごとのリリースビルドには、名前付きの`build:release:<target>`スクリプトを使います。
   CIも同じスクリプトでビルドし、`bundle:package`で成果物を組み立てます。
 
-ターゲット別のコマンドと詳しい出力先は、[プログラムのビルドと書き込み](docs/flashing-firmware_ja.md)を参照してください。
+ターゲット別のコマンドと詳しい出力先は、[プログラムのビルドと書き込み](docs/setup/flashing-firmware_ja.md)を参照してください。
 
 ## ディレクトリ構成
 
@@ -88,17 +88,19 @@ xsbugの書き込み経路を使わないため、ホストはデバッグビル
 ### ブラウザーで使う
 
 - [Webツール](https://stack-chan.github.io/stack-chan/web/)
-- [Webブラウザーからのファームウェア書き込み](docs/flashing-firmware-web_ja.md)
-- [Webブラウザーからの設定変更](docs/setting-preferences-web_ja.md)
+- [Webブラウザーからのファームウェア書き込み](docs/setup/flashing-firmware-web_ja.md)
+- [Webブラウザーからの設定変更](docs/setup/setting-preferences-web_ja.md)
 - [MOD Gallery](https://stack-chan.github.io/stack-chan/web/mod-gallery/)
 
 ### ローカルで開発する
 
-- [環境構築](docs/getting-started_ja.md)
-- [プログラムのビルドと書き込み](docs/flashing-firmware_ja.md)
-- [API](docs/api_ja.md)
+- [ドキュメント一覧](docs/README_ja.md)
+- [環境構築](docs/setup/getting-started_ja.md)
+- [プログラムのビルドと書き込み](docs/setup/flashing-firmware_ja.md)
+- [MOD実装ガイド](docs/mod/implementation-guide_ja.md)
+- [API](docs/mod/api_ja.md)
 - [MOD](mods/README_ja.md)
-- [ローカライズ](docs/localization_ja.md)
-- [ミニアプリ（実験的）](docs/mini-apps_ja.md)
+- [ローカライズ](docs/mod/localization_ja.md)
+- [ミニアプリ（実験的）](docs/mod/mini-apps_ja.md)
 - [v1.1.0リリースノート](../docs/release-notes/v1.1.0.md)
 - [v1.0.0リリースノート](../docs/release-notes/v1.0.0.md)

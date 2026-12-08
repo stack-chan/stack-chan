@@ -10,7 +10,7 @@ This Host API 9 MOD starts in **Off**. Open the Drawer and choose **AI conversat
 
 ## Configuration
 
-Use a Host API 9 firmware build with a working microphone, speaker, and network connection. Configure the host's `ai.token` preference with an OpenAI API key. Cascaded mode also uses `ai.model` and `ai.voice` when set. If `tts.type` is `sanotts`, Cascaded mode uses the host's local voice. The MOD shows the voice credit when it uses the sanoTTS engine. See the [sanoTTS setup guide](../../../docs/sanotts_ja.md).
+Use a Host API 9 firmware build with a working microphone, speaker, and network connection. Configure the host's `ai.token` preference with an OpenAI API key. Cascaded mode also uses `ai.model` and `ai.voice` when set. If `tts.type` is `sanotts`, Cascaded mode uses the host's local voice. The MOD shows the voice credit when it uses the sanoTTS engine. See the [sanoTTS setup guide](../../../docs/voice/sanotts_ja.md).
 
 Live WebRTC requires a host compiled with the native WebRTC provider. It uses the Live model, Responses delegation model, voice, instructions, and gain in [manifest.json](./manifest.json). To override the Live key or enable Decisions reactions, copy [manifest.local.example.json](./manifest.local.example.json) to `manifest.local.json` and build that manifest. Keep keys private. A key embedded in a MOD archive is readable by anyone who receives the archive.
 

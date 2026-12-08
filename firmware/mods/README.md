@@ -43,7 +43,7 @@ To install a MOD from a local environment, specify its manifest from the `firmwa
 npm run mod -- mods/examples/media_player/manifest.json
 ```
 
-See [Build and flash programs](../docs/flashing-firmware.md) for setup, target-specific commands, and installation details.
+See [Build and flash programs](../docs/setup/flashing-firmware.md) for setup, target-specific commands, and installation details.
 
 ### Open a screen from the drawer
 
@@ -63,8 +63,8 @@ If there is no `mod` module or the host fails to import it, the host runs the de
 A MOD must be built for the target device and the XS version used by its host.
 For the WASM host, load an `.xsb` or archive built with a target that supports TypeScript, such as `lin`.
 
-Add localized UI text as described in [Firmware localization](../docs/localization.md) through `context.i18n`.
-To add a Piu UI while retaining the face screen and host AppBar, use the experimental [mini-app framework (Japanese)](../docs/mini-apps_ja.md).
+Add localized UI text as described in [Firmware localization](../docs/mod/localization.md) through `context.i18n`.
+To add a Piu UI while retaining the face screen and host AppBar, use the experimental [mini-app framework (Japanese)](../docs/mod/mini-apps_ja.md).
 
 [00-hello](../tools/mod-cli/examples/00-hello/mod.ts) shows a speech balloon from the `defineMod()` setup hook.
 
@@ -79,12 +79,13 @@ The [host behavior tests](../host/app/__tests__/app-behavior.test.ts), run by `n
 | [`pose_sync`](./examples/pose_sync/) | Neck pose synchronization over Local Peer |
 | [`dock_bridge`](./examples/dock_bridge/) | USB Dock conversation controls on M5StackChan CoreS3 |
 | [`media_player`](./examples/media_player/) | Media player with Podcast and WebRadio |
-| [`m5stackchan_smoke`](./examples/m5stackchan_smoke/) | [M5StackChan CoreS3 servo-power and head LED checks](../docs/m5stackchan-cores3-smoke.md) |
+| [`m5stackchan_smoke`](./examples/m5stackchan_smoke/) | [M5StackChan CoreS3 servo-power and head LED checks](../docs/host/m5stackchan-cores3-smoke.md) |
 
 ## References
 
-- [Build and flash programs](../docs/flashing-firmware.md)
-- [Firmware API](../docs/api.md)
+- [MOD implementation guide (Host API 9)](../docs/mod/implementation-guide.md)
+- [Build and flash programs](../docs/setup/flashing-firmware.md)
+- [Firmware API](../docs/mod/api.md)
 - [MOD package specification](../../docs/specs/stackchan-mod.md)
-- [Localization](../docs/localization.md)
-- [Mini apps (experimental, Japanese)](../docs/mini-apps_ja.md)
+- [Localization](../docs/mod/localization.md)
+- [Mini apps (experimental, Japanese)](../docs/mod/mini-apps_ja.md)

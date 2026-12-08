@@ -43,7 +43,7 @@ TypeScriptのMODでは、Stack-chanのcapability APIが公開する型とModdabl
 npm run mod -- mods/examples/media_player/manifest.json
 ```
 
-環境構築、ターゲット別のコマンド、書き込み方法は[プログラムのビルドと書き込み](../docs/flashing-firmware_ja.md)を参照してください。
+環境構築、ターゲット別のコマンド、書き込み方法は[プログラムのビルドと書き込み](../docs/setup/flashing-firmware_ja.md)を参照してください。
 
 ### ドロワーから専用画面を開く
 
@@ -63,8 +63,8 @@ MODが省略したフックや `undefined` としてエクスポートしたフ�
 MODは、対象機種とホストが使用するXSバージョンに合わせてビルドする必要があります。
 WASMホストで使う場合も、`lin`などTypeScriptをサポートするターゲットでビルドした`.xsb`またはアーカイブを読み込みます。
 
-表示文字列は[`context.i18n`を使ったファームウェアのローカライズ](../docs/localization_ja.md)に従って追加します。
-顔画面とホストのAppBarを維持したままPiu UIを追加する場合は、実験的な[ミニアプリ](../docs/mini-apps_ja.md)を利用できます。
+表示文字列は[`context.i18n`を使ったファームウェアのローカライズ](../docs/mod/localization_ja.md)に従って追加します。
+顔画面とホストのAppBarを維持したままPiu UIを追加する場合は、実験的な[ミニアプリ](../docs/mod/mini-apps_ja.md)を利用できます。
 
 [00-hello](../tools/mod-cli/examples/00-hello/mod.ts)は、`defineMod()`の`setup`で吹き出しを表示します。
 
@@ -79,12 +79,13 @@ WASMホストで使う場合も、`lin`などTypeScriptをサポートするタ�
 | [`pose_sync`](./examples/pose_sync/) | Local Peerで端末間の首の向きを同期 |
 | [`dock_bridge`](./examples/dock_bridge/) | M5StackChan CoreS3でUSB Dockの会話を操作 |
 | [`media_player`](./examples/media_player/) | PodcastとWebRadioをまとめたメディアプレーヤー |
-| [`m5stackchan_smoke`](./examples/m5stackchan_smoke/) | [M5StackChan CoreS3のサーボ電源とヘッドLEDの確認](../docs/m5stackchan-cores3-smoke.md) |
+| [`m5stackchan_smoke`](./examples/m5stackchan_smoke/) | [M5StackChan CoreS3のサーボ電源とヘッドLEDの確認](../docs/host/m5stackchan-cores3-smoke.md) |
 
 ## 参考資料
 
-- [プログラムのビルドと書き込み](../docs/flashing-firmware_ja.md)
-- [ファームウェアAPI](../docs/api_ja.md)
+- [MOD実装ガイド (Host API 9)](../docs/mod/implementation-guide_ja.md)
+- [プログラムのビルドと書き込み](../docs/setup/flashing-firmware_ja.md)
+- [ファームウェアAPI](../docs/mod/api_ja.md)
 - [MODパッケージ仕様](../../docs/specs/stackchan-mod.md)
-- [ローカライズ](../docs/localization_ja.md)
-- [ミニアプリ（実験的）](../docs/mini-apps_ja.md)
+- [ローカライズ](../docs/mod/localization_ja.md)
+- [ミニアプリ（実験的）](../docs/mod/mini-apps_ja.md)

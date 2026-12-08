@@ -2,11 +2,11 @@
 
 1つのMODからPodcastとWebRadioの2つのmini-appを使えます。両方とも手動で再生を開始し、画面を閉じても再生を続けます。他方を再生すると、それまでの音声ストリームを停止・破棄します。PodcastのRSS・アート取得と選択情報は維持します。
 
-PodcastのRSS、アート、一時停止・再開、シークは既存実装を使用します。対応形式・取得上限はリポジトリの `firmware/mods/examples/podcast/README.md` を参照してください。WebRadioは直接MP3ストリームを対象とし、HLS、AAC、Radiko、プレイリスト、曲名表示には対応しません。局を選んだだけでは再生せず、接続中・再接続待ちでも■で停止できます。
+PodcastのRSS、アート、一時停止・再開、シークは既存実装を使用します。対応形式・取得上限はリポジトリの `firmware/mods/examples/media_player/podcast/README.md` を参照してください。WebRadioは直接MP3ストリームを対象とし、HLS、AAC、Radiko、プレイリスト、曲名表示には対応しません。局を選んだだけでは再生せず、接続中・再接続待ちでも■で停止できます。
 
 ## 設定とビルド
 
-リポジトリ内の `firmware/mods/examples/podcast/config.ts` で番組を、`firmware/mods/examples/web_radio/config.ts` で局を設定します。Galleryの `mod/` はこれらの公開ソースのコピーです。ビルドにはリポジトリのホスト用フォント・型定義とModdable SDK 10.1.1が必要です。
+リポジトリ内の `firmware/mods/examples/media_player/podcast/config.ts` で番組を、`firmware/mods/examples/media_player/web_radio/config.ts` で局を設定します。Galleryの `mod/` はこれらの公開ソースのコピーです。ビルドにはリポジトリのホスト用フォント・型定義とModdable SDK 10.1.1が必要です。
 
 `firmware/` でビルドします。次のコマンドは実機へ書き込みません。
 
@@ -108,4 +108,4 @@ Drawerの「見回す」は起動時OFFです。ONを選ぶと既存のmotion AP
 6. 接続失敗、切断、再接続待ちでの■、停止後の遅延通知を確認する。Radioは再接続し、Podcastはエラーとなる。停止後に通信や再生が復活しないことを確認する。
 7. 設定画面の任意値（例35%）を保存して再起動し、Drawerを開いても値が変わらないことを確認する。試験後は合意した手順で元のホスト・MOD・設定を復元する。
 
-ローカルHTTP試験には `node mods/examples/podcast/fixture-server.mjs /absolute/path/episode.mp3` を使用できます。公開ストリームの接続性、実MP3デコード、DMA出力、聴感上の品質はCPUの代替依存テストでは確認できません。
+ローカルHTTP試験には `node mods/examples/media_player/podcast/fixture-server.mjs /absolute/path/episode.mp3` を使用できます。公開ストリームの接続性、実MP3デコード、DMA出力、聴感上の品質はCPUの代替依存テストでは確認できません。

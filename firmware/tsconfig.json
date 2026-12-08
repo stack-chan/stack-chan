@@ -261,16 +261,16 @@
         "./host/app/default-behavior/features/camera-preview-feature"
       ],
       "web-radio-config": [
-        "./mods/examples/web_radio/config"
+        "./mods/examples/media_player/web_radio/config"
       ],
       "web-radio-domain": [
-        "./mods/examples/web_radio/domain"
+        "./mods/examples/media_player/web_radio/domain"
       ],
       "web-radio-workflow": [
-        "./mods/examples/web_radio/workflow"
+        "./mods/examples/media_player/web_radio/workflow"
       ],
       "web-radio-adapters": [
-        "./mods/examples/web_radio/adapters"
+        "./mods/examples/media_player/web_radio/adapters"
       ],
       "app-default-behavior/wasm/behavior": [
         "./host/app/default-behavior/wasm/behavior"

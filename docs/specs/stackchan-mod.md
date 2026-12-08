@@ -106,4 +106,4 @@ Galleryは編集ソースと実行成果物を別々に扱い、`type`から実�
 npm run mod:build -- mods/examples/mediapipe_ble/manifest.json --mode=release
 ```
 
-他の正本は `dock_bridge`、`mcp`、`media_player`、`stackchan_minigames`、`mini_app_ui_sample` です。すでに配布されている旧版 `.xsa` は旧ホスト向けのままです。新しい配布物に切り替えるには、対象ホストに合わせてビルド・検証した成果物を改めて公開します。
+他の正本は `dock_bridge`、`mcp`、`media_player`、`stackchan_minigames` です。すでに配布されている旧版 `.xsa` は旧ホスト向けのままです。新しい配布物に切り替えるには、対象ホストに合わせてビルド・検証した成果物を改めて公開します。

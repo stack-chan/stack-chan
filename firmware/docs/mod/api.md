@@ -110,7 +110,7 @@ It provides face and effect operations, drawer registration (`context.ui.drawer`
 ### Motion capability
 
 The public motion API exposes `pose`, `lookAt`, `lookAway`, `setPose`, `setTorque`, `acquireTorque`, and `withTemporaryTorque`.
-For one-shot neck movements, call `acquireTorque()` and attach `await using` to the returned `MotionTorqueLease` so torque releases automatically when the block ends.
+For one-shot neck movements, await `context.motion.acquireTorque()`, handle `!acquired.ok`, and then attach `await using lease = acquired.value` to the unwrapped `MotionTorqueLease` so torque releases automatically when the block ends.
 Low-level driver objects are internal to `host/modules/motion` and are not exposed to MODs.
 
 ### Audio capability

@@ -124,7 +124,7 @@ wasm audio bridge は、現在の public capability 実装で唯一、非同期 
 ### Motion capability
 
 公開 motion API は、`pose`、`lookAt`、`lookAway`、`setPose`、`setTorque`、`acquireTorque`、`withTemporaryTorque` を提供します。
-単発の首動作では `acquireTorque()` で得た `MotionTorqueLease` に `await using` を付けると、ブロック終了時に自動でトルクを解放できます。
+単発の首動作では `const acquired = await context.motion.acquireTorque()` の結果を確認し、`!acquired.ok` を処理したうえで `await using lease = acquired.value` のように取り出した `MotionTorqueLease` へ `await using` を付けると、ブロック終了時に自動でトルクを解放できます。
 低レイヤの driver object は `host/modules/motion` の内部実装であり、MOD には公開しません。
 
 ### Audio capability

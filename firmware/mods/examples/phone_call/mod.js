@@ -38,6 +38,7 @@ export default defineMod({
       trace(`[phone-call] ${JSON.stringify({ event, ticks: Time.ticks, ...fields })}\n`)
     let current, pollTimer, teardown
     let stopped = false
+    let polling = false
     const post = async (path, body = {}) => {
       const response = await request(settings.origin + path, {
         method: 'POST',
@@ -50,14 +51,22 @@ export default defineMod({
       return JSON.parse(await response.text())
     }
     const path = (c, action) => `/api/call/${encodeURIComponent(c.id)}/${action}`
-    function close(c, notify) {
+    function schedulePoll() {
+      if (!stopped && !polling && pollTimer === undefined && !teardown && !current?.answered)
+        pollTimer = Timer.set(poll, 1000)
+    }
+    function watchPeer(c) {
+      if (c.watchdog !== undefined) Timer.clear(c.watchdog)
+      c.watchdog = Timer.set(() => fail(c, 'ping-timeout'), 10000)
+    }
+    function close(c, notify, reason) {
       if (!c || current !== c) return teardown
       current = undefined
+      if (c.watchdog !== undefined) Timer.clear(c.watchdog)
       c.button?.[Symbol.dispose]()
       const stoppedNeck = c.neck?.close()
       if (c.lease) void c.lease.setInputEnabled(false).catch(() => {})
-      log('end', { id: c.id })
-      const end = notify ? post(path(c, 'end')).catch(() => {}) : undefined
+      log('end', { id: c.id, reason })
       teardown = (async () => {
         try {
           await c.starting?.catch(() => {})
@@ -68,21 +77,28 @@ export default defineMod({
           } finally {
             await c.lease?.close()
             await stoppedNeck
-            await end
+            if (notify) await post(path(c, 'end')).catch(() => log('end-notify-failed', { id: c.id }))
           }
         }
       })()
+      const finished = () => {
+        teardown = undefined
+        schedulePoll()
+      }
+      teardown.then(finished, () => {
+        log('close-error', { id: c.id, reason })
+        finished()
+      })
       return teardown
     }
-    function fail(c) {
+    function fail(c, reason) {
       if (current !== c) return
-      log('failed', { id: c.id })
-      void close(c, true)?.catch(() => log('close-error'))
+      void close(c, true, reason)
     }
     function handle(c, event) {
       if (current !== c) return
       if (event.type === 'offer') {
-        void post(path(c, 'offer'), { sdp: event.sdp }).catch(() => fail(c))
+        void post(path(c, 'offer'), { sdp: event.sdp }).catch(() => fail(c, 'offer-post'))
       } else if (event.type === 'message') {
         if (event.data.length > 256 || !c.answered) return
         let msg
@@ -91,8 +107,23 @@ export default defineMod({
         } catch {
           return
         }
-        void c.neck.receive(msg).catch(() => fail(c))
-      } else if (event.type === 'disconnected' || event.type === 'error') fail(c)
+        if (msg?.callId !== c.id) return
+        if (msg.type === 'ping') {
+          try {
+            watchPeer(c)
+            c.peer.send(JSON.stringify({ type: 'pong', callId: c.id }))
+            if (!c.pingSeen) log('first-ping', { id: c.id })
+            c.pingSeen = true
+          } catch {
+            fail(c, 'pong-send')
+          }
+        } else if (msg.type === 'end') fail(c, 'caller-end')
+        else void c.neck.receive(msg).catch(() => fail(c, 'neck-command'))
+      } else if (event.type === 'disconnected') fail(c, 'peer-disconnected')
+      else if (event.type === 'error') {
+        log('peer-error', { id: c.id, stage: event.stage, code: event.code })
+        fail(c, 'transport-error')
+      }
     }
     async function start(c) {
       await post(path(c, 'accept'))
@@ -108,7 +139,7 @@ export default defineMod({
       c.neck = createNeck({
         callId: c.id,
         motion,
-        onFault: () => fail(c),
+        onFault: () => fail(c, 'neck-release'),
         now: () => Time.ticks,
         elapsed: (a, b) => Time.delta(a, b),
         arm: (fn, ms) => Timer.set(fn, ms),
@@ -132,39 +163,42 @@ export default defineMod({
           c.button = ui.drawer.addDrawerButton({
             key: 'phone-call:end',
             label: '通話終了',
-            callback: () => close(c, true),
+            callback: () => close(c, true, 'local-end'),
           })
           ui.closeDrawer()
           c.starting = start(c)
-          void c.starting.catch(() => fail(c))
+          void c.starting.catch(() => fail(c, 'start'))
         },
       })
     }
     async function poll() {
+      pollTimer = undefined
+      if (stopped || current?.answered || teardown || polling) return
+      polling = true
       const before = current
       try {
-        await teardown
-        if (stopped) return
         const state = await post('/api/poll')
         if (stopped || current !== before) return
-        if (current && current.id !== state.id) await close(current, false)
+        if (current && current.id !== state.id) await close(current, false, 'signaling-ended')
         if (stopped) return
         if (!current && state.state === 'ringing') ring(state.id)
         if (current?.peer && state.state === 'answered' && !current.answered) {
           current.peer.acceptAnswer(state.answer)
           current.answered = true
+          watchPeer(current)
           log('answer-sdp', { id: current.id })
         }
       } catch {
-        if (before) fail(before)
+        if (before) fail(before, 'poll-or-answer')
       } finally {
-        if (!stopped) pollTimer = Timer.set(poll, 1000)
+        polling = false
+        schedulePoll()
       }
     }
     lifecycle.onClose(() => {
       stopped = true
       if (pollTimer !== undefined) Timer.clear(pollTimer)
-      return close(current, true)
+      return close(current, true, 'mod-close')
     })
     void poll()
   },

@@ -118,6 +118,119 @@ test('local answer is required per call, and hanging up during audio acquisition
   await closing
   assert.ok(!events.includes('peer'))
   assert.ok(events.includes('/api/call/second/end'))
-  assert.equal(events.at(-1), 'lease closed')
+  assert.deepEqual(events.slice(-2), ['lease closed', '/api/call/second/end'])
   await cleanup()
+})
+
+test('answered sessions replace HTTPS polling with call-scoped heartbeats and resume polling on every exit', async () => {
+  for (const reason of ['ping-timeout', 'peer-disconnected', 'caller-end', 'local-end', 'mod-close']) {
+    timers.clear()
+    const traces = [],
+      requests = [],
+      sent = [],
+      operations = [],
+      buttons = new Map()
+    let state = { id: reason, state: 'ringing' },
+      cleanup,
+      emit
+    globalThis.trace = (line) => traces.push(JSON.parse(line.slice('[phone-call] '.length)))
+    modules.set('mod/config', { phoneCall: { deviceToken: 'test', origin: 'https://demo.test' } })
+    modules.set('realtimeConversation/audioLease', { fullDuplexAudioRequirements: {}, borrowLiveAudio() {} })
+    modules.set('realtimeConversation/transport', {
+      default: class {
+        constructor(callback) {
+          emit = callback
+        }
+        start() {}
+        acceptAnswer(sdp) {
+          assert.equal(sdp, 'answer')
+        }
+        send(data) {
+          sent.push(JSON.parse(data))
+        }
+        close() {
+          operations.push('close-peer')
+        }
+      },
+    })
+    modules.set('realtimeConversation/http', {
+      async default(url) {
+        requests.push(new URL(url).pathname)
+        return { ok: true, text: () => JSON.stringify(state) }
+      },
+    })
+    const lease = {
+      setVolume() {},
+      async setInputEnabled(enabled) {
+        operations.push(enabled ? 'unmute' : 'mute')
+      },
+      close() {
+        operations.push('release-audio')
+      },
+    }
+    mod.setup(
+      {
+        audio: { microphone: { runtime: { acquire: () => lease } }, speaker: {} },
+        ui: {
+          showBalloon() {},
+          closeDrawer() {},
+          drawer: {
+            addDrawerButton({ key, callback }) {
+              buttons.set(key, callback)
+              return { [Symbol.dispose]: () => buttons.delete(key) }
+            },
+          },
+        },
+        lifecycle: {
+          signal: {},
+          onClose(fn) {
+            cleanup = fn
+          },
+        },
+      },
+      { config: { driver: { type: 'm5stackchan' } } },
+    )
+    const fire = async (delay) => {
+      const entry = [...timers].find(([, ms]) => ms === delay)
+      assert.ok(entry)
+      timers.delete(entry[0])
+      await entry[0]()
+      await settled()
+    }
+    await settled()
+    buttons.get('phone-call:answer')()
+    await settled()
+    state = { id: reason, state: 'answered', answer: 'answer' }
+    await fire(1000)
+    assert.deepEqual([...timers.values()], [10000])
+    const send = (type, callId = reason) => emit({ type: 'message', data: JSON.stringify({ type, callId }) })
+    const original = [...timers.keys()][0]
+    send('ping', 'different-call')
+    send('end', 'different-call')
+    assert.equal([...timers.keys()][0], original)
+    assert.deepEqual(sent, [])
+    send('ping')
+    assert.deepEqual(sent, [{ type: 'pong', callId: reason }])
+    assert.ok(!timers.has(original))
+    assert.deepEqual([...timers.values()], [10000])
+    assert.equal(requests.filter((path) => path === '/api/poll').length, 2)
+    if (reason === 'ping-timeout') await fire(10000)
+    if (reason === 'peer-disconnected') emit({ type: 'disconnected' })
+    if (reason === 'caller-end') send('end')
+    if (reason === 'local-end') await buttons.get('phone-call:end')()
+    if (reason === 'mod-close') await cleanup()
+    await settled()
+    assert.deepEqual(operations, ['mute', 'close-peer', 'release-audio'])
+    assert.equal(traces.find((e) => e.event === 'end')?.reason, reason)
+    send('ping')
+    assert.equal(sent.length, 1)
+    if (reason !== 'mod-close') {
+      assert.deepEqual([...timers.values()], [1000])
+      state = { state: 'idle' }
+      await fire(1000)
+      assert.equal(requests.at(-1), '/api/poll')
+      await cleanup()
+    }
+    assert.equal(timers.size, 0)
+  }
 })

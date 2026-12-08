@@ -10,7 +10,13 @@ history.replaceState(null, '', location.pathname + location.search)
 let active
 const report = (event, fields = {}) => {
   const atMs = performance.now()
-  console.info('phone-neck', JSON.stringify({ event, atMs, epochMs: performance.timeOrigin + atMs, ...fields }))
+  const {callId, message, ...values} = fields
+  const sample = { event, atMs, epochMs: performance.timeOrigin + atMs, ...values }
+  console.info('phone-neck', JSON.stringify({ ...sample, callId, message }))
+  if (active && (!callId || callId === active.id)) {
+    if (active.samples.length === 64) active.samples.shift()
+    active.samples.push(sample)
+  }
 }
 function status(message) { element('status').textContent = message }
 
@@ -23,6 +29,15 @@ async function api(path, method = 'GET', body, keepalive = false) {
   })
   if (!response.ok) throw new Error('HTTP ' + response.status)
   return response.status === 204 ? null : response.json()
+}
+
+function flushMetrics(s, final = false) {
+  if (!s.id || !s.samples.length || (s.metricsBusy && !final)) return
+  s.metricsBusy = true
+  const samples = s.samples.splice(0, 32)
+  void api('call/' + s.id + '/metrics', 'POST', {samples}, final)
+    .catch(() => {})
+    .finally(() => { s.metricsBusy = false })
 }
 
 function command(s, type, axes = {}) {
@@ -46,8 +61,18 @@ function release(s) {
 
 function finish(s, message) {
   if (active !== s) return
-  active = null
+  if (s.ending) return
+  s.ending = true
   release(s)
+  report('end', { callId:s.id, message })
+  flushMetrics(s, true)
+  active = null
+  clearInterval(s.metricsTimer)
+  clearTimeout(s.openTimer)
+  clearInterval(s.pingTimer)
+  if (s.dc?.readyState === 'open') {
+    try { s.dc.send(JSON.stringify({ type: 'end', callId: s.id })) } catch {}
+  }
   clearInterval(s.watch)
   clearInterval(s.stats)
   s.stream?.getTracks().forEach(track => track.stop())
@@ -59,7 +84,6 @@ function finish(s, message) {
   callButton.disabled = false
   status(message)
   if (s.id) api('call/' + s.id + '/end', 'POST', undefined, true).catch(() => {})
-  report('end', {callId:s.id, message})
 }
 
 async function sample(s) {
@@ -91,18 +115,47 @@ function update(s) {
 function wireChannel(s, dc) {
   if (dc.label !== 'oai-events' || s.dc || active !== s) { dc.close(); return }
   s.dc = dc
-  dc.onopen = () => update(s)
+  function ping() {
+    if (active !== s) return
+    if (performance.now() - s.lastPong >= 10000) {
+      report('pong-timeout', { callId: s.id })
+      finish(s, '本体から10秒間応答がありませんでした')
+      return
+    }
+    try {
+      dc.send(JSON.stringify({ type: 'ping', callId: s.id }))
+    } catch {
+      finish(s, '首の操作回線が切断されました')
+    }
+  }
+  function opened() {
+    if (active !== s || s.pingTimer !== undefined) return
+    s.lastPong = performance.now()
+    clearTimeout(s.openTimer)
+    report('channel-open', { callId: s.id })
+    s.pingTimer = setInterval(ping, 2000)
+    update(s)
+    ping()
+  }
+  dc.onopen = opened
   dc.onclose = () => finish(s, '首の操作回線が切断されました')
   dc.onmessage = ({data}) => {
     let ack
     try { ack = JSON.parse(data) } catch { return }
-    if (ack?.type !== 'ack' || ack.callId !== s.id || !s.pending.has(ack.seq)) return
+    if (active !== s || ack?.callId !== s.id) return
+    if (ack.type === 'pong') {
+      report('pong', { callId: s.id })
+      s.lastPong = performance.now()
+      return
+    }
+    if (ack.type !== 'ack' || !s.pending.has(ack.seq)) return
     report('ack', {
       callId:s.id, seq:ack.seq, applied:ack.applied, deviceTicks:ack.deviceTicks,
       roundTripMs:performance.now()-s.pending.get(ack.seq)
     })
     s.pending.delete(ack.seq)
   }
+  if (dc.readyState === 'open') opened()
 }
 
 async function answer(s, offer) {
@@ -133,17 +186,22 @@ async function answer(s, offer) {
   if (active !== s) return
   await api('call/' + s.id + '/answer', 'POST', {sdp:pc.localDescription.sdp})
   if (active !== s) return
+  if (s.dc?.readyState !== 'open') {
+    s.openTimer = setTimeout(() => {
+      report('channel-timeout', { callId: s.id })
+      finish(s, '本体との操作回線を開けませんでした')
+    }, 15000)
+  }
   s.stats = setInterval(() => sample(s).catch(() => {}), 1000)
 }
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms))
 async function start() {
   if (active) return
-  const s = active = {start:performance.now(), seq:0, pending:new Map()}
+  const s = active = {start:performance.now(), seq:0, pending:new Map(), samples:[]}
   callButton.disabled = true
   endButton.disabled = false
   report('call-start')
   status('マイクを準備しています')
-  report('call-start')
   try {
     const stream = await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true}, video:false})
     if (active !== s) { stream.getTracks().forEach(t => t.stop()); return }
@@ -153,6 +211,7 @@ async function start() {
     s.id = id
     if (active !== s) { await api('call/' + id + '/end', 'POST'); return }
     report('ring', {callId:id})
+    s.metricsTimer = setInterval(() => flushMetrics(s), 1000)
     status('本体の応答を待っています')
     s.watch = setInterval(() => {
       if ([...s.pending.values()].some(at => performance.now()-at > 1000)) finish(s, '操作の受理を確認できませんでした')
@@ -176,6 +235,7 @@ endButton.onclick = () => finish(active, '通話を終了しました')
 muteButton.onclick = () => {
   const track = active.stream.getAudioTracks()[0]
   track.enabled = !track.enabled
+  report('mute', { callId:active.id, muted:!track.enabled })
   muteButton.setAttribute('aria-pressed', String(!track.enabled))
 }
 

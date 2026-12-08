@@ -34,7 +34,41 @@ async function readBody(req) {
   fail(400, 'expected JSON object')
 }
 
-export function signaling({ callerToken, deviceToken, iceServers = [], iceTransportPolicy = 'all', now = Date.now }) {
+const metricEvents = new Set([
+  'call-start', 'ring', 'channel-open', 'channel-timeout', 'pong', 'pong-timeout', 'mute',
+  'ice-path', 'inbound-rtp', 'outbound-rtp', 'first-observed-duplex-rtp',
+  'control-press', 'command-send', 'ack', 'end',
+])
+const numericMetrics = [
+  'atMs', 'epochMs', 'elapsedMs', 'inputAtMs', 'deviceTicks', 'seq', 'roundTripMs',
+  'rttSeconds', 'packetsSent', 'packetsReceived', 'packetsLost', 'jitterSeconds',
+  'concealedSamples', 'concealmentEvents',
+]
+const candidateTypes = ['host', 'srflx', 'prflx', 'relay']
+const metricEnums = {
+  local: candidateTypes, remote: candidateTypes,
+  direction: ['up', 'down', 'left', 'right'], type: ['neck', 'stop'],
+}
+
+function sanitizeMetrics(samples) {
+  if (!Array.isArray(samples) || !samples.length || samples.length > 32) fail(400, 'expected 1 to 32 metrics')
+  return samples.map(sample => {
+    if (!metricEvents.has(sample?.event)) fail(400, 'unexpected metric')
+    const clean = { event: sample.event }
+    for (const key of numericMetrics) {
+      if (Number.isFinite(sample[key])) clean[key] = sample[key]
+    }
+    for (const key of ['muted', 'applied']) {
+      if (typeof sample[key] === 'boolean') clean[key] = sample[key]
+    }
+    for (const [key, allowed] of Object.entries(metricEnums)) {
+      if (allowed.includes(sample[key])) clean[key] = sample[key]
+    }
+    return clean
+  })
+}
+
+export function signaling({ callerToken, deviceToken, iceServers = [], iceTransportPolicy = 'all', now = Date.now, onMetrics }) {
   if (![callerToken, deviceToken].every(token => typeof token === 'string' && /^[A-Za-z0-9_-]{32,}$/.test(token)) ||
       callerToken === deviceToken) throw new Error('Supply distinct caller and device tokens of at least 32 base64url characters')
   if (!Array.isArray(iceServers) || !['all', 'relay'].includes(iceTransportPolicy)) throw new Error('Invalid ICE configuration')
@@ -44,12 +78,13 @@ export function signaling({ callerToken, deviceToken, iceServers = [], iceTransp
 
   function signal(method, path, role, body) {
     const t = now()
-    if (call && t - Math.min(lastSeen.caller, lastSeen.device) >= lease) call = undefined
+    if (call && (t - lastSeen.caller >= lease || (!call.answerSent && t - lastSeen.device >= lease))) call = undefined
     if ((method === 'GET' && path === '/api/call') || (method === 'POST' && path === '/api/poll')) {
       lastSeen[role] = t
       if (!call) return { state: 'idle' }
       const { id, state, answer, offer } = call
-      return role === 'device' ? { id, state, answer } : { id, state, offer }
+      if (role === 'device') return { id, state, answer }
+      return state === 'offered' ? { id, state, offer } : { id, state }
     }
     if (method === 'GET' && path === '/api/ice') return { iceServers, iceTransportPolicy }
     if (method !== 'POST') fail(405, 'method not allowed')
@@ -62,10 +97,17 @@ export function signaling({ callerToken, deviceToken, iceServers = [], iceTransp
       return { ...call }
     }
 
-    const match = /^\/api\/call\/([a-f\d-]+)\/(accept|offer|answer|end)$/.exec(path)
+    const match = /^\/api\/call\/([a-f\d-]+)\/(accept|offer|answer|end|metrics)$/.exec(path)
     if (!call || !match || match[1] !== call.id) fail(404, 'unknown call')
     const action = match[2]
+    if (action === 'metrics') {
+      if (role !== 'caller') fail(403, 'caller only')
+      const samples = sanitizeMetrics(body.samples)
+      onMetrics?.(call.id, samples)
+      return { received: samples.length }
+    }
     if (action === 'end') {
+      if (call.answerSent) lastSeen.device = -Infinity
       call = undefined
       return { state: 'idle' }
     }
@@ -104,6 +146,11 @@ export function signaling({ callerToken, deviceToken, iceServers = [], iceTransp
       if (!role) fail(401, 'unauthorized')
       const body = req.method === 'POST' ? await readBody(req) : {}
       const result = signal(req.method, req.url, role, body)
+      if (role === 'device' && result.answer) {
+        res.once('finish', () => {
+          if (call?.id === result.id) call.answerSent = true
+        })
+      }
       res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(result))
     } catch (error) {
       res.writeHead(error.status || 500, { 'Content-Type': 'application/json' })

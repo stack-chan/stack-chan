@@ -27,7 +27,13 @@ if (!chrome) throw new Error('Set CHROME_PATH to a Chromium browser executable')
 
 const callerToken = 'c'.repeat(32)
 const deviceToken = 'd'.repeat(32)
-const server = http.createServer(signaling({ callerToken, deviceToken }))
+const received = new Map()
+const server = http.createServer(signaling({
+  callerToken, deviceToken,
+  onMetrics(id, samples) {
+    received.set(id, [...(received.get(id) || []), ...samples])
+  },
+}))
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
 const base = 'http://127.0.0.1:' + server.address().port
 const profile = await mkdtemp(join(tmpdir(), 'phone-neck-chromium-'))
@@ -90,8 +96,16 @@ async function deviceOffer() {
   const dc = window.channel = pc.createDataChannel('oai-events')
   window.commands = []
   window.acknowledge = true
+  window.pong = true
+  window.pings = 0
   dc.onmessage = event => {
     const command = JSON.parse(event.data)
+    if (command.type === 'ping') {
+      window.pings++
+      if (window.pong) dc.send(JSON.stringify({ type: 'pong', callId: command.callId }))
+      return
+    }
+    if (command.type === 'end') return
     window.commands.push(command)
     if (window.acknowledge) dc.send(JSON.stringify({ type: 'ack', callId: command.callId, seq: command.seq, applied: true, deviceTicks: performance.now() }))
   }
@@ -154,6 +168,36 @@ try {
   await until('missing ACK timeout', async () => (await device('call')).state === 'idle')
   assert.equal(await peer("commands.filter(command => command.type === 'neck').length"), 1)
   assert.equal(await phone("document.querySelector('#neck').disabled"), true)
+  await peer('peer.getSenders().forEach(sender => sender.track?.stop()); peer.close()')
+  const third = await connect()
+  await until('first ping', () => peer('pings > 0'))
+  clearInterval(heartbeat)
+  const counts = () => peer(`(async () => {
+    const report = [...(await peer.getStats()).values()]
+    return {
+      incoming: report.find(row => row.type === 'inbound-rtp')?.packetsReceived ?? 0,
+      outgoing: report.find(row => row.type === 'outbound-rtp')?.packetsSent ?? 0,
+      pings,
+    }
+  })()`)
+  let previous = await counts()
+  for (let i = 0; i < 4; i++) {
+    await sleep(5000)
+    const current = await counts()
+    assert.ok(current.incoming > previous.incoming && current.outgoing > previous.outgoing)
+    assert.ok(current.pings > previous.pings)
+    assert.equal(await phone("document.querySelector('#neck').disabled"), false)
+    previous = current
+  }
+  const events = new Set((received.get(third) || []).map(sample => sample.event))
+  for (const name of ['call-start', 'channel-open', 'pong', 'inbound-rtp', 'outbound-rtp', 'ice-path']) {
+    assert.ok(events.has(name), 'missing browser metric: ' + name)
+  }
+  await peer('window.pong = false')
+  await peer('channel.send(' + JSON.stringify(JSON.stringify({ type: 'pong', callId: third + '-stale' })) + ')')
+  await until('missing pong timeout', () => phone("document.querySelector('#status').textContent === '本体から10秒間応答がありませんでした'"))
+  assert.equal(await phone("document.querySelector('#neck').disabled"), true)
+  console.log('PASS 20s bidirectional RTP and ping/pong with no device HTTPS poll, missing pong ended call')
   console.log('PASS Chromium fake microphones: duplex RTP, hold/release, mute UI, hangup, fresh session, stale ACK rejection and missing ACK timeout')
 } finally {
   clearInterval(heartbeat)

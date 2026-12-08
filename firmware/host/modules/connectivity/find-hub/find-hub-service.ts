@@ -99,9 +99,7 @@ function createSession(ports: ServicePorts, hostPorts: FindHubHostPorts, release
   try {
     checkCryptoVectors(crypto)
     vectorsPassed = true
-  } catch {
-    // 暗号セルフテストが失敗した場合はGATTを起動しない
-  }
+  } catch {}
   if (store.keys.length && !store.beacon) store.saveBeacon()
   const startTime = now()
   const elapsed = () => now() - startTime
@@ -166,7 +164,7 @@ function createSession(ports: ServicePorts, hostPorts: FindHubHostPorts, release
   function startSound(source: FindHubRingSource, ms: number, done?: () => void): boolean {
     const tone = hostPorts.startTone
     if (!tone || ring) return false
-    const sound: NonNullable<typeof ring> = { source }
+    const sound: NonNullable<typeof ring> & { played?: boolean } = { source }
     const until = now() + ms
     ring = sound
     const pulse = async () => {
@@ -176,7 +174,7 @@ function createSession(ports: ServicePorts, hostPorts: FindHubHostPorts, release
       if (remaining <= 0) {
         silence(source)
         try {
-          done?.()
+          if (sound.played) done?.()
         } finally {
           publishSnapshot()
         }
@@ -184,8 +182,10 @@ function createSession(ports: ServicePorts, hostPorts: FindHubHostPorts, release
       }
       const duration = Math.min(250, remaining)
       const playing = Promise.resolve()
-        .then(() => {
-          if (ring === sound) return tone(1500, duration)
+        .then(async () => {
+          if (ring !== sound) return
+          await tone(1500, duration)
+          sound.played = true
         })
         .catch(() => {})
       pendingPulse = playing
@@ -576,9 +576,7 @@ function createSession(ports: ServicePorts, hostPorts: FindHubHostPorts, release
             if (this.subscriptions[name]) this.dult?.write(this.connection, bytes)
             break
         }
-      } catch {
-        // GATTの入力や鍵をログに出さない
-      }
+      } catch {}
       publishSnapshot()
     }
 
@@ -632,8 +630,11 @@ function createSession(ports: ServicePorts, hostPorts: FindHubHostPorts, release
         checkpoint = clock()
         preference.set(domain, 'clock', checkpoint)
       }
-      if (hostPorts.motionReady?.())
-        active?.motion?.tick(clockBase * 1000 + elapsed(), !!store.beacon?.protection, motionDue)
+      if (hostPorts.motionReady?.()) {
+        try {
+          active?.motion?.tick(clockBase * 1000 + elapsed(), !!store.beacon?.protection, motionDue)
+        } catch {}
+      }
       active?.tryPublish()
       publishSnapshot()
     } catch {

@@ -66,7 +66,6 @@ export class OwnerStore {
     }
   }
 
-  // NVSの単一レコードに保存し、EIK・アカウント鍵・分離モードのアドレスを一緒に更新する
   private commit(keys: Uint8Array[], beacon?: BeaconState, address?: PrivateAddress) {
     if (keys.length) {
       this.preference.set(

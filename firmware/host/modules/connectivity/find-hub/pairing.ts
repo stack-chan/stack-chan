@@ -14,7 +14,8 @@ function same(a: Uint8Array, b: Uint8Array) {
   return a?.length === b?.length && a.every((v, i) => v === b[i])
 }
 
-// One instance for the peripheral lifetime. The application accepts one link at a time.
+const CLASSIC_OR_RETROACTIVE_BONDING_FLAGS = 0x50
+
 export class FastPair {
   private salts: Uint8Array[] = []
   private failures = 0
@@ -46,8 +47,7 @@ export class FastPair {
     if (addresses[0]?.length !== 6) return
     const raw = this.io.crypto.aesDecrypt(key, request.subarray(0, 16))
     if (raw[0] !== 0 || !addresses.some((address) => same(address, raw.subarray(2, 8)))) return this.failed(now)
-    // A locator with no BR/EDR radio does not initiate Classic or retroactive bonding.
-    if (raw[1] & 0x50) return
+    if (raw[1] & CLASSIC_OR_RETROACTIVE_BONDING_FLAGS) return
     const salt = raw.slice(8)
     if (this.salts.some((used) => same(salt, used))) return
     const response = this.io.random(16)

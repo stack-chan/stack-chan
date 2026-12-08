@@ -1047,7 +1047,10 @@ export class StackchanRuntimeContext implements StackchanContext {
                 motionReady: () => !!context.#inputRuntime.imu,
               })
               if (context.#closed) {
-                if (result.ok) result.value.close()
+                if (result.ok) {
+                  const closed = result.value.close()
+                  if (closed.ok === false) return closed
+                }
                 return contextClosed()
               }
               if (!result.ok) return result
@@ -1252,7 +1255,7 @@ export class StackchanRuntimeContext implements StackchanContext {
     }
     for (const lease of this.#torqueLeases) {
       const result = await lease.close()
-      if (!result.ok) rememberCloseError(new Error(result.error.message))
+      if (result.ok === false) rememberCloseError(new Error(result.error.message))
     }
     try {
       this.#motionController.close()
@@ -1283,7 +1286,7 @@ export class StackchanRuntimeContext implements StackchanContext {
     for (const session of this.#findHubSessions) {
       try {
         const result = session.close()
-        if (!result.ok) rememberCloseError(new Error(result.error.message))
+        if (result.ok === false) rememberCloseError(new Error(result.error.message))
       } catch (error) {
         rememberCloseError(error)
       }

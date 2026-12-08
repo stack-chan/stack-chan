@@ -5,7 +5,6 @@ import { bigEndian, computeEid, integer } from 'find-hub/crypto'
 import HMAC from 'hmac'
 import type { FindHubCrypto } from './protocol-types.js'
 
-// SEC 2 domain parameters. The SDK's generic EC multiplication also accepts secp160r1.
 const p160 = 0xffffffffffffffffffffffffffffffff7fffffffn
 const curve160 = new EC(p160 - 3n, 0x1c97befc54bd7a8b65acf89f81d4d4adc565fa45n, p160)
 const base160 = new ECPoint(0x4a96b5688ef573284664698968c38bb913cbfc82n, 0x23a628553168947d59dcc912042351377ac5fb32n)

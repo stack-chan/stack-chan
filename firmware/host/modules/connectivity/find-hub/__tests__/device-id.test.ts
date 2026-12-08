@@ -35,8 +35,9 @@ test('Find Hub device IDs use a domain-separated MAC hash and UUID version and v
   )
   assert.equal(id, derive('aabbccddeeff'))
   assert.equal(id.includes('aabbccddeeff'), false)
+  assert.equal(ports.saved.get('find-hub/device-id-v1'), id)
+  assert.equal(deriveFindHubDeviceId({ ...ports, getMacAddress: () => undefined }), id)
   assert.notEqual(id, derive('aa:bb:cc:dd:ee:01'))
-  assert.equal(ports.saved.size, 0)
 })
 
 test('invalid and unavailable MACs reuse the persistent random fallback', () => {

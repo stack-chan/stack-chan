@@ -18,12 +18,11 @@ export function checkCryptoVectors(crypto: FindHubCrypto) {
     crypto.sha256(bytes('112233445566')),
     'bb000ddd92a0a2a346f0b531f278af06e370f86932ccafccc892d68d350f80f8',
   )
-  // Exercise nonzero byte offsets, as in values parsed directly from GATT.
-  const key = bytes('00a0baf0bb951ff7b6cf5e3f4561c3321dff').subarray(1, 17)
+  const nonZeroOffsetKey = bytes('00a0baf0bb951ff7b6cf5e3f4561c3321dff').subarray(1, 17)
   const plain = 'f30f4e786c59a7bbf3873b5a49ba97ea'
   const cipher = 'ac9a16f0953a3f223dd10cf536e09e9c'
-  check('AES encrypt', crypto.aesEncrypt(key, bytes(plain)), cipher)
-  check('AES decrypt', crypto.aesDecrypt(key, bytes(cipher)), plain)
+  check('AES encrypt', crypto.aesEncrypt(nonZeroOffsetKey, bytes(plain)), cipher)
+  check('AES decrypt', crypto.aesDecrypt(nonZeroOffsetKey, bytes(cipher)), plain)
   check(
     'HMAC',
     crypto.hmac(
@@ -48,7 +47,6 @@ export function checkCryptoVectors(crypto: FindHubCrypto) {
   }
   if (!rejected) throw new Error('Find Hub crypto self-test: invalid peer point')
 
-  // Separate fixtures generated using OpenSSL secp160r1 with the test EIK 00..1f.
   const eik = Uint8Array.from({ length: 32 }, (_, i) => i)
   for (const [clock, identifier, mask] of [
     [0, 'e6cec9ca5505f86e82781bcbe75984acb3ce5e03', 150],

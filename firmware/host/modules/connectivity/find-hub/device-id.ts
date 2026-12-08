@@ -31,16 +31,22 @@ export function deriveFindHubDeviceId({
   } catch {
     mac = undefined
   }
+  const key = 'device-id-v1'
   if (typeof mac === 'string' && /^(?:[\da-f]{12}|[\da-f]{2}(?::[\da-f]{2}){5})$/i.test(mac)) {
     const normalized = mac.replaceAll(':', '').toLowerCase()
     if (normalized !== '000000000000' && normalized !== 'ffffffffffff') {
       const input = Uint8Array.from(`stackchan:find-hub:device-id:v1:${normalized}`, (character) =>
         character.charCodeAt(0),
       )
-      return uuid(sha256(input))
+      const derived = uuid(sha256(input))
+      if (preference.get(domain, key) !== derived) {
+        try {
+          preference.set(domain, key, derived)
+        } catch {}
+      }
+      return derived
     }
   }
-  const key = 'device-id-v1'
   const saved = preference.get(domain, key)
   if (typeof saved === 'string' && /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/.test(saved))
     return saved

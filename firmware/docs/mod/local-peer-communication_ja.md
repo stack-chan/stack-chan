@@ -81,7 +81,7 @@ unsubscribe()
 
 ## BLE Serial transport
 
-BLEではｽﾀｯｸﾁｬﾝがNordic UART Service peripheralとして`STK-LP-XXXX`という名前で広告します。
+BLEではｽﾀｯｸﾁｬﾝがNordic UART Service peripheralとして`STK`という名前で広告します。
 Web Bluetooth対応のPCまたはスマートフォンから接続してください。
 再利用可能なクライアントは[`web/local-peer/ble-local-peer.mjs`](../../../web/local-peer/ble-local-peer.mjs)にあります。
 
@@ -95,6 +95,7 @@ const session = await localPeer.open({
 	displayName: 'browser',
 })
 const [stackchan] = await session.discover()
+if (!stackchan) throw new Error('一致するStack-chan peerが見つかりません')
 await session.send(stackchan.id, 'pose.changed', { pan: 0.2, tilt: -0.1 })
 ```
 

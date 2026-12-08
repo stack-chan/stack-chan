@@ -78,7 +78,7 @@ Use `subscribe('*', handler)` to receive all message types.
 
 ## BLE Serial transport
 
-Over BLE, Stack-chan advertises the Nordic UART Service as `STK-LP-XXXX`.
+Over BLE, Stack-chan advertises the Nordic UART Service as `STK`.
 Connect from a Web Bluetooth browser on a PC or phone using the reusable client at [`web/local-peer/ble-local-peer.mjs`](../../../web/local-peer/ble-local-peer.mjs) from a user gesture that can open the browser device chooser.
 
 ```js
@@ -91,6 +91,7 @@ const session = await localPeer.open({
 	displayName: 'browser',
 })
 const [stackchan] = await session.discover()
+if (!stackchan) throw new Error('No matching Stack-chan peer found')
 await session.send(stackchan.id, 'pose.changed', { pan: 0.2, tilt: -0.1 })
 ```
 

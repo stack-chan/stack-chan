@@ -3,7 +3,7 @@
 [日本語](./api_ja.md)
 
 For a walkthrough of Host API 9 concepts and copy-pasteable recipes, start with the [MOD Implementation Guide](./implementation-guide.md).
-For voice conversations, start with the [Voice quickstart](../voice/voice-quickstart.md). Adapter authors can use the [PCM and speech contracts](../voice/stackchan-voice-adapters.md).
+For voice conversations from an external MOD, use `context.conversation` as shown in the [MOD Implementation Guide](./implementation-guide.md) and [03-conversation](../../tools/mod-cli/examples/03-conversation/). Host-internal voice pipeline contributors can use the [Voice quickstart](../voice/voice-quickstart.md), and adapter authors can use the [PCM and speech contracts](../voice/stackchan-voice-adapters.md).
 
 Stack-chan firmware sources include `TSDoc` style comments.
 The repository keeps `firmware/tsconfig.json` for Node-side checks and API document generation.

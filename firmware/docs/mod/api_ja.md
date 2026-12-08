@@ -3,7 +3,7 @@
 [English](./api.md)
 
 Host API 9 の基本概念と逆引きレシピは [MOD 実装ガイド](./implementation-guide_ja.md)から始めてください。
-音声会話は [Voice quickstart](../voice/voice-quickstart.md)、独自 STT・TTS の作者は [PCM と音声の契約](../voice/stackchan-voice-adapters.md)を参照してください。
+外部 MOD から音声会話を使う場合は、[MOD 実装ガイド](./implementation-guide_ja.md) および [03-conversation](../../tools/mod-cli/examples/03-conversation/) の `context.conversation` を参照してください。ホスト内部の音声パイプラインは [Voice quickstart](../voice/voice-quickstart.md)、独自 STT・TTS の作者は [PCM と音声の契約](../voice/stackchan-voice-adapters.md)を参照してください。
 
 ｽﾀｯｸﾁｬﾝのソースコードには `TSDoc` 形式のコメントがついています。
 このリポジトリでは、Node.js 側の検査と API ドキュメント生成のために `firmware/tsconfig.json` を保持しています。

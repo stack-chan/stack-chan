@@ -20,7 +20,7 @@ if (!localPeer) {
 const opened = await localPeer.open({
 	service: 'com.example.my-mod',
 	displayName: 'living-room',
-	transport: 'espnow', // または 'ble'。省略可能
+	transport: 'ble', // 下のブラウザー例と対になる設定。端末間通信は 'espnow'、省略時は機種既定
 })
 if (!opened.ok) {
 	context.ui.showBalloon(`localPeer: ${opened.error.code}`)
@@ -74,7 +74,7 @@ unsubscribe()
 
 - type と service は1〜64 UTF-8バイト、displayName は最大32バイトです。
 - payload は JSON 互換値で、service/type を含むエンコード後の上限は2KiBです。
-- 通常 Wi-Fi 接続中は接続先アクセスポイントのチャネルを使用します。オフライン時は既定でチャネル1を使うため、通信する端末を同じ状態にしてください。
+- ESP-NOW では通信する端末同士が同じ Wi-Fi 無線チャネルを使っている必要があります。オフライン時は既定でチャネル 1、Wi-Fi 接続中は接続先アクセスポイントのチャネルを使用します。
 - `sharedKey` を指定すると、発見後の個別送信と確認応答を認証します。ESP-NOWでは暗号化も行いますが、BLE SerialのHMACは改ざん検知だけで内容を暗号化しません。16〜64 UTF-8バイトで、通信する端末へ同じ値を設定してください。
 - discovery と broadcast は暗号化されません。機密情報は broadcast しないでください。
 - peer の `id` は不透明な識別子です。形式を解析したり、別の用途へ流用したりしないでください。

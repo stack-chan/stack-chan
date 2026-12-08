@@ -18,7 +18,7 @@ if (!localPeer) {
 const opened = await localPeer.open({
 	service: 'com.example.my-mod',
 	displayName: 'living-room',
-	transport: 'espnow', // or 'ble'; omit for platform default
+	transport: 'ble', // pairs with the browser example below; use 'espnow' for device-to-device, or omit for platform default
 })
 if (!opened.ok) {
 	context.ui.showBalloon(`localPeer: ${opened.error.code}`)
@@ -71,7 +71,7 @@ Use `subscribe('*', handler)` to receive all message types.
 
 - `service` and `type` must be 1 to 64 UTF-8 bytes. `displayName` must be at most 32 bytes.
 - `payload` must be JSON-compatible. The encoded message (including `service` and `type`) is limited to 2 KiB.
-- When connected to Wi-Fi, ESP-NOW uses the access point channel. Offline devices default to channel 1, so peers must share the same Wi-Fi state.
+- ESP-NOW peers must share the same Wi-Fi radio channel. An offline device defaults to channel 1, while a Wi-Fi-connected device uses its access point's channel.
 - Setting `sharedKey` (16 to 64 UTF-8 bytes, identical on all peers) authenticates unicast sends and acknowledgements after discovery. ESP-NOW also encrypts payloads, whereas BLE Serial HMAC detects tampering without encrypting message contents.
 - Discovery and broadcast are unauthenticated and unencrypted. Do not broadcast secrets.
 - A peer `id` is an opaque identifier. Do not parse its format or reuse it for another purpose.

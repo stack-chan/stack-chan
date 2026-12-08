@@ -35,6 +35,8 @@ type TemporaryMotion = {
   superseded: boolean
   shutdownRequested?: true
   releaseCallbacks?: { enable: boolean; notify: MotionCompletion }[]
+  finish?: MotionCompletion
+  closeCallbacks?: MotionCompletion[]
 }
 
 export type MotionControllerConstructorParam = {
@@ -85,8 +87,7 @@ export class MotionController {
     return this.#gaze.pose
   }
 
-  close(): void {
-    if (this.#temporaryMotion) this.#temporaryMotion.superseded = true
+  close(callback?: MotionCompletion): void {
     const phase = this.#gaze.phase
     if (this.#gaze.isMoving) this.#closingGazeDriver = this.#driver
     this.#gaze.reset()
@@ -94,6 +95,15 @@ export class MotionController {
     this.#stopPosePolling()
     this.#clearReleaseTorqueTimer()
     if (phase === MotionPhase.Settling) this.#releaseClosedGazeTorque(true)
+    const owner = this.#temporaryMotion
+    if (owner) {
+      this.cancelTorqueRestore()
+      owner.closeCallbacks ??= []
+      if (callback) owner.closeCallbacks.push(callback)
+      owner.finish?.()
+    } else {
+      callback?.()
+    }
   }
 
   useDriver(driver: MotionDriver) {
@@ -167,8 +177,13 @@ export class MotionController {
       owner.releaseCallbacks = callbacks
       let appliedTorque = true
       const restore: MotionCompletion = (releaseError) => {
-        if (releaseError == null && driver === this.#driver && appliedTorque !== this.#torqueRequested) {
-          appliedTorque = this.#torqueRequested
+        const requestedTorque = driver === this.#driver && this.#torqueRequested
+        if (
+          releaseError == null &&
+          (driver === this.#driver || owner.closeCallbacks) &&
+          appliedTorque !== requestedTorque
+        ) {
+          appliedTorque = requestedTorque
           try {
             driver.setTorque(appliedTorque, restore)
             return
@@ -183,6 +198,7 @@ export class MotionController {
           const notEnabled = enable && !appliedTorque ? new MotionTorqueCanceled('Torque enable canceled') : undefined
           notify(releaseError ?? notEnabled)
         }
+        for (const notify of owner.closeCallbacks ?? []) notify(releaseError)
       }
       restore()
     }
@@ -196,6 +212,7 @@ export class MotionController {
       driver.applyRotation(pose.rotation, time, complete)
     }
     const begin: MotionCompletion = (error) => {
+      owner.finish = finish
       const failure = error ?? interruption()
       if (failure != null) {
         finish(failure)

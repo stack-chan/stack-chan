@@ -41,24 +41,32 @@ const contextClosed = () => err<ModOperationError>({ code: 'context-closed', mes
 
 function errorMessage(cause: unknown, fallback: string): string {
   try {
-    return cause == null ? fallback : String(cause)
+    if (cause == null) return fallback
+    if (cause instanceof Error) {
+      const message = cause.message
+      return typeof message === 'string' && message.length > 0 ? message : fallback
+    }
+    return String(cause)
   } catch {
     return fallback
   }
 }
 
-const audioError = (cause: unknown): ModOperationError => ({
-  code:
-    cause === 'audio busy' || (cause instanceof Error && cause.message === 'audio busy')
-      ? 'audio-busy'
-      : 'audio-failed',
-  message: errorMessage(cause, 'audio operation failed'),
-})
+const audioError = (cause: unknown): ModOperationError => {
+  const message = errorMessage(cause, 'audio operation failed')
+  return {
+    code: message === 'audio busy' ? 'audio-busy' : 'audio-failed',
+    message,
+  }
+}
 function attempt<T>(operation: () => T, code: ModOperationError['code']): Result<T, ModOperationError> {
   try {
     return ok(operation())
   } catch (cause) {
-    return err({ code, message: cause instanceof Error ? cause.message : String(cause) })
+    return err({
+      code,
+      message: errorMessage(cause, 'conversation operation failed'),
+    })
   }
 }
 
@@ -541,7 +549,17 @@ export class StackchanRuntimeContext implements StackchanContext {
                         applied(err(motionError(cause)))
                       }
                     }),
-                ).then((result) => finish(result.ok === true ? undefined : new Error(result.error.message)), fail)
+                )
+                  .then((result) => {
+                    if (result?.ok === true && 'value' in result) {
+                      finish()
+                    } else if (result?.ok === false && typeof result.error?.message === 'string') {
+                      finish(new Error(result.error.message))
+                    } else {
+                      fail(new Error('Temporary motion callback must return a Result'))
+                    }
+                  })
+                  .catch(fail)
               } catch (cause) {
                 fail(cause)
               }
@@ -634,13 +652,15 @@ export class StackchanRuntimeContext implements StackchanContext {
         if (!this.#closePromise) {
           this.#closed = true
           this.#motionController.cancelTorqueRestore()
+          const motionClosed = Promise.withResolvers<void>()
           this.#closePromise = fromPromise(
-            Promise.resolve().then(() => this.#close()),
+            Promise.resolve().then(() => this.#close(motionClosed.promise)),
             (cause) => ({
               code: 'lifecycle-failed',
-              message: cause instanceof Error ? cause.message : String(cause),
+              message: errorMessage(cause, 'context shutdown failed'),
             }),
           )
+          motionClosed.resolve(waitForCompletion((done) => this.#motionController.close(done)))
         }
         return this.#closePromise
       },
@@ -860,7 +880,7 @@ export class StackchanRuntimeContext implements StackchanContext {
     if (this.#updateFaceHandler !== undefined) Timer.schedule(this.#updateFaceHandler, INTERVAL_FACE, INTERVAL_FACE)
   }
 
-  async #close(): Promise<void> {
+  async #close(motionClosed: Promise<void>): Promise<void> {
     this.#unsubscribeScreenChange?.()
     this.#unsubscribeScreenChange = undefined
     if (this.#updateFaceHandler) {
@@ -890,7 +910,7 @@ export class StackchanRuntimeContext implements StackchanContext {
       rememberCloseError(error)
     }
     try {
-      this.#motionController.close()
+      await motionClosed
     } catch (error) {
       rememberCloseError(error)
     }

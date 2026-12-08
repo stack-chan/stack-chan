@@ -35,8 +35,17 @@ function createRemoteSession(events, activationErrors = []) {
     activate() {
       events.push('activate')
       const activationError = activationErrors[activationAttempt++]
-      if (activationError) throw activationError
+      if (activationError) {
+        return {
+          ok: false,
+          error: {
+            code: 'conversation-failed',
+            message: activationError instanceof Error ? activationError.message : String(activationError),
+          },
+        }
+      }
       activationState = 'active'
+      return { ok: true, value: undefined }
     },
     subscribe(listener) {
       events.push('subscribe')
@@ -48,19 +57,24 @@ function createRemoteSession(events, activationErrors = []) {
       return () => {}
     },
     requestStart() {
-      if (activationState !== 'active') throw new Error('USB remote conversation session is inactive')
+      if (activationState !== 'active') {
+        return {
+          ok: false,
+          error: { code: 'conversation-failed', message: 'USB remote conversation session is inactive' },
+        }
+      }
       events.push('start')
       requests.push('start')
       state = 'connecting'
       stateListener?.(state)
-      return 'start-1'
+      return { ok: true, value: 'start-1' }
     },
     requestStop() {
       events.push('stop')
       requests.push('stop')
       state = 'standby'
       stateListener?.(state)
-      return 'stop-1'
+      return { ok: true, value: 'stop-1' }
     },
   }
 }

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { registerHooks } from 'node:module'
 import { test } from 'node:test'
+import type { ConversationEvent, VoiceSignal } from '../../modules/voice/contracts.js'
 
 const host = new URL('../../../../host/', import.meta.url)
 const aliases: Record<string, string> = {
@@ -41,12 +42,13 @@ const hooks = registerHooks({
       : next(specifier, context)
   },
 })
+const { default: timer } = await import(new URL(aliases.timer, host).href)
 const { resetModules } = await import(new URL(aliases.modules, host).href)
 const { StackchanRuntimeContext } = await import(new URL('app/runtime-context.ts', host).href)
 const { openModConversation } = await import(new URL('app/mod-conversation.ts', host).href)
 hooks.deregister()
 
-function createContext({ runtime = {}, closeHandlers = [] } = {}) {
+function createContext({ runtime = {}, closeHandlers = [], params = {} } = {}) {
   return new StackchanRuntimeContext({
     driver: {},
     closeHandlers,
@@ -54,6 +56,7 @@ function createContext({ runtime = {}, closeHandlers = [] } = {}) {
     microphone: { stop() {} },
     speechPlayback: {},
     createVoiceRuntime: () => ({ microphone: { runtime }, speaker: { runtime } }),
+    ...params,
   })
 }
 
@@ -431,6 +434,127 @@ test('context close aborts a conversation startup awaited by MOD cleanup', { tim
   assert.equal(cleaned, true)
 })
 
+test('context close reports a failed automatic conversation close', async () => {
+  const closing = Promise.withResolvers<void>()
+  let emit: ((event: ConversationEvent) => void) | undefined
+  let released = false
+  let closeCalls = 0
+  resetModules({
+    'stackchan/voice': {
+      CascadedConversation: {
+        create: () => ({
+          async open({ onEvent }) {
+            emit = onEvent
+            return {
+              async setInputEnabled() {},
+              close() {
+                closeCalls++
+                return closing.promise
+              },
+            }
+          },
+        }),
+      },
+    },
+    'mod-conversation': { openModConversation },
+  })
+  const context = createContext({
+    runtime: {
+      async acquire() {
+        return {
+          async setInputEnabled() {},
+          close() {
+            released = true
+          },
+        }
+      },
+    },
+  })
+  const prepared = context.conversation.CascadedConversation.create({ provider: {} })
+  assert.ok(prepared.ok)
+  assert.ok((await prepared.value.start()).ok)
+  assert.ok(emit)
+  emit({ type: 'error', code: 'test-failure', fatal: true })
+  await Promise.resolve()
+  closing.reject(new Error('provider could not stop'))
+  await new Promise<void>((resolve) => setImmediate(resolve))
+
+  const result = await context.lifecycle.close()
+  expectError(result, 'lifecycle-failed')
+  assert.equal(result.error.message, 'provider could not stop')
+  assert.equal(closeCalls, 1)
+  assert.equal(released, false)
+})
+
+for (const lateCloseFails of [false, true]) {
+  test(`context shutdown survives stalled startup when late adapter close ${lateCloseFails ? 'fails' : 'succeeds'}`, {
+    timeout: 1000,
+  }, async () => {
+    const entered = Promise.withResolvers<void>()
+    const opening = Promise.withResolvers<unknown>()
+    const stopping = Promise.withResolvers<void>()
+    const calls: string[] = []
+    let signal: VoiceSignal | undefined
+    resetModules({
+      'stackchan/voice': {
+        CascadedConversation: {
+          create: () => ({
+            open(options) {
+              signal = options.signal
+              entered.resolve()
+              return opening.promise
+            },
+          }),
+        },
+      },
+      'mod-conversation': { openModConversation },
+    })
+    let startup: Promise<{ ok: boolean; error?: { code: string } }>
+    const context = createContext({
+      runtime: {
+        async acquire() {
+          return { close: () => calls.push('lease') }
+        },
+      },
+      params: {
+        camera: { stop: () => calls.push('camera') },
+        touch: { close: () => calls.push('input') },
+        microphone: { stop: () => calls.push('audio') },
+        led: { test: { off: () => calls.push('lighting') } },
+      },
+      closeHandlers: [async () => expectError(await startup, 'context-closed')],
+    })
+    const prepared = context.conversation.CascadedConversation.create({ provider: {}, shutdownTimeoutMs: 5 })
+    assert.ok(prepared.ok)
+    startup = prepared.value.start()
+    await entered.promise
+    const closing = context.lifecycle.close()
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    assert.equal(signal?.aborted, true)
+    assert.deepEqual(calls, [])
+
+    timer.advance(5)
+    const result = await closing
+    expectError(result, 'lifecycle-failed')
+    assert.match(result.error.message, /conversation cleanup timed out/)
+    assert.deepEqual(calls, ['camera', 'input', 'audio', 'lighting'])
+
+    opening.resolve({
+      close() {
+        calls.push('adapter')
+        return stopping.promise
+      },
+    })
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    assert.equal(calls.at(-1), 'adapter')
+    assert.ok(!calls.includes('lease'))
+    if (lateCloseFails) stopping.reject(new Error('late adapter close failed'))
+    else stopping.resolve()
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    assert.equal(calls.includes('lease'), !lateCloseFails)
+  })
+}
+
 for (const name of ['CascadedConversation', 'LiveConversation']) {
   test(`${name}.create reads prototype session options and binds the event handler`, async () => {
     captureConversation()
@@ -515,6 +639,23 @@ test('prepared history owns messages, content, and image bytes', async () => {
         { type: 'input_image', image: { format: 'jpeg', data: new Uint8Array([1, 2]) } },
       ],
     },
+  ])
+})
+
+test('prepared history snapshots nested provider item values', async () => {
+  captureConversation()
+  const value = { entries: [{ text: 'original' }] }
+  const prepared = createContext().conversation.CascadedConversation.create({
+    provider: {},
+    history: [{ type: 'provider_item', id: 'item', provider: 'test', value }],
+  })
+  assert.ok(prepared.ok)
+  value.entries[0].text = 'changed'
+  value.entries.push({ text: 'new' })
+  const started = await prepared.value.start()
+  assert.ok(started.ok)
+  assert.deepEqual(started.value.history, [
+    { type: 'provider_item', id: 'item', provider: 'test', value: { entries: [{ text: 'original' }] } },
   ])
 })
 

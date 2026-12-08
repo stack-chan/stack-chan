@@ -11,7 +11,8 @@ const sdk = fileURLToPath(new URL('./sdk/', import.meta.url))
 
 function build(input) {
   const project = path.dirname(input)
-  checkProject(input)
+  const target = 'esp32/m5stack_cores3'
+  checkProject(input, target)
   const bundled = fileURLToPath(new URL('./compiler/', import.meta.url))
   const compilerBin = path.join(bundled, 'build/bin/lin/release')
   const hasBundledCompiler = existsSync(path.join(compilerBin, 'mcrun'))
@@ -31,7 +32,7 @@ function build(input) {
     for (const key of ['IDF_PATH', 'IDF_TOOLS_PATH', 'IDF_PYTHON_ENV_PATH', 'ESP_BASE']) delete env[key]
     const result = spawnSync(
       hasBundledCompiler ? path.join(compilerBin, 'mcrun') : 'mcrun',
-      ['-m', '-p', 'esp32/m5stack_cores3', '-t', 'build', '-o', work, manifest],
+      ['-m', '-p', target, '-t', 'build', '-o', work, manifest],
       {
         stdio: 'inherit',
         env,

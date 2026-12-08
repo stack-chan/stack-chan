@@ -389,6 +389,7 @@ export type PipelineOptions = {
   readonly microphone: Microphone
   readonly speaker: Speaker
   readonly conversation: Conversation
+  readonly shutdownTimeoutMs?: number
   readonly mediaBudget?: MediaBudget
   readonly microphoneMuted?: boolean
   readonly history?: readonly InputItem[]

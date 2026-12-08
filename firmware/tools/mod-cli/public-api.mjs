@@ -61,10 +61,26 @@ function isSource(file) {
   return extensions.includes(path.extname(file)) && !/\.d\.[cm]?ts$/.test(file)
 }
 
-export function checkProject(input) {
+function platformSection(platforms, target) {
+  const entries = Object.entries(platforms ?? {})
+  const parts = target.split('/')
+  while (parts.length) {
+    const name = parts.join('/')
+    const match = entries.find(([key]) => {
+      if (key.endsWith('/*')) return name.startsWith(key.slice(0, -1))
+      if (key.startsWith('*/')) return name.endsWith(key.slice(1))
+      return key === name
+    })
+    if (match) return match[1]
+    parts.pop()
+  }
+  return platforms?.['...']
+}
+
+export function checkProject(input, target) {
   const root = path.dirname(input)
   const scannedSources = new Set()
-  const scannedManifests = new Set()
+  const manifests = new Map()
 
   function checkSource(file) {
     if (scannedSources.has(file) || !isSource(file) || !statSync(file, { throwIfNoEntry: false })?.isFile()) return
@@ -81,17 +97,14 @@ export function checkProject(input) {
     if (diagnostics.length) throw Error(diagnostics.join('\n'))
   }
 
-  function checkManifest(file) {
-    if (scannedManifests.has(file)) return
-    scannedManifests.add(file)
-    const directory = path.dirname(file)
-    const { include = [], modules = {} } = JSON.parse(readFileSync(file, 'utf8'))
-    for (const entry of [include].flat()) {
-      if (typeof entry !== 'string' || entry.includes('$(')) continue
-      const manifest = path.resolve(directory, entry)
-      if (existsSync(manifest)) checkManifest(manifest)
-    }
-    for (const entry of Object.values(modules).flat()) {
+  function readManifest(file) {
+    if (!manifests.has(file)) manifests.set(file, JSON.parse(readFileSync(file, 'utf8')))
+    return manifests.get(file)
+  }
+
+  function moduleSources(directory, entries) {
+    const sources = new Set()
+    for (const entry of [entries].flat()) {
       const source = typeof entry === 'string' ? entry : entry?.source
       if (typeof source !== 'string' || source.includes('$(')) continue
       const candidate = path.resolve(directory, source)
@@ -101,13 +114,77 @@ export function checkProject(input) {
         const folder = path.dirname(candidate)
         if (!existsSync(folder)) continue
         for (const file of readdirSync(folder)) {
-          if (!file.startsWith('.') && file.startsWith(name.slice(0, star))) checkSource(path.join(folder, file))
+          if (!file.startsWith('.') && file.startsWith(name.slice(0, star))) sources.add(path.join(folder, file))
         }
       } else {
-        checkSource(candidate)
-        for (const extension of extensions) checkSource(candidate + extension)
+        sources.add(candidate)
+        for (const extension of extensions) sources.add(candidate + extension)
       }
     }
+    return sources
+  }
+
+  function includedManifests(directory, include) {
+    const result = []
+    for (const entry of [include].flat()) {
+      if (typeof entry !== 'string' || entry.includes('$(')) continue
+      const manifest = path.resolve(directory, entry)
+      const stat = statSync(manifest, { throwIfNoEntry: false })
+      const included = stat?.isDirectory() ? path.join(manifest, 'manifest.json') : manifest
+      if (stat && existsSync(included)) result.push(included)
+    }
+    return result
+  }
+
+  function collectModules(directory, modules, sources, exclusions) {
+    for (const [name, entries] of Object.entries(modules ?? {})) {
+      const destination = name === '~' ? exclusions : sources
+      for (const source of moduleSources(directory, entries)) destination.add(source)
+    }
+  }
+
+  function checkSources(sources, exclusions) {
+    for (const source of sources) {
+      if (!exclusions.has(source)) checkSource(source)
+    }
+  }
+
+  const visited = new Set()
+  if (target !== undefined) {
+    const sources = new Set()
+    const exclusions = new Set()
+    function collect(file) {
+      if (visited.has(file)) return
+      visited.add(file)
+      const directory = path.dirname(file)
+      const manifest = readManifest(file)
+      const platform = platformSection(manifest.platforms, target)
+      for (const section of [manifest, platform]) {
+        if (!section) continue
+        collectModules(directory, section.modules, sources, exclusions)
+        for (const included of includedManifests(directory, section.include)) collect(included)
+      }
+    }
+    collect(input)
+    checkSources(sources, exclusions)
+    return
+  }
+
+  function checkManifest(file, inheritedExclusions = new Set()) {
+    if (visited.has(file)) return
+    visited.add(file)
+    const directory = path.dirname(file)
+    const manifest = readManifest(file)
+    function checkSection(section, exclusions) {
+      const sources = new Set()
+      collectModules(directory, section.modules, sources, exclusions)
+      for (const included of includedManifests(directory, section.include)) checkManifest(included, exclusions)
+      checkSources(sources, exclusions)
+    }
+    const exclusions = new Set(inheritedExclusions)
+    checkSection(manifest, exclusions)
+    for (const platform of Object.values(manifest.platforms ?? {})) checkSection(platform, new Set(exclusions))
+    visited.delete(file)
   }
 
   checkManifest(input)

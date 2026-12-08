@@ -67,11 +67,15 @@ const audioError = (cause: unknown): ModOperationError => {
     message,
   }
 }
-function attempt<T>(operation: () => T, code: ModOperationError['code']): Result<T, ModOperationError> {
+function attempt<T>(
+  operation: () => T,
+  code: ModOperationError['code'],
+  fallback = code === 'conversation-failed' ? 'conversation operation failed' : code,
+): Result<T, ModOperationError> {
   try {
     return ok(operation())
   } catch (cause) {
-    return err({ code, message: errorMessage(cause, code) })
+    return err({ code, message: errorMessage(cause, fallback) })
   }
 }
 
@@ -182,8 +186,27 @@ function snapshotConversationProvider<Provider>(provider: Provider, snapshotLive
   return Object.defineProperties(snapshot, descriptors)
 }
 
+function snapshotProviderValue(value: unknown, seen: Map<object, unknown>): unknown {
+  if (value === null || typeof value !== 'object') return value
+  const prototype = Object.getPrototypeOf(value)
+  if (!Array.isArray(value) && prototype !== Object.prototype && prototype !== null) return value
+  if (seen.has(value)) return seen.get(value)
+  const copy = Array.isArray(value) ? new Array(value.length) : Object.create(prototype)
+  seen.set(value, copy)
+  for (const [key, entry] of Object.entries(value)) {
+    Object.defineProperty(copy, key, {
+      value: snapshotProviderValue(entry, seen),
+      enumerable: true,
+      configurable: true,
+      writable: true,
+    })
+  }
+  return copy
+}
+
 function snapshotHistory(history: readonly InputItem[]): InputItem[] {
   return history.map((item) => {
+    if (item.type === 'provider_item') return { ...item, value: snapshotProviderValue(item.value, new Map()) }
     if (item.type !== 'message') return { ...item }
     if (item.role === 'assistant') return { ...item, content: item.content.map((part) => ({ ...part })) }
     return {
@@ -870,12 +893,13 @@ export class StackchanRuntimeContext implements StackchanContext {
         if (options === null || typeof options !== 'object') {
           throw new TypeError('Conversation options must be an object')
         }
-        const { provider, mediaBudget, microphoneMuted, history, onEvent } = options
+        const { provider, mediaBudget, microphoneMuted, history, onEvent, shutdownTimeoutMs } = options
         if (mediaBudget != null && typeof mediaBudget !== 'object') {
           throw new TypeError('Conversation media budget must be an object')
         }
         const configuration = {
           microphoneMuted,
+          shutdownTimeoutMs,
           history: history === undefined ? undefined : snapshotHistory(history),
           onEvent: onEvent?.bind(options),
           provider: snapshotConversationProvider(provider, snapshotLiveFields),

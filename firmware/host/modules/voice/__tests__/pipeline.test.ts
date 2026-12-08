@@ -13,6 +13,7 @@ import type {
 } from '../contracts.js'
 
 const local = dirname(dirname(fileURLToPath(import.meta.url)))
+writeAliasPackage(local, 'timer', resolve(local, '../testing/fakes/timer.js'), { hasDefaultExport: true })
 writeAliasPackage(local, 'domain-values', resolve(local, '../util/domain-values.js'))
 writeAliasPackageSubpath(local, 'stackchan', 'voice/scope', resolve(local, 'scope.js'))
 const { createConversationPipeline } = await import('../pipeline.js')

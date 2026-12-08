@@ -149,7 +149,7 @@ type SetTorque = MotionCapability['setTorque']
 export function createTorqueHolds(setTorque: SetTorque) {
   const owners = new Set<object>()
   let pending = Promise.resolve()
-  return (owner: object, enabled: boolean, forceRelease = false): ReturnType<SetTorque> => {
+  return (owner: object, enabled: boolean, forceRelease = false, closing = false): ReturnType<SetTorque> => {
     const result = pending.then(async () => {
       if (enabled) {
         owners.add(owner)
@@ -160,6 +160,7 @@ export function createTorqueHolds(setTorque: SetTorque) {
         owners.delete(owner)
         return ok(undefined)
       }
+      if (closing) owners.delete(owner)
       const released = await setTorque(false)
       if (released.ok === true) owners.delete(owner)
       return released
@@ -195,7 +196,9 @@ function subscribeTouch(panel: TouchPanel, listener: TouchHandler) {
     const previous = panel.onEvent
     const dispatch: TouchHandler = (event) => {
       previous?.call(panel, event)
-      for (const handler of handlers) handler(event)
+      for (const handler of Array.from(handlers)) {
+        if (handlers.has(handler)) handler(event)
+      }
     }
     subscribe = (handler) => {
       handlers.add(handler)
@@ -533,7 +536,7 @@ export function createScopedContext(
           torqueRevision++
           detachTorque ??= register(async () => {
             detachTorque = undefined
-            checkCleanup(await applyTorqueHold(torqueOwner, false))
+            checkCleanup(await applyTorqueHold(torqueOwner, false, false, true))
           })
           return applyTorqueHold(torqueOwner, true)
         },
@@ -671,16 +674,10 @@ export function createScopedContext(
         }
         const run = async (operation: () => ReturnType<typeof scene.start>) => {
           if (closed()) return err({ code: 'closed' } as const)
-          const hadOutput = detach && scene.status === 'finished'
           if (!detach || stopping?.owner === detach) trackScene()
           const owner = ++revision
           const detachIfInactive = () => {
-            if (
-              revision === owner &&
-              scene.status !== 'playing' &&
-              scene.status !== 'paused' &&
-              !(hadOutput && scene.status === 'finished')
-            ) {
+            if (revision === owner && (scene.status === 'idle' || scene.status === 'failed')) {
               detach?.()
               detach = undefined
             }

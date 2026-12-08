@@ -436,3 +436,37 @@ test('uses conditional build defaults only for undefined variables', (t) => {
   writeFileSync(manifest, JSON.stringify({ build: { 'LABEL?=': 'custom', NAME: '$(LABEL?=)' } }))
   assert.equal(checkProject(manifest, 'esp32', {}).archiveName, 'custom')
 })
+
+test('a reassigned capture flag cannot prove the frame is absent', () => {
+  assert.match(check(camera(
+    'let ok = captured.ok; ok = false; if (ok === false) return; captured.value?.close()',
+  ))[0], releaseDiagnostic)
+})
+
+test('destructuring assignments can overwrite a capture binding', () => {
+  for (const overwrite of [
+    '[captured] = [empty]',
+    '({ result: [captured = empty] } = replacement)',
+    '({ captured } = replacement)',
+  ]) {
+    const source = camera(`; ${overwrite}; captured.value?.close()`).replace('const captured =', 'let captured =')
+    assert.match(check(source)[0], releaseDiagnostic, overwrite)
+  }
+})
+
+test('reassigning a frame alias preserves release through the original capture', () => {
+  assert.deepEqual(check(camera('let frame = captured.value; frame = undefined; captured.value?.close()')), [])
+  assert.match(check(camera('let frame = captured.value; frame = undefined; frame?.close()'))[0], releaseDiagnostic)
+})
+
+test('a capture assigned in a loop can be released after breaking', () => {
+  const loop = (exit) => camera('').replace(
+    'const captured = await session.capture()',
+    `let captured; for (;;) { captured = await session.capture(); if (captured.ok) ${exit} }
+    captured.value?.close()`,
+  )
+  assert.deepEqual(check(loop('break')), [])
+  for (const exit of ['continue', 'return', 'throw new Error()']) {
+    assert.match(check(loop(exit))[0], releaseDiagnostic, exit)
+  }
+})

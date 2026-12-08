@@ -306,3 +306,76 @@ test('scoped touch onEvent preserves other handlers on panels without subscribe'
   assert.ok((await first.lifecycle.close()).ok)
   assert.equal(panel.onEvent, original)
 })
+
+test('a failed teardown torque release does not keep a sibling from disabling torque', async () => {
+  const writes: boolean[] = []
+  const base = {
+    motion: {
+      async setTorque(enabled: boolean) {
+        writes.push(enabled)
+        return writes.length === 2 ? { ok: false, error: { code: 'motion-failed' } } : { ok: true, value: undefined }
+      },
+    },
+  } as StackchanContext
+  const first = createScopedContext(base)
+  const second = createScopedContext(base)
+  assert.ok((await first.motion.setTorque(true)).ok)
+  const closed = await first.lifecycle.close()
+  assert.equal(closed.ok, false)
+  if (closed.ok === false) assert.equal(closed.error.code, 'lifecycle-failed')
+  assert.ok((await second.motion.setTorque(true)).ok)
+  assert.ok((await second.motion.setTorque(false)).ok)
+  assert.deepEqual(writes, [true, false, true, false])
+})
+
+test('an invalid queued seek preserves cleanup for the endpoint output lease', async () => {
+  const releases: string[] = []
+  const scene = createSceneRuntime(
+    {
+      acquire: () => ({
+        present() {},
+        close(reason) {
+          releases.push(reason)
+        },
+      }),
+    },
+    { now: () => 0, schedule: () => () => {} },
+  )
+  const scope = createScopedContext({ scene } as unknown as StackchanContext)
+  const created = scope.scene.create({ durationMs: 10, cues: [{ atMs: 0, frame: { expression: 3 } }] })
+  assert.ok(created.ok)
+  const endpoint = created.value.seekTo(10)
+  const invalid = created.value.seekTo(-1)
+  assert.ok((await endpoint).ok)
+  assert.deepEqual(await invalid, { ok: false, error: { code: 'invalid-position' } })
+  assert.equal(created.value.status, 'finished')
+  assert.deepEqual(releases, [])
+  assert.ok((await scope.lifecycle.close()).ok)
+  assert.deepEqual(releases, ['interrupted'])
+})
+
+test('a fallback touch listener can reassign itself during dispatch', async () => {
+  const panel = { onEvent: () => {} }
+  const base = { input: { touchPanel: panel } } as unknown as StackchanContext
+  const first = createScopedContext(base)
+  const second = createScopedContext(base)
+  const firstPanel = first.input.touchPanel
+  const secondPanel = second.input.touchPanel
+  assert.ok(firstPanel && secondPanel)
+  let dispatched = 0
+  let other = 0
+  const handler = () => {
+    assert.ok(++dispatched <= 2)
+    firstPanel.onEvent = handler
+  }
+  firstPanel.onEvent = handler
+  secondPanel.onEvent = () => other++
+  panel.onEvent()
+  assert.equal(dispatched, 1)
+  assert.equal(other, 1)
+  panel.onEvent()
+  assert.equal(dispatched, 2)
+  assert.equal(other, 2)
+  assert.ok((await first.lifecycle.close()).ok)
+  assert.ok((await second.lifecycle.close()).ok)
+})

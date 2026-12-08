@@ -36,7 +36,7 @@ export function checkImports(file, text, onRelativeImport = () => {}) {
   const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true)
   const diagnostics = []
   let checker
-  const captureAssignments = new Map()
+  const writes = new Map()
   const contextParameters = new Map()
 
   function declaration(node) {
@@ -87,8 +87,15 @@ export function checkImports(file, text, onRelativeImport = () => {}) {
     if (!node) return
     if (ts.isIdentifier(node)) {
       const binding = declaration(node)
-      const assigned = captureAssignments.get(binding)?.findLast((value) => value.capture.end <= node.getStart())
-      if (assigned) return assigned
+      const write = writes.get(binding)?.findLast((assignment) => assignment.end <= node.getStart())
+      if (write && write.getStart() >= binding.end) {
+        if (write.operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isIdentifier(unwrap(write.left))) {
+          const assigned = origin(write.right, new Set(seen))
+          if (assigned?.path === 'capture()') return assigned
+        }
+        const initial = bindingOrigin(binding, seen)
+        return initial?.capture ? undefined : initial
+      }
       return bindingOrigin(binding, seen)
     }
     if (ts.isPropertyAccessExpression(node)) return propertyOrigin(origin(node.expression, seen), node.name.text)
@@ -207,6 +214,21 @@ export function checkImports(file, text, onRelativeImport = () => {}) {
       }
       scope = scope.parent
     }
+    if (loop) {
+      let assigned = capture
+      while (assigned.parent && unwrap(assigned.parent) === capture) assigned = assigned.parent
+      const assignment = assigned.parent
+      if (assignment && ts.isBinaryExpression(assignment) && assignment.right === assigned &&
+        ts.isIdentifier(unwrap(assignment.left))) {
+        const binding = declaration(unwrap(assignment.left))
+        if (binding && binding.end <= loop.getStart()) {
+          scope = loop
+          while (scope.parent && !ts.isFunctionLike(scope) && !ts.isIterationStatement(scope.parent, false)) {
+            scope = scope.parent
+          }
+        }
+      }
+    }
     const body = ts.isFunctionLike(scope) ? scope.body : scope
 
     function exitsIteration(node) {
@@ -229,55 +251,52 @@ export function checkImports(file, text, onRelativeImport = () => {}) {
     }
 
     const frameStart = capture.getStart()
-    function overwritesCapture(node) {
-      if (!node || node.end <= capture.end || ts.isFunctionLike(node)) return false
-      if (ts.isBinaryExpression(node) && node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
-        node.operatorToken.kind <= ts.SyntaxKind.LastAssignment) {
-        const target = unwrap(node.left)
-        if (ts.isIdentifier(target) && target.getStart() >= capture.end) {
-          const value = origin(target)
-          if (value?.capture === capture && ['capture()', 'capture().value'].includes(value.path)) return true
-        }
-      }
-      return ts.forEachChild(node, overwritesCapture)
-    }
-
-    function releasesFrame(statement, onNext, onReturn, onThrow) {
+    function releasesFrame(statement, onNext, onReturn, onThrow, onBreak = false, onContinue = false) {
       if (!statement || statement.end <= frameStart) return onNext
       if (ts.isBlock(statement) || ts.isSourceFile(statement)) {
         return statement.statements.reduceRight(
-          (next, child) => releasesFrame(child, next, onReturn, onThrow),
+          (next, child) => releasesFrame(child, next, onReturn, onThrow, onBreak, onContinue),
           onNext,
         )
       }
+      if (statement === loop) {
+        return releasesFrame(loop.statement, false, onReturn, onThrow, onNext)
+      }
       if (ts.isIfStatement(statement)) {
         if (statement.thenStatement.end > frameStart && statement.thenStatement.getStart() <= frameStart) {
-          return releasesFrame(statement.thenStatement, onNext, onReturn, onThrow)
+          return releasesFrame(statement.thenStatement, onNext, onReturn, onThrow, onBreak, onContinue)
         }
         if (statement.elseStatement?.end > frameStart && statement.elseStatement.getStart() <= frameStart) {
-          return releasesFrame(statement.elseStatement, onNext, onReturn, onThrow)
+          return releasesFrame(statement.elseStatement, onNext, onReturn, onThrow, onBreak, onContinue)
         }
-        if (overwritesCapture(statement.expression)) return false
         return (hasNoFrame(statement.expression, true) ||
-          releasesFrame(statement.thenStatement, onNext, onReturn, onThrow)) &&
+          releasesFrame(statement.thenStatement, onNext, onReturn, onThrow, onBreak, onContinue)) &&
           (hasNoFrame(statement.expression, false) ||
-            releasesFrame(statement.elseStatement, onNext, onReturn, onThrow))
+            releasesFrame(statement.elseStatement, onNext, onReturn, onThrow, onBreak, onContinue))
       }
       if (ts.isTryStatement(statement)) {
         const throughFinally = (continuation) =>
-          releasesFrame(statement.finallyBlock, continuation, onReturn, onThrow)
+          releasesFrame(statement.finallyBlock, continuation, onReturn, onThrow, onBreak, onContinue)
         const next = throughFinally(onNext)
         const returned = throughFinally(onReturn)
         const thrown = throughFinally(onThrow)
+        const broken = throughFinally(onBreak)
+        const continued = throughFinally(onContinue)
         const caught = statement.catchClause
-          ? releasesFrame(statement.catchClause.block, next, returned, thrown)
+          ? releasesFrame(statement.catchClause.block, next, returned, thrown, broken, continued)
           : thrown
-        return releasesFrame(statement.tryBlock, next, returned, caught)
+        return releasesFrame(statement.tryBlock, next, returned, caught, broken, continued)
       }
-      if (overwritesCapture(statement)) return false
       if (ts.isReturnStatement(statement)) return transfersFrame(statement.expression) || onReturn
       if (ts.isThrowStatement(statement)) return onThrow
-      if (exitsIteration(statement)) return onReturn
+      if (exitsIteration(statement)) {
+        if (ts.isContinueStatement(statement)) return onContinue
+        if (!statement.label) return onBreak
+        for (let target = loop.parent; ts.isLabeledStatement(target); target = target.parent) {
+          if (target.label.text === statement.label.text) return onBreak
+        }
+        return false
+      }
       if (ts.isExpressionStatement(statement) && isRelease(statement.expression)) return true
       if (ts.isVariableStatement(statement)) {
         const list = statement.declarationList
@@ -347,21 +366,38 @@ export function checkImports(file, text, onRelativeImport = () => {}) {
     if (contextParameters.size && ts.isCallExpression(node)) checkFrame(node)
     ts.forEachChild(node, visit)
   }
-  function discoverCaptureAssignments(node) {
-    if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
-      ts.isIdentifier(node.left)) {
-      const value = origin(node.right)
-      const binding = value?.path === 'capture()' && declaration(node.left)
-      if (binding) {
-        const assignments = captureAssignments.get(binding) ?? []
-        assignments.push(value)
-        captureAssignments.set(binding, assignments)
+  function recordWrite(target, assignment) {
+    const node = unwrap(target)
+    if (ts.isIdentifier(node)) {
+      const binding = declaration(node)
+      if (!binding) return
+      const assignments = writes.get(binding) ?? []
+      assignments.push(assignment)
+      writes.set(binding, assignments)
+    } else if (ts.isArrayLiteralExpression(node)) {
+      for (const element of node.elements) recordWrite(element, assignment)
+    } else if (ts.isObjectLiteralExpression(node)) {
+      for (const property of node.properties) {
+        if (ts.isSpreadAssignment(property)) recordWrite(property.expression, assignment)
+        else if (ts.isPropertyAssignment(property)) recordWrite(property.initializer, assignment)
+        else if (ts.isShorthandPropertyAssignment(property)) recordWrite(property.name, assignment)
       }
+    } else if (ts.isSpreadElement(node)) {
+      recordWrite(node.expression, assignment)
+    } else if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
+      recordWrite(node.left, assignment)
     }
-    ts.forEachChild(node, discoverCaptureAssignments)
+  }
+
+  function discoverWrites(node) {
+    ts.forEachChild(node, discoverWrites)
+    if (ts.isBinaryExpression(node) && node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
+      node.operatorToken.kind <= ts.SyntaxKind.LastAssignment) {
+      recordWrite(node.left, node)
+    }
   }
   discoverContexts(source)
-  if (contextParameters.size) discoverCaptureAssignments(source)
+  if (contextParameters.size) discoverWrites(source)
   visit(source)
   return diagnostics
 }

@@ -6,7 +6,7 @@ pre-commit:
       run: npx biome check --staged --no-errors-on-unmatched --error-on-warnings
 
 pre-push:
-  commands:
-    preflight:
-      run: node firmware/scripts/preflight.mjs --hook
+  scripts:
+    preflight.sh:
+      runner: bash
       use_stdin: true

@@ -34,7 +34,18 @@ const checks = {
   editor: [npm('build:editor-tools')],
   gallery: [['node', 'scripts/build-gallery-mods.mjs']],
 }
-const sdkChecks = new Set(['manifest', 'xs', 'package', 'smoke', 'render', 'wasm', 'release', 'editor', 'gallery', 'mod'])
+const sdkChecks = new Set([
+  'manifest',
+  'xs',
+  'package',
+  'smoke',
+  'render',
+  'wasm',
+  'release',
+  'editor',
+  'gallery',
+  'mod',
+])
 const fullChecks = Object.keys(checks)
 
 export function parsePushUpdates(input) {
@@ -183,7 +194,10 @@ function main() {
   const mode = args.filter((arg) => arg !== '--dry-run')
   if (mode[0] === '--check' && mode.length === 2 && Object.hasOwn(checks, mode[1])) {
     const names = mode[1] === 'gallery' ? ['editor', 'wasm', 'web', 'gallery'] : [mode[1]]
-    runPlan(names.map((name) => ({ name, commands: checks[name] })), { dryRun, local: false })
+    runPlan(
+      names.map((name) => ({ name, commands: checks[name] })),
+      { dryRun, local: false },
+    )
     return
   }
   if (mode.length !== 1 || !['--hook', '--all'].includes(mode[0])) {

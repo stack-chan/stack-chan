@@ -15,6 +15,7 @@ on:
       - ".github/actions/setup/action.yml"
       - ".github/workflows/build.yml"
       - "lefthook.yml"
+      - ".lefthook/**"
   pull_request:
     branches:
       - develop
@@ -30,6 +31,7 @@ on:
       - ".github/actions/setup/action.yml"
       - ".github/workflows/build.yml"
       - "lefthook.yml"
+      - ".lefthook/**"
   workflow_dispatch:
 
 permissions:
@@ -60,6 +62,7 @@ jobs:
               - ".github/actions/setup/action.yml"
               - ".github/workflows/build.yml"
               - "lefthook.yml"
+              - ".lefthook/**"
 
   biome:
     needs: changes
@@ -91,9 +94,11 @@ jobs:
       - name: Run firmware tests
         working-directory: ./firmware
         run: npm run test
-      - name: Test local preflight selection
+      - name: Test local preflight selection and actual Git hook
         working-directory: ./firmware
-        run: node --test scripts/lib/preflight.test.mjs
+        run: |
+          node --test scripts/lib/preflight.test.mjs
+          bash scripts/lib/preflight-hook.test.sh
       - name: Verify native AVDS engine and sanitizers
         working-directory: ./firmware
         run: npm run test:avatar-dsl:native && AVDS_SANITIZE=1 npm run test:avatar-dsl:native

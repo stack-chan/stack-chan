@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Run from firmware/, as in CI. Exercise the installed Lefthook version
+# against a real local remote, without invoking expensive firmware builds.
+firmware="$(pwd)"
+root="$(cd .. && pwd)"
+export PATH="$firmware/node_modules/.bin:$PATH"
+command -v lefthook >/dev/null
+unset LEFTHOOK LEFTHOOK_EXCLUDE LEFTHOOK_INCLUDE
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+export PREFLIGHT_CAPTURE="$tmp/stdin"
+export PREFLIGHT_STATUS=1
+
+git init --bare "$tmp/remote.git"
+git init -b main "$tmp/work"
+cd "$tmp/work"
+git config user.name 'Preflight Test'
+git config user.email 'preflight@example.invalid'
+git config commit.gpgsign false
+git config core.hooksPath .git/hooks
+git remote add origin "$tmp/remote.git"
+
+mkdir -p .lefthook/pre-push firmware/scripts
+cp "$root/lefthook.yml" lefthook.yml
+cp "$root/.lefthook/pre-push/preflight.sh" .lefthook/pre-push/preflight.sh
+cat > firmware/scripts/preflight.mjs <<'JS'
+import { readFileSync, writeFileSync } from 'node:fs'
+import assert from 'node:assert/strict'
+assert.equal(process.argv[2], '--hook')
+writeFileSync(process.env.PREFLIGHT_CAPTURE, readFileSync(0))
+process.exitCode = Number(process.env.PREFLIGHT_STATUS)
+JS
+printf 'delete this file\n' > remove-me.txt
+git add .
+git commit -m initial
+git push -u origin main
+before="$(git rev-parse HEAD)"
+
+git rm remove-me.txt
+git commit -m deletion
+after="$(git rev-parse HEAD)"
+lefthook install
+
+# The only outgoing file has been deleted. The script must still receive the
+# actual ref-update stream and its non-zero status must prevent the push.
+if git push origin main; then
+  echo 'Expected the deletion-only push to fail' >&2
+  exit 1
+fi
+expected="refs/heads/main $after refs/heads/main $before"
+grep -Fx "$expected" "$PREFLIGHT_CAPTURE"
+test "$(git --git-dir="$tmp/remote.git" rev-parse refs/heads/main)" = "$before"
+
+export PREFLIGHT_STATUS=0
+git push origin main
+test "$(git --git-dir="$tmp/remote.git" rev-parse refs/heads/main)" = "$after"
+echo 'Deletion-only push hook: passed'

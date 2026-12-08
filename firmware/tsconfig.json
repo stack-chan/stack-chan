@@ -238,6 +238,7 @@
       "embedded:network/dns/resolver/*": [
         "./node_modules/@moddable/typings/embedded_network/dns/resolver/*"
       ],
+      "context-scope": ["./host/app/context-scope.ts"],
       "app-behavior": [
         "./host/app/app-behavior"
       ],

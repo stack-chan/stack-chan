@@ -12,12 +12,21 @@ import type {
   LightingCapability,
   ModOperationError,
   MotionCapability,
+  MotionTorqueLease,
   RemoteConversationSession,
   RobotUI,
   RuntimeUICapability,
   ShowBalloonOptions,
   StackchanContext,
 } from 'capabilities'
+import {
+  closeContextChildren,
+  contextLog,
+  createContextLifecycle,
+  createScopedContext,
+  createTorqueHolds,
+  errorMessage,
+} from 'context-scope'
 import type { Emotion, FaceEyeKey, FaceThemeKey } from 'face-state'
 import { LocalPeerError, type LocalPeerSession } from 'local-peer-types'
 import { createI18nCapability } from 'localization'
@@ -37,8 +46,8 @@ import type { SceneFactory } from 'stackchan/scene'
 import type { Conversation, InputItem, Microphone, Speaker } from 'stackchan/voice/contracts'
 import type { LiveOptions, TranscriptDecisionTrigger } from 'stackchan/voice/live-options'
 import { createPcmSink, createPcmSource } from 'stackchan/voice/media'
-import { createVoiceScope } from 'stackchan/voice/scope'
-import { err, fromMaybe, fromPromise, ok, type Result } from 'stackchan-result'
+import { createVoiceScope, deferred } from 'stackchan/voice/scope'
+import { type AsyncResult, err, fromMaybe, fromPromise, ok, type Result } from 'stackchan-result'
 import { type Maybe, type Pose, type Vector3, waitForCompletion } from 'stackchan-util'
 import Timer from 'timer'
 import type { HttpServerService } from '../../typings/mod-http.js'
@@ -46,19 +55,6 @@ import type { HttpServerService } from '../../typings/mod-http.js'
 const INTERVAL_FACE = 1000 / 30
 
 const contextClosed = () => err<ModOperationError>({ code: 'context-closed', message: 'Stack-chan context is closed' })
-
-function errorMessage(cause: unknown, fallback: string): string {
-  try {
-    if (cause == null) return fallback
-    if (cause instanceof Error) {
-      const message = cause.message
-      return typeof message === 'string' && message.length > 0 ? message : fallback
-    }
-    return String(cause)
-  } catch {
-    return fallback
-  }
-}
 
 const audioError = (cause: unknown): ModOperationError => {
   const message = errorMessage(cause, 'audio operation failed')
@@ -265,6 +261,7 @@ type HostControllerUI = RobotUI & {
   readonly isFaceForeground?: boolean
   subscribeScreenChange?: (listener: ScreenChangeListener) => () => void
   exitMiniApp?: () => void
+  createMiniAppContext?: () => StackchanContext
 }
 
 type RuntimeContextConstructorParam = RuntimeAudioConstructorParam &
@@ -316,8 +313,11 @@ export class StackchanRuntimeContext implements StackchanContext {
   #closed = false
   #releasingOwnedResources = false
   #torquePending: Promise<void> | undefined
+  #setTorqueHold = createTorqueHolds((torque) => fromPromise(this.#setTorque(torque), motionError))
   #torqueHeld = false
-  #closePromise: ReturnType<LifecycleCapability['close']> | undefined
+  #torqueAcquisitions = new Set<() => AsyncResult<void, ModOperationError>>()
+  #children = new Set<LifecycleCapability>()
+  readonly log = contextLog
   #ownedResources: OwnedResources
 
   constructor(params: RuntimeContextConstructorParam) {
@@ -329,18 +329,18 @@ export class StackchanRuntimeContext implements StackchanContext {
       isPaused: () => this.#paused,
     })
     this.#uiRuntime = new StackchanRuntimeUI(params.ui, {
-      getContext: () => this,
       getPose: () => this.#motionController.pose,
       getGazePoint: () => this.#motionController.gazePoint,
       isPaused: () => this.#paused || !this.#faceForeground,
       onFaceMotionChanged: () => this.#syncFaceUpdateTimer(),
     })
     this.#audioRuntime = new StackchanRuntimeAudio(params, {
+      isContextClosed: () => this.#closed,
       getVoiceSpeaker: () => this.#audioCapability.speaker,
       onMouthOpenChanged: (value) => this.#setMouthOpen(value),
     })
     this.#inputRuntime = new StackchanRuntimeInput(params)
-    this.#cameraRuntime = new StackchanRuntimeCamera(params)
+    this.#cameraRuntime = new StackchanRuntimeCamera(params, () => this.#closed)
     this.#lightingRuntime = new StackchanRuntimeLighting(params)
     this.#syncFaceUpdateTimer()
     this.#unsubscribeScreenChange = params.ui.subscribeScreenChange?.((next) => {
@@ -358,6 +358,7 @@ export class StackchanRuntimeContext implements StackchanContext {
     this.#conversationCapability = this.createConversationCapability(params.remoteConversationSession)
     this.#connectivityCapability = this.createConnectivityCapability(params.connectivity ?? {})
     this.#uiCapability = this.createUICapability()
+    if ('createMiniAppContext' in params.ui) params.ui.createMiniAppContext = () => this.createScopedContext()
   }
 
   get face(): FaceCapability {
@@ -370,7 +371,7 @@ export class StackchanRuntimeContext implements StackchanContext {
 
   readonly scene: SceneFactory = {
     create: (source) => {
-      if (this.#closed) return err({ kind: 'closed' })
+      if (this.#closed) return err({ code: 'closed' })
       if (!this.#sceneRuntime) {
         const { createRuntimeScene: create } = Modules.importNow('scene-runtime', true) as {
           createRuntimeScene: typeof createRuntimeScene
@@ -470,7 +471,7 @@ export class StackchanRuntimeContext implements StackchanContext {
    *
    * @returns Camera instance
    */
-  get camera() {
+  get camera(): StackchanContext['camera'] {
     return this.#cameraRuntime.camera
   }
 
@@ -540,7 +541,7 @@ export class StackchanRuntimeContext implements StackchanContext {
    * @param text - the text on the balloon
    */
   #showBalloon(text: string, option: ShowBalloonOptions = {}) {
-    this.#uiRuntime.showBalloon(text, option)
+    return this.#uiRuntime.showBalloon(text, option)
   }
 
   /**
@@ -719,7 +720,56 @@ export class StackchanRuntimeContext implements StackchanContext {
       },
       setTorque(torque) {
         if (context.#closed && (torque || !context.#releasingOwnedResources)) return Promise.resolve(contextClosed())
-        return fromPromise(context.#setTorque(torque), motionError)
+        return context.#setTorqueHold(context, torque, true)
+      },
+      async acquireTorque() {
+        if (context.#closed) return contextClosed()
+        const acquired = deferred<Result<MotionTorqueLease, ModOperationError>>()
+        const completion = deferred<Result<void, ModOperationError>>()
+        let lease: MotionTorqueLease | undefined
+        let closing = false
+        const release = () => lease?.close() ?? completion.promise
+        context.#torqueAcquisitions.add(release)
+        context.#motionController.withTemporaryTorque(
+          (setPose, finish) => {
+            lease = {
+              async setPose(pose, time) {
+                if (closing || context.#closed) return contextClosed()
+                return fromPromise(
+                  waitForCompletion((done) => setPose(pose, time, done)),
+                  motionError,
+                )
+              },
+              close() {
+                if (!closing) {
+                  closing = true
+                  finish()
+                }
+                return completion.promise
+              },
+              async [Symbol.asyncDispose]() {
+                const result = await this.close()
+                if (result.ok === false) throw new Error(result.error.message)
+              },
+            }
+            acquired.resolve(ok(lease))
+          },
+          (cause) => {
+            if (!context.#closed) context.#torqueAcquisitions.delete(release)
+            const result =
+              cause == null || (context.#closed && cause instanceof MotionTorqueCanceled)
+                ? ok(undefined)
+                : err(motionError(cause))
+            completion.resolve(result)
+            if (!lease) acquired.resolve(result.ok ? contextClosed() : result)
+          },
+        )
+        const result = await acquired.promise
+        if (context.#closed) {
+          if (result.ok) await result.value.close()
+          return contextClosed()
+        }
+        return result
       },
       withTemporaryTorque(move) {
         if (context.#closed) return Promise.resolve(contextClosed())
@@ -765,7 +815,7 @@ export class StackchanRuntimeContext implements StackchanContext {
     const getEndpoints = () =>
       (endpoints ??= createRuntime((kind, interruptible) => this.#audioRuntime.acquireExclusive(kind, interruptible)))
     return {
-      createScope: createVoiceScope,
+      createCancelScope: createVoiceScope,
       pcm: { createSink: createPcmSink, createSource: createPcmSource },
       get volume() {
         return context.#audioRuntime.volume
@@ -806,7 +856,7 @@ export class StackchanRuntimeContext implements StackchanContext {
       async playAudio(buffer) {
         if (context.#closed) return contextClosed()
         const played = await fromPromise(context.#playAudio(buffer), audioError)
-        if (!played.ok) return played
+        if (played.ok === false) return played
         return played.value ? ok(undefined) : err(audioError('audio was not played'))
       },
       get media() {
@@ -836,25 +886,23 @@ export class StackchanRuntimeContext implements StackchanContext {
     }
   }
 
+  createScopedContext(): StackchanContext {
+    if (this.#closed) throw new Error('Stack-chan context is closed')
+    return createScopedContext(this, this.#children, this.#setTorqueHold)
+  }
+
   private createLifecycleCapability(): LifecycleCapability {
-    return {
-      close: () => {
-        if (!this.#closePromise) {
-          this.#closed = true
-          this.#motionController.cancelTorqueRestore()
-          const motionClosed = Promise.withResolvers<void>()
-          this.#closePromise = fromPromise(
-            Promise.resolve().then(() => this.#close(motionClosed.promise)),
-            (cause) => ({
-              code: 'lifecycle-failed',
-              message: errorMessage(cause, 'context shutdown failed'),
-            }),
-          )
-          motionClosed.resolve(waitForCompletion((done) => this.#motionController.close(done)))
-        }
-        return this.#closePromise
-      },
-    }
+    let motionClosed: Promise<void>
+    const { lifecycle } = createContextLifecycle(() => closeContextChildren(this.#children))
+    lifecycle.signal.addEventListener('abort', () => {
+      this.#closed = true
+      this.#motionController.cancelTorqueRestore()
+      this.#cameraRuntime.cancelPendingStart()
+      motionClosed = waitForCompletion((done) => this.#motionController.close(done))
+      void motionClosed.catch(() => {})
+    })
+    lifecycle.onClose(() => this.#close(motionClosed))
+    return lifecycle
   }
 
   private createLightingCapability(): LightingCapability {
@@ -883,6 +931,7 @@ export class StackchanRuntimeContext implements StackchanContext {
     const start = async <Provider>(
       options: ConversationCreateOptions<Provider>,
       resolve: (provider: Provider, microphone: Microphone, speaker: Speaker) => Conversation | undefined,
+      signal?: LifecycleCapability['signal'],
     ) => {
       if (this.#closed) return contextClosed()
       const prepared = attempt(() => {
@@ -905,10 +954,15 @@ export class StackchanRuntimeContext implements StackchanContext {
       const opened = await module.value.openModConversation(
         prepared.value,
         this.#conversationClosers,
-        () => this.#closed,
+        () => this.#closed || signal?.aborted === true,
+        signal,
         this.#pendingConversationClosers,
       )
-      return this.#closed ? contextClosed() : opened
+      if (this.#closed || signal?.aborted) {
+        if (opened.ok) await opened.value.close({ mode: 'abort' }).catch(() => {})
+        return contextClosed()
+      }
+      return opened
     }
     const create = <Provider>(
       options: ConversationCreateOptions<Provider>,
@@ -936,7 +990,7 @@ export class StackchanRuntimeContext implements StackchanContext {
               ? defaultMediaBudget
               : { maxBufferedMs: mediaBudget.maxBufferedMs, maxBufferedBytes: mediaBudget.maxBufferedBytes },
         }
-        return { start: () => start(configuration, resolve) }
+        return { start: (signal?: LifecycleCapability['signal']) => start(configuration, resolve, signal) }
       }, 'conversation-failed')
     }
     const capability: ConversationCapability = {
@@ -956,7 +1010,6 @@ export class StackchanRuntimeContext implements StackchanContext {
             { maxBufferedBytes: 128 * 1024, maxBufferedMs: 1000 },
           ),
       },
-      say: (text, volume) => this.audio.say(text, volume),
       ...(remoteSession
         ? {
             remoteSession: {
@@ -1045,7 +1098,15 @@ export class StackchanRuntimeContext implements StackchanContext {
                   context.#httpListeners.add(release)
                   try {
                     for (const { serverMethod, path, handle } of registered) server[serverMethod](path, handle)
-                    return { port: server.port, close: () => attempt(release, 'lifecycle-failed') }
+                    return {
+                      port: server.port,
+                      close: () => attempt(release, 'lifecycle-failed'),
+                      [Symbol.dispose]() {
+                        const closed = this.close()
+                        if (closed.ok === false)
+                          throw Object.assign(new Error(closed.error.message), { code: closed.error.code })
+                      },
+                    }
                   } catch (cause) {
                     release()
                     throw cause
@@ -1061,24 +1122,38 @@ export class StackchanRuntimeContext implements StackchanContext {
           return localPeer.id
         },
         async open(options) {
-          if (context.#closed) throw new LocalPeerError('closed', 'Stack-chan context is closed')
-          const session = await localPeer.open(options)
-          if (context.#closed) {
-            session.close()
-            throw new LocalPeerError('closed', 'Stack-chan context is closed')
-          }
-          const trackedSession: LocalPeerSession = {
-            discover: (discoverOptions) => session.discover(discoverOptions),
-            send: (peerId, type, payload) => session.send(peerId, type, payload),
-            broadcast: (type, payload) => session.broadcast(type, payload),
-            subscribe: (type, handler) => session.subscribe(type, handler),
-            close() {
-              if (!context.#localPeerSessions.delete(trackedSession)) return
+          if (context.#closed) return contextClosed()
+          try {
+            const session = await localPeer.open(options)
+            if (context.#closed) {
               session.close()
-            },
+              return contextClosed()
+            }
+            const trackedSession: LocalPeerSession = {
+              discover: (discoverOptions) => session.discover(discoverOptions),
+              send: (peerId, type, payload) => session.send(peerId, type, payload),
+              broadcast: (type, payload) => session.broadcast(type, payload),
+              subscribe: (type, handler) => session.subscribe(type, handler),
+              close() {
+                if (!context.#localPeerSessions.delete(trackedSession)) return
+                session.close()
+              },
+              [Symbol.dispose]() {
+                this.close()
+              },
+            }
+            context.#localPeerSessions.add(trackedSession)
+            return ok(trackedSession)
+          } catch (cause) {
+            if (context.#closed) return contextClosed()
+            return err<ModOperationError>({
+              code:
+                cause instanceof LocalPeerError && cause.code === 'not-supported'
+                  ? 'unsupported'
+                  : 'connectivity-failed',
+              message: errorMessage(cause, 'Local peer open failed'),
+            })
           }
-          context.#localPeerSessions.add(trackedSession)
-          return trackedSession
         },
       },
     }
@@ -1092,9 +1167,6 @@ export class StackchanRuntimeContext implements StackchanContext {
       },
       get miniApps() {
         return context.#uiRuntime.ui.miniApps
-      },
-      update(interval, faceState) {
-        context.#uiRuntime.ui.update(interval, faceState)
       },
       addEffect(effect, key) {
         context.#uiRuntime.ui.addEffect(effect, key)
@@ -1129,24 +1201,6 @@ export class StackchanRuntimeContext implements StackchanContext {
       showFace() {
         context.#uiRuntime.ui.showFace()
       },
-      setDrawerButtons(buttons) {
-        context.#uiRuntime.ui.setDrawerButtons(buttons)
-      },
-      addDrawerButton(button) {
-        context.#uiRuntime.ui.addDrawerButton(button)
-      },
-      removeDrawerButton(key) {
-        context.#uiRuntime.ui.removeDrawerButton(key)
-      },
-      setDrawerButtonState(key, active) {
-        context.#uiRuntime.ui.setDrawerButtonState(key, active)
-      },
-      bindDrawerAction(key, callback) {
-        return context.#uiRuntime.ui.bindDrawerAction(key, callback)
-      },
-      unbindDrawerAction(key) {
-        context.#uiRuntime.ui.unbindDrawerAction(key)
-      },
       openDrawer() {
         context.#uiRuntime.ui.openDrawer()
       },
@@ -1160,10 +1214,10 @@ export class StackchanRuntimeContext implements StackchanContext {
         return context.#drawer
       },
       showBalloon(text, option) {
-        context.#showBalloon(text, option)
+        return context.#showBalloon(text, option)
       },
       showBalloonLines(lines, option) {
-        context.#uiRuntime.showBalloonLines(lines, option)
+        return context.#uiRuntime.showBalloonLines(lines, option)
       },
       hideBalloon() {
         context.#hideBalloon()
@@ -1237,11 +1291,16 @@ export class StackchanRuntimeContext implements StackchanContext {
       const result = await this.#sceneRuntime?.close()
       if (result?.ok === false) {
         const error = result.error
-        rememberCloseError(error.kind === 'output-failed' ? error.cause : new Error(error.kind))
+        rememberCloseError(error.code === 'output-failed' ? error.cause : new Error(error.code))
       }
     } catch (error) {
       rememberCloseError(error)
     }
+    for (const release of this.#torqueAcquisitions) {
+      const result = await release()
+      if (result.ok === false) rememberCloseError(new Error(result.error.message))
+    }
+    this.#torqueAcquisitions.clear()
     try {
       await motionClosed
     } catch (error) {

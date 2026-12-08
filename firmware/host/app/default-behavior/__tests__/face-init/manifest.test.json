@@ -11,6 +11,8 @@
     "app-behavior": "./app-behavior-stub",
     "owned-resources": "../../../owned-resources",
     "mod-kit": "../../../mod-kit",
+    "context-scope": "../../../context-scope",
+    "stackchan/voice/scope": "../../../../modules/voice/scope",
     "app-default-behavior/on-context-created": "../../on-context-created",
     "app-default-behavior/features/emotion-control": "../../features/emotion-control",
     "app-default-behavior/features/hand-gesture": "../../features/hand-gesture",

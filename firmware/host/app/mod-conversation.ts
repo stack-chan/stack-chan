@@ -1,5 +1,5 @@
 import type { ModConversation, ModOperationError } from 'capabilities'
-import type { PipelineOptions } from 'stackchan/voice/contracts'
+import type { PipelineOptions, VoiceSignal } from 'stackchan/voice/contracts'
 import { createConversationPipeline } from 'stackchan/voice/pipeline'
 import { type AsyncResult, err, ok } from 'stackchan-result'
 
@@ -24,6 +24,7 @@ export async function openModConversation(
   options: PipelineOptions,
   owners: Set<() => Promise<void>>,
   isContextClosed: () => boolean,
+  signal?: VoiceSignal,
   pendingStartups?: Set<() => Promise<void>>,
 ): AsyncResult<ModConversation, ModOperationError> {
   return attempt(async () => {
@@ -42,16 +43,23 @@ export async function openModConversation(
       () => {
         closing = true
         owners.delete(release)
+        signal?.removeEventListener('abort', abortStartup)
       },
     )
     async function release() {
       closing = true
       await pipeline.close({ mode: 'abort' })
     }
+    function abortStartup() {
+      void release().catch(() => {})
+    }
     owners.add(release)
+    signal?.addEventListener('abort', abortStartup)
     pendingStartups?.add(release)
     try {
+      if (isContextClosed()) throw new Error('Conversation closed during startup')
       await pipeline.start()
+      signal?.removeEventListener('abort', abortStartup)
       if (closing || isContextClosed()) throw new Error('Conversation closed during startup')
     } catch (error) {
       await release().catch(() => {})
@@ -59,7 +67,7 @@ export async function openModConversation(
     } finally {
       pendingStartups?.delete(release)
     }
-    return {
+    const session: ModConversation = {
       capabilities: pipeline.capabilities,
       submit: (...args) => attempt(() => pipeline.submit(...args)),
       interrupt: () => attempt(() => pipeline.interrupt()),
@@ -68,6 +76,11 @@ export async function openModConversation(
         closing = true
         return attempt(() => pipeline.close(options))
       },
+      async [Symbol.asyncDispose]() {
+        const closed = await this.close()
+        if (!closed.ok) throw Object.assign(new Error(closed.error.message), { code: closed.error.code })
+      },
     }
+    return session
   })
 }

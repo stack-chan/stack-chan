@@ -5,7 +5,6 @@ import type {
   DrawerCapability,
   RobotUI,
   ShowBalloonOptions,
-  StackchanContext,
   UIEffect,
 } from 'capabilities'
 import { isMouthOpenRatio, isNormalizedGain } from 'domain-values'
@@ -29,7 +28,6 @@ type RuntimeUIPose = {
 }
 
 type RuntimeUIOptions = {
-  getContext: () => StackchanContext
   getPose: () => RuntimeUIPose
   getGazePoint: () => Vector3 | null | undefined
   isPaused: () => boolean
@@ -142,8 +140,11 @@ export class StackchanRuntimeUI {
     this.#ui.update(0, this.#presentedFace())
   }
 
+  #balloonHandle?: Disposable
+
   showBalloon(text: string, option: ShowBalloonOptions = {}) {
     this.#showBalloon(text, option)
+    return this.#replaceBalloonHandle()
   }
 
   #showBalloon(text: string, option: BalloonLayout) {
@@ -154,7 +155,7 @@ export class StackchanRuntimeUI {
         return
       }
     }
-    this.hideBalloon()
+    this.#removeBalloon()
     this.#balloon = new SpeechBalloon({ ...option, text })
     this.#balloonOptions = { ...option }
     this.#ui.addEffect(this.#balloon)
@@ -165,9 +166,28 @@ export class StackchanRuntimeUI {
     this.#showBalloon('', { ...option, rows: lines.length })
     const behavior = this.#balloon?.behavior as SpeechBalloonBehavior | undefined
     if (this.#balloon) behavior?.setLines?.(this.#balloon, lines)
+    return this.#replaceBalloonHandle()
+  }
+
+  #replaceBalloonHandle(): Disposable {
+    const previous = this.#balloonHandle
+    const handle: Disposable = {
+      [Symbol.dispose]: () => {
+        if (this.#balloonHandle !== handle) return
+        this.#balloonHandle = undefined
+        this.#removeBalloon()
+      },
+    }
+    this.#balloonHandle = handle
+    previous?.[Symbol.dispose]()
+    return handle
   }
 
   hideBalloon() {
+    this.#balloonHandle?.[Symbol.dispose]()
+  }
+
+  #removeBalloon() {
     if (this.#balloon != null) {
       this.#ui.removeEffect(this.#balloon)
       this.#balloon = null
@@ -242,7 +262,20 @@ export class StackchanRuntimeUI {
     this.#ui.update(interval, this.#presentedFace())
   }
 
-  private addDrawerButton({ key, label, callback, kind, initialState, value, options, icon }: DrawerButtonSpec): void {
+  #drawerHandles = new Map<string, Disposable>()
+
+  private addDrawerButton({
+    key,
+    label,
+    callback,
+    kind,
+    initialState,
+    value,
+    options,
+    icon,
+  }: DrawerButtonSpec): Disposable {
+    const previous = this.#drawerHandles.get(key)
+
     const spec = {
       key,
       label,
@@ -253,18 +286,28 @@ export class StackchanRuntimeUI {
       options,
       icon,
     }
+    const handle: Disposable = {
+      [Symbol.dispose]: () => {
+        if (this.#drawerHandles.get(key) !== handle) return
+        this.#drawerHandles.delete(key)
+        this.removeDrawerButton(key)
+      },
+    }
+    this.#drawerHandles.set(key, handle)
+    previous?.[Symbol.dispose]()
     this.#drawerButtonSpecs.set(key, spec)
     this.bindDrawerButton(spec)
     this.#ui.addDrawerButton({ key, label, kind, value, options, icon })
     if (initialState !== undefined) {
       this.setDrawerButtonState(key, initialState)
     }
+    return handle
   }
 
   private bindDrawerButton({ key, callback }: DrawerButtonSpec): void {
     const runCallback = (value?: string) => {
       try {
-        const result = callback(this.#options.getContext(), value)
+        const result = callback(value)
         if (result && typeof (result as { catch?: (handler: (err: unknown) => void) => void }).catch === 'function') {
           ;(result as { catch: (handler: (err: unknown) => void) => void }).catch((err: unknown) => {
             trace(`[DrawerButton] callback rejected key=${key} err=${String(err)}\n`)
@@ -280,6 +323,9 @@ export class StackchanRuntimeUI {
   }
 
   private removeDrawerButton(key: string): void {
+    const handle = this.#drawerHandles.get(key)
+    this.#drawerHandles.delete(key)
+    handle?.[Symbol.dispose]()
     this.#drawerButtonSpecs.delete(key)
     this.#drawerButtonStates.delete(key)
     this.#ui.unbindDrawerAction(key)
@@ -287,6 +333,9 @@ export class StackchanRuntimeUI {
   }
 
   private clearDrawerButtons(): void {
+    const handles = [...this.#drawerHandles.values()]
+    this.#drawerHandles.clear()
+    for (const handle of handles) handle[Symbol.dispose]()
     this.detachDrawerBindings()
     this.#drawerButtonSpecs.clear()
     this.#drawerButtonStates.clear()

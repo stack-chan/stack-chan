@@ -2,6 +2,11 @@ import Dynamixel, { OPERATING_MODE } from 'protocols/dynamixel'
 import { randomBetween } from 'stackchan-util'
 import Timer from 'timer'
 
+const buttonSubscriptions = []
+export function onClose() {
+  for (const unsubscribe of buttonSubscriptions.splice(0)) unsubscribe()
+}
+
 /**
  * Press button A to change rotation
  * @param {*} context - Stack-chan runtime context
@@ -9,18 +14,20 @@ import Timer from 'timer'
 export function onContextCreated(context) {
   let count = 0
   const driver = context.driver
-  context.input.button.a.onEvent = (event) => {
-    if (event.pressed) {
-      return
-    }
-    const ori = {
-      y: count * 0.1 - 1.0,
-      p: 0,
-      r: 0,
-    }
-    driver.applyRotation(ori)
-    count = (count + 1) % 20
-  }
+  buttonSubscriptions.push(
+    context.input.button.a.subscribe((event) => {
+      if (event.pressed) {
+        return
+      }
+      const ori = {
+        y: count * 0.1 - 1.0,
+        p: 0,
+        r: 0,
+      }
+      driver.applyRotation(ori)
+      count = (count + 1) % 20
+    }),
+  )
 }
 
 /**

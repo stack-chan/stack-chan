@@ -38,11 +38,12 @@ let closeCount = 0
 const context: MiniAppContext = Object.freeze({
   width: 320,
   height: 196,
+  scope: Object.freeze({ own() {} }),
   close() {
     closeCount += 1
   },
 })
-const root = definitions[0].create(context) as PiuContainer
+const root = definitions[0].create(context)
 new Application(null, { displayListLength: 4096, contents: [root] })
 
 const ocean = named(root, 'mark:Ocean')

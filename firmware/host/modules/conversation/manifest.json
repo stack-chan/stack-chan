@@ -17,6 +17,16 @@
     "stackchanPcmRingWriter": "./chat-audioio/pcm-ring-writer"
   },
   "platforms": {
+    "esp32/m5stack": {
+      "modules": {
+        "~": [
+          "./chat-audioio/borrowed-io",
+          "./chat-audioio/worker-session",
+          "./chat-audioio/ack-worker",
+          "./chat-audioio/pcm-ring-writer"
+        ]
+      }
+    },
     "esp32/m5stack_cores3": {
       "include": ["$(MODULES)/network/services/chatAudioIO/manifest.json"],
       "modules": {

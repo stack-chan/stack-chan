@@ -1,5 +1,6 @@
 export type { SpeechPlayback } from 'speech-playback-types'
 
+import type { ButtonInputEvent } from 'input-event'
 import type { FaceState } from '../../ui/state/face-state.js'
 import type { Microphone as VoiceMicrophone, Speaker as VoiceSpeaker } from '../../voice/contracts.js'
 
@@ -25,6 +26,10 @@ export type RemoteConversationSession = RemoteConversationSessionDelegate & {
   readonly activationState: RemoteConversationActivationState
   activate(): void
   deactivate(): void
+}
+
+export type Button = {
+  subscribe(handler: (event: ButtonInputEvent) => void): () => void
 }
 
 export type StackchanContext = {
@@ -71,11 +76,11 @@ export type DrawerButtonViewSpec = {
   icon?: string
 }
 export type DrawerButtonSpec = DrawerButtonViewSpec & {
-  callback: (context: StackchanContext, value?: string) => unknown
+  callback: (value?: string) => unknown
   initialState?: boolean
 }
 export type DrawerCapability = {
-  addDrawerButton: (button: DrawerButtonSpec) => void
+  addDrawerButton: (button: DrawerButtonSpec) => Disposable
   removeDrawerButton: (key: string) => void
   clearDrawerButtons: () => void
   setDrawerButtonState: (key: string, active: boolean) => void

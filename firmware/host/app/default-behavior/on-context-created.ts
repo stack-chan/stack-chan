@@ -22,7 +22,9 @@ import { ok } from 'stackchan-result'
 import { randomBetween, wait } from 'stackchan-util'
 import Timer from 'timer'
 
-async function expectOperation<T>(operation: Promise<Result<T, { message: string }>>): Promise<T> {
+async function expectOperation<T>(
+  operation: Result<T, { message: string }> | Promise<Result<T, { message: string }>>,
+): Promise<T> {
   const result = await operation
   if (result.ok === false) throw new Error(result.error.message)
   return result.value
@@ -101,11 +103,11 @@ const faceModeFeature: ModFeature<DefaultBehaviorDeps, DefaultBehaviorFeatureErr
     kind: 'choice',
     value: faceMode,
     options: faceModes.map((value) => ({ value, label: localize(`drawer.face.${value}`) })),
-    callback: (target, value) => {
+    callback: (value) => {
       if (!faceModes.includes(value as FaceMode)) return
       faceMode = value as FaceMode
-      target.ui.setFace(createCurrentFace())
-      const app = target.ui.application as { distribute?: (event: string, payload: unknown) => void } | undefined
+      robot.ui.setFace(createCurrentFace())
+      const app = robot.ui.application as { distribute?: (event: string, payload: unknown) => void } | undefined
       syncFaceMode(app)
     },
   })
@@ -126,12 +128,16 @@ const emotionControlFeature = createEmotionControlFeature<DefaultBehaviorDeps, P
       kind: button.kind,
       value: button.value,
       options: button.options,
-      callback: (_target, value) => button.callback(value),
+      callback: (value) => button.callback(value),
     })
   },
   getBodyPose: () => robot.motion.pose.body,
   setPose: (pose, durationSec) => expectOperation(robot.motion.setPose(pose, durationSec)),
-  setTorque: (torque) => expectOperation(robot.motion.setTorque(torque)),
+  async setTorque(torque) {
+    const result = await robot.motion.setTorque(torque)
+    if (!torque && result.ok === false && result.error.code === 'context-closed') return
+    await expectOperation(result)
+  },
   localize,
   imu: robot.input.imu,
   touchPanel: robot.input.touchPanel,
@@ -144,12 +150,12 @@ const balloonAndSpeakFeature: ModFeature<DefaultBehaviorDeps, DefaultBehaviorFea
     label: localize('drawer.balloon'),
     kind: 'toggle',
     initialState: speechVisible,
-    callback: (target) => {
+    callback: () => {
       speechVisible = !speechVisible
       if (speechVisible) {
-        target.ui.showBalloon('Hello from Stack-chan')
+        robot.ui.showBalloon('Hello from Stack-chan')
       } else {
-        target.ui.hideBalloon()
+        robot.ui.hideBalloon()
       }
       robot.ui.drawer.setDrawerButtonState('toggleSpeech', speechVisible)
     },
@@ -157,10 +163,10 @@ const balloonAndSpeakFeature: ModFeature<DefaultBehaviorDeps, DefaultBehaviorFea
   robot.ui.drawer.addDrawerButton({
     key: 'speakStackchan',
     label: 'Speak',
-    callback: async (target) => {
+    callback: async () => {
       robot.ui.closeDrawer()
       try {
-        const result = await target.audio.say(SPEECH_SYNTHESIS_TEXT)
+        const result = await robot.audio.say(SPEECH_SYNTHESIS_TEXT)
         if (result.ok === false) trace(`[SpeechSynthesis] ${result.error.message}\n`)
       } catch (error) {
         trace(`[SpeechSynthesis] error ${errorMessage(error)}\n`)
@@ -181,7 +187,7 @@ const handGestureFeature = createHandGestureFeature<DefaultBehaviorDeps>(({ robo
       kind: button.kind,
       value: button.value,
       options: button.options,
-      callback: (_target, value) => button.callback(value),
+      callback: (value) => button.callback(value),
     })
   },
 }))
@@ -405,7 +411,7 @@ const motionAudioAndThemeFeature: ModFeature<DefaultBehaviorDeps, DefaultBehavio
     { value: 'light', label: localize('drawer.color.light'), color: '#ffffff' },
     { value: 'dark', label: localize('drawer.color.dark'), color: '#000000' },
   ]
-  function selectColor(_target: typeof robot, value?: string) {
+  function selectColor(value?: string) {
     if (value === 'dark' || value === 'light') applyColor(value)
   }
   const registerColorDrawerButton = () => {
@@ -447,15 +453,9 @@ const motionAudioAndThemeFeature: ModFeature<DefaultBehaviorDeps, DefaultBehavio
       if (!event.pressed) return
       applyColor(colorMode === 'light' ? 'dark' : 'light')
     }
-    if (buttonA != null) buttonA.onEvent = onButtonA
-    if (buttonB != null) buttonB.onEvent = onButtonB
-    if (buttonC != null) buttonC.onEvent = onButtonC
-
-    scope.own(() => {
-      if (buttonA && buttonA.onEvent === onButtonA) buttonA.onEvent = undefined
-      if (buttonB && buttonB.onEvent === onButtonB) buttonB.onEvent = undefined
-      if (buttonC && buttonC.onEvent === onButtonC) buttonC.onEvent = undefined
-    })
+    if (buttonA != null) buttonA.subscribe(onButtonA)
+    if (buttonB != null) buttonB.subscribe(onButtonB)
+    if (buttonC != null) buttonC.subscribe(onButtonC)
   }
 
   scope.own(() => {
@@ -474,7 +474,8 @@ const DEFAULT_BEHAVIOR_FEATURES: readonly ModFeature<DefaultBehaviorDeps, Defaul
 ]
 
 const defaultContextBehavior = defineMod({
-  setup(robot, options, scope) {
+  setup(robot, options) {
+    const scope = { own: robot.lifecycle.onClose }
     const pendingBalloonTimers = new Set<ReturnType<typeof Timer.set>>()
     let closed = false
     const hideBalloonLater = (delay = 900) => {

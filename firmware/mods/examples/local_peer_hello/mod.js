@@ -124,10 +124,12 @@ function createRoleController(robot, localPeer) {
     if (selectedRevision !== revision || role === ROLE_STOPPED) return
 
     report(robot, role === ROLE_SENDER ? 'P2P: 送信を開始します' : 'P2P: 受信を開始します')
-    const session = await localPeer.open({
+    const opened = await localPeer.open({
       service: SERVICE,
       displayName: role === ROLE_SENDER ? SENDER_NAME : RECEIVER_NAME,
     })
+    if (!opened.ok) throw new Error(opened.error.message)
+    const session = opened.value
     if (selectedRevision !== revision) {
       session.close()
       return
@@ -177,7 +179,7 @@ function initialize(robot) {
     kind: 'choice',
     value: ROLE_STOPPED,
     options: ROLE_OPTIONS,
-    callback: (_context, role) => controller.select(role),
+    callback: (role) => controller.select(role),
   })
   report(robot, 'P2P: 停止')
 }

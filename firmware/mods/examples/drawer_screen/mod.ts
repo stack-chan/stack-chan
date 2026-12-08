@@ -25,7 +25,8 @@ function button(label: string, top: number, onTap: () => void): Container {
 }
 
 export const { onContextCreated, onClose } = defineMod({
-  setup({ ui }, _option, scope) {
+  setup(context) {
+    const { ui } = context
     let closeScreen: (() => void) | undefined
     ui.drawer.addDrawerButton({
       key: drawerKey,
@@ -70,10 +71,6 @@ export const { onContextCreated, onClose } = defineMod({
         })
         if (!closed) closeScreen = close
       },
-    })
-    scope.own(() => {
-      ui.drawer.removeDrawerButton(drawerKey)
-      closeScreen?.()
     })
   },
 })

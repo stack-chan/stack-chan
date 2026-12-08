@@ -20,10 +20,16 @@ function harness() {
       }
       options.signal.addEventListener('abort', stop)
       return {
-        stop,
-        seek: (...args) => this.seek(...args),
-        resume: () => this.resume(),
-        pause: async () => this.pause(),
+        ok: true,
+        value: {
+          close: async () => {
+            stop()
+            return { ok: true, value: undefined }
+          },
+          seek: (...args) => this.seek(...args),
+          resume: () => this.resume(),
+          pause: async () => this.pause(),
+        },
       }
     },
     start(options) {
@@ -298,10 +304,10 @@ test('Drawer presets preserve arbitrary saved volume and recover from mute witho
   assert.equal(button.label, 'media.volume:35')
   assert.equal(button.options.length, 4)
   for (const value of ['1', '0.5', '0.25', '0', '0.5']) {
-    button.callback(context, value)
+    button.callback(value)
     assert.equal(volume, Number(value))
     assert.equal(button.value, value)
   }
-  button.callback(context, 'unexpected')
+  button.callback('unexpected')
   assert.equal(writes, 5)
 })

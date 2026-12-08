@@ -47,7 +47,7 @@ class AdvanceOnTouch extends Behavior {
 }
 
 export const { onContextCreated, onClose } = defineMod({
-  setup(robot, _option, scope) {
+  setup(robot) {
     let stageIndex = 0
     let activeEffect = null
 
@@ -69,7 +69,7 @@ export const { onContextCreated, onClose } = defineMod({
       { left: 0, right: 0, top: 0, bottom: 0, active: true, Behavior: AdvanceOnTouch },
     )
 
-    scope.own(() => {
+    robot.lifecycle.onClose(() => {
       robot.ui.removeEffect(touchSurface)
       if (activeEffect) robot.ui.removeEffect(activeEffect)
     })

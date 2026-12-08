@@ -20,6 +20,11 @@ class Advertiser extends BLEServer {
   onDisconnected(_connection) {}
 }
 
+const buttonSubscriptions = []
+export function onClose() {
+  for (const unsubscribe of buttonSubscriptions.splice(0)) unsubscribe()
+}
+
 export function onContextCreated(robot) {
   let count = 0
   /**
@@ -50,16 +55,20 @@ export function onContextCreated(robot) {
     sendCommand(command)
   }
 
-  robot.input.button.a.onEvent = (event) => {
-    if (event.pressed) {
-      const hello = hellos[Math.floor(randomBetween(0, hellos.length))]
-      sayAndSend(hello, 1).catch((error) => trace(`hello failed: ${error}\n`))
-    }
-  }
-  robot.input.button.b.onEvent = (event) => {
-    if (event.pressed) {
-      const bye = byes[Math.floor(randomBetween(0, byes.length))]
-      sayAndSend(bye, 2).catch((error) => trace(`bye failed: ${error}\n`))
-    }
-  }
+  buttonSubscriptions.push(
+    robot.input.button.a.subscribe((event) => {
+      if (event.pressed) {
+        const hello = hellos[Math.floor(randomBetween(0, hellos.length))]
+        sayAndSend(hello, 1).catch((error) => trace(`hello failed: ${error}\n`))
+      }
+    }),
+  )
+  buttonSubscriptions.push(
+    robot.input.button.b.subscribe((event) => {
+      if (event.pressed) {
+        const bye = byes[Math.floor(randomBetween(0, byes.length))]
+        sayAndSend(bye, 2).catch((error) => trace(`bye failed: ${error}\n`))
+      }
+    }),
+  )
 }

@@ -75,27 +75,27 @@ export function onContextCreated(robot, option) {
 
   // Event handler
   let isFollowing = false
-  robot.input.button.a.onEvent = function handleButtonAEvent(event) {
+  const unsubscribeA = robot.input.button.a.subscribe(function handleButtonAEvent(event) {
     if (event.pressed) {
       trace('pressed A\n')
       trace('Look around\n')
       isFollowing = !isFollowing
     }
-  }
-  robot.input.button.b.onEvent = function handleButtonBEvent(event) {
+  })
+  const unsubscribeB = robot.input.button.b.subscribe(function handleButtonBEvent(event) {
     if (event.pressed) {
       trace('pressed B\n')
       trace('Chat test\n')
       chatAndSay('おはようございます').catch((error) => trace(`chat failed: ${error}\n`))
     }
-  }
-  robot.input.button.c.onEvent = function handleButtonCEvent(event) {
+  })
+  const unsubscribeC = robot.input.button.c.subscribe(function handleButtonCEvent(event) {
     if (event.pressed) {
       trace('pressed C\n')
       trace('TTS test\n')
       sayGreeting().catch((error) => trace(`greeting failed: ${error}\n`))
     }
-  }
+  })
 
   async function sayGreeting() {
     if (chatting) {
@@ -124,6 +124,9 @@ export function onContextCreated(robot, option) {
   }
   const timer = Timer.repeat(lookAround, 5000)
   stop = () => {
+    unsubscribeA()
+    unsubscribeB()
+    unsubscribeC()
     scope.abort()
     Timer.clear(timer)
     ws.close()

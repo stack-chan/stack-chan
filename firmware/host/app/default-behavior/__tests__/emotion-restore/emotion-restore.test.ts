@@ -6,7 +6,7 @@ import Timer from 'timer'
 const clock = Timer as typeof Timer & { reset(): void; advance(milliseconds: number): void }
 
 type TouchEvent = { gesture: string; ticks: number }
-type Button = { key: string; callback?: (target: unknown, value?: string) => void }
+type Button = { key: string; callback?: (value?: string) => void }
 
 function createHarness(baseEmotion: Emotion = Emotion.NEUTRAL) {
   clock.reset()
@@ -49,7 +49,7 @@ function createHarness(baseEmotion: Emotion = Emotion.NEUTRAL) {
   }
   onContextCreated?.(robot as never, { config: { ui: { type: 'simple' } } } as never)
   const selectEmotion = (value: Emotion) => {
-    buttons.find((button) => button.key === 'cycleEmotion')?.callback?.(robot, String(value))
+    buttons.find((button) => button.key === 'cycleEmotion')?.callback?.(String(value))
   }
   selectEmotion(baseEmotion)
   return {

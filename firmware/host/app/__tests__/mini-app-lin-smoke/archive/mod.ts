@@ -105,7 +105,7 @@ const behavior = {
       'completed close must reject torque calls',
     )
     const scene = context.scene.create({})
-    assert(scene.ok === false && scene.error.kind === 'closed', 'first access to Scene after close must not start it')
+    assert(scene.ok === false && scene.error.code === 'closed', 'first access to Scene after close must not start it')
     const spoken = await context.audio.say('not played after close')
     assert(spoken.ok === false && spoken.error.code === 'context-closed', 'closed audio must return an error')
     trace('[MiniApp Lin Smoke] context cleanup ok\n')

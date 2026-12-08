@@ -62,7 +62,7 @@ Correspondence with the coordinate system can also be referenced in the actual s
 - `context.i18n.locale`, `context.i18n.localize(...)`
 - `context.ui.showBalloon(...)`, `context.ui.drawer.addDrawerButton(...)`
 - `context.input.touch`, `context.input.touchPanel`, `context.input.imu`
-- `context.lighting.lightOn(...)`, `context.camera.capture(...)`, `context.connectivity.network?.ready`, `context.connectivity.localPeer`
+- `context.lighting.lightOn(...)`, `context.camera?.open(...)`, `context.connectivity.network?.ready`, `context.connectivity.localPeer`
 - `context.lifecycle.close()` for releasing runtime-owned timers, sensors, camera sessions, and motion timers
 
 Input devices are optional. `context.input.touch` is defined only when the platform exposes `config.Touch`,

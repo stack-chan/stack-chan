@@ -4,14 +4,41 @@ import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 import type { BorrowedAudioBuffer } from '../../modules/audio/audio-buffer.js'
+import type { FiniteMediaSource, LiveMediaSource, MediaOpenOptions } from '../../modules/audio/media-types.js'
 import type { SpeechPlayback } from '../../modules/audio/speech-playback-types.js'
 import { writeAliasPackage, writeAliasPackageSubpath } from '../../modules/testing/node-alias-package.js'
+import type { Result } from '../../modules/util/result.js'
+
+function unwrap<T>(result: Result<T, unknown>) {
+  assert.ok(result.ok, JSON.stringify(result))
+  return result.value
+}
+
+async function expectAudioError(result: Promise<Result<unknown, { code: string }>> | undefined, code: string) {
+  const resolved = await result
+  assert.ok(resolved && resolved.ok === false)
+  assert.equal(resolved.error.code, code)
+}
+
+const mediaOptions = () => ({ signal: new AbortController().signal })
+const deviceSession = () => ({
+  state: 'idle' as const,
+  progress: { position: 0, estimated: false, seekable: false },
+  done: Promise.resolve('stopped' as const),
+  setVolume() {},
+  async stop() {},
+  async pause() {},
+  async resume() {},
+  async seek() {},
+})
 
 type RuntimeAudioModule = typeof import('../runtime-audio.js')
 
 function installBareSpecifierPackages(): void {
   const hostRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
   writeAliasPackage(hostRoot, 'domain-values', resolve(hostRoot, 'modules/util/domain-values.js'))
+  writeAliasPackage(hostRoot, 'stackchan-result', resolve(hostRoot, 'modules/util/result.js'))
+  writeAliasPackageSubpath(hostRoot, 'stackchan', 'voice/scope', resolve(hostRoot, 'modules/voice/scope.js'))
   writeAliasPackage(hostRoot, 'stackchan-util', resolve(hostRoot, 'modules/util/stackchan-util.js'))
   writeAliasPackageSubpath(
     hostRoot,
@@ -106,7 +133,7 @@ test('exclusive native audio blocks host playback/recording until its idempotent
   await assert.rejects(runtime.record(), /audio busy/)
   await assert.rejects(runtime.tone(440, 20), /audio busy/)
   await assert.rejects(runtime.playAudio(new ArrayBuffer(2) as BorrowedAudioBuffer), /audio busy/)
-  await assert.rejects(runtime.webRadio?.start({ url: 'https://example.test/' }), /audio busy/)
+  await expectAudioError(runtime.webRadio?.open({ url: 'https://example.test/' }), 'audio-busy')
   assert.equal(played, 0)
   release()
   const second = await runtime.acquireExclusive()
@@ -177,9 +204,10 @@ test('native ownership is visible during media stop callbacks and rolls back a f
   assert.throws(() => runtime.acquireExclusive(), /stop failed/)
   fail = false
   const release = await runtime.acquireExclusive()
-  await assert.rejects(runtime.media?.start({ url: 'https://example.test/', mode: 'finite' }), /audio busy/)
-  await assert.rejects(runtime.media?.resume(), /audio busy/)
-  await assert.rejects(runtime.media?.seek(1), /audio busy/)
+  await expectAudioError(
+    runtime.media?.open({ url: 'https://example.test/', mode: 'finite' }, mediaOptions()),
+    'audio-busy',
+  )
   release()
 })
 
@@ -358,11 +386,11 @@ test('StackchanRuntimeAudio rejects WebRadio start while SpeechPlayback is busy'
   })
 
   const speech = runtime.say('hello')
-  await assert.rejects(runtime.webRadio?.start({ url: 'https://example.test/radio.mp3' }), /audio busy/)
+  await expectAudioError(runtime.webRadio?.open({ url: 'https://example.test/radio.mp3' }), 'audio-busy')
   assert.equal(radioStarts, 0)
   complete?.()
   await speech
-  await runtime.webRadio?.start({ url: 'https://example.test/radio.mp3' })
+  await runtime.webRadio?.open({ url: 'https://example.test/radio.mp3' })
   assert.equal(radioStarts, 1)
 })
 
@@ -390,22 +418,25 @@ test('StackchanRuntimeAudio stays busy until all overlapping playback completes'
 
   const tone = runtime.tone(440, 20)
   const playback = runtime.playAudio(new ArrayBuffer(2) as BorrowedAudioBuffer)
-  await assert.rejects(runtime.webRadio?.start({ url: 'https://example.test/radio.mp3' }), /audio busy/)
+  await expectAudioError(runtime.webRadio?.open({ url: 'https://example.test/radio.mp3' }), 'audio-busy')
 
   finishTone?.()
   await tone
-  await assert.rejects(runtime.webRadio?.start({ url: 'https://example.test/radio.mp3' }), /audio busy/)
+  await expectAudioError(runtime.webRadio?.open({ url: 'https://example.test/radio.mp3' }), 'audio-busy')
 
   finishPlayback?.()
   await playback
-  await runtime.webRadio?.start({ url: 'https://example.test/radio.mp3' })
+  await runtime.webRadio?.open({ url: 'https://example.test/radio.mp3' })
   assert.equal(radioStarts, 1)
 })
 
 test('StackchanRuntimeAudio forwards completion of a standalone WebRadio stop', async () => {
   installBareSpecifierPackages()
   const { StackchanRuntimeAudio } = await import('../runtime-audio.js')
-  const stopped = Promise.resolve()
+  let finishStop!: () => void
+  const stopped = new Promise<void>((resolve) => {
+    finishStop = resolve
+  })
   const runtime = new StackchanRuntimeAudio({
     speechPlayback: fakeSpeechPlayback(),
     webRadio: {
@@ -415,7 +446,60 @@ test('StackchanRuntimeAudio forwards completion of a standalone WebRadio stop', 
       setVolume() {},
     },
   })
-  assert.equal(runtime.webRadio?.stop(), stopped)
+  assert.ok(runtime.webRadio)
+  const session = unwrap(await runtime.webRadio.open({ url: 'https://example.test/radio.mp3' }))
+  const closing = session.close()
+  assert.equal(closing, session.close())
+  await expectAudioError(runtime.webRadio?.open({ url: 'https://example.test/next.mp3' }), 'audio-busy')
+  finishStop()
+  assert.equal((await closing).ok, true)
+})
+
+test('an older WebRadio handle cannot change or stop its replacement', async () => {
+  installBareSpecifierPackages()
+  const { StackchanRuntimeAudio } = await import('../runtime-audio.js')
+  const replacement = Promise.withResolvers<void>()
+  const volumes: number[] = []
+  let stops = 0
+  const runtime = new StackchanRuntimeAudio({
+    speechPlayback: fakeSpeechPlayback(),
+    webRadio: {
+      state: 'playing',
+      async start({ url }) {
+        if (url === 'bad') throw new Error('Connection failed')
+        if (url === 'second') await replacement.promise
+      },
+      stop() {
+        stops++
+      },
+      setVolume(volume) {
+        volumes.push(volume)
+      },
+    },
+  })
+  const radio = runtime.webRadio
+  assert.ok(radio)
+  await expectAudioError(radio.open({ url: 'bad' }), 'audio-failed')
+  await expectAudioError(radio.open({ url: 'first', sampleRate: 8000 }), 'unsupported')
+  const first = unwrap(await radio.open({ url: 'first' }))
+  const opening = radio.open({ url: 'second' })
+  first.setVolume(0.3)
+  assert.ok((await first.close()).ok)
+  assert.deepEqual(volumes, [])
+  assert.equal(stops, 0)
+  replacement.resolve()
+  const second = unwrap(await opening)
+  first.setVolume(0.1)
+  assert.equal((await first.close()).ok, true)
+  assert.equal(first.state, 'idle')
+  assert.equal(second.state, 'playing')
+  assert.equal(stops, 0)
+  second.setVolume(0.2)
+  assert.deepEqual(volumes, [0.2])
+  assert.equal((await second.close()).ok, true)
+  assert.equal(stops, 1)
+  await runtime.close()
+  await expectAudioError(radio.open({ url: 'after-close' }), 'context-closed')
 })
 
 test('StackchanRuntimeAudio close stops WebRadio', async () => {
@@ -443,7 +527,9 @@ test('Media and WebRadio share the owner and reject starts during speech, includ
   const modes: string[] = []
   let stopped = 0
   let completeSpeech: (() => void) | undefined
-  let reentrant: Promise<void> | undefined
+  let reentrant:
+    | ReturnType<NonNullable<InstanceType<RuntimeAudioModule['StackchanRuntimeAudio']>['media']>['open']>
+    | undefined
   const runtime = new StackchanRuntimeAudio({
     speechPlayback: {
       stream: (_text, _volume, callback) => {
@@ -451,37 +537,78 @@ test('Media and WebRadio share the owner and reject starts during speech, includ
       },
     },
     media: {
-      async open() {
-        throw new Error('unused')
+      async open(source: LiveMediaSource | FiniteMediaSource) {
+        modes.push(source.mode)
+        return deviceSession()
       },
       state: 'idle',
       progress: { position: 0, estimated: false, seekable: false },
       pause: () => {},
       resume: async () => {},
       seek: async () => {},
-      start: async (options) => {
-        modes.push(options.mode)
-      },
+      async start() {},
       stop: () => {
         stopped++
-        reentrant = runtime.media?.start({ url: 'https://example.test/', mode: 'finite' })
-        reentrant?.catch(() => {})
+        reentrant = runtime.media?.open({ url: 'https://example.test/', mode: 'finite' }, mediaOptions())
       },
       setVolume: () => {},
     },
   })
-  await runtime.webRadio?.start({ url: 'https://example.test/' })
-  await runtime.media?.start({ url: 'https://example.test/', mode: 'finite' })
+  await runtime.webRadio?.open({ url: 'https://example.test/' })
+  await runtime.media?.open({ url: 'https://example.test/', mode: 'finite' }, mediaOptions())
   assert.deepEqual(modes, ['live', 'finite'])
   const speech = runtime.say('hello')
-  await assert.rejects(reentrant, /audio busy/)
-  await assert.rejects(runtime.webRadio?.start({ url: 'https://example.test/' }), /audio busy/)
-  await assert.rejects(runtime.media?.start({ url: 'https://example.test/', mode: 'finite' }), /audio busy/)
-  await assert.rejects(runtime.media?.resume(), /audio busy/)
-  await assert.rejects(runtime.media?.seek(10), /audio busy/)
+  await expectAudioError(reentrant, 'audio-busy')
+  await expectAudioError(runtime.webRadio?.open({ url: 'https://example.test/' }), 'audio-busy')
+  await expectAudioError(
+    runtime.media?.open({ url: 'https://example.test/', mode: 'finite' }, mediaOptions()),
+    'audio-busy',
+  )
   completeSpeech?.()
   await speech
   assert.equal(stopped, 1)
+})
+
+test('media-backed radio and finite media close their own device sessions', async () => {
+  installBareSpecifierPackages()
+  const { StackchanRuntimeAudio } = await import('../runtime-audio.js')
+  const stopped: string[] = []
+  const runtime = new StackchanRuntimeAudio({
+    speechPlayback: fakeSpeechPlayback(),
+    media: {
+      async open(source) {
+        return {
+          ...deviceSession(),
+          state: 'playing' as const,
+          async stop() {
+            stopped.push(source.mode)
+            if (source.mode === 'live') throw new Error('Stop failed')
+          },
+        }
+      },
+      state: 'idle',
+      progress: deviceSession().progress,
+      async start() {},
+      pause() {},
+      async resume() {},
+      async seek() {},
+      stop() {
+        assert.fail('closing a handle must release its own session')
+      },
+      setVolume() {},
+    },
+  })
+  const media = runtime.media
+  assert.ok(media)
+  assert.deepEqual(Object.keys(media), ['open'])
+  const episode = unwrap(await media.open({ mode: 'finite', url: 'episode' }, mediaOptions()))
+  assert.ok(runtime.webRadio)
+  const radio = unwrap(await runtime.webRadio.open({ url: 'radio' }))
+  assert.equal((await episode.close()).ok, true)
+  assert.equal((await episode.close()).ok, true)
+  assert.equal(radio.state, 'playing')
+  await expectAudioError(radio.close(), 'audio-failed')
+  assert.deepEqual(stopped, ['finite', 'live'])
 })
 
 test('shared saved volume controls SpeechPlayback, finite/live starts and the current stream without restarting it', async () => {
@@ -510,17 +637,16 @@ test('shared saved volume controls SpeechPlayback, finite/live starts and the cu
     },
     speaker,
     media: {
-      async open() {
-        throw new Error('unused')
+      async open(_source: LiveMediaSource | FiniteMediaSource, options: MediaOpenOptions) {
+        starts.push(options.volume)
+        return deviceSession()
       },
       state: 'idle',
       progress: { position: 0, estimated: false, seekable: false },
       pause() {},
       resume: async () => {},
       seek: async () => {},
-      start: async (options) => {
-        starts.push(options.volume)
-      },
+      async start() {},
       stop() {
         stops++
       },
@@ -531,7 +657,7 @@ test('shared saved volume controls SpeechPlayback, finite/live starts and the cu
   })
   assert.equal(runtime.volume, 0.35)
   assert.deepEqual(saved, [], 'loading a saved value does not quantize or persist it')
-  await runtime.media?.start({ url: 'https://example.test/episode', mode: 'finite' })
+  await runtime.media?.open({ url: 'https://example.test/episode', mode: 'finite' }, mediaOptions())
   assert.equal(starts[0], 0.35 * 0.2)
   for (const volume of [1, 0.5, 0.25, 0, 0.5]) runtime.volume = volume
   assert.deepEqual(saved, [1, 0.5, 0.25, 0, 0.5])
@@ -539,7 +665,7 @@ test('shared saved volume controls SpeechPlayback, finite/live starts and the cu
   assert.equal(starts.length, 1, 'volume changes do not reconnect or restart')
   assert.equal(stops, 0)
   assert.equal(speaker.volume, 0.5)
-  await runtime.webRadio?.start({ url: 'https://example.test/live' })
+  await runtime.webRadio?.open({ url: 'https://example.test/live' })
   assert.equal(starts[1], 0.1)
   await runtime.say('local speech')
   runtime.volume = 0
@@ -592,7 +718,9 @@ test('exclusive media ownership preserves shared volume without starting audio u
       },
     },
     media: {
-      async open() {
+      async open(source: LiveMediaSource | FiniteMediaSource, options: MediaOpenOptions) {
+        starts.push(options.volume)
+        if (source.mode === 'live') return deviceSession()
         return {
           state: 'paused' as const,
           progress: { position: 0, estimated: false, seekable: true },
@@ -614,27 +742,26 @@ test('exclusive media ownership preserves shared volume without starting audio u
       resume: async () => {},
       seek: async () => {},
       stop() {},
-      start: async (options) => {
-        starts.push(options.volume)
-      },
+      async start() {},
       setVolume(volume) {
         gains.push(volume)
       },
     },
   })
-  await runtime.media?.start({ url: 'http://example.test/episode', mode: 'finite' })
-  assert.deepEqual(starts, [0.35 * 0.2])
-  const session = await runtime.media?.open(
+  assert.ok(runtime.media)
+  const opened = await runtime.media.open(
     { mode: 'finite', url: 'http://example.test/episode' },
     { signal: new AbortController().signal },
   )
-  assert.ok(session)
+  const session = unwrap(opened)
+  assert.deepEqual(starts, [0.35 * 0.2])
   const release = await runtime.acquireExclusive()
   runtime.volume = 0.25
-  await assert.rejects(runtime.media?.start({ url: 'http://example.test/episode', mode: 'finite' }), /audio busy/)
-  await assert.rejects(runtime.webRadio?.start({ url: 'http://example.test/live' }), /audio busy/)
-  await assert.rejects(runtime.media?.resume(), /audio busy/)
-  await assert.rejects(runtime.media?.seek(10), /audio busy/)
+  await expectAudioError(
+    runtime.media?.open({ url: 'http://example.test/episode', mode: 'finite' }, mediaOptions()),
+    'audio-busy',
+  )
+  await expectAudioError(runtime.webRadio?.open({ url: 'http://example.test/live' }), 'audio-busy')
   await assert.rejects(session.resume(), /audio busy/)
   await assert.rejects(session.seek(10), /audio busy/)
   assert.deepEqual(controls, [])
@@ -644,8 +771,8 @@ test('exclusive media ownership preserves shared volume without starting audio u
   assert.equal(starts.length, 1, 'changing volume cannot claim exclusive audio')
   release()
   release()
-  await runtime.media?.start({ url: 'http://example.test/episode', mode: 'finite' })
-  await runtime.webRadio?.start({ url: 'http://example.test/live' })
+  await runtime.media?.open({ url: 'http://example.test/episode', mode: 'finite' }, mediaOptions())
+  await runtime.webRadio?.open({ url: 'http://example.test/live' })
   await runtime.say('released')
   assert.deepEqual(starts, [0.35 * 0.2, 0.25 * 0.2, 0.25 * 0.2])
   assert.deepEqual(spoken, [0.25])
@@ -653,7 +780,7 @@ test('exclusive media ownership preserves shared volume without starting audio u
   await session.seek(10)
   assert.deepEqual(controls, ['resume', 'seek 10'])
   await runtime.close()
-  await assert.rejects(session.seek(30), /audio busy/)
+  await assert.rejects(session.seek(30), /context is closed/)
   assert.deepEqual(controls, ['resume', 'seek 10'])
 })
 
@@ -814,11 +941,42 @@ test('runtime shutdown waits for the utterance and reports its teardown error', 
   await assert.rejects(runtime.record(), /audio busy/)
   await assert.rejects(runtime.tone(440, 20), /audio busy/)
   await assert.rejects(runtime.playAudio(new ArrayBuffer(2) as BorrowedAudioBuffer), /audio busy/)
-  await assert.rejects(runtime.webRadio?.start({ url: 'https://example.test/live' }), /audio busy/)
+  await expectAudioError(runtime.webRadio?.open({ url: 'https://example.test/live' }), 'audio-busy')
   const closing = runtime.close()
   await closingUtterance
   assert.deepEqual(await runtime.sing('busy'), { success: false, reason: 'audio busy' })
   finish()
   await assert.rejects(closing, failure)
   assert.deepEqual(await speech, { success: false, reason: 'Error: speaker close failed' })
+})
+
+test('a failed standalone WebRadio replacement keeps the playing station closable', async () => {
+  installBareSpecifierPackages()
+  const { StackchanRuntimeAudio } = await import('../runtime-audio.js')
+  let station: string | undefined
+  const runtime = new StackchanRuntimeAudio({
+    speechPlayback: fakeSpeechPlayback(),
+    webRadio: {
+      get state() {
+        return station ? 'playing' : 'idle'
+      },
+      async start({ url }) {
+        if (new URL(url).protocol !== 'https:') throw new Error('Invalid station URL')
+        station = url
+      },
+      stop() {
+        station = undefined
+      },
+      setVolume() {},
+    },
+  })
+  const radio = runtime.webRadio
+  assert.ok(radio)
+  const url = 'https://example.test/first'
+  const first = unwrap(await radio.open({ url }))
+  await expectAudioError(radio.open({ url: 'ftp://example.test/bad' }), 'audio-failed')
+  assert.equal(first.state, 'playing')
+  assert.equal(station, url)
+  assert.equal((await first.close()).ok, true)
+  assert.equal(station, undefined)
 })

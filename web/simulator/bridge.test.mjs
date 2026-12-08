@@ -672,6 +672,37 @@ describe('Host.Camera bridge', () => {
     assert.deepEqual(stopped, ['stop'])
   })
 
+  it('keeps the replacement stream after an earlier permission request rejects', async () => {
+    let rejectPermission
+    const permission = new Promise((_resolve, reject) => {
+      rejectPermission = reject
+    })
+    let requests = 0
+    let stops = 0
+    const stream = { getTracks: () => [{ stop: () => stops++ }] }
+    const video = { srcObject: undefined, play: async () => {} }
+    const bridge = createHostCameraBridge({
+      navigatorObj: {
+        mediaDevices: {
+          getUserMedia: () => (++requests === 1 ? permission : Promise.resolve(stream)),
+        },
+      },
+      videoElement: video,
+    })
+
+    const canceled = bridge.start({ useBrowserCamera: true })
+    bridge.stop()
+    await bridge.start({ useBrowserCamera: true })
+    rejectPermission(new Error('permission denied'))
+    await canceled
+
+    assert.equal(bridge.isBrowserCameraStarted(), true)
+    assert.equal(video.srcObject, stream)
+    assert.equal(stops, 0)
+    bridge.stop()
+    assert.equal(stops, 1)
+  })
+
   it('keeps unsupported camera formats out of the simulator bridge', () => {
     const bridge = createHostCameraBridge()
 

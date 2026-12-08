@@ -51,13 +51,15 @@ const title = appBar.content('title') as unknown as { string?: string }
 
 let receivedContext: MiniAppContext | null = null
 let behaviorDisposals = 0
-let instanceDisposals = 0
+const lifecycleCleanup: string[] = []
 const unregister = controller.miniApps.register({
   id: 'test.lifecycle',
   title: 'Lifecycle',
   create(context) {
     receivedContext = context
-    const content = new Container(null, {
+    context.scope.own(() => lifecycleCleanup.push('first'))
+    context.scope.own(() => lifecycleCleanup.push('second'))
+    return new Container(null, {
       left: 0,
       right: 0,
       top: 0,
@@ -68,13 +70,6 @@ const unregister = controller.miniApps.register({
         }
       },
     })
-    return {
-      content,
-      dispose() {
-        assert(this.content === content, 'dispose should retain the MiniAppInstance receiver')
-        instanceDisposals += 1
-      },
-    }
   },
 })
 
@@ -109,13 +104,17 @@ const context = receivedContext as unknown as MiniAppContext
 equal(context.width, 320, 'mini app context should expose the screen width')
 equal(context.height, 196, 'mini app context should exclude the 44px AppBar')
 assert(Object.isFrozen(context), 'mini app context should be immutable')
+assert(Object.isFrozen(context.scope), 'mini app scope should be immutable')
 equal(topOf(viewBehavior.main as PiuContainer), 44, 'mini app viewport should remain below the AppBar')
 equal(title.string, 'Lifecycle', 'running mini app should set its title')
 
 controller.onMiniAppBack()
 equal(viewBehavior.main, viewBehavior.faceMain, 'back should restore the preserved face main content')
 equal(behaviorDisposals, 1, 'back should invoke content onDispose exactly once')
-equal(instanceDisposals, 1, 'back should invoke instance dispose exactly once')
+equal(lifecycleCleanup.join(','), 'second,first', 'back should clean up resources in reverse registration order')
+context.scope.own(() => lifecycleCleanup.push('late'))
+equal(lifecycleCleanup.join(','), 'second,first,late', 'registering after exit should clean up immediately')
+lifecycleCleanup.length = 0
 assert(backButton.visible === false, 'face mode should hide the back button')
 
 controller.showMiniAppLauncher()
@@ -123,7 +122,7 @@ assert(controller.launchMiniApp('test.lifecycle'), 'mini app should be recreated
 unregister()
 equal(viewBehavior.main, viewBehavior.faceMain, 'unregistering an active app should return to the face')
 equal(behaviorDisposals, 2, 'active unregister should dispose content')
-equal(instanceDisposals, 2, 'active unregister should dispose instance resources')
+equal(lifecycleCleanup.join(','), 'second,first', 'active unregister should clean up resources in reverse order')
 assert(appsButton.visible === false, 'unregistering the last app should hide the apps button')
 
 controller.miniApps.register({ id: 'test.other', title: 'Other', create: () => new Container() })
@@ -132,6 +131,34 @@ assert(!controller.launchMiniApp('missing'), 'unknown mini app ids should be rej
 assert(viewBehavior.main !== viewBehavior.faceMain, 'an unknown id should leave the launcher visible')
 equal(title.string, 'ミニアプリ', 'an unknown id should preserve the launcher AppBar')
 
+const throwCleanup: string[] = []
+controller.miniApps.register({
+  id: 'test.create-throws',
+  title: 'Create throws',
+  create({ scope }) {
+    scope.own(() => throwCleanup.push('first'))
+    scope.own(() => throwCleanup.push('second'))
+    throw new Error('test create failure')
+  },
+})
+assert(!controller.launchMiniApp('test.create-throws'), 'a throwing factory should fail to launch')
+equal(throwCleanup.join(','), 'second,first', 'a throwing factory should roll back resources in reverse order')
+
+const closeCleanup: string[] = []
+controller.miniApps.register({
+  id: 'test.create-closes',
+  title: 'Create closes',
+  create({ close, scope }) {
+    scope.own(() => closeCleanup.push('first'))
+    close()
+    scope.own(() => closeCleanup.push('second'))
+    return new Container()
+  },
+})
+assert(controller.launchMiniApp('test.create-closes'), 'a factory that closes itself should finish successfully')
+equal(viewBehavior.main, viewBehavior.faceMain, 'closing during create should restore the face')
+equal(closeCleanup.join(','), 'second,first', 'closing during create should roll back resources in reverse order')
+
 let closeOnEntry: (() => void) | undefined
 let entryDisposals = 0
 controller.miniApps.register({
@@ -139,7 +166,7 @@ controller.miniApps.register({
   title: 'Close on entry',
   create(context) {
     closeOnEntry = context.close
-    context.trackResource?.(() => {
+    context.scope.own(() => {
       entryDisposals += 1
     })
     return new Container()
@@ -152,28 +179,23 @@ assert(controller.launchMiniApp('test.close-on-entry'), 'the app with an entry-t
 unsubscribeEntry()
 equal(viewBehavior.main, viewBehavior.faceMain, 'close during the entry notification should restore the face')
 assert(controller.isFaceForeground, 'an entry-triggered close should restore Face foreground state')
-equal(entryDisposals, 1, 'close during the entry notification should revoke tracked resources')
+equal(entryDisposals, 1, 'close during the entry notification should revoke scoped resources')
 
 const exitCleanup: string[] = []
 controller.miniApps.register({
   id: 'test.listener-error',
   title: 'Listener error',
   create(context) {
-    context.trackResource?.(() => {
+    context.scope.own(() => {
       exitCleanup.push('resource')
     })
-    return {
-      content: new Container(null, {
-        Behavior: class extends Behavior {
-          onDispose() {
-            exitCleanup.push('content')
-          }
-        },
-      }),
-      dispose() {
-        exitCleanup.push('instance')
+    return new Container(null, {
+      Behavior: class extends Behavior {
+        onDispose() {
+          exitCleanup.push('content')
+        }
       },
-    }
+    })
   },
 })
 assert(controller.launchMiniApp('test.listener-error'), 'the app with an exit listener should launch')
@@ -189,7 +211,7 @@ unsubscribeThrowing()
 unsubscribeFace()
 assert(sawFace, 'a failing listener should not prevent notifying the next screen listener')
 equal(viewBehavior.main, viewBehavior.faceMain, 'a failing listener should not prevent returning to Face')
-equal(exitCleanup.join(','), 'content,instance,resource', 'a failing listener should not skip app cleanup')
+equal(exitCleanup.join(','), 'content,resource', 'a failing listener should not skip app cleanup')
 
 let customScreenClosed = 0
 let customBehaviorDisposed = 0
@@ -297,14 +319,12 @@ closeSameContent()
 controller.miniApps.register({
   id: 'test.departing',
   title: 'Departing',
-  create() {
-    return {
-      content: new Container(),
-      dispose() {
-        controller.exitMiniApp()
-        controller.showFace()
-      },
-    }
+  create({ scope }) {
+    scope.own(() => {
+      controller.exitMiniApp()
+      controller.showFace()
+    })
+    return new Container()
   },
 })
 assert(controller.launchMiniApp('test.departing'), 'the departing app should launch')

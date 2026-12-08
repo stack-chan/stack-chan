@@ -4,14 +4,15 @@ import Timer from 'timer'
 import { createPcmSink, createPcmSource, mono, pcmMedia } from 'stackchan/voice/adapters'
 import { openModConversation } from 'mod-conversation'
 import { createVoiceScope } from 'stackchan/voice/scope'
-import * as sceneMod from 'study-scene'
-import * as pttMod from 'study-ptt'
-import * as conversationMod from 'study-conversation'
-import * as miniMod from 'study-counter'
-import * as httpMod from 'study-http'
-import * as bleMod from 'study-ble'
-import { createMediaMod } from 'study-media'
-import * as cameraMod from 'study-camera'
+import sceneMod from 'study-scene'
+import pttMod from 'study-ptt'
+import conversationMod from 'study-conversation'
+import miniMod from 'study-counter'
+import httpMod from 'study-http'
+import bleMod from 'study-ble'
+import { defineMod } from 'mod-kit'
+import { createMediaSetup } from 'study-media'
+import cameraMod from 'study-camera'
 
 const pause = ms => new Promise(resolve => Timer.set(resolve, ms))
 const ok = value => ({ ok: true, value })
@@ -37,10 +38,16 @@ function fixture(parts = {}) {
     ...parts,
     ui: {
       drawer: {
-        addDrawerButton(action) { actions.set(action.key, action.callback) },
+        addDrawerButton(action) {
+          actions.set(action.key, action.callback)
+          return { [Symbol.dispose]() { actions.delete(action.key) } }
+        },
         removeDrawerButton(key) { actions.delete(key) },
       },
-      showBalloon(message) { balloons.push(message) },
+      showBalloon(message) {
+        balloons.push(message)
+        return { [Symbol.dispose]() {} }
+      },
       hideBalloon() {},
     },
   }
@@ -74,24 +81,42 @@ async function sceneTest(host) {
   await sceneMod.onClose()
   assert(!event && playCount === 2, 'Scene stopped and unplugged')
 }
+function createButton() {
+  const listeners = new Set()
+  return {
+    subscribe(handler) {
+      listeners.add(handler)
+      return () => listeners.delete(handler)
+    },
+    get listenerCount() {
+      return listeners.size
+    },
+    emit(event) {
+      for (const handler of [...listeners]) handler(event)
+    },
+  }
+}
+
 async function pttTest() {
   const record = gate()
   const play = gate()
   let recordCount = 0
   let playCount = 0
-  const original = () => {}
-  const button = { onEvent: original }
+  const button = createButton()
+  let originalCalls = 0
+  button.subscribe(() => originalCalls++)
   const f = fixture({ input: { button: { a: button } }, audio: {
     microphone: {},
     record() { recordCount++; return record.promise },
     playAudio() { playCount++; return play.promise },
   } })
   await pttMod.onContextCreated(f.context,{})
-  button.onEvent({ pressed: true })
+  button.emit({ pressed: true })
   let closed = false
   const close = pttMod.onClose().then(() => { closed = true })
   await pause(10)
-  assert(recordCount === 1 && !closed && button.onEvent === original, '02 must release button and wait for recording')
+  button.emit({ pressed: true })
+  assert(recordCount === 1 && !closed && originalCalls === 2 && button.listenerCount === 1, '02 must release button and wait for recording')
   record.release(ok(new ArrayBuffer(16)))
   await close
   assert(playCount === 0, '02 started playback after close')
@@ -103,7 +128,7 @@ async function pttTest() {
     playAudio() { playCount++; return donePlay.promise },
   } })
   await pttMod.onContextCreated(f2.context,{})
-  button.onEvent({ pressed: true })
+  button.emit({ pressed: true })
   await until(() => playCount === 1, '02 did not start playback')
   let stopped = false
   const close2 = pttMod.onClose().then(() => { stopped = true })
@@ -144,7 +169,7 @@ async function conversationTest(host) {
     async close() { closes++; capture.end() },
   }
   const audioRuntime = { async acquire() { return lease } }
-  const button = {}
+  const button = createButton()
   const microphone = { id:'test-mic', runtime:audioRuntime }
   const speaker = { id:'test-spk', runtime:audioRuntime }
   const owners = new Set()
@@ -162,14 +187,14 @@ async function conversationTest(host) {
     },
   })
   await conversationMod.onContextCreated(f.context,{})
-  button.onEvent({kind:'button', pressed:true})
+  button.emit({kind:'button', pressed:true})
   await pause(40)
   await capture.push(new Uint8Array(640))
-  button.onEvent({kind:'button', pressed:false})
+  button.emit({kind:'button', pressed:false})
   await until(() => f.balloons.some(message => message.includes('Local turn completed')), '03 did not finish local turn')
   assert(f.balloons.some(message => message.includes('(640 bytes)')) && played > 0, '03 did not consume mic and emit TTS fixture')
   await conversationMod.onClose()
-  assert(closes === 1 && !button.onEvent && owners.size === 0, '03 did not release audio/button')
+  assert(closes === 1 && button.listenerCount === 0 && owners.size === 0, '03 did not release audio/button')
   let releaseCount = 0
   let signalFailure
   const fatalOwners = new Set()
@@ -243,7 +268,7 @@ async function miniTest(host) {
     await pause(54)
     assert(v.main === v.faceMain, 'counter close did not return to the face')
     touch(first)
-    assert(first.string.includes('Counter: 1'), 'disposed counter continued receiving inputs')
+    assert(first.string.includes('Counter: 1'), 'counter continued accepting input after its scope closed')
     await launch()
     touch(back)
     await pause(54)
@@ -336,7 +361,7 @@ async function bleTest() {
     },
     close() { closed++ },
   }
-  const f=fixture({connectivity:{localPeer:{ async open(options) { assert(options.transport==='ble','06 not BLE'); return session } }}})
+  const f=fixture({connectivity:{localPeer:{ async open(options) { assert(options.transport==='ble','06 not BLE'); return {ok:true,value:session} } }}})
   await bleMod.onContextCreated(f.context,{})
   await f.run('api-study-06-ble-start')
   receiving({peer:{id:'peer-a'},payload:{text:'NOOP'}})
@@ -352,13 +377,13 @@ async function mediaTest() {
     state:'playing', done:playback.promise,
     async pause() { paused++; this.state='paused' },
     async resume() { resumed++; this.state='playing' },
-    async stop() { stopped++; playback.release() },
+    async close() { stopped++; playback.release(); return {ok:true,value:undefined} },
   }
-  const f=fixture({audio:{createScope:createVoiceScope, media:{
-    async open({url,mode}) { assert(url==='http://127.0.0.1/fixture' && mode==='finite','07 wrong open'); return handle },
+  const f=fixture({audio:{createCancelScope:createVoiceScope, media:{
+    async open({url,mode}) { assert(url==='http://127.0.0.1/fixture' && mode==='finite','07 wrong open'); return {ok:true,value:handle} },
     async stop() { throw new Error('07 may never stop other owner') },
   }}})
-  const mod=createMediaMod('http://127.0.0.1/fixture')
+  const mod=defineMod({ setup: createMediaSetup('http://127.0.0.1/fixture') })
   await mod.onContextCreated(f.context,{})
   await f.run('api-study-07-media-start')
   await f.run('api-study-07-media-pause')
@@ -370,9 +395,15 @@ async function cameraTest() {
   const frame=gate()
   let started=0,stopped=0,released=0
   const f=fixture({camera:{
-    async start(options) { assert(options.imageType==='rgb565le','08 format mismatch'); started++ },
-    async capture() { return await frame.promise },
-    async stop() { stopped++ },
+    async open(options) {
+      assert(options.imageType==='rgb565le','08 format mismatch')
+      started++
+      return {ok:true,value:{
+        async capture() { return {ok:true,value:await frame.promise} },
+        async close() { await frame.promise; stopped++; return {ok:true,value:undefined} },
+        async [Symbol.asyncDispose]() { await this.close() },
+      }}
+    },
   }})
   await cameraMod.onContextCreated(f.context,{})
   const photo=f.run('api-study-08-capture')

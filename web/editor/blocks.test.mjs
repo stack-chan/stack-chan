@@ -349,28 +349,41 @@ test('assembleModSource emits valid JavaScript', async () => {
   assert.doesNotThrow(() => new Function(stripped))
 })
 
+function createButton() {
+  const listeners = new Set()
+  return {
+    subscribe(handler) {
+      listeners.add(handler)
+      return () => listeners.delete(handler)
+    },
+    emit(event) {
+      for (const handler of [...listeners]) handler(event)
+    },
+  }
+}
+
 test('generated runtime disposes old input handlers before reloading on the same robot', async () => {
   const source = assembleModSource(
     "runtime.add(onButton(robot, 'a', 'press', () => { robot.pressCount = (robot.pressCount ?? 0) + 1 }))\n"
   )
   const { onContextCreated } = evaluateModule(source)
-  const original = () => {}
-  const robot = { input: { button: { a: { onEvent: original } } } }
+  const button = createButton()
+  let originalCalls = 0
+  button.subscribe(() => originalCalls++)
+  const robot = { input: { button: { a: button } } }
 
   await onContextCreated(robot)
-  const firstDispatcher = robot.input.button.a.onEvent
-  firstDispatcher({ pressed: true })
+  button.emit({ pressed: true })
   assert.equal(robot.pressCount, 1)
 
   await onContextCreated(robot)
-  const secondDispatcher = robot.input.button.a.onEvent
-  assert.notEqual(secondDispatcher, firstDispatcher)
-  secondDispatcher({ pressed: true })
+  button.emit({ pressed: true })
   assert.equal(robot.pressCount, 2, 'only the reloaded handler must run')
 
   robot.__visualProgram.dispose()
-  assert.equal(robot.input.button.a.onEvent, original)
-  assert.equal(robot.input.button.a.__visualWired, false)
+  button.emit({ pressed: true })
+  assert.equal(robot.pressCount, 2)
+  assert.equal(originalCalls, 3)
 })
 
 test('generated runtime clears timers on reload and enforces the loop budget', async () => {
@@ -427,11 +440,11 @@ test('overlapping event handlers keep independent loop budgets', async () => {
       generator.forBlock.stackchan_on_button(eventBlock('second-event', 'b'), generator)
   )
   const traces = []
-  const robot = { firstGate, input: { button: { a: {}, b: {} } } }
+  const robot = { firstGate, input: { button: { a: createButton(), b: createButton() } } }
   await evaluateModule(source, { trace: (line) => traces.push(line) }).onContextCreated(robot)
 
-  robot.input.button.a.onEvent({ pressed: true })
-  robot.input.button.b.onEvent({ pressed: true })
+  robot.input.button.a.emit({ pressed: true })
+  robot.input.button.b.emit({ pressed: true })
   releaseFirst()
   await new Promise((resolve) => setTimeout(resolve, 0))
 
@@ -453,10 +466,10 @@ test('an event handler reports the exact loop block that exhausted its budget', 
   }
   const source = assembleModSource(generator.forBlock.stackchan_on_button(eventBlock, generator))
   const traces = []
-  const robot = { input: { button: { a: {} } } }
+  const robot = { input: { button: { a: createButton() } } }
   await evaluateModule(source, { trace: (line) => traces.push(line) }).onContextCreated(robot)
 
-  robot.input.button.a.onEvent({ pressed: true })
+  robot.input.button.a.emit({ pressed: true })
   await new Promise((resolve) => setTimeout(resolve, 0))
 
   assert.equal(traces.length, 1)
@@ -512,12 +525,12 @@ test('procedures inherit a fresh loop budget from each event invocation', async 
     `${generator.definitions_['%guardedProcedure']}\n` + generator.forBlock.stackchan_on_button(eventBlock, generator)
   const source = assembleModSource(body)
   const traces = []
-  const robot = { input: { button: { a: {} } } }
+  const robot = { input: { button: { a: createButton() } } }
   await evaluateModule(source, { trace: (line) => traces.push(line) }).onContextCreated(robot)
 
-  robot.input.button.a.onEvent({ pressed: true })
+  robot.input.button.a.emit({ pressed: true })
   await new Promise((resolve) => setTimeout(resolve, 0))
-  robot.input.button.a.onEvent({ pressed: true })
+  robot.input.button.a.emit({ pressed: true })
   await new Promise((resolve) => setTimeout(resolve, 0))
 
   assert.deepEqual(traces, [])
@@ -551,6 +564,8 @@ robot.removeSecondHeadTouch = onHeadTouch(robot, 'press', () => { robot.secondHe
 `)
   const previousCalls = []
   const previousButton = () => previousCalls.push('button')
+  const button = createButton()
+  button.subscribe(previousButton)
   const previousImu = () => previousCalls.push('imu')
   const previousHeadTouch = () => previousCalls.push('headTouch')
   const robot = {
@@ -561,14 +576,14 @@ robot.removeSecondHeadTouch = onHeadTouch(robot, 'press', () => { robot.secondHe
     firstHeadTouch: 0,
     secondHeadTouch: 0,
     input: {
-      button: { a: { onEvent: previousButton } },
+      button: { a: button },
       imu: { onEvent: previousImu },
       touchPanel: { onEvent: previousHeadTouch },
     },
   }
   await evaluateModule(source).onContextCreated(robot)
 
-  robot.input.button.a.onEvent({ pressed: true })
+  robot.input.button.a.emit({ pressed: true })
   robot.input.imu.onEvent({ motion: 'shake' })
   robot.input.touchPanel.onEvent({ gesture: 'press', ticks: 100 })
   assert.deepEqual(
@@ -587,7 +602,7 @@ robot.removeSecondHeadTouch = onHeadTouch(robot, 'press', () => { robot.secondHe
   robot.removeFirstButton()
   robot.removeFirstImu()
   robot.removeFirstHeadTouch()
-  robot.input.button.a.onEvent({ pressed: true })
+  robot.input.button.a.emit({ pressed: true })
   robot.input.imu.onEvent({ motion: 'shake' })
   robot.input.touchPanel.onEvent({ gesture: 'press', ticks: 200 })
   assert.deepEqual(
@@ -605,7 +620,10 @@ robot.removeSecondHeadTouch = onHeadTouch(robot, 'press', () => { robot.secondHe
   robot.removeSecondButton()
   robot.removeSecondImu()
   robot.removeSecondHeadTouch()
-  assert.equal(robot.input.button.a.onEvent, previousButton)
+  button.emit({ pressed: true })
+  assert.equal(robot.firstButton, 1)
+  assert.equal(robot.secondButton, 2)
+  assert.deepEqual(previousCalls, ['button', 'imu', 'headTouch', 'button', 'imu', 'headTouch', 'button'])
   assert.equal(robot.input.imu.onEvent, previousImu)
   assert.equal(robot.input.touchPanel.onEvent, previousHeadTouch)
 })

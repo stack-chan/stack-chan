@@ -97,10 +97,10 @@ function makeLocalToneTts(pcm: StackchanContext['audio']['pcm']): TTS { return {
 
 }
 
-export const { onContextCreated, onClose } = defineMod({
-  async setup(context, _options, scope) {
+export default defineMod({
+  async setup(context) {
     // This identifies MOD entrypoint setup, not proof that this host has audio hardware.
-    trace('[api-study] 03-conversation ready\n')
+    context.log.info('[api-study] 03-conversation ready')
     const button = context.input.button?.a
     if (!button) {
       context.ui.showBalloon('Button A is required.')
@@ -112,7 +112,6 @@ export const { onContextCreated, onClose } = defineMod({
       return
     }
     const ptt = turn.value
-    let closed = false
     const prepared = context.conversation.CascadedConversation.create({
       provider: {
         stt: makeLocalStt(context.audio.pcm),
@@ -123,7 +122,7 @@ export const { onContextCreated, onClose } = defineMod({
       },
       microphoneMuted: false,
       onEvent(event) {
-        if (closed) return
+        if (context.lifecycle.closed) return
         if (event.type === 'input.transcript') context.ui.showBalloon(`Local STT fixture: ${event.value.text}`)
         else if (event.type === 'output.text') context.ui.showBalloon(event.delta)
         else if (event.type === 'turn.ended') context.ui.showBalloon(`Local turn ${event.status}; press/release A to retry.`)
@@ -135,27 +134,18 @@ export const { onContextCreated, onClose } = defineMod({
       return
     }
     const opened = await prepared.value.start()
+    if (context.lifecycle.closed) return
     if (!opened.ok) {
       context.ui.showBalloon(opened.error.message)
       return
     }
-    const session = opened.value
-    const previousHandler = button.onEvent
-    const handler = (event: ButtonInputEvent) => {
-      if (closed) return
-      if (event.kind !== 'button') return
+    button.subscribe((event) => {
+      if (context.lifecycle.closed || event.kind !== 'button') return
       if (event.pressed) ptt.press()
       else ptt.release()
-    }
-    button.onEvent = handler
-    scope.own(async () => {
-      closed = true
-      if (button.onEvent === handler) button.onEvent = previousHandler
-      const stopped = await session.close({ mode: 'abort' })
-      if (!stopped.ok) trace(stopped.error.message + '\n')
-      context.ui.hideBalloon()
     })
+
     context.ui.showBalloon('Local Conversation fixture. Hold A, then release. Mic, agent and tone are local; no service calls.')
-    trace('[03-conversation] deterministic local Conversation fixture ready; no network providers\n')
+    context.log.info('[03-conversation] deterministic local Conversation fixture ready; no network providers')
   },
 })

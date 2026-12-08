@@ -8,6 +8,7 @@
     "$(MODDABLE)/modules/piu/MC/qrcode/manifest.json",
     "$(MODULES)/commodetto/outline/manifest.json",
     "../util/manifest.json",
+    "../../../typings/voice-api/manifest.json",
     "./components/face/jitome/manifest.json",
     "$(MODDABLE)/modules/piu/MC/outline/manifestRoundRect.json",
     "./components/face/avatar-native/manifest.json"
@@ -56,7 +57,6 @@
     "piuView": "$(PIU)/MC/piuView"
   },
   "resources": {
-    "*": ["./assets/images/faces/deal-with-it/deal-with-it-eyes"],
     "*-alpha-monochrome": [
       "./components/hands/assets/hands-outer-mask",
       "./components/hands/assets/hands-inner-mask"
@@ -80,16 +80,26 @@
       "./assets/images/faces/image-avatar/stackchan-demo/stackchan-demo-mouth-sad",
       "./assets/images/faces/image-avatar/stackchan-demo/stackchan-demo-mouth-angry",
       "$(MODDABLE)/examples/assets/fonts/OpenSans-Regular-20",
-      "$(MODDABLE)/examples/assets/fonts/OpenSans-Regular-16",
       "$(MODDABLE)/examples/assets/fonts/OpenSans-Regular-24"
     ]
   },
   "platforms": {
     "esp32/m5stack": {
-      "resources": { "*-mask": ["./assets/images/emoticon"] }
+      "resources": {
+        "*-mask": [
+          "./assets/images/emoticon",
+          "./assets/images/faces/deal-with-it/deal-with-it-eyes"
+        ]
+      }
     },
     "...": {
-      "resources": { "*": ["./assets/images/emoticon"] }
+      "resources": {
+        "*": [
+          "./assets/images/emoticon",
+          "./assets/images/faces/deal-with-it/deal-with-it-eyes"
+        ],
+        "*-mask": ["$(MODDABLE)/examples/assets/fonts/OpenSans-Regular-16"]
+      }
     }
   },
   "preload": [

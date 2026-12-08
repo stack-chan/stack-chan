@@ -13,7 +13,7 @@ MOD の `StackchanContext` は機能別の名前空間を提供します。旧 f
 | `network` / `localPeer` | `context.connectivity` |
 | `remoteSession` | `context.conversation.remoteSession` |
 
-`camera` は従来どおり `context.camera` です。
+カメラを使うには `context.camera?.open(...)` で撮影セッションを開きます。成功したら `result.value.capture(...)` で撮影できます。カメラ非対応の機種では `context.camera` は `undefined` です。
 
 `audio.say` と `audio.sing` は `Maybe` の代わりに、`stackchan-result` の `Result` を返します。 `audio.record`、`audio.tone`、`audio.playAudio`、`motion.setPose`、`motion.setTorque`、`motion.withTemporaryTorque` も、実行結果を同じ形式で返します。`playAudio` では成功の意味は再生完了で、音声を再生しなかった場合はエラーです。 `audio.setSpeechPlayback`、`conversation.remoteSession` の開始・停止・有効化・無効化、`lifecycle.close` も Result で失敗を返します。 `withTemporaryTorque` の作業関数も `Result` を返します。操作のエラーは `error.code` で判定し、表示やログには `error.message` を使えます。
 

@@ -624,3 +624,19 @@ test('UI views own Moddable test manifests under their view directories', () => 
     }
   }
 })
+
+test('isolated MOD test manifests resolve the same mod-kit runtime dependencies', () => {
+  const referencePath = 'host/app/default-behavior/__tests__/face-init/manifest.test.json'
+  const dependencies = ['mod-kit', 'context-scope', 'stackchan/voice/scope']
+  const reference = readJson(referencePath).modules
+  for (const path of walkFiles('host').filter((path) => path.endsWith('manifest.test.json'))) {
+    const modules = readJson(path).modules
+    if (!modules?.['mod-kit']) continue
+    for (const dependency of dependencies) {
+      assert.ok(modules[dependency], `${path} must map ${dependency}`)
+      const source = join(dirname(path), modules[dependency])
+      assert.equal(source, join(dirname(referencePath), reference[dependency]))
+      assert.ok(existsSync(`${source}.ts`), `${path} must resolve ${dependency}`)
+    }
+  }
+})

@@ -243,7 +243,7 @@ async function verifyNeckContentionAndShutdown() {
     () => {},
   )
   assert(existingRelease, 'another motion owns torque before the scene starts')
-  equal((await scene.start()).error?.kind, 'busy', 'motion contention is a recoverable busy result')
+  equal((await scene.start()).error?.code, 'busy', 'motion contention is a recoverable busy result')
   equal(scene.status, 'idle', 'busy scene does not transition to failed')
   equal(moveCount, 0, 'blocked Scene did not send a rotation')
   equal(layerCount, 0, 'blocked Scene did not touch overlays')
@@ -295,7 +295,7 @@ async function verifyNeckContentionAndShutdown() {
   const torqueEnabled = await enabling
   const closing = closingRuntime.close()
   torqueEnabled()
-  equal((await playback).error?.kind, 'closed', 'playback reports closure during async torque enable')
+  equal((await playback).error?.code, 'closed', 'playback reports closure during async torque enable')
   assert((await closing).ok, 'runtime closes after the pending torque lease releases')
   equal(moveCount, 4, 'closing before enable completed prevented any new rotation')
   equal(layerCount, 0, 'closing while enable pending did not publish an effect')
@@ -327,16 +327,16 @@ async function verifyExampleCompatibility() {
   const ui = {
     showBalloon(text) {
       notice = text
-    },
-    hideBalloon() {
-      notice = ''
+      return {
+        [Symbol.dispose]: () => {
+          notice = ''
+        },
+      }
     },
     drawer: {
       addDrawerButton({ label }) {
         labels.add(label)
-      },
-      removeDrawerButton(label) {
-        labels.delete(label)
+        return { [Symbol.dispose]: () => labels.delete(label) }
       },
     },
   }

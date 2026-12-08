@@ -8,6 +8,8 @@ export type CameraFrame = {
   close?: () => void
 }
 
+export type ModCameraFrame = CameraFrame & Disposable
+
 export type CameraCaptureOptions = {
   width?: number
   height?: number

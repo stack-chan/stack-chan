@@ -10,14 +10,22 @@ async function sayMonologue(robot) {
   await robot.audio.say(config.tts.type === 'local' ? key : speeches[key])
 }
 
+const buttonSubscriptions = []
+function onClose() {
+  for (const unsubscribe of buttonSubscriptions.splice(0)) unsubscribe()
+}
+
 function onContextCreated(robot) {
-  robot.input.button.a.onEvent = (event) => {
-    if (event.pressed) {
-      sayMonologue(robot)
-    }
-  }
+  buttonSubscriptions.push(
+    robot.input.button.a.subscribe((event) => {
+      if (event.pressed) {
+        sayMonologue(robot)
+      }
+    }),
+  )
 }
 
 export default {
   onContextCreated,
+  onClose,
 }

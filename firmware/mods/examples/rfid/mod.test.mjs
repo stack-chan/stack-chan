@@ -88,9 +88,9 @@ async function harness({ supported = true, failConfigure = false } = {}) {
     buttons,
     messages,
     launch,
-    select: (value) => buttons.get('rfidPolling').callback(robot, value),
-    read: () => buttons.get('rfidRead').callback(robot),
-    write: () => buttons.get('rfidWrite').callback(robot),
+    select: (value) => buttons.get('rfidPolling').callback(value),
+    read: () => buttons.get('rfidRead').callback(),
+    write: () => buttons.get('rfidWrite').callback(),
     tick: () => {
       for (const entry of timers.values()) entry.callback()
     },

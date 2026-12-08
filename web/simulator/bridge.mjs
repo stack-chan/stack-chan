@@ -303,8 +303,8 @@ export function createHostCameraBridge({
       return false
     }
 
+    const startGeneration = browserStartGeneration
     try {
-      const startGeneration = browserStartGeneration
       const stream = await getUserMedia({ video: options.video ?? true })
       if (startGeneration !== browserStartGeneration || !started || !browserCameraRequested) {
         for (const track of stream?.getTracks?.() ?? []) track.stop?.()
@@ -314,9 +314,11 @@ export function createHostCameraBridge({
       mediaStream = stream
       video.srcObject = mediaStream
       if (typeof video.play === 'function') await video.play()
+      if (startGeneration !== browserStartGeneration) return false
       browserCameraStarted = true
       return true
     } catch (error) {
+      if (startGeneration !== browserStartGeneration) return false
       stopBrowserCamera()
       logWarning('[bridge] browser camera unavailable; using synthetic Host.Camera fallback', error)
       return false

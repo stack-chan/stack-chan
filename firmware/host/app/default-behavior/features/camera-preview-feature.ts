@@ -1,6 +1,7 @@
 import type { ModFeature, ModScope } from 'mod-kit'
-import { ok, type Result } from 'stackchan-result'
+import { type AsyncResult, ok, type Result } from 'stackchan-result'
 import Timer from 'timer'
+import type { ModOperationError } from '../../../modules/util/mod-operation-error.js'
 
 const CAMERA_PREVIEW_DURATION_MS = 5000
 const CAMERA_PREVIEW_STOP_DELAY_MS = 120
@@ -22,11 +23,15 @@ export type CameraPreviewPreparedFrame = {
   imageType: string
 }
 
+type CameraPreviewOptions = { width: number; height: number; imageType: CameraPreviewImageType }
+
+type CameraPreviewSession<TFrame> = {
+  capture(options: CameraPreviewOptions): AsyncResult<TFrame | undefined, ModOperationError>
+  close(): AsyncResult<void, ModOperationError>
+}
+
 export type CameraPreviewCameraPort<TFrame extends CameraPreviewCapturedFrame = CameraPreviewCapturedFrame> = {
-  readonly available?: boolean
-  start(options: { width: number; height: number; imageType: CameraPreviewImageType }): Promise<void> | void
-  capture(options: { width: number; height: number; imageType: CameraPreviewImageType }): Promise<TFrame | undefined>
-  stop(): Promise<void> | void
+  open(options: CameraPreviewOptions): AsyncResult<CameraPreviewSession<TFrame>, ModOperationError>
 }
 
 export type CameraPreviewTimerHandle = unknown
@@ -41,7 +46,7 @@ export type CameraPreviewFeatureDeps<
   TPrepared extends CameraPreviewPreparedFrame = CameraPreviewPreparedFrame,
   TDialog = unknown,
 > = Readonly<{
-  camera: CameraPreviewCameraPort<TFrame>
+  camera?: CameraPreviewCameraPort<TFrame>
   captureImageType: CameraPreviewImageType
   prepareFrame(frame: TFrame): TPrepared
   createDialog(
@@ -82,7 +87,8 @@ export function installCameraPreviewFeature<
   deps: CameraPreviewFeatureDeps<TFrame, TPrepared, TDialog>,
   scope: ModScope,
 ): Result<void, CameraPreviewFeatureError> {
-  if (deps.camera.available === false) return ok(undefined)
+  const { camera } = deps
+  if (!camera) return ok(undefined)
 
   const timer: CameraPreviewTimer = deps.timer ?? {
     set: (callback, interval) => Timer.set(callback, interval),
@@ -106,7 +112,7 @@ export function installCameraPreviewFeature<
     resolve?.()
   }
 
-  const stopCameraAfterPreviewPaint = async (): Promise<void> => {
+  const stopCameraAfterPreviewPaint = async (session: CameraPreviewSession<TFrame>): Promise<void> => {
     if (!disposed) {
       await new Promise<void>((resolve) => {
         resolvePaintDelay = resolve
@@ -118,7 +124,8 @@ export function installCameraPreviewFeature<
     }
     try {
       log('[CameraPreview] camera stop begin\n')
-      await deps.camera.stop()
+      const closed = await session.close()
+      if (closed.ok === false) throw new Error(closed.error.message)
       log('[CameraPreview] camera stop done\n')
     } catch (error) {
       log(`[CameraPreview] stop error ${errorMessage(error)}\n`)
@@ -128,19 +135,21 @@ export function installCameraPreviewFeature<
   const runCameraPreview = async (): Promise<void> => {
     if (disposed) return
     let frame: TFrame | undefined
+    let session: CameraPreviewSession<TFrame> | undefined
     try {
       deps.showBalloon('starting camera...')
-      await deps.camera.start({
+      const options = {
         width: CAMERA_PREVIEW_CAPTURE_WIDTH,
         height: CAMERA_PREVIEW_CAPTURE_HEIGHT,
         imageType: deps.captureImageType,
-      })
+      }
+      const opened = await camera.open(options)
+      if (opened.ok === false) throw new Error(opened.error.message)
+      session = opened.value
       if (disposed) return
-      frame = await deps.camera.capture({
-        width: CAMERA_PREVIEW_CAPTURE_WIDTH,
-        height: CAMERA_PREVIEW_CAPTURE_HEIGHT,
-        imageType: deps.captureImageType,
-      })
+      const captured = await session.capture(options)
+      if (captured.ok === false) throw new Error(captured.error.message)
+      frame = captured.value
       if (disposed) return
       if (!frame) {
         log('[CameraPreview] capture returned no frame\n')
@@ -201,7 +210,7 @@ export function installCameraPreviewFeature<
       } catch (error) {
         log(`[CameraPreview] frame close error ${errorMessage(error)}\n`)
       } finally {
-        await stopCameraAfterPreviewPaint()
+        if (session) await stopCameraAfterPreviewPaint(session)
       }
       if (!disposed) deps.hideBalloonLater(1200)
     }

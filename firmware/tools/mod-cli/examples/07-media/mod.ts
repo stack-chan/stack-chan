@@ -1,33 +1,31 @@
 import type { FiniteMediaSession } from 'capabilities'
-import { defineMod } from 'mod-kit'
+import { defineMod, type ModSetup } from 'mod-kit'
 
 // Explicitly configure a test URL and select Start media to exercise playback.
 const MEDIA_URL: string | undefined = undefined
 const PREFIX = 'api-study-07-media'
 
-export function createMediaMod(mediaUrl: string | undefined) {
-  return defineMod({
-  setup(context, _options, scope) {
-    trace('[api-study] 07-media ready\n')
+export function createMediaSetup(mediaUrl: string | undefined): ModSetup {
+  return (context) => {
+    context.log.info('[api-study] 07-media ready')
     const media = context.audio?.media
     if (!media) {
-      trace('[07-media] unsupported: audio.media is absent\n')
+      context.log.info('[07-media] unsupported: audio.media is absent')
       return
     }
 
-    let closed = false
-    let opening: ReturnType<typeof context.audio.createScope> | undefined
+    let opening: ReturnType<typeof context.audio.createCancelScope> | undefined
     let session: FiniteMediaSession | undefined
     let pending: Promise<void> | undefined
     let stopping: Promise<void> | undefined
 
     // Serialize operations on this MOD's own handle, never the host singleton.
     const run = (operation: () => Promise<void>) => {
-      if (closed || pending || stopping) return
+      if (context.lifecycle.closed || pending || stopping) return
       pending = Promise.resolve().then(async () => {
-        if (!closed && !stopping) await operation()
+        if (!context.lifecycle.closed && !stopping) await operation()
       }).catch((error: unknown) => {
-        if (!closed) trace(`[07-media] operation failed: ${String(error)}\n`)
+        if (!context.lifecycle.closed) context.log.error(`[07-media] operation failed: ${String(error)}`)
       }).finally(() => { pending = undefined })
       return pending
     }
@@ -41,7 +39,8 @@ export function createMediaMod(mediaUrl: string | undefined) {
         await current
         const owned = session
         if (owned) {
-          await owned.stop()
+          const result = await owned.close()
+          if (!result.ok) throw new Error(result.error.message)
           if (session === owned) session = undefined
         }
       }).finally(() => { stopping = undefined })
@@ -54,18 +53,24 @@ export function createMediaMod(mediaUrl: string | undefined) {
         if (session) return
         if (!mediaUrl) {
           context.ui.showBalloon('Set MEDIA_URL in mod.ts, then select Start media.')
-          trace('[07-media] start skipped: MEDIA_URL is not configured\n')
+          context.log.info('[07-media] start skipped: MEDIA_URL is not configured')
           return
         }
-        const playback = context.audio.createScope()
+        const playback = context.audio.createCancelScope()
         opening = playback
         try {
-          const opened = await media.open({ mode: 'finite', url: mediaUrl }, {
+          const result = await media.open({ mode: 'finite', url: mediaUrl }, {
             signal: playback.signal,
-            onStateChanged: (state) => { if (!closed) trace(`[07-media] state=${state}\n`) },
+            onStateChanged: (state) => { if (!context.lifecycle.closed) context.log.info(`[07-media] state=${state}`) },
           })
-          if (closed || playback.signal.aborted) {
-            await opened.stop()
+          if (!result.ok) {
+            if (!playback.signal.aborted) throw new Error(`${result.error.code}: ${result.error.message}`)
+            return
+          }
+          const opened = result.value
+          if (context.lifecycle.closed || playback.signal.aborted) {
+            const released = await opened.close()
+            if (!released.ok) throw new Error(released.error.message)
             return
           }
           session = opened
@@ -86,18 +91,11 @@ export function createMediaMod(mediaUrl: string | undefined) {
         if (session?.state === 'paused') await session.resume()
       }) },
       { key: `${PREFIX}-cancel`, label: 'Cancel media', callback: () => {
-        if (!closed) return stop().catch((error: unknown) => trace(`[07-media] stop failed: ${String(error)}\n`))
+        if (!context.lifecycle.closed) return stop().catch((error: unknown) => context.log.error(`[07-media] stop failed: ${String(error)}`))
       } },
     ]
     for (const action of actions) context.ui.drawer.addDrawerButton(action)
-
-    scope.own(async () => {
-      closed = true
-      for (const action of actions) context.ui.drawer.removeDrawerButton(action.key)
-      await stop()
-    })
-  },
-})
+  }
 }
 
-export const { onContextCreated, onClose } = createMediaMod(MEDIA_URL)
+export default defineMod({ setup: createMediaSetup(MEDIA_URL) })

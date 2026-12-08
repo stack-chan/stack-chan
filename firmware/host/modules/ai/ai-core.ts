@@ -1,4 +1,4 @@
-import type { RobotCamera } from '../camera/camera.js'
+import type { CameraFrame, RobotCamera } from '../camera/camera.js'
 import type {
   Agent,
   AgentOptions,
@@ -398,26 +398,72 @@ export function createAgent({ llm, tools, instructions, maxToolRounds }: AgentOp
   }
 }
 
-export function adaptRobotCamera(camera: RobotCamera): Camera {
+type ScopedCameraSession = {
+  capture(options?: {
+    width?: number
+    height?: number
+  }): Promise<
+    | { readonly ok: true; readonly value: CameraFrame | undefined }
+    | { readonly ok: false; readonly error: { readonly code: string; readonly message: string } }
+  >
+  close(): Promise<unknown>
+  [Symbol.asyncDispose](): Promise<void>
+}
+
+type ScopedCameraCapability = {
+  open(options?: {
+    width?: number
+    height?: number
+  }): Promise<
+    | { readonly ok: true; readonly value: ScopedCameraSession }
+    | { readonly ok: false; readonly error: { readonly code: string; readonly message: string } }
+  >
+}
+
+export function adaptRobotCamera(camera: RobotCamera | ScopedCameraCapability): Camera {
   return {
     async capture(options) {
       checkScope(options)
-      const frame = await camera.capture({ width: options.width, height: options.height })
-      if (!frame) throw failure('device_busy', 'camera has no frame')
-      try {
+      const request = { width: options.width, height: options.height }
+      if ('open' in camera) {
+        const opened = await camera.open(request)
+        if (opened.ok === false) {
+          throw failure(opened.error.code === 'camera-busy' ? 'device_busy' : 'provider_failed', opened.error.message)
+        }
+        await using session = opened.value
         checkScope(options)
-        if (frame.imageType === 'yuv422') throw failure('unsupported_capability', 'YUV422 camera format')
-        const data = new Uint8Array(frame.buffer)
-        const image =
-          frame.imageType === 'jpeg'
-            ? { format: frame.imageType, data }
-            : { format: frame.imageType, width: frame.width, height: frame.height, data }
-        return { image, capturedAtMs: Date.now(), release: () => frame.close?.() }
-      } catch (error) {
-        frame.close?.()
-        throw error
+        const captured = await session.capture(request)
+        if (captured.ok === false) throw failure('provider_failed', captured.error.message)
+        const frame = captured.value
+        if (!frame) throw failure('device_busy', 'camera has no frame')
+        try {
+          const bytes = new Uint8Array(frame.buffer.byteLength)
+          bytes.set(new Uint8Array(frame.buffer))
+          return visionFrame({ ...frame, buffer: bytes.buffer, close: undefined }, options)
+        } finally {
+          frame.close?.()
+        }
       }
+      const frame = await camera.capture(request)
+      if (!frame) throw failure('device_busy', 'camera has no frame')
+      return visionFrame(frame, options)
     },
+  }
+}
+
+function visionFrame(frame: CameraFrame, scope: Scope): Awaited<ReturnType<Camera['capture']>> {
+  try {
+    checkScope(scope)
+    if (frame.imageType === 'yuv422') throw failure('unsupported_capability', 'YUV422 camera format')
+    const data = new Uint8Array(frame.buffer)
+    const image =
+      frame.imageType === 'jpeg'
+        ? { format: frame.imageType, data }
+        : { format: frame.imageType, width: frame.width, height: frame.height, data }
+    return { image, capturedAtMs: Date.now(), release: () => frame.close?.() }
+  } catch (error) {
+    frame.close?.()
+    throw error
   }
 }
 

@@ -1,13 +1,18 @@
 import assert from 'node:assert/strict'
 import { registerHooks } from 'node:module'
 import { test } from 'node:test'
+import type { MiniAppContext } from 'mini-app'
+import type { LocalPeerCapability, LocalPeerSession } from '../../modules/connectivity/local-peer-types.js'
 import type { ConversationEvent, VoiceSignal } from '../../modules/voice/contracts.js'
+import type { StackchanContext } from '../capabilities.js'
 
 const host = new URL('../../../../host/', import.meta.url)
 const aliases: Record<string, string> = {
   'avatar-expression': 'modules/ui/state/avatar-expression.ts',
+  'context-scope': 'app/context-scope.ts',
   'domain-values': 'modules/util/domain-values.ts',
   'effects/speech-balloon': 'app/__tests__/fakes/speech-balloon.ts',
+  'experimental-mini-app-registration': 'app/experimental-mini-app-registration.ts',
   'face-state': 'modules/ui/state/face-state.ts',
   'gaze-tracking-state': 'modules/motion/internal/gaze-tracking-state.ts',
   'input-event': 'modules/input/input-event.ts',
@@ -15,6 +20,8 @@ const aliases: Record<string, string> = {
   localization: 'modules/testing/fakes/localization.ts',
   'mac-address': 'modules/util/sim/mac-address.ts',
   modules: 'modules/testing/fakes/modules.ts',
+  'mod-kit': 'app/mod-kit.ts',
+  'mini-app': 'modules/ui/application/mini-app.ts',
   'motion-controller': 'modules/motion/motion-controller.ts',
   'owned-resources': 'app/owned-resources.ts',
   'realtime-qos': 'app/realtime-qos.ts',
@@ -35,20 +42,59 @@ const aliases: Record<string, string> = {
   'volume-model': 'modules/preferences/volume-model.ts',
 }
 
+class TestContainer {
+  behavior = { setMain() {} }
+}
+class TestBehavior {}
+const testModules = {
+  'experimental-mini-app-piu': {},
+  'piu/Timeline': {},
+  'piu/MC': { Container: TestContainer, Application: TestContainer },
+  'face-view': { FaceView: TestContainer, FaceMainTemplate: TestContainer },
+  'mini-app-launcher': { MiniAppLauncher: TestContainer, createMiniAppViewport: (content: unknown) => content },
+}
+Object.assign(globalThis, { Behavior: TestBehavior, scopedContextTestModules: testModules })
 const hooks = registerHooks({
   resolve(specifier, context, next) {
+    if (Object.hasOwn(testModules, specifier)) {
+      const exports = Object.keys(testModules[specifier])
+        .map(
+          (name) => `export const ${name} = globalThis.scopedContextTestModules[${JSON.stringify(specifier)}].${name};`,
+        )
+        .join('')
+      return { url: 'data:text/javascript,' + encodeURIComponent(exports), shortCircuit: true }
+    }
     return Object.hasOwn(aliases, specifier)
       ? { url: new URL(aliases[specifier], host).href, shortCircuit: true }
       : next(specifier, context)
   },
 })
-const { default: timer } = await import(new URL(aliases.timer, host).href)
+const { LocalPeerError } = await import(new URL(aliases['local-peer-types'], host).href)
+const { default: TestTimer } = await import(new URL(aliases.timer, host).href)
 const { resetModules } = await import(new URL(aliases.modules, host).href)
-const { StackchanRuntimeContext } = await import(new URL('app/runtime-context.ts', host).href)
+const { StackchanRuntimeInput } = await import('../runtime-input.js')
 const { openModConversation } = await import(new URL('app/mod-conversation.ts', host).href)
+const { StackchanRuntimeContext } = await import(new URL('app/runtime-context.ts', host).href)
+const { AppController } = await import(new URL('modules/ui/application/app-controller.ts', host).href)
+const { registerExperimentalMiniApps } = await import(new URL('app/experimental-mini-app-loader.ts', host).href)
+const { defineMod } = await import(new URL('app/mod-kit.ts', host).href)
 hooks.deregister()
 
-function createContext({ runtime = {}, closeHandlers = [], params = {} } = {}) {
+function required<T>(value: T | undefined): T {
+  assert.ok(value !== undefined)
+  return value
+}
+
+function createContext(
+  connectivity?: { localPeer?: LocalPeerCapability },
+  overrides?: Partial<ConstructorParameters<typeof StackchanRuntimeContext>[0]>,
+  options: {
+    runtime?: object
+    closeHandlers?: ReadonlyArray<() => void | Promise<void>>
+    params?: Partial<ConstructorParameters<typeof StackchanRuntimeContext>[0]>
+  } = {},
+) {
+  const { runtime = {}, closeHandlers = [], params = {} } = options
   return new StackchanRuntimeContext({
     driver: {},
     closeHandlers,
@@ -56,12 +102,436 @@ function createContext({ runtime = {}, closeHandlers = [], params = {} } = {}) {
     microphone: { stop() {} },
     speechPlayback: {},
     createVoiceRuntime: () => ({ microphone: { runtime }, speaker: { runtime } }),
+    connectivity,
+    ...overrides,
     ...params,
   })
 }
 
+test('audio exposes cancellation scopes and speech', () => {
+  const { audio, conversation } = createContext()
+  const scope = audio.createCancelScope()
+  assert.equal(scope.signal.aborted, false)
+  scope.abort()
+  assert.equal(scope.signal.aborted, true)
+  assert.equal('createScope' in audio, false)
+  assert.equal(typeof audio.say, 'function')
+  assert.equal('say' in conversation, false)
+})
+
+test('ui exposes drawer operations through drawer', () => {
+  const { ui } = createContext()
+  assert.equal(typeof ui.drawer.addDrawerButton, 'function')
+  for (const method of [
+    'update',
+    'setDrawerButtons',
+    'addDrawerButton',
+    'removeDrawerButton',
+    'setDrawerButtonState',
+    'bindDrawerAction',
+    'unbindDrawerAction',
+  ]) {
+    assert.equal(method in ui, false, `ui exposes ${method}`)
+  }
+})
+
 function expectError(result: { ok: boolean; error?: { code: string } }, code: string) {
   assert.ok(!result.ok && result.error.code === code, `expected ${code}`)
+}
+
+function createMotionContext() {
+  const torque: boolean[] = []
+  const rotations: unknown[] = []
+  const context = createContext(undefined, {
+    driver: {
+      setTorque(enabled: boolean, done?: () => void) {
+        torque.push(enabled)
+        done?.()
+      },
+      applyRotation(rotation: unknown, _time?: number, done?: () => void) {
+        rotations.push(rotation)
+        done?.()
+      },
+    },
+  })
+  return { context, torque, rotations }
+}
+
+const leasePose = { rotation: { y: 0.1, p: 0, r: 0 } }
+
+test('await using releases temporary torque after applying a pose', async () => {
+  const { context, torque, rotations } = createMotionContext()
+  const scoped = context.createScopedContext()
+  {
+    const acquired = await scoped.motion.acquireTorque()
+    assert.ok(acquired.ok)
+    await using lease = acquired.value
+    assert.equal((await lease.setPose(leasePose)).ok, true)
+    assert.deepEqual(rotations, [leasePose.rotation])
+    assert.deepEqual(torque, [true])
+  }
+  assert.deepEqual(torque, [true, false])
+  assert.equal((await scoped.lifecycle.close()).ok, true)
+  assert.deepEqual(torque, [true, false])
+  await context.lifecycle.close()
+})
+
+test('torque leases share motion ownership and close idempotently', async () => {
+  const { context, torque, rotations } = createMotionContext()
+  const [acquired, busy] = await Promise.all([context.motion.acquireTorque(), context.motion.acquireTorque()])
+  assert.ok(acquired.ok)
+  expectError(busy, 'motion-failed')
+  assert.match(busy.ok ? '' : busy.error.message, /Motion is already owned/)
+  const lease = acquired.value
+  const closing = lease.close()
+  assert.equal((await closing).ok, true)
+  assert.equal((await lease.close()).ok, true)
+  expectError(await lease.setPose(leasePose), 'context-closed')
+  assert.deepEqual(rotations, [])
+  assert.deepEqual(torque, [true, false])
+  await context.lifecycle.close()
+})
+
+test('scope close releases temporary torque while the callback is still waiting', async () => {
+  const { context, torque, rotations } = createMotionContext()
+  const scope = context.createScopedContext()
+  const entered = Promise.withResolvers<void>()
+  const resume = Promise.withResolvers<void>()
+  const moving = scope.motion.withTemporaryTorque(async (setPose) => {
+    entered.resolve()
+    await resume.promise
+    return setPose(leasePose)
+  })
+  await entered.promise
+  assert.deepEqual(torque, [true])
+  assert.ok((await scope.lifecycle.close()).ok)
+  assert.deepEqual(torque, [true, false])
+  resume.resolve()
+  expectError(await moving, 'context-closed')
+  assert.deepEqual(rotations, [])
+  assert.deepEqual(torque, [true, false])
+  await context.lifecycle.close()
+})
+
+test('closing a scoped context releases its unclosed torque lease', async () => {
+  const { context, torque } = createMotionContext()
+  const scoped = context.createScopedContext()
+  const acquired = await scoped.motion.acquireTorque()
+  assert.ok(acquired.ok)
+  assert.deepEqual(torque, [true])
+  assert.equal((await scoped.lifecycle.close()).ok, true)
+  assert.deepEqual(torque, [true, false])
+  expectError(await acquired.value.setPose(leasePose), 'context-closed')
+  await context.lifecycle.close()
+})
+
+for (const owner of ['root', 'scoped'] as const) {
+  test(`closing the root releases an open ${owner} torque lease`, async () => {
+    const { context, torque } = createMotionContext()
+    const leaseContext = owner === 'root' ? context : context.createScopedContext()
+    const acquired = await leaseContext.motion.acquireTorque()
+    assert.ok(acquired.ok)
+    assert.deepEqual(torque, [true])
+    assert.deepEqual(await context.lifecycle.close(), { ok: true, value: undefined })
+    assert.deepEqual(torque, [true, false])
+    assert.equal((await acquired.value.close()).ok, true)
+    assert.deepEqual(torque, [true, false])
+  })
+}
+
+test('closing the root reports a driver failure releasing torque', async () => {
+  const context = createContext(undefined, {
+    driver: {
+      setTorque(enabled: boolean, done?: (cause?: unknown) => void) {
+        done?.(enabled ? undefined : new Error('Torque release failed'))
+      },
+    },
+  })
+  const acquired = await context.motion.acquireTorque()
+  assert.ok(acquired.ok)
+  expectError(await context.lifecycle.close(), 'lifecycle-failed')
+  const released = await acquired.value.close()
+  expectError(released, 'motion-failed')
+  assert.match(released.ok ? '' : released.error.message, /Torque release failed/)
+})
+
+for (const owner of ['root', 'scoped'] as const) {
+  test(`root shutdown waits for torque OFF during a pending ${owner} acquisition`, async () => {
+    const enable = Promise.withResolvers<(cause?: unknown) => void>()
+    const disable = Promise.withResolvers<(cause?: unknown) => void>()
+    const context = createContext(undefined, {
+      driver: {
+        setTorque(value: boolean, done?: (cause?: unknown) => void) {
+          assert.ok(done)
+          ;(value ? enable : disable).resolve(done)
+        },
+      },
+    })
+    const leaseContext = owner === 'root' ? context : context.createScopedContext()
+    const acquiring = leaseContext.motion.acquireTorque()
+    const enabled = await enable.promise
+    let closed = false
+    const closing = context.lifecycle.close().then((result) => {
+      closed = true
+      return result
+    })
+    enabled()
+    const disabled = await disable.promise
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    assert.equal(closed, false)
+    disabled(owner === 'scoped' ? new Error('Torque OFF failed') : undefined)
+    expectError(await acquiring, 'context-closed')
+    const result = await closing
+    if (owner === 'scoped') {
+      expectError(result, 'lifecycle-failed')
+      assert.match(result.ok ? '' : result.error.message, /Torque OFF failed/)
+    } else {
+      assert.ok(result.ok)
+    }
+  })
+}
+
+test('a torque lease granted before context close is released if it has not reached the caller', async () => {
+  const { context, torque } = createMotionContext()
+  const acquiring = context.motion.acquireTorque()
+  assert.deepEqual(torque, [true])
+  const closing = context.lifecycle.close()
+  expectError(await acquiring, 'context-closed')
+  assert.deepEqual(torque, [true, false])
+  await closing
+})
+
+test('local peer maps open failures and closes owned sessions', async () => {
+  let closes = 0
+  const device: LocalPeerSession = {
+    async discover() {
+      return []
+    },
+    async send() {
+      throw new Error('unused')
+    },
+    async broadcast() {
+      return { messageId: 'one' }
+    },
+    subscribe() {
+      return () => {}
+    },
+    close() {
+      closes++
+    },
+    [Symbol.dispose]() {
+      this.close()
+    },
+  }
+  const context = createContext({
+    localPeer: {
+      id: 'peer',
+      async open({ service }) {
+        if (service === 'unsupported') throw new LocalPeerError('not-supported', 'Transport unavailable')
+        if (service === 'failed') throw new Error('Transport failed')
+        return device
+      },
+    },
+  })
+  const peer = required(context.connectivity.localPeer)
+  assert.equal(peer.id, 'peer')
+  expectError(await peer.open({ service: 'unsupported' }), 'unsupported')
+  expectError(await peer.open({ service: 'failed' }), 'connectivity-failed')
+  const opened = await peer.open({ service: 'manual' })
+  assert.ok(opened.ok)
+  {
+    using session = opened.value
+    assert.deepEqual(await session.broadcast('message', null), { messageId: 'one' })
+    assert.equal(closes, 0)
+  }
+  assert.equal(closes, 1)
+  opened.value.close()
+  assert.equal(closes, 1)
+  let resolveOpen!: (session: LocalPeerSession) => void
+  const delayed = createContext({
+    localPeer: {
+      id: 'delayed',
+      open: () =>
+        new Promise((resolve) => {
+          resolveOpen = resolve
+        }),
+    },
+  })
+  const pending = required(delayed.connectivity.localPeer).open({ service: 'pending' })
+  assert.equal((await delayed.lifecycle.close()).ok, true)
+  resolveOpen(device)
+  expectError(await pending, 'context-closed')
+  assert.equal(closes, 2)
+  expectError(await required(delayed.connectivity.localPeer).open({ service: 'after-close' }), 'context-closed')
+})
+
+test('camera is optional and context closure disposes an active session', async () => {
+  const events: string[] = []
+  const device = {
+    start() {
+      events.push('start')
+    },
+    stop() {
+      events.push('stop')
+    },
+    close() {
+      events.push('close')
+    },
+    async capture() {
+      return undefined
+    },
+  }
+  assert.equal(createContext().camera, undefined)
+  assert.equal(createContext(undefined, { camera: { ...device, available: false } }).camera, undefined)
+  const context = createContext(undefined, {
+    camera: device,
+    touchPanel: {
+      start() {
+        events.push('touch.start')
+      },
+      stop() {
+        events.push('touch.stop')
+      },
+      close() {},
+    },
+  })
+  const camera = required(context.camera)
+  const opened = await camera.open()
+  assert.ok(opened.ok)
+  assert.equal((await context.lifecycle.close()).ok, true)
+  expectError(await opened.value.capture(), 'lifecycle-failed')
+  expectError(await camera.open(), 'context-closed')
+  await opened.value.close()
+  assert.deepEqual(events, ['touch.start', 'touch.stop', 'start', 'stop', 'touch.start', 'close'])
+})
+
+test('using closes and unregisters an HTTP listener', async () => {
+  let listening = false
+  let closes = 0
+  resetModules({
+    'http-server-service': {
+      HttpServerService: class {
+        port = 8080
+        constructor() {
+          assert.equal(listening, false)
+          listening = true
+        }
+        close() {
+          closes++
+          listening = false
+        }
+      },
+    },
+  })
+  const context = createContext()
+  const prepared = context.connectivity.HttpServer.create({ routes: [] })
+  assert.ok(prepared.ok)
+  for (let i = 0; i < 2; i++) {
+    const opened = prepared.value.start()
+    assert.ok(opened.ok)
+    using listener = opened.value
+    assert.equal(listener.port, 8080)
+    assert.equal(listening, true)
+  }
+  assert.equal(listening, false)
+  assert.ok((await context.lifecycle.close()).ok)
+  assert.equal(closes, 2)
+})
+
+test('await using releases a conversation audio lease', async () => {
+  let leased = false
+  let closes = 0
+  const runtime = {
+    async acquire() {
+      assert.equal(leased, false)
+      leased = true
+      return {
+        setInputEnabled() {},
+        async close() {
+          leased = false
+        },
+      }
+    },
+  }
+  const provider = {
+    async open() {
+      return {
+        setInputEnabled() {},
+        async close() {
+          closes++
+          return { reason: 'aborted', remoteFinalization: 'not-required' }
+        },
+      }
+    },
+  }
+  resetModules({
+    'stackchan/voice': { CascadedConversation: { create: () => provider } },
+    'mod-conversation': { openModConversation },
+  })
+  const context = createContext(undefined, {
+    createVoiceRuntime: () => ({ microphone: { runtime }, speaker: { runtime } }),
+  })
+  const prepared = context.conversation.CascadedConversation.create({ provider: {} })
+  assert.ok(prepared.ok)
+  for (let i = 0; i < 2; i++) {
+    const opened = await prepared.value.start()
+    assert.ok(opened.ok)
+    await using _session = opened.value
+    assert.equal(leased, true)
+  }
+  assert.equal(leased, false)
+  assert.ok((await context.lifecycle.close()).ok)
+  assert.equal(closes, 2)
+})
+
+for (const mode of ['live', 'finite', 'web-radio', 'standalone-radio'] as const) {
+  test(`await using releases ${mode} playback`, async () => {
+    let playing = false
+    let stops = 0
+    const start = () => {
+      assert.equal(playing, false)
+      playing = true
+    }
+    const stop = async () => {
+      if (playing) stops++
+      playing = false
+    }
+    const media = {
+      stop,
+      async open() {
+        start()
+        return {
+          state: 'playing' as const,
+          progress: { position: 0, estimated: false, seekable: false },
+          done: Promise.resolve('stopped' as const),
+          setVolume() {},
+          async pause() {},
+          async resume() {},
+          async seek() {},
+          stop,
+        }
+      },
+    }
+    const webRadio = { state: 'playing' as const, start, setVolume() {}, stop }
+    const context = createContext(undefined, mode === 'standalone-radio' ? { webRadio } : { media })
+    const url = 'https://example.com/audio'
+    const options = { signal: context.audio.createCancelScope().signal }
+    for (let i = 0; i < 2; i++) {
+      const opened =
+        mode === 'live'
+          ? await required(context.audio.media).open({ mode, url }, options)
+          : mode === 'finite'
+            ? await required(context.audio.media).open({ mode, url }, options)
+            : await required(context.audio.webRadio).open({ url })
+      assert.ok(opened.ok)
+      await using session = opened.value
+      assert.equal(session.state, 'playing')
+      assert.equal(playing, true)
+    }
+    assert.equal(playing, false)
+    assert.ok((await context.lifecycle.close()).ok)
+    assert.equal(stops, 2)
+  })
 }
 
 function captureConversation<Provider>(resolveProvider: (provider: Provider) => unknown = (provider) => provider) {
@@ -417,6 +887,741 @@ for (const [method, path] of [
   })
 }
 
+function createButtonInput() {
+  const rawButton = {
+    pressed: false,
+    read() {
+      return Number(this.pressed)
+    },
+    onChanged() {},
+    emit(pressed: boolean) {
+      this.pressed = pressed
+      this.onChanged()
+    },
+  }
+  const input = new StackchanRuntimeInput({ button: { a: rawButton } })
+  const button = input.button?.a
+  assert.ok(button)
+  return { input, button, rawButton }
+}
+
+test('button registrations run in order and can be removed independently', () => {
+  const { button, rawButton } = createButtonInput()
+  const calls: string[] = []
+  const first = button.subscribe((event) => calls.push(`first:${event.kind}:${event.name}:${event.pressed}`))
+  const sibling = () => calls.push('sibling')
+  const second = button.subscribe(sibling)
+  button.subscribe(sibling)
+
+  rawButton.emit(true)
+  assert.deepEqual(calls, ['first:button:a:true', 'sibling', 'sibling'])
+
+  calls.length = 0
+  second()
+  second()
+  rawButton.emit(false)
+  assert.deepEqual(calls, ['first:button:a:false', 'sibling'])
+
+  calls.length = 0
+  first()
+  rawButton.emit(true)
+  assert.deepEqual(calls, ['sibling'])
+})
+
+test('button dispatch uses the registrations present when the event started', () => {
+  const { button, rawButton } = createButtonInput()
+  const calls: string[] = []
+  button.subscribe(() => {
+    calls.push('first')
+    unsubscribeSibling()
+  })
+  const unsubscribeSibling = button.subscribe(() => calls.push('sibling'))
+  button.subscribe(() => calls.push('last'))
+
+  rawButton.emit(true)
+  rawButton.emit(false)
+  assert.deepEqual(calls, ['first', 'sibling', 'last', 'first', 'last'])
+})
+
+test('closing input clears button registrations', () => {
+  const { input, button, rawButton } = createButtonInput()
+  let events = 0
+  const unsubscribe = button.subscribe(() => events++)
+  rawButton.emit(true)
+  assert.equal(events, 1)
+
+  input.close()
+  rawButton.emit(false)
+  unsubscribe()
+  button.subscribe(() => events++)
+  rawButton.emit(true)
+  assert.equal(events, 1)
+})
+
+test('using reports an HTTP listener close failure while close returns an Err', async () => {
+  let failClose = true
+  resetModules({
+    'http-server-service': {
+      HttpServerService: class {
+        port = 8080
+        close() {
+          if (failClose) throw new Error('HTTP close failed')
+        }
+      },
+    },
+  })
+  const context = createContext()
+  const prepared = context.connectivity.HttpServer.create({ routes: [] })
+  assert.ok(prepared.ok)
+  const opened = prepared.value.start()
+  assert.ok(opened.ok)
+  assert.throws(
+    () => {
+      using listener = opened.value
+      assert.equal(listener.port, 8080)
+    },
+    { message: /HTTP close failed/, code: 'lifecycle-failed' },
+  )
+  expectError(opened.value.close(), 'lifecycle-failed')
+  failClose = false
+  assert.ok((await context.lifecycle.close()).ok)
+})
+
+function scopedFixture() {
+  const events: string[] = []
+  const effects = new Set<unknown>()
+  const buttons = new Set<string>()
+  const actions = new Map<string, (value?: string) => void>()
+  const { rawButton } = createButtonInput()
+  resetModules({
+    'http-server-service': {
+      HttpServerService: class {
+        close() {
+          events.push('http')
+        }
+      },
+    },
+  })
+  const root = createContext(undefined, {
+    button: { a: rawButton },
+    ui: {
+      isFaceForeground: false,
+      showFace() {},
+      addDrawerButton: ({ key }) => buttons.add(key),
+      removeDrawerButton: (key) => {
+        buttons.delete(key)
+        events.push(key)
+      },
+      bindDrawerAction: (key, callback) => !!actions.set(key, callback),
+      unbindDrawerAction: (key) => actions.delete(key),
+      addEffect: (effect) => effects.add(effect),
+      removeEffect: (effect) => {
+        effects.delete(effect)
+        events.push('balloon')
+      },
+    },
+    camera: {
+      start() {},
+      stop() {
+        events.push('camera')
+      },
+      close() {},
+      async capture() {
+        return undefined
+      },
+    },
+  })
+  return { root, events, buttons, actions, effects, rawButton }
+}
+
+for (const mode of ['close', 'throw', 'reject'] as const) {
+  test(`scoped MOD cleans up acquired resources in LIFO order on ${mode}`, async () => {
+    const { root, events, buttons, actions, effects, rawButton } = scopedFixture()
+    let scoped!: StackchanContext
+    let presses = 0
+    const setup = (context: StackchanContext) => {
+      scoped = context
+      context.lifecycle.signal.addEventListener('abort', () => {
+        assert.equal(context.lifecycle.closed, true)
+        events.push('abort')
+      })
+      context.ui.drawer.addDrawerButton({
+        key: 'drawer',
+        label: 'Drawer',
+        callback: (value) => events.push(required(value)),
+      })
+      actions.get('drawer')?.('choice')
+      context.ui.showBalloon('Scoped')
+      required(context.input.button?.a).subscribe(() => presses++)
+      const prepared = context.connectivity.HttpServer.create({ routes: [] })
+      assert.ok(prepared.ok)
+      assert.ok(prepared.value.start().ok)
+      context.lifecycle.onClose(() => {
+        events.push('cleanup')
+      })
+      rawButton.emit(true)
+      if (mode === 'throw') throw new Error('setup failed')
+    }
+    const mod = defineMod({
+      setup(context) {
+        setup(context)
+        return required(context.camera)
+          .open()
+          .then((opened) => {
+            assert.ok(opened.ok)
+            if (mode === 'reject') throw new Error('setup failed')
+          })
+      },
+    })
+    const start = async () => mod.onContextCreated?.(root, { config: {} as never })
+    if (mode === 'close') {
+      await start()
+      assert.deepEqual([...buttons], ['drawer'])
+      assert.equal(effects.size, 1)
+      assert.equal(scoped.lifecycle.closed, false)
+      assert.equal(scoped.lifecycle.signal.aborted, false)
+      await mod.onClose?.()
+      await mod.onClose?.()
+    } else {
+      await assert.rejects(start, /setup failed/)
+    }
+    assert.equal(scoped.lifecycle.closed, true)
+    assert.equal(scoped.lifecycle.signal.aborted, true)
+    assert.equal(buttons.size, 0)
+    assert.equal(effects.size, 0)
+    rawButton.emit(false)
+    assert.equal(presses, 1)
+    assert.deepEqual(events, [
+      'choice',
+      'abort',
+      ...(mode === 'throw' ? [] : ['camera']),
+      'cleanup',
+      'http',
+      'balloon',
+      'drawer',
+    ])
+    assert.ok((await root.lifecycle.close()).ok)
+  })
+}
+
+test('scoped UI handles preserve newer drawers and balloons, and release an early removal once', async () => {
+  const { root, events, buttons, effects } = scopedFixture()
+  const first = root.createScopedContext()
+  const second = root.createScopedContext()
+  const oldButton = first.ui.drawer.addDrawerButton({ key: 'same', label: 'Old', callback() {} })
+  const oldBalloon = first.ui.showBalloon('Old')
+  second.ui.drawer.addDrawerButton({ key: 'same', label: 'New', callback() {} })
+  const balloon = second.ui.showBalloon('New')
+  const currentEffect = [...effects][0]
+  oldButton[Symbol.dispose]()
+  oldBalloon[Symbol.dispose]()
+  assert.ok((await first.lifecycle.close()).ok)
+  assert.deepEqual([...buttons], ['same'])
+  assert.deepEqual([...effects], [currentEffect])
+  balloon[Symbol.dispose]()
+  assert.ok((await second.lifecycle.close()).ok)
+  assert.deepEqual(events, ['balloon', 'same'])
+  assert.ok((await root.lifecycle.close()).ok)
+})
+
+test('closing the runtime closes child contexts before runtime callbacks', async () => {
+  const root = createContext()
+  const first = root.createScopedContext()
+  const events: string[] = []
+  first.lifecycle.onClose(() => {
+    events.push('child')
+  })
+  root.lifecycle.onClose(() => {
+    events.push('root')
+  })
+  assert.ok((await root.lifecycle.close()).ok)
+  assert.deepEqual(events, ['child', 'root'])
+})
+
+test('a scoped context logs through newline-terminated trace calls', async (t) => {
+  const original = globalThis.trace
+  const events: string[] = []
+  globalThis.trace = ((message: string) => {
+    events.push(message)
+  }) as typeof trace
+  t.after(() => {
+    globalThis.trace = original
+  })
+  const root = createContext()
+  const { log } = root.createScopedContext()
+  log.info('information')
+  log.warn('warning')
+  log.error('failure\n')
+  log.debug('details')
+  assert.deepEqual(events, ['information\n', '[warn] warning\n', '[error] failure\n', '[debug] details\n'])
+  await root.lifecycle.close()
+})
+
+test('Mini-App exit, create failure, and synchronous close release only the Mini-App resources', async (t) => {
+  const original = globalThis.trace
+  globalThis.trace = (() => {}) as typeof trace
+  t.after(() => {
+    globalThis.trace = original
+  })
+  const controller = new AppController()
+  controller.onCreate({ width: 320, height: 240, empty() {}, add() {} } as never, {} as never)
+  const { rawButton } = createButtonInput()
+  const root = createContext(undefined, { button: { a: rawButton }, ui: controller })
+  const parent = root.createScopedContext()
+  let parentPresses = 0
+  let miniPresses = 0
+  required(parent.input.button?.a).subscribe(() => parentPresses++)
+  for (const exit of ['normal', 'throw', 'sync'] as const) {
+    let mini!: StackchanContext
+    const owner = exit === 'normal' ? root : parent
+    const unregister = owner.ui.miniApps.register({
+      id: exit,
+      title: exit,
+      create(app) {
+        assert.ok(app.context)
+        mini = app.context
+        required(mini.input.button?.a).subscribe(() => miniPresses++)
+        rawButton.emit(true)
+        if (exit === 'throw') throw new Error('create failed')
+        if (exit === 'sync') {
+          app.close()
+          assert.ok(mini.lifecycle.closed)
+        }
+        return new TestContainer() as never
+      },
+    })
+    assert.equal(controller.launchMiniApp(exit), exit !== 'throw')
+    if (exit === 'normal') controller.exitMiniApp()
+    assert.ok(mini.lifecycle.closed)
+    assert.ok(mini.lifecycle.signal.aborted)
+    assert.ok((await mini.lifecycle.close()).ok)
+    rawButton.emit(false)
+    if (owner === root) unregister()
+  }
+  assert.equal(miniPresses, 3)
+  assert.equal(parentPresses, 6)
+  assert.equal(parent.lifecycle.closed, false)
+  assert.ok((await parent.lifecycle.close()).ok)
+  assert.equal(controller.launchMiniApp('throw'), false)
+  assert.equal(controller.launchMiniApp('sync'), false)
+  await root.lifecycle.close()
+})
+
+test('scope close stops a pending camera and drains earlier cleanups before permission settles', {
+  timeout: 1000,
+}, async () => {
+  const events: string[] = []
+  const { promise: starting, resolve: finishStart } = Promise.withResolvers<void>()
+  const root = createContext(undefined, {
+    camera: {
+      start: () => starting,
+      stop() {
+        events.push('stop')
+      },
+      close() {},
+      async capture() {
+        return undefined
+      },
+    },
+  })
+  const scope = root.createScopedContext()
+  scope.lifecycle.onClose(() => {
+    events.push('cleanup')
+  })
+  const opening = required(scope.camera).open()
+  await Promise.resolve()
+  try {
+    assert.ok((await scope.lifecycle.close()).ok)
+    expectError(await opening, 'context-closed')
+    assert.deepEqual(events, ['stop', 'cleanup'])
+  } finally {
+    finishStart()
+  }
+  assert.ok((await root.lifecycle.close()).ok)
+  assert.deepEqual(events, ['stop', 'cleanup'])
+})
+
+test('experimental archive mini-apps launch without access to the host context', async (t) => {
+  const original = globalThis.trace
+  globalThis.trace = (() => {}) as typeof trace
+  t.after(() => {
+    globalThis.trace = original
+  })
+  const controller = new AppController()
+  controller.onCreate({ width: 320, height: 240, empty() {}, add() {} } as never, {} as never)
+  const root = createContext(undefined, { ui: controller })
+  let received: StackchanContext | undefined
+  let cleaned = false
+  registerExperimentalMiniApps(
+    {
+      definitions: [
+        {
+          id: 'archive',
+          title: 'Archive',
+          create(app: MiniAppContext) {
+            received = app.context
+            app.scope.own(() => {
+              cleaned = true
+            })
+            return new TestContainer() as never
+          },
+        },
+      ],
+    },
+    root.ui.miniApps,
+  )
+  assert.equal(controller.launchMiniApp('archive'), true)
+  controller.exitMiniApp()
+  assert.equal(received, undefined)
+  assert.equal(cleaned, true)
+  await root.lifecycle.close()
+})
+
+test('mini-app replacement drains synchronous cleanup before creating the next app', async () => {
+  const controller = new AppController()
+  controller.onCreate({ width: 320, height: 240, empty() {}, add() {} } as never, {} as never)
+  const root = createContext(undefined, { ui: controller })
+  const parent = root.createScopedContext()
+  const events: string[] = []
+  parent.ui.miniApps.register({
+    id: 'first',
+    title: 'First',
+    create(app) {
+      assert.ok(app.context)
+      app.context.lifecycle.signal.addEventListener('abort', () => events.push('abort'))
+      app.scope.own(() => events.push('first cleanup'))
+      app.scope.own(() => events.push('second cleanup'))
+      return new TestContainer() as never
+    },
+  })
+  parent.ui.miniApps.register({
+    id: 'second',
+    title: 'Second',
+    create() {
+      events.push('create')
+      return new TestContainer() as never
+    },
+  })
+  assert.equal(controller.launchMiniApp('first'), true)
+  assert.equal(controller.launchMiniApp('second'), true)
+  assert.deepEqual(events, ['abort', 'second cleanup', 'first cleanup', 'create'])
+  await root.lifecycle.close()
+})
+
+test('conversation startup releases the audio lease when the scope closes before handoff', async () => {
+  let leased = false
+  let closes = 0
+  const runtime = {
+    async acquire() {
+      leased = true
+      return {
+        setInputEnabled() {},
+        async close() {
+          leased = false
+        },
+      }
+    },
+  }
+  const provider = {
+    async open() {
+      return {
+        setInputEnabled() {},
+        async close() {
+          closes++
+          return { reason: 'aborted', remoteFinalization: 'not-required' }
+        },
+      }
+    },
+  }
+  const root = createContext(undefined, {
+    createVoiceRuntime: () => ({ microphone: { runtime }, speaker: { runtime } }),
+  })
+  const scope = root.createScopedContext()
+  resetModules({
+    'stackchan/voice': { CascadedConversation: { create: () => provider } },
+    'mod-conversation': {
+      async openModConversation(...args: Parameters<typeof openModConversation>) {
+        const result = await openModConversation(...args)
+        assert.ok(result.ok)
+        assert.equal(leased, true)
+        void scope.lifecycle.close()
+        return result
+      },
+    },
+  })
+  const prepared = scope.conversation.CascadedConversation.create({ provider: {} })
+  assert.ok(prepared.ok)
+  expectError(await prepared.value.start(), 'context-closed')
+  assert.ok((await scope.lifecycle.close()).ok)
+  assert.equal(leased, false)
+  assert.equal(closes, 1)
+  await root.lifecycle.close()
+})
+
+test('settled media sessions detach from the scope while active sessions are closed', async () => {
+  const stopCalls: number[] = []
+  const playbacks = Array.from({ length: 3 }, () => Promise.withResolvers<'ended'>())
+  let next = 0
+  const root = createContext(undefined, {
+    media: {
+      async open() {
+        const index = next++
+        return {
+          state: 'playing' as const,
+          progress: { position: 0, estimated: false, seekable: false },
+          done: playbacks[index].promise,
+          setVolume() {},
+          async stop() {
+            stopCalls.push(index)
+          },
+        }
+      },
+      async stop() {},
+    },
+  })
+  const scope = root.createScopedContext()
+  for (const playback of playbacks) {
+    const opened = await required(scope.audio.media).open(
+      { mode: 'live', url: 'https://example.com/audio' },
+      {
+        signal: scope.lifecycle.signal,
+      },
+    )
+    assert.ok(opened.ok)
+    if (playback === playbacks[0]) {
+      playback.resolve('ended')
+      await opened.value.done
+    } else if (playback === playbacks[1]) {
+      playback.reject(new Error('playback failed'))
+      await assert.rejects(opened.value.done, /playback failed/)
+    }
+  }
+  assert.ok((await scope.lifecycle.close()).ok)
+  assert.deepEqual(stopCalls, [2])
+  await root.lifecycle.close()
+})
+
+test('scoped touch-panel close removes only its own callbacks', async () => {
+  const listeners = new Set<() => void>()
+  let hardwareCloses = 0
+  const panel = {
+    onEvent: undefined as (() => void) | undefined,
+    start() {},
+    close() {
+      hardwareCloses++
+      listeners.clear()
+      this.onEvent = undefined
+    },
+    subscribe(listener: () => void) {
+      listeners.add(listener)
+      return () => {
+        listeners.delete(listener)
+      }
+    },
+  }
+  const root = createContext(undefined, { touchPanel: panel })
+  const first = root.createScopedContext()
+  const second = root.createScopedContext()
+  const departing = required(first.input.touchPanel)
+  const replacement = required(second.input.touchPanel)
+  const events: string[] = []
+  const shared = () => events.push('onEvent')
+  departing.onEvent = shared
+  departing.subscribe(() => events.push('departing'))
+  replacement.onEvent = shared
+  replacement.subscribe(() => events.push('replacement'))
+
+  departing.close()
+  assert.ok((await first.lifecycle.close()).ok)
+  departing.close()
+  departing.onEvent = () => events.push('stale assignment')
+  panel.onEvent?.()
+  for (const listener of listeners) listener()
+  assert.deepEqual(events, ['onEvent', 'replacement'])
+  assert.equal(hardwareCloses, 0)
+
+  assert.ok((await second.lifecycle.close()).ok)
+  assert.equal(panel.onEvent, undefined)
+  assert.equal(listeners.size, 0)
+  await root.lifecycle.close()
+})
+
+test('scoped input delivery stops as soon as close begins', async () => {
+  const { rawButton } = createButtonInput()
+  const panelListeners = new Set<() => void>()
+  const root = createContext(undefined, {
+    button: { a: rawButton },
+    touchPanel: {
+      start() {},
+      close() {},
+      subscribe(listener: () => void) {
+        panelListeners.add(listener)
+        return () => panelListeners.delete(listener)
+      },
+    },
+  })
+  const scope = root.createScopedContext()
+  const events: string[] = []
+  const parentButton = root.input.button?.a
+  const parentPanel = root.input.touchPanel
+  assert.ok(parentButton && parentPanel)
+  parentButton.subscribe(() => events.push('parent button'))
+  parentPanel.subscribe(() => events.push('parent touch'))
+  const scopedButton = scope.input.button?.a
+  const scopedPanel = scope.input.touchPanel
+  assert.ok(scopedButton && scopedPanel)
+  let unsubscribe = () => {}
+  scopedButton.subscribe(() => {
+    events.push('scope first')
+    unsubscribe()
+  })
+  unsubscribe = scopedButton.subscribe(() => events.push('scope second'))
+  scopedPanel.subscribe(() => events.push('scope touch'))
+  const emit = (pressed: boolean) => {
+    rawButton.emit(pressed)
+    for (const listener of [...panelListeners]) listener()
+  }
+  emit(true)
+  assert.deepEqual(events.splice(0), ['parent button', 'scope first', 'scope second', 'parent touch', 'scope touch'])
+
+  const drain = Promise.withResolvers<void>()
+  scope.lifecycle.onClose(() => drain.promise)
+  const closing = scope.lifecycle.close()
+  emit(false)
+  assert.deepEqual(events, ['parent button', 'parent touch'])
+  drain.resolve()
+  assert.ok((await closing).ok)
+  await root.lifecycle.close()
+})
+
+test('scoped motion rejects work during cleanup and cannot disable a replacement torque lease', async () => {
+  const torque: boolean[] = []
+  const rotations: unknown[] = []
+  let poseReads = 0
+  const context = createContext(undefined, {
+    driver: {
+      setTorque(enabled: boolean, done?: () => void) {
+        torque.push(enabled)
+        done?.()
+      },
+      applyRotation(rotation: unknown, _time?: number, done?: () => void) {
+        rotations.push(rotation)
+        done?.()
+      },
+      getRotation(done: (result: { success: false }) => void) {
+        poseReads++
+        done({ success: false })
+      },
+    },
+  })
+  const scope = context.createScopedContext()
+  const drain = Promise.withResolvers<void>()
+  scope.lifecycle.onClose(() => drain.promise)
+  const closing = scope.lifecycle.close()
+  expectError(await scope.motion.setPose(leasePose), 'context-closed')
+  expectError(await scope.motion.setTorque(true), 'context-closed')
+  expectError(await scope.motion.withTemporaryTorque(() => assert.fail('unexpected motion')), 'context-closed')
+  scope.motion.lookAt({ x: 1, y: 0, z: 0 })
+  assert.equal(poseReads, 0)
+  context.motion.lookAt({ x: 1, y: 0, z: 0 })
+  assert.equal(poseReads, 1)
+  scope.motion.lookAway()
+  TestTimer.advance(100)
+  assert.equal(poseReads, 2)
+  expectError(await scope.motion.setTorque(false), 'context-closed')
+  assert.deepEqual(rotations, [])
+  assert.deepEqual(torque, [])
+  drain.resolve()
+  assert.ok((await closing).ok)
+  const replacement = context.createScopedContext()
+  const acquired = await replacement.motion.acquireTorque()
+  assert.ok(acquired.ok)
+  expectError(await scope.motion.setTorque(false), 'context-closed')
+  assert.deepEqual(torque, [true])
+  assert.ok((await replacement.lifecycle.close()).ok)
+  assert.deepEqual(torque, [true, false])
+  await context.lifecycle.close()
+})
+
+for (const replacement of ['mini-app', 'main screen'] as const) {
+  test(`asynchronous mini-app cleanup cannot close its replacement ${replacement}`, async () => {
+    const controller = new AppController()
+    controller.onCreate({ width: 320, height: 240, empty() {}, add() {} } as never, {} as never)
+    const root = createContext(undefined, { ui: controller })
+    const parent = root.createScopedContext()
+    const drain = Promise.withResolvers<void>()
+    let departing!: StackchanContext
+    let replacementClosed = false
+    parent.ui.miniApps.register({
+      id: 'departing',
+      title: 'Departing',
+      create(app) {
+        assert.ok(app.context)
+        departing = app.context
+        app.scope.own(async () => {
+          await drain.promise
+          departing.ui.showFace()
+        })
+        return new TestContainer() as never
+      },
+    })
+    parent.ui.miniApps.register({
+      id: 'replacement',
+      title: 'Replacement',
+      create(app) {
+        app.scope.own(() => {
+          replacementClosed = true
+        })
+        return new TestContainer() as never
+      },
+    })
+    assert.equal(controller.launchMiniApp('departing'), true)
+    if (replacement === 'mini-app') assert.equal(controller.launchMiniApp('replacement'), true)
+    else
+      controller.setMain(new TestContainer() as never, () => {
+        replacementClosed = true
+      })
+    drain.resolve()
+    assert.ok((await departing.lifecycle.close()).ok)
+    assert.equal(replacementClosed, false)
+    await root.lifecycle.close()
+    assert.equal(replacementClosed, true)
+  })
+}
+
+test('root shutdown cancels a camera start pending in a child scope', async () => {
+  const started = Promise.withResolvers<void>()
+  const permission = Promise.withResolvers<void>()
+  let stops = 0
+  const root = createContext(undefined, {
+    camera: {
+      start() {
+        started.resolve()
+        return permission.promise
+      },
+      stop() {
+        stops++
+      },
+      async capture() {
+        return undefined
+      },
+    },
+  })
+  const scope = root.createScopedContext()
+  assert.ok(scope.camera)
+  const opening = scope.camera.open()
+  await started.promise
+  const closing = root.lifecycle.close()
+  try {
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    assert.equal(stops, 1)
+    assert.ok((await closing).ok)
+    expectError(await opening, 'context-closed')
+  } finally {
+    permission.resolve()
+  }
+})
+
 test('context close aborts a conversation startup awaited by MOD cleanup', { timeout: 1000 }, async () => {
   const entered = Promise.withResolvers<void>()
   let aborted = false
@@ -437,7 +1642,7 @@ test('context close aborts a conversation startup awaited by MOD cleanup', { tim
   })
   let startup: Promise<{ ok: boolean; error?: { code: string } }>
   let cleaned = false
-  const context = createContext({
+  const context = createContext(undefined, undefined, {
     runtime: {
       async acquire() {
         return { close() {} }
@@ -483,7 +1688,7 @@ test('context close reports a failed automatic conversation close', async () => 
     },
     'mod-conversation': { openModConversation },
   })
-  const context = createContext({
+  const context = createContext(undefined, undefined, {
     runtime: {
       async acquire() {
         return {
@@ -527,7 +1732,7 @@ for (const lateCloseFails of [false, true]) {
       },
       'mod-conversation': { openModConversation },
     })
-    const context = createContext({
+    const context = createContext(undefined, undefined, {
       runtime: {
         async acquire() {
           return {
@@ -544,7 +1749,7 @@ for (const lateCloseFails of [false, true]) {
     const started = await prepared.value.start()
     assert.ok(started.ok)
     const closing = started.value.close()
-    timer.advance(5)
+    TestTimer.advance(5)
     const timedOut = await closing
     expectError(timedOut, 'conversation-failed')
     assert.match(timedOut.error.message, /conversation cleanup timed out/)
@@ -588,20 +1793,21 @@ for (const lateCloseFails of [false, true]) {
       'mod-conversation': { openModConversation },
     })
     let startup: Promise<{ ok: boolean; error?: { code: string } }>
-    const context = createContext({
+    const context = createContext(undefined, undefined, {
       runtime: {
         async acquire() {
           return { close: () => calls.push('lease') }
         },
       },
       params: {
-        camera: { stop: () => calls.push('camera') },
+        camera: { start() {}, stop: () => calls.push('camera') },
         touch: { close: () => calls.push('input') },
         microphone: { stop: () => calls.push('audio') },
         led: { test: { off: () => calls.push('lighting') } },
       },
       closeHandlers: [async () => expectError(await startup, 'context-closed')],
     })
+    assert.ok((await context.camera?.open())?.ok)
     const prepared = context.conversation.CascadedConversation.create({ provider: {}, shutdownTimeoutMs: 5 })
     assert.ok(prepared.ok)
     startup = prepared.value.start()
@@ -611,7 +1817,7 @@ for (const lateCloseFails of [false, true]) {
     assert.equal(signal?.aborted, true)
     assert.deepEqual(calls, [])
 
-    timer.advance(5)
+    TestTimer.advance(5)
     const result = await closing
     expectError(result, 'lifecycle-failed')
     assert.match(result.error.message, /conversation cleanup timed out/)

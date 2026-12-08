@@ -612,17 +612,26 @@ test('camera-preview-feature clears the pending restore timer when its screen is
   const installed = installCameraPreviewFeature(
     {
       camera: {
-        available: true,
-        async start() {},
-        async capture() {
+        async open() {
           return {
-            close() {
-              frameClosed = true
+            ok: true,
+            value: {
+              async capture() {
+                return {
+                  ok: true,
+                  value: {
+                    close() {
+                      frameClosed = true
+                    },
+                  },
+                }
+              },
+              async close() {
+                stopCount += 1
+                return { ok: true, value: undefined }
+              },
             },
           }
-        },
-        stop() {
-          stopCount += 1
         },
       },
       captureImageType: 'rgb565le',

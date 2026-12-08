@@ -74,6 +74,7 @@ export type LocalPeerSession = {
   broadcast(type: string, payload: JsonValue): Promise<LocalPeerBroadcastReceipt>
   subscribe(type: string | '*', handler: (message: LocalPeerMessage) => void): () => void
   close(): void
+  [Symbol.dispose](): void
 }
 
 export type LocalPeerCapability = {

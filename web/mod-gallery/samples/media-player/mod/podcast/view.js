@@ -419,14 +419,12 @@ export function createPodcastView(controller, context, i18n, radio = false) {
       }
     }
   })
-  return {
-    content: root,
-    dispose() {
-      if (closed) return
-      closed = true
-      unsubscribe()
-    },
-  }
+  context.scope.own(() => {
+    if (closed) return
+    closed = true
+    unsubscribe()
+  })
+  return root
 }
 
 export function createRadioView(controller, context, i18n) {

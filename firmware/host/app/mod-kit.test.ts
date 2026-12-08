@@ -2,15 +2,16 @@ import assert from 'node:assert/strict'
 import { dirname, resolve } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import type { StackchanContext } from '../modules/testing/fakes/capabilities.js'
-import { writeAliasPackage } from '../modules/testing/node-alias-package.js'
+import { writeAliasPackage, writeAliasPackageSubpath } from '../modules/testing/node-alias-package.js'
 import { err, ok } from '../modules/util/result.js'
+import type { StackchanContext } from './capabilities.js'
 
 type ModKitModule = typeof import('./mod-kit.js')
 
 function installAliases(): void {
   const hostRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-  writeAliasPackage(hostRoot, 'owned-resources', resolve(hostRoot, 'app/owned-resources.js'))
+  writeAliasPackageSubpath(hostRoot, 'stackchan', 'voice/scope', resolve(hostRoot, 'modules/voice/scope.js'))
+  writeAliasPackage(hostRoot, 'context-scope', resolve(hostRoot, 'app/context-scope.js'))
   writeAliasPackage(hostRoot, 'stackchan-result', resolve(hostRoot, 'modules/util/result.js'))
 }
 
@@ -20,11 +21,11 @@ test('defineMod runs registered cleanups in LIFO order on onClose and is idempot
   const events: string[] = []
 
   const mod = defineMod({
-    setup(_context, _option, scope) {
-      scope.own(() => {
+    setup(context) {
+      context.lifecycle.onClose(() => {
         events.push('first')
       })
-      scope.own(async () => {
+      context.lifecycle.onClose(async () => {
         await Promise.resolve()
         events.push('second')
       })
@@ -39,16 +40,16 @@ test('defineMod runs registered cleanups in LIFO order on onClose and is idempot
   assert.deepEqual(events, ['second', 'first'])
 })
 
-test('defineMod runs re-entrantly registered scope.own cleanups during normal onClose and synchronous rollback', async () => {
+test('defineMod runs re-entrantly registered lifecycle cleanups during normal onClose and synchronous rollback', async () => {
   installAliases()
   const { defineMod } = (await import('./mod-kit.js')) as ModKitModule
   const closeEvents: string[] = []
 
   const mod = defineMod({
-    setup(_context, _option, scope) {
-      scope.own(() => {
+    setup(context) {
+      context.lifecycle.onClose(() => {
         closeEvents.push('outer')
-        scope.own(() => {
+        context.lifecycle.onClose(() => {
           closeEvents.push('inner')
         })
       })
@@ -61,10 +62,10 @@ test('defineMod runs re-entrantly registered scope.own cleanups during normal on
 
   const rollbackEvents: string[] = []
   const failingMod = defineMod({
-    setup(_context, _option, scope) {
-      scope.own(() => {
+    setup(context) {
+      context.lifecycle.onClose(() => {
         rollbackEvents.push('outer-rollback')
-        scope.own(() => {
+        context.lifecycle.onClose(() => {
           rollbackEvents.push('inner-rollback')
         })
       })
@@ -82,8 +83,8 @@ test('defineMod rolls back already-owned resources synchronously if setup throws
   const events: string[] = []
 
   const mod = defineMod({
-    setup(_context, _option, scope) {
-      scope.own(() => {
+    setup(context) {
+      context.lifecycle.onClose(() => {
         events.push('cleaned')
       })
       throw new Error('setup failed')
@@ -100,8 +101,8 @@ test('defineMod rolls back already-owned resources if async setup rejects', asyn
   const events: string[] = []
 
   const mod = defineMod({
-    async setup(_context, _option, scope) {
-      scope.own(async () => {
+    async setup(context) {
+      context.lifecycle.onClose(async () => {
         await Promise.resolve()
         events.push('async-cleaned')
       })
@@ -163,10 +164,10 @@ test('composeFeatures and defineMod complete synchronously when all features are
   const ran: string[] = []
 
   const mod = defineMod({
-    setup(_context, _option, scope) {
+    setup(context) {
       return composeFeatures(
         undefined,
-        scope,
+        { own: context.lifecycle.onClose },
         [
           () => {
             ran.push('first')
@@ -197,8 +198,8 @@ test('concurrent defineMod onClose callers both wait for cleanup and observe its
   })
   let cleanupCalls = 0
   const mod = defineMod({
-    setup(_context, _option, scope) {
-      scope.own(() => {
+    setup(context) {
+      context.lifecycle.onClose(() => {
         cleanupCalls += 1
         return pendingCleanup
       })

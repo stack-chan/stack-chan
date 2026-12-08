@@ -12,15 +12,18 @@ transport未指定時はESP-NOWを優先し、ESP-NOWを組み込まない`esp32
 const localPeer = context.connectivity.localPeer;
 if (!localPeer) throw new Error("この機種ではローカル通信を利用できません");
 
-const session = await localPeer.open({
+const opened = await localPeer.open({
   service: "com.example.my-mod",
   displayName: "living-room",
   transport: "espnow", // または 'ble'。省略可能
-});
+})
+if (!opened.ok) throw new Error(opened.error.message)
+const session = opened.value;
 ```
 
 `service` が異なるセッションは互いのメッセージを受信しません。
 同時に開けるセッションは1つです。
+指定した通信方式を機種がサポートしていない場合、`open()`は`error.code`が`unsupported`の結果を返します。
 セッションは `session.close()` または `context.lifecycle.close()` で解放されます。
 
 ## 発見と個別送信
@@ -74,11 +77,13 @@ Web Bluetooth対応のPCまたはスマートフォンから接続してくだ�
 import BLELocalPeerCapability from "./ble-local-peer.mjs";
 
 const localPeer = new BLELocalPeerCapability();
-const session = await localPeer.open({
+const opened = await localPeer.open({
   transport: "ble",
   service: "com.example.my-mod",
   displayName: "browser",
-});
+})
+if (!opened.ok) throw new Error(opened.error.message)
+const session = opened.value;
 const [stackchan] = await session.discover();
 await session.send(stackchan.id, "pose.changed", { pan: 0.2, tilt: -0.1 });
 ```

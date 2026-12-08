@@ -1,6 +1,6 @@
 # Build a voice conversation
 
-> For external MODs using the host API 8 npm tool, start with the [MOD guide](../tools/mod-cli/GUIDE.ja.md). The direct voice imports below describe the repository-level examples, not the npm MOD API.
+> For external MODs using the host API 9 npm tool, start with the [MOD guide](../tools/mod-cli/GUIDE.ja.md). The direct voice imports below describe the repository-level examples, not the npm MOD API.
 
 Start with [minimal_voice](../mods/examples/minimal_voice/README.md). It imports the public API, constructs a conversation, sends two requests in order, waits for both spoken responses, and releases audio. It uses no UI, camera, or registered tools. Building and offline testing do not call a provider; intentionally running the MOD does.
 
@@ -123,18 +123,20 @@ For camera questions, add the separate Vision facade with the same LLM:
 import { adaptRobotCamera, Vision } from 'stackchan/ai'
 import { VoiceScope } from 'stackchan/voice'
 
-const vision = Vision.create({ camera: adaptRobotCamera(robot.camera), llm })
-const scope = VoiceScope.create()
-try {
-  const observation = await vision.observe({ question: 'What is in front of me?' }, scope)
-  trace(`${observation.text}\n`)
-} finally {
-  scope.abort()
-  scope.dispose()
+if (robot.camera && llm.capabilities.image) {
+  const vision = Vision.create({ camera: adaptRobotCamera(robot.camera), llm })
+  const scope = VoiceScope.create()
+  try {
+    const observation = await vision.observe({ question: 'What is in front of me?' }, scope)
+    trace(`${observation.text}\n`)
+  } finally {
+    scope.abort()
+    scope.dispose()
+  }
 }
 ```
 
-Check camera availability and `llm.capabilities.image` first. This extension needs a named `llm` variable from the construction step. A `Scope` carries cancellation, not device ownership; abort it when its task is no longer wanted and dispose its parent subscription after completion.
+This extension needs a named `llm` variable from the construction step. A `Scope` carries cancellation, not device ownership; abort it when its task is no longer wanted and dispose its parent subscription after completion.
 
 ## Provider authors and future extensions
 

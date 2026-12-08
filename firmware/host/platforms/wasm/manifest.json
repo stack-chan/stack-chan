@@ -43,6 +43,7 @@
       "../../app/runtime-ui",
       "../../app/owned-resources",
       "../../app/mod-kit",
+      "../../app/context-scope",
       "../../app/mod-conversation",
       "../../app/mod-host-api",
       "../../app/realtime-qos"

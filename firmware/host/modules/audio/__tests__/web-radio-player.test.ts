@@ -486,9 +486,19 @@ for (const cancel of [false, true]) {
       new URL('../../../../../mods/examples/podcast/controller.js', import.meta.url).href
     )
     const media = new MediaPlayer(speaker)
+    const modMedia = {
+      async open(source: Parameters<typeof media.open>[0], options: Parameters<typeof media.open>[1]) {
+        try {
+          const session = await media.open(source as never, options)
+          return { ok: true as const, value: session }
+        } catch (cause) {
+          return { ok: false as const, error: { code: 'audio-failed' as const, message: String(cause) } }
+        }
+      },
+    }
     const controller = new PodcastController(
       {
-        audio: { media },
+        audio: { media: modMedia },
         ui: { application: { distribute() {} }, setFaceMotionEnabled() {} },
       },
       [{ title: 'Show', url: 'https://show.test' }],

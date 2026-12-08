@@ -28,7 +28,11 @@ test('standalone MOD selects its build and dependent test suites', () => {
 })
 
 test('shared API, unknown paths and removed MODs select full checks', () => {
-  for (const path of ['firmware/host/app/runtime-context.ts', 'unknown/path', 'firmware/mods/examples/deleted/mod.ts']) {
+  for (const path of [
+    'firmware/host/app/runtime-context.ts',
+    'unknown/path',
+    'firmware/mods/examples/deleted/mod.ts',
+  ]) {
     const selected = names([path])
     for (const name of ['xs', 'smoke', 'wasm', 'release']) assert.ok(selected.includes(name))
   }
@@ -37,9 +41,9 @@ test('shared API, unknown paths and removed MODs select full checks', () => {
 
 test('parses exact Git pre-push ref updates, excluding tag pushes and branch deletions', () => {
   const input = [
-    'refs/heads/topic ' + local + ' refs/heads/topic ' + remote,
-    '(delete) ' + zero + ' refs/heads/old ' + remote,
-    'refs/tags/v1 ' + local + ' refs/tags/v1 ' + zero,
+    `refs/heads/topic ${local} refs/heads/topic ${remote}`,
+    `(delete) ${zero} refs/heads/old ${remote}`,
+    `refs/tags/v1 ${local} refs/tags/v1 ${zero}`,
   ].join('\n')
   assert.deepEqual(parsePushUpdates(input), [
     { localRef: 'refs/heads/topic', local, remoteRef: 'refs/heads/topic', remote },
@@ -63,4 +67,26 @@ test('new branches and unavailable remote objects fall back to full checks', () 
     }),
     { paths: [], full: true },
   )
+})
+
+test('gallery staging follows fresh editor tools, WASM and web build in full and standalone MOD plans', () => {
+  const plans = [
+    planChecks([], { full: true }),
+    planChecks(['firmware/mods/examples/pose_sync/mod.ts'], { hasManifest: () => true }),
+  ]
+  for (const plan of plans) {
+    const commands = plan.flatMap(({ commands }) => commands.map((command) => command.join(' ')))
+    const ordered = [
+      'npm run build:editor-tools',
+      'npm run build:wasm',
+      'npm --prefix ../web run build',
+      'node scripts/build-gallery-mods.mjs',
+    ]
+    let previous = -1
+    for (const command of ordered) {
+      const index = commands.indexOf(command)
+      assert.ok(index > previous, `Expected ${command} after its prerequisites`)
+      previous = index
+    }
+  }
 })

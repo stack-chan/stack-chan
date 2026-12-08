@@ -30,10 +30,11 @@ const checks = {
   web: [web('typecheck'), web('test'), web('check:editor-artifacts'), web('build')],
   wasm: [npm('build:wasm')],
   visual: [web('test:visual'), web('test:i18n-visual')],
-  release: [npm('setup:webrtc'), ...releases.map((target) => npm('build:release:' + target))],
-  gallery: [npm('build:editor-tools'), ['node', 'scripts/build-gallery-mods.mjs']],
+  release: [npm('setup:webrtc'), ...releases.map((target) => npm(`build:release:${target}`))],
+  editor: [npm('build:editor-tools')],
+  gallery: [['node', 'scripts/build-gallery-mods.mjs']],
 }
-const sdkChecks = new Set(['manifest', 'xs', 'package', 'smoke', 'render', 'wasm', 'release', 'gallery', 'mod'])
+const sdkChecks = new Set(['manifest', 'xs', 'package', 'smoke', 'render', 'wasm', 'release', 'editor', 'gallery', 'mod'])
 const fullChecks = Object.keys(checks)
 
 export function parsePushUpdates(input) {
@@ -44,7 +45,7 @@ export function parsePushUpdates(input) {
       const fields = line.trim().split(/\s+/)
       const [localRef, local, remoteRef, remote] = fields
       if (fields.length !== 4 || !oid.test(local) || !oid.test(remote)) {
-        throw new Error('Invalid pre-push ref update: ' + line)
+        throw new Error(`Invalid pre-push ref update: ${line}`)
       }
       return { localRef, local, remoteRef, remote }
     })
@@ -77,7 +78,7 @@ export function planChecks(paths, { full = false, hasManifest = () => false } = 
     }
     const match = /^firmware\/mods\/examples\/([^/]+)\//.exec(path)
     if (match && !path.includes('/vendor/') && hasManifest(match[1])) {
-      add('biome', 'fast', 'manifest', 'xs', 'package', 'web', 'gallery')
+      add('biome', 'fast', 'manifest', 'xs', 'package', 'editor', 'wasm', 'web', 'gallery')
       mods.add(match[1])
       // Avatar DSL changes also affect host rendering and the native engine.
       if (match[1] === 'avatar-dsl') add(...fullChecks)
@@ -95,9 +96,10 @@ export function planChecks(paths, { full = false, hasManifest = () => false } = 
     'smoke',
     'render',
     'mod',
+    'editor',
     'wasm',
-    'gallery',
     'web',
+    'gallery',
     'visual',
     'release',
   ]
@@ -107,7 +109,7 @@ export function planChecks(paths, { full = false, hasManifest = () => false } = 
       name,
       commands:
         name === 'mod'
-          ? [...mods].sort().map((mod) => npm('mod:build', '--', 'mods/examples/' + mod + '/manifest.json'))
+          ? [...mods].sort().map((mod) => npm('mod:build', '--', `mods/examples/${mod}/manifest.json`))
           : checks[name],
     }))
 }
@@ -148,14 +150,14 @@ function ensureCleanHead(updates) {
 
 function runPlan(plan, { dryRun, local }) {
   for (const { name, commands } of plan) {
-    console.log('[preflight] ' + name)
+    console.log(`[preflight] ${name}`)
     for (const command of commands) {
-      console.log('  ' + command.join(' '))
+      console.log(`  ${command.join(' ')}`)
       if (dryRun) continue
       const env = { ...process.env }
       if (local) {
         for (const key of ['FILTER', 'SHARD_INDEX', 'SHARD_TOTAL']) {
-          delete env['STACKCHAN_MODULE_TEST_' + key]
+          delete env[`STACKCHAN_MODULE_TEST_${key}`]
         }
       }
       // CI already sources this environment; local WSL/Linux developers may not.
@@ -170,7 +172,7 @@ function runPlan(plan, { dryRun, local }) {
         : command
       const result = spawnSync(args[0], args.slice(1), { cwd: firmware, env, stdio: ['ignore', 'inherit', 'inherit'] })
       if (result.error) throw result.error
-      if (result.status !== 0) throw new Error(name + ' failed (' + (result.signal ?? result.status) + ')')
+      if (result.status !== 0) throw new Error(`${name} failed (${result.signal ?? result.status})`)
     }
   }
 }
@@ -180,7 +182,8 @@ function main() {
   const dryRun = args.includes('--dry-run')
   const mode = args.filter((arg) => arg !== '--dry-run')
   if (mode[0] === '--check' && mode.length === 2 && Object.hasOwn(checks, mode[1])) {
-    runPlan([{ name: mode[1], commands: checks[mode[1]] }], { dryRun, local: false })
+    const names = mode[1] === 'gallery' ? ['editor', 'wasm', 'web', 'gallery'] : [mode[1]]
+    runPlan(names.map((name) => ({ name, commands: checks[name] })), { dryRun, local: false })
     return
   }
   if (mode.length !== 1 || !['--hook', '--all'].includes(mode[0])) {
@@ -200,14 +203,14 @@ function main() {
     hasManifest: (mod) => existsSync(join(firmware, 'mods', 'examples', mod, 'manifest.json')),
   })
   runPlan(plan, { dryRun, local: true })
-  console.log('[preflight] ' + (plan.length === 0 ? 'No applicable checks' : 'Complete'))
+  console.log(`[preflight] ${plan.length === 0 ? 'No applicable checks' : 'Complete'}`)
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
     main()
   } catch (error) {
-    console.error('[preflight] ' + error.message)
+    console.error(`[preflight] ${error.message}`)
     process.exitCode = 1
   }
 }

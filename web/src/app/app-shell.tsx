@@ -1,9 +1,11 @@
 import { Languages, Menu, MonitorCog, Moon, Sun } from 'lucide-react'
 import { type ReactNode } from 'react'
 
+import { version as appVersion } from '../../package.json'
 import { useI18n } from '@/app/i18n-provider'
 import { GUIDE_NAVIGATION_ITEMS, TOOL_NAVIGATION_ITEMS, type NavigationId } from '@/app/navigation'
 import { useTheme } from '@/app/theme-provider'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
@@ -76,9 +78,14 @@ export function AppShell({ current, surfaceName, rootHref, children, headerActio
             <Menu aria-hidden="true" />
           </SheetTrigger>
           <SheetContent side="left" closeLabel={t('閉じる')} className="w-[min(23rem,calc(100vw-2rem))]">
-            <SheetHeader className="border-b">
+            <SheetHeader className="border-b pr-10">
               <SheetTitle>{t('Webツール')}</SheetTitle>
-              <SheetDescription>Stack-chan</SheetDescription>
+              <SheetDescription className="flex items-center gap-2">
+                <span>Stack-chan</span>{' '}
+                <Badge variant="secondary" className="font-mono text-[11px]" translate="no">
+                  {`v${appVersion}`}
+                </Badge>
+              </SheetDescription>
             </SheetHeader>
             <ScrollArea className="min-h-0 flex-1">
               <div className="space-y-7 p-4">

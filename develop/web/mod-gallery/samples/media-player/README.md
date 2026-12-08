@@ -6,15 +6,16 @@ PodcastのRSS、アート、一時停止・再開、シークは既存実装を�
 
 ## 設定とビルド
 
-リポジトリ内の `firmware/mods/examples/media_player/podcast/config.ts` で番組を、`firmware/mods/examples/media_player/web_radio/config.ts` で局を設定します。Galleryの `mod/` はこれらの公開ソースのコピーです。ビルドにはリポジトリのホスト用フォント・型定義とModdable SDK 10.1.1が必要です。
+リポジトリ内の `firmware/mods/examples/media_player/podcast/config.ts` で番組を、`firmware/mods/examples/media_player/web_radio/config.ts` で局を設定します。Webアプリのビルド時に、Galleryの `mod/` に公開するソースをこのディレクトリから生成します。ビルドにはリポジトリのホスト用フォント・型定義とModdable SDK 10.1.1が必要です。
 
 `firmware/` でビルドします。次のコマンドは実機へ書き込みません。
 
 ```sh
 npm run build:m5stackchan_cores3
 npm run mod:build -- mods/examples/media_player/manifest.json --mode=release
-node mods/examples/media_player/sync-gallery.mjs
 ```
+
+Galleryの配布用アーカイブを更新する場合は、ビルド後の `dist/bin/esp32/release/media_player/media_player.xsa` を `../web/mod-gallery/samples/media-player/media-player.xsa` にコピーします。
 
 この版のMODはホストAPI 9用です。ファームウェア版の末尾が`+stackchan.9`のホストを使い、MODも同じAPI向けにビルドしてください。
 

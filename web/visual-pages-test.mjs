@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { chromium } from 'playwright-core'
 
 import { resolveChromium, startPreview } from './test-preview-server.mjs'
@@ -170,6 +171,14 @@ try {
     '[data-mod-id="sample.stackchan-minigames"][data-mod-entrypoints="miniapp"][data-selected="true"]'
   )
   await selectedMiniGames.waitFor()
+  const minigamesSource = await selectedMiniGames.getByRole('link', { name: 'ソースを見る' }).getAttribute('href')
+  assert.ok(minigamesSource)
+  const sourceResponse = await page.request.get(minigamesSource)
+  assert.equal(sourceResponse.status(), 200)
+  assert.deepEqual(
+    await sourceResponse.body(),
+    readFileSync(new URL('../firmware/mods/examples/stackchan_minigames/miniapp.ts', import.meta.url))
+  )
   assert.equal(await selectedMiniGames.getByText('ミニアプリ', { exact: true }).count(), 1)
   assert.equal(await selectedMiniGames.getByRole('button', { name: 'シミュレーターで試す' }).count(), 0)
   assert.equal(await selectedMiniGames.getByRole('button', { name: '実機へ書き込む' }).count(), 0)

@@ -4,7 +4,8 @@ import { createHash } from 'node:crypto'
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath, URL } from 'node:url'
-import { defineConfig } from 'vite'
+import { defineConfig, type Plugin } from 'vite'
+import { gallerySourceFiles, stageGallerySamples } from './scripts/gallery-samples.mjs'
 
 const page = (path: string) => fileURLToPath(new URL(path, import.meta.url))
 
@@ -16,8 +17,34 @@ const wasmBuildId = () => {
   return hash.digest('hex').slice(0, 16)
 }
 
-const copyRuntimeAssets = () => ({
+const serveGallerySources = (): Plugin => ({
+  name: 'serve-stackchan-gallery-sources',
+  configureServer(server) {
+    server.middlewares.use('/mod-gallery/samples', (request, response, next) => {
+      if (request.method !== 'GET' && request.method !== 'HEAD') return next()
+      const source = gallerySourceFiles().get(new URL(request.url ?? '/', 'http://localhost').pathname.slice(1))
+      if (!source) return next()
+      let content: Buffer
+      try {
+        content = readFileSync(source)
+      } catch {
+        return next()
+      }
+      const contentType = source.endsWith('.json')
+        ? 'application/json'
+        : source.endsWith('.png')
+          ? 'image/png'
+          : 'text/plain; charset=utf-8'
+      response.setHeader('Content-Type', contentType)
+      response.setHeader('Content-Length', content.length)
+      response.end(request.method === 'HEAD' ? undefined : content)
+    })
+  },
+})
+
+const copyRuntimeAssets = (): Plugin => ({
   name: 'copy-stackchan-runtime-assets',
+  apply: 'build',
   closeBundle() {
     const copy = (source: string, target: string) => {
       if (!existsSync(source)) return
@@ -27,7 +54,7 @@ const copyRuntimeAssets = () => ({
     copy(page('./simulator/assets'), page('./dist/simulator/assets'))
     copy(page('./simulator/samples'), page('./dist/simulator/samples'))
     copy(page('./mod-gallery/catalog.json'), page('./dist/mod-gallery/catalog.json'))
-    copy(page('./mod-gallery/samples'), page('./dist/mod-gallery/samples'))
+    stageGallerySamples(page('./dist/mod-gallery/samples'))
     for (const name of readdirSync(page('./flash'))) {
       if (name.endsWith('.json')) copy(page(`./flash/${name}`), page(`./dist/flash/${name}`))
     }
@@ -43,7 +70,7 @@ export default defineConfig({
   define: {
     'import.meta.env.VITE_WASM_BUILD_ID': JSON.stringify(wasmBuildId()),
   },
-  plugins: [react(), tailwindcss(), copyRuntimeAssets()],
+  plugins: [react(), tailwindcss(), serveGallerySources(), copyRuntimeAssets()],
   server: { fs: { allow: [page('.'), page('../firmware/host/app/mod-host-api.js')] } },
   resolve: {
     alias: {

@@ -1,0 +1,14 @@
+{
+  "include": [
+    "$(MODDABLE)/examples/manifest_mod.json",
+    "../../../typings/mod/manifest-host-api.json",
+    "$(MODDABLE)/examples/manifest_typings.json"
+  ],
+  "modules": {
+    "*": ["./mod"],
+    "image-avatar-lite-packs": "./image-avatar-lite-packs"
+  },
+  "resources": {
+    "*": ["./assets/*"]
+  }
+}

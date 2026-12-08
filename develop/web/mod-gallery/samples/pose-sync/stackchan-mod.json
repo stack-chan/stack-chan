@@ -1,0 +1,18 @@
+{
+  "$schema": "https://stack-chan.github.io/stack-chan/web/schemas/stackchan-mod.schema.json",
+  "format": "tech.stackchan.mod",
+  "schemaVersion": 1,
+  "id": "tech.stackchan.samples.pose-sync",
+  "version": "1.0.0",
+  "type": "text",
+  "name": "Pose Sync",
+  "description": "ESP-NOWで2台のStack-chanの首の向きを同期します。ドロワーで送信側と受信側を選びます。Host API 9とESP-NOW対応ファームウェアが必要です。",
+  "author": "Stack-chan Community",
+  "license": "Apache-2.0",
+  "source": {
+    "path": "mod/manifest.json",
+    "entrypoint": "mod/mod.js"
+  },
+  "targets": ["m5stackchan-cores3"],
+  "capabilities": ["motion", "connectivity.localPeer", "ui.drawer"]
+}

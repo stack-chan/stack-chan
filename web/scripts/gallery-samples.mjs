@@ -17,7 +17,7 @@ export function gallerySourceFiles() {
   const add = (target, source, names) => {
     for (const name of names) files.set(`${target}/${name}`, join(examples, source, name))
   }
-  const runtimeSource = (name) => /\.(?:js|ts|json)$/.test(name) && !name.endsWith('.test.ts')
+  const runtimeSource = (name) => /\.(?:js|ts|json)$/.test(name) && !/\.test\./.test(name)
 
   for (const [sample, example] of [
     ['codex-voice', 'dock_bridge'],
@@ -26,6 +26,17 @@ export function gallerySourceFiles() {
   ]) {
     add(`${sample}/mod`, example, filesIn(example, runtimeSource))
   }
+
+  for (const [sample, example] of [
+    ['ai-conversation', 'ai_conversation'],
+    ['pose-sync', 'pose_sync'],
+    ['image-avatar-lite', 'image_avatar_lite'],
+  ]) {
+    const names = filesIn(example, (name) => name === 'manifest.json' || (name.endsWith('.js') && runtimeSource(name)))
+    add(`${sample}/mod`, example, names)
+  }
+  add('image-avatar-lite/mod/assets', 'image_avatar_lite/assets', filesIn('image_avatar_lite/assets'))
+  add('image-avatar-lite', 'image_avatar_lite', ['LICENSE-M5Core2ImageAvatarLite_AI.txt'])
 
   for (const folder of ['media_player', 'media_player/podcast', 'media_player/podcast/strings']) {
     add(`media-player/mod/${folder}`, folder, filesIn(folder, runtimeSource))

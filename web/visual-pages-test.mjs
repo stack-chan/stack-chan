@@ -184,6 +184,21 @@ try {
   assert.equal(await selectedMiniGames.getByRole('button', { name: '実機へ書き込む' }).count(), 0)
 
   await page.goto(`${baseUrl}/mod-gallery/`, { waitUntil: 'networkidle' })
+  await page.getByText('18件のアプリ', { exact: true }).waitFor()
+  assert.equal(await page.locator('[data-mod-id]').count(), 18)
+  for (const sample of ['ai-conversation', 'pose-sync', 'image-avatar-lite']) {
+    const card = page.locator(`[data-mod-id="tech.stackchan.samples.${sample}"]`)
+    await card.waitFor()
+    const source = await card.getByRole('link', { name: 'ソースを見る' }).getAttribute('href')
+    assert.ok(source, sample)
+    const response = await page.request.get(source)
+    assert.equal(response.status(), 200, sample)
+    assert.deepEqual(
+      await response.body(),
+      readFileSync(new URL(`../firmware/mods/examples/${sample.replaceAll('-', '_')}/mod.js`, import.meta.url)),
+      sample
+    )
+  }
   const blockProjectLink = page.getByRole('link', { name: 'ブロックで開く' }).first()
   const blockProjectUrl = new URL(await blockProjectLink.getAttribute('href'), page.url())
   assert.ok(blockProjectUrl.searchParams.has('project'), 'block Gallery links must carry their project source')

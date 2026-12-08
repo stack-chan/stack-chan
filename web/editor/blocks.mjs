@@ -16,6 +16,7 @@ export const VISUAL_RUNTIME_RESERVED_WORDS = Object.freeze([
   'randomBetween',
   'hexToRgb',
   'trace',
+  'requireCommand',
   'createVisualLoopGuard',
   'visualLoopGuard',
   'reportVisualError',
@@ -180,11 +181,11 @@ const HELPER_ON_HEAD_TOUCH = `function onHeadTouch(robot, gesture, handler) {
   }
 }`
 
-async function requireCommand(operation) {
+const HELPER_REQUIRE_COMMAND = `async function requireCommand(operation) {
   const result = await operation
   if (!result.ok) throw new Error(result.error.message)
   return result.value
-}
+}`
 
 /**
  * Wrap generated workspace code into a complete mod.js source.
@@ -198,7 +199,7 @@ export function assembleModSource(body) {
   if (/\bEmotion\s*\./.test(body)) imports.push("import { Emotion } from 'face-state'")
 
   const helpers = [HELPER_VISUAL_RUNTIME]
-  if (/\brequireCommand\s*\(/.test(body)) helpers.push(requireCommand.toString())
+  if (/\brequireCommand\s*\(/.test(body)) helpers.push(HELPER_REQUIRE_COMMAND)
   if (/\bhexToRgb\s*\(/.test(body)) helpers.push(HELPER_HEX_TO_RGB)
   if (/\bonButton\s*\(/.test(body)) helpers.push(HELPER_ON_BUTTON)
   if (/\bonImu\s*\(/.test(body)) helpers.push(HELPER_ON_IMU)

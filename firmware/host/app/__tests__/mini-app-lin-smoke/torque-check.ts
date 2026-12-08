@@ -1,5 +1,8 @@
+import type { BorrowedAudioBuffer } from 'audio-buffer'
 import type { MotionCompletion } from 'motion-controller'
 import { StackchanRuntimeContext } from 'runtime-context'
+
+type ContextParams = ConstructorParameters<typeof StackchanRuntimeContext>[0]
 
 function assert(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(`[MiniApp Lin Smoke] ${message}`)
@@ -72,6 +75,10 @@ export async function checkTorqueShutdown(exerciseFailures = false) {
   if (exerciseFailures) {
     await checkOperationFailures()
     await checkCanceledRestore()
+    await checkPendingTemporaryMotion(false)
+    await checkPendingTemporaryMotion(true)
+    await checkBusyBufferPlayback()
+    await checkUnformattableErrors()
   }
 }
 
@@ -115,6 +122,9 @@ async function checkOperationFailures() {
     async () => {
       throw undefined
     },
+    ...[undefined, 42, { ok: true }, { ok: false }].map(
+      (value) => (async () => value) as unknown as Parameters<typeof context.motion.withTemporaryTorque>[0],
+    ),
   ]) {
     calls.length = 0
     const result = await context.motion.withTemporaryTorque(move)
@@ -126,6 +136,125 @@ async function checkOperationFailures() {
   assert(speech.ok === false && speech.error.code === 'audio-failed', 'speech failure must remain an Err')
   assert(singing.ok === false && singing.error.code === 'audio-failed', 'singing failure must remain an Err')
   assert((await context.lifecycle.close()).ok, 'failed operations must not leave context ownership stuck')
+}
+
+function createTestContext(overrides: Partial<ContextParams>) {
+  return new StackchanRuntimeContext({
+    ui: { isFaceForeground: false, showFace() {} } as ContextParams['ui'],
+    speechPlayback: { stream() {} },
+    createVoiceRuntime() {
+      throw new Error('native voice runtime is unused')
+    },
+    driver: {
+      setTorque(_on, done) {
+        done?.()
+      },
+      applyRotation() {
+        throw new Error('no move expected')
+      },
+      getRotation() {
+        throw new Error('gaze is unused')
+      },
+    },
+    ...overrides,
+  })
+}
+
+async function checkPendingTemporaryMotion(rejectRelease: boolean) {
+  const calls: boolean[] = []
+  let release: MotionCompletion | undefined
+  const context = createTestContext({
+    driver: {
+      setTorque(on, done) {
+        calls.push(on)
+        if (on) done?.()
+        else release = done
+      },
+      applyRotation() {
+        throw new Error('no move expected')
+      },
+      getRotation() {
+        throw new Error('gaze is unused')
+      },
+    },
+  })
+  const callback = Promise.withResolvers<{ ok: true; value: undefined }>()
+  const motion = context.motion.withTemporaryTorque(() => callback.promise)
+  assert(calls.join() === 'true', 'temporary motion must have acquired torque before shutdown')
+  const closing = context.lifecycle.close()
+  let didClose = false
+  void closing.then(() => {
+    didClose = true
+  })
+  for (let turn = 0; turn < 16; turn++) await Promise.resolve()
+  assert(calls.join() === 'true,false' && release && !didClose, 'close must wait for temporary torque-off')
+  release(rejectRelease ? new Error('temporary torque-off rejected') : undefined)
+  const closed = await closing
+  if (rejectRelease) {
+    assert(closed.ok === false && closed.error.code === 'lifecycle-failed', 'failed temporary release must fail close')
+  } else {
+    assert(closed.ok, 'acknowledged temporary release must complete close')
+  }
+  const result = await motion
+  assert(result.ok === false && result.error.code === 'motion-failed', 'shutdown must settle the canceled motion')
+  callback.resolve({ ok: true, value: undefined })
+  await callback.promise
+  assert(calls.join() === 'true,false', 'late callback completion must not change torque')
+}
+
+async function checkBusyBufferPlayback() {
+  let lease: (() => void) | Promise<() => void> | undefined
+  let plays = 0
+  const context = createTestContext({
+    speaker: {
+      volume: 0.5,
+      async tone() {},
+      async play() {
+        plays++
+        return true
+      },
+    },
+    createVoiceRuntime(acquireExclusive) {
+      lease = acquireExclusive('conversation')
+      return {} as ReturnType<ContextParams['createVoiceRuntime']>
+    },
+  })
+  void context.audio.speaker
+  const release = await lease
+  assert(release, 'conversation must acquire audio')
+  const buffer = new ArrayBuffer(2) as BorrowedAudioBuffer
+  const busy = await context.audio.playAudio(buffer)
+  assert(busy.ok === false && busy.error.code === 'audio-busy', 'busy buffer playback must report audio-busy')
+  release()
+  assert((await context.audio.playAudio(buffer)).ok && plays === 1, 'playback must reach the speaker after release')
+  assert((await context.lifecycle.close()).ok, 'audio test context must close')
+}
+
+async function checkUnformattableErrors() {
+  const fail = () => {
+    throw Object.create(null)
+  }
+  const context = createTestContext({
+    closeHandlers: [fail],
+    remoteConversationSession: {
+      state: 'standby',
+      transportState: 'ready',
+      activationState: 'inactive',
+      activate: fail,
+      deactivate: fail,
+      requestStart: fail,
+      requestStop: fail,
+      subscribe: () => () => {},
+      subscribeTransport: () => () => {},
+    },
+  })
+  const remote = context.conversation.remoteSession
+  const started = remote?.requestStart()
+  assert(started?.ok === false && started.error.code === 'conversation-failed', 'remote throws must return an Err')
+  const closing = context.lifecycle.close()
+  const closed = await closing
+  assert(closed.ok === false && closed.error.code === 'lifecycle-failed', 'cleanup throws must resolve to an Err')
+  assert(context.lifecycle.close() === closing, 'close must cache the settled Result promise')
 }
 
 async function checkCanceledRestore() {

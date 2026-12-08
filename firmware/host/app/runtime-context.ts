@@ -55,7 +55,10 @@ function attempt<T>(operation: () => T, code: ModOperationError['code']): Result
   try {
     return ok(operation())
   } catch (cause) {
-    return err({ code, message: cause instanceof Error ? cause.message : String(cause) })
+    return err({
+      code,
+      message: cause instanceof Error ? cause.message : errorMessage(cause, 'conversation operation failed'),
+    })
   }
 }
 
@@ -520,7 +523,17 @@ export class StackchanRuntimeContext implements StackchanContext {
                         applied(err(motionError(cause)))
                       }
                     }),
-                ).then((result) => finish(result.ok === true ? undefined : new Error(result.error.message)), fail)
+                )
+                  .then((result) => {
+                    if (result?.ok === true && 'value' in result) {
+                      finish()
+                    } else if (result?.ok === false && typeof result.error?.message === 'string') {
+                      finish(new Error(result.error.message))
+                    } else {
+                      fail(new Error('Temporary motion callback must return a Result'))
+                    }
+                  })
+                  .catch(fail)
               } catch (cause) {
                 fail(cause)
               }
@@ -618,7 +631,7 @@ export class StackchanRuntimeContext implements StackchanContext {
             Promise.resolve().then(() => this.#close()),
             (cause) => ({
               code: 'lifecycle-failed',
-              message: cause instanceof Error ? cause.message : String(cause),
+              message: cause instanceof Error ? cause.message : errorMessage(cause, 'context shutdown failed'),
             }),
           )
         }
@@ -861,7 +874,7 @@ export class StackchanRuntimeContext implements StackchanContext {
       rememberCloseError(error)
     }
     try {
-      this.#motionController.close()
+      await waitForCompletion((done) => this.#motionController.close(done))
     } catch (error) {
       rememberCloseError(error)
     }

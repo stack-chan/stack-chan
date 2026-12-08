@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { Names, Workspace } from 'blockly'
+import { build } from 'vite'
 
 import {
   assembleModSource,
@@ -114,6 +117,32 @@ test('generated torque command surfaces a MOD-visible error result', async () =>
   const behavior = evaluateModule(assembleModSource(body))
   const motion = { setTorque: async () => ({ ok: false, error: { message: 'servo unavailable' } }) }
   await assert.rejects(behavior.onContextCreated({ motion }), /servo unavailable/)
+})
+
+test('production-minified generator exports a working command helper', async () => {
+  const bundle = await build({
+    configFile: false,
+    logLevel: 'silent',
+    build: {
+      write: false,
+      minify: true,
+      lib: { entry: fileURLToPath(new URL('./blocks.mjs', import.meta.url)), formats: ['es'] },
+    },
+  })
+  const { assembleModSource: assembleMinified } = await import(
+    `data:text/javascript;base64,${Buffer.from(bundle[0].output[0].code).toString('base64')}`
+  )
+  const behavior = evaluateModule(assembleMinified('await requireCommand(robot.motion.setTorque(true))'))
+  let torque
+  await behavior.onContextCreated({
+    motion: {
+      async setTorque(enabled) {
+        torque = enabled
+        return { ok: true, value: undefined }
+      },
+    },
+  })
+  assert.equal(torque, true)
 })
 
 test('singing blocks compile a typed score into tempo-exact koe notation', () => {
@@ -259,12 +288,23 @@ test('generator reserves every identifier injected into the visual runtime scope
     'createVisualRuntime',
     'createVisualLoopGuard',
     'reportVisualError',
+    'requireCommand',
     'onButton',
     'onImu',
     'onHeadTouch',
     'event',
   ]) {
     assert.equal(reserved.has(name), true, `${name} must be reserved`)
+  }
+  const workspace = new Workspace()
+  try {
+    const variables = workspace.getVariableMap()
+    const variable = variables.createVariable('requireCommand')
+    const names = new Names(reservedWords)
+    names.setVariableMap(variables)
+    assert.notEqual(names.getName(variable.getId(), Names.NameType.VARIABLE), 'requireCommand')
+  } finally {
+    workspace.dispose()
   }
 })
 

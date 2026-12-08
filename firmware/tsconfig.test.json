@@ -11,6 +11,10 @@
     "module": "NodeNext",
     "moduleResolution": "NodeNext",
     "paths": {
+      "find-hub-types": ["./typings/find-hub-types.d.ts"],
+      "find-hub-capability": ["./host/modules/connectivity/find-hub/find-hub-capability.ts"],
+      "find-hub/*": ["./host/modules/connectivity/find-hub/*.ts"],
+      "mod-host-api": ["./host/app/mod-host-api.d.ts"],
       "Resource": ["./host/modules/audio/__tests__/stackchan-voice-device/resource-stub.ts"],
       "stackchanvoice": ["./typings/stackchanvoice.d.ts"],
       "headers": ["./node_modules/@moddable/typings/web/headers.d.ts"],
@@ -43,6 +47,15 @@
       "capabilities": [
         "./host/modules/testing/fakes/capabilities.ts"
       ],
+      "drawer": ["./host/modules/ui/components/drawer/drawer.ts"],
+      "hands": ["./host/modules/ui/components/hands/hands.ts"],
+      "mini-app": ["./host/modules/ui/application/mini-app.ts"],
+      "stackchan/scene": ["./host/modules/scene/scene.ts"],
+      "piu/*": ["./node_modules/@moddable/typings/piu/*.d.ts"],
+      "ui-controls": ["./host/modules/ui/components/foundation/controls.ts"],
+      "ui-theme": ["./host/modules/ui/components/foundation/theme.ts"],
+      "face-skin": ["./host/modules/ui/state/face-skin.ts"],
+      "hand-sprites": ["./host/modules/ui/components/hands/hand-sprites.ts"],
       "crypt": [
         "./host/modules/connectivity/__tests__/fakes/crypt.ts"
       ],
@@ -139,6 +152,7 @@
       "settings-view": [
         "./host/app/__tests__/fakes/settings-view.ts"
       ],
+      "effects/emoticon-keys": ["./host/modules/ui/components/effects/emoticon-keys.ts"],
       "effects/speech-balloon": [
         "./host/app/__tests__/fakes/speech-balloon.ts"
       ],
@@ -229,6 +243,7 @@
       "boot-network-recovery": [
         "./host/app/boot-network-recovery.ts"
       ],
+      "context-scope": ["./host/app/context-scope.ts"],
       "app-behavior": [
         "./host/app/app-behavior.ts"
       ],

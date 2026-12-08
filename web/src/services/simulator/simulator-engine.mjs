@@ -1,3 +1,5 @@
+import { STACKCHAN_HOST_API_VERSION } from '../../../../firmware/host/app/mod-host-api.js'
+import { checkModHostApi } from '../../../editor/mod-host-api.mjs'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
@@ -488,6 +490,12 @@ class WasmView {
   async installSavedModArchive() {
     try {
       const installedMod = await this.modStorage.loadInstalledMod()
+      if (installedMod && !checkModHostApi(new Uint8Array(installedMod.bytes), STACKCHAN_HOST_API_VERSION).compatible) {
+        const error = `ホスト API ${STACKCHAN_HOST_API_VERSION} 用に MOD を再ビルドしてください`
+        const result = { status: 'error', error }
+        this.onModInstallStatus(result, installedMod)
+        return { pointer: undefined, result }
+      }
       const result = installModArchiveIntoWasm(this.mc, installedMod)
       console.log('[bridge] MOD archive install', result)
       this.onModInstallStatus(result, installedMod)
@@ -828,6 +836,9 @@ export class SimulatorEngine {
 
   async installMod(file) {
     const bytes = new Uint8Array(await file.arrayBuffer())
+    if (!checkModHostApi(bytes, STACKCHAN_HOST_API_VERSION).compatible) {
+      throw new Error(`ホスト API ${STACKCHAN_HOST_API_VERSION} 用に MOD を再ビルドしてください`)
+    }
     const installedMod = await this.modStorage.saveInstalledMod({ name: file.name, bytes })
     this.onModStatus({ status: 'restarting' }, installedMod)
     await this.wasmView.restart()

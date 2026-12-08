@@ -1,5 +1,5 @@
 import type { PreferenceConfig } from 'loadPreference'
-import type { StackchanContext } from 'capabilities'
+import type { StackchanContext } from './capabilities.js'
 
 export { runLaunchBehaviors } from 'app-launch'
 

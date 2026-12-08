@@ -9,6 +9,7 @@
     "$(MODULES)/data/crc/manifest.json",
     "../../modules/ui/manifest_wasm.json",
     "../../modules/audio/manifest_wasm.json",
+    "../../modules/scene/manifest.json",
     "../../modules/motion/manifest_wasm.json",
     "../../modules/camera/manifest_wasm.json",
     "../../modules/connectivity/manifest_wasm.json",
@@ -42,6 +43,9 @@
       "../../app/runtime-ui",
       "../../app/owned-resources",
       "../../app/mod-kit",
+      "../../app/context-scope",
+      "../../app/mod-conversation",
+      "../../app/mod-host-api",
       "../../app/realtime-qos"
     ],
     "startup-splash": "../../modules/ui/views/splash/splash-view",
@@ -57,6 +61,9 @@
     "app-default-behavior/features/emotion-control": "../../app/default-behavior/features/emotion-control",
     "app-default-behavior/features/hand-gesture": "../../app/default-behavior/features/hand-gesture",
     "app-default-behavior/features/camera-preview-feature": "../../app/default-behavior/features/camera-preview-feature",
+    "stackchan/voice": "../../modules/voice/index-classic",
+    "stackchan/voice/cascaded": "../../modules/voice/cascaded",
+    "stackchan/voice/pipeline": "../../modules/voice/pipeline",
     "stackchan/voice/audio-arbiter": "../../modules/voice/audio-arbiter",
     "embedded:system": "./system"
   },

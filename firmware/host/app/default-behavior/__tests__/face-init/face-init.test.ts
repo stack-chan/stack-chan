@@ -53,76 +53,57 @@ const robot = {
   audio: {
     say: (text: string) => {
       speechRequests.push(text)
-      return Promise.resolve({})
+      return Promise.resolve({ ok: true, value: text })
     },
-  },
-  drawer: {
-    addDrawerButton: (button: RegisteredButton) => {
-      buttons.push(button)
-    },
-    setDrawerButtonState: (key: string, active: boolean) => {
-      drawerStates.push([key, active])
-    },
+    tone: () =>
+      new Promise((resolve) => {
+        finishTone = () => resolve({ ok: true, value: undefined })
+      }),
   },
   ui: {
-    application: {
-      distribute: (event: string, payload: unknown) => {
-        events.push([event, payload])
-      },
+    drawer: {
+      addDrawerButton: (button: RegisteredButton) => buttons.push(button),
+      setDrawerButtonState: (key: string, active: boolean) => drawerStates.push([key, active]),
     },
-    addEffect: (effect: unknown) => {
-      effects.push(effect)
-    },
+    application: { distribute: (event: string, payload: unknown) => events.push([event, payload]) },
+    addEffect: (effect: unknown) => effects.push(effect),
     removeEffect: () => {},
-    setFace: (face: unknown) => {
-      faces.push(face)
-    },
-    setHandAnimation: (animation: string) => {
-      selectedHandAnimations.push(animation)
-    },
+    setFace: (face: unknown) => faces.push(face),
+    setHandAnimation: (animation: string) => selectedHandAnimations.push(animation),
     closeDrawer: () => {
       drawerCloseCount += 1
     },
-  },
-  led: {},
-  button: {
-    a: null,
-    b: null,
-    c: null,
-  },
-  camera: {
-    available: false,
-  },
-  touchPanel,
-  pose: {
-    body: {
-      position: { x: 0, y: 0, z: 0 },
-      rotation: { y: 0, p: 0, r: 0 },
+    showBalloon: (message: string) => balloonMessages.push(message),
+    hideBalloon: () => {
+      balloonHides += 1
     },
   },
-  lookAway: () => {},
-  lookAt: () => {},
-  setPose: () => (servoFailure ? Promise.reject(servoFailure) : Promise.resolve()),
-  setTorque: (enabled: boolean) => {
-    torqueRequests.push(enabled)
-    return servoFailure ? Promise.reject(servoFailure) : Promise.resolve()
+  lighting: { led: {} },
+  input: { button: { a: null, b: null, c: null }, touchPanel },
+  camera: { available: false },
+  motion: {
+    pose: {
+      body: {
+        position: { x: 0, y: 0, z: 0 },
+        rotation: { y: 0, p: 0, r: 0 },
+      },
+    },
+    lookAway: () => {},
+    lookAt: () => {},
+    setPose: () => Promise.resolve(servoResult()),
+    setTorque: (enabled: boolean) => {
+      torqueRequests.push(enabled)
+      return Promise.resolve(servoResult())
+    },
   },
-  tone: () =>
-    new Promise<void>((resolve) => {
-      finishTone = resolve
-    }),
-  showBalloon: (message: string) => {
-    balloonMessages.push(message)
+  face: {
+    setEmotion: (emotion: unknown) => emotions.push(emotion),
+    setColor: (key: string, r: number, g: number, b: number) => colors.push([key, r, g, b]),
   },
-  hideBalloon: () => {
-    balloonHides += 1
-  },
-  setEmotion: (emotion: unknown) => {
-    emotions.push(emotion)
-  },
-  setColor: (key: string, r: number, g: number, b: number) => {
-    colors.push([key, r, g, b])
-  },
+}
+
+function servoResult() {
+  return servoFailure ? { ok: false, error: { message: servoFailure.message } } : { ok: true, value: undefined }
 }
 
 if (!onContextCreated) {

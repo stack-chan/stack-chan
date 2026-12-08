@@ -50,7 +50,7 @@ describe('ModGalleryPage', () => {
     vi.mocked(loadGalleryCatalog).mockResolvedValue([textMod])
   })
 
-  it('uses the viewing entrypoint for the rendered source link', async () => {
+  it('offers source without install actions when no archive is published', async () => {
     render(
       <I18nProvider>
         <ModGalleryPage />
@@ -60,6 +60,9 @@ describe('ModGalleryPage', () => {
     const sourceLink = await screen.findByRole('link', { name: 'ソースを見る' })
     expect(sourceLink).toHaveAttribute('href', textMod.sourceViewUrl.href)
     expect(sourceLink).not.toHaveAttribute('href', textMod.sourceUrl.href)
+    expect(screen.getByText('ソースのみ')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '実機へ書き込む' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'シミュレーターで試す' })).not.toBeInTheDocument()
   })
 
   it('opens the setup guide in a separate tab', async () => {

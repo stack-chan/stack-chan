@@ -2,23 +2,36 @@ import type { BorrowedAudioBuffer, OwnedAudioBuffer } from 'audio-buffer'
 import type {
   AudioCapability,
   ConnectivityCapability,
+  HostConnectivity,
   ConversationCapability,
+  ConversationCreateOptions,
   FaceCapability,
   I18nCapability,
   InputCapability,
   LifecycleCapability,
   LightingCapability,
+  ModOperationError,
   MotionCapability,
+  MotionTorqueLease,
   RemoteConversationSession,
   RobotUI,
   RuntimeUICapability,
   ShowBalloonOptions,
   StackchanContext,
 } from 'capabilities'
+import { closeContextChildren, contextLog, createContextLifecycle, createScopedContext } from 'context-scope'
+import type { HttpServerService } from '../../typings/mod-http.js'
+import type { openModConversation } from 'mod-conversation'
+import type { Conversation, Microphone, Speaker } from 'stackchan/voice/contracts'
+import type { TranscriptDecisionTrigger } from 'stackchan/voice/live-options'
+import { createVoiceScope, deferred } from 'stackchan/voice/scope'
+import { createPcmSink, createPcmSource } from 'stackchan/voice/media'
 import type { Emotion, FaceEyeKey, FaceThemeKey } from 'face-state'
+import type { FindHubSession } from 'find-hub-types'
 import { LocalPeerError, type LocalPeerSession } from 'local-peer-types'
 import { createI18nCapability } from 'localization'
-import { MotionController, type MotionControllerConstructorParam } from 'motion-controller'
+import Modules from 'modules'
+import { MotionController, type MotionControllerConstructorParam, MotionTorqueCanceled } from 'motion-controller'
 import { OwnedResources } from 'owned-resources'
 import { createRealtimePerformanceScope, type RealtimeQoSPort } from 'realtime-qos'
 import { type RuntimeAudioConstructorParam, StackchanRuntimeAudio } from 'runtime-audio'
@@ -26,16 +39,164 @@ import { type RuntimeCameraConstructorParam, StackchanRuntimeCamera } from 'runt
 import { type RuntimeInputConstructorParam, StackchanRuntimeInput } from 'runtime-input'
 import { type RuntimeLightingConstructorParam, StackchanRuntimeLighting } from 'runtime-lighting'
 import { StackchanRuntimeUI } from 'runtime-ui'
+import type { createRuntimeScene } from 'scene-runtime'
 import { type ScreenChangeListener, ScreenKind } from 'screen-coordinator'
+import type { SceneFactory } from 'stackchan/scene'
+import { err, fromMaybe, fromPromise, ok, type Result } from 'stackchan-result'
 import { type Maybe, type Pose, type Vector3, waitForCompletion } from 'stackchan-util'
 import Timer from 'timer'
 
 const INTERVAL_FACE = 1000 / 30
 
+const contextClosed = () => err<ModOperationError>({ code: 'context-closed', message: 'Stack-chan context is closed' })
+
+function errorMessage(cause: unknown, fallback: string): string {
+  try {
+    return cause == null ? fallback : String(cause)
+  } catch {
+    return fallback
+  }
+}
+
+const audioError = (cause: unknown): ModOperationError => ({
+  code:
+    cause === 'audio busy' || (cause instanceof Error && cause.message === 'audio busy')
+      ? 'audio-busy'
+      : 'audio-failed',
+  message: errorMessage(cause, 'audio operation failed'),
+})
+function attempt<T>(operation: () => T, code: ModOperationError['code']): Result<T, ModOperationError> {
+  try {
+    return ok(operation())
+  } catch (cause) {
+    return err({ code, message: errorMessage(cause, code) })
+  }
+}
+
+function snapshotDelegation(delegation: unknown): unknown {
+  if (delegation === null || typeof delegation !== 'object') return delegation
+  const { kind } = delegation as { kind?: unknown }
+  if (kind === 'none') return { kind: 'none' }
+  if (kind === 'client') return { kind: 'client', delegate: (delegation as { delegate?: unknown }).delegate }
+  if (kind === 'hosted') {
+    const { model, instructions, tools } = delegation as { model?: unknown; instructions?: unknown; tools?: unknown }
+    return {
+      kind: 'hosted',
+      ...(model !== undefined ? { model } : {}),
+      ...(instructions !== undefined ? { instructions } : {}),
+      ...(tools !== undefined ? { tools } : {}),
+    }
+  }
+  return { kind }
+}
+
+function snapshotTriggers(triggers: readonly TranscriptDecisionTrigger[]): TranscriptDecisionTrigger[] {
+  return triggers.map((trigger) => {
+    if (!trigger || typeof trigger !== 'object') return trigger
+    const { type, event_type, decisions } = trigger
+    if (!decisions || !Array.isArray(decisions.questions)) return trigger
+    return {
+      type,
+      event_type,
+      decisions: {
+        questions: decisions.questions.map((question) => {
+          if (!question || typeof question !== 'object') return question
+          const { type, name, instructions, choices } = question
+          if (!Array.isArray(choices)) return question
+          return {
+            type,
+            name,
+            instructions,
+            choices: choices.map((choice) => (choice && typeof choice === 'object' ? { value: choice.value } : choice)),
+          }
+        }),
+      },
+    }
+  })
+}
+
+function bindProviderAccessors(descriptor: PropertyDescriptor, provider: object): void {
+  const { get, set } = descriptor
+  if (get) descriptor.get = () => get.call(provider)
+  if (set) descriptor.set = (value: unknown) => set.call(provider, value)
+}
+
+const LIVE_CALLBACK_KEYS = new Set<PropertyKey>([
+  'onToolResult',
+  'onStateChanged',
+  'onTranscript',
+  'onDecisionEvent',
+  'onEvent',
+  'onError',
+])
+
+function snapshotConversationProvider<Provider>(provider: Provider, snapshotLiveFields: boolean): Provider {
+  if (provider === null || (typeof provider !== 'object' && typeof provider !== 'function')) return provider
+  const prototype = Object.getPrototypeOf(provider)
+  const snapshot = Object.create(null)
+  const descriptors = Object.getOwnPropertyDescriptors(provider)
+  const ownKeys = Reflect.ownKeys(descriptors)
+  const seenKeys = new Set(ownKeys)
+
+  for (
+    let ancestor = prototype;
+    ancestor !== null && ancestor !== Object.prototype && ancestor !== Function.prototype;
+    ancestor = Object.getPrototypeOf(ancestor)
+  ) {
+    for (const key of Reflect.ownKeys(ancestor)) {
+      if (key === 'constructor' || seenKeys.has(key)) continue
+      seenKeys.add(key)
+      const descriptor = Object.getOwnPropertyDescriptor(ancestor, key)
+      if (descriptor?.get || descriptor?.set) {
+        bindProviderAccessors(descriptor, provider)
+        Object.defineProperty(snapshot, key, descriptor)
+      } else if (descriptor) {
+        if (snapshotLiveFields && LIVE_CALLBACK_KEYS.has(key) && typeof descriptor.value === 'function') {
+          descriptor.value = descriptor.value.bind(provider)
+        }
+        if (snapshotLiveFields && key === 'delegation') descriptor.value = snapshotDelegation(descriptor.value)
+        if (snapshotLiveFields && key === 'triggers' && Array.isArray(descriptor.value)) {
+          descriptor.value = snapshotTriggers(descriptor.value)
+        }
+        Object.defineProperty(snapshot, key, descriptor)
+      }
+    }
+  }
+
+  for (const key of ownKeys) {
+    const descriptor = Reflect.get(descriptors, key)
+    bindProviderAccessors(descriptor, provider)
+    if (snapshotLiveFields && LIVE_CALLBACK_KEYS.has(key) && typeof descriptor.value === 'function') {
+      descriptor.value = descriptor.value.bind(provider)
+    }
+  }
+  if (snapshotLiveFields) {
+    const delegation = descriptors.delegation
+    if (delegation && Object.hasOwn(delegation, 'value')) delegation.value = snapshotDelegation(delegation.value)
+    const triggers = descriptors.triggers
+    if (Array.isArray(triggers?.value)) triggers.value = snapshotTriggers(triggers.value)
+  }
+  return Object.defineProperties(snapshot, descriptors)
+}
+
+async function speechResult(operation: Promise<Maybe<string>>): Promise<Result<string, ModOperationError>> {
+  try {
+    return fromMaybe(await operation, audioError)
+  } catch (cause) {
+    return err(audioError(cause))
+  }
+}
+
+const motionError = (cause: unknown): ModOperationError => ({
+  code: 'motion-failed',
+  message: errorMessage(cause, 'motion operation failed'),
+})
+
 type HostControllerUI = RobotUI & {
   readonly isFaceForeground?: boolean
   subscribeScreenChange?: (listener: ScreenChangeListener) => () => void
   exitMiniApp?: () => void
+  createMiniAppContext?: () => StackchanContext
 }
 
 type RuntimeContextConstructorParam = RuntimeAudioConstructorParam &
@@ -47,7 +208,7 @@ type RuntimeContextConstructorParam = RuntimeAudioConstructorParam &
       microphone: NonNullable<AudioCapability['microphone']>
       speaker: AudioCapability['speaker']
     }
-    connectivity?: ConnectivityCapability
+    connectivity?: HostConnectivity
     remoteConversationSession?: RemoteConversationSession
     realtimeQoS?: RealtimeQoSPort
     closeHandlers?: ReadonlyArray<() => void | Promise<void>>
@@ -70,9 +231,13 @@ export class StackchanRuntimeContext implements StackchanContext {
   #lifecycleCapability: LifecycleCapability
   #lightingCapability: LightingCapability
   #lightingRuntime: StackchanRuntimeLighting
+  #httpListeners = new Set<() => void>()
+  #conversationClosers = new Set<() => Promise<void>>()
+  #findHubSessions = new Set<FindHubSession>()
   #localPeerSessions = new Set<LocalPeerSession>()
   #motionCapability: MotionCapability
   #motionController: MotionController
+  #sceneRuntime?: ReturnType<typeof createRuntimeScene>
   #paused: boolean
   #faceForeground: boolean
   #realtimePerformance?: ReturnType<typeof createRealtimePerformanceScope>
@@ -81,7 +246,12 @@ export class StackchanRuntimeContext implements StackchanContext {
   #unsubscribeScreenChange: (() => void) | undefined
   #updateFaceHandler: Timer | undefined
   #closed = false
-  #closePromise: Promise<void> | undefined
+  #releasingOwnedResources = false
+  #torquePending: Promise<void> | undefined
+  #torqueHeld = false
+  #torqueLeases = new Set<MotionTorqueLease>()
+  #children = new Set<LifecycleCapability>()
+  readonly log = contextLog
   #ownedResources: OwnedResources
 
   constructor(params: RuntimeContextConstructorParam) {
@@ -93,18 +263,18 @@ export class StackchanRuntimeContext implements StackchanContext {
       isPaused: () => this.#paused,
     })
     this.#uiRuntime = new StackchanRuntimeUI(params.ui, {
-      getContext: () => this,
       getPose: () => this.#motionController.pose,
       getGazePoint: () => this.#motionController.gazePoint,
       isPaused: () => this.#paused || !this.#faceForeground,
       onFaceMotionChanged: () => this.#syncFaceUpdateTimer(),
     })
     this.#audioRuntime = new StackchanRuntimeAudio(params, {
+      isContextClosed: () => this.#closed,
       getVoiceSpeaker: () => this.#audioCapability.speaker,
-      onMouthOpenChanged: (value) => this.setMouthOpen(value),
+      onMouthOpenChanged: (value) => this.#setMouthOpen(value),
     })
     this.#inputRuntime = new StackchanRuntimeInput(params)
-    this.#cameraRuntime = new StackchanRuntimeCamera(params)
+    this.#cameraRuntime = new StackchanRuntimeCamera(params, () => this.#closed)
     this.#lightingRuntime = new StackchanRuntimeLighting(params)
     this.#syncFaceUpdateTimer()
     this.#unsubscribeScreenChange = params.ui.subscribeScreenChange?.((next) => {
@@ -122,6 +292,7 @@ export class StackchanRuntimeContext implements StackchanContext {
     this.#conversationCapability = this.createConversationCapability(params.remoteConversationSession)
     this.#connectivityCapability = this.createConnectivityCapability(params.connectivity ?? {})
     this.#uiCapability = this.createUICapability()
+    if ('createMiniAppContext' in params.ui) params.ui.createMiniAppContext = () => this.createScopedContext()
   }
 
   get face(): FaceCapability {
@@ -130,6 +301,23 @@ export class StackchanRuntimeContext implements StackchanContext {
 
   get motion(): MotionCapability {
     return this.#motionCapability
+  }
+
+  readonly scene: SceneFactory = {
+    create: (source) => {
+      if (this.#closed) return err({ code: 'closed' })
+      if (!this.#sceneRuntime) {
+        const { createRuntimeScene: create } = Modules.importNow('scene-runtime', true) as {
+          createRuntimeScene: typeof createRuntimeScene
+        }
+        this.#sceneRuntime = create({
+          getOverlayPort: () => this.#uiRuntime.ui,
+          openSceneExpression: () => this.#uiRuntime.openSceneExpression(),
+          withTemporaryTorque: (move, done) => this.#motionController.withTemporaryTorque(move, done),
+        })
+      }
+      return this.#sceneRuntime.create(source)
+    },
   }
 
   get audio(): AudioCapability {
@@ -165,7 +353,7 @@ export class StackchanRuntimeContext implements StackchanContext {
    *
    * @returns Button instances
    */
-  get button() {
+  get #button() {
     return this.#inputRuntime.button
   }
 
@@ -174,7 +362,7 @@ export class StackchanRuntimeContext implements StackchanContext {
    *
    * @returns Touch instances
    */
-  get touch() {
+  get #touch() {
     return this.#inputRuntime.touch
   }
 
@@ -183,7 +371,7 @@ export class StackchanRuntimeContext implements StackchanContext {
    *
    * @returns TouchPanel instance
    */
-  get touchPanel() {
+  get #touchPanel() {
     return this.#inputRuntime.touchPanel
   }
 
@@ -192,7 +380,7 @@ export class StackchanRuntimeContext implements StackchanContext {
    *
    * @returns IMU instance
    */
-  get imu() {
+  get #imu() {
     return this.#inputRuntime.imu
   }
 
@@ -201,7 +389,7 @@ export class StackchanRuntimeContext implements StackchanContext {
    *
    * @returns pose instances
    */
-  get pose() {
+  get #pose() {
     return this.#motionController.pose
   }
 
@@ -219,7 +407,7 @@ export class StackchanRuntimeContext implements StackchanContext {
    *
    * @returns Led instances
    */
-  get led() {
+  get #led() {
     return this.#lightingRuntime.led
   }
 
@@ -229,7 +417,7 @@ export class StackchanRuntimeContext implements StackchanContext {
    * @param text - the key or speech text itself to say
    * @returns the text when speech finishes, otherwise the reason why it fails.
    */
-  async say(text: string, volume?: number): Promise<Maybe<string>> {
+  async #say(text: string, volume?: number): Promise<Maybe<string>> {
     return this.#audioRuntime.say(text, volume)
   }
 
@@ -239,11 +427,11 @@ export class StackchanRuntimeContext implements StackchanContext {
    * @param koe - romanized koe notation with `#` note annotations
    * @returns the koe notation when singing finishes, otherwise the reason why it fails.
    */
-  async sing(koe: string, volume?: number): Promise<Maybe<string>> {
+  async #sing(koe: string, volume?: number): Promise<Maybe<string>> {
     return this.#audioRuntime.sing(koe, volume)
   }
 
-  async record(durationMilliSec?: number): Promise<OwnedAudioBuffer> {
+  async #record(durationMilliSec?: number): Promise<OwnedAudioBuffer> {
     return this.#audioRuntime.record(durationMilliSec)
   }
 
@@ -253,11 +441,11 @@ export class StackchanRuntimeContext implements StackchanContext {
    * @param duration duration (unit: millisecond)
    * @returns return when the playback of the tone is completed.
    */
-  async tone(hz: number, duration: number, volume?: number): Promise<void> {
+  async #tone(hz: number, duration: number, volume?: number): Promise<void> {
     return this.#audioRuntime.tone(hz, duration, volume)
   }
 
-  async playAudio(buffer: BorrowedAudioBuffer): Promise<boolean> {
+  async #playAudio(buffer: BorrowedAudioBuffer): Promise<boolean> {
     return this.#audioRuntime.playAudio(buffer)
   }
 
@@ -270,7 +458,7 @@ export class StackchanRuntimeContext implements StackchanContext {
    *
    * @param position - the position of the point to look at
    */
-  lookAt(position: Vector3) {
+  #lookAt(position: Vector3) {
     this.#motionController.lookAt(position)
   }
 
@@ -279,21 +467,21 @@ export class StackchanRuntimeContext implements StackchanContext {
    *
    * @param text - the text on the balloon
    */
-  showBalloon(text: string, option: ShowBalloonOptions = {}) {
-    this.#uiRuntime.showBalloon(text, option)
+  #showBalloon(text: string, option: ShowBalloonOptions = {}) {
+    return this.#uiRuntime.showBalloon(text, option)
   }
 
   /**
    * Hide balloon decorator
    */
-  hideBalloon() {
+  #hideBalloon() {
     this.#uiRuntime.hideBalloon()
   }
 
   /**
    * Unregister the focus point.
    */
-  lookAway() {
+  #lookAway() {
     this.#motionController.lookAway()
   }
 
@@ -303,7 +491,7 @@ export class StackchanRuntimeContext implements StackchanContext {
    * @returns void when the robot start moving
    * @experimental
    */
-  async setPose(pose: Pose, time?: number): Promise<void> {
+  async #setPose(pose: Pose, time?: number): Promise<void> {
     return waitForCompletion((callback) => this.#motionController.setPose(pose, time, callback))
   }
 
@@ -312,8 +500,29 @@ export class StackchanRuntimeContext implements StackchanContext {
    *
    * @returns void when the robot completes setting the torque
    */
-  async setTorque(torque: boolean): Promise<void> {
-    return waitForCompletion((callback) => this.#motionController.setTorque(torque, callback))
+  async #setTorque(torque: boolean): Promise<void> {
+    const apply = () => {
+      if (torque) {
+        if (this.#closed) throw new Error('Stack-chan context is closed')
+        this.#torqueHeld = true
+      }
+      return waitForCompletion((done) => this.#motionController.setTorque(torque, done)).then(
+        () => {
+          this.#torqueHeld = torque
+        },
+        (cause) => {
+          if (cause instanceof MotionTorqueCanceled) this.#torqueHeld = false
+          throw cause
+        },
+      )
+    }
+    const pending = this.#torquePending ? this.#torquePending.then(apply, apply) : apply()
+    this.#torquePending = pending
+    try {
+      await pending
+    } finally {
+      if (this.#torquePending === pending) this.#torquePending = undefined
+    }
   }
 
   /**
@@ -323,7 +532,7 @@ export class StackchanRuntimeContext implements StackchanContext {
    * @param{g} - green value [0-255]
    * @param{b} - blue value [0-255]
    */
-  setColor(key: FaceThemeKey, r: number, g: number, b: number): void {
+  #setColor(key: FaceThemeKey, r: number, g: number, b: number): void {
     this.#uiRuntime.setColor(key, r, g, b)
     if (this.#faceForeground && this.#updateFaceHandler === undefined) this.#uiRuntime.updateFace(0)
   }
@@ -335,17 +544,17 @@ export class StackchanRuntimeContext implements StackchanContext {
    *
    * @param emotion - emotion
    */
-  setEmotion(emotion: Emotion) {
+  #setEmotion(emotion: Emotion) {
     this.#uiRuntime.setEmotion(emotion)
     if (this.#faceForeground && this.#updateFaceHandler === undefined) this.#uiRuntime.updateFace(0)
   }
 
-  setEyeOpen(key: FaceEyeKey, value: number) {
+  #setEyeOpen(key: FaceEyeKey, value: number) {
     this.#uiRuntime.setEyeOpen(key, value)
     if (this.#faceForeground && this.#updateFaceHandler === undefined) this.#uiRuntime.updateFace(0)
   }
 
-  setMouthOpen(value: number, immediate = false) {
+  #setMouthOpen(value: number, immediate = false) {
     this.#uiRuntime.setMouthOpen(value)
     if (this.#faceForeground && (immediate || this.#updateFaceHandler === undefined)) this.#uiRuntime.updateFace(0)
   }
@@ -354,7 +563,7 @@ export class StackchanRuntimeContext implements StackchanContext {
     return this.#uiCapability
   }
 
-  get drawer() {
+  get #drawer() {
     return this.#uiRuntime.drawer
   }
 
@@ -368,7 +577,7 @@ export class StackchanRuntimeContext implements StackchanContext {
    * @param index - Optional starting index for the Led animation
    * @param count - Optional number of LEDs to animate
    */
-  lightOn(ledName: string, r: number, g: number, b: number, duration?: number, index?: number, count?: number) {
+  #lightOn(ledName: string, r: number, g: number, b: number, duration?: number, index?: number, count?: number) {
     this.#lightingRuntime.lightOn(ledName, r, g, b, duration, index, count)
   }
 
@@ -382,7 +591,7 @@ export class StackchanRuntimeContext implements StackchanContext {
    * @remarks
    * This method checks if the Led with the given name exists before attempting to turn it off.
    */
-  lightOff(ledName: string, index?: number, count?: number) {
+  #lightOff(ledName: string, index?: number, count?: number) {
     this.#lightingRuntime.lightOff(ledName, index, count)
   }
 
@@ -397,7 +606,7 @@ export class StackchanRuntimeContext implements StackchanContext {
    * @param index - Optional index to specify which Led to control if multiple LEDs are present.
    * @param count - Optional number of LEDs to blink. If not provided, it will affect all LEDs from the index to the end.
    */
-  lightBlink(ledName: string, r: number, g: number, b: number, duration: number, index?: number, count?: number) {
+  #lightBlink(ledName: string, r: number, g: number, b: number, duration: number, index?: number, count?: number) {
     this.#lightingRuntime.lightBlink(ledName, r, g, b, duration, index, count)
   }
 
@@ -407,16 +616,16 @@ export class StackchanRuntimeContext implements StackchanContext {
    * @param index - Optional starting index for the rainbow effect.
    * @param count - Optional number of Leds to apply the rainbow effect to.
    */
-  lightRainbow(ledName: string, index?: number, count?: number) {
+  #lightRainbow(ledName: string, index?: number, count?: number) {
     this.#lightingRuntime.lightRainbow(ledName, index, count)
   }
 
   private createFaceCapability(): FaceCapability {
     return {
-      setColor: (key, r, g, b) => this.setColor(key, r, g, b),
-      setEmotion: (emotion) => this.setEmotion(emotion),
-      setEyeOpen: (key, value) => this.setEyeOpen(key, value),
-      setMouthOpen: (value, immediate) => this.setMouthOpen(value, immediate),
+      setColor: (key, r, g, b) => this.#setColor(key, r, g, b),
+      setEmotion: (emotion) => this.#setEmotion(emotion),
+      setEyeOpen: (key, value) => this.#setEyeOpen(key, value),
+      setMouthOpen: (value, immediate) => this.#setMouthOpen(value, immediate),
     }
   }
 
@@ -424,29 +633,94 @@ export class StackchanRuntimeContext implements StackchanContext {
     const context = this
     return {
       get pose() {
-        return context.pose
+        return context.#pose
       },
       lookAt(position) {
-        context.lookAt(position)
+        if (!context.#closed) context.#lookAt(position)
       },
       lookAway() {
-        context.lookAway()
+        context.#lookAway()
       },
       setPose(pose, time) {
-        return context.setPose(pose, time)
+        if (context.#closed) return Promise.resolve(contextClosed())
+        return fromPromise(context.#setPose(pose, time), motionError)
       },
       setTorque(torque) {
-        return context.setTorque(torque)
+        if (context.#closed && (torque || !context.#releasingOwnedResources)) return Promise.resolve(contextClosed())
+        return fromPromise(context.#setTorque(torque), motionError)
+      },
+      async acquireTorque() {
+        if (context.#closed) return contextClosed()
+        const acquired = deferred<Result<MotionTorqueLease, ModOperationError>>()
+        const completion = deferred<Result<void, ModOperationError>>()
+        let lease: MotionTorqueLease | undefined
+        let closing = false
+        context.#motionController.withTemporaryTorque(
+          (setPose, finish) => {
+            lease = {
+              async setPose(pose, time) {
+                if (closing || context.#closed) return contextClosed()
+                return fromPromise(
+                  waitForCompletion((done) => setPose(pose, time, done)),
+                  motionError,
+                )
+              },
+              close() {
+                if (!closing) {
+                  closing = true
+                  finish()
+                }
+                return completion.promise
+              },
+              async [Symbol.asyncDispose]() {
+                const result = await this.close()
+                if (!result.ok) throw new Error(result.error.message)
+              },
+            }
+            context.#torqueLeases.add(lease)
+            acquired.resolve(ok(lease))
+          },
+          (cause) => {
+            if (lease) context.#torqueLeases.delete(lease)
+            const result =
+              cause == null || (closing && cause instanceof MotionTorqueCanceled)
+                ? ok(undefined)
+                : err(motionError(cause))
+            completion.resolve(result)
+            if (!result.ok) acquired.resolve(result)
+          },
+        )
+        const result = await acquired.promise
+        if (context.#closed) {
+          if (result.ok) await result.value.close()
+          return contextClosed()
+        }
+        return result
       },
       withTemporaryTorque(move) {
-        return waitForCompletion((done) =>
-          context.#motionController.withTemporaryTorque((setPose, finish) => {
-            void move((pose, time) => waitForCompletion((applied) => setPose(pose, time, applied))).then(
-              () => finish(),
-              finish,
-            )
-          }, done),
-        )
+        if (context.#closed) return Promise.resolve(contextClosed())
+        return new Promise((resolve) => {
+          context.#motionController.withTemporaryTorque(
+            (setPose, finish) => {
+              const fail = (cause: unknown) => finish(cause ?? new Error('Temporary motion callback failed'))
+              try {
+                void move(
+                  (pose, time) =>
+                    new Promise((applied) => {
+                      try {
+                        setPose(pose, time, (cause) => applied(cause == null ? ok(undefined) : err(motionError(cause))))
+                      } catch (cause) {
+                        applied(err(motionError(cause)))
+                      }
+                    }),
+                ).then((result) => finish(result.ok === true ? undefined : new Error(result.error.message)), fail)
+              } catch (cause) {
+                fail(cause)
+              }
+            },
+            (cause) => resolve(cause == null ? ok(undefined) : err(motionError(cause))),
+          )
+        })
       },
     }
   }
@@ -457,6 +731,8 @@ export class StackchanRuntimeContext implements StackchanContext {
     const getEndpoints = () =>
       (endpoints ??= createRuntime((kind, interruptible) => this.#audioRuntime.acquireExclusive(kind, interruptible)))
     return {
+      createCancelScope: createVoiceScope,
+      pcm: { createSink: createPcmSink, createSource: createPcmSource },
       get volume() {
         return context.#audioRuntime.volume
       },
@@ -470,22 +746,34 @@ export class StackchanRuntimeContext implements StackchanContext {
         return getEndpoints().speaker
       },
       setSpeechPlayback(playback) {
-        return context.#audioRuntime.setSpeechPlayback(playback)
+        if (context.#closed) return contextClosed()
+        try {
+          return ok(context.#audioRuntime.setSpeechPlayback(playback))
+        } catch (cause) {
+          return err(audioError(cause))
+        }
       },
-      say(text, volume) {
-        return context.say(text, volume)
+      async say(text, volume) {
+        if (context.#closed) return contextClosed()
+        return speechResult(context.#say(text, volume))
       },
-      sing(koe, volume) {
-        return context.sing(koe, volume)
+      async sing(koe, volume) {
+        if (context.#closed) return contextClosed()
+        return speechResult(context.#sing(koe, volume))
       },
       record(durationMilliSec) {
-        return context.record(durationMilliSec)
+        if (context.#closed) return Promise.resolve(contextClosed())
+        return fromPromise(context.#record(durationMilliSec), audioError)
       },
       tone(hz, duration, volume) {
-        return context.tone(hz, duration, volume)
+        if (context.#closed) return Promise.resolve(contextClosed())
+        return fromPromise(context.#tone(hz, duration, volume), audioError)
       },
-      playAudio(buffer) {
-        return context.playAudio(buffer)
+      async playAudio(buffer) {
+        if (context.#closed) return contextClosed()
+        const played = await fromPromise(context.#playAudio(buffer), audioError)
+        if (!played.ok) return played
+        return played.value ? ok(undefined) : err(audioError('audio was not played'))
       },
       get media() {
         return context.#audioRuntime.media
@@ -500,57 +788,160 @@ export class StackchanRuntimeContext implements StackchanContext {
     const context = this
     return {
       get button() {
-        return context.button
+        return context.#button
       },
       get touch() {
-        return context.touch
+        return context.#touch
       },
       get touchPanel() {
-        return context.touchPanel
+        return context.#touchPanel
       },
       get imu() {
-        return context.imu
+        return context.#imu
       },
     }
   }
 
+  createScopedContext(): StackchanContext {
+    if (this.#closed) throw new Error('Stack-chan context is closed')
+    return createScopedContext(this, this.#children)
+  }
+
   private createLifecycleCapability(): LifecycleCapability {
-    return {
-      close: () => {
-        if (!this.#closePromise) {
-          this.#closed = true
-          this.#closePromise = Promise.resolve().then(() => this.#close())
-        }
-        return this.#closePromise
-      },
-    }
+    const { lifecycle } = createContextLifecycle(() => closeContextChildren(this.#children))
+    lifecycle.signal.addEventListener('abort', () => {
+      this.#closed = true
+      this.#motionController.cancelTorqueRestore()
+    })
+    lifecycle.onClose(() => this.#close())
+    return lifecycle
   }
 
   private createLightingCapability(): LightingCapability {
     const context = this
     return {
       get led() {
-        return context.led
+        return context.#led
       },
       lightOn(ledName, r, g, b, duration, index, count) {
-        context.lightOn(ledName, r, g, b, duration, index, count)
+        context.#lightOn(ledName, r, g, b, duration, index, count)
       },
       lightOff(ledName, index, count) {
-        context.lightOff(ledName, index, count)
+        context.#lightOff(ledName, index, count)
       },
       lightBlink(ledName, r, g, b, duration, index, count) {
-        context.lightBlink(ledName, r, g, b, duration, index, count)
+        context.#lightBlink(ledName, r, g, b, duration, index, count)
       },
       lightRainbow(ledName, index, count) {
-        context.lightRainbow(ledName, index, count)
+        context.#lightRainbow(ledName, index, count)
       },
     }
   }
 
   private createConversationCapability(remoteSession?: RemoteConversationSession): ConversationCapability {
+    const voice = () => Modules.importNow('stackchan/voice', true) as typeof import('stackchan/voice')
+    const start = async <Provider>(
+      options: ConversationCreateOptions<Provider>,
+      resolve: (provider: Provider, microphone: Microphone, speaker: Speaker) => Conversation | undefined,
+      signal?: LifecycleCapability['signal'],
+    ) => {
+      if (this.#closed) return contextClosed()
+      const prepared = attempt(() => {
+        const { microphone, speaker } = this.audio
+        if (!microphone || microphone.runtime !== speaker.runtime) return undefined
+        const { provider, ...session } = options
+        const conversation = resolve(provider, microphone, speaker)
+        return conversation && { ...session, microphone, speaker, conversation }
+      }, 'conversation-failed')
+      if (prepared.ok === false) return prepared
+      if (!prepared.value) {
+        return err<ModOperationError>({ code: 'unsupported', message: 'Conversation is not supported by this host' })
+      }
+      if (this.#closed) return contextClosed()
+      const module = attempt(
+        () => Modules.importNow('mod-conversation', true) as { openModConversation: typeof openModConversation },
+        'conversation-failed',
+      )
+      if (module.ok === false) return module
+      const opened = await module.value.openModConversation(
+        prepared.value,
+        this.#conversationClosers,
+        () => this.#closed || signal?.aborted === true,
+        signal,
+      )
+      if (this.#closed || signal?.aborted) {
+        if (opened.ok) await opened.value.close({ mode: 'abort' }).catch(() => {})
+        return contextClosed()
+      }
+      return opened
+    }
+    const create = <Provider>(
+      options: ConversationCreateOptions<Provider>,
+      resolve: (provider: Provider, microphone: Microphone, speaker: Speaker) => Conversation | undefined,
+      snapshotLiveFields: boolean,
+      defaultMediaBudget?: ConversationCreateOptions<Provider>['mediaBudget'],
+    ) => {
+      if (this.#closed) return contextClosed()
+      return attempt(() => {
+        if (options === null || typeof options !== 'object') {
+          throw new TypeError('Conversation options must be an object')
+        }
+        const { provider, mediaBudget, ...session } = options
+        if (mediaBudget != null && typeof mediaBudget !== 'object') {
+          throw new TypeError('Conversation media budget must be an object')
+        }
+        const configuration = {
+          ...session,
+          provider: snapshotConversationProvider(provider, snapshotLiveFields),
+          mediaBudget:
+            mediaBudget == null
+              ? defaultMediaBudget
+              : { maxBufferedMs: mediaBudget.maxBufferedMs, maxBufferedBytes: mediaBudget.maxBufferedBytes },
+        }
+        return { start: (signal?: LifecycleCapability['signal']) => start(configuration, resolve, signal) }
+      }, 'conversation-failed')
+    }
     const capability: ConversationCapability = {
-      say: (text, volume) => this.say(text, volume),
-      ...(remoteSession ? { remoteSession } : {}),
+      PushToTalk: {
+        create: () =>
+          this.#closed ? contextClosed() : attempt(() => voice().PushToTalk.create(), 'conversation-failed'),
+      },
+      CascadedConversation: {
+        create: (options) => create(options, (provider) => voice().CascadedConversation.create(provider), false),
+      },
+      LiveConversation: {
+        create: (options) =>
+          create(
+            options,
+            (provider, microphone, speaker) => voice().getLiveConversation(microphone, speaker)?.create(provider),
+            true,
+            { maxBufferedBytes: 128 * 1024, maxBufferedMs: 1000 },
+          ),
+      },
+      ...(remoteSession
+        ? {
+            remoteSession: {
+              get state() {
+                return remoteSession.state
+              },
+              get lastError() {
+                return remoteSession.lastError
+              },
+              get transportState() {
+                return remoteSession.transportState
+              },
+              get activationState() {
+                return remoteSession.activationState
+              },
+              subscribe: (listener) => remoteSession.subscribe(listener),
+              subscribeTransport: (listener) => remoteSession.subscribeTransport(listener),
+              activate: () => attempt(() => remoteSession.activate(), 'conversation-failed'),
+              deactivate: () => attempt(() => remoteSession.deactivate(), 'conversation-failed'),
+              requestStart: () => attempt(() => remoteSession.requestStart(), 'conversation-failed'),
+              requestStop: () => attempt(() => remoteSession.requestStop(), 'conversation-failed'),
+            },
+          }
+        : {}),
     }
     const performance = this.#realtimePerformance
     if (performance) {
@@ -562,35 +953,173 @@ export class StackchanRuntimeContext implements StackchanContext {
     return capability
   }
 
-  private createConnectivityCapability(connectivity: ConnectivityCapability): ConnectivityCapability {
+  private createConnectivityCapability(connectivity: HostConnectivity): ConnectivityCapability {
     const localPeer = connectivity.localPeer
-    if (!localPeer) return connectivity
+    const findHub = connectivity.findHub
     const context = this
     return {
       ...connectivity,
-      localPeer: {
+      HttpServer: {
+        create(configuration) {
+          if (context.#closed) return contextClosed()
+          if (!Modules.has('http-server-service'))
+            return err({ code: 'unsupported', message: 'HTTP server is not supported' })
+          return attempt(() => {
+            const { routes, ...options } = configuration
+            const { port, maxRequestBodyBytes, onNotFound } = options
+            if (port !== undefined && (!Number.isInteger(port) || port < 0 || port > 65535)) {
+              throw new RangeError('port must be an integer from 0 to 65535')
+            }
+            if (
+              maxRequestBodyBytes !== undefined &&
+              (!Number.isSafeInteger(maxRequestBodyBytes) || maxRequestBodyBytes < 0)
+            ) {
+              throw new RangeError('maxRequestBodyBytes must be a non-negative safe integer')
+            }
+            if (onNotFound !== undefined && typeof onNotFound !== 'function') {
+              throw new TypeError('onNotFound must be a function')
+            }
+            const methods = { GET: 'get', POST: 'post', PUT: 'put', PATCH: 'patch', DELETE: 'delete' } as const
+            const seen = new Set<string>()
+            const registered = routes.map(({ method, path, handle }) => {
+              if (
+                typeof method !== 'string' ||
+                typeof path !== 'string' ||
+                !Object.prototype.hasOwnProperty.call(methods, method)
+              ) {
+                throw new TypeError('Invalid HTTP route method or path')
+              }
+              const key = method + ' ' + path
+              if (!path.startsWith('/') || typeof handle !== 'function' || seen.has(key))
+                throw new TypeError('Invalid or duplicate HTTP route: ' + key)
+              seen.add(key)
+              return { serverMethod: methods[method], path, handle }
+            })
+            return {
+              start() {
+                if (context.#closed) return contextClosed()
+                return attempt(() => {
+                  const { HttpServerService: Server } = Modules.importNow('http-server-service', true) as {
+                    HttpServerService: typeof HttpServerService
+                  }
+                  if (context.#closed) throw new Error('Stack-chan context is closed')
+                  const server = new Server(options)
+                  const release = () => {
+                    if (!context.#httpListeners.has(release)) return
+                    server.close()
+                    context.#httpListeners.delete(release)
+                  }
+                  context.#httpListeners.add(release)
+                  try {
+                    for (const { serverMethod, path, handle } of registered) server[serverMethod](path, handle)
+                    return {
+                      port: server.port,
+                      close: () => attempt(release, 'lifecycle-failed'),
+                      [Symbol.dispose]() {
+                        const closed = this.close()
+                        if (!closed.ok)
+                          throw Object.assign(new Error(closed.error.message), { code: closed.error.code })
+                      },
+                    }
+                  } catch (cause) {
+                    release()
+                    throw cause
+                  }
+                }, 'http-listen-failed')
+              },
+            }
+          }, 'http-invalid-options')
+        },
+      },
+      ...(findHub && {
+        findHub: {
+          get deviceId() {
+            return findHub.deviceId
+          },
+          async open(options) {
+            if (context.#closed) return contextClosed()
+            try {
+              const result = await findHub.open(options, {
+                startTone: context.#audioRuntime.hasSpeaker
+                  ? (hz, durationMs) => context.#audioRuntime.tone(hz, durationMs, undefined, true)
+                  : undefined,
+                sampleAccelerometer: () => context.#inputRuntime.imu?.sampleAccelerometer(),
+                motionReady: () => !!context.#inputRuntime.imu,
+              })
+              if (context.#closed) {
+                if (result.ok) {
+                  const closed = result.value.close()
+                  if (closed.ok === false) return closed
+                }
+                return contextClosed()
+              }
+              if (!result.ok) return result
+              const session = result.value
+              const tracked: FindHubSession = {
+                deviceId: session.deviceId,
+                getSnapshot: () => session.getSnapshot(),
+                subscribe: (listener) => (context.#closed ? () => {} : session.subscribe(listener)),
+                enableRadio: () => (context.#closed ? contextClosed() : session.enableRadio()),
+                disableRadio: () => (context.#closed ? contextClosed() : session.disableRadio()),
+                allowIdentify: () => (context.#closed ? contextClosed() : session.allowIdentify()),
+                allowKeyRecovery: () => (context.#closed ? contextClosed() : session.allowKeyRecovery()),
+                eraseOwner: () => (context.#closed ? contextClosed() : session.eraseOwner()),
+                stopSound: () => (context.#closed ? contextClosed() : session.stopSound()),
+                close() {
+                  if (!context.#findHubSessions.delete(tracked)) return ok(undefined)
+                  return session.close()
+                },
+                [Symbol.dispose]() {
+                  const closed = this.close()
+                  if (!closed.ok) throw new Error(closed.error.message)
+                },
+              }
+              context.#findHubSessions.add(tracked)
+              return ok(tracked)
+            } catch {
+              if (context.#closed) return contextClosed()
+              return err<ModOperationError>({ code: 'connectivity-failed', message: 'Find Hub open failed' })
+            }
+          },
+        },
+      }),
+      localPeer: localPeer && {
         get id() {
           return localPeer.id
         },
         async open(options) {
-          if (context.#closed) throw new LocalPeerError('closed', 'Stack-chan context is closed')
-          const session = await localPeer.open(options)
-          if (context.#closed) {
-            session.close()
-            throw new LocalPeerError('closed', 'Stack-chan context is closed')
-          }
-          const trackedSession: LocalPeerSession = {
-            discover: (discoverOptions) => session.discover(discoverOptions),
-            send: (peerId, type, payload) => session.send(peerId, type, payload),
-            broadcast: (type, payload) => session.broadcast(type, payload),
-            subscribe: (type, handler) => session.subscribe(type, handler),
-            close() {
-              if (!context.#localPeerSessions.delete(trackedSession)) return
+          if (context.#closed) return contextClosed()
+          try {
+            const session = await localPeer.open(options)
+            if (context.#closed) {
               session.close()
-            },
+              return contextClosed()
+            }
+            const trackedSession: LocalPeerSession = {
+              discover: (discoverOptions) => session.discover(discoverOptions),
+              send: (peerId, type, payload) => session.send(peerId, type, payload),
+              broadcast: (type, payload) => session.broadcast(type, payload),
+              subscribe: (type, handler) => session.subscribe(type, handler),
+              close() {
+                if (!context.#localPeerSessions.delete(trackedSession)) return
+                session.close()
+              },
+              [Symbol.dispose]() {
+                this.close()
+              },
+            }
+            context.#localPeerSessions.add(trackedSession)
+            return ok(trackedSession)
+          } catch (cause) {
+            if (context.#closed) return contextClosed()
+            return err<ModOperationError>({
+              code:
+                cause instanceof LocalPeerError && cause.code === 'not-supported'
+                  ? 'unsupported'
+                  : 'connectivity-failed',
+              message: errorMessage(cause, 'Local peer open failed'),
+            })
           }
-          context.#localPeerSessions.add(trackedSession)
-          return trackedSession
         },
       },
     }
@@ -604,9 +1133,6 @@ export class StackchanRuntimeContext implements StackchanContext {
       },
       get miniApps() {
         return context.#uiRuntime.ui.miniApps
-      },
-      update(interval, faceState) {
-        context.#uiRuntime.ui.update(interval, faceState)
       },
       addEffect(effect, key) {
         context.#uiRuntime.ui.addEffect(effect, key)
@@ -641,24 +1167,6 @@ export class StackchanRuntimeContext implements StackchanContext {
       showFace() {
         context.#uiRuntime.ui.showFace()
       },
-      setDrawerButtons(buttons) {
-        context.#uiRuntime.ui.setDrawerButtons(buttons)
-      },
-      addDrawerButton(button) {
-        context.#uiRuntime.ui.addDrawerButton(button)
-      },
-      removeDrawerButton(key) {
-        context.#uiRuntime.ui.removeDrawerButton(key)
-      },
-      setDrawerButtonState(key, active) {
-        context.#uiRuntime.ui.setDrawerButtonState(key, active)
-      },
-      bindDrawerAction(key, callback) {
-        return context.#uiRuntime.ui.bindDrawerAction(key, callback)
-      },
-      unbindDrawerAction(key) {
-        context.#uiRuntime.ui.unbindDrawerAction(key)
-      },
       openDrawer() {
         context.#uiRuntime.ui.openDrawer()
       },
@@ -669,16 +1177,16 @@ export class StackchanRuntimeContext implements StackchanContext {
         context.#uiRuntime.ui.toggleDrawer()
       },
       get drawer() {
-        return context.drawer
+        return context.#drawer
       },
       showBalloon(text, option) {
-        context.showBalloon(text, option)
+        return context.#showBalloon(text, option)
       },
       showBalloonLines(lines, option) {
-        context.#uiRuntime.showBalloonLines(lines, option)
+        return context.#uiRuntime.showBalloonLines(lines, option)
       },
       hideBalloon() {
-        context.hideBalloon()
+        context.#hideBalloon()
       },
     }
   }
@@ -737,20 +1245,53 @@ export class StackchanRuntimeContext implements StackchanContext {
       rememberCloseError(error)
     }
     try {
+      const result = await this.#sceneRuntime?.close()
+      if (result?.ok === false) {
+        const error = result.error
+        rememberCloseError(error.code === 'output-failed' ? error.cause : new Error(error.code))
+      }
+    } catch (error) {
+      rememberCloseError(error)
+    }
+    for (const lease of this.#torqueLeases) {
+      const result = await lease.close()
+      if (result.ok === false) rememberCloseError(new Error(result.error.message))
+    }
+    try {
       this.#motionController.close()
     } catch (error) {
       rememberCloseError(error)
     }
+    this.#releasingOwnedResources = true
     try {
       await this.#ownedResources.close()
     } catch (error) {
       rememberCloseError(error)
+    } finally {
+      this.#releasingOwnedResources = false
+    }
+    await this.#torquePending?.catch(() => {})
+    if (this.#torqueHeld) {
+      try {
+        await waitForCompletion((done) => this.#motionController.releaseExplicitTorque(done))
+      } catch (error) {
+        rememberCloseError(error)
+      }
     }
     try {
       this.#realtimePerformance?.close()
     } catch (error) {
       rememberCloseError(error)
     }
+    for (const session of this.#findHubSessions) {
+      try {
+        const result = session.close()
+        if (result.ok === false) rememberCloseError(new Error(result.error.message))
+      } catch (error) {
+        rememberCloseError(error)
+      }
+    }
+    this.#findHubSessions.clear()
     for (const session of this.#localPeerSessions) {
       try {
         session.close()
@@ -759,6 +1300,20 @@ export class StackchanRuntimeContext implements StackchanContext {
       }
     }
     this.#localPeerSessions.clear()
+    for (const close of this.#httpListeners) {
+      try {
+        close()
+      } catch (error) {
+        rememberCloseError(error)
+      }
+    }
+    for (const close of this.#conversationClosers) {
+      try {
+        await close()
+      } catch (error) {
+        rememberCloseError(error)
+      }
+    }
     try {
       await this.#cameraRuntime.close()
     } catch (error) {

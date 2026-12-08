@@ -23,7 +23,7 @@ export type RadioNetworkPort = Readonly<{
   waitReady(): AsyncResult<NetworkStatus, RadioError>
 }>
 
-type RadioPlayback = Pick<MediaSession, 'state' | 'done' | 'stop'>
+type RadioPlayback = Pick<MediaSession, 'state' | 'done' | 'close'>
 
 export type RadioPlaybackPort = Readonly<{
   open(options: {
@@ -129,12 +129,11 @@ export function createRadioApp(deps: RadioWorkflowDeps): RadioApp {
     if (!previous) return retiring
     playback = undefined
     const stopping = (async () => {
-      if (previous.session) {
-        await previous.session.stop()
-      } else {
-        previous.scope.abort()
-        const opened = await previous.opening
-        if (isOk(opened)) await opened.value.stop()
+      if (!previous.session) previous.scope.abort()
+      const opened = previous.session ? ok(previous.session) : await previous.opening
+      if (isOk(opened)) {
+        const closed = await opened.value.close()
+        if (isErr(closed)) throw new Error(closed.error.message)
       }
     })()
     retiring = stopping

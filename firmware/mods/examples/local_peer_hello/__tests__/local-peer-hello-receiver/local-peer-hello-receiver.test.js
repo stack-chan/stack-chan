@@ -30,7 +30,7 @@ async function runTest() {
       localPeer: {
         async open(options) {
           openOptions = options
-          return session
+          return { ok: true, value: session }
         },
       },
     },
@@ -58,7 +58,7 @@ async function runTest() {
   equal(drawerButton.options[2].value, 'receiver', 'P2P selection should offer receiver')
   equal(balloons[0], 'P2P: 停止', 'initial balloon should report the stopped state')
 
-  await drawerButton.callback(robot, 'receiver')
+  await drawerButton.callback('receiver')
 
   equal(openOptions.displayName, 'stackchan-receiver', 'receiver selection should open the receiver role')
   equal(subscribedType, 'text', 'receiver should subscribe to text messages')
@@ -76,7 +76,7 @@ async function runTest() {
   })
   equal(balloons.length, 4, 'receiver should ignore invalid payload text')
 
-  await drawerButton.callback(robot, 'stopped')
+  await drawerButton.callback('stopped')
   equal(unsubscribeCount, 1, 'stopped selection should unsubscribe the receiver')
   equal(closeCount, 1, 'stopped selection should close the receiver session')
   equal(balloons[4], 'P2P: 停止', 'stopped selection should report the stopped state')

@@ -459,7 +459,6 @@ const zeroPose = Object.freeze({
   rotation: { r: 0, p: 0, y: 0 },
 })
 const runtimeUI = new StackchanRuntimeUI(controller, {
-  getContext: () => ({}) as StackchanContext,
   getPose: () => ({
     body: zeroPose,
     eyes: {
@@ -545,7 +544,6 @@ const newDrawerCalls: DrawerControllerCalls = {
 const oldDrawerUI = createDrawerTestUI(oldDrawerCalls)
 const newDrawerUI = createDrawerTestUI(newDrawerCalls)
 const drawerRuntime = new StackchanRuntimeUI(oldDrawerUI, {
-  getContext: () => ({}) as StackchanContext,
   getPose: () => ({
     body: zeroPose,
     eyes: {

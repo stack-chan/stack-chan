@@ -16,28 +16,34 @@ function createHarness(baseEmotion: Emotion = Emotion.NEUTRAL) {
   let touchListener: ((event: TouchEvent) => void) | undefined
   const imu = { start() {}, onEvent: (_event: { motion: string }) => {} }
   const robot = {
-    drawer: { addDrawerButton: (button: Button) => buttons.push(button) },
     ui: {
+      drawer: { addDrawerButton: (button: Button) => buttons.push(button) },
       application: { distribute() {} },
       addEffect: (effect: unknown) => effects.add(effect),
       removeEffect: (effect: unknown) => effects.delete(effect),
       setHandAnimation() {},
     },
-    pose: { body: { position: { x: 0, y: 0, z: 0 }, rotation: { y: 0, p: 0, r: 0 } } },
-    camera: { available: false },
-    led: {},
-    lookAway() {},
-    setEmotion: (value: Emotion) => {
-      emotion = value
+    motion: {
+      pose: { body: { position: { x: 0, y: 0, z: 0 }, rotation: { y: 0, p: 0, r: 0 } } },
+      lookAway() {},
+      // Keep the simulated petting motion pending; these tests exercise emotion
+      // timers without running a motion sequence or opening any hardware.
+      setTorque: () => new Promise<void>(() => {}),
+      setPose: () => new Promise<void>(() => {}),
     },
-    // Keep the simulated petting motion pending; these tests exercise emotion
-    // timers without running a motion sequence or opening any hardware.
-    setTorque: () => new Promise<void>(() => {}),
-    setPose: () => new Promise<void>(() => {}),
-    imu,
-    touchPanel: {
-      subscribe: (listener: (event: TouchEvent) => void) => {
-        touchListener = listener
+    camera: { available: false },
+    lighting: { led: {} },
+    face: {
+      setEmotion: (value: Emotion) => {
+        emotion = value
+      },
+    },
+    input: {
+      imu,
+      touchPanel: {
+        subscribe: (listener: (event: TouchEvent) => void) => {
+          touchListener = listener
+        },
       },
     },
   }

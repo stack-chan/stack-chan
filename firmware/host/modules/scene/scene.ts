@@ -1,0 +1,485 @@
+import { EMOTICON_KEYS, type EmoticonKey } from 'effects/emoticon-keys'
+import type { Emotion } from 'face-state'
+import { type AsyncResult, err, ok, type Result } from 'stackchan-result'
+import type { HandPairState } from '../ui/components/hands/hand-sprites.js'
+
+export type NeckPose = Readonly<{ yaw: number; pitch: number }>
+
+export type SceneObject = Readonly<{
+  x: number
+  y: number
+  width: number
+  height: number
+  color: number
+  texture?: string
+}>
+
+/** 値は次の指定まで保持され、nullで対応する表示を元に戻す */
+export type Frame = Readonly<{
+  neck?: NeckPose
+  expression?: Emotion | null
+  effect?: EmoticonKey | null
+  hands?: HandPairState | null
+  object?: SceneObject | null
+}>
+
+export type SceneCue = Readonly<{ atMs: number; frame: Frame }>
+export type Timeline = Readonly<{ durationMs: number; cues: readonly SceneCue[] }>
+
+export type SceneError =
+  | { readonly code: 'invalid-timeline' | 'invalid-position' | 'busy' | 'closed' | 'canceled' }
+  | { readonly code: 'output-failed'; readonly cause: unknown }
+
+export type SceneStatus = 'idle' | 'playing' | 'paused' | 'finished' | 'failed'
+export interface Scene {
+  readonly status: SceneStatus
+  readonly positionMs: number
+  readonly lastError: SceneError | undefined
+  /** 現在のフレームの適用まで待つ。単一フレームの表示は stop() まで保持する。 */
+  start(): AsyncResult<void, SceneError>
+  /** 再生の終了と出力の解放まで待つ。途中で stop() すると canceled を返す。 */
+  play(): AsyncResult<void, SceneError>
+  seekTo(positionMs: number): AsyncResult<void, SceneError>
+  pause(): AsyncResult<void, SceneError>
+  stop(): AsyncResult<void, SceneError>
+}
+
+export type SceneFactory = Readonly<{
+  create(source: Timeline | Frame): Result<Scene, SceneError>
+}>
+
+export type ScenePresentation = Frame & Readonly<{ effectStartedMs: number }>
+export type SceneChannels = Readonly<{
+  neck: boolean
+  expression: boolean
+  effect: boolean
+  hands: boolean
+  object: boolean
+}>
+export class SceneOutputBusy extends Error {}
+export class SceneOutputClosed extends Error {}
+
+export interface SceneOutput {
+  acquire(channels: SceneChannels): SceneOutputLease | Promise<SceneOutputLease>
+}
+export interface SceneOutputLease {
+  present(frame: ScenePresentation, positionMs: number, assertOpen: () => void): void | Promise<void>
+  close(reason: 'finished' | 'interrupted'): void | Promise<void>
+}
+
+export interface SceneClock {
+  now(): number
+  schedule(delayMs: number, callback: () => void): () => void
+}
+
+type CompiledTimeline = Readonly<{
+  durationMs: number
+  cues: readonly Readonly<{ atMs: number; presentation: ScenePresentation }>[]
+  channels: SceneChannels
+}>
+
+const EMPTY: ScenePresentation = Object.freeze({ effectStartedMs: 0 })
+const UPDATE_MS = 40
+const MAX_CUES = 256
+const MAX_DURATION_MS = 0x7fffffff
+const PROPS = ['neck', 'expression', 'effect', 'hands', 'object'] as const
+const HANDS = ['fist', 'point', 'peace', 'open', 'side-open'] as const
+
+function validTime(value: number): boolean {
+  return Number.isInteger(value) && value >= 0 && value <= MAX_DURATION_MS
+}
+
+function validNumber(value: number, min: number, max: number): boolean {
+  return Number.isFinite(value) && value >= min && value <= max
+}
+
+function compile(source: Timeline | Frame): CompiledTimeline | undefined {
+  const timeline = 'cues' in source ? source : { durationMs: 0, cues: [{ atMs: 0, frame: source }] }
+  if (
+    !validTime(timeline.durationMs) ||
+    !Array.isArray(timeline.cues) ||
+    !timeline.cues.length ||
+    timeline.cues.length > MAX_CUES
+  )
+    return
+  let last = -1
+  const channels = { neck: false, expression: false, effect: false, hands: false, object: false }
+  let presentation: ScenePresentation = EMPTY
+  const cues: Array<{ atMs: number; presentation: ScenePresentation }> = []
+  for (const { atMs, frame } of timeline.cues) {
+    if (!validTime(atMs) || atMs <= last || atMs > timeline.durationMs || !frame || typeof frame !== 'object') return
+    last = atMs
+    if (
+      frame.neck &&
+      (!validNumber(frame.neck.yaw, -Math.PI, Math.PI) || !validNumber(frame.neck.pitch, -Math.PI / 2, Math.PI / 2))
+    )
+      return
+    if (frame.expression != null && (!Number.isInteger(frame.expression) || !validNumber(frame.expression, 0, 7)))
+      return
+    if (frame.effect != null && !EMOTICON_KEYS.includes(frame.effect)) return
+    if (frame.hands) {
+      for (const hand of [frame.hands.left, frame.hands.right]) {
+        if (
+          hand &&
+          (!HANDS.includes(hand.shape) ||
+            !validNumber(hand.pose.position.x, -320, 640) ||
+            !validNumber(hand.pose.position.y, -240, 480) ||
+            !validNumber(hand.pose.rotation.r, -2 * Math.PI, 2 * Math.PI))
+        )
+          return
+      }
+    }
+    const object = frame.object
+    if (
+      object &&
+      (!validNumber(object.x, -320, 640) ||
+        !validNumber(object.y, -240, 480) ||
+        !Number.isInteger(object.width) ||
+        !validNumber(object.width, 1, 320) ||
+        !Number.isInteger(object.height) ||
+        !validNumber(object.height, 1, 240) ||
+        !Number.isInteger(object.color) ||
+        !validNumber(object.color, 0, 0xffffff) ||
+        (object.texture !== undefined && (typeof object.texture !== 'string' || !object.texture.length)))
+    )
+      return
+
+    // Only authored values replace previous track values, not omitted ones. Copy the authoring data once.
+    const left = frame.hands?.left
+    const right = frame.hands?.right
+    const hands = frame.hands
+      ? {
+          left: left && {
+            shape: left.shape,
+            pose: { position: { ...left.pose.position }, rotation: { ...left.pose.rotation } },
+          },
+          right: right && {
+            shape: right.shape,
+            pose: { position: { ...right.pose.position }, rotation: { ...right.pose.rotation } },
+          },
+        }
+      : frame.hands
+    const next = {
+      neck: frame.neck ? { ...frame.neck } : undefined,
+      hands,
+      object: object ? { ...object } : object,
+      expression: frame.expression,
+      effect: frame.effect,
+    }
+    for (const name of PROPS) if (next[name] !== undefined) channels[name] = true
+    presentation = {
+      neck: next.neck ?? presentation.neck,
+      expression: next.expression === undefined ? presentation.expression : next.expression,
+      hands: next.hands === undefined ? presentation.hands : next.hands,
+      object: next.object === undefined ? presentation.object : next.object,
+      effect: next.effect === undefined ? presentation.effect : next.effect,
+      effectStartedMs: next.effect === undefined ? presentation.effectStartedMs : atMs,
+    }
+    cues.push({ atMs, presentation })
+  }
+  if (!PROPS.some((name) => channels[name])) return
+  return { durationMs: timeline.durationMs, cues, channels }
+}
+
+function cueIndex(cues: CompiledTimeline['cues'], positionMs: number): number {
+  let lo = 0
+  let hi = cues.length
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1
+    if (cues[mid].atMs <= positionMs) lo = mid + 1
+    else hi = mid
+  }
+  return lo - 1
+}
+
+export function createSceneRuntime(
+  output: SceneOutput,
+  clock: SceneClock,
+): SceneFactory & {
+  close(): AsyncResult<void, SceneError>
+} {
+  let active: ScenePlayer | undefined
+  let closed = false
+  let closing: AsyncResult<void, SceneError> | undefined
+  return {
+    create(source) {
+      if (closed) return err({ code: 'closed' })
+      let compiled: CompiledTimeline | undefined
+      try {
+        compiled = compile(source)
+      } catch {
+        return err({ code: 'invalid-timeline' })
+      }
+      if (!compiled) return err({ code: 'invalid-timeline' })
+      return ok(
+        new ScenePlayer(compiled, output, clock, {
+          claim(scene) {
+            if (closed) return 'closed'
+            if (active && active !== scene) return 'busy'
+            active = scene
+          },
+          release(scene) {
+            if (active === scene) active = undefined
+          },
+          isClosed: () => closed,
+        }),
+      )
+    },
+    close() {
+      closed = true
+      closing ??= active?.shutdown() ?? Promise.resolve(ok(undefined))
+      return closing
+    },
+  }
+}
+
+type Owner = {
+  claim(scene: ScenePlayer): 'busy' | 'closed' | undefined
+  release(scene: ScenePlayer): void
+  isClosed(): boolean
+}
+
+type Completion = {
+  result: AsyncResult<void, SceneError>
+  resolve(result: Result<void, SceneError>): void
+}
+
+function createCompletion(): Completion {
+  let resolve!: Completion['resolve']
+  const result: AsyncResult<void, SceneError> = new Promise((done) => {
+    resolve = done
+  })
+  return { result, resolve }
+}
+
+class ScenePlayer implements Scene {
+  #completion: Completion | undefined
+  #positionMs = 0
+  #status: SceneStatus = 'idle'
+  #lastError: SceneError | undefined
+  #lease: SceneOutputLease | undefined
+  #shutdownFailure: SceneError | undefined
+  #cancel: (() => void) | undefined
+  #version = 0
+  #startMs = 0
+  #lastCue = -2
+  #queue: Promise<unknown> = Promise.resolve()
+
+  constructor(
+    private readonly timeline: CompiledTimeline,
+    private readonly output: SceneOutput,
+    private readonly clock: SceneClock,
+    private readonly owner: Owner,
+  ) {}
+
+  get status(): SceneStatus {
+    return this.#status
+  }
+  get positionMs(): number {
+    return this.#status === 'playing' ? this.#currentPosition() : this.#positionMs
+  }
+  get lastError(): SceneError | undefined {
+    return this.#lastError
+  }
+
+  start(): AsyncResult<void, SceneError> {
+    return this.#command(() => this.#start())
+  }
+
+  async play(): AsyncResult<void, SceneError> {
+    let completion: AsyncResult<void, SceneError> | undefined
+    const started = await this.#command(async () => {
+      const result = await this.#start()
+      if (!result.ok) return result
+      if (this.#status === 'finished') {
+        await this.#finish()
+      } else {
+        this.#completion ??= createCompletion()
+        completion = this.#completion.result
+      }
+      return result
+    })
+    // Do not wait inside the command queue: ticks, pause and stop also need it.
+    return completion ?? started
+  }
+
+  async #start(): AsyncResult<void, SceneError> {
+    if (this.#status === 'playing') return ok(undefined)
+    const error = await this.#open()
+    if (error) return err(error)
+    if (this.#status === 'finished' && this.timeline.durationMs > 0) this.#positionMs = 0
+    await this.#present(this.#positionMs, true)
+    this.#startMs = this.clock.now() - this.#positionMs
+    this.#status = this.#positionMs >= this.timeline.durationMs ? 'finished' : 'playing'
+    this.#schedule()
+    return ok(undefined)
+  }
+
+  seekTo(positionMs: number): AsyncResult<void, SceneError> {
+    return this.#command(async () => {
+      if (!validTime(positionMs) || positionMs > this.timeline.durationMs) return err({ code: 'invalid-position' })
+      const error = await this.#open()
+      if (error) return err(error)
+      const resume = this.#status === 'playing'
+      this.#unschedule()
+      await this.#present(positionMs, true)
+      this.#startMs = this.clock.now() - positionMs
+      if (positionMs === this.timeline.durationMs && (resume || this.#completion)) {
+        await this.#finish()
+      } else {
+        this.#status = positionMs === this.timeline.durationMs ? 'finished' : resume ? 'playing' : 'paused'
+        this.#schedule()
+      }
+      return ok(undefined)
+    })
+  }
+
+  pause(): AsyncResult<void, SceneError> {
+    return this.#command(async () => {
+      if (this.#status !== 'playing') return ok(undefined)
+      this.#unschedule()
+      await this.#present(this.#currentPosition(), true)
+      if (this.#positionMs === this.timeline.durationMs) await this.#finish()
+      else this.#status = 'paused'
+      return ok(undefined)
+    })
+  }
+
+  stop(): AsyncResult<void, SceneError> {
+    return this.#command(async () => {
+      await this.#release()
+      this.#lastError = undefined
+      this.#status = 'idle'
+      this.#positionMs = 0
+      this.#settle(err({ code: this.owner.isClosed() ? 'closed' : 'canceled' }))
+      return ok(undefined)
+    })
+  }
+
+  async shutdown(): AsyncResult<void, SceneError> {
+    const result = await this.stop()
+    return this.#shutdownFailure ? err(this.#shutdownFailure) : result
+  }
+
+  #command(run: () => AsyncResult<void, SceneError>): AsyncResult<void, SceneError> {
+    const next = this.#queue.then(async () => {
+      try {
+        return await run()
+      } catch (cause) {
+        let error: SceneError =
+          cause instanceof SceneOutputBusy
+            ? { code: 'busy' }
+            : cause instanceof SceneOutputClosed
+              ? { code: 'closed' }
+              : { code: 'output-failed', cause }
+        try {
+          await this.#release()
+        } catch (releaseError) {
+          if (error.code !== 'output-failed') error = { code: 'output-failed', cause: releaseError }
+        }
+        if (error.code === 'output-failed' && this.owner.isClosed()) this.#shutdownFailure ??= error
+        this.#lastError = error
+        this.#status = error.code === 'output-failed' ? 'failed' : 'idle'
+        this.#settle(err(error))
+        return err(error)
+      }
+    })
+    this.#queue = next
+    return next
+  }
+
+  async #open(): Promise<SceneError | undefined> {
+    if (this.owner.isClosed()) return { code: 'closed' }
+    if (this.#lease) return
+    const code = this.owner.claim(this)
+    if (code) return { code }
+    try {
+      this.#lease = await this.output.acquire(this.timeline.channels)
+    } catch (error) {
+      if (!(error instanceof SceneOutputBusy)) throw error
+      this.owner.release(this)
+      return { code: 'busy' }
+    }
+    this.#lastError = undefined
+    if (this.owner.isClosed()) {
+      await this.#release()
+      return { code: 'closed' }
+    }
+  }
+
+  async #finish(): Promise<void> {
+    await this.#release('finished')
+    this.#status = 'finished'
+    this.#settle(ok(undefined))
+  }
+
+  #settle(result: Result<void, SceneError>): void {
+    const completion = this.#completion
+    this.#completion = undefined
+    completion?.resolve(result)
+  }
+
+  async #release(reason: Parameters<SceneOutputLease['close']>[0] = 'interrupted'): Promise<void> {
+    this.#unschedule()
+    const lease = this.#lease
+    this.#lease = undefined
+    try {
+      await lease?.close(reason)
+    } catch (cause) {
+      if (this.owner.isClosed()) this.#shutdownFailure = { code: 'output-failed', cause }
+      throw cause
+    } finally {
+      this.owner.release(this)
+      this.#lastCue = -2
+    }
+  }
+
+  #currentPosition(): number {
+    return Math.min(this.timeline.durationMs, Math.max(this.#positionMs, Math.floor(this.clock.now() - this.#startMs)))
+  }
+
+  #assertOpen = () => {
+    if (this.owner.isClosed()) throw new SceneOutputClosed()
+  }
+
+  async #present(positionMs: number, force = false): Promise<void> {
+    this.#assertOpen()
+    const index = cueIndex(this.timeline.cues, positionMs)
+    const presentation = this.timeline.cues[index]?.presentation ?? EMPTY
+    if (index !== this.#lastCue || force || presentation.effect) {
+      await this.#lease?.present(presentation, positionMs, this.#assertOpen)
+      this.#assertOpen()
+      this.#lastCue = index
+    }
+    this.#positionMs = positionMs
+  }
+
+  #unschedule(): void {
+    this.#version++
+    this.#cancel?.()
+    this.#cancel = undefined
+  }
+
+  #schedule(): void {
+    if (this.#status !== 'playing') return
+    const atMs = this.#currentPosition()
+    const index = cueIndex(this.timeline.cues, this.#positionMs)
+    const next = this.timeline.cues[index + 1]?.atMs ?? this.timeline.durationMs
+    const presentation = this.timeline.cues[index]?.presentation
+    const delayMs = Math.max(
+      1,
+      Math.min(next - atMs, presentation?.effect ? UPDATE_MS : this.timeline.durationMs - atMs),
+    )
+    const version = this.#version
+    this.#cancel = this.clock.schedule(delayMs, () => {
+      void this.#command(async () => {
+        if (version !== this.#version || this.#status !== 'playing' || this.owner.isClosed()) return ok(undefined)
+        this.#cancel = undefined
+        await this.#present(this.#currentPosition())
+        if (this.#positionMs === this.timeline.durationMs) await this.#finish()
+        else this.#schedule()
+        return ok(undefined)
+      })
+    })
+  }
+}

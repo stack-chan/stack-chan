@@ -17,9 +17,16 @@ import config from 'mc/config'
 import { composeFeatures, defineMod, type ModFeature } from 'mod-kit'
 import { DealWithItFace } from 'parts/image/deal-with-it-face'
 import type { Container as PiuContainer, Content as PiuContent } from 'piu/MC'
+import type { Result } from 'stackchan-result'
 import { ok } from 'stackchan-result'
 import { randomBetween, wait } from 'stackchan-util'
 import Timer from 'timer'
+
+async function expectOperation<T>(operation: Promise<Result<T, { message: string }>>): Promise<T> {
+  const result = await operation
+  if (result.ok === false) throw new Error(result.error.message)
+  return result.value
+}
 
 const FORWARD = {
   y: 0,
@@ -88,17 +95,17 @@ const faceModeFeature: ModFeature<DefaultBehaviorDeps, DefaultBehaviorFeatureErr
     return new SimpleFace({})
   }
 
-  robot.drawer.addDrawerButton({
+  robot.ui.drawer.addDrawerButton({
     key: 'toggleFace',
     label: localize('drawer.face'),
     kind: 'choice',
     value: faceMode,
     options: faceModes.map((value) => ({ value, label: localize(`drawer.face.${value}`) })),
-    callback: (target, value) => {
+    callback: (value) => {
       if (!faceModes.includes(value as FaceMode)) return
       faceMode = value as FaceMode
-      target.ui.setFace(createCurrentFace())
-      const app = target.ui.application as { distribute?: (event: string, payload: unknown) => void } | undefined
+      robot.ui.setFace(createCurrentFace())
+      const app = robot.ui.application as { distribute?: (event: string, payload: unknown) => void } | undefined
       syncFaceMode(app)
     },
   })
@@ -108,53 +115,53 @@ const faceModeFeature: ModFeature<DefaultBehaviorDeps, DefaultBehaviorFeatureErr
 }
 
 const emotionControlFeature = createEmotionControlFeature<DefaultBehaviorDeps, PiuContent>(({ robot }) => ({
-  setEmotion: (emotion) => robot.setEmotion(emotion),
+  setEmotion: (emotion) => robot.face.setEmotion(emotion),
   addEffect: (effect) => robot.ui.addEffect(effect),
   removeEffect: (effect) => robot.ui.removeEffect(effect),
   createEmoticon: (key) => new Emoticon({ key, name: 'emotion' }),
   addDrawerButton: (button) => {
-    robot.drawer.addDrawerButton({
+    robot.ui.drawer.addDrawerButton({
       key: button.key,
       label: button.label,
       kind: button.kind,
       value: button.value,
       options: button.options,
-      callback: (_target, value) => button.callback(value),
+      callback: (value) => button.callback(value),
     })
   },
-  getBodyPose: () => robot.pose.body,
-  setPose: (pose, durationSec) => robot.setPose(pose, durationSec),
-  setTorque: (torque) => robot.setTorque(torque),
+  getBodyPose: () => robot.motion.pose.body,
+  setPose: (pose, durationSec) => expectOperation(robot.motion.setPose(pose, durationSec)),
+  setTorque: (torque) => expectOperation(robot.motion.setTorque(torque)),
   localize,
-  imu: robot.imu,
-  touchPanel: robot.touchPanel,
+  imu: robot.input.imu,
+  touchPanel: robot.input.touchPanel,
 }))
 
 const balloonAndSpeakFeature: ModFeature<DefaultBehaviorDeps, DefaultBehaviorFeatureError> = ({ robot }) => {
   let speechVisible = false
-  robot.drawer.addDrawerButton({
+  robot.ui.drawer.addDrawerButton({
     key: 'toggleSpeech',
     label: localize('drawer.balloon'),
     kind: 'toggle',
     initialState: speechVisible,
-    callback: (target) => {
+    callback: () => {
       speechVisible = !speechVisible
       if (speechVisible) {
-        target.showBalloon('Hello from Stack-chan')
+        robot.ui.showBalloon('Hello from Stack-chan')
       } else {
-        target.hideBalloon()
+        robot.ui.hideBalloon()
       }
-      robot.drawer.setDrawerButtonState('toggleSpeech', speechVisible)
+      robot.ui.drawer.setDrawerButtonState('toggleSpeech', speechVisible)
     },
   })
-  robot.drawer.addDrawerButton({
+  robot.ui.drawer.addDrawerButton({
     key: 'speakStackchan',
     label: 'Speak',
-    callback: async (target) => {
+    callback: async () => {
       robot.ui.closeDrawer()
       try {
-        const result = await target.audio.say(SPEECH_SYNTHESIS_TEXT)
-        if ('reason' in result) trace(`[SpeechSynthesis] ${result.reason}\n`)
+        const result = await robot.audio.say(SPEECH_SYNTHESIS_TEXT)
+        if (result.ok === false) trace(`[SpeechSynthesis] ${result.error.message}\n`)
       } catch (error) {
         trace(`[SpeechSynthesis] error ${errorMessage(error)}\n`)
       }
@@ -168,13 +175,13 @@ const handGestureFeature = createHandGestureFeature<DefaultBehaviorDeps>(({ robo
   setHandAnimation: (animation) => robot.ui.setHandAnimation(animation),
   closeDrawer: () => robot.ui.closeDrawer(),
   addDrawerButton: (button) => {
-    robot.drawer.addDrawerButton({
+    robot.ui.drawer.addDrawerButton({
       key: button.key,
       label: button.label,
       kind: button.kind,
       value: button.value,
       options: button.options,
-      callback: (_target, value) => button.callback(value),
+      callback: (value) => button.callback(value),
     })
   },
 }))
@@ -191,12 +198,12 @@ const cameraPreviewFeature = createCameraPreviewFeature<
   createDialog: (preview, options) => createCameraPreviewDialog(preview, options),
   setMain: (content, options) => robot.ui.setMain(content, options),
   closeDrawer: () => robot.ui.closeDrawer(),
-  showBalloon: (text) => robot.showBalloon(text),
-  hideBalloon: () => robot.hideBalloon(),
+  showBalloon: (text) => robot.ui.showBalloon(text),
+  hideBalloon: () => robot.ui.hideBalloon(),
   hideBalloonLater,
   localize,
   addDrawerButton: (button) => {
-    robot.drawer.addDrawerButton({
+    robot.ui.drawer.addDrawerButton({
       key: button.key,
       label: button.label,
       icon: button.icon,
@@ -209,8 +216,8 @@ const motionAudioAndThemeFeature: ModFeature<DefaultBehaviorDeps, DefaultBehavio
   { robot, hideBalloonLater },
   scope,
 ) => {
-  const poseForRotation = (rotation: typeof robot.pose.body.rotation) => ({
-    position: { ...robot.pose.body.position },
+  const poseForRotation = (rotation: typeof robot.motion.pose.body.rotation) => ({
+    position: { ...robot.motion.pose.body.position },
     rotation,
   })
 
@@ -221,34 +228,34 @@ const motionAudioAndThemeFeature: ModFeature<DefaultBehaviorDeps, DefaultBehavio
   const toggleLookAround = async () => {
     const nextFollowing = !isFollowing
     try {
-      await robot.setTorque(nextFollowing)
+      await expectOperation(robot.motion.setTorque(nextFollowing))
       isFollowing = nextFollowing
-      robot.drawer.setDrawerButtonState('toggleLookAround', isFollowing)
+      robot.ui.drawer.setDrawerButtonState('toggleLookAround', isFollowing)
       const text = isFollowing ? 'looking' : 'look away'
-      robot.showBalloon(text)
+      robot.ui.showBalloon(text)
       await wait(1000)
-      robot.hideBalloon()
+      robot.ui.hideBalloon()
     } catch (error) {
       trace(`[Look] toggle error ${errorMessage(error)}\n`)
-      robot.drawer.setDrawerButtonState('toggleLookAround', isFollowing)
+      robot.ui.drawer.setDrawerButtonState('toggleLookAround', isFollowing)
     }
   }
   const targetLoop = () => {
     if (!isFollowing) {
-      robot.lookAway()
+      robot.motion.lookAway()
       return
     }
     const x = randomBetween(0.4, 1.0)
     const y = randomBetween(-0.4, 0.4)
     const z = randomBetween(-0.02, 0.2)
     trace(`looking at: [${x}, ${y}, ${z}]\n`)
-    robot.lookAt([x, y, z])
+    robot.motion.lookAt([x, y, z])
   }
   const lookAroundTimer = Timer.repeat(targetLoop, 5000)
   scope.own(() => {
     Timer.clear(lookAroundTimer)
   })
-  robot.drawer.addDrawerButton({
+  robot.ui.drawer.addDrawerButton({
     key: 'toggleLookAround',
     label: localize('drawer.lookAround'),
     kind: 'toggle',
@@ -267,31 +274,31 @@ const motionAudioAndThemeFeature: ModFeature<DefaultBehaviorDeps, DefaultBehavio
     const rotations = [LEFT, RIGHT, DOWN, UP, FORWARD]
     try {
       isFollowing = false
-      robot.lookAway()
-      robot.drawer.setDrawerButtonState('toggleLookAround', false)
-      robot.showBalloon('moving...')
-      await robot.setTorque(true)
+      robot.motion.lookAway()
+      robot.ui.drawer.setDrawerButtonState('toggleLookAround', false)
+      robot.ui.showBalloon('moving...')
+      await expectOperation(robot.motion.setTorque(true))
       for (const rotation of rotations) {
-        await robot.setPose(poseForRotation(rotation))
+        await expectOperation(robot.motion.setPose(poseForRotation(rotation)))
         await wait(1000)
       }
     } catch (error) {
       failed = true
       trace(`[ServoTest] motion error ${errorMessage(error)}\n`)
-      robot.showBalloon('servo error')
+      robot.ui.showBalloon('servo error')
     } finally {
       try {
-        await robot.setTorque(false)
+        await expectOperation(robot.motion.setTorque(false))
       } catch (error) {
         failed = true
         trace(`[ServoTest] torque release error ${errorMessage(error)}\n`)
-        robot.showBalloon('servo error')
+        robot.ui.showBalloon('servo error')
       }
       isMoving = false
       if (failed) {
         hideBalloonLater(1200)
       } else {
-        robot.hideBalloon()
+        robot.ui.hideBalloon()
       }
     }
   }
@@ -300,26 +307,26 @@ const motionAudioAndThemeFeature: ModFeature<DefaultBehaviorDeps, DefaultBehavio
       isMoving = false
       trace(`[ServoTest] unexpected error ${errorMessage(error)}\n`)
     })
-  robot.drawer.addDrawerButton({
+  robot.ui.drawer.addDrawerButton({
     key: 'servoTest',
     label: localize('drawer.servo'),
     icon: 'play',
     callback: startServoTest,
   })
 
-  if (Object.keys(robot.led).length) {
-    const ledName = Object.keys(robot.led)[0] as string
+  if (Object.keys(robot.lighting.led).length) {
+    const ledName = Object.keys(robot.lighting.led)[0] as string
     let isLighting = false
     const toggleLED = () => {
       isLighting = !isLighting
       if (isLighting) {
-        robot.lightRainbow(ledName)
+        robot.lighting.lightRainbow(ledName)
       } else {
-        robot.lightOff(ledName)
+        robot.lighting.lightOff(ledName)
       }
-      robot.drawer.setDrawerButtonState('toggleLED', isLighting)
+      robot.ui.drawer.setDrawerButtonState('toggleLED', isLighting)
     }
-    robot.drawer.addDrawerButton({
+    robot.ui.drawer.addDrawerButton({
       key: 'toggleLED',
       label: 'LED',
       kind: 'toggle',
@@ -336,15 +343,15 @@ const motionAudioAndThemeFeature: ModFeature<DefaultBehaviorDeps, DefaultBehavio
   const runPlayTone = async () => {
     if (audioClosed || isAudioTesting) return
     isAudioTesting = true
-    robot.showBalloon('playing tone...')
+    robot.ui.showBalloon('playing tone...')
     try {
       trace('[AudioTest] playTone start\n')
-      await robot.tone(880, 400, 0.35)
+      await expectOperation(robot.audio.tone(880, 400, 0.35))
       trace('[AudioTest] playTone complete\n')
-      if (!audioClosed) robot.showBalloon('tone complete')
+      if (!audioClosed) robot.ui.showBalloon('tone complete')
     } catch (error) {
       trace(`[AudioTest] playTone error ${errorMessage(error)}\n`)
-      if (!audioClosed) robot.showBalloon('tone error')
+      if (!audioClosed) robot.ui.showBalloon('tone error')
     } finally {
       isAudioTesting = false
       if (!audioClosed) hideBalloonLater()
@@ -353,37 +360,37 @@ const motionAudioAndThemeFeature: ModFeature<DefaultBehaviorDeps, DefaultBehavio
   const runRecordPlayback = async () => {
     if (audioClosed || isAudioTesting) return
     isAudioTesting = true
-    robot.showBalloon('recording...')
+    robot.ui.showBalloon('recording...')
     try {
       trace(`[AudioTest] record start duration=${RECORD_PLAYBACK_DURATION_MS}\n`)
-      const buffer = await robot.record(RECORD_PLAYBACK_DURATION_MS)
+      const buffer = await expectOperation(robot.audio.record(RECORD_PLAYBACK_DURATION_MS))
       if (audioClosed) return
       trace(`[AudioTest] record complete bytes=${buffer.byteLength}\n`)
       if (buffer.byteLength === 0) {
-        robot.showBalloon('record failed')
+        robot.ui.showBalloon('record failed')
         return
       }
 
       trace('[AudioTest] playback start\n')
-      robot.showBalloon('playing...')
-      const played = await robot.playAudio(buffer)
+      robot.ui.showBalloon('playing...')
+      const played = (await robot.audio.playAudio(buffer)).ok
       trace(`[AudioTest] playback complete played=${played}\n`)
-      if (!audioClosed) robot.showBalloon(played ? 'playback complete' : `recorded ${buffer.byteLength} bytes`)
+      if (!audioClosed) robot.ui.showBalloon(played ? 'playback complete' : `recorded ${buffer.byteLength} bytes`)
     } catch (error) {
       trace(`[AudioTest] record playback error ${errorMessage(error)}\n`)
-      if (!audioClosed) robot.showBalloon('audio error')
+      if (!audioClosed) robot.ui.showBalloon('audio error')
     } finally {
       isAudioTesting = false
       if (!audioClosed) hideBalloonLater(1200)
     }
   }
-  robot.drawer.addDrawerButton({
+  robot.ui.drawer.addDrawerButton({
     key: 'playTone',
     label: localize('drawer.playSound'),
     icon: 'play',
     callback: runPlayTone,
   })
-  robot.drawer.addDrawerButton({
+  robot.ui.drawer.addDrawerButton({
     key: 'recordPlayback',
     label: localize('drawer.recordAndPlay'),
     icon: 'microphone',
@@ -398,11 +405,11 @@ const motionAudioAndThemeFeature: ModFeature<DefaultBehaviorDeps, DefaultBehavio
     { value: 'light', label: localize('drawer.color.light'), color: '#ffffff' },
     { value: 'dark', label: localize('drawer.color.dark'), color: '#000000' },
   ]
-  function selectColor(_target: typeof robot, value?: string) {
+  function selectColor(value?: string) {
     if (value === 'dark' || value === 'light') applyColor(value)
   }
   const registerColorDrawerButton = () => {
-    robot.drawer.addDrawerButton({
+    robot.ui.drawer.addDrawerButton({
       key: 'toggleColor',
       label: localize('drawer.colorScheme'),
       kind: 'swatch',
@@ -414,20 +421,20 @@ const motionAudioAndThemeFeature: ModFeature<DefaultBehaviorDeps, DefaultBehavio
   const applyColor = (value: 'dark' | 'light') => {
     colorMode = value
     if (colorMode === 'light') {
-      robot.setColor('primary', 0xff, 0xff, 0xff)
-      robot.setColor('secondary', 0x00, 0x00, 0x00)
+      robot.face.setColor('primary', 0xff, 0xff, 0xff)
+      robot.face.setColor('secondary', 0x00, 0x00, 0x00)
     } else {
-      robot.setColor('primary', 0x00, 0x00, 0x00)
-      robot.setColor('secondary', 0xff, 0xff, 0xff)
+      robot.face.setColor('primary', 0x00, 0x00, 0x00)
+      robot.face.setColor('secondary', 0xff, 0xff, 0xff)
     }
     registerColorDrawerButton()
   }
   registerColorDrawerButton()
 
-  if (robot.button != null) {
-    const buttonA = robot.button.a
-    const buttonB = robot.button.b
-    const buttonC = robot.button.c
+  if (robot.input.button != null) {
+    const buttonA = robot.input.button.a
+    const buttonB = robot.input.button.b
+    const buttonC = robot.input.button.c
     const onButtonA = (event: { pressed: boolean }) => {
       if (!event.pressed) return
       void toggleLookAround().catch((error) => trace(`[Button] look error ${errorMessage(error)}\n`))
@@ -440,15 +447,9 @@ const motionAudioAndThemeFeature: ModFeature<DefaultBehaviorDeps, DefaultBehavio
       if (!event.pressed) return
       applyColor(colorMode === 'light' ? 'dark' : 'light')
     }
-    if (buttonA != null) buttonA.onEvent = onButtonA
-    if (buttonB != null) buttonB.onEvent = onButtonB
-    if (buttonC != null) buttonC.onEvent = onButtonC
-
-    scope.own(() => {
-      if (buttonA && buttonA.onEvent === onButtonA) buttonA.onEvent = undefined
-      if (buttonB && buttonB.onEvent === onButtonB) buttonB.onEvent = undefined
-      if (buttonC && buttonC.onEvent === onButtonC) buttonC.onEvent = undefined
-    })
+    if (buttonA != null) buttonA.subscribe(onButtonA)
+    if (buttonB != null) buttonB.subscribe(onButtonB)
+    if (buttonC != null) buttonC.subscribe(onButtonC)
   }
 
   scope.own(() => {
@@ -467,14 +468,15 @@ const DEFAULT_BEHAVIOR_FEATURES: readonly ModFeature<DefaultBehaviorDeps, Defaul
 ]
 
 const defaultContextBehavior = defineMod({
-  setup(robot, options, scope) {
+  setup(robot, options) {
+    const scope = { own: robot.lifecycle.onClose }
     const pendingBalloonTimers = new Set<ReturnType<typeof Timer.set>>()
     let closed = false
     const hideBalloonLater = (delay = 900) => {
       if (closed) return
       const handle = Timer.set(() => {
         pendingBalloonTimers.delete(handle)
-        robot.hideBalloon()
+        robot.ui.hideBalloon()
       }, delay)
       pendingBalloonTimers.add(handle)
     }

@@ -8,7 +8,7 @@ const flush = async () => {
 }
 test('artwork follows selection, rejects stale results and falls back to show image', async () => {
   const requests = []
-  const context = { audio: { media: { stop() {} } }, ui: {} }
+  const context = { audio: { media: {} }, ui: {} }
   const episodes = [
     { identity: 'a', artwork: 'a.jpg' },
     { identity: 'b', artwork: 'b.jpg' },
@@ -66,7 +66,7 @@ test('artwork follows selection, rejects stale results and falls back to show im
 test('RSS failures belong to episode state and clear on retry', async () => {
   let fail = true
   const controller = new PodcastController(
-    { audio: { media: { stop() {} } }, ui: {} },
+    { audio: { media: {} }, ui: {} },
     [{ title: 'show', url: 'feed' }],
     () => ({
       promise: fail

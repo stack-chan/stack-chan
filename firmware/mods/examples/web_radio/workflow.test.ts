@@ -8,7 +8,7 @@ import type { Result } from 'stackchan-result'
 import type { RadioError, Station } from './domain.js'
 import type { NetworkStatus, RadioNetworkPort, RadioPlaybackPort, RadioUiPort, RadioWorkflowDeps } from './workflow.js'
 
-type RadioPlayback = Pick<MediaSession, 'state' | 'done' | 'stop'>
+type RadioPlayback = Pick<MediaSession, 'state' | 'done' | 'close'>
 
 const TEST_STATIONS: readonly Station[] = [
   { value: 'groovesalad', label: 'Groove Salad', url: 'http://example.test/groovesalad' },
@@ -52,7 +52,10 @@ function createPlayback(stop: () => Promise<void> = async () => {}) {
   const playback: RadioPlayback = {
     state: 'playing',
     done: completion.promise,
-    stop,
+    async close() {
+      await stop()
+      return ok(undefined)
+    },
   }
   return { playback, completion }
 }

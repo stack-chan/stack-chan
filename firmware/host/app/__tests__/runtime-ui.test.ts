@@ -73,9 +73,6 @@ test('StackchanRuntimeUI passes public balloon layout options to the displayed e
     balloons.push(effect)
   }
   const runtimeUI = new StackchanRuntimeUI(ui, {
-    getContext: () => {
-      throw new Error('context not needed')
-    },
     getPose: () => defaultPose,
     getGazePoint: () => null,
     isPaused: () => false,
@@ -100,9 +97,6 @@ test('StackchanRuntimeUI routes the connection indicator through controllers wit
     },
   }
   const runtimeUI = new StackchanRuntimeUI(ui, {
-    getContext: () => {
-      throw new Error('context not needed')
-    },
     getPose: () => defaultPose,
     getGazePoint: () => null,
     isPaused: () => false,
@@ -126,7 +120,6 @@ test('StackchanRuntimeUI skips redundant ui.update calls when AvatarExpression i
   let gazePoint: [number, number, number] | null = null
 
   const runtimeUI = new StackchanRuntimeUI(ui, {
-    getContext: () => ({}) as never,
     getPose: () => defaultPose,
     getGazePoint: () => gazePoint,
     isPaused: () => paused,
@@ -169,7 +162,6 @@ test('StackchanRuntimeUI resumes face motion only when the last pause is release
   const scheduler: boolean[] = []
   ui.setFaceMotionEnabled = (enabled) => display.push(enabled)
   const runtimeUI = new StackchanRuntimeUI(ui, {
-    getContext: () => ({}) as never,
     getPose: () => defaultPose,
     getGazePoint: () => null,
     isPaused: () => false,
@@ -201,7 +193,6 @@ test('StackchanRuntimeUI rejects out-of-range eye and mouth openness via domain-
   const { StackchanRuntimeUI } = (await import('../runtime-ui.js')) as RuntimeUIModule
   const { ui } = createFakeUI()
   const runtimeUI = new StackchanRuntimeUI(ui, {
-    getContext: () => ({}) as never,
     getPose: () => defaultPose,
     getGazePoint: () => null,
     isPaused: () => false,
@@ -211,4 +202,32 @@ test('StackchanRuntimeUI rejects out-of-range eye and mouth openness via domain-
   assert.throws(() => runtimeUI.setEyeOpen('right', Number.NaN), /between 0 and 1/)
   assert.throws(() => runtimeUI.setMouthOpen(1.2), /between 0 and 1/)
   assert.throws(() => runtimeUI.setMouthOpen(Number.POSITIVE_INFINITY), /between 0 and 1/)
+})
+
+test('scene expression overlays the latest base, and stale scene ownership cannot clear its replacement', async () => {
+  installAliases()
+  const { StackchanRuntimeUI } = await import('../runtime-ui.js')
+  const { ui, updates } = createFakeUI()
+  const runtimeUI = new StackchanRuntimeUI(ui, {
+    getPose: () => defaultPose,
+    getGazePoint: () => null,
+    isPaused: () => false,
+  })
+  runtimeUI.setEmotion(Emotion.ANGRY)
+  const first = runtimeUI.openSceneExpression()
+  first.set(Emotion.HAPPY)
+  assert.equal(updates.at(-1)?.emotion, Emotion.HAPPY)
+  runtimeUI.setEmotion(Emotion.SLEEPY)
+  runtimeUI.setMouthOpen(0.25)
+  runtimeUI.updateFace(30)
+  assert.equal(updates.at(-1)?.emotion, Emotion.HAPPY)
+  assert.equal(updates.at(-1)?.mouth, 0.25)
+  const second = runtimeUI.openSceneExpression()
+  second.set(Emotion.COLD)
+  first.set(Emotion.SAD)
+  first.close()
+  assert.equal(updates.at(-1)?.emotion, Emotion.COLD)
+  second.close()
+  assert.equal(updates.at(-1)?.emotion, Emotion.SLEEPY)
+  assert.equal(updates.at(-1)?.mouth, 0.25)
 })

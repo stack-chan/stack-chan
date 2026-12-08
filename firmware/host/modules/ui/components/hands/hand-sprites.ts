@@ -1,5 +1,5 @@
 /** Fixed cells let the renderer switch authored poses without runtime scaling or layout. */
-export const HAND_SPRITE_CELL_SIZE = 88
+export const HAND_SPRITE_CELL_SIZE = 76
 export const HAND_SPRITE_ATLAS_WIDTH = HAND_SPRITE_CELL_SIZE * 8
 export const HAND_SPRITE_ATLAS_HEIGHT = HAND_SPRITE_CELL_SIZE * 10
 export const HAND_ROTATION_UNITS_PER_TURN = 8192
@@ -11,6 +11,21 @@ const TAU = Math.PI * 2
 export type Handedness = 'left' | 'right'
 export type HandSpriteState = 'fist' | 'point' | 'peace' | 'open' | 'side-open'
 export type HandDirection = 'up' | 'up-right' | 'right' | 'down-right' | 'down' | 'down-left' | 'left' | 'up-left'
+
+export type HandScreenPose = Readonly<{
+  position: Readonly<{ x: number; y: number }>
+  rotation: Readonly<{ r: number }>
+}>
+
+export type HandState = Readonly<{
+  shape: HandSpriteState
+  pose: HandScreenPose
+}>
+
+export type HandPairState = Readonly<{
+  left?: HandState
+  right?: HandState
+}>
 
 const HAND_DIRECTIONS: readonly HandDirection[] = [
   'up',

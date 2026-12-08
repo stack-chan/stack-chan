@@ -42,6 +42,10 @@ export default class IMU {
     return copySample(this.#lastSample)
   }
 
+  sampleAccelerometer(): IMUVector3 | undefined {
+    return this.#sample().accelerometer
+  }
+
   start(): void {
     if (this.#timer) return
     this.#timer = Timer.repeat(() => {

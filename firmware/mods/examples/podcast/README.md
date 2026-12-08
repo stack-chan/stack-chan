@@ -79,7 +79,7 @@ UI はホストの `context.i18n` と MOD の翻訳リソースを使い、日�
 import { createVoiceScope } from 'stackchan/voice/scope'
 
 const scope = createVoiceScope()
-const episode = await context.audio.media.open(
+const opened = await context.audio.media.open(
   { mode: 'finite', url: 'https://example.com/episode.mp3', duration: 180 },
   {
     signal: scope.signal,
@@ -88,15 +88,17 @@ const episode = await context.audio.media.open(
     },
   },
 )
+if (!opened.ok) throw new Error(opened.error.message)
+const episode = opened.value
 await episode.pause()
 await episode.seek(30)
 await episode.resume()
 const result = await episode.done
 ```
 
-`position` と `duration` は秒単位です。`done` は音声の末尾を出力して資源を解放すると `ended`、停止または別の再生に切り替わると `stopped` で完了します。再生に失敗すると reject します。`scope.abort()` で接続中から取り消せます。`await episode.stop()` は、そのエピソードの Worker とスピーカーの解放を待ちます。
+`position` と `duration` は秒単位です。`done` は音声の末尾を出力して資源を解放すると `ended`、停止または別の再生に切り替わると `stopped` で完了します。再生に失敗すると reject します。`scope.abort()` で接続中から取り消せます。`await episode.close()` は、そのエピソードの Worker とスピーカーの解放を待ちます。
 
-ラジオには `{ mode: 'live', url, reconnect: true }` を渡します。ラジオと Podcast の両方で、セッションの `setVolume()`、`state`、`progress` を使えます。一時停止、再開、シークは Podcast などの有限長音声で使えます。`audio.webRadio` と `audio.media.start()` は既存 MOD 向けに残しています。発話・会話を開始すると再生が停止し、音声ランタイムがスピーカーの解放を待って切り替えます。
+ラジオには `{ mode: 'live', url, reconnect: true }` を渡します。ラジオと Podcast の両方で、セッションの `setVolume()`、`state`、`progress` を使えます。一時停止、再開、シークは Podcast などの有限長音声で使えます。発話・会話を開始すると再生が停止し、音声ランタイムがスピーカーの解放を待って切り替えます。
 
 XML モジュールをホストへ追加しているため、この版への移行ではホストと MOD の両方を更新してください。JPEG のネイティブ連携も必要なため、以前のホストに MOD のみを書き込むことはできません。
 

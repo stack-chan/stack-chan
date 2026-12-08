@@ -1,22 +1,17 @@
+import type { Button } from 'capabilities'
+
 export type AppLaunchBehavior = {
   onLaunch?: () => Promise<boolean> | boolean
 }
 
-export type LaunchShortcutButton = {
-  read(): number
-  onChanged?: (this: LaunchShortcutButton) => void
-}
-
-export function installLaunchShortcut(button: LaunchShortcutButton, open: () => unknown): void {
-  const previousHandler = button.onChanged
+export function installLaunchShortcut(button: Button, open: () => unknown): () => void {
   let opening = false
   const reset = () => (opening = false)
-  button.onChanged = function () {
-    previousHandler?.call(this)
-    if (this.read() !== 0 || opening) return
+  return button.subscribe((event) => {
+    if (event.pressed || opening) return
     opening = true
     void Promise.resolve().then(open).then(reset, reset)
-  }
+  })
 }
 
 export type AppLaunchPreparation<TPrepared> =

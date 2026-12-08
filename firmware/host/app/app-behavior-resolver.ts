@@ -10,7 +10,10 @@ export function resolveAppBehaviors<TBehavior extends object>(
 ): TBehavior[] {
   if (modules.has('mod')) {
     try {
-      return [mergeDefinedBehavior(defaultBehavior, modules.importNow('mod') as Partial<TBehavior>)]
+      const imported = modules.importNow('mod') as Partial<TBehavior> & { default?: unknown }
+      const exported = imported.default
+      const behavior = exported !== null && typeof exported === 'object' ? (exported as Partial<TBehavior>) : imported
+      return [mergeDefinedBehavior(defaultBehavior, behavior)]
     } catch (error) {
       onImportError?.(error)
     }

@@ -2,7 +2,7 @@ declare const setTimeout: (callback: () => void, delay?: number) => unknown
 
 import type { CameraCaptureOptions, CameraFrame, CameraImageType, RobotCamera } from '../camera.js'
 
-export type { CameraCaptureOptions, CameraFrame, CameraImageType, RobotCamera } from '../camera.js'
+export type { CameraCaptureOptions, CameraFrame, CameraImageType, ModCameraFrame, RobotCamera } from '../camera.js'
 
 const DEFAULT_WIDTH = 96
 const DEFAULT_HEIGHT = 96

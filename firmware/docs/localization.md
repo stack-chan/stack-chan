@@ -22,8 +22,8 @@ export function onContextCreated(context) {
   context.ui.drawer.addDrawerButton({
     key: 'weather:forecast',
     label: localize('weather.drawer.forecast'),
-    callback(nextContext) {
-      nextContext.ui.closeDrawer()
+    callback() {
+      context.ui.closeDrawer()
     },
   })
 }

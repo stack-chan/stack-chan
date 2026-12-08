@@ -38,6 +38,8 @@ function drainDueTimers(): void {
   }
 }
 
+type Timer = TimerHandle
+
 const Timer = {
   set(callback: TimerCallback, interval = 0): TimerHandle {
     return createTimer(callback, interval, false)

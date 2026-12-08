@@ -52,7 +52,9 @@ export class TrackingReceiver {
     if (!this.#active) {
       this.#active = true
       try {
-        this.#robot.motion.setTorque(true).catch(this.#onTorqueFailed)
+        this.#robot.motion.setTorque(true).then((result) => {
+          if (!result.ok) this.#onTorqueFailed(result.error.message)
+        }, this.#onTorqueFailed)
       } catch (error) {
         this.#active = false
         trace(`[mediapipe-ble] setTorque failed: ${String(error)}\n`)
@@ -69,9 +71,10 @@ export class TrackingReceiver {
     try {
       // The public MOD motion capability completes through a Promise. Waiting
       // for an ignored callback would leave this slot occupied after one pose.
-      this.#robot.motion
-        .setPose({ rotation: { ...this.#rotation } }, MOTION_DURATION_SECONDS)
-        .then(this.#onPoseApplied, this.#onPoseFailed)
+      this.#robot.motion.setPose({ rotation: { ...this.#rotation } }, MOTION_DURATION_SECONDS).then((result) => {
+        if (result.ok) this.#onPoseApplied()
+        else this.#onPoseFailed(result.error.message)
+      }, this.#onPoseFailed)
     } catch (error) {
       this.#poseInFlight = false
       this.#posePending = true
@@ -128,9 +131,9 @@ export class TrackingReceiver {
     this.#pendingHands = undefined
     this.#hasPendingHands = false
     try {
-      this.#robot.motion
-        .setTorque(false)
-        .catch((error) => trace(`[mediapipe-ble] torque release failed: ${String(error)}\n`))
+      this.#robot.motion.setTorque(false).then((result) => {
+        if (!result.ok) trace(`[mediapipe-ble] torque release failed: ${result.error.message}\n`)
+      })
     } catch (error) {
       trace(`[mediapipe-ble] torque release failed: ${String(error)}\n`)
     }

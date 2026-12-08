@@ -5,7 +5,7 @@ export function installLookAround(context, Timer, randomBetween) {
     closed = false,
     timer,
     pending
-  const update = () => context.drawer.setDrawerButtonState(key, enabled)
+  const update = () => context.ui.drawer.setDrawerButtonState(key, enabled)
   const stop = () => {
     enabled = false
     if (timer !== undefined) Timer.clear(timer)
@@ -21,7 +21,8 @@ export function installLookAround(context, Timer, randomBetween) {
     const next = !enabled
     if (!next) stop()
     try {
-      await context.motion.setTorque(next)
+      const result = await context.motion.setTorque(next)
+      if (!result.ok) throw new Error(result.error.message)
       if (next && !closed) {
         enabled = true
         look()
@@ -34,7 +35,7 @@ export function installLookAround(context, Timer, randomBetween) {
       throw error
     }
   }
-  context.drawer.addDrawerButton({
+  context.ui.drawer.addDrawerButton({
     key,
     label: context.i18n.localize('drawer.lookAround'),
     kind: 'toggle',
@@ -51,6 +52,7 @@ export function installLookAround(context, Timer, randomBetween) {
     closed = true
     stop()
     await pending?.catch(() => {})
-    await context.motion.setTorque(false)
+    const result = await context.motion.setTorque(false)
+    if (!result.ok) throw new Error(result.error.message)
   }
 }

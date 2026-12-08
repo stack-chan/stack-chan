@@ -184,8 +184,13 @@ function makeArchive(size) {
   const archive = Buffer.alloc(size)
   archive.writeUInt32BE(size, 0)
   archive.write('XS_A', 4, 'ascii')
+  archive.writeUInt32BE(12, 8)
   archive.write('VERS', 12, 'ascii')
   archive.set([17, 8, 0], 16)
+  if (size >= 28) {
+    archive.writeUInt32BE(size - 20, 20)
+    archive.write('PAD ', 24, 'ascii')
+  }
   return archive
 }
 

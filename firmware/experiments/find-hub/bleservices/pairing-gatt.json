@@ -1,0 +1,31 @@
+{
+  "service": {
+    "uuid": "FE2C",
+    "characteristics": {
+      "keyBasedPairing": {
+        "uuid": "FE2C1234-8366-4814-8EB0-01DE32100BEA",
+        "maxBytes": 80,
+        "permissions": "write",
+        "properties": "write,notify"
+      },
+      "passkey": {
+        "uuid": "FE2C1235-8366-4814-8EB0-01DE32100BEA",
+        "maxBytes": 16,
+        "permissions": "write",
+        "properties": "write,notify"
+      },
+      "accountKey": {
+        "uuid": "FE2C1236-8366-4814-8EB0-01DE32100BEA",
+        "maxBytes": 16,
+        "permissions": "write",
+        "properties": "write"
+      },
+      "beaconActions": {
+        "uuid": "FE2C1238-8366-4814-8EB0-01DE32100BEA",
+        "maxBytes": 50,
+        "permissions": "read,write",
+        "properties": "read,write,notify"
+      }
+    }
+  }
+}

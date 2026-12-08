@@ -18,6 +18,11 @@
     "sourceMap": true,
     "target": "es2024",
     "paths": {
+      "find-hub-workflow": ["./mods/examples/find_hub/workflow"],
+      "find-hub-types": ["./typings/find-hub-types.d.ts"],
+      "find-hub-capability": ["./host/modules/connectivity/find-hub/find-hub-capability.ts"],
+      "find-hub/*": ["./host/modules/connectivity/find-hub/*.ts"],
+      "mod-host-api": ["./host/app/mod-host-api.d.ts"],
       "stackchan-ai-*": ["./host/modules/ai/ai-*"],
       "realtimeConversation/http-core": ["./host/modules/realtime-conversation/http-core.js"],
       "stackchanChatWorkerSession": ["./host/modules/conversation/chat-audioio/worker-session.js"],
@@ -58,6 +63,9 @@
       "mini-app-launcher": [
         "./host/modules/ui/views/mini-app/mini-app-launcher"
       ],
+      "stackchan/scene": ["./host/modules/scene/scene.ts"],
+      "scene-runtime": ["./host/modules/scene/scene-runtime.ts"],
+      "effects/emoticon-keys": ["./host/modules/ui/components/effects/emoticon-keys.ts"],
       "capabilities": [
         "./host/app/capabilities"
       ],
@@ -234,6 +242,7 @@
       "embedded:network/dns/resolver/*": [
         "./node_modules/@moddable/typings/embedded_network/dns/resolver/*"
       ],
+      "context-scope": ["./host/app/context-scope.ts"],
       "app-behavior": [
         "./host/app/app-behavior"
       ],
@@ -291,6 +300,7 @@
       "ecma-wifi": [
         "./host/modules/connectivity/ecma-wifi"
       ],
+      "embedded:crypt/random": ["./node_modules/@moddable/typings/embedded_crypt/random.d.ts"],
       "embedded:system": [
         "./node_modules/@moddable/typings/embedded/system.d.ts"
       ]
@@ -304,5 +314,6 @@
   "include": [
     "./host/**/*",
     "./mods/**/*"
-  ]
+  ],
+  "exclude": ["./mods/examples/find_hub/workflow.test.ts"]
 }

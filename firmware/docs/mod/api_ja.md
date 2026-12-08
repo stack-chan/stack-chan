@@ -111,7 +111,7 @@ runtime resource の解放には `close()` を使い、単発ハンドルは `us
 platform が device を提供しない optional hardware capability は `undefined` で表します。
 たとえば `context.camera`、`context.input.touch`、`context.input.touchPanel`、`context.input.imu`、`context.connectivity.network` は optional です。
 
-実行時に失敗しうる操作（音声の再生・録音、非同期モーション、カメラ、HTTP サーバー、localPeer、会話、コンテキストの解放など）は `Result` または `AsyncResult`（`Promise<Result>`）を返します。`result.ok` と `result.error.code`（全一覧は [mod-operation-error.d.ts](../../typings/mod-operation-error.d.ts)）で分岐してください。単純な状態変更や読み取りはそのまま値を返します。
+実行時に失敗しうる操作（音声の再生・録音、非同期モーション、カメラ、HTTP サーバー、`localPeer.open()`、会話、コンテキストの解放など）は `Result` または `AsyncResult`（`Promise<Result>`）を返します。`result.ok` と `result.error.code`（全一覧は [mod-operation-error.d.ts](../../typings/mod-operation-error.d.ts)）で分岐してください。セッションを開いた後の `LocalPeerSession` メソッド（`discover()`、`send()`、`broadcast()`）は通常の Promise を返し、失敗時（タイムアウトなど）は `LocalPeerError` で reject します。単純な状態変更や読み取りはそのまま値を返します。
 
 wasm audio bridge は、現在の public capability 実装で唯一、非同期 host 操作を polling します。
 50 ms の間隔は bridge contract の `WASM_AUDIO_BRIDGE_POLL_INTERVAL_MS` として宣言し、browser audio の record/play status 確認に限定します。

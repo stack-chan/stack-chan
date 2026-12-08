@@ -98,7 +98,7 @@ Runtime resources use `close()` as the release verb, and scoped handles implemen
 
 Optional hardware capabilities are `undefined` when the platform does not provide the device. For example, `context.camera`, `context.input.touch`, `context.input.touchPanel`, `context.input.imu`, and `context.connectivity.network` are optional.
 
-Operations that can fail at runtime (audio playback and recording, asynchronous motion, camera, HTTP server, local peer, conversation, and context closure) return `Result` or `AsyncResult` (`Promise<Result>`). Branch on `result.ok` and inspect `result.error.code` (see [mod-operation-error.d.ts](../../typings/mod-operation-error.d.ts)). Simple state updates and queries return plain values directly.
+Operations that can fail at runtime (audio playback and recording, asynchronous motion, camera, HTTP server, `localPeer.open()`, conversation, and context closure) return `Result` or `AsyncResult` (`Promise<Result>`). Branch on `result.ok` and inspect `result.error.code` (see [mod-operation-error.d.ts](../../typings/mod-operation-error.d.ts)). Once a local-peer session is open, `LocalPeerSession` methods (`discover()`, `send()`, `broadcast()`) return plain promises and reject with `LocalPeerError` on failure (such as `'timeout'`). Simple state updates and queries return plain values directly.
 
 The wasm audio bridge is the only current public-capability implementation that polls an asynchronous host operation. Its 50 ms interval is declared as `WASM_AUDIO_BRIDGE_POLL_INTERVAL_MS` in the bridge contract and is limited to browser audio record and play status checks.
 

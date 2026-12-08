@@ -158,10 +158,38 @@ async function verify() {
   equal(active.size, 0, 'play has removed its layers')
   equal(emotion, undefined, 'play has released expression')
   assert(external.container != null, 'play leaves independent overlays mounted')
+  await verifyOverlayOrder()
   await verifyNeckContentionAndShutdown()
   await verifyExampleCompatibility()
   trace('PASS: scene renderer drives neck, expression, effect, hands, prop and cleanup\n')
   trace('@@STACKCHAN_TEST:PASS@@\n')
+}
+
+async function verifyOverlayOrder() {
+  const timeline = {
+    durationMs: 1000,
+    cues: [
+      { atMs: 0, frame: { object: { x: 0, y: 0, width: 320, height: 240, color: 0xff6600 } } },
+      { atMs: 100, frame: { effect: 'heart' } },
+    ],
+  }
+  const effectIsBelowObject = () => {
+    const heart = [...active].find((layer) => layer.name === 'Emoticon:heart')
+    const object = [...active].find((layer) => layer !== heart)
+    assert(heart?.container && heart.container === object?.container, 'both overlays share a stacking context')
+    return heart.next === object
+  }
+  const playing = runtime.create(timeline).value
+  assert((await playing.start()).ok)
+  await new Promise((resolve) => Timer.set(resolve, 150))
+  assert((await playing.pause()).ok)
+  const sequentialOrder = effectIsBelowObject()
+  assert((await playing.stop()).ok)
+
+  const seeking = runtime.create(timeline).value
+  assert((await seeking.seekTo(100)).ok)
+  equal(effectIsBelowObject(), sequentialOrder, 'playback and direct seek stack overlapping overlays in the same order')
+  assert((await seeking.stop()).ok)
 }
 
 async function verifyNeckContentionAndShutdown() {
@@ -228,6 +256,36 @@ async function verifyNeckContentionAndShutdown() {
   equal(torqueOff, 2, 'both successful owners released torque once')
   equal(layerCount, 0, 'retry effect is removed on stop')
 
+  const expiring = sceneRuntime.create({
+    durationMs: 60,
+    cues: [{ atMs: 10, frame: { neck: frame.neck } }],
+  }).value
+  const acquiring = new Promise((resolve) => {
+    torqueReady = resolve
+  })
+  const expired = expiring.play()
+  const acknowledge = await acquiring
+  await new Promise((resolve) => Timer.set(resolve, 70))
+  acknowledge()
+  assert((await expired).ok, 'expiration while acquiring torque completes playback')
+  equal(expiring.status, 'finished', 'expired scene finishes')
+  equal(moveCount, 1, 'expired neck cue never sends a rotation')
+  equal(torqueOff, 3, 'expired scene releases acquired torque')
+  torqueReady = undefined
+
+  const superseded = sceneRuntime.create({
+    durationMs: 2000,
+    cues: [{ atMs: 0, frame: { neck: frame.neck } }],
+  }).value
+  assert((await superseded.start()).ok, 'neck-only scene starts')
+  controller.setPose({ rotation: { y: 0, p: 0, r: 0 } }, undefined, () => {})
+  await new Promise((resolve) => Timer.set(resolve, 120))
+  equal(superseded.lastError?.cause?.code, 'motion-ownership-lost', 'neck-only scene detects supersession between cues')
+  equal(moveCount, 3, 'only the initial and superseding rotations are sent')
+  equal(torqueOff, 4, 'superseded scene releases its torque promptly')
+  assert((await scene.start()).ok, 'superseded scene releases active ownership')
+  assert((await scene.stop()).ok)
+
   const closingRuntime = makeRuntime()
   const pending = closingRuntime.create(frame).value
   const enabling = new Promise((resolve) => {
@@ -239,9 +297,9 @@ async function verifyNeckContentionAndShutdown() {
   torqueEnabled()
   equal((await playback).error?.kind, 'closed', 'playback reports closure during async torque enable')
   assert((await closing).ok, 'runtime closes after the pending torque lease releases')
-  equal(moveCount, 1, 'closing before enable completed prevented any new rotation')
+  equal(moveCount, 4, 'closing before enable completed prevented any new rotation')
   equal(layerCount, 0, 'closing while enable pending did not publish an effect')
-  equal(torqueOff, 3, 'the pending lease released its torque')
+  equal(torqueOff, 6, 'the pending lease released its torque')
 
   const failingRuntime = makeRuntime()
   const failing = failingRuntime.create(frame).value
@@ -258,8 +316,8 @@ async function verifyNeckContentionAndShutdown() {
   equal((await interruptedClose).error?.cause, releaseFailure, 'runtime reports failed torque release')
   equal((await otherClose).error?.cause, releaseFailure, 'concurrent close sees the same result')
   equal((await failingRuntime.close()).error?.cause, releaseFailure, 'repeat close cannot claim release succeeded')
-  equal(torqueOff, 4, 'failed release is not attempted twice')
-  equal(moveCount, 1, 'teardown failure still prevented any new rotation')
+  equal(torqueOff, 7, 'failed release is not attempted twice')
+  equal(moveCount, 4, 'teardown failure still prevented any new rotation')
   equal(layerCount, 0, 'teardown failure still did not publish an effect')
 }
 

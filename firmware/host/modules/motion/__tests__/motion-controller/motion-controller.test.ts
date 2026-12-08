@@ -119,6 +119,30 @@ async function testTemporaryTorqueRelease(pose: Pose) {
   controller.close()
 }
 
+async function testTemporaryTorqueAfterFailedWrite(pose: Pose) {
+  for (const torque of [false, true]) {
+    const driver = new FakeMotionDriver()
+    const controller = new MotionController({ driver }, { isPaused: () => false })
+    await waitForCompletion((callback) => controller.setTorque(true, callback))
+    const written = deferTorque(driver, torque)
+    const failure = new Error('explicit torque write failed')
+    const writing = waitForCompletion((callback) => controller.setTorque(torque, callback)).catch((error) => error)
+    const finishWrite = await written
+    finishWrite(failure)
+    equal(await writing, failure)
+
+    const enabled = deferTorque(driver, true)
+    const moving = withTemporaryTorque(controller, (setPose) => setPose(pose))
+    equal(driver.appliedRotation, null, 'A move must wait for a fresh torque acknowledgment')
+    const finishEnable = await enabled
+    finishEnable()
+    await moving
+    equal(driver.appliedRotation, pose.rotation)
+    equal(driver.torqueStates.join(','), `true,${torque},true,false`)
+    controller.close()
+  }
+}
+
 async function testSupersededTorqueAcquisition(pose: Pose) {
   const driver = new FakeMotionDriver()
   const controller = new MotionController({ driver }, { isPaused: () => false })
@@ -340,6 +364,7 @@ async function runTest() {
   equal(canceled instanceof MotionTorqueCanceled, true, 'Shutdown must cancel even a move with no further writes')
   equal(nextDriver.torqueStates.at(-1), false, 'Shutdown must release torque')
   await testTemporaryTorqueRelease(pose)
+  await testTemporaryTorqueAfterFailedWrite(pose)
   await testSupersededTorqueAcquisition(newerPose)
   await testCloseBeforeDriverReplacement()
   await testCloseBeforeTemporaryMotion()

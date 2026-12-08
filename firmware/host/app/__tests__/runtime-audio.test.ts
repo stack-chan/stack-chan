@@ -105,7 +105,7 @@ test('exclusive native audio blocks host playback/recording until its idempotent
   assert.equal((await runtime.sing('a')).success, false)
   await assert.rejects(runtime.record(), /audio busy/)
   await assert.rejects(runtime.tone(440, 20), /audio busy/)
-  assert.equal(await runtime.playAudio(new ArrayBuffer(2) as BorrowedAudioBuffer), false)
+  await assert.rejects(runtime.playAudio(new ArrayBuffer(2) as BorrowedAudioBuffer), /audio busy/)
   await assert.rejects(runtime.webRadio?.start({ url: 'https://example.test/' }), /audio busy/)
   assert.equal(played, 0)
   release()
@@ -813,7 +813,7 @@ test('runtime shutdown waits for the utterance and reports its teardown error', 
   assert.throws(() => runtime.acquireExclusive(), /audio busy/)
   await assert.rejects(runtime.record(), /audio busy/)
   await assert.rejects(runtime.tone(440, 20), /audio busy/)
-  assert.equal(await runtime.playAudio(new ArrayBuffer(2) as BorrowedAudioBuffer), false)
+  await assert.rejects(runtime.playAudio(new ArrayBuffer(2) as BorrowedAudioBuffer), /audio busy/)
   await assert.rejects(runtime.webRadio?.start({ url: 'https://example.test/live' }), /audio busy/)
   const closing = runtime.close()
   await closingUtterance

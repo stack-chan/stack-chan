@@ -11,6 +11,9 @@
     "samples/codex-voice/stackchan-mod.json",
     "samples/mcp/stackchan-mod.json",
     "samples/stackchan-minigames/stackchan-mod.json",
-    "samples/media-player/stackchan-mod.json"
+    "samples/media-player/stackchan-mod.json",
+    "samples/ai-conversation/stackchan-mod.json",
+    "samples/pose-sync/stackchan-mod.json",
+    "samples/image-avatar-lite/stackchan-mod.json"
   ]
 }

@@ -1,0 +1,18 @@
+{
+  "$schema": "https://stack-chan.github.io/stack-chan/web/schemas/stackchan-mod.schema.json",
+  "format": "tech.stackchan.mod",
+  "schemaVersion": 1,
+  "id": "tech.stackchan.samples.image-avatar-lite",
+  "version": "1.0.0",
+  "type": "text",
+  "name": "Image Avatar Lite",
+  "description": "画像を組み合わせたアバターパックを登録し、スライムの顔を表示します。",
+  "author": "Stack-chan Community",
+  "license": "Apache-2.0 AND MIT",
+  "source": {
+    "path": "mod/manifest.json",
+    "entrypoint": "mod/mod.js"
+  },
+  "targets": ["m5stackchan-cores3"],
+  "capabilities": ["face"]
+}

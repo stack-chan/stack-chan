@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { cpSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, relative, sep } from 'node:path'
+import { basename, join, relative, sep } from 'node:path'
 import test, { after } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
@@ -19,6 +19,10 @@ import { analyzeWorkspace } from '../editor/project-validator.mjs'
 import { loadModCatalog, parseModDefinition, validatePackagePath } from './mod-definition.mjs'
 
 import { gallerySourceFiles, stageGallerySamples } from '../scripts/gallery-samples.mjs'
+
+const schema = JSON.parse(
+  readFileSync(new URL('../../docs/specs/stackchan-mod.schema.json', import.meta.url), 'utf8')
+)
 
 const fixture = mkdtempSync(join(tmpdir(), 'stackchan-gallery-'))
 after(() => rmSync(fixture, { recursive: true, force: true }))
@@ -39,8 +43,8 @@ async function fileFetch(url) {
 
 test('共通MOD定義からテキストとブロックのGalleryを構成する', async () => {
   const definitions = await loadModCatalog(catalogUrl, fileFetch)
-  assert.equal(definitions.length, 10)
-  assert.equal(definitions.filter((definition) => definition.type === 'text').length, 6)
+  assert.equal(definitions.length, 13)
+  assert.equal(definitions.filter((definition) => definition.type === 'text').length, 9)
   assert.equal(definitions.filter((definition) => definition.type === 'block').length, 4)
   assert.deepEqual(
     definitions.filter((definition) => definition.entrypoints.includes('miniapp')).map((definition) => definition.id),
@@ -87,14 +91,15 @@ test('テキストMODの成果物は既存の実行互換性を維持する', as
   }
 })
 
+const listFiles = (root) =>
+  readdirSync(root, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile())
+    .map((entry) => relative(root, join(entry.parentPath, entry.name)).split(sep).join('/'))
+    .sort()
+
 test('gallery sources are staged deterministically from firmware', () => {
   const second = join(fixture, 'second-build')
   stageGallerySamples(second)
-  const listFiles = (root) =>
-    readdirSync(root, { recursive: true, withFileTypes: true })
-      .filter((entry) => entry.isFile())
-      .map((entry) => relative(root, join(entry.parentPath, entry.name)).split(sep).join('/'))
-      .sort()
 
   const stagedFiles = listFiles(samples)
   assert.deepEqual(listFiles(second), stagedFiles)
@@ -116,6 +121,63 @@ test('gallery sources are staged deterministically from firmware', () => {
   const playground = parseModDefinition(JSON.parse(readFileSync(playgroundUrl, 'utf8')))
   assert.doesNotThrow(() => readFileSync(new URL(playground.source.path, playgroundUrl)))
   assert.doesNotThrow(() => readFileSync(new URL(playground.source.entrypoint, playgroundUrl)))
+})
+
+test('the catalog publishes all eight official MODs from their firmware examples', async () => {
+  const definitions = await loadModCatalog(catalogUrl, fileFetch)
+  const firmwareExamples = fileURLToPath(new URL('../../firmware/mods/examples/', import.meta.url))
+  const official = [
+    ['codex-voice', 'dock_bridge', 'mod', 'mod.js'],
+    ['mcp', 'mcp', 'mod', 'mod.js'],
+    ['mediapipe-ble', 'mediapipe_ble', 'mod', 'mod.js'],
+    ['media-player', 'media_player', 'mod/media_player', 'mod.js'],
+    ['stackchan-minigames', 'stackchan_minigames', 'miniapp', 'miniapp.ts'],
+    ['ai-conversation', 'ai_conversation', 'mod', 'mod.js'],
+    ['pose-sync', 'pose_sync', 'mod', 'mod.js'],
+    ['image-avatar-lite', 'image_avatar_lite', 'mod', 'mod.js'],
+  ]
+
+  for (const [sample, example, runtimeDirectory, entrypoint] of official) {
+    const definitionUrl = new URL(`samples/${sample}/stackchan-mod.json`, catalogUrl)
+    const definition = definitions.find((item) => item.definitionUrl.href === definitionUrl.href)
+    assert.ok(definition, sample)
+    const raw = JSON.parse(readFileSync(definitionUrl, 'utf8'))
+    for (const field of schema.required) {
+      assert.ok(Object.hasOwn(raw, field), `${sample}: missing required field ${field}`)
+    }
+    assert.equal(raw.$schema, schema.$id, sample)
+    assert.equal(definition.type, 'text', sample)
+    assert.equal(definition.source.path, `${runtimeDirectory}/manifest.json`, sample)
+    assert.equal(definition.source.entrypoint, `${runtimeDirectory}/${entrypoint}`, sample)
+    for (const url of [definition.sourceUrl, definition.sourceViewUrl]) {
+      assert.deepEqual(readFileSync(url), readFileSync(join(firmwareExamples, example, basename(url.pathname))), url.href)
+    }
+  }
+})
+
+test('new source-only MODs publish their runtime modules and assets without test files or archives', () => {
+  const firmwareExamples = fileURLToPath(new URL('../../firmware/mods/examples/', import.meta.url))
+  for (const sample of ['ai-conversation', 'pose-sync', 'image-avatar-lite']) {
+    const exampleRoot = join(firmwareExamples, sample.replaceAll('-', '_'))
+    const manifest = JSON.parse(readFileSync(join(exampleRoot, 'manifest.json'), 'utf8'))
+    const modules = Object.values(manifest.modules).flat().map((path) => `${path.slice(2)}.js`)
+    const expectedFiles = ['manifest.json', ...new Set(modules)]
+    if (sample === 'image-avatar-lite') {
+      expectedFiles.push(...listFiles(join(exampleRoot, 'assets')).map((name) => `assets/${name}`))
+      const license = 'LICENSE-M5Core2ImageAvatarLite_AI.txt'
+      assert.deepEqual(readFileSync(join(samples, sample, license)), readFileSync(join(exampleRoot, license)))
+    }
+
+    const sampleRoot = join(samples, sample)
+    const runtimeRoot = join(sampleRoot, 'mod')
+    assert.deepEqual(listFiles(runtimeRoot), expectedFiles.sort(), sample)
+    for (const path of expectedFiles) {
+      assert.deepEqual(readFileSync(join(runtimeRoot, path)), readFileSync(join(exampleRoot, path)), `${sample}/${path}`)
+    }
+    const definition = parseModDefinition(JSON.parse(readFileSync(join(sampleRoot, 'stackchan-mod.json'), 'utf8')))
+    assert.deepEqual(definition.artifacts, [], sample)
+    assert.ok(listFiles(sampleRoot).every((path) => !path.endsWith('.xsa')), sample)
+  }
 })
 
 test('published media sessions require the declared host API before Gallery installation', async () => {
@@ -254,9 +316,6 @@ test('セットアップ手順を持つMODは絶対HTTPS URLを公開する', as
 })
 
 test('JSON Schemaと実装が同じ形式識別子と必須フィールドを持つ', () => {
-  const schema = JSON.parse(
-    readFileSync(new URL('../../docs/specs/stackchan-mod.schema.json', import.meta.url), 'utf8')
-  )
   assert.equal(schema.properties.format.const, 'tech.stackchan.mod')
   assert.equal(schema.properties.schemaVersion.const, 1)
   assert.equal(schema.$id, 'https://stack-chan.github.io/stack-chan/web/schemas/stackchan-mod.schema.json')

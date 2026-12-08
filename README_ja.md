@@ -88,7 +88,8 @@ Stack-chan RTとタカオ版Core2 + SG90向けのファームウェアは、ソ�
 
 - [ファームウェア開発](./firmware/README_ja.md)
 - [MOD開発](./firmware/mods/README_ja.md)
-- [ファームウェアAPI](./firmware/docs/api_ja.md)
+- [MOD実装ガイド](./firmware/docs/mod/implementation-guide_ja.md)
+- [ファームウェアAPI](./firmware/docs/mod/api_ja.md)
 - [コントリビューションガイド](./CONTRIBUTING.md)
 - [最新リリース](https://github.com/stack-chan/stack-chan/releases/latest)
 - [開発ロードマップ](./docs/ROADMAP_ja.md)

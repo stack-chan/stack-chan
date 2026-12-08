@@ -74,7 +74,7 @@ jobs:
           install-moddable: "false"
       - name: Run Biome
         working-directory: ./firmware
-        run: npx biome ci . --error-on-warnings
+        run: node scripts/preflight.mjs --check biome
 
   test-fast:
     runs-on: ubuntu-latest
@@ -91,6 +91,9 @@ jobs:
       - name: Run firmware tests
         working-directory: ./firmware
         run: npm run test
+      - name: Test local preflight selection
+        working-directory: ./firmware
+        run: node --test scripts/lib/preflight.test.mjs
       - name: Verify native AVDS engine and sanitizers
         working-directory: ./firmware
         run: npm run test:avatar-dsl:native && AVDS_SANITIZE=1 npm run test:avatar-dsl:native
@@ -134,19 +137,19 @@ jobs:
       - name: Run manifest preflight
         if: matrix.shard == 0
         working-directory: ./firmware
-        run: source "$HOME/.local/share/xs-dev-export.sh" && npm run check:manifest
+        run: source "$HOME/.local/share/xs-dev-export.sh" && node scripts/preflight.mjs --check manifest
       - name: Run Moddable module tests
         working-directory: ./firmware
         env:
           STACKCHAN_MODULE_TEST_SHARD_INDEX: ${{ matrix.shard }}
           STACKCHAN_MODULE_TEST_SHARD_TOTAL: 2
           STACKCHAN_MODULE_TEST_LOG_DIR: dist/test-logs
-        run: source "$HOME/.local/share/xs-dev-export.sh" && npm run test:moddable
+        run: source "$HOME/.local/share/xs-dev-export.sh" && node scripts/preflight.mjs --check xs
 
       - name: Build package MOD regression fixtures
         if: matrix.shard == 0
         working-directory: ./firmware
-        run: source "$HOME/.local/share/xs-dev-export.sh" && npm run test:package-mod
+        run: source "$HOME/.local/share/xs-dev-export.sh" && node scripts/preflight.mjs --check package
 
       - name: Upload simulator test logs
         if: always()
@@ -239,7 +242,7 @@ jobs:
         run: npm --prefix ../web audit --audit-level=high
       - name: Build WebAssembly simulator
         working-directory: ./firmware
-        run: source "$HOME/.local/share/xs-dev-export.sh" && npm run build:wasm
+        run: source "$HOME/.local/share/xs-dev-export.sh" && node scripts/preflight.mjs --check wasm
       - name: Run responsive and editor browser tests
         working-directory: ./firmware
         run: |

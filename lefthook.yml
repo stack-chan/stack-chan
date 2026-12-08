@@ -4,3 +4,9 @@ pre-commit:
     check:
       root: firmware/
       run: npx biome check --staged --no-errors-on-unmatched --error-on-warnings
+
+pre-push:
+  commands:
+    preflight:
+      run: node firmware/scripts/preflight.mjs --hook
+      use_stdin: true

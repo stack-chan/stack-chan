@@ -138,10 +138,9 @@ export class MotionController {
 
   setTorque(torque: boolean, callback?: MotionCompletion): void {
     const version = ++this.#torqueRequestVersion
-    const previous = this.#torqueRequested
     this.#torqueRequested = torque
     const complete: MotionCompletion = (error) => {
-      if (error != null && version === this.#torqueRequestVersion) this.#torqueRequested = previous
+      if (error != null && version === this.#torqueRequestVersion) this.#torqueRequested = false
       callback?.(error)
     }
     const owner = this.#temporaryMotion
@@ -152,7 +151,7 @@ export class MotionController {
     try {
       this.#driver.setTorque(torque || owner?.driver === this.#driver, complete)
     } catch (error) {
-      if (version === this.#torqueRequestVersion) this.#torqueRequested = previous
+      if (version === this.#torqueRequestVersion) this.#torqueRequested = false
       throw error
     }
   }

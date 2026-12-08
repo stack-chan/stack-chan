@@ -496,42 +496,47 @@ test('snapshots validated neck coordinates from prototype getters once', async (
   assert.equal(pitchReads, 1)
 })
 
-test('a running neck cue checks the playback deadline after waiting for output', async () => {
-  const clock = new Clock()
-  const ready = Promise.withResolvers<void>()
-  let sent = false
-  let closedWith: string | undefined
-  const runtime = createSceneRuntime(
-    {
-      acquire: () => ({
-        async present(frame, _atMs, _assertOpen, isPlaybackExpired) {
-          if (!frame.neck) return
-          await ready.promise
-          sent = !isPlaybackExpired()
-        },
-        close(reason) {
-          closedWith = reason
-        },
-      }),
-    },
-    clock,
-  )
-  const created = runtime.create({
-    durationMs: 100,
-    cues: [{ atMs: 25, frame: { neck: { yaw: 0.1, pitch: 0 } } }],
+for (const command of ['tick', 'pause'] as const) {
+  test(`a ${command} neck cue checks the playback deadline after waiting for output`, async () => {
+    const clock = new Clock()
+    const ready = Promise.withResolvers<void>()
+    let sent = false
+    let closedWith: string | undefined
+    const runtime = createSceneRuntime(
+      {
+        acquire: () => ({
+          async present(frame, _atMs, _assertOpen, isPlaybackExpired) {
+            if (!frame.neck) return
+            await ready.promise
+            sent = !isPlaybackExpired()
+          },
+          close(reason) {
+            closedWith = reason
+          },
+        }),
+      },
+      clock,
+    )
+    const created = runtime.create({
+      durationMs: 100,
+      cues: [{ atMs: 25, frame: { neck: { yaw: 0.1, pitch: 0 } } }],
+    })
+    assert.ok(created.ok)
+    const scene = created.value
+    assert.ok((await scene.start()).ok)
+    const playback = scene.play()
+    clock.ms = 25
+    const paused = command === 'pause' ? scene.pause() : undefined
+    await clock.advance(25)
+    clock.ms = 100
+    ready.resolve()
+    if (paused) assert.ok((await paused).ok)
+    assert.ok((await playback).ok)
+    assert.equal(sent, false)
+    assert.equal(closedWith, 'finished')
+    assert.equal(scene.positionMs, 100)
   })
-  assert.ok(created.ok)
-  const scene = created.value
-  assert.ok((await scene.start()).ok)
-  const playback = scene.play()
-  await clock.advance(25)
-  clock.ms = 100
-  ready.resolve()
-  assert.ok((await playback).ok)
-  assert.equal(sent, false)
-  assert.equal(closedWith, 'finished')
-  assert.equal(scene.positionMs, 100)
-})
+}
 
 test('a late playback tick does not send a new neck pose after the deadline', async () => {
   const { clock, visits, runtime, releases } = setup()
@@ -553,6 +558,28 @@ test('a late playback tick does not send a new neck pose after the deadline', as
   )
   assert.equal(scene.positionMs, 100)
   assert.equal(scene.status, 'finished')
+  assert.equal(releases(), 1)
+})
+
+test('pause at the deadline finishes playback before presenting a new neck cue', async () => {
+  const { clock, visits, runtime, releases } = setup()
+  const created = runtime.create({
+    durationMs: 100,
+    cues: [{ atMs: 80, frame: { neck: { yaw: 0.2, pitch: 0 } } }],
+  })
+  assert.ok(created.ok)
+  const scene = created.value
+  assert.ok((await scene.start()).ok)
+  const playback = scene.play()
+  clock.ms = 100
+  assert.ok((await scene.pause()).ok)
+  assert.equal(scene.status, 'finished')
+  assert.ok((await playback).ok)
+  assert.deepEqual(
+    visits.map(({ frame }) => frame.neck),
+    [undefined],
+  )
+  assert.equal(scene.positionMs, 100)
   assert.equal(releases(), 1)
 })
 

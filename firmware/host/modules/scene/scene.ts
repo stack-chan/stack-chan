@@ -355,9 +355,13 @@ class ScenePlayer implements Scene {
     return this.#command(async () => {
       if (this.#status !== 'playing') return ok(undefined)
       this.#unschedule()
-      await this.#present(this.#currentPosition(), true)
-      if (this.#positionMs === this.timeline.durationMs) await this.#finish()
-      else {
+      const positionMs = this.#currentPosition()
+      if (!this.#isPlaybackExpired()) await this.#present(positionMs, true, this.#isPlaybackExpired)
+      if (this.#isPlaybackExpired()) {
+        this.#lease?.assertCurrent?.()
+        this.#positionMs = this.timeline.durationMs
+        await this.#finish()
+      } else {
         this.#status = 'paused'
         this.#schedule()
       }
@@ -458,6 +462,8 @@ class ScenePlayer implements Scene {
     return Math.min(this.timeline.durationMs, Math.max(this.#positionMs, Math.floor(this.clock.now() - this.#startMs)))
   }
 
+  #isPlaybackExpired = () => this.clock.now() - this.#startMs >= this.timeline.durationMs
+
   #assertOpen = () => {
     if (this.owner.isClosed()) throw new SceneOutputClosed()
   }
@@ -511,7 +517,7 @@ class ScenePlayer implements Scene {
         }
         let expired = false
         await this.#present(this.#currentPosition(), false, () => {
-          expired = this.#currentPosition() >= this.timeline.durationMs
+          expired = this.#isPlaybackExpired()
           return expired
         })
         if (expired || this.#positionMs === this.timeline.durationMs) {

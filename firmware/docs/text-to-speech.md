@@ -65,7 +65,7 @@ $ tts-server --port 8080 --model_name tts_models/ja/kokoro/tacotron2-DDC
 
 ## Usage(Pregenerated)
 
-* write down sentenses to speech in the format below (See `mods/examples/monologue/speeches_monologue.js` and other examples)
+* Save the text to synthesize in `speeches.js` using the format below.
 
 ```javascript
 // speeches.js

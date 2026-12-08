@@ -35,29 +35,23 @@ Follow the [block editor tutorial](https://stack-chan.github.io/stack-chan/web/e
 A MOD can be implemented as a JavaScript or TypeScript module.
 TypeScript MODs use the public Stack-chan capability types and Moddable module specifiers.
 
+The [MOD CLI guide (Japanese)](../tools/mod-cli/GUIDE.ja.md) uses [TypeScript examples 00-hello through 08-camera](../tools/mod-cli/examples/) to show how to build a MOD and use the public APIs.
+
 To install a MOD from a local environment, specify its manifest from the `firmware` directory:
 
 ```console
-npm run mod -- mods/examples/hello_balloon/manifest.json
+npm run mod -- mods/examples/media_player/manifest.json
 ```
 
 See [Build and flash programs](../docs/flashing-firmware.md) for setup, target-specific commands, and installation details.
 
 ### Open a screen from the drawer
 
-Use the [drawer screen example](./examples/drawer_screen/mod.ts) for a screen with a Back button and a timer. Its [manifest](./examples/drawer_screen/manifest.json) includes the SDK MOD manifest and the public type declarations.
-
 1. Register a drawer button with `context.ui.drawer.addDrawerButton()`. In the callback, call `context.ui.closeDrawer()` before opening your screen.
 2. Open your screen with `context.ui.setMain(content, { onClose })`. Connect the function it returns to your Back button.
-3. Cancel the screen's timers and subscriptions in `onClose`. A queued screen replacement can call `onClose` before `setMain()` returns. If you keep the returned function as a marker that the screen is open, save it only if `onClose` has not run, as in the example. A drawer button registered through the `defineMod()` setup context is removed when the MOD closes.
+3. Cancel the screen's timers and subscriptions in `onClose`. A queued screen replacement can call `onClose` before `setMain()` returns. If you keep the returned function as a marker that the screen is open, save it only if `onClose` has not run. A drawer button registered through the `defineMod()` setup context is removed when the MOD closes.
 
 Use the host font `k8x12-12` for Japanese labels.
-
-Build the example from `firmware`.
-
-```console
-npm run mod:build -- mods/examples/drawer_screen/manifest.json
-```
 
 ## MOD runtime model
 
@@ -72,20 +66,7 @@ For the WASM host, load an `.xsb` or archive built with a target that supports T
 Add localized UI text as described in [Firmware localization](../docs/localization.md) through `context.i18n`.
 To add a Piu UI while retaining the face screen and host AppBar, use the experimental [mini-app framework (Japanese)](../docs/mini-apps_ja.md).
 
-### Example with one hook
-
-The [`hello_balloon` MOD](./examples/hello_balloon/mod.js) exports only `onContextCreated`.
-The host shows its default startup screen and boots through the default `onLaunch`.
-Once the context is ready, the MOD's `onContextCreated` displays `Hello from a MOD!` in a speech balloon.
-
-To run the example on Linux with the Moddable SDK and Xvfb, run the existing simulator smoke test from `firmware`.
-The test loads the example archive and checks for the trace emitted after the MOD shows the balloon.
-
-```sh
-STACKCHAN_LIN_SMOKE_ARCHIVE_MANIFEST="$PWD/mods/examples/hello_balloon/manifest.json" \
-STACKCHAN_LIN_SMOKE_EXPECT="[hello_balloon] balloon shown" \
-npm run smoke:lin
-```
+[00-hello](../tools/mod-cli/examples/00-hello/mod.ts) shows a speech balloon from the `defineMod()` setup hook.
 
 The [host behavior tests](../host/app/__tests__/app-behavior.test.ts), run by `npm run test:unit`, also check that an `onContextCreated`-only MOD keeps the default `onLaunch` and that the host falls back when the MOD is absent or fails to import.
 
@@ -93,8 +74,6 @@ The [host behavior tests](../host/app/__tests__/app-behavior.test.ts), run by `n
 
 | Example | What it demonstrates |
 | --- | --- |
-| [`look_around`](./examples/look_around/) | Minimal head movement through the motion API |
-| [`localized_drawer`](./examples/localized_drawer/) | Localized UI through `context.i18n` |
 | [`mini_app_sample`](./examples/mini_app_sample/) | A mini app that retains the face screen and AppBar |
 | [`stackchan_catch`](./examples/stackchan_catch/) | A Game & Watch-style mini-app with discrete falling-item states |
 | [`stackchan_minigames`](./examples/stackchan_minigames/) | One mini-app archive that packages Stack-chan JUMP and CATCH together |

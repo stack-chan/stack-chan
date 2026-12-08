@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { registerHooks } from 'node:module'
 import { test } from 'node:test'
-import type { SceneClock, SceneOutput, ScenePresentation } from './scene.js'
+import type { Frame, SceneClock, SceneOutput, ScenePresentation } from './scene.js'
 
 const hooks = registerHooks({
   resolve(specifier, context, next) {
@@ -177,6 +177,28 @@ test('validates an unsafe pose, timeline ordering and bad seek before touching o
   assert.ok(created.ok)
   assert.deepEqual(await created.value.seekTo(-1), { ok: false, error: { kind: 'invalid-position' } })
   assert.equal(visits.length, 0)
+})
+
+test('rejects malformed track values in timeline cues', () => {
+  const { runtime } = setup()
+  for (const malformed of [
+    { hands: 'oops' },
+    { hands: [] },
+    { hands: { left: false } },
+    { object: false },
+    { neck: null },
+  ]) {
+    assert.deepEqual(
+      runtime.create({
+        durationMs: 200,
+        cues: [
+          { atMs: 0, frame: { effect: 'heart' } },
+          { atMs: 100, frame: malformed as unknown as Frame },
+        ],
+      }),
+      { ok: false, error: { kind: 'invalid-timeline' } },
+    )
+  }
 })
 
 test('reports asynchronous clock-driven errors and releases owned output', async () => {
@@ -452,4 +474,95 @@ test('seeking to the end completes playback even if paused', async () => {
   assert.ok((await created.value.seekTo(100)).ok)
   assert.ok((await playback).ok)
   assert.equal(releases(), 1)
+})
+
+test('snapshots validated neck coordinates from prototype getters once', async () => {
+  const { runtime, visits } = setup()
+  let yawReads = 0
+  let pitchReads = 0
+  class GetterPose {
+    get yaw() {
+      return ++yawReads * 0.1
+    }
+    get pitch() {
+      return ++pitchReads * -0.2
+    }
+  }
+  const created = runtime.create({ neck: new GetterPose() })
+  assert.ok(created.ok)
+  assert.ok((await created.value.start()).ok)
+  assert.deepEqual(visits[0].frame.neck, { yaw: 0.1, pitch: -0.2 })
+  assert.equal(yawReads, 1)
+  assert.equal(pitchReads, 1)
+})
+
+test('a running neck cue checks the playback deadline after waiting for output', async () => {
+  const clock = new Clock()
+  const ready = Promise.withResolvers<void>()
+  let sent = false
+  let closedWith: string | undefined
+  const runtime = createSceneRuntime(
+    {
+      acquire: () => ({
+        async present(frame, _atMs, _assertOpen, isPlaybackExpired) {
+          if (!frame.neck) return
+          await ready.promise
+          sent = !isPlaybackExpired()
+        },
+        close(reason) {
+          closedWith = reason
+        },
+      }),
+    },
+    clock,
+  )
+  const created = runtime.create({
+    durationMs: 100,
+    cues: [{ atMs: 25, frame: { neck: { yaw: 0.1, pitch: 0 } } }],
+  })
+  assert.ok(created.ok)
+  const scene = created.value
+  assert.ok((await scene.start()).ok)
+  const playback = scene.play()
+  await clock.advance(25)
+  clock.ms = 100
+  ready.resolve()
+  assert.ok((await playback).ok)
+  assert.equal(sent, false)
+  assert.equal(closedWith, 'finished')
+  assert.equal(scene.positionMs, 100)
+})
+
+test('a neck-only timeline checks ownership and releases output between cues', async () => {
+  const clock = new Clock()
+  const lost = new Error('neck ownership lost')
+  let ownsNeck = true
+  let closedWith: string | undefined
+  const runtime = createSceneRuntime(
+    {
+      acquire: () => ({
+        assertCurrent() {
+          if (!ownsNeck) throw lost
+        },
+        present() {},
+        close(reason) {
+          closedWith = reason
+        },
+      }),
+    },
+    clock,
+  )
+  const frame = { neck: { yaw: 0.1, pitch: 0 } }
+  const created = runtime.create({ durationMs: 2000, cues: [{ atMs: 0, frame }] })
+  assert.ok(created.ok)
+  const scene = created.value
+  assert.ok((await scene.start()).ok)
+  ownsNeck = false
+  await clock.advance(100)
+  assert.deepEqual(scene.lastError, { kind: 'output-failed', cause: lost })
+  assert.equal(closedWith, 'interrupted')
+  ownsNeck = true
+  const next = runtime.create(frame)
+  assert.ok(next.ok)
+  assert.ok((await next.value.start()).ok)
 })

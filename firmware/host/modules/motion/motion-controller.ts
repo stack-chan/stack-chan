@@ -62,6 +62,7 @@ export class MotionController {
   #gaze: GazeTrackingAggregate
   #temporaryMotion: TemporaryMotion | undefined
   #torqueRequested = false
+  #torqueRequestVersion = 0
   #options: MotionControllerOptions
   #closingGazeDriver: MotionDriver | undefined
   #releaseTorqueHandler: ReturnType<typeof Timer.set> | undefined
@@ -136,16 +137,28 @@ export class MotionController {
   }
 
   setTorque(torque: boolean, callback?: MotionCompletion): void {
+    const version = ++this.#torqueRequestVersion
+    const previous = this.#torqueRequested
     this.#torqueRequested = torque
+    const complete: MotionCompletion = (error) => {
+      if (error != null && version === this.#torqueRequestVersion) this.#torqueRequested = previous
+      callback?.(error)
+    }
     const owner = this.#temporaryMotion
     if (owner?.driver === this.#driver && owner.releaseCallbacks) {
-      if (callback) owner.releaseCallbacks.push({ enable: torque, notify: callback })
+      owner.releaseCallbacks.push({ enable: torque, notify: complete })
       return
     }
-    this.#driver.setTorque(torque || owner?.driver === this.#driver, callback)
+    try {
+      this.#driver.setTorque(torque || owner?.driver === this.#driver, complete)
+    } catch (error) {
+      if (version === this.#torqueRequestVersion) this.#torqueRequested = previous
+      throw error
+    }
   }
 
   cancelTorqueRestore(): void {
+    this.#torqueRequestVersion++
     this.#torqueRequested = false
     if (this.#temporaryMotion) this.#temporaryMotion.shutdownRequested = true
   }

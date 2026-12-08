@@ -63,7 +63,13 @@ export interface SceneOutput {
   acquire(channels: SceneChannels): SceneOutputLease | Promise<SceneOutputLease>
 }
 export interface SceneOutputLease {
-  present(frame: ScenePresentation, positionMs: number, assertOpen: () => void): void | Promise<void>
+  assertCurrent?(): void
+  present(
+    frame: ScenePresentation,
+    positionMs: number,
+    assertOpen: () => void,
+    isPlaybackExpired: () => boolean,
+  ): void | Promise<void>
   close(reason: 'finished' | 'interrupted'): void | Promise<void>
 }
 
@@ -93,6 +99,10 @@ function validNumber(value: number, min: number, max: number): boolean {
   return Number.isFinite(value) && value >= min && value <= max
 }
 
+function isRecord(value: unknown): boolean {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
 function compile(source: Timeline | Frame): CompiledTimeline | undefined {
   const timeline = 'cues' in source ? source : { durationMs: 0, cues: [{ atMs: 0, frame: source }] }
   if (
@@ -107,21 +117,26 @@ function compile(source: Timeline | Frame): CompiledTimeline | undefined {
   let presentation: ScenePresentation = EMPTY
   const cues: Array<{ atMs: number; presentation: ScenePresentation }> = []
   for (const { atMs, frame } of timeline.cues) {
-    if (!validTime(atMs) || atMs <= last || atMs > timeline.durationMs || !frame || typeof frame !== 'object') return
+    if (!validTime(atMs) || atMs <= last || atMs > timeline.durationMs || !isRecord(frame)) return
     last = atMs
-    if (
-      frame.neck &&
-      (!validNumber(frame.neck.yaw, -Math.PI, Math.PI) || !validNumber(frame.neck.pitch, -Math.PI / 2, Math.PI / 2))
-    )
-      return
+    const neck = frame.neck
+    let validatedNeck: NeckPose | undefined
+    if (neck !== undefined) {
+      if (!isRecord(neck)) return
+      const { yaw, pitch } = neck
+      if (!validNumber(yaw, -Math.PI, Math.PI) || !validNumber(pitch, -Math.PI / 2, Math.PI / 2)) return
+      validatedNeck = { yaw, pitch }
+    }
     if (frame.expression != null && (!Number.isInteger(frame.expression) || !validNumber(frame.expression, 0, 7)))
       return
     if (frame.effect != null && !EMOTICON_KEYS.includes(frame.effect)) return
-    if (frame.hands) {
+    if (frame.hands != null) {
+      if (!isRecord(frame.hands)) return
       for (const hand of [frame.hands.left, frame.hands.right]) {
         if (
-          hand &&
-          (!HANDS.includes(hand.shape) ||
+          hand !== undefined &&
+          (!isRecord(hand) ||
+            !HANDS.includes(hand.shape) ||
             !validNumber(hand.pose.position.x, -320, 640) ||
             !validNumber(hand.pose.position.y, -240, 480) ||
             !validNumber(hand.pose.rotation.r, -2 * Math.PI, 2 * Math.PI))
@@ -131,8 +146,9 @@ function compile(source: Timeline | Frame): CompiledTimeline | undefined {
     }
     const object = frame.object
     if (
-      object &&
-      (!validNumber(object.x, -320, 640) ||
+      object != null &&
+      (!isRecord(object) ||
+        !validNumber(object.x, -320, 640) ||
         !validNumber(object.y, -240, 480) ||
         !Number.isInteger(object.width) ||
         !validNumber(object.width, 1, 320) ||
@@ -160,7 +176,7 @@ function compile(source: Timeline | Frame): CompiledTimeline | undefined {
         }
       : frame.hands
     const next = {
-      neck: frame.neck ? { ...frame.neck } : undefined,
+      neck: validatedNeck,
       hands,
       object: object ? { ...object } : object,
       expression: frame.expression,
@@ -442,12 +458,13 @@ class ScenePlayer implements Scene {
     if (this.owner.isClosed()) throw new SceneOutputClosed()
   }
 
-  async #present(positionMs: number, force = false): Promise<void> {
+  async #present(positionMs: number, force = false, isPlaybackExpired = () => false): Promise<void> {
     this.#assertOpen()
+    this.#lease?.assertCurrent?.()
     const index = cueIndex(this.timeline.cues, positionMs)
     const presentation = this.timeline.cues[index]?.presentation ?? EMPTY
     if (index !== this.#lastCue || force || presentation.effect) {
-      await this.#lease?.present(presentation, positionMs, this.#assertOpen)
+      await this.#lease?.present(presentation, positionMs, this.#assertOpen, isPlaybackExpired)
       this.#assertOpen()
       this.#lastCue = index
     }
@@ -466,18 +483,22 @@ class ScenePlayer implements Scene {
     const index = cueIndex(this.timeline.cues, this.#positionMs)
     const next = this.timeline.cues[index + 1]?.atMs ?? this.timeline.durationMs
     const presentation = this.timeline.cues[index]?.presentation
-    const delayMs = Math.max(
-      1,
-      Math.min(next - atMs, presentation?.effect ? UPDATE_MS : this.timeline.durationMs - atMs),
-    )
+    const needsUpdates = presentation?.effect || (presentation?.neck && this.#lease?.assertCurrent)
+    const delayMs = Math.max(1, Math.min(next - atMs, needsUpdates ? UPDATE_MS : this.timeline.durationMs - atMs))
     const version = this.#version
     this.#cancel = this.clock.schedule(delayMs, () => {
       void this.#command(async () => {
         if (version !== this.#version || this.#status !== 'playing' || this.owner.isClosed()) return ok(undefined)
         this.#cancel = undefined
-        await this.#present(this.#currentPosition())
-        if (this.#positionMs === this.timeline.durationMs) await this.#finish()
-        else this.#schedule()
+        let expiredDuringAcquisition = false
+        await this.#present(this.#currentPosition(), false, () => {
+          expiredDuringAcquisition = this.#currentPosition() >= this.timeline.durationMs
+          return expiredDuringAcquisition
+        })
+        if (expiredDuringAcquisition || this.#positionMs === this.timeline.durationMs) {
+          this.#positionMs = this.timeline.durationMs
+          await this.#finish()
+        } else this.#schedule()
         return ok(undefined)
       })
     })

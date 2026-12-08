@@ -197,7 +197,14 @@ export class StackchanRuntimeContext implements StackchanContext {
         this.#sceneRuntime = create({
           getOverlayPort: () => this.#uiRuntime.ui,
           openSceneExpression: () => this.#uiRuntime.openSceneExpression(),
-          withTemporaryTorque: (move, done) => this.#motionController.withTemporaryTorque(move, done),
+          withTemporaryTorque: (move, done) => {
+            const acquire = () => {
+              if (this.#closed) done(new MotionTorqueCanceled())
+              else if (this.#torquePending) void this.#torquePending.then(acquire, done)
+              else this.#motionController.withTemporaryTorque(move, done)
+            }
+            acquire()
+          },
         })
       }
       return this.#sceneRuntime.create(source)

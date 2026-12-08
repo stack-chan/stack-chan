@@ -26,15 +26,18 @@ test('new archives use the API generation, independent of the XS bytecode versio
   assert.equal(checkModHostApi(old, 4).compatible, true)
   assert.equal(checkModHostApi(old, 5).compatible, false)
   assert.equal(checkModHostApi(current, 4).compatible, false)
-  assert.equal(checkModHostApi(current, 5).compatible, true)
-  assert.equal(checkModHostApi(current, 6).compatible, false)
+  assert.equal(checkModHostApi(current, STACKCHAN_HOST_API_VERSION).compatible, true)
+  assert.equal(checkModHostApi(current, STACKCHAN_HOST_API_VERSION - 1).compatible, false)
+  assert.equal(checkModHostApi(current, STACKCHAN_HOST_API_VERSION + 1).compatible, false)
 })
 
 test('non-resource lookalikes, truncated atoms, invalid values and duplicate resource markers are not declarations', () => {
   const misleading = atom('XS_A', atom('CODE', Buffer.from(MOD_HOST_API_RESOURCE)), atom('RSRC'))
   assert.deepEqual(archiveModHostApiVersion(misleading), { status: 'legacy' })
   for (const invalid of [
-    archive(...resource('05')), archive(...resource('5\n')), archive(...resource('5'), ...resource('5')),
+    archive(...resource('05')),
+    archive(...resource('5\n')),
+    archive(...resource('5'), ...resource('5')),
     archive(...resource('5')).subarray(0, -1),
   ]) {
     assert.deepEqual(archiveModHostApiVersion(invalid), { status: 'invalid' })

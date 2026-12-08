@@ -2,8 +2,8 @@
 
 `stackchan-sample-mod.xsa` is a small prebuilt Moddable MOD archive for browser-simulator smoke testing.
 
-The archive uses XS 17.9.3 and Host API 5.
-`ui.test.mjs` checks this version so an SDK update cannot leave an incompatible sample behind.
+The archive uses XS 17.9.3 and the current Stack-chan Host API marker.
+`ui.test.mjs` checks it against the host API version so an SDK update cannot leave an incompatible sample behind.
 
 It was built from `sample-mod/manifest.json`, whose `mod.js` exports Stack-chan-style hooks:
 

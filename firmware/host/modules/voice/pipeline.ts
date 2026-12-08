@@ -10,10 +10,12 @@ import type {
   Scope,
 } from 'stackchan/voice/contracts'
 import { createVoiceScope, requireActive, voiceError } from 'stackchan/voice/scope'
+import Timer from 'timer'
 
-export function createConversationPipeline(options: PipelineOptions): ConversationPipeline {
+export function createConversationPipeline(options: PipelineOptions, onClosed?: () => void): ConversationPipeline {
   const { microphone, speaker, conversation } = options
   let startTask: Promise<void> | undefined
+  let startupDeadline: ReturnType<typeof Promise.withResolvers<never>> | undefined
   let started = false
   let closeTask: Promise<CloseResult> | undefined
   let lease: DuplexLease | undefined
@@ -27,87 +29,105 @@ export function createConversationPipeline(options: PipelineOptions): Conversati
     if (!session || closeTask || scope?.signal.aborted) throw voiceError('cancelled', 'conversation is not active')
     return session
   }
-  async function release() {
-    // A failed session close can leave a native callback using the port. Keep the lease quarantined.
-    await lease?.close()
-    lease = undefined
-  }
   const close = (args: CloseOptions = { mode: 'abort' }): Promise<CloseResult> => {
     if (closeTask) return closeTask
     const starting = !started
-    closeTask = Promise.resolve()
-      .then(async () => {
-        for (const type of ['input.level', 'output.level'] as const) {
-          try {
-            options.onEvent?.({ type, value: 0 })
-          } catch {}
-        }
-        if (starting) scope?.abort()
-        await startTask?.catch(() => {})
-        const result = await session?.close(args)
-        scope?.abort()
-        await gate.catch(() => {})
-        await release()
-        return result ?? { reason: 'aborted' as const, remoteFinalization: 'not-required' as const }
-      })
-      .finally(() => scope?.dispose())
+    const drainMs = started && args.mode === 'drain' ? (args.timeoutMs ?? 5000) : 0
+    const shutdownTimeoutMs = options.shutdownTimeoutMs ?? 10000 + drainMs
+    let timedOut = false
+    const cleanup = Promise.resolve().then(async () => {
+      for (const type of ['input.level', 'output.level'] as const) {
+        try {
+          options.onEvent?.({ type, value: 0 })
+        } catch {}
+      }
+      if (starting) scope?.abort()
+      await startTask?.catch(() => {})
+      const result = await session?.close(starting ? { mode: 'abort' } : args)
+      session = undefined
+      scope?.abort()
+      await gate.catch(() => {})
+      // A failed session close can leave a native callback using the port. Keep the lease quarantined.
+      await lease?.close()
+      lease = undefined
+      onClosed?.()
+      return result ?? { reason: 'aborted' as const, remoteFinalization: 'not-required' as const }
+    })
+    let timer: ReturnType<typeof Timer.set>
+    // The deadline bounds the caller's wait. Cleanup still owns the lease until the adapter stops.
+    const deadline = new Promise<never>((_, reject) => {
+      timer = Timer.set(() => {
+        timedOut = true
+        const error = voiceError('deadline_exceeded', 'conversation cleanup timed out')
+        scope?.abort(error)
+        startupDeadline?.reject(error)
+        reject(error)
+      }, shutdownTimeoutMs)
+    })
+    const completion = cleanup.finally(() => {
+      if (timedOut) closeTask = completion
+    })
+    closeTask = Promise.race([completion, deadline]).finally(() => {
+      Timer.clear(timer)
+      scope?.dispose()
+    })
     return closeTask
   }
   function start(parent?: Scope) {
     if (startTask || closeTask) return Promise.reject(voiceError('device_busy', 'pipeline is single-use'))
     scope = createVoiceScope(parent?.signal)
-    startTask = Promise.resolve()
-      .then(async () => {
-        requireActive(scope.signal)
-        if (!microphone || !speaker || microphone.runtime !== speaker.runtime)
-          throw voiceError('unsupported_capability', 'microphone and speaker must share a runtime')
-        lease = await microphone.runtime.acquire(microphone, speaker, conversation.audio, {
-          budget: options.mediaBudget ?? { maxBufferedMs: 250, maxBufferedBytes: 24000 },
-          signal: scope.signal,
-          onLevel:
-            options.onEvent &&
-            ((level) => {
-              if (closeTask || scope.signal.aborted) return
-              options.onEvent?.({
-                type: level.direction === 'input' ? 'input.level' : 'output.level',
-                value: muted && level.direction === 'input' ? 0 : level.value,
-              })
-            }),
-        })
-        requireActive(scope.signal)
-        if (volume !== undefined) lease.setVolume(volume)
-        if (muted) await lease.setInputEnabled(false)
-        session = await conversation.open({
-          media: { input: lease.input, output: lease.output, media: lease.media },
-          history: options.history ?? [],
-          signal: scope.signal,
-          onEvent(event) {
-            try {
-              options.onEvent?.(event)
-            } finally {
-              if (event.type === 'error' && event.fatal) void close({ mode: 'abort' }).catch(() => {})
-            }
-          },
-        })
-        requireActive(scope.signal)
-        await applyMute(muted)
-        requireActive(scope.signal)
-        started = true
+    startupDeadline = Promise.withResolvers<never>()
+    startTask = Promise.resolve().then(async () => {
+      requireActive(scope.signal)
+      if (!microphone || !speaker || microphone.runtime !== speaker.runtime)
+        throw voiceError('unsupported_capability', 'microphone and speaker must share a runtime')
+      lease = await microphone.runtime.acquire(microphone, speaker, conversation.audio, {
+        budget: options.mediaBudget ?? { maxBufferedMs: 250, maxBufferedBytes: 24000 },
+        signal: scope.signal,
+        onLevel:
+          options.onEvent &&
+          ((level) => {
+            if (closeTask || scope.signal.aborted) return
+            options.onEvent?.({
+              type: level.direction === 'input' ? 'input.level' : 'output.level',
+              value: muted && level.direction === 'input' ? 0 : level.value,
+            })
+          }),
       })
-      .catch(async (error) => {
-        scope.abort(error)
-        if (session) {
-          await session.close({ mode: 'abort' })
-          session = undefined
-        }
-        await release()
-        scope.dispose()
-        throw error
+      requireActive(scope.signal)
+      if (volume !== undefined) lease.setVolume(volume)
+      if (muted) await lease.setInputEnabled(false)
+      requireActive(scope.signal)
+      session = await conversation.open({
+        media: { input: lease.input, output: lease.output, media: lease.media },
+        history: options.history ?? [],
+        signal: scope.signal,
+        onEvent(event) {
+          try {
+            options.onEvent?.(event)
+          } finally {
+            if (event.type === 'error' && event.fatal) void close({ mode: 'abort' }).catch(() => {})
+          }
+        },
       })
+      requireActive(scope.signal)
+      await applyMute(muted)
+      requireActive(scope.signal)
+      if (closeTask) throw voiceError('cancelled', 'conversation closed during startup')
+      started = true
+    })
     scope.signal.addEventListener('abort', () => {
       void close({ mode: 'abort' }).catch(() => {})
     })
-    return startTask
+    return Promise.race([startTask, startupDeadline.promise])
+      .catch(async (error) => {
+        scope.abort(error)
+        await close({ mode: 'abort' })
+        throw error
+      })
+      .finally(() => {
+        startupDeadline = undefined
+      })
   }
   async function applyMute(next: boolean) {
     const current = session

@@ -1,0 +1,21 @@
+{
+  "name": "@stackchan/mod-tools",
+  "version": "0.1.0",
+  "type": "module",
+  "license": "Apache-2.0",
+  "bin": {
+    "stackchan-mod": "./cli.mjs"
+  },
+  "files": [
+    "cli.mjs",
+    "public-api.mjs",
+    "sdk"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "typescript": "7.0.2",
+    "typescript-syntax": "npm:typescript@5.9.3"
+  }
+}

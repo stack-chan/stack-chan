@@ -1888,6 +1888,57 @@ test('closing while a native lease is opening waits for its release exactly once
   assert.deepEqual([opens, device.closes(), releases], [0, 1, 1])
 })
 
+test('a detector that starts after the shutdown deadline is stopped before audio is released', async () => {
+  const device = makeLease()
+  const entered = deferred<void>()
+  const stopping = deferred<void>()
+  const detector = deferred<{ updateTranscript(): void; close(): Promise<void> }>()
+  let detectorCloses = 0
+  const runtime = bindAudioRuntime({ acquireExclusive: () => () => {} }, async () => device.lease)
+  const conversation = createCascadedConversation({
+    agent: successfulAgent(),
+    turnDetector: {
+      start() {
+        entered.resolve()
+        return detector.promise
+      },
+    },
+    voice: '',
+    stt: {
+      async open() {
+        throw Error('unused')
+      },
+    },
+    tts: silentSpeech([]),
+  })
+  const pipeline = createConversationPipeline({
+    microphone: runtime.microphone,
+    speaker: runtime.speaker,
+    conversation,
+    shutdownTimeoutMs: 5,
+  })
+  const starting = assert.rejects(pipeline.start(), { code: 'deadline_exceeded' })
+  await entered.promise
+  const closing = assert.rejects(pipeline.close(), { code: 'deadline_exceeded' })
+  timer.advance(5)
+  await Promise.all([starting, closing])
+  assert.equal(device.closes(), 0)
+
+  detector.resolve({
+    updateTranscript() {},
+    close() {
+      detectorCloses++
+      return stopping.promise
+    },
+  })
+  await tick()
+  assert.equal(detectorCloses, 1)
+  assert.equal(device.closes(), 0)
+  stopping.resolve()
+  await tick()
+  assert.equal(device.closes(), 1)
+})
+
 test('interrupt releases audio independently of a hung agent and requires a restart', async () => {
   timer.reset()
   const device = makeLease(),

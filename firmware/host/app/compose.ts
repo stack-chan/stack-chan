@@ -3,7 +3,7 @@ import { createAppControllerApplication } from 'app-controller'
 import { DogFace, SimpleFace, SmallFace } from 'behaviors/face'
 import Camera from 'camera'
 import type {
-  ConnectivityCapability,
+  HostConnectivity,
   MediaCapability,
   RemoteConversationSession,
   RobotLed,
@@ -61,7 +61,7 @@ type UIOptions = {
 }
 
 export type StackchanContextOptions = {
-  connectivity?: ConnectivityCapability
+  connectivity?: HostConnectivity
   remoteConversationSession?: RemoteConversationSession
   realtimeQoS?: RealtimeQoSPort
   closeHandlers?: ReadonlyArray<() => void | Promise<void>>

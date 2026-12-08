@@ -56,6 +56,7 @@
       "./runtime-ui",
       "./owned-resources",
       "./mod-kit",
+      "./mod-conversation",
       "./mod-host-api",
       "./realtime-qos"
     ],

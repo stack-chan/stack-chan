@@ -2,9 +2,10 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
 
+import { STACKCHAN_HOST_API_VERSION } from '../../firmware/host/app/mod-host-api.js'
 import { profileFor } from '../editor/capabilities.mjs'
-import { checkModHostApi } from '../editor/mod-host-api.mjs'
 import { xsArchiveVersion } from '../editor/mod-builder.mjs'
+import { checkModHostApi } from '../editor/mod-host-api.mjs'
 import { isXsVersionCompatible } from '../editor/xs-compatibility.mjs'
 
 describe('simulator MOD sample', () => {
@@ -16,7 +17,7 @@ describe('simulator MOD sample', () => {
 
   it('matches the XS version supported by the simulator profile', () => {
     const archive = readFileSync(new URL('./samples/stackchan-sample-mod.xsa', import.meta.url))
-    assert.equal(checkModHostApi(archive, 5).compatible, true)
+    assert.equal(checkModHostApi(archive, STACKCHAN_HOST_API_VERSION).compatible, true)
     assert.equal(isXsVersionCompatible(xsArchiveVersion(archive), profileFor('simulator').xsArchiveVersionRange), true)
   })
 

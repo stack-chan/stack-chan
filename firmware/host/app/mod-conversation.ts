@@ -1,0 +1,73 @@
+import type { ModConversation, ModOperationError } from 'capabilities'
+import type { PipelineOptions } from 'stackchan/voice/contracts'
+import { createConversationPipeline } from 'stackchan/voice/pipeline'
+import { type AsyncResult, err, ok } from 'stackchan-result'
+
+export type { ModConversation } from 'capabilities'
+
+async function attempt<T>(run: () => Promise<T>): AsyncResult<T, ModOperationError> {
+  try {
+    return ok(await run())
+  } catch (cause) {
+    const voiceCode = cause instanceof Error && 'code' in cause ? cause.code : undefined
+    const code =
+      voiceCode === 'device_busy'
+        ? 'audio-busy'
+        : voiceCode === 'unsupported_capability'
+          ? 'unsupported'
+          : 'conversation-failed'
+    return err({ code, message: cause instanceof Error ? cause.message : 'Conversation operation failed' })
+  }
+}
+
+export async function openModConversation(
+  options: PipelineOptions,
+  owners: Set<() => Promise<void>>,
+  isContextClosed: () => boolean,
+  pendingStartups?: Set<() => Promise<void>>,
+): AsyncResult<ModConversation, ModOperationError> {
+  return attempt(async () => {
+    let closing = false
+    const pipeline = createConversationPipeline(
+      {
+        ...options,
+        onEvent:
+          options.onEvent &&
+          ((event) => {
+            if (closing || isContextClosed()) return
+            if (event.type === 'error' && event.fatal) closing = true
+            options.onEvent?.(event)
+          }),
+      },
+      () => {
+        closing = true
+        owners.delete(release)
+      },
+    )
+    async function release() {
+      closing = true
+      await pipeline.close({ mode: 'abort' })
+    }
+    owners.add(release)
+    pendingStartups?.add(release)
+    try {
+      await pipeline.start()
+      if (closing || isContextClosed()) throw new Error('Conversation closed during startup')
+    } catch (error) {
+      await release().catch(() => {})
+      throw error
+    } finally {
+      pendingStartups?.delete(release)
+    }
+    return {
+      capabilities: pipeline.capabilities,
+      submit: (...args) => attempt(() => pipeline.submit(...args)),
+      interrupt: () => attempt(() => pipeline.interrupt()),
+      setMicrophoneMuted: (muted) => attempt(() => pipeline.setMicrophoneMuted(muted)),
+      close: (options) => {
+        closing = true
+        return attempt(() => pipeline.close(options))
+      },
+    }
+  })
+}

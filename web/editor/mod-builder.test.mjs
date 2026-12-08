@@ -1,11 +1,12 @@
-import { checkModHostApi } from './mod-host-api.mjs'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-
+import { STACKCHAN_HOST_API_VERSION } from '../../firmware/host/app/mod-host-api.js'
 import { assembleModSource } from './blocks.mjs'
+import { inspectDeploymentCompatibility, profileFor } from './capabilities.mjs'
+import { applyFaceAssetToSource, createFaceAsset } from './face-assets.mjs'
 import {
-  buildModArchive,
   buildDirectoryName,
+  buildModArchive,
   DEFAULT_MOD_MANIFEST,
   detectToolsVersionMismatch,
   findFileWithSuffix,
@@ -13,9 +14,8 @@ import {
   manifestForProjectAssets,
   xsArchiveVersion,
 } from './mod-builder.mjs'
+import { checkModHostApi } from './mod-host-api.mjs'
 import createTools from './vendor/tools.js'
-import { inspectDeploymentCompatibility, profileFor } from './capabilities.mjs'
-import { applyFaceAssetToSource, createFaceAsset } from './face-assets.mjs'
 
 test('detectToolsVersionMismatch parses the TOOL warning', () => {
   const logs = [
@@ -67,17 +67,30 @@ test('buildModArchive compiles a mod to a valid XS archive via wasm mcrun', asyn
   assert.ok(archive instanceof Uint8Array)
   assert.ok(archive.length > 100, `archive too small: ${archive.length}`)
   assert.ok(isXsArchive(archive), 'archive must start with XS_A atom')
-  assert.equal(checkModHostApi(archive, 5).compatible, true)
+  assert.equal(checkModHostApi(archive, STACKCHAN_HOST_API_VERSION).compatible, true)
   assert.equal(checkModHostApi(archive, 4).compatible, false)
   const version = xsArchiveVersion(archive)
   assert.deepEqual(version, profileFor('m5stackchan-cores3').xsArchiveVersion)
-  assert.equal(inspectDeploymentCompatibility('simulator', {
-    xsVersion: version, requireArchive: true,
-  }).compatible, true)
-  for (const firmwareVersion of ['9.5.0+stackchan.1', '10.0.0+stackchan.1', '10.1.0+stackchan.2', '10.1.1', '10.1.1+stackchan.2']) {
+  assert.equal(
+    inspectDeploymentCompatibility('simulator', {
+      xsVersion: version,
+      requireArchive: true,
+    }).compatible,
+    true,
+  )
+  for (const firmwareVersion of [
+    '9.5.0+stackchan.1',
+    '10.0.0+stackchan.1',
+    '10.1.0+stackchan.2',
+    '10.1.1',
+    '10.1.1+stackchan.2',
+  ]) {
     const result = inspectDeploymentCompatibility('m5stackchan-cores3', {
-      chip: 'ESP32-S3', xsVersion: version, firmwareVersion,
-      requireFirmware: true, requireArchive: true,
+      chip: 'ESP32-S3',
+      xsVersion: version,
+      firmwareVersion,
+      requireFirmware: true,
+      requireArchive: true,
     })
     assert.equal(result.compatible, !firmwareVersion.startsWith('9.5.'))
   }
@@ -121,9 +134,7 @@ export async function onContextCreated(robot) {
 })
 
 test('buildModArchive compiles the generated list-based singing helper', async () => {
-  const source = assembleModSource(
-    "await singScore(robot, 120, [['C4', 1, 'き'], ['C4', 1, 'ら'], ['R', 0.5, '']])\n"
-  )
+  const source = assembleModSource("await singScore(robot, 120, [['C4', 1, 'き'], ['C4', 1, 'ら'], ['R', 0.5, '']])\n")
   assert.match(source, /function singingScoreToKoe/)
   assert.match(source, /await singScore\(robot, 120/)
 
@@ -152,7 +163,7 @@ test('buildModArchive surfaces syntax errors from xsc', async () => {
     (error) => {
       assert.match(String(error.message), /build step failed|mcrun failed/)
       return true
-    }
+    },
   )
 })
 
@@ -192,7 +203,7 @@ test('buildModArchive compiles a generated Shape Face implementation', async () 
         },
         mouth: { visible: false, x: 106, y: 91, minWidth: 28, maxWidth: 110, minHeight: 5, maxHeight: 48 },
       },
-    })
+    }),
   )
   assert.match(source, /robot\.ui\.setFace/)
   assert.match(source, /shape: 'roundRect'/)
@@ -211,7 +222,7 @@ test('buildModArchive rejects project files that escape the project directory', 
       modJs: 'export function onContextCreated() {}',
       files: [{ path: '../secret', bytes: new Uint8Array([1]) }],
     }),
-    /invalid project file path/
+    /invalid project file path/,
   )
 })
 

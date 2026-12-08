@@ -5,7 +5,7 @@
     "../../../../../host/modules/testing/manifest.json"
   ],
   "modules": {
-    "local-peer-hello-text": "../../message-text",
-    "main": "./local-peer-hello-text.test"
+    "pose-sync-text": "../../message-text",
+    "main": "./pose-sync-text.test"
   }
 }

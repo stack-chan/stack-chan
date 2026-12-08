@@ -423,5 +423,5 @@ Examples:
   npm run debug:xsdb -- --port /dev/ttyACM1
   npm run mod:build -- mods/examples/mini_app_sample/manifest.json --mode=release
   npm run mod -- mods/examples/media_player/manifest.json --port /dev/ttyACM1
-  STACKCHAN_DEVICE=takao_core2_sg90 npm run mod -- mods/examples/local_peer_hello/manifest.json`)
+  STACKCHAN_DEVICE=takao_core2_sg90 npm run mod -- mods/examples/pose_sync/manifest.json`)
 }

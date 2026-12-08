@@ -144,6 +144,8 @@ export type MotionTorqueLease = Readonly<{
 
 export type MotionCapability = {
   pose: MotionControllerPose
+  /** Requests a feedback sample. The pose cache updates when the driver completes the read. */
+  refreshPose?(): void
   lookAt(position: Vector3): void
   lookAway(): void
   setPose(pose: Pose, time?: MotionDurationSeconds): AsyncResult<void, ModOperationError>

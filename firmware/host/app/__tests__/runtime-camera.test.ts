@@ -44,7 +44,8 @@ function fixture(overrides: Partial<RobotCamera> = {}) {
       },
     },
   })
-  return { runtime, camera: runtime.camera!, events, frame }
+  assert.ok(runtime.camera)
+  return { runtime, camera: runtime.camera, events, frame }
 }
 
 for (const shouldThrow of [false, true]) {
@@ -202,7 +203,7 @@ test('await using reports a camera stop failure while close returns an Err', asy
   assert.ok(opened.ok)
   await assert.rejects(
     async () => {
-      await using session = opened.value
+      await using _session = opened.value
     },
     { message: 'camera stop failed', code: 'camera-failed' },
   )

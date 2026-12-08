@@ -71,7 +71,7 @@ export function createContextLifecycle(beforeDrain?: CloseHandler, afterDrain?: 
     }
     while (handlers.length) {
       try {
-        const pending = handlers.pop()!()
+        const pending = handlers.pop()?.()
         if (pending && typeof pending.then === 'function') await pending
       } catch (cause) {
         state.failure ??= { cause }
@@ -113,11 +113,15 @@ export function createContextLifecycle(beforeDrain?: CloseHandler, afterDrain?: 
   return { lifecycle, register }
 }
 
-type CloseResult = void | Result<unknown, { code: string }>
+type CloseResult = Result<unknown, { code: string }>
+type CloseHandle = {
+  close: ((...args: never[]) => void) | ((...args: never[]) => CloseResult | Promise<CloseResult>)
+}
+type CloseOutcome = Awaited<ReturnType<CloseHandle['close']>>
 type LifecycleChildren = Set<LifecycleCapability>
 const inactiveDisposable: Disposable = Object.freeze({ [Symbol.dispose]() {} })
 
-function checkCleanup(result: CloseResult) {
+function checkCleanup(result: CloseOutcome) {
   if (result && result.ok === false) {
     const { error } = result
     throw new Error('message' in error ? String(error.message) : error.code)
@@ -176,14 +180,11 @@ export function createScopedContext(base: StackchanContext, siblings?: Lifecycle
     handle[Symbol.dispose] = own(release)
     return handle
   }
-  const ownClose = <Handle extends { close: (...args: never[]) => CloseResult | Promise<CloseResult> }>(
-    handle: Handle,
-    done?: Promise<unknown>,
-  ) => {
+  const ownClose = <Handle extends CloseHandle>(handle: Handle, done?: Promise<unknown>) => {
     const close = handle.close.bind(handle) as Handle['close']
-    let closing: Promise<CloseResult> | undefined
+    let closing: Promise<CloseOutcome> | undefined
     let released = false
-    let completed: CloseResult | Promise<CloseResult>
+    let completed: ReturnType<CloseHandle['close']> | Promise<CloseOutcome>
     const detach = register(() => {
       if (released) return
       const outcome = handle.close()
@@ -191,7 +192,7 @@ export function createScopedContext(base: StackchanContext, siblings?: Lifecycle
       checkCleanup(outcome)
     })
     void done?.then(detach, detach)
-    const complete = (result: CloseResult) => {
+    const complete = (result: CloseOutcome) => {
       if (!result || result.ok) {
         released = true
         detach()
@@ -214,20 +215,38 @@ export function createScopedContext(base: StackchanContext, siblings?: Lifecycle
     }) as Handle['close']
     return handle
   }
-  const open = async <Handle extends { close: () => CloseResult | Promise<CloseResult>; done?: Promise<unknown> }>(
+  const open = async <Handle extends CloseHandle & { done?: Promise<unknown> }>(
     acquire: () => AsyncResult<Handle, ModOperationError>,
+    waitOnClose = false,
   ): AsyncResult<Handle, ModOperationError> => {
     const unavailable = closed()
     if (unavailable) return unavailable
     const pending = acquire()
-    const detach = register(async () => {
-      const result = await pending
-      if (result.ok) checkCleanup(await result.value.close())
+    const detach = waitOnClose
+      ? register(async () => {
+          const result = await pending
+          if (result.ok === true) checkCleanup(await result.value.close())
+        })
+      : undefined
+    const result = await pending.catch((cause: unknown) => {
+      const unavailableAfterRejection = closed()
+      if (unavailableAfterRejection) return unavailableAfterRejection
+      detach?.()
+      throw cause
     })
-    const result = await pending
-    if (closed()) return closed()!
-    detach()
-    if (result.ok) ownClose(result.value, result.value.done)
+    const unavailableAfterOpen = closed()
+    if (unavailableAfterOpen) {
+      if (!waitOnClose && result.ok === true) {
+        try {
+          checkCleanup(await result.value.close())
+        } catch (error) {
+          if (typeof trace === 'function') trace(`[lifecycle] late cleanup failed: ${String(error)}\n`)
+        }
+      }
+      return unavailableAfterOpen
+    }
+    detach?.()
+    if (result.ok === true) ownClose(result.value, result.value.done)
     return result
   }
   const prepareConversation = <Options>(
@@ -235,7 +254,7 @@ export function createScopedContext(base: StackchanContext, siblings?: Lifecycle
   ) => ({
     create(options: Options) {
       const created = closed() ?? prepare(options)
-      if (!created.ok) return created
+      if (created.ok === false) return created
       const prepared: PreparedConversation & {
         start(signal?: LifecycleCapability['signal']): ReturnType<PreparedConversation['start']>
       } = created.value
@@ -250,7 +269,12 @@ export function createScopedContext(base: StackchanContext, siblings?: Lifecycle
   const conversation = base.conversation
   const connectivity = base.connectivity
   const panel = input?.touchPanel
-  let detachTouchHandler: (() => void) | undefined
+  let clearTouchHandler: (() => void) | undefined
+  let touchHandler: NonNullable<InputCapability['touchPanel']>['onEvent']
+  const touchSubscriptions = new Set<() => void>()
+  const camera = base.camera
+  const openRealtimePerformance = conversation?.openRealtimePerformance?.bind(conversation)
+  const showBalloonLines = ui?.showBalloonLines?.bind(ui)
   const media = audio?.media
   const radio = audio?.webRadio
   const miniApps = ui?.miniApps
@@ -317,24 +341,42 @@ export function createScopedContext(base: StackchanContext, siblings?: Lifecycle
         return panel.sample
       },
       get onEvent() {
-        return panel.onEvent
+        return touchHandler
       },
       set onEvent(value) {
         if (closed()) return
-        panel.onEvent = value
-        detachTouchHandler?.()
-        detachTouchHandler =
-          value &&
-          register(() => {
-            if (panel.onEvent === value) panel.onEvent = undefined
-            detachTouchHandler = undefined
-          })
+        clearTouchHandler?.()
+        if (!value) return
+        const listener: typeof value = (...args) => {
+          if (!closed()) value(...args)
+        }
+        touchHandler = value
+        panel.onEvent = listener
+        clearTouchHandler = own(() => {
+          if (panel.onEvent === listener) panel.onEvent = undefined
+          clearTouchHandler = undefined
+          touchHandler = undefined
+        })
       },
-      subscribe: (listener) => subscribeInput(panel.subscribe.bind(panel))(listener),
+      subscribe(listener) {
+        if (closed()) return () => {}
+        const release = panel.subscribe((event) => {
+          if (!closed()) listener(event)
+        })
+        const unsubscribe = own(() => {
+          if (touchSubscriptions.delete(unsubscribe)) release()
+        })
+        touchSubscriptions.add(unsubscribe)
+        return unsubscribe
+      },
       configure: (options) => panel.configure(options),
       start: () => panel.start(),
       stop: () => panel.stop(),
-      close: () => panel.close(),
+      close() {
+        if (closed()) return
+        clearTouchHandler?.()
+        for (const unsubscribe of touchSubscriptions) unsubscribe()
+      },
     },
   }
   const scopedConversation: ConversationCapability | undefined = conversation && {
@@ -368,10 +410,10 @@ export function createScopedContext(base: StackchanContext, siblings?: Lifecycle
       subscribeTransport: subscribe(remote.subscribeTransport.bind(remote)),
     },
     openRealtimePerformance:
-      conversation.openRealtimePerformance &&
+      openRealtimePerformance &&
       (() => {
         requireOpen()
-        return ownClose(conversation.openRealtimePerformance!())
+        return ownClose(openRealtimePerformance())
       }),
   }
 
@@ -385,9 +427,26 @@ export function createScopedContext(base: StackchanContext, siblings?: Lifecycle
         return motion.pose
       },
       setPose: async (...args) => closed() ?? motion.setPose(...args),
-      setTorque: async (torque) => (torque ? closed() : undefined) ?? motion.setTorque(torque),
-      acquireTorque: () => open(() => motion.acquireTorque()),
-      withTemporaryTorque: async (move) => closed() ?? motion.withTemporaryTorque(move),
+      setTorque: async (torque) => closed() ?? motion.setTorque(torque),
+      acquireTorque: () => open(() => motion.acquireTorque(), true),
+      async withTemporaryTorque(move) {
+        const acquired = await open(() => motion.acquireTorque(), true)
+        if (acquired.ok === false) return acquired
+        const lease = acquired.value
+        let result: Awaited<ReturnType<typeof move>>
+        let released: Awaited<ReturnType<typeof lease.close>>
+        try {
+          result = closed() ?? (await move(async (...args) => closed() ?? lease.setPose(...args)))
+          if (result?.ok !== true && result?.ok !== false) {
+            result = err({ code: 'motion-failed', message: 'Temporary motion callback must return a Result' })
+          }
+        } catch (cause) {
+          result = err({ code: 'motion-failed', message: cause instanceof Error ? cause.message : String(cause) })
+        } finally {
+          released = await lease.close()
+        }
+        return result.ok === false ? result : released
+      },
       lookAt(position) {
         if (!closed()) motion.lookAt(position)
       },
@@ -405,9 +464,9 @@ export function createScopedContext(base: StackchanContext, siblings?: Lifecycle
       return base.log ?? contextLog
     },
     lifecycle,
-    input: scopedInput!,
-    audio: scopedAudio!,
-    conversation: scopedConversation!,
+    input: scopedInput as InputCapability,
+    audio: scopedAudio as AudioCapability,
+    conversation: scopedConversation as ConversationCapability,
     connectivity: connectivity && {
       network: connectivity.network,
       localPeer: peer && {
@@ -445,7 +504,7 @@ export function createScopedContext(base: StackchanContext, siblings?: Lifecycle
       HttpServer: connectivity.HttpServer && {
         create(options) {
           const created = closed() ?? connectivity.HttpServer.create(options)
-          if (!created.ok) return created
+          if (created.ok === false) return created
           return ok({
             start() {
               const started = closed() ?? created.value.start()
@@ -456,14 +515,15 @@ export function createScopedContext(base: StackchanContext, siblings?: Lifecycle
         },
       },
     },
-    camera: base.camera && { open: (options) => open(() => base.camera!.open(options)) },
+    camera: camera && { open: (options) => open(() => camera.open(options)) },
     scene: base.scene && {
       create(source) {
         if (closed()) return err({ code: 'closed' })
         const created = base.scene.create(source)
-        if (!created.ok) return created
+        if (created.ok === false) return created
         const scene = created.value
         let detach: (() => void) | undefined
+        let revision = 0
         let stopping: { owner: typeof detach; result: ReturnType<typeof scene.stop> } | undefined
         function stop() {
           if (stopping && stopping.owner === detach) return stopping.result
@@ -487,10 +547,10 @@ export function createScopedContext(base: StackchanContext, siblings?: Lifecycle
           detach?.()
           detach = register(async () => checkCleanup(await stop()))
         }
-        trackScene()
         const run = (operation: () => ReturnType<typeof scene.start>) => {
           if (closed()) return Promise.resolve(err({ code: 'closed' } as const))
           if (!detach || stopping?.owner === detach) trackScene()
+          revision++
           return operation()
         }
         return ok({
@@ -504,7 +564,16 @@ export function createScopedContext(base: StackchanContext, siblings?: Lifecycle
             return scene.lastError
           },
           start: () => run(() => scene.start()),
-          play: () => run(() => scene.play()),
+          play: () =>
+            run(async () => {
+              const owner = revision
+              const result = await scene.play()
+              if (result.ok === true && scene.status === 'finished' && revision === owner) {
+                detach?.()
+                detach = undefined
+              }
+              return result
+            }),
           seekTo: (position) => run(() => scene.seekTo(position)),
           pause: () => scene.pause(),
           stop,
@@ -527,7 +596,7 @@ export function createScopedContext(base: StackchanContext, siblings?: Lifecycle
           miniApps.register(definition, createContext === null ? null : createChild),
         ),
       },
-      pauseFaceMotion: ui.pauseFaceMotion && subscribe(() => ui.pauseFaceMotion!()),
+      pauseFaceMotion: ui.pauseFaceMotion && subscribe(ui.pauseFaceMotion.bind(ui)),
       showFace() {
         if (!closed()) ui.showFace()
       },
@@ -561,10 +630,10 @@ export function createScopedContext(base: StackchanContext, siblings?: Lifecycle
         return disposable(ui.showBalloon(text, options))
       },
       showBalloonLines:
-        ui.showBalloonLines &&
+        showBalloonLines &&
         ((lines, options) => {
           if (closed()) return inactiveDisposable
-          return disposable(ui.showBalloonLines!(lines, options))
+          return disposable(showBalloonLines(lines, options))
         }),
     },
   }

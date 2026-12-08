@@ -20,8 +20,10 @@ const { createChatLLM } = await import('./ai-chat.js')
 
 ArrayBuffer.fromString ??= (s: string) => new TextEncoder().encode(s).buffer as ArrayBuffer
 String.fromArrayBuffer ??= (b: ArrayBuffer) => new TextDecoder().decode(b)
-test('the MOD camera adapter releases the native frame and session before returning the image', async () => {
+test('the MOD camera adapter copies a frame without slice before releasing the frame and session', async () => {
   const buffer = Uint8Array.of(0, 248).buffer
+  Object.defineProperty(buffer, 'slice', { value: undefined })
+  assert.equal(typeof buffer.slice, 'undefined')
   const events: string[] = []
   const camera = adaptRobotCamera({
     async open() {

@@ -153,6 +153,25 @@ test('all nine bundled examples pass the public API checks', () => {
   }
 })
 
+test('camera frame cleanup covers both early returns and fallthrough', () => {
+  assert.deepEqual(check(camera('const frame = captured.value; if (skip) { frame.close(); return } frame.close()')), [])
+  assert.deepEqual(
+    check(camera('const frame = captured.value; if (skip) { using owned = frame; return } frame.close()')),
+    [],
+  )
+})
+
+test('conditional disposal leaves the other camera frame path open', () => {
+  assert.match(
+    check(camera('const frame = captured.value; if (skip) { using owned = frame } render(frame)'))[0],
+    releaseDiagnostic,
+  )
+  assert.match(
+    check(camera('const frame = captured.value; if (skip) { frame.close() } render(frame)'))[0],
+    releaseDiagnostic,
+  )
+})
+
 test('an early exit can bypass explicit camera frame release', () => {
   for (const exit of ['return', 'throw new Error()']) {
     assert.match(check(camera(`const frame = captured.value; if (skip) ${exit}; frame.close()`))[0], releaseDiagnostic)

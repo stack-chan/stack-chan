@@ -80,6 +80,11 @@ const { registerExperimentalMiniApps } = await import(new URL('app/experimental-
 const { defineMod } = await import(new URL('app/mod-kit.ts', host).href)
 hooks.deregister()
 
+function required<T>(value: T | undefined): T {
+  assert.ok(value !== undefined)
+  return value
+}
+
 function createContext(
   connectivity?: { localPeer?: LocalPeerCapability },
   overrides?: Partial<ConstructorParameters<typeof StackchanRuntimeContext>[0]>,
@@ -182,6 +187,27 @@ test('torque leases share motion ownership and close idempotently', async () => 
   assert.equal((await closing).ok, true)
   assert.equal((await lease.close()).ok, true)
   expectError(await lease.setPose(leasePose), 'context-closed')
+  assert.deepEqual(rotations, [])
+  assert.deepEqual(torque, [true, false])
+  await context.lifecycle.close()
+})
+
+test('scope close releases temporary torque while the callback is still waiting', async () => {
+  const { context, torque, rotations } = createMotionContext()
+  const scope = context.createScopedContext()
+  const entered = Promise.withResolvers<void>()
+  const resume = Promise.withResolvers<void>()
+  const moving = scope.motion.withTemporaryTorque(async (setPose) => {
+    entered.resolve()
+    await resume.promise
+    return setPose(leasePose)
+  })
+  await entered.promise
+  assert.deepEqual(torque, [true])
+  assert.ok((await scope.lifecycle.close()).ok)
+  assert.deepEqual(torque, [true, false])
+  resume.resolve()
+  expectError(await moving, 'context-closed')
   assert.deepEqual(rotations, [])
   assert.deepEqual(torque, [true, false])
   await context.lifecycle.close()
@@ -307,7 +333,7 @@ test('local peer maps open failures and closes owned sessions', async () => {
       },
     },
   })
-  const peer = context.connectivity.localPeer!
+  const peer = required(context.connectivity.localPeer)
   assert.equal(peer.id, 'peer')
   expectError(await peer.open({ service: 'unsupported' }), 'unsupported')
   expectError(await peer.open({ service: 'failed' }), 'connectivity-failed')
@@ -331,12 +357,12 @@ test('local peer maps open failures and closes owned sessions', async () => {
         }),
     },
   })
-  const pending = delayed.connectivity.localPeer!.open({ service: 'pending' })
+  const pending = required(delayed.connectivity.localPeer).open({ service: 'pending' })
   assert.equal((await delayed.lifecycle.close()).ok, true)
   resolveOpen(device)
   expectError(await pending, 'context-closed')
   assert.equal(closes, 2)
-  expectError(await delayed.connectivity.localPeer!.open({ service: 'after-close' }), 'context-closed')
+  expectError(await required(delayed.connectivity.localPeer).open({ service: 'after-close' }), 'context-closed')
 })
 
 test('camera is optional and context closure disposes an active session', async () => {
@@ -369,7 +395,7 @@ test('camera is optional and context closure disposes an active session', async 
       close() {},
     },
   })
-  const camera = context.camera!
+  const camera = required(context.camera)
   const opened = await camera.open()
   assert.ok(opened.ok)
   assert.equal((await context.lifecycle.close()).ok, true)
@@ -450,7 +476,7 @@ test('await using releases a conversation audio lease', async () => {
   for (let i = 0; i < 2; i++) {
     const opened = await prepared.value.start()
     assert.ok(opened.ok)
-    await using session = opened.value
+    await using _session = opened.value
     assert.equal(leased, true)
   }
   assert.equal(leased, false)
@@ -493,10 +519,10 @@ for (const mode of ['live', 'finite', 'web-radio', 'standalone-radio'] as const)
     for (let i = 0; i < 2; i++) {
       const opened =
         mode === 'live'
-          ? await context.audio.media!.open({ mode, url }, options)
+          ? await required(context.audio.media).open({ mode, url }, options)
           : mode === 'finite'
-            ? await context.audio.media!.open({ mode, url }, options)
-            : await context.audio.webRadio!.open({ url })
+            ? await required(context.audio.media).open({ mode, url }, options)
+            : await required(context.audio.webRadio).open({ url })
       assert.ok(opened.ok)
       await using session = opened.value
       assert.equal(session.state, 'playing')
@@ -1019,10 +1045,14 @@ for (const mode of ['close', 'throw', 'reject'] as const) {
         assert.equal(context.lifecycle.closed, true)
         events.push('abort')
       })
-      context.ui.drawer.addDrawerButton({ key: 'drawer', label: 'Drawer', callback: (value) => events.push(value!) })
+      context.ui.drawer.addDrawerButton({
+        key: 'drawer',
+        label: 'Drawer',
+        callback: (value) => events.push(required(value)),
+      })
       actions.get('drawer')?.('choice')
       context.ui.showBalloon('Scoped')
-      context.input.button!.a!.subscribe(() => presses++)
+      required(context.input.button?.a).subscribe(() => presses++)
       const prepared = context.connectivity.HttpServer.create({ routes: [] })
       assert.ok(prepared.ok)
       assert.ok(prepared.value.start().ok)
@@ -1035,10 +1065,12 @@ for (const mode of ['close', 'throw', 'reject'] as const) {
     const mod = defineMod({
       setup(context) {
         setup(context)
-        return context.camera!.open().then((opened) => {
-          assert.ok(opened.ok)
-          if (mode === 'reject') throw new Error('setup failed')
-        })
+        return required(context.camera)
+          .open()
+          .then((opened) => {
+            assert.ok(opened.ok)
+            if (mode === 'reject') throw new Error('setup failed')
+          })
       },
     })
     const start = async () => mod.onContextCreated?.(root, { config: {} as never })
@@ -1138,7 +1170,7 @@ test('Mini-App exit, create failure, and synchronous close release only the Mini
   const parent = root.createScopedContext()
   let parentPresses = 0
   let miniPresses = 0
-  parent.input.button!.a!.subscribe(() => parentPresses++)
+  required(parent.input.button?.a).subscribe(() => parentPresses++)
   for (const exit of ['normal', 'throw', 'sync'] as const) {
     let mini!: StackchanContext
     const owner = exit === 'normal' ? root : parent
@@ -1148,7 +1180,7 @@ test('Mini-App exit, create failure, and synchronous close release only the Mini
       create(app) {
         assert.ok(app.context)
         mini = app.context
-        mini.input.button!.a!.subscribe(() => miniPresses++)
+        required(mini.input.button?.a).subscribe(() => miniPresses++)
         rawButton.emit(true)
         if (exit === 'throw') throw new Error('create failed')
         if (exit === 'sync') {
@@ -1175,7 +1207,9 @@ test('Mini-App exit, create failure, and synchronous close release only the Mini
   await root.lifecycle.close()
 })
 
-test('scope close waits for an in-flight camera open and releases the late session', async () => {
+test('scope close runs earlier cleanups while camera open is pending and releases the late session', {
+  timeout: 1000,
+}, async () => {
   const events: string[] = []
   const { promise: starting, resolve: finishStart } = Promise.withResolvers<void>()
   const root = createContext(undefined, {
@@ -1191,14 +1225,18 @@ test('scope close waits for an in-flight camera open and releases the late sessi
     },
   })
   const scope = root.createScopedContext()
-  const opening = scope.camera!.open()
-  const closing = scope.lifecycle.close()
-  assert.equal(scope.lifecycle.closed, true)
-  assert.deepEqual(events, [])
-  finishStart()
+  scope.lifecycle.onClose(() => {
+    events.push('cleanup')
+  })
+  const opening = required(scope.camera).open()
+  try {
+    assert.ok((await scope.lifecycle.close()).ok)
+    assert.deepEqual(events, ['cleanup'])
+  } finally {
+    finishStart()
+  }
   expectError(await opening, 'context-closed')
-  assert.ok((await closing).ok)
-  assert.deepEqual(events, ['stop'])
+  assert.deepEqual(events, ['cleanup', 'stop'])
   assert.ok((await root.lifecycle.close()).ok)
 })
 
@@ -1342,7 +1380,7 @@ test('settled media sessions detach from the scope while active sessions are clo
   })
   const scope = root.createScopedContext()
   for (const playback of playbacks) {
-    const opened = await scope.audio.media!.open(
+    const opened = await required(scope.audio.media).open(
       { mode: 'live', url: 'https://example.com/audio' },
       {
         signal: scope.lifecycle.signal,
@@ -1362,22 +1400,48 @@ test('settled media sessions detach from the scope while active sessions are clo
   await root.lifecycle.close()
 })
 
-test('touch-panel callbacks follow scope ownership and preserve a newer assignment', async () => {
-  const panel = { onEvent: undefined, start() {}, close() {} }
+test('scoped touch-panel close removes only its own callbacks', async () => {
+  const listeners = new Set<() => void>()
+  let hardwareCloses = 0
+  const panel = {
+    onEvent: undefined as (() => void) | undefined,
+    start() {},
+    close() {
+      hardwareCloses++
+      listeners.clear()
+      this.onEvent = undefined
+    },
+    subscribe(listener: () => void) {
+      listeners.add(listener)
+      return () => {
+        listeners.delete(listener)
+      }
+    },
+  }
   const root = createContext(undefined, { touchPanel: panel })
   const first = root.createScopedContext()
   const second = root.createScopedContext()
-  const initial = () => {}
-  const replacement = () => {}
-  first.input.touchPanel!.onEvent = initial
-  first.input.touchPanel!.onEvent = replacement
-  second.input.touchPanel!.onEvent = initial
+  const departing = required(first.input.touchPanel)
+  const replacement = required(second.input.touchPanel)
+  const events: string[] = []
+  const shared = () => events.push('onEvent')
+  departing.onEvent = shared
+  departing.subscribe(() => events.push('departing'))
+  replacement.onEvent = shared
+  replacement.subscribe(() => events.push('replacement'))
+
+  departing.close()
   assert.ok((await first.lifecycle.close()).ok)
-  assert.equal(panel.onEvent, initial)
-  first.input.touchPanel!.onEvent = replacement
-  assert.equal(panel.onEvent, initial)
+  departing.close()
+  departing.onEvent = () => events.push('stale assignment')
+  panel.onEvent?.()
+  for (const listener of listeners) listener()
+  assert.deepEqual(events, ['onEvent', 'replacement'])
+  assert.equal(hardwareCloses, 0)
+
   assert.ok((await second.lifecycle.close()).ok)
   assert.equal(panel.onEvent, undefined)
+  assert.equal(listeners.size, 0)
   await root.lifecycle.close()
 })
 
@@ -1429,7 +1493,7 @@ test('scoped input delivery stops as soon as close begins', async () => {
   await root.lifecycle.close()
 })
 
-test('scoped motion rejects work during cleanup while allowing torque OFF', async () => {
+test('scoped motion rejects work during cleanup and cannot disable a replacement torque lease', async () => {
   const torque: boolean[] = []
   const rotations: unknown[] = []
   let poseReads = 0
@@ -1463,11 +1527,18 @@ test('scoped motion rejects work during cleanup while allowing torque OFF', asyn
   scope.motion.lookAway()
   TestTimer.advance(100)
   assert.equal(poseReads, 2)
-  assert.ok((await scope.motion.setTorque(false)).ok)
+  expectError(await scope.motion.setTorque(false), 'context-closed')
   assert.deepEqual(rotations, [])
-  assert.deepEqual(torque, [false])
+  assert.deepEqual(torque, [])
   drain.resolve()
   assert.ok((await closing).ok)
+  const replacement = context.createScopedContext()
+  const acquired = await replacement.motion.acquireTorque()
+  assert.ok(acquired.ok)
+  expectError(await scope.motion.setTorque(false), 'context-closed')
+  assert.deepEqual(torque, [true])
+  assert.ok((await replacement.lifecycle.close()).ok)
+  assert.deepEqual(torque, [true, false])
   await context.lifecycle.close()
 })
 

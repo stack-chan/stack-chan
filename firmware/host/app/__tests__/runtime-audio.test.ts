@@ -446,7 +446,8 @@ test('StackchanRuntimeAudio forwards completion of a standalone WebRadio stop', 
       setVolume() {},
     },
   })
-  const session = unwrap(await runtime.webRadio!.open({ url: 'https://example.test/radio.mp3' }))
+  assert.ok(runtime.webRadio)
+  const session = unwrap(await runtime.webRadio.open({ url: 'https://example.test/radio.mp3' }))
   const closing = session.close()
   assert.equal(closing, session.close())
   await expectAudioError(runtime.webRadio?.open({ url: 'https://example.test/next.mp3' }), 'audio-busy')
@@ -476,7 +477,8 @@ test('an older WebRadio handle cannot change or stop its replacement', async () 
       },
     },
   })
-  const radio = runtime.webRadio!
+  const radio = runtime.webRadio
+  assert.ok(radio)
   await expectAudioError(radio.open({ url: 'bad' }), 'audio-failed')
   await expectAudioError(radio.open({ url: 'first', sampleRate: 8000 }), 'unsupported')
   const first = unwrap(await radio.open({ url: 'first' }))
@@ -596,10 +598,12 @@ test('media-backed radio and finite media close their own device sessions', asyn
       setVolume() {},
     },
   })
-  const media = runtime.media!
+  const media = runtime.media
+  assert.ok(media)
   assert.deepEqual(Object.keys(media), ['open'])
   const episode = unwrap(await media.open({ mode: 'finite', url: 'episode' }, mediaOptions()))
-  const radio = unwrap(await runtime.webRadio!.open({ url: 'radio' }))
+  assert.ok(runtime.webRadio)
+  const radio = unwrap(await runtime.webRadio.open({ url: 'radio' }))
   assert.equal((await episode.close()).ok, true)
   assert.equal((await episode.close()).ok, true)
   assert.equal(radio.state, 'playing')
@@ -744,7 +748,8 @@ test('exclusive media ownership preserves shared volume without starting audio u
       },
     },
   })
-  const opened = await runtime.media!.open(
+  assert.ok(runtime.media)
+  const opened = await runtime.media.open(
     { mode: 'finite', url: 'http://example.test/episode' },
     { signal: new AbortController().signal },
   )
@@ -965,7 +970,8 @@ test('a failed standalone WebRadio replacement keeps the playing station closabl
       setVolume() {},
     },
   })
-  const radio = runtime.webRadio!
+  const radio = runtime.webRadio
+  assert.ok(radio)
   const url = 'https://example.test/first'
   const first = unwrap(await radio.open({ url }))
   await expectAudioError(radio.open({ url: 'ftp://example.test/bad' }), 'audio-failed')

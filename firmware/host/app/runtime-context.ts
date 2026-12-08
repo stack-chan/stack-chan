@@ -754,7 +754,7 @@ export class StackchanRuntimeContext implements StackchanContext {
               },
               async [Symbol.asyncDispose]() {
                 const result = await this.close()
-                if (!result.ok) throw new Error(result.error.message)
+                if (result.ok === false) throw new Error(result.error.message)
               },
             }
             acquired.resolve(ok(lease))
@@ -861,7 +861,7 @@ export class StackchanRuntimeContext implements StackchanContext {
       async playAudio(buffer) {
         if (context.#closed) return contextClosed()
         const played = await fromPromise(context.#playAudio(buffer), audioError)
-        if (!played.ok) return played
+        if (played.ok === false) return played
         return played.value ? ok(undefined) : err(audioError('audio was not played'))
       },
       get media() {
@@ -1108,7 +1108,7 @@ export class StackchanRuntimeContext implements StackchanContext {
                       close: () => attempt(release, 'lifecycle-failed'),
                       [Symbol.dispose]() {
                         const closed = this.close()
-                        if (!closed.ok)
+                        if (closed.ok === false)
                           throw Object.assign(new Error(closed.error.message), { code: closed.error.code })
                       },
                     }
@@ -1303,7 +1303,7 @@ export class StackchanRuntimeContext implements StackchanContext {
     }
     for (const release of this.#torqueAcquisitions) {
       const result = await release()
-      if (!result.ok) rememberCloseError(new Error(result.error.message))
+      if (result.ok === false) rememberCloseError(new Error(result.error.message))
     }
     this.#torqueAcquisitions.clear()
     try {

@@ -1,6 +1,5 @@
 import { AppController } from 'app-controller'
 import { FaceBehavior } from 'behaviors/face'
-import type { StackchanContext } from 'capabilities'
 import { Emoticon } from 'effects/emoticon'
 import { MusicNotes } from 'effects/music-notes'
 import { SpeechBalloon } from 'effects/speech-balloon'

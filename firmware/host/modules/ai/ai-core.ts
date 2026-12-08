@@ -416,7 +416,9 @@ export function adaptRobotCamera(camera: RobotCamera | ModCameraCapability): Cam
         const frame = captured.value
         if (!frame) throw failure('device_busy', 'camera has no frame')
         try {
-          return visionFrame({ ...frame, buffer: frame.buffer.slice(0), close: undefined }, options)
+          const bytes = new Uint8Array(frame.buffer.byteLength)
+          bytes.set(new Uint8Array(frame.buffer))
+          return visionFrame({ ...frame, buffer: bytes.buffer, close: undefined }, options)
         } finally {
           frame.close?.()
         }

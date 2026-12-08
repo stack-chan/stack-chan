@@ -4,6 +4,9 @@
     "../../../testing/manifest.json",
     "../../manifest.json"
   ],
+  "creation": {
+    "stack": 1024
+  },
   "modules": {
     "main": "./scene-renderer.test",
     "mod-kit": "../../../../app/mod-kit",

@@ -14,12 +14,5 @@
     "entrypoint": "mod/mod.js"
   },
   "targets": ["m5stackchan-cores3"],
-  "capabilities": ["face", "motion"],
-  "artifacts": [
-    {
-      "format": "xsa",
-      "path": "mediapipe-ble-v1.2.1.xsa",
-      "target": "m5stackchan-cores3"
-    }
-  ]
+  "capabilities": ["face", "motion"]
 }

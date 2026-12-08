@@ -1,6 +1,15 @@
 #!/usr/bin/env node
 import { spawnSync } from 'node:child_process'
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -40,7 +49,18 @@ function build(input) {
     )
     if (result.error) throw result.error
     if (result.status !== 0) throw Error(`mcrun failed (${result.status ?? result.signal})`)
-    const archive = path.join(work, 'bin/esp32/release', archiveName, `${archiveName}.xsa`)
+    const releaseDir = path.join(work, 'bin/esp32/release')
+    let archive = path.join(releaseDir, archiveName, `${archiveName}.xsa`)
+    if (!existsSync(archive) && existsSync(releaseDir)) {
+      for (const entry of readdirSync(releaseDir, { withFileTypes: true })) {
+        if (!entry.isDirectory()) continue
+        const candidate = path.join(releaseDir, entry.name, `${entry.name}.xsa`)
+        if (existsSync(candidate)) {
+          archive = candidate
+          break
+        }
+      }
+    }
     const marker = archiveModHostApiVersion(readFileSync(archive))
     if (marker.status !== 'declared' || marker.version !== STACKCHAN_HOST_API_VERSION) {
       throw Error(`Archive does not declare host API ${STACKCHAN_HOST_API_VERSION}`)

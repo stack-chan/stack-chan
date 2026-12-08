@@ -167,9 +167,9 @@ test('uses conditional build defaults only for undefined variables', (t) => {
   const manifest = path.join(root, 'manifest.json')
   mkdirSync(path.join(root, 'src'))
   writeFileSync(path.join(root, 'src/mod.ts'), "import 'stackchan/voice'")
-  for (const key of ['SRC ?=', 'SRC?=']) {
-    writeFileSync(manifest, JSON.stringify({ build: { [key]: './src' }, modules: { mod: '$(SRC)/mod' } }))
-    assert.throws(() => checkProject(manifest, 'esp32', {}), /mod\.ts:1:.*stackchan\/voice/)
-    assert.doesNotThrow(() => checkProject(manifest, 'esp32', { SRC: './alternate' }))
-  }
+  writeFileSync(manifest, JSON.stringify({ build: { 'SRC ?=': './src' }, modules: { mod: '$(SRC)/mod' } }))
+  assert.throws(() => checkProject(manifest, 'esp32', {}), /mod\.ts:1:.*stackchan\/voice/)
+  assert.doesNotThrow(() => checkProject(manifest, 'esp32', { SRC: './alternate' }))
+  writeFileSync(manifest, JSON.stringify({ build: { 'LABEL?=': 'custom', NAME: '$(LABEL?=)' } }))
+  assert.equal(checkProject(manifest, 'esp32', {}).archiveName, 'custom')
 })

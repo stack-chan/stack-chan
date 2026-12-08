@@ -88,7 +88,7 @@ function expandVariables(value, variables, resolving = new Set()) {
 
 function collectBuild(directory, build, variables) {
   for (const [key, value] of Object.entries(build ?? {})) {
-    const name = key.replace(/\s*\?=$/, '')
+    const name = key.replace(/\s+\?=$/, '')
     if (name !== key && variables.has(name)) continue
     const resolved = expandVariables(value, variables) ?? value
     variables.set(

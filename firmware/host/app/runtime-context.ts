@@ -39,19 +39,23 @@ const contextClosed = () => err<ModOperationError>({ code: 'context-closed', mes
 function errorMessage(cause: unknown, fallback: string): string {
   try {
     if (cause == null) return fallback
-    return cause instanceof Error ? cause.message : String(cause)
+    if (cause instanceof Error) {
+      const message = cause.message
+      return typeof message === 'string' && message.length > 0 ? message : fallback
+    }
+    return String(cause)
   } catch {
     return fallback
   }
 }
 
-const audioError = (cause: unknown): ModOperationError => ({
-  code:
-    cause === 'audio busy' || (cause instanceof Error && cause.message === 'audio busy')
-      ? 'audio-busy'
-      : 'audio-failed',
-  message: errorMessage(cause, 'audio operation failed'),
-})
+const audioError = (cause: unknown): ModOperationError => {
+  const message = errorMessage(cause, 'audio operation failed')
+  return {
+    code: message === 'audio busy' ? 'audio-busy' : 'audio-failed',
+    message,
+  }
+}
 function attempt<T>(operation: () => T, code: ModOperationError['code']): Result<T, ModOperationError> {
   try {
     return ok(operation())

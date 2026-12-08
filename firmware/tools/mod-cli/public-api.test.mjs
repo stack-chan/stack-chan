@@ -120,7 +120,7 @@ test('a camera frame must be released even when its session or an unrelated reso
   assert.match(check(camera('render(captured.value)', 'opened.value'))[0], releaseDiagnostic)
 })
 
-test('capture accepts async or sync using, explicit release, and unused failure Results', () => {
+test('capture accepts async or sync using, explicit release, and Result transfers', () => {
   for (const body of [
     'using frame = captured.value; render(frame)',
     'await using frame = captured.value; render(frame)',
@@ -134,8 +134,8 @@ test('capture accepts async or sync using, explicit release, and unused failure 
     'captured.value?.close?.()',
     'captured.value[Symbol.dispose]()',
     'const { value: frame } = captured; frame.close()',
-    'if (!captured.ok) log(captured.error)',
-    '{ const captured = { value: 1 }; log(captured.value) }',
+    'if (!captured.ok) log(captured.error); return captured',
+    '{ const captured = { value: 1 }; log(captured.value) } using frame = captured.value',
   ]) {
     assert.deepEqual(check(camera(body)), [])
   }
@@ -180,6 +180,29 @@ test('an early exit can bypass explicit camera frame release', () => {
     check(camera('const frame = captured.value; if (skip) return; frame[Symbol.dispose]()'))[0],
     releaseDiagnostic,
   )
+})
+
+test('camera capture owns the frame before the first value access', () => {
+  for (const body of [
+    'if (!captured.ok) return; if (skip) return; using frame = captured.value',
+    'if (!captured.ok) return',
+    'if (!captured.ok || skip) return; using frame = captured.value',
+  ]) {
+    assert.match(check(camera(body))[0], releaseDiagnostic)
+  }
+  const assigned = (body) => camera(body).replace('const captured = await', 'let captured; captured = await')
+  assert.match(check(assigned('if (!captured.ok) return; if (skip) return; using frame = captured.value'))[0], releaseDiagnostic)
+  assert.deepEqual(check(assigned('if (!captured.ok || !captured.value) return; using frame = captured.value')), [])
+})
+
+test('camera cleanup can skip paths with an unsuccessful or empty capture', () => {
+  for (const body of [
+    'if (!captured.ok || !captured.value) return; using frame = captured.value',
+    'if (!captured.ok) throw new Error(); if (!captured.value) return; using frame = captured.value',
+    'if (captured.ok && captured.value) { using frame = captured.value }',
+  ]) {
+    assert.deepEqual(check(camera(body)), [])
+  }
 })
 
 test('camera frame tracing follows destructured open and capture methods', () => {

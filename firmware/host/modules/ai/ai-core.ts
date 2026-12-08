@@ -1,4 +1,3 @@
-import type { ModCameraCapability } from '../../app/capabilities.js'
 import type { CameraFrame, RobotCamera } from '../camera/camera.js'
 import type {
   Agent,
@@ -399,7 +398,29 @@ export function createAgent({ llm, tools, instructions, maxToolRounds }: AgentOp
   }
 }
 
-export function adaptRobotCamera(camera: RobotCamera | ModCameraCapability): Camera {
+type ScopedCameraSession = {
+  capture(options?: {
+    width?: number
+    height?: number
+  }): Promise<
+    | { readonly ok: true; readonly value: CameraFrame | undefined }
+    | { readonly ok: false; readonly error: { readonly code: string; readonly message: string } }
+  >
+  close(): Promise<unknown>
+  [Symbol.asyncDispose](): Promise<void>
+}
+
+type ScopedCameraCapability = {
+  open(options?: {
+    width?: number
+    height?: number
+  }): Promise<
+    | { readonly ok: true; readonly value: ScopedCameraSession }
+    | { readonly ok: false; readonly error: { readonly code: string; readonly message: string } }
+  >
+}
+
+export function adaptRobotCamera(camera: RobotCamera | ScopedCameraCapability): Camera {
   return {
     async capture(options) {
       checkScope(options)

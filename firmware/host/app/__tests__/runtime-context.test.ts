@@ -1207,7 +1207,7 @@ test('Mini-App exit, create failure, and synchronous close release only the Mini
   await root.lifecycle.close()
 })
 
-test('scope close runs earlier cleanups while camera open is pending and releases the late session', {
+test('scope close stops a pending camera and drains earlier cleanups before permission settles', {
   timeout: 1000,
 }, async () => {
   const events: string[] = []
@@ -1229,15 +1229,16 @@ test('scope close runs earlier cleanups while camera open is pending and release
     events.push('cleanup')
   })
   const opening = required(scope.camera).open()
+  await Promise.resolve()
   try {
     assert.ok((await scope.lifecycle.close()).ok)
-    assert.deepEqual(events, ['cleanup'])
+    expectError(await opening, 'context-closed')
+    assert.deepEqual(events, ['stop', 'cleanup'])
   } finally {
     finishStart()
   }
-  expectError(await opening, 'context-closed')
-  assert.deepEqual(events, ['cleanup', 'stop'])
   assert.ok((await root.lifecycle.close()).ok)
+  assert.deepEqual(events, ['stop', 'cleanup'])
 })
 
 test('experimental archive mini-apps launch without access to the host context', async (t) => {

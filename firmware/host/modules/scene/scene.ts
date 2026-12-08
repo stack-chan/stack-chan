@@ -275,6 +275,7 @@ class ScenePlayer implements Scene {
   #lastError: SceneError | undefined
   #lease: SceneOutputLease | undefined
   #shutdownFailure: SceneError | undefined
+  #onFinished: (() => void) | undefined
   #cancel: (() => void) | undefined
   #version = 0
   #startMs = 0
@@ -298,8 +299,12 @@ class ScenePlayer implements Scene {
     return this.#lastError
   }
 
-  start(): AsyncResult<void, SceneError> {
-    return this.#command(() => this.#start())
+  start(onFinished?: () => void): AsyncResult<void, SceneError> {
+    return this.#command(async () => {
+      const result = await this.#start()
+      if (result.ok && this.#status === 'playing' && onFinished) this.#onFinished = onFinished
+      return result
+    })
   }
 
   async play(): AsyncResult<void, SceneError> {
@@ -332,8 +337,9 @@ class ScenePlayer implements Scene {
     return ok(undefined)
   }
 
-  seekTo(positionMs: number): AsyncResult<void, SceneError> {
+  seekTo(positionMs: number, onFinished?: () => void): AsyncResult<void, SceneError> {
     return this.#command(async () => {
+      if (this.#status === 'playing' && onFinished) this.#onFinished = onFinished
       if (!validTime(positionMs) || positionMs > this.timeline.durationMs) return err({ code: 'invalid-position' })
       const error = await this.#open()
       if (error) return err(error)
@@ -439,8 +445,11 @@ class ScenePlayer implements Scene {
 
   #settle(result: Result<void, SceneError>): void {
     const completion = this.#completion
+    const onFinished = this.#onFinished
     this.#completion = undefined
+    this.#onFinished = undefined
     completion?.resolve(result)
+    if (result.ok) onFinished?.()
   }
 
   async #release(reason: Parameters<SceneOutputLease['close']>[0] = 'interrupted'): Promise<void> {

@@ -19,7 +19,13 @@ import type {
   ShowBalloonOptions,
   StackchanContext,
 } from 'capabilities'
-import { closeContextChildren, contextLog, createContextLifecycle, createScopedContext } from 'context-scope'
+import {
+  closeContextChildren,
+  contextLog,
+  createContextLifecycle,
+  createScopedContext,
+  createTorqueHolds,
+} from 'context-scope'
 import type { Emotion, FaceEyeKey, FaceThemeKey } from 'face-state'
 import { LocalPeerError, type LocalPeerSession } from 'local-peer-types'
 import { createI18nCapability } from 'localization'
@@ -319,6 +325,7 @@ export class StackchanRuntimeContext implements StackchanContext {
   #closed = false
   #releasingOwnedResources = false
   #torquePending: Promise<void> | undefined
+  #setTorqueHold = createTorqueHolds((torque) => fromPromise(this.#setTorque(torque), motionError))
   #torqueHeld = false
   #torqueAcquisitions = new Set<() => AsyncResult<void, ModOperationError>>()
   #children = new Set<LifecycleCapability>()
@@ -476,7 +483,7 @@ export class StackchanRuntimeContext implements StackchanContext {
    *
    * @returns Camera instance
    */
-  get camera() {
+  get camera(): StackchanContext['camera'] {
     return this.#cameraRuntime.camera
   }
 
@@ -725,7 +732,7 @@ export class StackchanRuntimeContext implements StackchanContext {
       },
       setTorque(torque) {
         if (context.#closed && (torque || !context.#releasingOwnedResources)) return Promise.resolve(contextClosed())
-        return fromPromise(context.#setTorque(torque), motionError)
+        return context.#setTorqueHold(context, torque, true)
       },
       async acquireTorque() {
         if (context.#closed) return contextClosed()
@@ -893,7 +900,7 @@ export class StackchanRuntimeContext implements StackchanContext {
 
   createScopedContext(): StackchanContext {
     if (this.#closed) throw new Error('Stack-chan context is closed')
-    return createScopedContext(this, this.#children)
+    return createScopedContext(this, this.#children, this.#setTorqueHold)
   }
 
   private createLifecycleCapability(): LifecycleCapability {

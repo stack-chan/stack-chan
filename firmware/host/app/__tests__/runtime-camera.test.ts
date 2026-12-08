@@ -2,9 +2,14 @@ import assert from 'node:assert/strict'
 import { registerHooks } from 'node:module'
 import { test } from 'node:test'
 import type { RobotCamera } from '../../modules/camera/camera.js'
+import Camera from '../../modules/camera/wasm/camera.js'
+import type { StackchanContext } from '../capabilities.js'
 
 const hooks = registerHooks({
   resolve(specifier, context, next) {
+    if (specifier === 'stackchan/voice/scope') {
+      return { url: new URL('../../modules/voice/scope.js', import.meta.url).href, shortCircuit: true }
+    }
     if (specifier === 'stackchan-result') {
       return { url: new URL('../../modules/util/result.js', import.meta.url).href, shortCircuit: true }
     }
@@ -12,6 +17,7 @@ const hooks = registerHooks({
   },
 })
 const { StackchanRuntimeCamera } = await import('../runtime-camera.js')
+const { createScopedContext } = await import('../context-scope.js')
 hooks.deregister()
 
 function fixture(overrides: Partial<RobotCamera> = {}) {
@@ -118,6 +124,85 @@ test('runtime shutdown stops the device before pending camera startup settles', 
   start.resolve()
   await Promise.resolve()
   assert.deepEqual(events, ['touch.stop', 'camera.stop', 'touch.start', 'camera.close'])
+})
+
+test('closing a child cancels pending camera permission and allows a replacement to open', async () => {
+  const permission = Promise.withResolvers<void>()
+  const stopped = Promise.withResolvers<void>()
+  let starts = 0
+  const { camera, events } = fixture({
+    start() {
+      starts++
+      events.push('camera.start')
+      if (starts === 1) return permission.promise
+    },
+    stop() {
+      events.push('camera.stop')
+      if (starts === 1) return stopped.promise
+    },
+  })
+  const base = { camera } as unknown as StackchanContext
+  const departing = createScopedContext(base)
+  const replacement = createScopedContext(base)
+  assert.ok(departing.camera && replacement.camera)
+
+  const opening = departing.camera.open()
+  await Promise.resolve()
+  assert.deepEqual(events, ['touch.stop', 'camera.start'])
+  const closing = departing.lifecycle.close()
+  const replacing = replacement.camera.open()
+  await Promise.resolve()
+  assert.deepEqual(events, ['touch.stop', 'camera.start', 'camera.stop'])
+  stopped.resolve()
+  assert.ok((await closing).ok)
+  const canceled = await opening
+  assert.ok(canceled.ok === false && canceled.error.code === 'context-closed')
+  const opened = await replacing
+  assert.ok(opened.ok)
+  permission.reject(new Error('late permission rejection'))
+  assert.ok((await opened.value.capture()).ok)
+  assert.ok((await replacement.lifecycle.close()).ok)
+  assert.deepEqual(events, [
+    'touch.stop',
+    'camera.start',
+    'camera.stop',
+    'touch.start',
+    'touch.stop',
+    'camera.start',
+    'camera.capture',
+    'camera.stop',
+    'touch.start',
+  ])
+})
+
+test('stopped WASM camera startup discards its pending poll when another startup begins', async (t) => {
+  const polls: (() => void)[] = []
+  let status = 0
+  const key = '__stackchanWasmCameraBridge'
+  Object.defineProperty(globalThis, key, {
+    configurable: true,
+    value: {
+      start() {
+        status = 0
+      },
+      stop() {},
+      startStatus: () => status,
+      setTimer: (callback: () => void) => polls.push(callback),
+    },
+  })
+  t.after(() => Reflect.deleteProperty(globalThis, key))
+  const camera = new Camera()
+  const canceled = camera.start()
+  await camera.stop()
+  const replacement = camera.start()
+  assert.equal(polls.length, 2)
+  const [oldPoll, replacementPoll] = polls.splice(0)
+  oldPoll()
+  await assert.rejects(canceled, /startup canceled/)
+  assert.equal(polls.length, 0)
+  status = 1
+  replacementPoll()
+  await replacement
 })
 
 test('camera resumes touch and releases ownership when startup fails', async () => {

@@ -1,6 +1,6 @@
 import type { ModCameraFrame, RobotCamera } from 'camera'
 import { type AsyncResult, err, ok } from 'stackchan-result'
-import type { CameraSession, ModCameraCapability, ModOperationError } from './capabilities.js'
+import type { CameraSession, LifecycleCapability, ModCameraCapability, ModOperationError } from './capabilities.js'
 
 function traceMessage(message: string): void {
   ;(globalThis as typeof globalThis & { trace?: (message: string) => void }).trace?.(message)
@@ -16,6 +16,15 @@ export type RuntimeCameraConstructorParam = {
   touchPanel?: ManagedTouchPanel
 }
 
+type CameraSignal = LifecycleCapability['signal']
+
+export type RuntimeCameraCapability = ModCameraCapability & {
+  openScoped(
+    options: Parameters<RobotCamera['start']>[0],
+    signal: CameraSignal,
+  ): ReturnType<ModCameraCapability['open']>
+}
+
 export class StackchanRuntimeCamera {
   #device?: RobotCamera
   #touchPanel?: ManagedTouchPanel
@@ -23,14 +32,18 @@ export class StackchanRuntimeCamera {
   #session?: CameraSession
   #closing?: Promise<void>
   #cancelStart?: () => void
-  readonly camera?: ModCameraCapability
+  #cancelingStart?: ReturnType<CameraSession['close']>
+  readonly camera?: RuntimeCameraCapability
 
   constructor(params: RuntimeCameraConstructorParam, isContextClosed = () => false) {
     this.#device = params.camera
     this.#touchPanel = params.touchPanel
     const device = this.#device
     if (device && device.available !== false) {
-      this.camera = { open: (options) => this.#open(device, isContextClosed, options) }
+      this.camera = {
+        open: (options) => this.#open(device, isContextClosed, options),
+        openScoped: (options, signal) => this.#open(device, isContextClosed, options, signal),
+      }
     }
   }
 
@@ -38,25 +51,33 @@ export class StackchanRuntimeCamera {
     device: RobotCamera,
     isContextClosed: () => boolean,
     options?: Parameters<RobotCamera['start']>[0],
+    signal?: CameraSignal,
   ): AsyncResult<CameraSession, ModOperationError> {
-    const closed = () => this.#closing !== undefined || isContextClosed()
+    const closed = () => this.#closing !== undefined || isContextClosed() || signal?.aborted
+    if (!closed() && this.#cancelingStart) await this.#cancelingStart
     if (closed()) return err({ code: 'context-closed', message: 'Stack-chan context is closed' })
     if (this.#session) return err({ code: 'camera-busy', message: 'Camera already has an open session' })
 
     let startCanceled = false
+    let resolveCanceled!: () => void
     const canceled = new Promise<void>((resolve) => {
-      this.#cancelStart = () => {
-        startCanceled = true
-        resolve()
-      }
+      resolveCanceled = resolve
     })
+    const cancel = () => {
+      if (startCanceled) return
+      startCanceled = true
+      resolveCanceled()
+      this.#cancelingStart = Promise.resolve().then(() => session.close())
+    }
     const started = Promise.resolve().then(async () => {
+      if (startCanceled) return
       this.#pauseTouchPanel()
       traceMessage('[runtime-camera] start begin\n')
       await device.start(options)
       traceMessage('[runtime-camera] start done\n')
     })
     const startup = Promise.race([started, canceled]).finally(() => {
+      signal?.removeEventListener('abort', cancel)
       this.#cancelStart = undefined
     })
     let closing: AsyncResult<void, ModOperationError> | undefined
@@ -112,8 +133,10 @@ export class StackchanRuntimeCamera {
           } catch (cause) {
             return cameraFailure(cause)
           } finally {
+            if (startCanceled) await startup.catch(() => {})
             this.#resumeTouchPanel()
             this.#session = undefined
+            this.#cancelingStart = undefined
           }
         })()),
       async [Symbol.asyncDispose]() {
@@ -122,6 +145,8 @@ export class StackchanRuntimeCamera {
       },
     }
     this.#session = session
+    this.#cancelStart = cancel
+    signal?.addEventListener('abort', cancel)
     try {
       await startup
     } catch (cause) {

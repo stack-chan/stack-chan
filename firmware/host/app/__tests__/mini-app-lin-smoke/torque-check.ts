@@ -462,7 +462,7 @@ async function checkSceneWaitsForExplicitTorque(rejectEnable: boolean) {
   const result = await start
   if (rejectEnable) {
     assert(
-      result.ok === false && result.error.kind === 'output-failed' && result.error.cause === failure,
+      result.ok === false && result.error.code === 'output-failed' && result.error.cause === failure,
       'scene reports the enable failure',
     )
     assert(Number(moves) === 0, 'rejected torque enable cannot send a rotation')

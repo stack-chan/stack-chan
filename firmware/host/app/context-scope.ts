@@ -1,4 +1,5 @@
 import type { CloseHandler } from 'owned-resources'
+import type { Scene } from 'stackchan/scene'
 import { createVoiceScope, deferred } from 'stackchan/voice/scope'
 import { type AsyncResult, err, ok, type Result } from 'stackchan-result'
 import type {
@@ -7,9 +8,11 @@ import type {
   InputCapability,
   LifecycleCapability,
   ModOperationError,
+  MotionCapability,
   PreparedConversation,
   StackchanContext,
 } from './capabilities.js'
+import type { RuntimeCameraCapability } from './runtime-camera.js'
 
 type LifecycleStateEntry = {
   rollback(): boolean
@@ -133,7 +136,37 @@ export async function closeContextChildren(children: LifecycleChildren): Promise
   for (const result of results) checkCleanup(result)
 }
 
-export function createScopedContext(base: StackchanContext, siblings?: LifecycleChildren): StackchanContext {
+type SetTorque = MotionCapability['setTorque']
+
+export function createTorqueHolds(setTorque: SetTorque) {
+  const owners = new Set<object>()
+  return (owner: object, enabled: boolean, forceRelease = false): ReturnType<SetTorque> => {
+    if (enabled) {
+      owners.add(owner)
+      return setTorque(true)
+    }
+    const held = owners.delete(owner)
+    if (owners.size || (!held && !forceRelease)) return Promise.resolve(ok(undefined))
+    return setTorque(false)
+  }
+}
+
+const fallbackTorqueHolds = new WeakMap<MotionCapability, ReturnType<typeof createTorqueHolds>>()
+
+function torqueHoldsFor(motion: MotionCapability) {
+  let holds = fallbackTorqueHolds.get(motion)
+  if (!holds) {
+    holds = createTorqueHolds(motion.setTorque.bind(motion))
+    fallbackTorqueHolds.set(motion, holds)
+  }
+  return holds
+}
+
+export function createScopedContext(
+  base: StackchanContext,
+  siblings?: LifecycleChildren,
+  setTorqueHold?: ReturnType<typeof createTorqueHolds>,
+): StackchanContext {
   const children: LifecycleChildren = new Set()
   const { lifecycle, register } = createContextLifecycle(
     () => (children.size ? closeContextChildren(children) : undefined),
@@ -266,13 +299,20 @@ export function createScopedContext(base: StackchanContext, siblings?: Lifecycle
   const input = base.input
   const audio = base.audio
   const motion = base.motion
+  const applyTorqueHold = motion && (setTorqueHold ?? torqueHoldsFor(motion))
+  const torqueOwner = {}
+  let detachTorque: (() => void) | undefined
   const conversation = base.conversation
   const connectivity = base.connectivity
   const panel = input?.touchPanel
   let clearTouchHandler: (() => void) | undefined
   let touchHandler: NonNullable<InputCapability['touchPanel']>['onEvent']
   const touchSubscriptions = new Set<() => void>()
-  const camera = base.camera
+  const camera: (StackchanContext['camera'] & Partial<RuntimeCameraCapability>) | undefined = base.camera
+  const clearTouchListeners = () => {
+    clearTouchHandler?.()
+    for (const unsubscribe of touchSubscriptions) unsubscribe()
+  }
   const openRealtimePerformance = conversation?.openRealtimePerformance?.bind(conversation)
   const showBalloonLines = ui?.showBalloonLines?.bind(ui)
   const media = audio?.media
@@ -371,12 +411,8 @@ export function createScopedContext(base: StackchanContext, siblings?: Lifecycle
       },
       configure: (options) => panel.configure(options),
       start: () => panel.start(),
-      stop: () => panel.stop(),
-      close() {
-        if (closed()) return
-        clearTouchHandler?.()
-        for (const unsubscribe of touchSubscriptions) unsubscribe()
-      },
+      stop: clearTouchListeners,
+      close: clearTouchListeners,
     },
   }
   const scopedConversation: ConversationCapability | undefined = conversation && {
@@ -421,39 +457,54 @@ export function createScopedContext(base: StackchanContext, siblings?: Lifecycle
     get face() {
       return base.face
     },
-    motion: motion && {
-      ...motion,
-      get pose() {
-        return motion.pose
-      },
-      setPose: async (...args) => closed() ?? motion.setPose(...args),
-      setTorque: async (torque) => closed() ?? motion.setTorque(torque),
-      acquireTorque: () => open(() => motion.acquireTorque(), true),
-      async withTemporaryTorque(move) {
-        const acquired = await open(() => motion.acquireTorque(), true)
-        if (acquired.ok === false) return acquired
-        const lease = acquired.value
-        let result: Awaited<ReturnType<typeof move>>
-        let released: Awaited<ReturnType<typeof lease.close>>
-        try {
-          result = closed() ?? (await move(async (...args) => closed() ?? lease.setPose(...args)))
-          if (result?.ok !== true && result?.ok !== false) {
-            result = err({ code: 'motion-failed', message: 'Temporary motion callback must return a Result' })
+    motion: motion &&
+      applyTorqueHold && {
+        ...motion,
+        get pose() {
+          return motion.pose
+        },
+        setPose: async (...args) => closed() ?? motion.setPose(...args),
+        async setTorque(torque) {
+          if (!torque) {
+            if (!detachTorque) return closed() ?? ok(undefined)
+            detachTorque()
+            detachTorque = undefined
+            return applyTorqueHold(torqueOwner, false)
           }
-        } catch (cause) {
-          result = err({ code: 'motion-failed', message: cause instanceof Error ? cause.message : String(cause) })
-        } finally {
-          released = await lease.close()
-        }
-        return result.ok === false ? result : released
+          const unavailable = closed()
+          if (unavailable) return unavailable
+          detachTorque ??= register(async () => {
+            detachTorque = undefined
+            checkCleanup(await applyTorqueHold(torqueOwner, false))
+          })
+          return applyTorqueHold(torqueOwner, true)
+        },
+        acquireTorque: () => open(() => motion.acquireTorque(), true),
+        async withTemporaryTorque(move) {
+          const acquired = await open(() => motion.acquireTorque(), true)
+          if (acquired.ok === false) return acquired
+          const lease = acquired.value
+          let result: Awaited<ReturnType<typeof move>>
+          let released: Awaited<ReturnType<typeof lease.close>>
+          try {
+            result = closed() ?? (await move(async (...args) => closed() ?? lease.setPose(...args)))
+            if (result?.ok !== true && result?.ok !== false) {
+              result = err({ code: 'motion-failed', message: 'Temporary motion callback must return a Result' })
+            }
+          } catch (cause) {
+            result = err({ code: 'motion-failed', message: cause instanceof Error ? cause.message : String(cause) })
+          } finally {
+            released = await lease.close()
+          }
+          return result.ok === false ? result : released
+        },
+        lookAt(position) {
+          if (!closed()) motion.lookAt(position)
+        },
+        lookAway() {
+          if (!closed()) motion.lookAway()
+        },
       },
-      lookAt(position) {
-        if (!closed()) motion.lookAt(position)
-      },
-      lookAway() {
-        if (!closed()) motion.lookAway()
-      },
-    },
     get i18n() {
       return base.i18n
     },
@@ -515,13 +566,21 @@ export function createScopedContext(base: StackchanContext, siblings?: Lifecycle
         },
       },
     },
-    camera: camera && { open: (options) => open(() => camera.open(options)) },
+    camera: camera && {
+      open: (options) => {
+        const openScoped = camera.openScoped
+        return openScoped ? open(() => openScoped(options, lifecycle.signal), true) : open(() => camera.open(options))
+      },
+    },
     scene: base.scene && {
       create(source) {
         if (closed()) return err({ code: 'closed' })
         const created = base.scene.create(source)
         if (created.ok === false) return created
-        const scene = created.value
+        const scene: Scene & {
+          start(onFinished?: () => void): ReturnType<Scene['start']>
+          seekTo(position: number, onFinished?: () => void): ReturnType<Scene['seekTo']>
+        } = created.value
         let detach: (() => void) | undefined
         let revision = 0
         let stopping: { owner: typeof detach; result: ReturnType<typeof scene.stop> } | undefined
@@ -553,6 +612,15 @@ export function createScopedContext(base: StackchanContext, siblings?: Lifecycle
           revision++
           return operation()
         }
+        const detachOnFinish = () => {
+          const owner = revision
+          return () => {
+            if (revision === owner) {
+              detach?.()
+              detach = undefined
+            }
+          }
+        }
         return ok({
           get status() {
             return scene.status
@@ -563,18 +631,15 @@ export function createScopedContext(base: StackchanContext, siblings?: Lifecycle
           get lastError() {
             return scene.lastError
           },
-          start: () => run(() => scene.start()),
+          start: () => run(() => scene.start(detachOnFinish())),
           play: () =>
             run(async () => {
-              const owner = revision
+              const finished = detachOnFinish()
               const result = await scene.play()
-              if (result.ok === true && scene.status === 'finished' && revision === owner) {
-                detach?.()
-                detach = undefined
-              }
+              if (result.ok === true && scene.status === 'finished') finished()
               return result
             }),
-          seekTo: (position) => run(() => scene.seekTo(position)),
+          seekTo: (position) => run(() => scene.seekTo(position, detachOnFinish())),
           pause: () => scene.pause(),
           stop,
         })
@@ -639,7 +704,7 @@ export function createScopedContext(base: StackchanContext, siblings?: Lifecycle
   }
   function createChild() {
     requireOpen()
-    return createScopedContext(base, children)
+    return createScopedContext(base, children, applyTorqueHold)
   }
   return Object.assign(scoped, { createScopedContext: createChild })
 }

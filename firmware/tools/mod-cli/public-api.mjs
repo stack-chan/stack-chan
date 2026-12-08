@@ -36,7 +36,7 @@ export function checkImports(file, text, onRelativeImport = () => {}) {
   const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true)
   const diagnostics = []
   let checker
-  const checkedCaptures = new Set()
+  const captureAssignments = new Map()
   const contextParameters = new Map()
 
   function declaration(node) {
@@ -85,7 +85,12 @@ export function checkImports(file, text, onRelativeImport = () => {}) {
   function origin(expression, seen = new Set()) {
     const node = unwrap(expression)
     if (!node) return
-    if (ts.isIdentifier(node)) return bindingOrigin(declaration(node), seen)
+    if (ts.isIdentifier(node)) {
+      const binding = declaration(node)
+      const assigned = captureAssignments.get(binding)?.findLast((value) => value.capture.end <= node.getStart())
+      if (assigned) return assigned
+      return bindingOrigin(binding, seen)
+    }
     if (ts.isPropertyAccessExpression(node)) return propertyOrigin(origin(node.expression, seen), node.name.text)
     const target = callTarget(node)
     if (!target) return
@@ -134,17 +139,31 @@ export function checkImports(file, text, onRelativeImport = () => {}) {
     ts.forEachChild(node, discoverContexts)
   }
 
-  function checkFrame(node) {
-    const frame = ts.isPropertyAccessExpression(node) && node.name.text === 'value'
-      ? origin(node)
-      : ts.isBindingElement(node) ? bindingOrigin(node, new Set()) : undefined
-    const capture = frame?.capture
-    if (frame?.path !== 'capture().value' || !capture || checkedCaptures.has(capture)) return
+  function checkFrame(capture) {
+    const captured = origin(capture)
+    if (captured?.path !== 'capture()') return
 
     function isFrame(expression) {
       const value = origin(expression)
       return value?.path === 'capture().value' && value.capture === capture
     }
+    function hasNoFrame(condition, branch) {
+      const node = unwrap(condition)
+      if (ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.ExclamationToken) {
+        return hasNoFrame(node.operand, !branch)
+      }
+      if (ts.isBinaryExpression(node)) {
+        const operator = node.operatorToken.kind
+        if (operator === ts.SyntaxKind.BarBarToken || operator === ts.SyntaxKind.AmpersandAmpersandToken) {
+          const left = hasNoFrame(node.left, branch)
+          const right = hasNoFrame(node.right, branch)
+          return branch === (operator === ts.SyntaxKind.BarBarToken) ? left && right : left || right
+        }
+      }
+      const value = origin(node)
+      return !branch && value?.capture === capture && ['capture().ok', 'capture().value'].includes(value.path)
+    }
+
     function isRelease(expression) {
       const call = unwrap(expression)
       if (!call || !ts.isCallExpression(call)) return false
@@ -165,7 +184,7 @@ export function checkImports(file, text, onRelativeImport = () => {}) {
       return ts.forEachChild(node, hasExit)
     }
 
-    const frameStart = node.getStart()
+    const frameStart = capture.getStart()
     function releasesFrame(statement, onNext, onReturn, onThrow) {
       if (!statement || statement.end <= frameStart) return onNext
       if (ts.isBlock(statement) || ts.isSourceFile(statement)) {
@@ -175,8 +194,16 @@ export function checkImports(file, text, onRelativeImport = () => {}) {
         )
       }
       if (ts.isIfStatement(statement)) {
-        return releasesFrame(statement.thenStatement, onNext, onReturn, onThrow) &&
-          releasesFrame(statement.elseStatement, onNext, onReturn, onThrow)
+        if (statement.thenStatement.end > frameStart && statement.thenStatement.getStart() <= frameStart) {
+          return releasesFrame(statement.thenStatement, onNext, onReturn, onThrow)
+        }
+        if (statement.elseStatement?.end > frameStart && statement.elseStatement.getStart() <= frameStart) {
+          return releasesFrame(statement.elseStatement, onNext, onReturn, onThrow)
+        }
+        return (hasNoFrame(statement.expression, true) ||
+          releasesFrame(statement.thenStatement, onNext, onReturn, onThrow)) &&
+          (hasNoFrame(statement.expression, false) ||
+            releasesFrame(statement.elseStatement, onNext, onReturn, onThrow))
       }
       if (ts.isTryStatement(statement)) {
         const throughFinally = (continuation) =>
@@ -189,7 +216,7 @@ export function checkImports(file, text, onRelativeImport = () => {}) {
           : thrown
         return releasesFrame(statement.tryBlock, next, returned, caught)
       }
-      if (ts.isReturnStatement(statement)) return isFrame(statement.expression) || onReturn
+      if (ts.isReturnStatement(statement)) return transfersFrame(statement.expression) || onReturn
       if (ts.isThrowStatement(statement)) return onThrow
       if (ts.isExpressionStatement(statement) && isRelease(statement.expression)) return true
       if (ts.isVariableStatement(statement)) {
@@ -200,12 +227,16 @@ export function checkImports(file, text, onRelativeImport = () => {}) {
       }
       return onNext && ((onReturn && onThrow) || !hasExit(statement))
     }
+    function transfersFrame(expression) {
+      const value = origin(expression)
+      return value?.capture === capture && ['capture()', 'capture().value'].includes(value.path)
+    }
+
     let scope = capture.parent
     while (scope.parent && !ts.isFunctionLike(scope)) scope = scope.parent
-    checkedCaptures.add(capture)
     const body = ts.isFunctionLike(scope) ? scope.body : scope
-    if (!isFrame(body) && !releasesFrame(body, false, false, false)) {
-      diagnose(node, 'release CameraFrame with using frame = ... or frame.close()')
+    if (!transfersFrame(body) && !releasesFrame(body, false, false, false)) {
+      diagnose(capture, 'release CameraFrame with using frame = ... or frame.close()')
     }
   }
 
@@ -256,10 +287,24 @@ export function checkImports(file, text, onRelativeImport = () => {}) {
         diagnose(node, 'check the Result and manage the returned handle')
       }
     }
-    if (contextParameters.size && (ts.isPropertyAccessExpression(node) || ts.isBindingElement(node))) checkFrame(node)
+    if (contextParameters.size && ts.isCallExpression(node)) checkFrame(node)
     ts.forEachChild(node, visit)
   }
+  function discoverCaptureAssignments(node) {
+    if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+      ts.isIdentifier(node.left)) {
+      const value = origin(node.right)
+      const binding = value?.path === 'capture()' && declaration(node.left)
+      if (binding) {
+        const assignments = captureAssignments.get(binding) ?? []
+        assignments.push(value)
+        captureAssignments.set(binding, assignments)
+      }
+    }
+    ts.forEachChild(node, discoverCaptureAssignments)
+  }
   discoverContexts(source)
+  if (contextParameters.size) discoverCaptureAssignments(source)
   visit(source)
   return diagnostics
 }

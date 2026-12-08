@@ -327,16 +327,16 @@ async function verifyExampleCompatibility() {
   const ui = {
     showBalloon(text) {
       notice = text
-    },
-    hideBalloon() {
-      notice = ''
+      return {
+        [Symbol.dispose]: () => {
+          notice = ''
+        },
+      }
     },
     drawer: {
       addDrawerButton({ label }) {
         labels.add(label)
-      },
-      removeDrawerButton(label) {
-        labels.delete(label)
+        return { [Symbol.dispose]: () => labels.delete(label) }
       },
     },
   }

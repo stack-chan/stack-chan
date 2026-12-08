@@ -195,8 +195,9 @@ function subscribeTouch(panel: TouchPanel, listener: TouchHandler) {
     const handlers = new Set<TouchHandler>()
     const previous = panel.onEvent
     const dispatch: TouchHandler = (event) => {
+      const snapshot = Array.from(handlers)
       previous?.call(panel, event)
-      for (const handler of Array.from(handlers)) {
+      for (const handler of snapshot) {
         if (handlers.has(handler)) handler(event)
       }
     }

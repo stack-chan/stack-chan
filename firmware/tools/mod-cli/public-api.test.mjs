@@ -470,3 +470,35 @@ test('a capture assigned in a loop can be released after breaking', () => {
     assert.match(check(loop(exit))[0], releaseDiagnostic, exit)
   }
 })
+
+test('a labeled loop can release its successful capture after breaking', () => {
+  const source = camera('captured.value?.close()').replace(
+    'const captured = await session.capture()',
+    'let captured; outer: for (;;) { captured = await session.capture(); if (captured.ok) break outer }',
+  )
+  assert.deepEqual(check(source), [])
+  assert.match(check(source.replace('captured.value?.close()', ''))[0], releaseDiagnostic)
+})
+
+test('for-of and for-in targets invalidate capture guards', () => {
+  for (const loop of ['for (ok of [false]) {}', 'for (ok in { "": true }) {}']) {
+    assert.match(check(camera(`let ok = captured.ok; ${loop} if (!ok) return; captured.value?.close()`))[0], releaseDiagnostic)
+  }
+})
+
+test('a frame can be assigned to a predeclared binding before release', () => {
+  assert.deepEqual(check(camera('let frame; frame = captured.value; frame?.close()')), [])
+  assert.deepEqual(check(camera('let frame; if (flag) { frame = captured.value; frame?.close() } else captured.value?.close()')), [])
+  assert.match(check(camera('let frame; if (flag) frame = captured.value; frame?.close()'))[0], releaseDiagnostic)
+})
+
+test('branch and nested function writes do not establish a capture alias', () => {
+  for (const write of ['if (flag) alias = captured', 'function assign() { alias = captured }']) {
+    assert.match(check(camera(`let alias = {}; ${write}; alias.value?.close()`))[0], releaseDiagnostic)
+  }
+  assert.deepEqual(check(camera('let alias = captured; function clear() { alias = {} } alias.value?.close()')), [])
+  assert.match(
+    check(camera('let alias = captured; function clear() { alias = {} } clear(); alias.value?.close()'))[0],
+    releaseDiagnostic,
+  )
+})

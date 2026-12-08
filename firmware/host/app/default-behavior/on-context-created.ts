@@ -22,7 +22,9 @@ import { ok } from 'stackchan-result'
 import { randomBetween, wait } from 'stackchan-util'
 import Timer from 'timer'
 
-async function expectOperation<T>(operation: Promise<Result<T, { message: string }>>): Promise<T> {
+async function expectOperation<T>(
+  operation: Result<T, { message: string }> | Promise<Result<T, { message: string }>>,
+): Promise<T> {
   const result = await operation
   if (result.ok === false) throw new Error(result.error.message)
   return result.value
@@ -131,7 +133,11 @@ const emotionControlFeature = createEmotionControlFeature<DefaultBehaviorDeps, P
   },
   getBodyPose: () => robot.motion.pose.body,
   setPose: (pose, durationSec) => expectOperation(robot.motion.setPose(pose, durationSec)),
-  setTorque: (torque) => expectOperation(robot.motion.setTorque(torque)),
+  async setTorque(torque) {
+    const result = await robot.motion.setTorque(torque)
+    if (!torque && result.ok === false && result.error.code === 'context-closed') return
+    await expectOperation(result)
+  },
   localize,
   imu: robot.input.imu,
   touchPanel: robot.input.touchPanel,

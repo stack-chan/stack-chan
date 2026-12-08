@@ -231,6 +231,7 @@ async function runAsyncTests() {
   const tone = toneButton?.callback?.()
   assert(finishTone, 'the tone remains pending at scope close')
   await onClose()
+  equal(torqueRequests[torqueRequests.length - 1], false, 'scope close should leave torque off')
   const messagesAfterClose = balloonMessages.length
   finishTone?.()
   await tone

@@ -379,3 +379,28 @@ test('a fallback touch listener can reassign itself during dispatch', async () =
   assert.ok((await first.lifecycle.close()).ok)
   assert.ok((await second.lifecycle.close()).ok)
 })
+
+test('the previous touch handler cannot subscribe a listener to the current dispatch', async () => {
+  const calls: string[] = []
+  const panel = {
+    onEvent() {
+      calls.push('previous')
+      if (latePanel) latePanel.onEvent ??= () => calls.push('late')
+    },
+  }
+  const base = { input: { touchPanel: panel } } as unknown as StackchanContext
+  const first = createScopedContext(base)
+  const late = createScopedContext(base)
+  const firstPanel = first.input.touchPanel
+  const latePanel = late.input.touchPanel
+  assert.ok(firstPanel && latePanel)
+  firstPanel.onEvent = () => calls.push('first')
+
+  panel.onEvent()
+  assert.deepEqual(calls, ['previous', 'first'])
+  panel.onEvent()
+  assert.deepEqual(calls, ['previous', 'first', 'previous', 'first', 'late'])
+
+  await first.lifecycle.close()
+  await late.lifecycle.close()
+})

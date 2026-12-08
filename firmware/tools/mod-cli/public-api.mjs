@@ -37,6 +37,7 @@ export function checkImports(file, text, onRelativeImport = () => {}) {
   const diagnostics = []
   let checker
   const writes = new Map()
+  const functionCalls = []
   const contextParameters = new Map()
 
   function declaration(node) {
@@ -82,16 +83,57 @@ export function checkImports(file, text, onRelativeImport = () => {}) {
     }
   }
 
+  const contains = (outer, inner) => outer.pos <= inner.pos && inner.end <= outer.end
+
+  function enclosingFunction(node) {
+    for (let parent = node.parent; parent; parent = parent.parent) {
+      if (ts.isFunctionLike(parent)) return parent
+    }
+    return source
+  }
+
+  function assignmentReachesUse(assignment, use, assignedCapture) {
+    let statement = assignment
+    while (ts.isParenthesizedExpression(statement.parent)) statement = statement.parent
+    if (!ts.isExpressionStatement(statement.parent)) return false
+    statement = statement.parent
+
+    for (let parent = statement.parent; parent; parent = parent.parent) {
+      if (ts.isBlock(parent) || ts.isSourceFile(parent)) {
+        if (contains(parent, use)) return true
+      } else if (
+        !ts.isLabeledStatement(parent) &&
+        !(assignedCapture && ts.isIterationStatement(parent, false) && parent.statement === statement)
+      ) {
+        return false
+      }
+      statement = parent
+    }
+    return false
+  }
+
   function origin(expression, seen = new Set()) {
     const node = unwrap(expression)
     if (!node) return
     if (ts.isIdentifier(node)) {
       const binding = declaration(node)
-      const write = writes.get(binding)?.findLast((assignment) => assignment.end <= node.getStart())
+      const write = writes.get(binding)?.findLast(
+        (assignment) => assignment.end <= node.getStart() && contains(enclosingFunction(assignment), node),
+      )
       if (write && write.getStart() >= binding.end) {
-        if (write.operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isIdentifier(unwrap(write.left))) {
+        if (
+          ts.isBinaryExpression(write) &&
+          write.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+          ts.isIdentifier(unwrap(write.left))
+        ) {
           const assigned = origin(write.right, new Set(seen))
-          if (assigned?.path === 'capture()') return assigned
+          const assignedCapture = assigned?.capture === unwrap(write.right)
+          if (
+            (assigned?.path === 'capture()' || assigned?.path === 'capture().value') &&
+            assignmentReachesUse(write, node, assignedCapture)
+          ) {
+            return assigned
+          }
         }
         const initial = bindingOrigin(binding, seen)
         return initial?.capture ? undefined : initial
@@ -259,6 +301,9 @@ export function checkImports(file, text, onRelativeImport = () => {}) {
           onNext,
         )
       }
+      if (ts.isLabeledStatement(statement) && ts.isIterationStatement(statement, true)) {
+        return releasesFrame(statement.statement, onNext, onReturn, onThrow, onBreak, onContinue)
+      }
       if (statement === loop) {
         return releasesFrame(loop.statement, false, onReturn, onThrow, onNext)
       }
@@ -391,13 +436,33 @@ export function checkImports(file, text, onRelativeImport = () => {}) {
 
   function discoverWrites(node) {
     ts.forEachChild(node, discoverWrites)
+    if (ts.isCallExpression(node) && ts.isIdentifier(unwrap(node.expression))) {
+      const called = declaration(unwrap(node.expression))
+      if (called && ts.isFunctionDeclaration(called)) functionCalls.push({ called, node })
+    }
     if (ts.isBinaryExpression(node) && node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
       node.operatorToken.kind <= ts.SyntaxKind.LastAssignment) {
       recordWrite(node.left, node)
+    } else if (
+      node.parent &&
+      (ts.isForOfStatement(node.parent) || ts.isForInStatement(node.parent)) &&
+      node.parent.initializer === node &&
+      !ts.isVariableDeclarationList(node)
+    ) {
+      recordWrite(node, node)
     }
   }
   discoverContexts(source)
-  if (contextParameters.size) discoverWrites(source)
+  if (contextParameters.size) {
+    discoverWrites(source)
+    for (const [binding, assignments] of writes) {
+      const writers = new Set(assignments.map(enclosingFunction))
+      for (const { called, node } of functionCalls) {
+        if (writers.has(called) && !contains(called, binding)) assignments.push(node)
+      }
+      assignments.sort((left, right) => left.end - right.end)
+    }
+  }
   visit(source)
   return diagnostics
 }

@@ -10,7 +10,8 @@ function assert(condition: unknown, message: string): asserts condition {
 
 async function checkExplicitOwner(delayedEnable: boolean, rejectRelease: boolean) {
   const calls: boolean[] = []
-  const replies: MotionCompletion[] = []
+  const enabling = Promise.withResolvers<MotionCompletion>()
+  const releasing = Promise.withResolvers<MotionCompletion>()
   const rotation = { y: 0, p: 0, r: 0 }
   const pose = { position: { x: 0, y: 0, z: 0 }, rotation }
   let moves = 0
@@ -23,7 +24,9 @@ async function checkExplicitOwner(delayedEnable: boolean, rejectRelease: boolean
     driver: {
       setTorque(on, callback) {
         calls.push(on)
-        if (callback) replies.push(callback)
+        assert(callback, 'torque test requires driver acknowledgments')
+        if (on) enabling.resolve(callback)
+        else releasing.resolve(callback)
       },
       applyRotation(_rotation, _duration, callback) {
         moves++
@@ -35,8 +38,9 @@ async function checkExplicitOwner(delayedEnable: boolean, rejectRelease: boolean
     },
   })
   const enable = context.motion.setTorque(true)
+  const acknowledgeEnable = await enabling.promise
   if (!delayedEnable) {
-    replies.shift()?.()
+    acknowledgeEnable()
     assert((await enable).ok, 'servo test must acquire torque')
     assert((await context.motion.setPose(pose)).ok, 'servo test must start its first pose')
   }
@@ -48,16 +52,16 @@ async function checkExplicitOwner(delayedEnable: boolean, rejectRelease: boolean
   assert(moves === (delayedEnable ? 0 : 1), 'closing must not start new poses or gaze')
   if (delayedEnable) {
     assert(calls.join() === 'true', 'shutdown must wait for in-flight torque enable')
-    replies.shift()?.()
+    acknowledgeEnable()
     await enable
   }
   let didClose = false
   void closing.then(() => {
     didClose = true
   })
-  for (let turn = 0; turn < 16 && !didClose && calls.length < 2; turn++) await Promise.resolve()
+  const acknowledgeRelease = await releasing.promise
   assert(calls.join() === 'true,false' && !didClose, 'unowned explicit torque must be acknowledged off before close')
-  replies.shift()?.(rejectRelease ? new Error('torque-off rejected') : undefined)
+  acknowledgeRelease(rejectRelease ? new Error('torque-off rejected') : undefined)
   const result = await closing
   if (rejectRelease) {
     assert(
@@ -344,6 +348,7 @@ async function checkCanceledRestore() {
   const move = context.motion.withTemporaryTorque(async () => ({ ok: true, value: undefined }))
   await offRequested
   const queued = context.motion.setTorque(true)
+  await Promise.resolve()
   assert(calls.join() === 'true,false', 'explicit enable must wait for temporary release')
   const closing = context.lifecycle.close()
   release?.()
@@ -449,6 +454,7 @@ async function checkSceneWaitsForExplicitTorque(rejectEnable: boolean) {
     },
   })
   const explicit = context.motion.setTorque(true)
+  await Promise.resolve()
   const scene = context.scene.create({ neck: { yaw: 0.1, pitch: 0.2 } })
   assert(scene.ok, 'create a scene while explicit enable is pending')
   const start = scene.value.start()

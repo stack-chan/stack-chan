@@ -12,7 +12,6 @@ const sdk = fileURLToPath(new URL('./sdk/', import.meta.url))
 function build(input) {
   const project = path.dirname(input)
   const target = 'esp32/m5stack_cores3'
-  checkProject(input, target)
   const bundled = fileURLToPath(new URL('./compiler/', import.meta.url))
   const compilerBin = path.join(bundled, 'build/bin/lin/release')
   const hasBundledCompiler = existsSync(path.join(compilerBin, 'mcrun'))
@@ -20,6 +19,10 @@ function build(input) {
   if (!moddable || readFileSync(path.join(moddable, 'tools/VERSION'), 'utf8').trim() !== '10.1.1') {
     throw Error('Set MODDABLE to the Moddable SDK 10.1.1 used by your host.')
   }
+  const env = { ...process.env, MODDABLE: moddable }
+  if (hasBundledCompiler) env.PATH = `${compilerBin}${path.delimiter}${env.PATH ?? ''}`
+  for (const key of ['IDF_PATH', 'IDF_TOOLS_PATH', 'IDF_PYTHON_ENV_PATH', 'ESP_BASE']) delete env[key]
+  const { archiveName } = checkProject(input, target, env)
   const work = mkdtempSync(path.join(tmpdir(), 'stackchan-mod-'))
   try {
     const name = path.basename(project)
@@ -27,9 +30,6 @@ function build(input) {
     mkdirSync(dir)
     const manifest = path.join(dir, 'manifest.json')
     writeFileSync(manifest, JSON.stringify({ include: [path.join(sdk, 'typings/mod/manifest.json'), input] }))
-    const env = { ...process.env, MODDABLE: moddable }
-    if (hasBundledCompiler) env.PATH = `${compilerBin}${path.delimiter}${env.PATH ?? ''}`
-    for (const key of ['IDF_PATH', 'IDF_TOOLS_PATH', 'IDF_PYTHON_ENV_PATH', 'ESP_BASE']) delete env[key]
     const result = spawnSync(
       hasBundledCompiler ? path.join(compilerBin, 'mcrun') : 'mcrun',
       ['-m', '-p', target, '-t', 'build', '-o', work, manifest],
@@ -40,7 +40,7 @@ function build(input) {
     )
     if (result.error) throw result.error
     if (result.status !== 0) throw Error(`mcrun failed (${result.status ?? result.signal})`)
-    const archive = path.join(work, 'bin/esp32/release', name, `${name}.xsa`)
+    const archive = path.join(work, 'bin/esp32/release', archiveName, `${archiveName}.xsa`)
     const marker = archiveModHostApiVersion(readFileSync(archive))
     if (marker.status !== 'declared' || marker.version !== STACKCHAN_HOST_API_VERSION) {
       throw Error(`Archive does not declare host API ${STACKCHAN_HOST_API_VERSION}`)

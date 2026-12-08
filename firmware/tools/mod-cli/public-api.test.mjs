@@ -90,3 +90,57 @@ test('applies the selected platform exclusions to modules inherited from include
   assert.doesNotThrow(() => checkProject(manifest, 'esp32/m5stack_cores3'))
   assert.throws(() => checkProject(manifest, 'lin/m5stack'), /internal\.ts:1:.*stackchan\/voice/)
 })
+
+test('expands build variables in includes, modules, and platform exclusions', (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'stackchan-mod-build-variables-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const manifest = path.join(root, 'manifest.json')
+  mkdirSync(path.join(root, 'shared/src'), { recursive: true })
+  writeFileSync(
+    manifest,
+    JSON.stringify({
+      build: { SHARED: './shared', CONFIG: '$(SHARED)/config.json' },
+      include: ['$(CONFIG)', '$(MORE)'],
+      modules: { mod: { source: '$(SRC)/mod' }, missing: '$(UNKNOWN)/mod' },
+      platforms: {
+        'esp32/*': { build: { CONFIG: '$(SHARED)/platform.json' }, modules: { '~': '$(SRC)/skip' } },
+      },
+    }),
+  )
+  writeFileSync(path.join(root, 'shared/config.json'), JSON.stringify({ build: { SRC: './src' } }))
+  writeFileSync(
+    path.join(root, 'shared/platform.json'),
+    JSON.stringify({ build: { SRC: './src', MORE: './more.json' } }),
+  )
+  writeFileSync(path.join(root, 'shared/more.json'), JSON.stringify({ modules: { extra: '$(SRC)/skip', included: '$(SRC)/included' } }))
+  const mod = path.join(root, 'shared/src/mod.ts')
+  writeFileSync(mod, "import 'http-server-service'")
+  writeFileSync(path.join(root, 'shared/src/skip.ts'), "import 'stackchan/voice'")
+  assert.throws(() => checkProject(manifest), /mod\.ts:1:.*http-server-service/)
+  assert.throws(() => checkProject(manifest, 'esp32/m5stack_cores3'), /mod\.ts:1:.*http-server-service/)
+  writeFileSync(mod, 'export {}')
+  const included = path.join(root, 'shared/src/included.ts')
+  writeFileSync(included, "import 'stackchan/voice'")
+  assert.throws(() => checkProject(manifest, 'esp32/m5stack_cores3'), /included\.ts:1:.*stackchan\/voice/)
+  writeFileSync(included, 'export {}')
+  assert.doesNotThrow(() => checkProject(manifest, 'esp32/m5stack_cores3'))
+})
+
+test('resolves the archive name from build and platform overrides', (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'stackchan-mod-name-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const manifest = path.join(root, 'manifest.json')
+  writeFileSync(manifest, '{}')
+  assert.equal(checkProject(manifest, 'esp32/m5stack_cores3').archiveName, path.basename(root))
+
+  writeFileSync(
+    manifest,
+    JSON.stringify({
+      build: { NAME: '$(MOD_TITLE)' },
+      platforms: { 'esp32/*': { build: { NAME: '$(MOD_TITLE)-esp32' } } },
+    }),
+  )
+  const env = { MOD_TITLE: 'custom' }
+  assert.equal(checkProject(manifest, 'lin/m5stack', env).archiveName, 'custom')
+  assert.equal(checkProject(manifest, 'esp32/m5stack_cores3', env).archiveName, 'custom-esp32')
+})

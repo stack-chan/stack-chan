@@ -34,6 +34,7 @@ export function createConversationPipeline(options: PipelineOptions, onClosed?: 
     const starting = !started
     const drainMs = started && args.mode === 'drain' ? (args.timeoutMs ?? 5000) : 0
     const shutdownTimeoutMs = options.shutdownTimeoutMs ?? 10000 + drainMs
+    let timedOut = false
     const cleanup = Promise.resolve().then(async () => {
       for (const type of ['input.level', 'output.level'] as const) {
         try {
@@ -49,27 +50,27 @@ export function createConversationPipeline(options: PipelineOptions, onClosed?: 
       // A failed session close can leave a native callback using the port. Keep the lease quarantined.
       await lease?.close()
       lease = undefined
+      onClosed?.()
       return result ?? { reason: 'aborted' as const, remoteFinalization: 'not-required' as const }
     })
     let timer: ReturnType<typeof Timer.set>
     // The deadline bounds the caller's wait. Cleanup still owns the lease until the adapter stops.
     const deadline = new Promise<never>((_, reject) => {
       timer = Timer.set(() => {
+        timedOut = true
         const error = voiceError('deadline_exceeded', 'conversation cleanup timed out')
         scope?.abort(error)
         startupDeadline?.reject(error)
         reject(error)
       }, shutdownTimeoutMs)
     })
-    closeTask = Promise.race([cleanup, deadline])
-      .then((result) => {
-        onClosed?.()
-        return result
-      })
-      .finally(() => {
-        Timer.clear(timer)
-        scope?.dispose()
-      })
+    const completion = cleanup.finally(() => {
+      if (timedOut) closeTask = completion
+    })
+    closeTask = Promise.race([completion, deadline]).finally(() => {
+      Timer.clear(timer)
+      scope?.dispose()
+    })
     return closeTask
   }
   function start(parent?: Scope) {

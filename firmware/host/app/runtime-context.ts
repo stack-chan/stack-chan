@@ -35,7 +35,7 @@ import type { createRuntimeScene } from 'scene-runtime'
 import { type ScreenChangeListener, ScreenKind } from 'screen-coordinator'
 import type { SceneFactory } from 'stackchan/scene'
 import type { Conversation, InputItem, Microphone, Speaker } from 'stackchan/voice/contracts'
-import type { TranscriptDecisionTrigger } from 'stackchan/voice/live-options'
+import type { LiveOptions, TranscriptDecisionTrigger } from 'stackchan/voice/live-options'
 import { createPcmSink, createPcmSource } from 'stackchan/voice/media'
 import { createVoiceScope } from 'stackchan/voice/scope'
 import { err, fromMaybe, fromPromise, ok, type Result } from 'stackchan-result'
@@ -127,14 +127,28 @@ function bindProviderAccessors(descriptor: PropertyDescriptor, provider: object)
   if (set) descriptor.set = (value: unknown) => set.call(provider, value)
 }
 
-const LIVE_CALLBACK_KEYS = new Set<PropertyKey>([
+const liveCallbackKeys = [
   'onToolResult',
   'onStateChanged',
   'onTranscript',
   'onDecisionEvent',
   'onEvent',
   'onError',
-])
+] as const satisfies readonly (keyof LiveOptions)[]
+
+const LIVE_CALLBACK_KEYS = new Set<PropertyKey>(liveCallbackKeys)
+
+const LIVE_OPTION_KEYS = new Set<PropertyKey>([
+  'apiKey',
+  'signaling',
+  'delegation',
+  'model',
+  'voice',
+  'instructions',
+  'triggers',
+  'toolTimeout',
+  ...liveCallbackKeys,
+] satisfies (keyof LiveOptions)[])
 
 function snapshotConversationProvider<Provider>(provider: Provider, snapshotLiveFields: boolean): Provider {
   if (provider === null || (typeof provider !== 'object' && typeof provider !== 'function')) return provider
@@ -153,11 +167,11 @@ function snapshotConversationProvider<Provider>(provider: Provider, snapshotLive
       if (key === 'constructor' || seenKeys.has(key)) continue
       seenKeys.add(key)
       const descriptor = Object.getOwnPropertyDescriptor(ancestor, key)
-      if (descriptor?.get || descriptor?.set) {
+      if (!descriptor) continue
+      if (snapshotLiveFields && LIVE_OPTION_KEYS.has(key)) descriptor.enumerable = true
+      if (descriptor.get || descriptor.set) {
         bindProviderAccessors(descriptor, provider)
-        if (snapshotLiveFields && descriptor.get) descriptor.enumerable = true
-        Object.defineProperty(snapshot, key, descriptor)
-      } else if (descriptor) {
+      } else {
         if (snapshotLiveFields && LIVE_CALLBACK_KEYS.has(key) && typeof descriptor.value === 'function') {
           descriptor.value = descriptor.value.bind(provider)
         }
@@ -165,8 +179,8 @@ function snapshotConversationProvider<Provider>(provider: Provider, snapshotLive
         if (snapshotLiveFields && key === 'triggers' && Array.isArray(descriptor.value)) {
           descriptor.value = snapshotTriggers(descriptor.value)
         }
-        Object.defineProperty(snapshot, key, descriptor)
       }
+      Object.defineProperty(snapshot, key, descriptor)
     }
   }
 
@@ -188,9 +202,21 @@ function snapshotConversationProvider<Provider>(provider: Provider, snapshotLive
 
 function snapshotProviderValue(value: unknown, seen: Map<object, unknown>): unknown {
   if (value === null || typeof value !== 'object') return value
+  if (seen.has(value)) return seen.get(value)
+  if (value instanceof ArrayBuffer || ArrayBuffer.isView(value)) {
+    let copy: ArrayBuffer | ArrayBufferView
+    if (value instanceof ArrayBuffer) {
+      copy = value.slice(0)
+    } else {
+      const buffer = value.buffer.slice(value.byteOffset, value.byteOffset + value.byteLength)
+      const View = value.constructor as new (buffer: ArrayBufferLike) => ArrayBufferView
+      copy = new View(buffer)
+    }
+    seen.set(value, copy)
+    return copy
+  }
   const prototype = Object.getPrototypeOf(value)
   if (!Array.isArray(value) && prototype !== Object.prototype && prototype !== null) return value
-  if (seen.has(value)) return seen.get(value)
   const copy = Array.isArray(value) ? new Array(value.length) : Object.create(prototype)
   seen.set(value, copy)
   for (const [key, entry] of Object.entries(value)) {

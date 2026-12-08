@@ -487,6 +487,59 @@ test('context close reports a failed automatic conversation close', async () => 
 })
 
 for (const lateCloseFails of [false, true]) {
+  test(`context shutdown reflects late conversation cleanup that ${lateCloseFails ? 'fails' : 'succeeds'}`, async () => {
+    const stopping = Promise.withResolvers<void>()
+    let released = false
+    resetModules({
+      'stackchan/voice': {
+        CascadedConversation: {
+          create: () => ({
+            async open() {
+              return { async setInputEnabled() {}, close: () => stopping.promise }
+            },
+          }),
+        },
+      },
+      'mod-conversation': { openModConversation },
+    })
+    const context = createContext({
+      runtime: {
+        async acquire() {
+          return {
+            async setInputEnabled() {},
+            close() {
+              released = true
+            },
+          }
+        },
+      },
+    })
+    const prepared = context.conversation.CascadedConversation.create({ provider: {}, shutdownTimeoutMs: 5 })
+    assert.ok(prepared.ok)
+    const started = await prepared.value.start()
+    assert.ok(started.ok)
+    const closing = started.value.close()
+    timer.advance(5)
+    const timedOut = await closing
+    expectError(timedOut, 'conversation-failed')
+    assert.match(timedOut.error.message, /conversation cleanup timed out/)
+    assert.equal(released, false)
+
+    if (lateCloseFails) stopping.reject(new Error('late adapter close failed'))
+    else stopping.resolve()
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    const result = await context.lifecycle.close()
+    assert.equal(released, !lateCloseFails)
+    if (lateCloseFails) {
+      expectError(result, 'lifecycle-failed')
+      assert.equal(result.error.message, 'late adapter close failed')
+    } else {
+      assert.equal(result.ok, true)
+    }
+  })
+}
+
+for (const lateCloseFails of [false, true]) {
   test(`context shutdown survives stalled startup when late adapter close ${lateCloseFails ? 'fails' : 'succeeds'}`, {
     timeout: 1000,
   }, async () => {
@@ -615,6 +668,31 @@ test('LiveConversation provider getters survive the settings spread', async () =
   }
 })
 
+test('LiveConversation settings spread includes bound prototype callbacks and skips unrelated getters', async () => {
+  class Provider {
+    apiKey = 'test'
+    #result: unknown
+    get unrelated() {
+      throw new Error('unrelated getter was evaluated')
+    }
+    get result() {
+      return this.#result
+    }
+    onToolResult(result: unknown) {
+      this.#result = result
+    }
+  }
+  captureConversation((provider: object) => ({ ...provider }))
+  const provider = new Provider()
+  const prepared = createContext().conversation.LiveConversation.create({ provider })
+  assert.ok(prepared.ok)
+  const started = await prepared.value.start()
+  assert.ok(started.ok)
+  started.value.provider.onToolResult('tool output')
+  assert.equal(provider.result, 'tool output')
+  assert.equal(Object.hasOwn(started.value.provider, 'unrelated'), false)
+})
+
 test('prepared history owns messages, content, and image bytes', async () => {
   captureConversation()
   const text = { type: 'input_text', text: 'original' }
@@ -657,6 +735,33 @@ test('prepared history snapshots nested provider item values', async () => {
   assert.deepEqual(started.value.history, [
     { type: 'provider_item', id: 'item', provider: 'test', value: { entries: [{ text: 'original' }] } },
   ])
+})
+
+test('prepared provider history copies buffers and the byte ranges of their views', async () => {
+  captureConversation()
+  const bytes = new Uint8Array([1, 2, 3, 4, 5, 6])
+  const value = {
+    buffer: bytes.buffer,
+    bytes: bytes.subarray(1, 3),
+    words: new Uint16Array(bytes.buffer, 2, 1),
+    view: new DataView(bytes.buffer, 3, 2),
+  }
+  const expectedWord = value.words[0]
+  const prepared = createContext().conversation.CascadedConversation.create({
+    provider: {},
+    history: [{ type: 'provider_item', id: 'item', provider: 'test', value }],
+  })
+  assert.ok(prepared.ok)
+  bytes.fill(0)
+  const started = await prepared.value.start()
+  assert.ok(started.ok)
+  const snapshot = started.value.history[0].value
+  assert.deepEqual(new Uint8Array(snapshot.buffer), new Uint8Array([1, 2, 3, 4, 5, 6]))
+  assert.deepEqual(snapshot.bytes, new Uint8Array([2, 3]))
+  assert.deepEqual(snapshot.words, new Uint16Array([expectedWord]))
+  assert.ok(snapshot.view instanceof DataView)
+  assert.equal(snapshot.view.byteLength, 2)
+  assert.equal(snapshot.view.getUint16(0), 0x0405)
 })
 
 test('HttpServer.create validates and forwards inherited HTTP options', () => {

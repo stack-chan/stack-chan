@@ -77,7 +77,27 @@ function platformSection(platforms, target) {
   return platforms?.['...']
 }
 
-export function checkProject(input, target) {
+function expandVariables(value, variables, resolving = new Set()) {
+  if (typeof value !== 'string') return undefined
+  const expanded = value.replace(/\$\(([^)]+)\)/g, (reference, key) => {
+    if (resolving.has(key)) return reference
+    return expandVariables(variables.get(key), variables, new Set([...resolving, key])) ?? reference
+  })
+  return expanded.includes('$(') ? undefined : expanded
+}
+
+function collectBuild(directory, build, variables) {
+  for (const [key, value] of Object.entries(build ?? {})) {
+    const resolved = expandVariables(value, variables) ?? value
+    variables.set(
+      key,
+      typeof resolved === 'string' && resolved.startsWith('./') ? path.resolve(directory, resolved) : resolved,
+    )
+  }
+}
+
+export function checkProject(input, target, env = process.env) {
+  input = path.resolve(input)
   const root = path.dirname(input)
   const scannedSources = new Set()
   const manifests = new Map()
@@ -102,11 +122,11 @@ export function checkProject(input, target) {
     return manifests.get(file)
   }
 
-  function moduleSources(directory, entries) {
+  function moduleSources(directory, entries, variables) {
     const sources = new Set()
     for (const entry of [entries].flat()) {
-      const source = typeof entry === 'string' ? entry : entry?.source
-      if (typeof source !== 'string' || source.includes('$(')) continue
+      const source = expandVariables(typeof entry === 'string' ? entry : entry?.source, variables)
+      if (source === undefined) continue
       const candidate = path.resolve(directory, source)
       const name = path.basename(candidate)
       const star = name.lastIndexOf('*')
@@ -124,22 +144,21 @@ export function checkProject(input, target) {
     return sources
   }
 
-  function includedManifests(directory, include) {
-    const result = []
+  function* includedManifests(directory, include, variables) {
     for (const entry of [include].flat()) {
-      if (typeof entry !== 'string' || entry.includes('$(')) continue
-      const manifest = path.resolve(directory, entry)
+      const expanded = expandVariables(entry, variables)
+      if (expanded === undefined) continue
+      const manifest = path.resolve(directory, expanded)
       const stat = statSync(manifest, { throwIfNoEntry: false })
       const included = stat?.isDirectory() ? path.join(manifest, 'manifest.json') : manifest
-      if (stat && existsSync(included)) result.push(included)
+      if (stat && existsSync(included)) yield included
     }
-    return result
   }
 
-  function collectModules(directory, modules, sources, exclusions) {
+  function collectModules(directory, modules, sources, exclusions, variables) {
     for (const [name, entries] of Object.entries(modules ?? {})) {
       const destination = name === '~' ? exclusions : sources
-      for (const source of moduleSources(directory, entries)) destination.add(source)
+      for (const source of moduleSources(directory, entries, variables)) destination.add(source)
     }
   }
 
@@ -149,43 +168,64 @@ export function checkProject(input, target) {
     }
   }
 
+  const variables = new Map(Object.entries(env))
+  variables.set('NAME', path.basename(root))
   const visited = new Set()
-  if (target !== undefined) {
-    const sources = new Set()
-    const exclusions = new Set()
-    function collect(file) {
-      if (visited.has(file)) return
-      visited.add(file)
-      const directory = path.dirname(file)
-      const manifest = readManifest(file)
-      const platform = platformSection(manifest.platforms, target)
-      for (const section of [manifest, platform]) {
-        if (!section) continue
-        collectModules(directory, section.modules, sources, exclusions)
-        for (const included of includedManifests(directory, section.include)) collect(included)
-      }
-    }
-    collect(input)
-    checkSources(sources, exclusions)
-    return
-  }
-
-  function checkManifest(file, inheritedExclusions = new Set()) {
+  function collect(file, selectPlatform, buildVariables, sections, visited) {
     if (visited.has(file)) return
     visited.add(file)
     const directory = path.dirname(file)
     const manifest = readManifest(file)
-    function checkSection(section, exclusions) {
+    const platform = selectPlatform(manifest)
+    const selected = platform ? [manifest, platform] : [manifest]
+    for (const section of selected) collectBuild(directory, section.build, buildVariables)
+    for (const section of selected) {
+      sections.push({ directory, modules: section.modules })
+      for (const included of includedManifests(directory, section.include, buildVariables)) {
+        collect(included, selectPlatform, buildVariables, sections, visited)
+      }
+    }
+  }
+
+  if (target !== undefined) {
+    const sections = []
+    collect(input, (manifest) => platformSection(manifest.platforms, target), variables, sections, visited)
+    const sources = new Set()
+    const exclusions = new Set()
+    for (const { directory, modules } of sections) {
+      collectModules(directory, modules, sources, exclusions, variables)
+    }
+    checkSources(sources, exclusions)
+    const name = expandVariables(variables.get('NAME'), variables)
+    return { archiveName: name || path.basename(root) }
+  }
+
+  function checkManifest(file, inheritedExclusions, inheritedVariables) {
+    if (visited.has(file)) return
+    visited.add(file)
+    const directory = path.dirname(file)
+    const manifest = readManifest(file)
+    function checkSection(section, exclusions, buildVariables) {
+      collectBuild(directory, section.build, buildVariables)
+      const includes = []
+      const seen = new Set(visited)
+      for (const included of includedManifests(directory, section.include, buildVariables)) {
+        includes.push(included)
+        collect(included, () => undefined, buildVariables, [], seen)
+      }
       const sources = new Set()
-      collectModules(directory, section.modules, sources, exclusions)
-      for (const included of includedManifests(directory, section.include)) checkManifest(included, exclusions)
+      collectModules(directory, section.modules, sources, exclusions, buildVariables)
+      for (const included of includes) checkManifest(included, exclusions, new Map(buildVariables))
       checkSources(sources, exclusions)
     }
     const exclusions = new Set(inheritedExclusions)
-    checkSection(manifest, exclusions)
-    for (const platform of Object.values(manifest.platforms ?? {})) checkSection(platform, new Set(exclusions))
+    const buildVariables = new Map(inheritedVariables)
+    checkSection(manifest, exclusions, buildVariables)
+    for (const platform of Object.values(manifest.platforms ?? {})) {
+      checkSection(platform, new Set(exclusions), new Map(buildVariables))
+    }
     visited.delete(file)
   }
 
-  checkManifest(input)
+  checkManifest(input, new Set(), variables)
 }

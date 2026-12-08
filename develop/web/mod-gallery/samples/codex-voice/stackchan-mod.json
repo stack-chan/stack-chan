@@ -5,7 +5,7 @@
   "id": "tech.stackchan.samples.codex-voice",
   "version": "1.0.0",
   "type": "text",
-  "name": "Codex Voice",
+  "name": "Dock Bridge",
   "description": "PCのCodexとUSB接続し、頭上の前後スワイプで音声対話を開始、停止し、承認要求を画面で操作できます。標準CoreS3ファームウェアとPC側のstack-chan-dockが必要です。",
   "author": "Stack-chan Community",
   "license": "Apache-2.0",

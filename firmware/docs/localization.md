@@ -80,7 +80,6 @@ Add the catalogs to the manifest resources.
 
 `mcrun` compiles them into the MOD-owned `modLocals.mhi` and `modLocals.<locale>.mhr` resources.
 Do not import `Locals` or the host-internal `localization` module from a MOD; call `context.i18n.localize()` instead.
-See [`mods/examples/localized_drawer`](../mods/examples/localized_drawer/) for the minimal working example.
 
 ## Use an arbitrary Piu Label
 
@@ -113,7 +112,6 @@ Translation lookup and glyph coverage are separate concerns.
 Host screens and Drawer Buttons use a UI font subset covering the host catalogs.
 For MOD-specific CJK text in an arbitrary `Label`, bundle an appropriately licensed font with the MOD and set `"localization": true` on its font resource.
 Drawer Buttons currently use the host style, so arbitrary MOD-specific CJK glyphs are not guaranteed there.
-The minimal sample intentionally uses characters already present in the host font.
 
 ## Add a host screen
 

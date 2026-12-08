@@ -18,7 +18,8 @@
       "./assets/m5stack",
       "./assets/bubble",
       "./assets/bomb",
-      "./assets/miss"
+      "./assets/miss",
+      "$(MODDABLE)/examples/assets/fonts/OpenSans-Regular-16"
     ]
   }
 }

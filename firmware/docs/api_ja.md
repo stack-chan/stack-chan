@@ -49,7 +49,7 @@ MODは`onContextCreated`から`StackchanContext`を受け取ります。
 - ヨー軸（Z軸まわりの回転）の正方向…ｽﾀｯｸﾁｬﾝが左を向く動き
 
 ｽﾀｯｸﾁｬﾝのAPIにおいては **座標の単位はメートル、角度の単位はラジアンになります** 。
-座標系との対応は実際のソースコード（[`mods/examples/look_around`](../mods/examples/look_around/)など）も参考にしてください。
+座標系との対応は実際のソースコード（[`mods/examples/media_player/look-around.js`](../mods/examples/media_player/look-around.js)など）も参考にしてください。
 
 ## 型
 

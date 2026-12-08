@@ -426,7 +426,7 @@ test('sample MOD manifests live under mods/examples', () => {
     .map((entry) => join('mods', 'examples', entry.name, 'manifest.json'))
     .filter(existsSync)
 
-  assert.ok(exampleManifests.includes(join('mods', 'examples', 'look_around', 'manifest.json')))
+  assert.ok(exampleManifests.includes(join('mods', 'examples', 'media_player', 'manifest.json')))
   assert.ok(exampleManifests.includes(join('mods', 'examples', 'm5stackchan_smoke', 'manifest.json')))
 })
 

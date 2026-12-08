@@ -46,7 +46,7 @@ Also, the direction of rotation is the direction in which the right-hand screw a
 - Yaw axis (rotation around Z-axis) positive direction... Stack-chan looking to the left
 
 In Stack-chan's API, **the unit of coordinates is meters and the unit of angles is radians**.
-Correspondence with the coordinate system can also be referenced in the actual source code (e.g. [`mods/examples/look_around`](../mods/examples/look_around/) etc.).
+See how the [media player example](../mods/examples/media_player/look-around.js) passes gaze coordinates to `context.motion.lookAt()`.
 
 ## Public Types
 

@@ -232,7 +232,7 @@ xsbugの書き込みチャネルを使わないため、ホストはdebug build�
 複数のシリアルデバイスがある場合は、`--port`または`STACKCHAN_PORT`で対象を指定してください。
 
 ```console
-$ npm run mod -- ./mods/examples/look_around/manifest.json --port /dev/ttyACM1
+$ npm run mod -- ./mods/examples/media_player/manifest.json --port /dev/ttyACM1
 ```
 
 標準のコマンドは、JavaScript module を解決する MOD manifest を対象にします。
@@ -241,20 +241,13 @@ WASM host で確認する場合も、`lin` など TypeScript 対応済み target
 
 ホストがMODのフックと既定の動作を組み合わせる規則は、[MODの実行モデル](../mods/README_ja.md#modの実行モデル)を参照してください。
 
-**例: [`mods/examples/look_around`](../mods/examples/look_around/)をインストールする**
+**M5StackChan CoreS3の例: [`mods/examples/media_player`](../mods/examples/media_player/)をインストールする**
 
 ```console
-$ npm run mod -- ./mods/examples/look_around/manifest.json
+$ npm run mod -- ./mods/examples/media_player/manifest.json
 
-> stack-chan@0.2.1 mod
-> node scripts/firmware.mjs mod ./mods/examples/look_around/manifest.json
-
-# xsc mod.xsb
-# xsc check.xsb
-# xsc mod/config.xsb
-# xsl look_around.xsa
-[stack-chan] MOD preflight: xs_esp32 9.0.0+stackchan.1, XS 17.8.0, xs=0xfa0000/262144
-[stack-chan] MOD installed and verified: .../look_around.xsa
+...
+[stack-chan] MOD installed and verified: .../media_player.xsa
 ```
 
 ## (オプショナル)フラッシュ領域の消去

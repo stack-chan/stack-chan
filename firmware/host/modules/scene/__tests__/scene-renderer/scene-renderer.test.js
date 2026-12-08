@@ -4,7 +4,7 @@ import { createFaceState, Emotion } from 'face-state'
 import { FaceView } from 'face-view'
 import { MotionController } from 'motion-controller'
 import { Application, Content } from 'piu/MC'
-import { onClose as closeSceneDemo, onContextCreated as startSceneDemo } from 'scene-demo'
+import sceneDemo from 'scene-demo'
 import { createRuntimeScene } from 'scene-runtime'
 import { assert, equal } from 'testing/assert'
 import Time from 'time'
@@ -160,7 +160,7 @@ async function verify() {
   assert(external.container != null, 'play leaves independent overlays mounted')
   await verifyOverlayOrder()
   await verifyNeckContentionAndShutdown()
-  await verifyExampleCompatibility()
+  await verifySceneExample()
   trace('PASS: scene renderer drives neck, expression, effect, hands, prop and cleanup\n')
   trace('@@STACKCHAN_TEST:PASS@@\n')
 }
@@ -321,8 +321,7 @@ async function verifyNeckContentionAndShutdown() {
   equal(layerCount, 0, 'teardown failure still did not publish an effect')
 }
 
-async function verifyExampleCompatibility() {
-  const labels = new Set()
+async function verifySceneExample() {
   let notice = ''
   const ui = {
     showBalloon(text) {
@@ -333,24 +332,39 @@ async function verifyExampleCompatibility() {
         },
       }
     },
-    drawer: {
-      addDrawerButton({ label }) {
-        labels.add(label)
-        return { [Symbol.dispose]: () => labels.delete(label) }
+  }
+  const log = { info() {} }
+  await sceneDemo.onContextCreated({ ui, log, input: { button: {} } }, {})
+  equal(notice, 'Top touch is not available on this device.', 'Scene example explains missing touch support')
+  await sceneDemo.onClose()
+  equal(notice, '', 'closing removes the missing-touch notice')
+
+  let onTouch
+  const input = {
+    button: {},
+    touchPanel: {
+      subscribe(listener) {
+        onTouch = listener
+        return () => {
+          onTouch = undefined
+        }
       },
     },
   }
-  await startSceneDemo({ ui }, {})
-  equal(labels.size, 0, 'intermediate Host API 5 receives no unusable Scene controls')
-  equal(notice, 'Update the Stack-chan host and Scene MOD together.', 'Scene example explains upgrade')
-  await closeSceneDemo()
-  equal(notice, '', 'the example cleans up its compatibility notice')
-
-  await startSceneDemo({ ui, scene: runtime }, {})
-  equal(labels.size, 4, 'the compatible host offers all four Scene controls')
-  equal(notice, '', 'the compatible host shows no upgrade notice')
-  await closeSceneDemo()
-  equal(labels.size, 0, 'closing removes the four demo controls')
+  await sceneDemo.onContextCreated({ ui, log, input, scene: runtime }, {})
+  assert(onTouch, 'Scene example subscribes to touch')
+  equal(active.size, 0, 'Scene example waits for a tap')
+  onTouch({ tap: true })
+  await new Promise((resolve) => Timer.set(resolve, 50))
+  equal(emotion, Emotion.HAPPY, 'tap starts the authored expression')
+  assert(
+    [...active].some((layer) => layer.name === 'Emoticon:heart'),
+    'tap renders the authored heart',
+  )
+  await sceneDemo.onClose()
+  equal(onTouch, undefined, 'closing unsubscribes from touch')
+  equal(active.size, 0, 'closing stops playback and removes the heart')
+  equal(emotion, undefined, 'closing releases the expression')
 }
 
 export default new Application(null, {

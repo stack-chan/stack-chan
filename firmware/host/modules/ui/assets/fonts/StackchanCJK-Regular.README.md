@@ -4,7 +4,7 @@ This is a shared build-time subset of Noto Sans CJK SC 2.004 Regular. It contain
 
 - Source: <https://github.com/notofonts/noto-cjk/blob/Sans2.004/Sans/Variable/TTF/Subset/NotoSansSC-VF.ttf>
 - Source SHA-256: `d68bafcb48a2707749396aa12bbbd833cb70401f3a9a689fd2902c7e0d295964`
-- Transformation: instantiate `wght=400`, then subset to printable ASCII, ●, and all values in `host/app/strings/{ja,en,zh-CN}.json` and `mods/examples/podcast/strings/{ja,en,zh-CN}.json`
+- Transformation: instantiate `wght=400`, then subset to printable ASCII, ●, and all values in `host/app/strings/{ja,en,zh-CN}.json` and `mods/examples/media_player/podcast/strings/{ja,en,zh-CN}.json`
 - Copyright: © 2014-2021 Adobe (<http://www.adobe.com/>), with Reserved Font Name “Source”
 - License: SIL Open Font License 1.1; see `StackchanCJK-Regular.LICENSE.txt`
 

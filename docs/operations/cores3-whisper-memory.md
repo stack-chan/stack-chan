@@ -112,7 +112,7 @@ AI会話MODは、録音を離した直後、Whisperへの送信が始まる前�
 
 ResponsesからAgent、Conversationまでの再現試験では、max_output_tokensによるincompleteをprovider_failedにまとめる経路も確認した。APIのincompleteには別の理由もあり得るため、全incompleteをトークン不足とは扱わない。
 
-この切り分けで製品コードやバッファ上限は変更していない。試験後は診断MODを外し、通常のai_stackchan MODへ戻す。
+この切り分けで製品コードやバッファ上限は変更していない。試験後は診断MODを外し、`ai_conversation` のCascadedモードへ戻す。
 
 
 ## 口だけの固定アニメーション

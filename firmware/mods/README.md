@@ -76,6 +76,7 @@ The [host behavior tests](../host/app/__tests__/app-behavior.test.ts), run by `n
 | --- | --- |
 | [`stackchan_minigames`](./examples/stackchan_minigames/) | Mini App Showcase with JUMP, CATCH, and UI Playground |
 | [`local_peer_hello`](./examples/local_peer_hello/) | Typed device-to-device messages without the internet |
+| [`ai_conversation`](./examples/ai_conversation/) | Push-to-talk and Live WebRTC conversations |
 | [`media_player`](./examples/media_player/) | Media player with Podcast and WebRadio |
 | [`m5stackchan_smoke`](./examples/m5stackchan_smoke/) | [M5StackChan CoreS3 servo-power and head LED checks](../docs/m5stackchan-cores3-smoke.md) |
 

@@ -30,10 +30,13 @@ async function fileFetch(url) {
 
 test('共通MOD定義からテキストとブロックのGalleryを構成する', async () => {
   const definitions = await loadModCatalog(catalogUrl, fileFetch)
-  assert.equal(definitions.length, 11)
-  assert.equal(definitions.filter((definition) => definition.type === 'text').length, 7)
+  assert.equal(definitions.length, 10)
+  assert.equal(definitions.filter((definition) => definition.type === 'text').length, 6)
   assert.equal(definitions.filter((definition) => definition.type === 'block').length, 4)
-  assert.equal(definitions.filter((definition) => definition.entrypoints.includes('miniapp')).length, 2)
+  assert.deepEqual(
+    definitions.filter((definition) => definition.entrypoints.includes('miniapp')).map((definition) => definition.id),
+    ['sample.stackchan-minigames']
+  )
   assert.equal(new Set(definitions.map((definition) => definition.id)).size, definitions.length)
 
   for (const definition of definitions) {
@@ -139,7 +142,7 @@ test('Stack-chanミニゲーム集GalleryパッケージはFirmwareサンプル�
 })
 
 test('UI Playground GalleryパッケージはFirmwareサンプルと同じ実行ソースを公開する', () => {
-  const firmware = new URL('../../firmware/mods/examples/mini_app_ui_sample/', import.meta.url)
+  const firmware = new URL('../../firmware/mods/examples/stackchan_minigames/mini_app_ui_sample/', import.meta.url)
   const gallery = new URL('./samples/ui-playground/miniapp/', import.meta.url)
   for (const filename of ['manifest.json', 'miniapp.ts']) {
     assert.equal(

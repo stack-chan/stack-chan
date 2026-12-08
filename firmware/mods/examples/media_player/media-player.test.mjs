@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { PodcastController } from '../podcast/controller.js'
+import { PodcastController } from './podcast/controller.js'
 import { installVolume } from './volume.js'
 
 function harness() {

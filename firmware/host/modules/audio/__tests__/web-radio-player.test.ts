@@ -483,7 +483,7 @@ for (const cancel of [false, true]) {
     const { default: MediaPlayer } = await import('../platforms/m5stackchan-cores3/media-player.js')
     const { createVoiceScope, deferred } = await import('../../voice/scope.js')
     const { PodcastController } = await import(
-      new URL('../../../../../mods/examples/podcast/controller.js', import.meta.url).href
+      new URL('../../../../../mods/examples/media_player/podcast/controller.js', import.meta.url).href
     )
     const media = new MediaPlayer(speaker)
     const modMedia = {

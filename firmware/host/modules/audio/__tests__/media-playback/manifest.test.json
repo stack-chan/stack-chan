@@ -28,11 +28,11 @@
     "test-http": "./http",
     "worker": "./worker",
     "esp32-mp3-decoder": "./decoder",
-    "podcast-controller": "../../../../../mods/examples/podcast/controller",
-    "podcast-feed": "../../../../../mods/examples/podcast/feed-core",
-    "podcast-rss-parser": "../../../../../mods/examples/podcast/rss-parser",
-    "podcast-rss-tests": "../../../../../mods/examples/podcast/__tests__/rss-native.test",
-    "podcast-feed-proxy": "../../../../../mods/examples/podcast/feed"
+    "podcast-controller": "../../../../../mods/examples/media_player/podcast/controller",
+    "podcast-feed": "../../../../../mods/examples/media_player/podcast/feed-core",
+    "podcast-rss-parser": "../../../../../mods/examples/media_player/podcast/rss-parser",
+    "podcast-rss-tests": "../../../../../mods/examples/media_player/podcast/__tests__/rss-native.test",
+    "podcast-feed-proxy": "../../../../../mods/examples/media_player/podcast/feed"
   },
   "defines": {
     "main": {

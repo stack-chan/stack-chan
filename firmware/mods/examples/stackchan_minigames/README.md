@@ -1,13 +1,14 @@
-# Mini-app example: Stack-chan Mini Games
+# Mini App Showcase
 
-This sample registers two games in the mini-app launcher from one archive:
+This sample registers three mini apps in the mini-app launcher from one archive:
 
 - `Stack-chan JUMP`: tap to jump over incoming obstacles.
 - `Stack-chan CATCH`: move across three lanes, collect regular items, and avoid bombs.
+- `UI Playground` demonstrates choices, help, and notifications.
 
-The existing [`mini_app_sample`](https://github.com/stack-chan/stack-chan/tree/develop/firmware/mods/examples/mini_app_sample) and [`stackchan_catch`](https://github.com/stack-chan/stack-chan/tree/develop/firmware/mods/examples/stackchan_catch) implementations remain the source of truth. `compose.mjs` combines them into one import-allowlist-compatible `miniapp.ts`. See each source sample's README for gameplay and rendering details.
+The [`mini_app_sample`](https://github.com/stack-chan/stack-chan/tree/develop/firmware/mods/examples/stackchan_minigames/mini_app_sample), [`stackchan_catch`](https://github.com/stack-chan/stack-chan/tree/develop/firmware/mods/examples/stackchan_minigames/stackchan_catch), and [`mini_app_ui_sample`](https://github.com/stack-chan/stack-chan/tree/develop/firmware/mods/examples/stackchan_minigames/mini_app_ui_sample) directories contain the component sources. `compose.mjs` combines their entry points into one import-allowlist-compatible `miniapp.ts`. See each source sample's README for gameplay and rendering details.
 
-After changing either source, compose and build from `firmware/`:
+After changing a component, compose and build from `firmware/`:
 
 ```console
 node mods/examples/stackchan_minigames/compose.mjs
@@ -15,7 +16,7 @@ npm exec biome format --write mods/examples/stackchan_minigames/miniapp.ts
 npm run mod:build -- mods/examples/stackchan_minigames/manifest.json --mode=release
 ```
 
-Each game stops its `Port` timer when undisplayed. Use the host-owned AppBar Back button to exit. The external mini-app API does not expose device-button capabilities, so both games use screen taps only.
+Each game stops its `Port` timer when undisplayed. Use the host-owned AppBar Back button to exit any of the three mini apps. The external mini-app API does not expose device-button capabilities, so both games use screen taps only.
 
 ## Sprite attribution
 

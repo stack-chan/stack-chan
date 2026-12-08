@@ -146,10 +146,10 @@ test('installModToDevice returns cancellation without writing when preflight is 
   assert.deepEqual(calls, ['disconnect'])
 })
 
-test('Media Player archive targets the current Host API and rejects older hosts before writing', async () => {
+test('Installing a current Host API archive with Media Player requirements rejects older hosts before writing', async () => {
   const base = new URL('../mod-gallery/samples/media-player/', import.meta.url)
   const definition = JSON.parse(readFileSync(new URL('stackchan-mod.json', base), 'utf8'))
-  const archive = new Uint8Array(readFileSync(new URL('media-player.xsa', base)))
+  const archive = new Uint8Array(readFileSync(new URL('../simulator/samples/stackchan-sample-mod.xsa', import.meta.url)))
   const current = firmwareDescriptorVersion('10.1.1')
   for (const version of ['10.0.1', '10.0.1+stackchan.1', '10.0.1+stackchan.4', current]) {
     let writes = 0,

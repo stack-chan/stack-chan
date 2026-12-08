@@ -96,14 +96,20 @@ Galleryは編集ソースと実行成果物を別々に扱い、`type`から実�
 
 機械検証には[`stackchan-mod.schema.json`](./stackchan-mod.schema.json)を使用します。
 
-### Gallery のソースから API 5 用にビルドする
+### Galleryの公式MODをビルドする
 
-ダウンロード済みの `.xsa` ではなく、対象ホストと同じ checkout の `firmware/mods/examples/` にある正本を使います。Gallery の掲載ソースは閲覧用のコピーです。リポジトリ内の型定義やアセットに対する相対参照があるため、Gallery コピーを直接のビルド起点にはしません。
+デプロイCIは、Webアプリのビルド後に `firmware/mods/examples/` にある公式MODの正本から、現在のホストAPIに対応するリリース版の `.xsa` をビルドします。XSとホストAPIの互換性を確認し、`web/dist/mod-gallery/samples/` の各MODにアーカイブと `artifacts` を含む定義を配置します。この出力をCloudflare PagesのPRプレビューとGitHub Pagesで公開します。
 
-`firmware/` から、たとえば MediaPipe BLE 用 MOD を次のようにビルドできます。
+ミニアプリショーケースはCoreS3向けにビルドしたアーカイブをWebシミュレーターでも使います。デプロイCIは両方のXSプロファイルに対して互換性を確認します。
+
+通常のローカルWebビルドではGalleryの定義と閲覧用ソースを配置します。配布用アーカイブも生成する場合は、Webアプリをビルドし、Moddable SDKの環境を読み込んでから `firmware/` で次を実行します。
+
+```sh
+node scripts/build-gallery-mods.mjs
+```
+
+MODを個別にビルドする場合は、対象ホストと同じチェックアウトとModdable SDKを使います。たとえば `firmware/` からMediaPipe BLEをビルドできます。
 
 ```sh
 npm run mod:build -- mods/examples/mediapipe_ble/manifest.json --mode=release
 ```
-
-他の正本は `dock_bridge`、`mcp`、`media_player`、`stackchan_minigames` です。すでに配布されている旧版 `.xsa` は旧ホスト向けのままです。新しい配布物に切り替えるには、対象ホストに合わせてビルド・検証した成果物を改めて公開します。

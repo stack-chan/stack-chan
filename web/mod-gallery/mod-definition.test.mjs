@@ -8,8 +8,6 @@ import * as Blockly from 'blockly'
 import { javascriptGenerator, Order } from 'blockly/javascript'
 
 import { generateModSource, registerStackchanBlocks } from '../editor/blocks.mjs'
-import { isXsArchive, xsArchiveVersion } from '../editor/mod-builder.mjs'
-import { checkModHostApi } from '../editor/mod-host-api.mjs'
 import {
   CAPABILITY_HOST_API_VERSIONS,
   DEVICE_PROFILES,
@@ -17,12 +15,12 @@ import {
   profileFor,
 } from '../editor/capabilities.mjs'
 import { STACKCHAN_HOST_API_VERSION } from '../../firmware/scripts/lib/moddable-version.mjs'
-import { isXsVersionCompatible } from '../editor/xs-compatibility.mjs'
 import { parseVisualProject } from '../editor/project-format.mjs'
 import { analyzeWorkspace } from '../editor/project-validator.mjs'
 import { sampleById } from '../editor/samples.mjs'
 import { loadModCatalog, parseModDefinition, validatePackagePath } from './mod-definition.mjs'
 
+import { galleryArchivePlans } from '../scripts/gallery-archives.mjs'
 import { gallerySourceFiles, stageGallerySamples } from '../scripts/gallery-samples.mjs'
 
 const schema = JSON.parse(readFileSync(new URL('../../docs/specs/stackchan-mod.schema.json', import.meta.url), 'utf8'))
@@ -110,32 +108,6 @@ test('Gallery capability samples match the editor presets', async () => {
   }
 })
 
-test('テキストMODの成果物は既存の実行互換性を維持する', async () => {
-  const definitions = await loadModCatalog(catalogUrl, fileFetch)
-  const installable = definitions.flatMap((definition) => definition.artifacts)
-  assert.ok(installable.length > 0, 'Gallery should retain an installable sample')
-  for (const { url } of installable) {
-    const archive = readFileSync(url)
-    assert.equal(checkModHostApi(archive, STACKCHAN_HOST_API_VERSION).compatible, true, `${url.pathname}: host API mismatch`)
-    assert.equal(isXsArchive(archive), true, `${url.pathname}: artifact should be an XS archive`)
-    assert.equal(
-      isXsVersionCompatible(xsArchiveVersion(archive), profileFor('m5stackchan-cores3').xsArchiveVersionRange),
-      true,
-      `${url.pathname}: artifact should be accepted by the host XS`
-    )
-    assert.equal(
-      archive.includes(Buffer.from('/tmp/')),
-      false,
-      `${url.pathname}: artifact should not expose build paths`
-    )
-    assert.equal(
-      archive.includes(Buffer.from('/home/')),
-      false,
-      `${url.pathname}: artifact should not expose build paths`
-    )
-  }
-})
-
 const listFiles = (root) =>
   readdirSync(root, { recursive: true, withFileTypes: true })
     .filter((entry) => entry.isFile())
@@ -182,7 +154,15 @@ test('the catalog publishes all eight official MODs from their firmware examples
     ['image-avatar-lite', 'image_avatar_lite', 'mod', 'mod.js'],
   ]
 
+  const plans = galleryArchivePlans(fixture)
+  assert.deepEqual(
+    plans.map(({ slug }) => slug).sort(),
+    official.map(([slug]) => slug).filter((slug) => slug !== 'image-avatar-lite').sort()
+  )
+  assert.deepEqual(listFiles(samples).filter((path) => path.endsWith('.xsa')), [])
   for (const [sample, example, runtimeDirectory, entrypoint] of official) {
+    const plan = plans.find(({ slug }) => slug === sample)
+    if (plan) assert.equal(plan.manifest, join(firmwareExamples, example, 'manifest.json'))
     const definitionUrl = new URL(`samples/${sample}/stackchan-mod.json`, catalogUrl)
     const definition = definitions.find((item) => item.definitionUrl.href === definitionUrl.href)
     assert.ok(definition, sample)
@@ -192,6 +172,7 @@ test('the catalog publishes all eight official MODs from their firmware examples
     }
     assert.equal(raw.$schema, schema.$id, sample)
     assert.equal(definition.type, 'text', sample)
+    assert.deepEqual(definition.artifacts, [], sample)
     assert.equal(definition.source.path, `${runtimeDirectory}/manifest.json`, sample)
     assert.equal(definition.source.entrypoint, `${runtimeDirectory}/${entrypoint}`, sample)
     for (const url of [definition.sourceUrl, definition.sourceViewUrl]) {
@@ -200,7 +181,7 @@ test('the catalog publishes all eight official MODs from their firmware examples
   }
 })
 
-test('new source-only MODs publish their runtime modules and assets without test files or archives', () => {
+test('Gallery source staging includes runtime modules and assets without test files', () => {
   const firmwareExamples = fileURLToPath(new URL('../../firmware/mods/examples/', import.meta.url))
   for (const sample of ['ai-conversation', 'pose-sync', 'image-avatar-lite']) {
     const exampleRoot = join(firmwareExamples, sample.replaceAll('-', '_'))
@@ -219,9 +200,6 @@ test('new source-only MODs publish their runtime modules and assets without test
     for (const path of expectedFiles) {
       assert.deepEqual(readFileSync(join(runtimeRoot, path)), readFileSync(join(exampleRoot, path)), `${sample}/${path}`)
     }
-    const definition = parseModDefinition(JSON.parse(readFileSync(join(sampleRoot, 'stackchan-mod.json'), 'utf8')))
-    assert.deepEqual(definition.artifacts, [], sample)
-    assert.ok(listFiles(sampleRoot).every((path) => !path.endsWith('.xsa')), sample)
   }
 })
 
@@ -232,13 +210,13 @@ test('published media sessions require the declared host API before Gallery inst
   assert.ok(definition.capabilities.includes('audio.media'))
   const minimum = CAPABILITY_HOST_API_VERSIONS['audio.media']
   assert.ok(STACKCHAN_HOST_API_VERSION >= minimum)
-  const archive = readFileSync(new URL('./samples/media-player/media-player.xsa', import.meta.url))
+  const xsVersion = profileFor('m5stackchan-cores3').xsArchiveVersion
   for (let hostApiVersion = 0; hostApiVersion <= STACKCHAN_HOST_API_VERSION; hostApiVersion++) {
     const result = inspectDeploymentCompatibility('m5stackchan-cores3', {
       chip: 'ESP32-S3',
       firmwareVersion: `10.1.0+stackchan.${hostApiVersion}`,
       hostApiVersion,
-      xsVersion: xsArchiveVersion(archive),
+      xsVersion,
       requirements: definition.capabilities,
       entrypoints: definition.entrypoints,
       requireFirmware: true,

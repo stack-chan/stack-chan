@@ -15,7 +15,7 @@ npm run build:m5stackchan_cores3
 npm run mod:build -- mods/examples/media_player/manifest.json --mode=release
 ```
 
-Galleryの配布用アーカイブを更新する場合は、ビルド後の `dist/bin/esp32/release/media_player/media_player.xsa` を `../web/mod-gallery/samples/media-player/media-player.xsa` にコピーします。
+GalleryのデプロイCIは、このソースから配布用アーカイブを生成し、Webアプリのビルド出力に配置します。
 
 この版のMODはホストAPI 9用です。ファームウェア版の末尾が`+stackchan.9`のホストを使い、MODも同じAPI向けにビルドしてください。
 

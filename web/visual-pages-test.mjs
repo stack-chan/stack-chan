@@ -153,15 +153,21 @@ try {
     '[data-mod-id="tech.stackchan.samples.mediapipe-ble"][data-selected="true"]'
   )
   await selectedMediaPipeMod.waitFor()
+  const galleryArtifacts = async (slug) => {
+    const definition = await page.request.get(new URL(`samples/${slug}/stackchan-mod.json`, page.url()).href)
+    assert.ok(definition.ok(), slug)
+    return (await definition.json()).artifacts ?? []
+  }
+  const mediaPipeArtifacts = await galleryArtifacts('mediapipe-ble')
   assert.equal(
     await selectedMediaPipeMod.getByRole('button', { name: 'シミュレーターで試す' }).count(),
     0,
-    'the source-only MediaPipe MOD must not offer simulator installation'
+    'MediaPipe is declared for CoreS3'
   )
   assert.equal(
     await selectedMediaPipeMod.getByRole('button', { name: '実機へ書き込む' }).count(),
-    0,
-    'the source-only MediaPipe MOD must not offer device installation without a published archive'
+    mediaPipeArtifacts.length,
+    'MediaPipe should offer device installation when its archive is published'
   )
 
   await page.goto(`${baseUrl}/mod-gallery/?mod=sample.stackchan-minigames`, {
@@ -180,8 +186,12 @@ try {
     readFileSync(new URL('../firmware/mods/examples/stackchan_minigames/miniapp.ts', import.meta.url))
   )
   assert.equal(await selectedMiniGames.getByText('ミニアプリ', { exact: true }).count(), 1)
-  assert.equal(await selectedMiniGames.getByRole('button', { name: 'シミュレーターで試す' }).count(), 0)
-  assert.equal(await selectedMiniGames.getByRole('button', { name: '実機へ書き込む' }).count(), 0)
+  const minigamesArtifacts = await galleryArtifacts('stackchan-minigames')
+  assert.equal(
+    await selectedMiniGames.getByRole('button', { name: 'シミュレーターで試す' }).count(),
+    minigamesArtifacts.length
+  )
+  assert.equal(await selectedMiniGames.getByRole('button', { name: '実機へ書き込む' }).count(), minigamesArtifacts.length)
 
   await page.goto(`${baseUrl}/mod-gallery/`, { waitUntil: 'networkidle' })
   await page.getByText('18件のアプリ', { exact: true }).waitFor()

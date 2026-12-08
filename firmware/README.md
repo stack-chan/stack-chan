@@ -42,9 +42,11 @@ npm run flash
 
 `npm run flash` builds and flashes the standard host.
 For Stack-chan RT or Takao Core2 + SG90, use `npm run flash:stackchan_rt` or `npm run flash:takao_core2_sg90`.
-When updating only a MOD, pass its manifest: `npm run mod -- mods/examples/look_around/manifest.json`.
+When updating only a MOD, pass its manifest: `npm run mod -- mods/examples/media_player/manifest.json`.
 The command builds a MOD archive, discovers the device's `xs` partition, and writes it directly with `esptool`.
 Because it does not use the xsbug install channel, the installed host can be either a debug or release build.
+
+For your first MOD, use the [Blockly editor](https://stack-chan.github.io/stack-chan/web/editor/) or the [MOD CLI examples](tools/mod-cli/examples/).
 
 ## Features
 

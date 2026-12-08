@@ -227,7 +227,7 @@ or release host can load the MOD.
 Use `--port` or `STACKCHAN_PORT` when more than one serial device is connected:
 
 ```console
-$ npm run mod -- ./mods/examples/look_around/manifest.json --port /dev/ttyACM1
+$ npm run mod -- ./mods/examples/media_player/manifest.json --port /dev/ttyACM1
 ```
 
 The standard command accepts MOD manifests that resolve to JavaScript modules.
@@ -237,20 +237,13 @@ For the WASM host, build the MOD with a TypeScript-capable target such as `lin`,
 After installation, the MOD runs instead of the product default behavior.
 The exact button and screen behavior depends on the installed MOD.
 
-**Example: Installing [`mods/examples/look_around`](../mods/examples/look_around/)**
+**M5StackChan CoreS3 example: Installing [`mods/examples/media_player`](../mods/examples/media_player/)**
 
 ```console
-$ npm run mod -- ./mods/examples/look_around/manifest.json
+$ npm run mod -- ./mods/examples/media_player/manifest.json
 
-> stack-chan@0.2.1 mod
-> node scripts/firmware.mjs mod ./mods/examples/look_around/manifest.json
-
-# xsc mod.xsb
-# xsc check.xsb
-# xsc mod/config.xsb
-# xsl look_around.xsa
-[stack-chan] MOD preflight: xs_esp32 9.0.0+stackchan.1, XS 17.8.0, xs=0xfa0000/262144
-[stack-chan] MOD installed and verified: .../look_around.xsa
+...
+[stack-chan] MOD installed and verified: .../media_player.xsa
 ```
 
 ## (Optional)erase flash

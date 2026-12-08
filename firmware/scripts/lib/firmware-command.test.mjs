@@ -18,7 +18,7 @@ import { fileURLToPath } from 'node:url'
 import { webRtcComponents } from './webrtc-solution.mjs'
 
 const firmwareDirectory = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
-const manifest = 'mods/examples/look_around/manifest.json'
+const manifest = 'mods/examples/media_player/manifest.json'
 
 function dryRun(...args) {
   return dryRunCommand('mod', ...args)
@@ -83,13 +83,13 @@ test('MOD command honors the release build mode', () => {
 test('MOD command installs the instrument archive from its own output directory', () => {
   const output = dryRun('--mode=instrument', '-t', 'build')
   assert.match(output, /mcrun -i -m /)
-  assert.match(output, /MOD archive=.*\/bin\/esp32\/instrument\/look_around\/look_around\.xsa/)
+  assert.match(output, /MOD archive=.*\/bin\/esp32\/instrument\/media_player\/media_player\.xsa/)
 })
 
 test('MOD build command produces a release archive without planning a device write', () => {
   const output = dryRunCommand('mod:build', '--mode=release', '-t', 'build')
   assert.match(output, /mcrun -m /)
-  assert.match(output, /MOD archive=.*\/bin\/esp32\/release\/look_around\/look_around\.xsa/)
+  assert.match(output, /MOD archive=.*\/bin\/esp32\/release\/media_player\/media_player\.xsa/)
   assert.doesNotMatch(output, /esptool will discover/)
 })
 

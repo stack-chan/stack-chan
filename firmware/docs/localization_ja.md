@@ -80,7 +80,6 @@ manifest の `resources` に `strings` を追加します。
 
 `mcrun` はこれらを MOD 専用の `modLocals.mhi` と `modLocals.<locale>.mhr` に変換します。
 MOD から `Locals` や host 内部の `localization` module を直接 import せず、`context.i18n.localize()` を使ってください。
-最小の実装例は [`mods/examples/localized_drawer`](../mods/examples/localized_drawer/) にあります。
 
 ## 任意の Piu Label で使う
 
@@ -113,7 +112,6 @@ Piu の `Label.string` は生成時点の文字列であり、locale の変更�
 host の画面と Drawer は host 辞書に必要な glyph を収録した UI font を使います。
 MOD 固有の CJK 文字を任意の `Label` に表示する場合は、ライセンスを確認したフォントを MOD に同梱し、manifest の font resource で `"localization": true` を指定してください。
 Drawer Button は現在 host の style を使うため、MOD 固有の CJK glyph まで保証されません。
-最小サンプルは host font に収録済みの文字だけを使っています。
 
 ## host の画面を追加する
 

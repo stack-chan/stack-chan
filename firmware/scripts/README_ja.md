@@ -38,7 +38,7 @@
     assets ディレクトリがない場合は入力ファイルと同じディレクトリになります
 
 * 実行例
-    `～/stack-chan/firmware$ npm run generate-speech-google -- --input=./mods/examples/monologue/speeches_monologue.js --output=./mods/examples/monologue/assets`
+    `～/stack-chan/firmware$ mkdir -p ./dist/generated-speech && npm run generate-speech-google -- --input=./host/modules/audio/assets/sounds/speeches_ja.js --output=./dist/generated-speech`
     ※オプションを指定する場合はコマンドの後に上記のように ' -- ' をつけてください
 
 ## generate-speech-coqui  （[CoquiTTS](https://github.com/coqui-ai/TTS#readme)用）
@@ -66,7 +66,7 @@
      assets ディレクトリがない場合は入力ファイルと同じディレクトリになります
 
 * 実行例
-    `～/stack-chan/firmware$ npm run generate-speech-coqui -- --input=./mods/examples/monologue/speeches_monologue.js --output=./mods/examples/monologue/assets`
+    `～/stack-chan/firmware$ mkdir -p ./dist/generated-speech && npm run generate-speech-coqui -- --input=./host/modules/audio/assets/sounds/speeches_ja.js --output=./dist/generated-speech`
     ※オプションを指定する場合はコマンドの後に上記のように ' -- ' をつけてください
 
 ## generate-speech-voicevox  （[VOICEVOX](https://voicevox.hiroshiba.jp/)用）
@@ -102,7 +102,8 @@
     省略時は入力ファイルのあるディレクトリの配下に assets ディレクトリがある場合はそちらになります
      assets ディレクトリがない場合は入力ファイルと同じディレクトリになります
 * 実行例
-     ～/stack-chan/firmware$ npm run generate-speech-voicevox -- --input=./mods/examples/monologue/speeches_monologue.js --output=./mods/examples/monologue/assets
+     ～/stack-chan/firmware$ mkdir -p ./dist/generated-speech
+     ～/stack-chan/firmware$ npm run generate-speech-voicevox -- --input=./host/modules/audio/assets/sounds/speeches_ja.js --output=./dist/generated-speech
       ※オプションを指定する場合はコマンドの後に上記のように ' -- ' をつけてください
 
 ## ライセンスについて

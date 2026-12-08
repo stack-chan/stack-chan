@@ -811,7 +811,7 @@ follow-up gate：
 follow-up owner と gate：
 
 - M5Stack 系実機 smoke の owner は PR owner とし、gate は CoreS3 実機で touch、drawer、lookAt、record、TTS error recovery、Wi-Fi with MOD を連続確認する smoke log にする。
-- MOD smoke の owner は MOD compatibility owner とし、gate は `look_around`、`face_tracker`、network MOD のいずれかを target device または wasm MOD smoke で起動するログにする。
+- MOD smoke の owner は MOD compatibility owner とし、gate は `media_player`、`mcp` などの現行MODを target device または wasm MOD smoke で起動するログにする。
 - wasm audio と preference 操作 smoke の owner は wasm simulator owner とし、gate はブラウザから microphone error、playAudio success、preference update を操作する CDP smoke にする。
 
 ## 指摘 ID 対応表

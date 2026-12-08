@@ -42,9 +42,11 @@ npm run flash
 
 `npm run flash`は標準構成のホストをビルドして書き込みます。
 Stack-chan RTまたはタカオ版Core2 + SG90では、`npm run flash:stackchan_rt`または`npm run flash:takao_core2_sg90`を使います。
-MODだけを更新する場合は、`npm run mod -- mods/examples/look_around/manifest.json`のようにMODの`manifest.json`を指定します。
+MODだけを更新する場合は、`npm run mod -- mods/examples/media_player/manifest.json`のようにMODの`manifest.json`を指定します。
 このコマンドはMODアーカイブをビルドし、実機の`xs`パーティションを検出して`esptool`で直接書き込みます。
 xsbugの書き込み経路を使わないため、ホストはデバッグビルドとリリースビルドのどちらでも構いません。
+
+初めてMODを作る場合は、[Blocklyエディター](https://stack-chan.github.io/stack-chan/web/editor/)や[MOD CLIのサンプル](tools/mod-cli/examples/)を参照してください。
 
 ## 特徴
 

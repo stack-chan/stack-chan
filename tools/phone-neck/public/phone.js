@@ -43,16 +43,22 @@ function flushMetrics(s, final = false) {
 function command(s, type, axes = {}) {
   if (s.dc?.readyState !== 'open') return
   if (type === 'neck') {
-    if (s.motionDisabled || s.held == null || s.dc.bufferedAmount) return
+    if (s.motionDisabled || s.held == null) return
     if (s.pending.size) {
       const pending = s.pending.get(s.seq)
-      if (pending?.type === 'neck' && pending.received && performance.now() - pending.sent < 1000) {
+      if (pending?.type === 'neck' && pending.received && s.dc.bufferedAmount === 0 && performance.now() - pending.sent < 1000) {
         try {
           s.dc.send(JSON.stringify({ type: 'hold', callId: s.id, seq: s.seq }))
         } catch { finish(s, '首の操作回線が切断されました') }
       }
       return
     }
+    if (s.dc.bufferedAmount > s.pingMessage.length) {
+      if (!s.queueBlocked) report('control-blocked', { callId:s.id, bufferedBytes:s.dc.bufferedAmount })
+      s.queueBlocked = true
+      return
+    }
+    s.sentDuringPress = true
   }
   const seq = ++s.seq
   const sent = performance.now()
@@ -67,7 +73,12 @@ function release(s) {
   if (s?.held == null) return
   clearInterval(s.repeat)
   s.held = null
-  command(s, 'stop')
+  if (s.sentDuringPress) command(s, 'stop')
+  else if (s.queueBlocked && !s.ending) {
+    const error = element('motion-error')
+    error.textContent = '操作回線が混み合い、首指令を送れませんでした。もう一度押してください。'
+    error.hidden = false
+  }
 }
 
 function disableMotion(s, message) {
@@ -77,7 +88,8 @@ function disableMotion(s, message) {
   clearInterval(s.repeat)
   s.held = null
   command(s, 'stop')
-  s.pending.clear()
+  s.expired = s.pending
+  s.pending = new Map()
   const error = element('motion-error')
   error.textContent = message + ' 首操作を再開するには通話をかけ直してください。'
   error.hidden = false
@@ -147,10 +159,11 @@ function update(s) {
 function wireChannel(s, dc) {
   if (dc.label !== 'oai-events' || s.dc || active !== s) { dc.close(); return }
   s.dc = dc
+  s.pingMessage = JSON.stringify({ type:'ping', callId:s.id })
   function ping() {
     if (active !== s) return
     try {
-      dc.send(JSON.stringify({ type: 'ping', callId: s.id }))
+      dc.send(s.pingMessage)
     } catch {
       finish(s, '首の操作回線が切断されました')
     }
@@ -175,21 +188,24 @@ function wireChannel(s, dc) {
       s.lastPong = performance.now()
       return
     }
-    const pending = s.pending.get(ack.seq)
+    const late = s.expired?.has(ack.seq) ?? false
+    const pending = late ? s.expired.get(ack.seq) : s.pending.get(ack.seq)
     if (!pending) return
     if (ack.type === 'receipt') {
+      if (pending.received) return
       pending.received = true
       report('receipt', {
-        callId:s.id, seq:ack.seq, deviceTicks:ack.deviceTicks,
+        callId:s.id, seq:ack.seq, late, deviceTicks:ack.deviceTicks,
         roundTripMs:performance.now()-pending.sent
       })
       return
     }
     if (ack.type !== 'ack') return
     report('ack', {
-      callId:s.id, seq:ack.seq, applied:ack.applied, reason:ack.reason, deviceTicks:ack.deviceTicks,
+      callId:s.id, seq:ack.seq, late, applied:ack.applied, reason:ack.reason, deviceTicks:ack.deviceTicks,
       roundTripMs:performance.now()-pending.sent
     })
+    if (late) { s.expired.delete(ack.seq); return }
     s.pending.delete(ack.seq)
     if (ack.applied === false && driverErrors.has(ack.reason)) disableMotion(s, driverErrors.get(ack.reason))
   }
@@ -239,7 +255,7 @@ async function start() {
   callButton.disabled = true
   element('motion-error').hidden = true
   endButton.disabled = false
-  report('call-start')
+  report('call-start', { browserRevision: 2026120901 })
   status('マイクを準備しています')
   try {
     const stream = await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true}, video:false})
@@ -259,7 +275,8 @@ async function start() {
         finish(s, '本体から10秒間応答がありませんでした')
       } else if (!s.motionDisabled) {
         for (const [seq, pending] of s.pending) {
-          if (now - pending.sent <= 1000) continue
+          const deadline = pending.received ? 3000 : 1000
+          if (now - pending.sent <= deadline) continue
           report('motion-timeout', { callId: s.id, seq })
           disableMotion(s, '本体が首指令を受理したか確認できないため、首操作を停止しました。')
           break
@@ -294,7 +311,11 @@ for (const button of neck.querySelectorAll('button')) {
   const press = (owner, inputAtMs) => {
     const s = active
     if (!s || neck.disabled || s.held != null) return
-    report('control-press', { callId: s.id, direction: button.dataset.dir, inputAtMs })
+    report('control-press', { callId:s.id, direction:button.dataset.dir, inputAtMs,
+      bufferedBytes:s.dc.bufferedAmount, channelState:s.dc.readyState })
+    s.sentDuringPress = false
+    s.queueBlocked = false
+    element('motion-error').hidden = true
     s.held = owner
     const send = () => command(s, 'neck', directions[button.dataset.dir])
     send()

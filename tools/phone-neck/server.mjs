@@ -37,16 +37,16 @@ async function readBody(req) {
 const metricEvents = new Set([
   'call-start', 'ring', 'channel-open', 'channel-timeout', 'pong', 'pong-timeout', 'mute',
   'ice-path', 'inbound-rtp', 'outbound-rtp', 'first-observed-duplex-rtp',
-  'control-press', 'command-send', 'receipt', 'ack', 'motion-timeout', 'end',
+  'control-press', 'control-blocked', 'command-send', 'receipt', 'ack', 'motion-timeout', 'end',
 ])
 const numericMetrics = [
-  'atMs', 'epochMs', 'elapsedMs', 'inputAtMs', 'deviceTicks', 'seq', 'roundTripMs',
+  'atMs', 'epochMs', 'bufferedBytes', 'browserRevision', 'elapsedMs', 'inputAtMs', 'deviceTicks', 'seq', 'roundTripMs',
   'rttSeconds', 'packetsSent', 'packetsReceived', 'packetsLost', 'jitterSeconds',
   'concealedSamples', 'concealmentEvents',
 ]
 const candidateTypes = ['host', 'srflx', 'prflx', 'relay']
 const metricEnums = {
-  local: candidateTypes, remote: candidateTypes,
+  local: candidateTypes, remote: candidateTypes, channelState: ['connecting', 'open', 'closing', 'closed'],
   direction: ['up', 'down', 'left', 'right'], type: ['neck', 'stop'],
   reason: ['torque', 'feedback', 'pose', 'superseded', 'busy', 'rate', 'release-required', 'write'],
 }
@@ -59,7 +59,7 @@ function sanitizeMetrics(samples) {
     for (const key of numericMetrics) {
       if (Number.isFinite(sample[key])) clean[key] = sample[key]
     }
-    for (const key of ['muted', 'applied']) {
+    for (const key of ['muted', 'applied', 'late']) {
       if (typeof sample[key] === 'boolean') clean[key] = sample[key]
     }
     for (const [key, allowed] of Object.entries(metricEnums)) {

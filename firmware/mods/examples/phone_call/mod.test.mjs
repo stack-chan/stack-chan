@@ -39,6 +39,7 @@ test('local answer is required per call, and hanging up during audio acquisition
   let state = { id: 'first', state: 'ringing' }
   const acquired = Promise.withResolvers()
   const ringing = Promise.withResolvers()
+  const connecting = []
   const dismissed = [],
     unsubscribed = []
   let head,
@@ -68,6 +69,12 @@ test('local answer is required per call, and hanging up during audio acquisition
   })
   mod.setup(
     {
+      conversation: {
+        openRealtimePerformance() {
+          connecting.push('connecting')
+          return { connected: () => connecting.push('connected'), close: () => connecting.push('released') }
+        },
+      },
       input: {
         touchPanel: {
           subscribe(fn) {
@@ -78,6 +85,10 @@ test('local answer is required per call, and hanging up during audio acquisition
         },
       },
       ui: {
+        pauseFaceMotion() {
+          connecting.push('face-paused')
+          return () => connecting.push('face-resumed')
+        },
         showBalloon() {
           const id = state.id
           return { [Symbol.dispose]: () => dismissed.push(id) }
@@ -119,6 +130,7 @@ test('local answer is required per call, and hanging up during audio acquisition
   await settled()
   assert.deepEqual(events, ['/api/poll'])
   assert.equal(tones, 1)
+  assert.deepEqual(connecting, [])
   const oldHead = head
   const oldButton = buttons.get('phone-call:answer')
   state = { id: 'second', state: 'ringing' }
@@ -154,6 +166,7 @@ test('local answer is required per call, and hanging up during audio acquisition
   assert.ok(!events.includes('peer'))
   assert.ok(events.includes('/api/call/second/end'))
   assert.deepEqual(events.slice(-2), ['lease closed', '/api/call/second/end'])
+  assert.deepEqual(connecting, ['face-paused', 'connecting', 'released', 'face-resumed'])
   await cleanup()
 })
 
@@ -165,6 +178,7 @@ test('answered sessions replace HTTPS polling with call-scoped heartbeats and re
       sent = [],
       operations = [],
       buttons = new Map()
+    const performance = []
     let state = { id: reason, state: 'ringing' },
       cleanup,
       emit,
@@ -207,6 +221,12 @@ test('answered sessions replace HTTPS polling with call-scoped heartbeats and re
     }
     mod.setup(
       {
+        conversation: {
+          openRealtimePerformance() {
+            performance.push('connecting')
+            return { connected: () => performance.push('connected'), close: () => performance.push('released') }
+          },
+        },
         face: {
           setMouthOpen(value, immediate) {
             assert.equal(immediate, true)
@@ -226,6 +246,10 @@ test('answered sessions replace HTTPS polling with call-scoped heartbeats and re
           speaker: {},
         },
         ui: {
+          pauseFaceMotion() {
+            performance.push('face-paused')
+            return () => performance.push('face-resumed')
+          },
           showBalloon() {},
           closeDrawer() {},
           drawer: {
@@ -254,6 +278,7 @@ test('answered sessions replace HTTPS polling with call-scoped heartbeats and re
     await settled()
     buttons.get('phone-call:answer')()
     await settled()
+    assert.deepEqual(performance, ['face-paused', 'connecting'])
     levels({ direction: 'output', value: 0.5 })
     assert.deepEqual(mouth, [])
     state = { id: reason, state: 'answered', answer: 'answer' }
@@ -264,7 +289,8 @@ test('answered sessions replace HTTPS polling with call-scoped heartbeats and re
     levels({ direction: 'output', value: 0.3 })
     levels({ direction: 'output', value: 0 })
     levels({ direction: 'output', value: 0.3 })
-    assert.deepEqual(mouth, [1, 0, 1])
+    levels({ direction: 'output', value: 100 / 32768 })
+    assert.deepEqual(mouth, [1, 0, 1, 0.5])
     const send = (type, callId = reason) => emit({ type: 'message', data: JSON.stringify({ type, callId }) })
     const original = [...timers.keys()][0]
     send('ping', 'different-call')
@@ -273,6 +299,7 @@ test('answered sessions replace HTTPS polling with call-scoped heartbeats and re
     assert.deepEqual(sent, [])
     send('ping')
     assert.deepEqual(sent, [{ type: 'pong', callId: reason }])
+    assert.deepEqual(performance, ['face-paused', 'connecting', 'connected'])
     assert.ok(!timers.has(original))
     assert.deepEqual([...timers.values()], [10000])
     assert.equal(requests.filter((path) => path === '/api/poll').length, 2)
@@ -283,7 +310,8 @@ test('answered sessions replace HTTPS polling with call-scoped heartbeats and re
     if (reason === 'mod-close') await cleanup()
     await settled()
     levels({ direction: 'output', value: 0.3 })
-    assert.deepEqual(mouth, [1, 0, 1, 0])
+    assert.deepEqual(mouth, [1, 0, 1, 0.5, 0])
+    assert.deepEqual(performance, ['face-paused', 'connecting', 'connected', 'released', 'face-resumed'])
     assert.deepEqual(operations, ['mute', 'close-peer', 'release-audio'])
     assert.equal(traces.find((e) => e.event === 'end')?.reason, reason)
     send('ping')

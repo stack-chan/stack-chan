@@ -4,6 +4,8 @@ import { createNeck } from 'phone-call/neck'
 import Time from 'time'
 import Timer from 'timer'
 
+const callVolume = 0.1
+
 export default defineMod({
   setup(robot, option) {
     const config = /** @type {{phoneCall?: {origin: string, deviceToken: string, certificate?: string}}} */ (
@@ -69,10 +71,7 @@ export default defineMod({
     }
     function setMouth(c, value) {
       if (c.mouth === value) return
-      const ticks = Time.ticks
-      if (value && c.mouthAt !== undefined && Time.delta(c.mouthAt, ticks) < 100) return
       c.mouth = value
-      c.mouthAt = value ? ticks : undefined
       try {
         robot.face.setMouthOpen(value, true)
         if (value && !c.mouthSeen) {
@@ -102,8 +101,16 @@ export default defineMod({
             await c.peer?.close()
             if (c.peer) log('audio', c.peer.stats)
           } finally {
-            await c.lease?.close()
-            await stoppedNeck
+            try {
+              await c.lease?.close()
+              await stoppedNeck
+            } finally {
+              try {
+                c.performance?.close()
+              } finally {
+                c.resumeFace?.()
+              }
+            }
             if (notify) await post(path(c, 'end')).catch(() => log('end-notify-failed', { id: c.id }))
           }
         }
@@ -145,8 +152,15 @@ export default defineMod({
           try {
             watchPeer(c)
             c.peer.send(JSON.stringify({ type: 'pong', callId: c.id }))
-            if (!c.pingSeen) log('first-ping', { id: c.id })
-            c.pingSeen = true
+            if (!c.pingSeen) {
+              c.pingSeen = true
+              log('first-ping', { id: c.id })
+              try {
+                c.performance?.connected()
+              } catch {
+                log('qos-connected-error', { id: c.id })
+              }
+            }
           } catch {
             fail(c, 'pong-send')
           }
@@ -159,6 +173,8 @@ export default defineMod({
       }
     }
     async function start(c) {
+      c.resumeFace = ui.pauseFaceMotion?.()
+      c.performance = robot.conversation?.openRealtimePerformance?.()
       await post(path(c, 'accept'))
       await c.bell
       if (current !== c) return
@@ -168,11 +184,11 @@ export default defineMod({
         signal: lifecycle.signal,
         onLevel({ direction, value }) {
           if (direction !== 'output' || current !== c || !c.answered) return
-          setMouth(c, Math.min(10, Math.round((value * 32768) / 200)) / 10)
+          setMouth(c, Math.min(10, Math.round((value * 32768) / (200 * callVolume))) / 10)
         },
       })
       if (current !== c) return
-      c.lease.setVolume(0.1)
+      c.lease.setVolume(callVolume)
       c.peer = new Transport((event) => handle(c, event), borrowLiveAudio(c.lease.input, c.lease.output))
       c.neck = createNeck({
         callId: c.id,

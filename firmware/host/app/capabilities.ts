@@ -137,6 +137,7 @@ export type FaceCapability = {
 }
 
 export type MotionTorqueLease = Readonly<{
+  readRotation?(): AsyncResult<Pose['rotation'], ModOperationError>
   setPose(pose: Pose, time?: MotionDurationSeconds): AsyncResult<void, ModOperationError>
   close(): AsyncResult<void, ModOperationError>
   [Symbol.asyncDispose](): Promise<void>

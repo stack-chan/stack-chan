@@ -1,0 +1,15 @@
+:root { font: 18px/1.5 system-ui, sans-serif; background: #f4f6f5; color: #172720; }
+main { width: min(25rem, 92%); margin: 8vh auto; }
+h1 { font-size: 1.55rem; }
+.actions { display: flex; gap: .5rem; }
+button { min-height: 3rem; font: inherit; font-weight: 600; color: inherit; background: white; border: 1px solid #52665d; border-radius: .55rem; touch-action: manipulation; }
+button:disabled { opacity: .45; }
+.actions button { flex: 1; }
+#call, [aria-pressed="true"] { background: #155747; color: white; }
+fieldset { margin: 2rem 0 0; display: grid; grid-template-columns: repeat(3,1fr); grid-template-areas: ". up ." "left . right" ". down ."; gap: .35rem; border: 0; padding: 0; }
+legend { font-weight: 650; margin-bottom: .75rem; }
+[data-dir] { user-select: none; -webkit-user-select: none; touch-action: none; }
+[data-dir="up"] { grid-area: up; }
+[data-dir="down"] { grid-area: down; }
+[data-dir="left"] { grid-area: left; }
+[data-dir="right"] { grid-area: right; }

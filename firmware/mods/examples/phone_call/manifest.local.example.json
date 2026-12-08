@@ -1,0 +1,10 @@
+{
+  "include": ["./manifest.json"],
+  "config": {
+    "phoneCall": {
+      "origin": "https://call.example.test:8443",
+      "deviceToken": "",
+      "certificate": ""
+    }
+  }
+}

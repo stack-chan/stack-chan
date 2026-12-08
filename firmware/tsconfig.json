@@ -18,6 +18,7 @@
     "sourceMap": true,
     "target": "es2024",
     "paths": {
+      "phone-call/*": ["./mods/examples/phone_call/*"],
       "ai-conversation-*": ["./mods/examples/ai_conversation/*"],
       "mod-host-api": ["./host/app/mod-host-api.d.ts"],
       "stackchan-ai-*": ["./host/modules/ai/ai-*"],
@@ -309,6 +310,7 @@
   ],
   "exclude": [
     "./mods/examples/ai_conversation/*.test.mjs",
+    "./mods/examples/phone_call/*.test.mjs",
     "./mods/examples/ai_conversation/workflow.test.ts"
   ]
 }

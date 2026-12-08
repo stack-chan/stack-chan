@@ -734,8 +734,23 @@ export class StackchanRuntimeContext implements StackchanContext {
         const release = () => lease?.close() ?? completion.promise
         context.#torqueAcquisitions.add(release)
         context.#motionController.withTemporaryTorque(
-          (setPose, finish) => {
+          (setPose, finish, assertCurrent) => {
             lease = {
+              async readRotation() {
+                if (closing || context.#closed) return contextClosed()
+                try {
+                  assertCurrent()
+                  const sample = await new Promise<Maybe<Pose['rotation']>>((resolve) =>
+                    context.#motionController.driver.getRotation(resolve),
+                  )
+                  if (closing || context.#closed) return contextClosed()
+                  assertCurrent()
+                  const result = fromMaybe(sample, motionError)
+                  return result.ok ? ok({ ...result.value }) : result
+                } catch (cause) {
+                  return err(motionError(cause))
+                }
+              },
               async setPose(pose, time) {
                 if (closing || context.#closed) return contextClosed()
                 return fromPromise(

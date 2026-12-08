@@ -176,6 +176,36 @@ test('await using releases temporary torque after applying a pose', async () => 
   await context.lifecycle.close()
 })
 
+test('a torque lease samples the driver and rejects feedback arriving after release', async () => {
+  const rotation = { y: 0.3, p: -0.4, r: 0 }
+  let respond: () => void
+  const context = createContext(undefined, {
+    driver: {
+      setTorque(_enabled, done) {
+        done?.()
+      },
+      applyRotation() {},
+      getRotation(done) {
+        respond = () => done({ success: true, value: rotation })
+      },
+    },
+  })
+  const acquired = await context.motion.acquireTorque()
+  assert.ok(acquired.ok)
+  const lease = acquired.value
+  const first = lease.readRotation()
+  respond()
+  const sampled = await first
+  assert.deepEqual(sampled, { ok: true, value: rotation })
+  rotation.y = -0.5
+  assert.equal(sampled.value.y, 0.3)
+  const pending = lease.readRotation()
+  await lease.close()
+  respond()
+  expectError(await pending, 'context-closed')
+  await context.lifecycle.close()
+})
+
 test('torque leases share motion ownership and close idempotently', async () => {
   const { context, torque, rotations } = createMotionContext()
   const [acquired, busy] = await Promise.all([context.motion.acquireTorque(), context.motion.acquireTorque()])

@@ -1,9 +1,9 @@
 import Timer from 'timer'
 
 class NativeAudio extends Native('xs_live_audio_lease_destructor') {
-  constructor() {
+  constructor(fullDuplex) {
     super()
-    native('xs_live_audio_lease_open').call(this)
+    native('xs_live_audio_lease_open').call(this, fullDuplex)
   }
   setInput(enabled) {
     native('xs_live_audio_lease_input').call(this, enabled)
@@ -30,13 +30,15 @@ export const liveAudioRequirements = Object.freeze({
   duplex: 'half',
   nativeBackend: 'gpt-live-webrtc',
 })
+export const fullDuplexAudioRequirements = Object.freeze({ ...liveAudioRequirements, duplex: 'full' })
+
 export function borrowLiveAudio(input, output) {
   const entry = handles.get(input)
   if (!entry || entry.output !== output) throw new Error('Expected a CoreS3 WebRTC audio lease')
   return entry.native
 }
 
-export function openRealtimeAudioLease({ budget, signal, onLevel }) {
+export function openRealtimeAudioLease({ budget, signal, onLevel, requirements }) {
   if (signal?.aborted) throw signal.reason ?? new Error('Audio acquisition cancelled')
   if (!(budget.maxBufferedBytes >= 131072 && budget.maxBufferedMs >= 1000))
     throw new RangeError('CoreS3 WebRTC requires a 128 KiB, 1000 ms media budget')
@@ -45,7 +47,7 @@ export function openRealtimeAudioLease({ budget, signal, onLevel }) {
   let device
   try {
     amp.sampleRate = 48000
-    device = new NativeAudio()
+    device = new NativeAudio(requirements?.duplex === 'full')
   } catch (error) {
     amp.sampleRate = 24000
     throw error

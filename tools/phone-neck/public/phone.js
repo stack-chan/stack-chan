@@ -1,0 +1,214 @@
+const element = (id) => document.getElementById(id)
+const callButton = element('call')
+const muteButton = element('mute')
+const endButton = element('end')
+const neck = element('neck')
+const remote = element('remote')
+const token = new URLSearchParams(location.hash.slice(1)).get('token')
+history.replaceState(null, '', location.pathname + location.search)
+
+let active
+const report = (event, fields = {}) => {
+  const atMs = performance.now()
+  console.info('phone-neck', JSON.stringify({ event, atMs, epochMs: performance.timeOrigin + atMs, ...fields }))
+}
+function status(message) { element('status').textContent = message }
+
+async function api(path, method = 'GET', body, keepalive = false) {
+  const response = await fetch('/api/' + path, {
+    method, cache: 'no-store', keepalive,
+    headers: { Authorization: 'Bearer ' + token, ...(body && {'Content-Type': 'application/json'}) },
+    body: body && JSON.stringify(body),
+    signal: keepalive ? undefined : AbortSignal.timeout(6500)
+  })
+  if (!response.ok) throw new Error('HTTP ' + response.status)
+  return response.status === 204 ? null : response.json()
+}
+
+function command(s, type, axes = {}) {
+  if (s.dc?.readyState !== 'open') return
+  if (type === 'neck' && (s.pending.size || s.dc.bufferedAmount)) return
+  const seq = ++s.seq
+  const sent = performance.now()
+  s.pending.set(seq, sent)
+  try {
+    s.dc.send(JSON.stringify({type, callId:s.id, seq, ...axes}))
+    report('command-send', {callId:s.id, seq, type})
+  } catch { finish(s, '首の操作回線が切断されました') }
+}
+
+function release(s) {
+  if (!s?.held) return
+  clearInterval(s.repeat)
+  s.held = null
+  command(s, 'stop')
+}
+
+function finish(s, message) {
+  if (active !== s) return
+  active = null
+  release(s)
+  clearInterval(s.watch)
+  clearInterval(s.stats)
+  s.stream?.getTracks().forEach(track => track.stop())
+  s.pc?.close()
+  remote.srcObject = null
+  remote.controls = false
+  neck.disabled = muteButton.disabled = endButton.disabled = true
+  muteButton.setAttribute('aria-pressed', 'false')
+  callButton.disabled = false
+  status(message)
+  if (s.id) api('call/' + s.id + '/end', 'POST', undefined, true).catch(() => {})
+  report('end', {callId:s.id, message})
+}
+
+async function sample(s) {
+  const stats = await s.pc.getStats()
+  if (active !== s) return
+  const selected = new Set([...stats.values()].filter(row => row.type === 'transport').map(row => row.selectedCandidatePairId))
+  for (const row of stats.values()) {
+    if (row.type === 'candidate-pair' && (row.selected || selected.has(row.id))) {
+      report('ice-path', {callId:s.id, local:stats.get(row.localCandidateId)?.candidateType, remote:stats.get(row.remoteCandidateId)?.candidateType, rttSeconds:row.currentRoundTripTime})
+    } else if ((row.type === 'inbound-rtp' || row.type === 'outbound-rtp') && (row.kind || row.mediaType) === 'audio') {
+      report(row.type, {callId:s.id, packetsSent:row.packetsSent, packetsReceived:row.packetsReceived, packetsLost:row.packetsLost, jitterSeconds:row.jitter, concealedSamples:row.concealedSamples, concealmentEvents:row.concealmentEvents})
+      if (row.type === 'inbound-rtp' && row.packetsReceived > 0) s.receiving = true
+      if (row.type === 'outbound-rtp' && row.packetsSent > 0) s.sending = true
+    }
+  }
+  if (s.sending && s.receiving && !s.mediaReported) {
+    s.mediaReported = true
+    report('first-observed-duplex-rtp', {callId:s.id, elapsedMs:performance.now()-s.start})
+  }
+}
+
+function update(s) {
+  if (active !== s) return
+  const connected = s.pc?.connectionState === 'connected'
+  neck.disabled = !connected || s.dc?.readyState !== 'open'
+  if (connected) status(remote.controls && remote.paused ? '音声を再生してください' : '通話中')
+}
+
+function wireChannel(s, dc) {
+  if (dc.label !== 'oai-events' || s.dc || active !== s) { dc.close(); return }
+  s.dc = dc
+  dc.onopen = () => update(s)
+  dc.onclose = () => finish(s, '首の操作回線が切断されました')
+  dc.onmessage = ({data}) => {
+    let ack
+    try { ack = JSON.parse(data) } catch { return }
+    if (ack?.type !== 'ack' || ack.callId !== s.id || !s.pending.has(ack.seq)) return
+    report('ack', {
+      callId:s.id, seq:ack.seq, applied:ack.applied, deviceTicks:ack.deviceTicks,
+      roundTripMs:performance.now()-s.pending.get(ack.seq)
+    })
+    s.pending.delete(ack.seq)
+  }
+}
+
+async function answer(s, offer) {
+  const config = await api('ice')
+  if (active !== s) return
+  const pc = s.pc = new RTCPeerConnection(config)
+  pc.ontrack = ({track}) => {
+    if (active !== s) return
+    remote.srcObject = new MediaStream([track])
+    remote.play().catch(() => { if (active === s) { remote.controls = true; status('音声を再生してください') } })
+  }
+  pc.ondatachannel = ({channel}) => wireChannel(s, channel)
+  pc.onconnectionstatechange = () => {
+    if (['failed','disconnected','closed'].includes(pc.connectionState)) finish(s, '通信が切断されました')
+    else update(s)
+  }
+  await pc.setRemoteDescription({type:'offer', sdp:offer})
+  const audio = pc.getTransceivers().find(t => t.receiver.track.kind === 'audio')
+  if (!audio) throw new Error('本体から音声の提案が届きませんでした')
+  await audio.sender.replaceTrack(s.stream.getAudioTracks()[0])
+  audio.direction = 'sendrecv'
+  await pc.setLocalDescription(await pc.createAnswer())
+  const deadline = performance.now() + 15000
+  while (active === s && pc.iceGatheringState !== 'complete') {
+    if (performance.now() > deadline) throw new Error('ICE候補の収集がタイムアウトしました')
+    await delay(80)
+  }
+  if (active !== s) return
+  await api('call/' + s.id + '/answer', 'POST', {sdp:pc.localDescription.sdp})
+  if (active !== s) return
+  s.stats = setInterval(() => sample(s).catch(() => {}), 1000)
+}
+const delay = ms => new Promise(resolve => setTimeout(resolve, ms))
+async function start() {
+  if (active) return
+  const s = active = {start:performance.now(), seq:0, pending:new Map()}
+  callButton.disabled = true
+  endButton.disabled = false
+  report('call-start')
+  status('マイクを準備しています')
+  report('call-start')
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true}, video:false})
+    if (active !== s) { stream.getTracks().forEach(t => t.stop()); return }
+    s.stream = stream
+    muteButton.disabled = false
+    const {id} = await api('call', 'POST')
+    s.id = id
+    if (active !== s) { await api('call/' + id + '/end', 'POST'); return }
+    report('ring', {callId:id})
+    status('本体の応答を待っています')
+    s.watch = setInterval(() => {
+      if ([...s.pending.values()].some(at => performance.now()-at > 1000)) finish(s, '操作の受理を確認できませんでした')
+    }, 100)
+    while (active === s) {
+      const state = await api('call')
+      if (active !== s) return
+      if (state.id !== id || state.state === 'idle') { finish(s, '通話が終了しました'); return }
+      if (state.offer && !s.answering) {
+        s.answering = true
+        status('接続中')
+        answer(s, state.offer).catch(error => finish(s, error.message))
+      }
+      await delay(700)
+    }
+  } catch (error) { finish(s, '接続できませんでした（' + error.message + '）') }
+}
+
+callButton.onclick = start
+endButton.onclick = () => finish(active, '通話を終了しました')
+muteButton.onclick = () => {
+  const track = active.stream.getAudioTracks()[0]
+  track.enabled = !track.enabled
+  muteButton.setAttribute('aria-pressed', String(!track.enabled))
+}
+
+const directions = {left:{pan:-1,tilt:0},right:{pan:1,tilt:0},up:{pan:0,tilt:1},down:{pan:0,tilt:-1}}
+for (const button of neck.querySelectorAll('button')) {
+  const press = (owner, inputAtMs) => {
+    const s = active
+    if (!s || neck.disabled || s.held) return
+    report('control-press', { callId: s.id, direction: button.dataset.dir, inputAtMs })
+    s.held = owner
+    const send = () => command(s, 'neck', directions[button.dataset.dir])
+    send()
+    s.repeat = setInterval(send, 100)
+  }
+  button.onpointerdown = event => {
+    if (event.button !== 0) return
+    button.setPointerCapture(event.pointerId)
+    press(event.pointerId, event.timeStamp)
+  }
+  const lift = event => { if (active?.held === event.pointerId) release(active) }
+  button.onpointerup = button.onpointercancel = button.onlostpointercapture = lift
+  button.onkeydown = event => {
+    if ([' ', 'Enter'].includes(event.key)) { event.preventDefault(); press(button, event.timeStamp) }
+  }
+  button.onkeyup = event => {
+    if ([' ', 'Enter'].includes(event.key) && active?.held === button) release(active)
+  }
+  button.onblur = () => release(active)
+}
+window.addEventListener('blur', () => release(active))
+window.addEventListener('pagehide', () => { if (active) finish(active, '通話を終了しました') })
+document.addEventListener('visibilitychange', () => { if (document.hidden) release(active) })
+if (!token || !navigator.mediaDevices?.getUserMedia || !window.RTCPeerConnection) {
+  callButton.disabled = true
+  status(token ? 'マイクを使用できるHTTPS接続が必要です' : '登録済みの通話リンクを開いてください')
+}

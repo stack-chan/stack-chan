@@ -163,7 +163,7 @@ static void worker(void *ctx)
 	esp_capture_sink_handle_t probeSink = NULL;
 	int err = 0;
 	if (t->lease) { audio = t->lease->audio; provider = t->lease->provider; }
-	else err = liveAudioOpen(&audio, &provider);
+	else err = liveAudioOpen(&audio, &provider, false);
 	if (err) { t->failureStage = liveAudioStage(audio); goto done; }
 	if (t->captureOnly) {
 		/* Match the RTP drain priority when comparing capture throughput. */
@@ -310,7 +310,7 @@ void xs_live_audio_lease_open(xsMachine *the)
 	atomic_store(&lease->owners, 1);
 	xsTry {
 		initializeMedia(the);
-		if (liveAudioOpen(&lease->audio, &lease->provider)) xsUnknownError("Cannot open CoreS3 duplex audio");
+		if (liveAudioOpen(&lease->audio, &lease->provider, xsmcArgc && xsmcToBoolean(xsArg(0)))) xsUnknownError("Cannot open CoreS3 duplex audio");
 	}
 	xsCatch { releaseAudioLease(lease); xsThrow(xsException); }
 	xsmcSetHostData(xsThis, lease);

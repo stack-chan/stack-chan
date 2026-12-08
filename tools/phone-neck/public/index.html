@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>スタックチャンと通話</title>
+<link rel="stylesheet" href="phone.css">
+<main>
+  <h1>スタックチャンと通話</h1>
+  <p id="status" role="status">待機中</p>
+  <div class="actions">
+    <button id="call">通話</button>
+    <button id="mute" aria-pressed="false" disabled>ミュート</button>
+    <button id="end" disabled>終了</button>
+  </div>
+  <fieldset disabled id="neck">
+    <legend>首の操作</legend>
+    <button data-dir="up">上</button>
+    <button data-dir="left">左</button>
+    <button data-dir="right">右</button>
+    <button data-dir="down">下</button>
+  </fieldset>
+  <audio id="remote" autoplay playsinline></audio>
+</main>
+<script type="module" src="phone.js"></script>
+</html>

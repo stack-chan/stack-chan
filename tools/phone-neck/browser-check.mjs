@@ -1,0 +1,166 @@
+import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { access, mkdtemp, readFile, rm } from 'node:fs/promises'
+import http from 'node:http'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { setTimeout as sleep } from 'node:timers/promises'
+import { signaling } from './server.mjs'
+
+const candidates = [
+  process.env.CHROME_PATH,
+  process.env.PROGRAMFILES && join(process.env.PROGRAMFILES, 'Google/Chrome/Application/chrome.exe'),
+  process.env['PROGRAMFILES(X86)'] && join(process.env['PROGRAMFILES(X86)'], 'Microsoft/Edge/Application/msedge.exe'),
+  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+  '/usr/bin/google-chrome',
+  '/usr/bin/chromium',
+].filter(Boolean)
+let chrome
+for (const candidate of candidates) {
+  try {
+    await access(candidate)
+    chrome = candidate
+    break
+  } catch {}
+}
+if (!chrome) throw new Error('Set CHROME_PATH to a Chromium browser executable')
+
+const callerToken = 'c'.repeat(32)
+const deviceToken = 'd'.repeat(32)
+const server = http.createServer(signaling({ callerToken, deviceToken }))
+await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+const base = 'http://127.0.0.1:' + server.address().port
+const profile = await mkdtemp(join(tmpdir(), 'phone-neck-chromium-'))
+const processHandle = spawn(chrome, [
+  '--headless=new', '--disable-gpu', '--no-first-run', '--remote-debugging-port=0',
+  '--user-data-dir=' + profile, '--use-fake-device-for-media-stream',
+  '--use-fake-ui-for-media-stream', 'about:blank',
+], { windowsHide: true, stdio: 'ignore' })
+const exited = new Promise(resolve => processHandle.once('exit', resolve))
+const sockets = []
+
+async function until(label, read) {
+  const deadline = Date.now() + 15000
+  while (Date.now() < deadline) {
+    const value = await read()
+    if (value) return value
+    await sleep(80)
+  }
+  throw new Error('Timed out waiting for ' + label)
+}
+
+async function tab(cdp, url) {
+  const target = await (await fetch(cdp + '/json/new?' + encodeURIComponent(url), { method: 'PUT' })).json()
+  const ws = new WebSocket(target.webSocketDebuggerUrl)
+  sockets.push(ws)
+  await new Promise(resolve => { ws.onopen = resolve })
+  let id = 0
+  const pending = new Map()
+  ws.onmessage = event => {
+    const message = JSON.parse(event.data)
+    pending.get(message.id)?.(message)
+  }
+  return async expression => {
+    const current = ++id
+    const result = new Promise(resolve => pending.set(current, resolve))
+    ws.send(JSON.stringify({ id: current, method: 'Runtime.evaluate', params: {
+      expression, awaitPromise: true, returnByValue: true, userGesture: true,
+    } }))
+    const response = await result
+    pending.delete(current)
+    if (response.error || response.result.exceptionDetails) {
+      throw new Error(JSON.stringify(response.error || response.result.exceptionDetails))
+    }
+    return response.result.result.value
+  }
+}
+
+async function device(path, method = 'GET', body) {
+  const response = await fetch(base + '/api/' + path, {
+    method, headers: { authorization: 'Bearer ' + deviceToken }, body: body && JSON.stringify(body),
+  })
+  assert.equal(response.status, 200)
+  return response.json()
+}
+
+async function deviceOffer() {
+  const pc = window.peer = new RTCPeerConnection()
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+  pc.addTrack(stream.getAudioTracks()[0], stream)
+  const dc = window.channel = pc.createDataChannel('oai-events')
+  window.commands = []
+  window.acknowledge = true
+  dc.onmessage = event => {
+    const command = JSON.parse(event.data)
+    window.commands.push(command)
+    if (window.acknowledge) dc.send(JSON.stringify({ type: 'ack', callId: command.callId, seq: command.seq, applied: true, deviceTicks: performance.now() }))
+  }
+  await pc.setLocalDescription(await pc.createOffer())
+  while (pc.iceGatheringState !== 'complete') await new Promise(resolve => setTimeout(resolve, 20))
+  return pc.localDescription.sdp
+}
+
+let heartbeat
+try {
+  const port = await until('browser debugging port', async () => {
+    try { return (await readFile(join(profile, 'DevToolsActivePort'), 'utf8')).split('\n')[0] }
+    catch { return null }
+  })
+  const cdp = 'http://127.0.0.1:' + port
+  const phone = await tab(cdp, base + '/#token=' + callerToken)
+  const peer = await tab(cdp, base + '/')
+  await until('call button', () => phone("!!document.querySelector('#call') && !location.hash"))
+  await device('call')
+  heartbeat = setInterval(() => device('call').catch(() => {}), 700)
+
+  async function connect() {
+    await phone("document.querySelector('#call').click()")
+    const id = await until('ring', async () => (await device('call')).id)
+    await device('call/' + id + '/accept', 'POST')
+    const offer = await peer('(' + deviceOffer.toString() + ')()')
+    await device('call/' + id + '/offer', 'POST', { sdp: offer })
+    const answer = await until('answer', async () => (await device('call')).answer)
+    await peer('peer.setRemoteDescription({type:"answer",sdp:' + JSON.stringify(answer) + '})')
+    await until('neck controls', () => phone("!document.querySelector('#neck').disabled"))
+    return id
+  }
+
+  const first = await connect()
+  const key = type => phone("document.querySelector('[data-dir=up]').dispatchEvent(new KeyboardEvent('" + type + "',{key:'Enter'}))")
+  await key('keydown')
+  await until('repeated direction', () => peer('commands.length >= 2'))
+  await key('keyup')
+  await until('release', () => peer("commands.at(-1)?.type === 'stop'"))
+  const commands = await peer('commands')
+  assert.ok(commands.every((command, i) => command.seq === i + 1 && command.callId === first))
+  assert.ok(commands.slice(0, -1).every(command => command.pan === 0 && command.tilt === 1))
+  assert.equal(await phone("document.querySelector('#mute').click(); document.querySelector('#mute').getAttribute('aria-pressed')"), 'true')
+  await until('bidirectional audio RTP', () => peer(`(async () => {
+    const report = [...(await peer.getStats()).values()]
+    return report.some(row => row.type === 'inbound-rtp' && row.packetsReceived > 0)
+      && report.some(row => row.type === 'outbound-rtp' && row.packetsSent > 0)
+  })()`))
+  await phone("document.querySelector('#end').click()")
+  await until('hangup', async () => (await device('call')).state === 'idle')
+  await peer('peer.getSenders().forEach(sender => sender.track?.stop()); peer.close()')
+
+  const second = await connect()
+  assert.notEqual(first, second)
+  assert.equal(await peer('commands.length'), 0)
+  await peer('window.acknowledge = false')
+  await key('keydown')
+  await until('first unacknowledged command', () => peer('commands.length === 1'))
+  await peer("channel.send(" + JSON.stringify(JSON.stringify({ type: 'ack', callId: first, seq: 1 })) + ")")
+  await until('missing ACK timeout', async () => (await device('call')).state === 'idle')
+  assert.equal(await peer("commands.filter(command => command.type === 'neck').length"), 1)
+  assert.equal(await phone("document.querySelector('#neck').disabled"), true)
+  console.log('PASS Chromium fake microphones: duplex RTP, hold/release, mute UI, hangup, fresh session, stale ACK rejection and missing ACK timeout')
+} finally {
+  clearInterval(heartbeat)
+  for (const ws of sockets) ws.close()
+  processHandle.kill()
+  await exited
+  server.closeAllConnections()
+  server.close()
+  await rm(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+}

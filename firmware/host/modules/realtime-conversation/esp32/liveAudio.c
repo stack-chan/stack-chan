@@ -105,6 +105,7 @@ struct LiveAudio {
 
 	esp_ae_rate_cvt_handle_t resampler;
 	atomic_bool stopping, done, reading, muted;
+	bool fullDuplex;
 	atomic_uint playbackStop, quietBlocks;
 	atomic_uint volume, captured, rendered, underruns, overruns, sourceSamples;
 	atomic_uint requestedRate, requestedChannels, sourceFrameBytes;
@@ -153,7 +154,7 @@ static esp_capture_err_t sourceRead(esp_capture_audio_src_if_t *s, esp_capture_s
 		offset += xStreamBufferReceive(a->input, frame->data + offset, frame->size - offset, pdMS_TO_TICKS(50));
 	if (offset != frame->size) return ESP_CAPTURE_ERR_NOT_SUPPORTED;
 	if (atomic_load(&a->muted)
-		|| atomic_load(&a->outputIdleMs) < 500
+		|| (!a->fullDuplex && atomic_load(&a->outputIdleMs) < 500)
 	) memset(frame->data, 0, frame->size);
 	else liveAudioTransformCapture((int16_t *)frame->data, frame->size / 2);
 	atomic_fetch_add(&a->sourceSamples, frame->size / 2);
@@ -279,7 +280,7 @@ static void audioTask(void *ctx)
 			if (accumulated != a->chunk) continue;
 			memcpy(clean, mic, a->chunk * 2);
 			// Gate capture locally before any JavaScript or server mute ACK can run.
-			if (idle < 500) memset(clean, 0, a->chunk * 2);
+			if (!a->fullDuplex && idle < 500) memset(clean, 0, a->chunk * 2);
 			unsigned m = 0, r = 0, c = 0;
 			for (int j = 0; j < a->chunk; j++) { m += abs(mic[j]); r += abs(ref[j]); c += abs(clean[j]); }
 			atomic_store(&a->micLevel, m / a->chunk);
@@ -299,7 +300,7 @@ static void audioTask(void *ctx)
 	vTaskDelete(NULL);
 }
 
-int liveAudioOpen(LiveAudio **out, esp_webrtc_media_provider_t *provider)
+int liveAudioOpen(LiveAudio **out, esp_webrtc_media_provider_t *provider, bool fullDuplex)
 {
 	if (atomic_flag_test_and_set(&hardwareOwned)) return ESP_ERR_INVALID_STATE;
   atomic_store(&quiesceAudio, false);
@@ -310,6 +311,7 @@ int liveAudioOpen(LiveAudio **out, esp_webrtc_media_provider_t *provider)
 	LiveAudio *a = calloc(1, sizeof(*a));
 	if (!a) { atomic_flag_clear(&hardwareOwned); return ESP_ERR_NO_MEM; }
 	*out = a;
+	a->fullDuplex = fullDuplex;
 	atomic_store(&a->volume, 512);
 	a->source = (esp_capture_audio_src_if_t){.open = sourceOpen, .get_support_codecs = sourceCodecs,
 		.negotiate_caps = sourceNegotiate, .start = sourceStart, .read_frame = sourceRead,

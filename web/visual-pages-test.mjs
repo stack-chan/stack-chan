@@ -155,9 +155,13 @@ try {
   assert.equal(
     await selectedMediaPipeMod.getByRole('button', { name: 'シミュレーターで試す' }).count(),
     0,
-    'the CoreS3-only MediaPipe MOD must not offer simulator installation'
+    'the source-only MediaPipe MOD must not offer simulator installation'
   )
-  assert.equal(await selectedMediaPipeMod.getByRole('button', { name: '実機へ書き込む' }).count(), 1)
+  assert.equal(
+    await selectedMediaPipeMod.getByRole('button', { name: '実機へ書き込む' }).count(),
+    0,
+    'the source-only MediaPipe MOD must not offer device installation without a published archive'
+  )
 
   await page.goto(`${baseUrl}/mod-gallery/?mod=sample.stackchan-minigames`, {
     waitUntil: 'networkidle',
@@ -167,48 +171,8 @@ try {
   )
   await selectedMiniGames.waitFor()
   assert.equal(await selectedMiniGames.getByText('ミニアプリ', { exact: true }).count(), 1)
-  assert.equal(await selectedMiniGames.getByRole('button', { name: 'シミュレーターで試す' }).count(), 1)
-  assert.equal(await selectedMiniGames.getByRole('button', { name: '実機へ書き込む' }).count(), 1)
-  await selectedMiniGames.getByRole('button', { name: 'シミュレーターで試す' }).click()
-  await page.waitForURL(/\/simulator\/\?gallery=sample\.stackchan-minigames/)
-  await page
-    .getByRole('log')
-    .getByText('[MiniApp] loaded experimental archive definitions=2', { exact: false })
-    .waitFor({ timeout: 45_000 })
-  const miniGameScreen = page.locator('canvas[aria-hidden="true"]')
-  // The LCD canvas is hidden after Three.js maps it onto the model. Give the touch bridge stable test bounds.
-  await miniGameScreen.evaluate((canvas) => {
-    Object.assign(canvas.style, {
-      display: 'block',
-      position: 'fixed',
-      left: '0',
-      top: '0',
-      width: '320px',
-      height: '240px',
-      opacity: '0',
-      pointerEvents: 'none',
-    })
-  })
-  const screenBox = await miniGameScreen.boundingBox()
-  assert.ok(screenBox, 'the simulator canvas should have a visible bounding box')
-  const tapMiniGameScreen = async (x, y) => {
-    const clientX = screenBox.x + (x * screenBox.width) / 320
-    const clientY = screenBox.y + (y * screenBox.height) / 240
-    await miniGameScreen.dispatchEvent('mousedown', { clientX, clientY })
-    await miniGameScreen.dispatchEvent('mouseup', { clientX, clientY })
-  }
-  await tapMiniGameScreen(160, 120)
-  await page.waitForTimeout(100)
-  await tapMiniGameScreen(254, 22)
-  await page.waitForTimeout(200)
-  await tapMiniGameScreen(160, 74)
-  await page.waitForTimeout(300)
-  const catchTitleFrame = await miniGameScreen.evaluate((canvas) => canvas.toDataURL('image/png'))
-  await tapMiniGameScreen(160, 142)
-  await page.waitForTimeout(1_000)
-  const catchRunningFrame = await miniGameScreen.evaluate((canvas) => canvas.toDataURL('image/png'))
-  assert.notEqual(catchRunningFrame, catchTitleFrame, 'the center tap should start Stack-chan CATCH')
-  assert.equal(await page.getByRole('log').getByText('XS abort', { exact: false }).count(), 0)
+  assert.equal(await selectedMiniGames.getByRole('button', { name: 'シミュレーターで試す' }).count(), 0)
+  assert.equal(await selectedMiniGames.getByRole('button', { name: '実機へ書き込む' }).count(), 0)
 
   await page.goto(`${baseUrl}/mod-gallery/`, { waitUntil: 'networkidle' })
   const blockProjectLink = page.getByRole('link', { name: 'ブロックで開く' }).first()

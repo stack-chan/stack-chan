@@ -2,9 +2,9 @@ import assert from 'node:assert/strict'
 import { dirname, resolve } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import type { StackchanContext } from './capabilities.js'
 import { writeAliasPackage, writeAliasPackageSubpath } from '../modules/testing/node-alias-package.js'
 import { err, ok } from '../modules/util/result.js'
+import type { StackchanContext } from './capabilities.js'
 
 type ModKitModule = typeof import('./mod-kit.js')
 

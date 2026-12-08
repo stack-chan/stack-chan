@@ -1,4 +1,11 @@
-import type { AudioSink, AudioSource, MediaBudget, MediaRuntime, PcmFormat } from 'stackchan/voice/contracts'
+import type {
+  AudioSink,
+  AudioSource,
+  MediaBudget,
+  MediaRuntime,
+  PcmFormat,
+  PcmProducer,
+} from 'stackchan/voice/contracts'
 import { deferred, requireActive, voiceError } from 'stackchan/voice/scope'
 
 export type PcmConsumer = {
@@ -10,13 +17,8 @@ type Reader = PcmConsumer & {
 }
 type PcmReader = AudioSource & { attach(reader: Reader, replayMs?: number): { close(): void } }
 type PcmWriter = AudioSink & { write(bytes: Uint8Array): void | Promise<void> }
-export type PcmProducer = {
-  readonly output: AudioSource
-  offer(bytes: Uint8Array): void | Promise<void>
-  push(bytes: Uint8Array): Promise<void>
-  clearHistory(): void
-  end(error?: unknown): void
-}
+
+export type { PcmProducer } from 'stackchan/voice/contracts'
 
 export const mono = (sampleRate: number): PcmFormat => ({ encoding: 'pcm_s16le', sampleRate, channels: 1 })
 export function capacity(budget: MediaBudget, format: PcmFormat) {

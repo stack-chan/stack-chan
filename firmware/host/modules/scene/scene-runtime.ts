@@ -29,6 +29,7 @@ export type RuntimeScenePorts = {
 const SCENE_EFFECT_KEY = Symbol()
 const SCENE_HANDS_KEY = Symbol()
 const SCENE_OBJECT_KEY = Symbol()
+const SCENE_LAYER_KEYS = [SCENE_EFFECT_KEY, SCENE_HANDS_KEY, SCENE_OBJECT_KEY]
 const EMPTY_HANDS: HandPairState = {}
 const MIN_NECK_TRANSITION_SECONDS = 0.15
 
@@ -123,7 +124,7 @@ function acquireNeck(withTemporaryTorque: RuntimeScenePorts['withTemporaryTorque
       },
       (error) => {
         if (!ready) reject(error instanceof MotionBusy ? new SceneOutputBusy() : sceneMotionError(error))
-        else if (error == null || (finish === undefined && error instanceof MotionTorqueCanceled)) resolveClosed()
+        else if (error == null || error instanceof MotionTorqueCanceled) resolveClosed()
         else rejectClosed(error)
       },
     )
@@ -151,12 +152,18 @@ function present(ports: RuntimeScenePorts, useExpression: boolean): SceneOutputL
     return ownedNeck?.close()
   }
   return {
-    async present(frame, positionMs, assertOpen) {
+    assertCurrent() {
+      neck?.assertCurrent()
+    },
+    async present(frame, positionMs, assertOpen, isPlaybackExpired) {
       if (frame.neck) {
-        if (!neck) neck = await acquireNeck(ports.withTemporaryTorque)
-        assertOpen()
-        neck.assertCurrent()
+        if (!neck) {
+          neck = await acquireNeck(ports.withTemporaryTorque)
+          assertOpen()
+          neck.assertCurrent()
+        }
         if (frame.neck.yaw !== position?.yaw || frame.neck.pitch !== position?.pitch) {
+          if (isPlaybackExpired()) return
           await neck.move(frame.neck)
           lastMoveAckAt = Time.ticks
           assertOpen()
@@ -167,30 +174,35 @@ function present(ports: RuntimeScenePorts, useExpression: boolean): SceneOutputL
         assertOpen()
       }
       const nextEffect = frame.effect ?? undefined
-      if (nextEffect !== effectKey) {
-        if (effect) overlay.removeEffect(effect)
-        effect = undefined
-        if (nextEffect) {
-          effect = new Emoticon({ key: nextEffect, sceneTime: true })
-          overlay.addEffect(effect, SCENE_EFFECT_KEY)
+      if (nextEffect !== effectKey || (frame.hands && !hands) || (frame.object && !object)) {
+        const previousLayers = [effect, hands, object]
+        let nextEffectLayer = effect
+        if (nextEffect !== effectKey)
+          nextEffectLayer = nextEffect ? new Emoticon({ key: nextEffect, sceneTime: true }) : undefined
+        const nextHands = hands ?? (frame.hands ? new Hands() : undefined)
+        const nextObject = object ?? (frame.object ? new SceneObjectPort() : undefined)
+        const layers = [nextEffectLayer, nextHands, nextObject]
+        const firstChange = layers.findIndex((layer, index) => layer !== previousLayers[index])
+        for (let index = firstChange; index < layers.length; index++) {
+          const previous = previousLayers[index]
+          if (previous) overlay.removeEffect(previous)
         }
+        effect = nextEffectLayer
+        hands = nextHands
+        object = nextObject
         effectKey = nextEffect
+        for (let index = firstChange; index < layers.length; index++) {
+          const layer = layers[index]
+          if (layer) overlay.addEffect(layer, SCENE_LAYER_KEYS[index])
+        }
       }
       if (effect) effect.delegate('onSceneTime', positionMs - frame.effectStartedMs)
       if (frame.hands !== lastHands) {
         lastHands = frame.hands
-        if (frame.hands && !hands) {
-          hands = new Hands()
-          overlay.addEffect(hands, SCENE_HANDS_KEY)
-        }
         hands?.delegate('onHandPoseChanged', frame.hands ?? EMPTY_HANDS)
       }
       if (frame.object !== lastObject) {
         lastObject = frame.object
-        if (frame.object && !object) {
-          object = new SceneObjectPort()
-          overlay.addEffect(object, SCENE_OBJECT_KEY)
-        }
         object?.delegate('onSceneObject', frame.object ?? undefined)
       }
       const nextExpression = frame.expression ?? undefined

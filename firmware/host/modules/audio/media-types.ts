@@ -1,5 +1,5 @@
-import type { AsyncResult } from '../util/result.js'
 import type { ModOperationError } from '../util/mod-operation-error.js'
+import type { AsyncResult } from '../util/result.js'
 import type { Scope } from '../voice/contracts.js'
 
 export type MediaState = WebRadioState | 'ended' | 'paused'

@@ -4,10 +4,9 @@ import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 import type { BorrowedAudioBuffer } from '../../modules/audio/audio-buffer.js'
+import type { FiniteMediaSource, LiveMediaSource, MediaOpenOptions } from '../../modules/audio/media-types.js'
 import type { SpeechPlayback } from '../../modules/audio/speech-playback-types.js'
 import { writeAliasPackage, writeAliasPackageSubpath } from '../../modules/testing/node-alias-package.js'
-
-import type { MediaOpenOptions, LiveMediaSource, FiniteMediaSource } from '../../modules/audio/media-types.js'
 import type { Result } from '../../modules/util/result.js'
 
 function unwrap<T>(result: Result<T, unknown>) {
@@ -133,7 +132,7 @@ test('exclusive native audio blocks host playback/recording until its idempotent
   assert.equal((await runtime.sing('a')).success, false)
   await assert.rejects(runtime.record(), /audio busy/)
   await assert.rejects(runtime.tone(440, 20), /audio busy/)
-  assert.equal(await runtime.playAudio(new ArrayBuffer(2) as BorrowedAudioBuffer), false)
+  await assert.rejects(runtime.playAudio(new ArrayBuffer(2) as BorrowedAudioBuffer), /audio busy/)
   await expectAudioError(runtime.webRadio?.open({ url: 'https://example.test/' }), 'audio-busy')
   assert.equal(played, 0)
   release()
@@ -936,7 +935,7 @@ test('runtime shutdown waits for the utterance and reports its teardown error', 
   assert.throws(() => runtime.acquireExclusive(), /audio busy/)
   await assert.rejects(runtime.record(), /audio busy/)
   await assert.rejects(runtime.tone(440, 20), /audio busy/)
-  assert.equal(await runtime.playAudio(new ArrayBuffer(2) as BorrowedAudioBuffer), false)
+  await assert.rejects(runtime.playAudio(new ArrayBuffer(2) as BorrowedAudioBuffer), /audio busy/)
   await expectAudioError(runtime.webRadio?.open({ url: 'https://example.test/live' }), 'audio-busy')
   const closing = runtime.close()
   await closingUtterance

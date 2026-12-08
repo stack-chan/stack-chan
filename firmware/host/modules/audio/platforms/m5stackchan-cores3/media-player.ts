@@ -1,16 +1,5 @@
 import type { HTTPClientProvider } from 'embedded:network/http/client'
 import MP3Streamer from 'buffered-mp3streamer'
-import type {
-  DeviceFiniteMediaSession,
-  FiniteMediaSource,
-  LiveMediaSource,
-  MediaCapability,
-  MediaOpenOptions,
-  MediaProgress,
-  DeviceMediaSession,
-  MediaStartOptions,
-  MediaState,
-} from '../../media-types.js'
 import type { CBRSeekInfo } from 'mp3streamer'
 import type { Speaker } from 'stackchan/voice/contracts'
 import { mono } from 'stackchan/voice/media'
@@ -19,6 +8,17 @@ import Timer from 'timer'
 import { URL } from 'url'
 import { MAX_MEDIA_VOLUME } from 'volume-model'
 import WebRadioAudioOut from 'web-radio-audio-out'
+import type {
+  DeviceFiniteMediaSession,
+  DeviceMediaSession,
+  FiniteMediaSource,
+  LiveMediaSource,
+  MediaCapability,
+  MediaOpenOptions,
+  MediaProgress,
+  MediaStartOptions,
+  MediaState,
+} from '../../media-types.js'
 
 type NetworkTransport = HTTPClientProvider
 type Session = { audio: WebRadioAudioOut; streamer?: MP3Streamer }

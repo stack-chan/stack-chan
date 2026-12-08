@@ -35,7 +35,9 @@ test('non-resource lookalikes, truncated atoms, invalid values and duplicate res
   const misleading = atom('XS_A', atom('CODE', Buffer.from(MOD_HOST_API_RESOURCE)), atom('RSRC'))
   assert.deepEqual(archiveModHostApiVersion(misleading), { status: 'legacy' })
   for (const invalid of [
-    archive(...resource('05')), archive(...resource('5\n')), archive(...resource('5'), ...resource('5')),
+    archive(...resource('05')),
+    archive(...resource('5\n')),
+    archive(...resource('5'), ...resource('5')),
     archive(...resource('5')).subarray(0, -1),
   ]) {
     assert.deepEqual(archiveModHostApiVersion(invalid), { status: 'invalid' })

@@ -1,3 +1,6 @@
+import type { CloseHandler } from 'owned-resources'
+import { createVoiceScope, deferred } from 'stackchan/voice/scope'
+import { type AsyncResult, err, ok, type Result } from 'stackchan-result'
 import type {
   AudioCapability,
   ConversationCapability,
@@ -7,9 +10,6 @@ import type {
   PreparedConversation,
   StackchanContext,
 } from './capabilities.js'
-import type { CloseHandler } from 'owned-resources'
-import { createVoiceScope, deferred } from 'stackchan/voice/scope'
-import { type AsyncResult, err, ok, type Result } from 'stackchan-result'
 
 type LifecycleStateEntry = {
   rollback(): boolean
@@ -19,7 +19,8 @@ type LifecycleStateEntry = {
 let lifecycleState: WeakMap<LifecycleCapability, LifecycleStateEntry> | undefined
 
 function getLifecycleState(): WeakMap<LifecycleCapability, LifecycleStateEntry> {
-  return (lifecycleState ??= new WeakMap())
+  if (!lifecycleState) lifecycleState = new WeakMap()
+  return lifecycleState
 }
 
 export function rollbackContext(lifecycle: LifecycleCapability): boolean {
@@ -182,7 +183,7 @@ export function createScopedContext(base: StackchanContext, siblings?: Lifecycle
     const close = handle.close.bind(handle) as Handle['close']
     let closing: Promise<CloseResult> | undefined
     let released = false
-    let completed: CloseResult | Promise<CloseResult> = undefined
+    let completed: CloseResult | Promise<CloseResult>
     const detach = register(() => {
       if (released) return
       const outcome = handle.close()
@@ -205,9 +206,11 @@ export function createScopedContext(base: StackchanContext, siblings?: Lifecycle
         closing = result.then(complete).finally(() => {
           closing = undefined
         })
-        return (completed = closing)
+        completed = closing
+        return completed
       }
-      return (completed = complete(result))
+      completed = complete(result)
+      return completed
     }) as Handle['close']
     return handle
   }

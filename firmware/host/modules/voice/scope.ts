@@ -1,4 +1,4 @@
-import type { VoiceSignal } from 'stackchan/voice/contracts'
+import type { VoiceScope, VoiceSignal } from 'stackchan/voice/contracts'
 
 export function voiceError(code: string, message = code) {
   return Object.assign(new Error(message), { code })
@@ -8,7 +8,7 @@ export function requireActive(signal: VoiceSignal) {
   if (signal.aborted) throw signal.reason ?? voiceError('cancelled')
 }
 
-export function createVoiceScope(parent?: VoiceSignal) {
+export function createVoiceScope(parent?: VoiceSignal): VoiceScope {
   const listeners = new Set<() => void>()
   let aborted = false
   let reason: unknown

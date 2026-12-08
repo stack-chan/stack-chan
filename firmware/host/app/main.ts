@@ -19,8 +19,8 @@ import {
   STACKCHAN_HOST_API_VERSION,
 } from 'mod-host-api'
 import Modules from 'modules'
-import { StackchanRuntimeInput, type RuntimeInputConstructorParam } from 'runtime-input'
 import { createRealtimeQoS, type RealtimeQoSAdapter, type RealtimeQoSPort } from 'realtime-qos'
+import { type RuntimeInputConstructorParam, StackchanRuntimeInput } from 'runtime-input'
 import {
   type StartupPhase,
   showStartupError,

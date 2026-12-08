@@ -1,4 +1,14 @@
 import type { BorrowedAudioBuffer, OwnedAudioBuffer } from 'audio-buffer'
+import { isNormalizedGain } from 'domain-values'
+import type Microphone from 'microphone'
+import type Speaker from 'speaker'
+import type { SpeakerSpeechPlayback, SpeechPlayback, UtterancePlayback } from 'speech-playback-types'
+import { AudioArbiter, AudioArbiterState, type AudioRole } from 'stackchan/voice/audio-arbiter'
+import type { AudioLevel, Speaker as VoiceSpeaker } from 'stackchan/voice/contracts'
+import { createVoiceScope } from 'stackchan/voice/scope'
+import { type AsyncResult, err, ok } from 'stackchan-result'
+import { type Maybe, noop, waitForCompletion } from 'stackchan-util'
+import { DEFAULT_VOLUME, MAX_MEDIA_VOLUME } from 'volume-model'
 import type {
   FiniteMediaSession,
   FiniteMediaSource,
@@ -14,16 +24,6 @@ import type {
   WebRadioState,
 } from '../modules/audio/media-types.js'
 import type { ModOperationError } from '../modules/util/mod-operation-error.js'
-import { isNormalizedGain } from 'domain-values'
-import type Microphone from 'microphone'
-import type Speaker from 'speaker'
-import type { SpeakerSpeechPlayback, SpeechPlayback, UtterancePlayback } from 'speech-playback-types'
-import { AudioArbiter, AudioArbiterState, type AudioRole } from 'stackchan/voice/audio-arbiter'
-import type { AudioLevel, Speaker as VoiceSpeaker } from 'stackchan/voice/contracts'
-import { createVoiceScope } from 'stackchan/voice/scope'
-import { type AsyncResult, err, ok } from 'stackchan-result'
-import { type Maybe, noop, waitForCompletion } from 'stackchan-util'
-import { DEFAULT_VOLUME, MAX_MEDIA_VOLUME } from 'volume-model'
 
 function operationError(code: ModOperationError['code'], message: string) {
   return err<ModOperationError>({ code, message })
@@ -491,7 +491,7 @@ export class StackchanRuntimeAudio {
   }
 
   async playAudio(buffer: BorrowedAudioBuffer): Promise<boolean> {
-    if (this.#unavailable) return false
+    if (this.#unavailable) throw new Error('audio busy')
     if (!this.#speaker) return false
     this.#activeOperations += 1
     try {

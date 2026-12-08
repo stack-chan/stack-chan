@@ -13,18 +13,21 @@ import type {
 } from '../contracts.js'
 
 const local = dirname(dirname(fileURLToPath(import.meta.url)))
+writeAliasPackage(local, 'timer', resolve(local, '../testing/fakes/timer.js'), { hasDefaultExport: true })
 writeAliasPackage(local, 'domain-values', resolve(local, '../util/domain-values.js'))
 writeAliasPackageSubpath(local, 'stackchan', 'voice/scope', resolve(local, 'scope.js'))
 const { createConversationPipeline } = await import('../pipeline.js')
 const { deferred } = await import('../scope.js')
+const { default: timer } = await import('../../testing/fakes/timer.js')
 
-function fixture(onEvent?: (event: ConversationEvent) => void) {
+function fixture(onEvent?: (event: ConversationEvent) => void, onClosed?: () => void) {
   const calls: string[] = []
   const events: ConversationEvent[] = []
   let onLevel: ((level: AudioLevel) => void) | undefined
   let inputWait: Promise<void> | undefined
   let openWait: Promise<void> | undefined
   let closeError: Error | undefined
+  let closeWait: Promise<void> | undefined
   let signal: VoiceSignal
   const lease = {
     input: {},
@@ -81,21 +84,26 @@ function fixture(onEvent?: (event: ConversationEvent) => void) {
         },
         async close() {
           calls.push('close')
+          await closeWait
           if (closeError) throw closeError
           return { reason: 'aborted', remoteFinalization: 'unknown' }
         },
       }
     },
   }
-  const pipeline = createConversationPipeline({
-    microphone: { id: 'mic', runtime },
-    speaker: { id: 'speaker', runtime },
-    conversation,
-    onEvent(event) {
-      events.push(event)
-      onEvent?.(event)
+  const pipeline = createConversationPipeline(
+    {
+      microphone: { id: 'mic', runtime },
+      speaker: { id: 'speaker', runtime },
+      conversation,
+      shutdownTimeoutMs: 5,
+      onEvent(event) {
+        events.push(event)
+        onEvent?.(event)
+      },
     },
-  })
+    onClosed,
+  )
   return {
     pipeline,
     calls,
@@ -108,6 +116,9 @@ function fixture(onEvent?: (event: ConversationEvent) => void) {
     },
     waitOpen(value: Promise<void>) {
       openWait = value
+    },
+    waitClose(value: Promise<void>) {
+      closeWait = value
     },
     failClose(value: Error) {
       closeError = value
@@ -191,6 +202,25 @@ test('a failed session close quarantines its audio lease and repeated close keep
   await assert.rejects(pipeline.close(), failure)
   assert.ok(!calls.includes('release'))
   assert.equal(calls.filter((value) => value === 'close').length, 1)
+})
+
+test('late cleanup releases the lease before notifying the owner exactly once', async () => {
+  const stopping = deferred<void>()
+  const { pipeline, calls, waitClose } = fixture(undefined, () => {
+    calls.push('closed')
+  })
+  waitClose(stopping.promise)
+  await pipeline.start()
+  const closing = pipeline.close()
+  timer.advance(5)
+  await assert.rejects(closing, { code: 'deadline_exceeded' })
+  assert.equal(calls.at(-1), 'close')
+
+  stopping.resolve()
+  await tick()
+  assert.deepEqual(calls.slice(-3), ['close', 'release', 'closed'])
+  await pipeline.close()
+  assert.equal(calls.filter((call) => call === 'closed').length, 1)
 })
 
 test('close cancels startup while the initial microphone command is pending', async () => {

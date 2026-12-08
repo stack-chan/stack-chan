@@ -4,8 +4,8 @@ import { describe, it } from 'node:test'
 
 import { STACKCHAN_HOST_API_VERSION } from '../../firmware/host/app/mod-host-api.js'
 import { profileFor } from '../editor/capabilities.mjs'
-import { checkModHostApi } from '../editor/mod-host-api.mjs'
 import { xsArchiveVersion } from '../editor/mod-builder.mjs'
+import { checkModHostApi } from '../editor/mod-host-api.mjs'
 import { isXsVersionCompatible } from '../editor/xs-compatibility.mjs'
 
 describe('simulator MOD sample', () => {

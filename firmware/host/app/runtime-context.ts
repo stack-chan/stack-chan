@@ -2,10 +2,10 @@ import type { BorrowedAudioBuffer, OwnedAudioBuffer } from 'audio-buffer'
 import type {
   AudioCapability,
   ConnectivityCapability,
-  HostConnectivity,
   ConversationCapability,
   ConversationCreateOptions,
   FaceCapability,
+  HostConnectivity,
   I18nCapability,
   InputCapability,
   LifecycleCapability,
@@ -20,15 +20,10 @@ import type {
   StackchanContext,
 } from 'capabilities'
 import { closeContextChildren, contextLog, createContextLifecycle, createScopedContext } from 'context-scope'
-import type { HttpServerService } from '../../typings/mod-http.js'
-import type { openModConversation } from 'mod-conversation'
-import type { Conversation, Microphone, Speaker } from 'stackchan/voice/contracts'
-import type { TranscriptDecisionTrigger } from 'stackchan/voice/live-options'
-import { createVoiceScope, deferred } from 'stackchan/voice/scope'
-import { createPcmSink, createPcmSource } from 'stackchan/voice/media'
 import type { Emotion, FaceEyeKey, FaceThemeKey } from 'face-state'
 import { LocalPeerError, type LocalPeerSession } from 'local-peer-types'
 import { createI18nCapability } from 'localization'
+import type { openModConversation } from 'mod-conversation'
 import Modules from 'modules'
 import { MotionController, type MotionControllerConstructorParam, MotionTorqueCanceled } from 'motion-controller'
 import { OwnedResources } from 'owned-resources'
@@ -41,9 +36,14 @@ import { StackchanRuntimeUI } from 'runtime-ui'
 import type { createRuntimeScene } from 'scene-runtime'
 import { type ScreenChangeListener, ScreenKind } from 'screen-coordinator'
 import type { SceneFactory } from 'stackchan/scene'
+import type { Conversation, InputItem, Microphone, Speaker } from 'stackchan/voice/contracts'
+import type { LiveOptions, TranscriptDecisionTrigger } from 'stackchan/voice/live-options'
+import { createPcmSink, createPcmSource } from 'stackchan/voice/media'
+import { createVoiceScope, deferred } from 'stackchan/voice/scope'
 import { type AsyncResult, err, fromMaybe, fromPromise, ok, type Result } from 'stackchan-result'
 import { type Maybe, type Pose, type Vector3, waitForCompletion } from 'stackchan-util'
 import Timer from 'timer'
+import type { HttpServerService } from '../../typings/mod-http.js'
 
 const INTERVAL_FACE = 1000 / 30
 
@@ -51,24 +51,33 @@ const contextClosed = () => err<ModOperationError>({ code: 'context-closed', mes
 
 function errorMessage(cause: unknown, fallback: string): string {
   try {
-    return cause == null ? fallback : String(cause)
+    if (cause == null) return fallback
+    if (cause instanceof Error) {
+      const message = cause.message
+      return typeof message === 'string' && message.length > 0 ? message : fallback
+    }
+    return String(cause)
   } catch {
     return fallback
   }
 }
 
-const audioError = (cause: unknown): ModOperationError => ({
-  code:
-    cause === 'audio busy' || (cause instanceof Error && cause.message === 'audio busy')
-      ? 'audio-busy'
-      : 'audio-failed',
-  message: errorMessage(cause, 'audio operation failed'),
-})
-function attempt<T>(operation: () => T, code: ModOperationError['code']): Result<T, ModOperationError> {
+const audioError = (cause: unknown): ModOperationError => {
+  const message = errorMessage(cause, 'audio operation failed')
+  return {
+    code: message === 'audio busy' ? 'audio-busy' : 'audio-failed',
+    message,
+  }
+}
+function attempt<T>(
+  operation: () => T,
+  code: ModOperationError['code'],
+  fallback = code === 'conversation-failed' ? 'conversation operation failed' : code,
+): Result<T, ModOperationError> {
   try {
     return ok(operation())
   } catch (cause) {
-    return err({ code, message: errorMessage(cause, code) })
+    return err({ code, message: errorMessage(cause, fallback) })
   }
 }
 
@@ -120,14 +129,28 @@ function bindProviderAccessors(descriptor: PropertyDescriptor, provider: object)
   if (set) descriptor.set = (value: unknown) => set.call(provider, value)
 }
 
-const LIVE_CALLBACK_KEYS = new Set<PropertyKey>([
+const liveCallbackKeys = [
   'onToolResult',
   'onStateChanged',
   'onTranscript',
   'onDecisionEvent',
   'onEvent',
   'onError',
-])
+] as const satisfies readonly (keyof LiveOptions)[]
+
+const LIVE_CALLBACK_KEYS = new Set<PropertyKey>(liveCallbackKeys)
+
+const LIVE_OPTION_KEYS = new Set<PropertyKey>([
+  'apiKey',
+  'signaling',
+  'delegation',
+  'model',
+  'voice',
+  'instructions',
+  'triggers',
+  'toolTimeout',
+  ...liveCallbackKeys,
+] satisfies (keyof LiveOptions)[])
 
 function snapshotConversationProvider<Provider>(provider: Provider, snapshotLiveFields: boolean): Provider {
   if (provider === null || (typeof provider !== 'object' && typeof provider !== 'function')) return provider
@@ -146,10 +169,11 @@ function snapshotConversationProvider<Provider>(provider: Provider, snapshotLive
       if (key === 'constructor' || seenKeys.has(key)) continue
       seenKeys.add(key)
       const descriptor = Object.getOwnPropertyDescriptor(ancestor, key)
-      if (descriptor?.get || descriptor?.set) {
+      if (!descriptor) continue
+      if (snapshotLiveFields && LIVE_OPTION_KEYS.has(key)) descriptor.enumerable = true
+      if (descriptor.get || descriptor.set) {
         bindProviderAccessors(descriptor, provider)
-        Object.defineProperty(snapshot, key, descriptor)
-      } else if (descriptor) {
+      } else {
         if (snapshotLiveFields && LIVE_CALLBACK_KEYS.has(key) && typeof descriptor.value === 'function') {
           descriptor.value = descriptor.value.bind(provider)
         }
@@ -157,13 +181,14 @@ function snapshotConversationProvider<Provider>(provider: Provider, snapshotLive
         if (snapshotLiveFields && key === 'triggers' && Array.isArray(descriptor.value)) {
           descriptor.value = snapshotTriggers(descriptor.value)
         }
-        Object.defineProperty(snapshot, key, descriptor)
       }
+      Object.defineProperty(snapshot, key, descriptor)
     }
   }
 
   for (const key of ownKeys) {
     const descriptor = Reflect.get(descriptors, key)
+    if (snapshotLiveFields && LIVE_OPTION_KEYS.has(key)) descriptor.enumerable = true
     bindProviderAccessors(descriptor, provider)
     if (snapshotLiveFields && LIVE_CALLBACK_KEYS.has(key) && typeof descriptor.value === 'function') {
       descriptor.value = descriptor.value.bind(provider)
@@ -176,6 +201,53 @@ function snapshotConversationProvider<Provider>(provider: Provider, snapshotLive
     if (Array.isArray(triggers?.value)) triggers.value = snapshotTriggers(triggers.value)
   }
   return Object.defineProperties(snapshot, descriptors)
+}
+
+function snapshotProviderValue(value: unknown, seen: Map<object, unknown>): unknown {
+  if (value === null || typeof value !== 'object') return value
+  if (seen.has(value)) return seen.get(value)
+  if (value instanceof ArrayBuffer || ArrayBuffer.isView(value)) {
+    let copy: ArrayBuffer | ArrayBufferView
+    if (value instanceof ArrayBuffer) {
+      copy = value.slice(0)
+    } else {
+      const bytes = new Uint8Array(value.byteLength)
+      bytes.set(new Uint8Array(value.buffer, value.byteOffset, value.byteLength))
+      const View = value.constructor as new (buffer: ArrayBuffer) => ArrayBufferView
+      copy = new View(bytes.buffer)
+    }
+    seen.set(value, copy)
+    return copy
+  }
+  const prototype = Object.getPrototypeOf(value)
+  if (!Array.isArray(value) && prototype !== Object.prototype && prototype !== null) return value
+  const copy = Array.isArray(value) ? new Array(value.length) : Object.create(prototype)
+  seen.set(value, copy)
+  for (const [key, entry] of Object.entries(value)) {
+    Object.defineProperty(copy, key, {
+      value: snapshotProviderValue(entry, seen),
+      enumerable: true,
+      configurable: true,
+      writable: true,
+    })
+  }
+  return copy
+}
+
+function snapshotHistory(history: readonly InputItem[]): InputItem[] {
+  return history.map((item) => {
+    if (item.type === 'provider_item') return { ...item, value: snapshotProviderValue(item.value, new Map()) }
+    if (item.type !== 'message') return { ...item }
+    if (item.role === 'assistant') return { ...item, content: item.content.map((part) => ({ ...part })) }
+    return {
+      ...item,
+      content: item.content.map((part) =>
+        part.type === 'input_image' && 'image' in part
+          ? { ...part, image: { ...part.image, data: new Uint8Array(part.image.data) } }
+          : { ...part },
+      ),
+    }
+  })
 }
 
 async function speechResult(operation: Promise<Maybe<string>>): Promise<Result<string, ModOperationError>> {
@@ -231,6 +303,7 @@ export class StackchanRuntimeContext implements StackchanContext {
   #lightingCapability: LightingCapability
   #lightingRuntime: StackchanRuntimeLighting
   #httpListeners = new Set<() => void>()
+  #pendingConversationClosers = new Set<() => Promise<void>>()
   #conversationClosers = new Set<() => Promise<void>>()
   #localPeerSessions = new Set<LocalPeerSession>()
   #motionCapability: MotionCapability
@@ -311,7 +384,14 @@ export class StackchanRuntimeContext implements StackchanContext {
         this.#sceneRuntime = create({
           getOverlayPort: () => this.#uiRuntime.ui,
           openSceneExpression: () => this.#uiRuntime.openSceneExpression(),
-          withTemporaryTorque: (move, done) => this.#motionController.withTemporaryTorque(move, done),
+          withTemporaryTorque: (move, done) => {
+            const acquire = () => {
+              if (this.#closed) done(new MotionTorqueCanceled())
+              else if (this.#torquePending) void this.#torquePending.then(acquire, done)
+              else this.#motionController.withTemporaryTorque(move, done)
+            }
+            acquire()
+          },
         })
       }
       return this.#sceneRuntime.create(source)
@@ -712,7 +792,17 @@ export class StackchanRuntimeContext implements StackchanContext {
                         applied(err(motionError(cause)))
                       }
                     }),
-                ).then((result) => finish(result.ok === true ? undefined : new Error(result.error.message)), fail)
+                )
+                  .then((result) => {
+                    if (result?.ok === true && 'value' in result) {
+                      finish()
+                    } else if (result?.ok === false && typeof result.error?.message === 'string') {
+                      finish(new Error(result.error.message))
+                    } else {
+                      fail(new Error('Temporary motion callback must return a Result'))
+                    }
+                  })
+                  .catch(fail)
               } catch (cause) {
                 fail(cause)
               }
@@ -807,13 +897,16 @@ export class StackchanRuntimeContext implements StackchanContext {
   }
 
   private createLifecycleCapability(): LifecycleCapability {
+    let motionClosed: Promise<void>
     const { lifecycle } = createContextLifecycle(() => closeContextChildren(this.#children))
     lifecycle.signal.addEventListener('abort', () => {
       this.#closed = true
       this.#motionController.cancelTorqueRestore()
       this.#cameraRuntime.cancelPendingStart()
+      motionClosed = waitForCompletion((done) => this.#motionController.close(done))
+      void motionClosed.catch(() => {})
     })
-    lifecycle.onClose(() => this.#close())
+    lifecycle.onClose(() => this.#close(motionClosed))
     return lifecycle
   }
 
@@ -868,6 +961,7 @@ export class StackchanRuntimeContext implements StackchanContext {
         this.#conversationClosers,
         () => this.#closed || signal?.aborted === true,
         signal,
+        this.#pendingConversationClosers,
       )
       if (this.#closed || signal?.aborted) {
         if (opened.ok) await opened.value.close({ mode: 'abort' }).catch(() => {})
@@ -886,12 +980,15 @@ export class StackchanRuntimeContext implements StackchanContext {
         if (options === null || typeof options !== 'object') {
           throw new TypeError('Conversation options must be an object')
         }
-        const { provider, mediaBudget, ...session } = options
+        const { provider, mediaBudget, microphoneMuted, history, onEvent, shutdownTimeoutMs } = options
         if (mediaBudget != null && typeof mediaBudget !== 'object') {
           throw new TypeError('Conversation media budget must be an object')
         }
         const configuration = {
-          ...session,
+          microphoneMuted,
+          shutdownTimeoutMs,
+          history: history === undefined ? undefined : snapshotHistory(history),
+          onEvent: onEvent?.bind(options),
           provider: snapshotConversationProvider(provider, snapshotLiveFields),
           mediaBudget:
             mediaBudget == null
@@ -964,8 +1061,7 @@ export class StackchanRuntimeContext implements StackchanContext {
           if (!Modules.has('http-server-service'))
             return err({ code: 'unsupported', message: 'HTTP server is not supported' })
           return attempt(() => {
-            const { routes, ...options } = configuration
-            const { port, maxRequestBodyBytes, onNotFound } = options
+            const { routes, port, maxRequestBodyBytes, onNotFound } = configuration
             if (port !== undefined && (!Number.isInteger(port) || port < 0 || port > 65535)) {
               throw new RangeError('port must be an integer from 0 to 65535')
             }
@@ -981,16 +1077,12 @@ export class StackchanRuntimeContext implements StackchanContext {
             const methods = { GET: 'get', POST: 'post', PUT: 'put', PATCH: 'patch', DELETE: 'delete' } as const
             const seen = new Set<string>()
             const registered = routes.map(({ method, path, handle }) => {
-              if (
-                typeof method !== 'string' ||
-                typeof path !== 'string' ||
-                !Object.prototype.hasOwnProperty.call(methods, method)
-              ) {
+              if (typeof method !== 'string' || typeof path !== 'string' || !Object.hasOwn(methods, method)) {
                 throw new TypeError('Invalid HTTP route method or path')
               }
-              const key = method + ' ' + path
+              const key = `${method} ${path}`
               if (!path.startsWith('/') || typeof handle !== 'function' || seen.has(key))
-                throw new TypeError('Invalid or duplicate HTTP route: ' + key)
+                throw new TypeError(`Invalid or duplicate HTTP route: ${key}`)
               seen.add(key)
               return { serverMethod: methods[method], path, handle }
             })
@@ -1002,7 +1094,7 @@ export class StackchanRuntimeContext implements StackchanContext {
                     HttpServerService: typeof HttpServerService
                   }
                   if (context.#closed) throw new Error('Stack-chan context is closed')
-                  const server = new Server(options)
+                  const server = new Server({ port, maxRequestBodyBytes, onNotFound })
                   const release = () => {
                     if (!context.#httpListeners.has(release)) return
                     server.close()
@@ -1171,7 +1263,7 @@ export class StackchanRuntimeContext implements StackchanContext {
     if (this.#updateFaceHandler !== undefined) Timer.schedule(this.#updateFaceHandler, INTERVAL_FACE, INTERVAL_FACE)
   }
 
-  async #close(): Promise<void> {
+  async #close(motionClosed: Promise<void>): Promise<void> {
     this.#unsubscribeScreenChange?.()
     this.#unsubscribeScreenChange = undefined
     if (this.#updateFaceHandler) {
@@ -1185,6 +1277,15 @@ export class StackchanRuntimeContext implements StackchanContext {
       closeError = error
       hasCloseError = true
     }
+    const pendingConversations = Promise.all(
+      Array.from(this.#pendingConversationClosers, async (close) => {
+        try {
+          await close()
+        } catch (error) {
+          rememberCloseError(error)
+        }
+      }),
+    )
     try {
       ;(this.#uiRuntime.ui as HostControllerUI).exitMiniApp?.()
       this.#uiRuntime.ui.showFace()
@@ -1206,7 +1307,7 @@ export class StackchanRuntimeContext implements StackchanContext {
     }
     this.#torqueAcquisitions.clear()
     try {
-      this.#motionController.close()
+      await motionClosed
     } catch (error) {
       rememberCloseError(error)
     }
@@ -1218,6 +1319,7 @@ export class StackchanRuntimeContext implements StackchanContext {
     } finally {
       this.#releasingOwnedResources = false
     }
+    await pendingConversations
     await this.#torquePending?.catch(() => {})
     if (this.#torqueHeld) {
       try {

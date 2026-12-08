@@ -1,20 +1,9 @@
-import type { ModOperationError } from '../modules/util/mod-operation-error.js'
-import type { ConversationPipeline, PipelineOptions, VoiceSignal } from 'stackchan/voice/contracts'
+import type { ModConversation, ModOperationError } from 'capabilities'
+import type { PipelineOptions, VoiceSignal } from 'stackchan/voice/contracts'
 import { createConversationPipeline } from 'stackchan/voice/pipeline'
 import { type AsyncResult, err, ok } from 'stackchan-result'
 
-type SessionCommand<K extends 'submit' | 'interrupt' | 'setMicrophoneMuted' | 'close'> = (
-  ...args: Parameters<ConversationPipeline[K]>
-) => AsyncResult<Awaited<ReturnType<ConversationPipeline[K]>>, ModOperationError>
-
-export type ModConversation = {
-  readonly capabilities: ConversationPipeline['capabilities']
-  submit: SessionCommand<'submit'>
-  interrupt: SessionCommand<'interrupt'>
-  setMicrophoneMuted: SessionCommand<'setMicrophoneMuted'>
-  close: SessionCommand<'close'>
-  [Symbol.asyncDispose](): Promise<void>
-}
+export type { ModConversation } from 'capabilities'
 
 async function attempt<T>(run: () => Promise<T>): AsyncResult<T, ModOperationError> {
   try {
@@ -36,6 +25,7 @@ export async function openModConversation(
   owners: Set<() => Promise<void>>,
   isContextClosed: () => boolean,
   signal?: VoiceSignal,
+  pendingStartups?: Set<() => Promise<void>>,
 ): AsyncResult<ModConversation, ModOperationError> {
   return attempt(async () => {
     let closing = false
@@ -65,6 +55,7 @@ export async function openModConversation(
     }
     owners.add(release)
     signal?.addEventListener('abort', abortStartup)
+    pendingStartups?.add(release)
     try {
       if (isContextClosed()) throw new Error('Conversation closed during startup')
       await pipeline.start()
@@ -73,6 +64,8 @@ export async function openModConversation(
     } catch (error) {
       await release().catch(() => {})
       throw error
+    } finally {
+      pendingStartups?.delete(release)
     }
     const session: ModConversation = {
       capabilities: pipeline.capabilities,

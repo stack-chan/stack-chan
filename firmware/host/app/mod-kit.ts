@@ -1,8 +1,8 @@
 import type { StackchanAppBehavior, StackchanAppBehaviorOption } from 'app-behavior'
-import type { StackchanContext } from './capabilities.js'
 import { createScopedContext, lifecycleFailure, rollbackContext } from 'context-scope'
 import type { CloseHandler } from 'owned-resources'
 import { type AsyncResult, isErr, type Result } from 'stackchan-result'
+import type { StackchanContext } from './capabilities.js'
 
 export type { StackchanAppBehavior, StackchanAppBehaviorOption } from 'app-behavior'
 export type ModCloseHandler = CloseHandler

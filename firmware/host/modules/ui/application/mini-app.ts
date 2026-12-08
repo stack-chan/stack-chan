@@ -1,5 +1,5 @@
-import type { StackchanContext } from '../../../app/capabilities.js'
 import type { Container as PiuContainer } from 'piu/MC'
+import type { StackchanContext } from '../../../app/capabilities.js'
 
 export const MINI_APP_BAR_HEIGHT = 44
 

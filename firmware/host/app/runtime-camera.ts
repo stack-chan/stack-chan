@@ -1,6 +1,6 @@
 import type { ModCameraFrame, RobotCamera } from 'camera'
-import type { CameraSession, ModCameraCapability, ModOperationError } from './capabilities.js'
 import { type AsyncResult, err, ok } from 'stackchan-result'
+import type { CameraSession, ModCameraCapability, ModOperationError } from './capabilities.js'
 
 function traceMessage(message: string): void {
   ;(globalThis as typeof globalThis & { trace?: (message: string) => void }).trace?.(message)

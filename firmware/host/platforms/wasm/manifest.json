@@ -65,6 +65,7 @@
     "stackchan/voice/cascaded": "../../modules/voice/cascaded",
     "stackchan/voice/pipeline": "../../modules/voice/pipeline",
     "stackchan/voice/audio-arbiter": "../../modules/voice/audio-arbiter",
+    "stackchan/voice/live-options": "../../modules/voice/live-options-types.d.ts",
     "embedded:system": "./system"
   },
   "preload": [
@@ -87,7 +88,7 @@
       "initial": 512,
       "incremental": 64
     },
-    "stack": 512,
+    "stack": 1024,
     "keys": {
       "available": 512
     }

@@ -1,7 +1,6 @@
 import { EffectSprite, effectFrames, type SpriteFrame } from 'effects/effect-sprites'
-import { Container, type Container as PiuContainer, type Port as PiuPort, Port } from 'piu/MC'
-
 import type { EmoticonKey } from 'effects/emoticon-keys'
+import { Container, type Container as PiuContainer, type Port as PiuPort, Port } from 'piu/MC'
 
 export type { EmoticonKey } from 'effects/emoticon-keys'
 

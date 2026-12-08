@@ -1,24 +1,22 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
-import { firmwareDescriptorVersion, STACKCHAN_HOST_API_VERSION } from '../../firmware/scripts/lib/moddable-version.mjs'
+import { firmwareDescriptorVersion } from '../../firmware/scripts/lib/moddable-version.mjs'
 import { inspectDeploymentCompatibility } from './capabilities.mjs'
-import { xsArchiveVersion } from './mod-builder.mjs'
-
 import {
   bytesToBinaryString,
   DEVICE_OPERATION_STATUS,
-  findXsPartition,
-  findAppPartition,
-  installModToDevice,
   equalBytes,
+  findAppPartition,
+  findXsPartition,
+  installModToDevice,
+  PARTITION_TABLE_OFFSET,
+  parseEspAppDescriptor,
+  parsePartitionTable,
   removeModFromDevice,
   xsArchiveByteLength,
-  parsePartitionTable,
-  parseEspAppDescriptor,
-  PARTITION_TABLE_OFFSET,
-  PARTITION_TABLE_SIZE,
 } from './esptool-installer.mjs'
+import { xsArchiveVersion } from './mod-builder.mjs'
 
 // Build a synthetic ESP-IDF partition table image.
 function makePartitionTable(entries) {
@@ -116,7 +114,7 @@ test('bytesToBinaryString preserves every byte value', () => {
   assert.equal(s.length, bytes.length)
   assert.deepEqual(
     [...s].map((c) => c.charCodeAt(0)),
-    [...bytes]
+    [...bytes],
   )
 })
 
@@ -245,7 +243,7 @@ test('installModToDevice reads the table, targets the xs offset, and resets', as
   })
   assert.deepEqual(
     calls.map((c) => c[0]),
-    ['main', 'readFlash', 'readFlash', 'writeFlash', 'readFlash', 'resetToRunApp']
+    ['main', 'readFlash', 'readFlash', 'writeFlash', 'readFlash', 'resetToRunApp'],
   )
   assert.equal(progress, 1)
   assert.equal(result.verified, true)
@@ -292,7 +290,7 @@ test('installModToDevice does not reboot when readback verification fails', asyn
 
   await assert.rejects(
     installModToDevice(async () => fakeLoader, {}, archive),
-    /書き込み後の検証に失敗しました/
+    /書き込み後の検証に失敗しました/,
   )
   assert.deepEqual(calls, ['write', 'disconnect'])
 })
@@ -313,7 +311,7 @@ test('installModToDevice rejects a MOD larger than the partition', async () => {
   }
   await assert.rejects(
     installModToDevice(async () => fakeLoader, {}, big),
-    /MODが大きすぎます/
+    /MODが大きすぎます/,
   )
 })
 
@@ -356,7 +354,7 @@ test('removeModFromDevice clears the first xs sector and reboots', async () => {
         preflight = information
         return true
       },
-    }
+    },
   )
   assert.equal(calls[0].address, 0xfa0000)
   assert.equal(calls[0].data.length, 4096)
@@ -414,7 +412,7 @@ test('removeModFromDevice rejects an xs partition smaller than the blank archive
 
   await assert.rejects(
     removeModFromDevice(async () => fakeLoader, {}),
-    /xsパーティションが小さすぎます/
+    /xsパーティションが小さすぎます/,
   )
   assert.deepEqual(calls, [])
 })
@@ -447,7 +445,7 @@ test('removeModFromDevice reports reset failure without losing verified success'
     {
       onLog: (message) => logs.push(message),
       onPrompt: (message) => prompts.push(message),
-    }
+    },
   )
   assert.equal(result.status, DEVICE_OPERATION_STATUS.REMOVED)
   assert.equal(result.verified, true)

@@ -282,6 +282,31 @@ test('LiveConversation.create preserves the receiver of an own provider callback
   assert.equal(started.value.provider.onTranscript(), 2)
 })
 
+test('LiveConversation.create exposes non-enumerable own Live options when spread', async () => {
+  class Provider {
+    get internalPrototype() {
+      return 'prototype'
+    }
+  }
+  const onToolResult = () => 'callback result'
+  const provider = Object.defineProperties(new Provider(), {
+    instructions: { get: () => 'original instructions' },
+    onToolResult: { value: onToolResult },
+    internalOwn: { value: 'own' },
+  })
+  captureConversation((options: object) => ({ ...options }))
+  const prepared = createContext().conversation.LiveConversation.create({ provider })
+  assert.ok(prepared.ok)
+
+  const started = await prepared.value.start()
+  assert.ok(started.ok)
+  const settings = started.value.provider
+  assert.equal(settings.instructions, 'original instructions')
+  assert.equal(settings.onToolResult(), 'callback result')
+  assert.equal(Object.hasOwn(settings, 'internalOwn'), false)
+  assert.equal(Object.hasOwn(settings, 'internalPrototype'), false)
+})
+
 test('LiveConversation.create snapshots the client delegation kind from a prototype getter', async () => {
   const delegate = {
     async run() {

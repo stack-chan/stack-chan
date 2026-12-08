@@ -144,3 +144,32 @@ test('resolves the archive name from build and platform overrides', (t) => {
   assert.equal(checkProject(manifest, 'lin/m5stack', env).archiveName, 'custom')
   assert.equal(checkProject(manifest, 'esp32/m5stack_cores3', env).archiveName, 'custom-esp32')
 })
+
+test('expands compiler platform variables in the archive name', (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'stackchan-mod-platform-name-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const manifest = path.join(root, 'manifest.json')
+  writeFileSync(
+    manifest,
+    JSON.stringify({
+      build: { NAME: 'demo-$(PLATFORM)' },
+      platforms: { 'esp32/*': { build: { NAME: 'demo-$(PLATFORM)-$(SUBPLATFORM)' } } },
+    }),
+  )
+
+  assert.equal(checkProject(manifest, 'esp32', {}).archiveName, 'demo-esp32')
+  assert.equal(checkProject(manifest, 'esp32/m5stack_cores3', {}).archiveName, 'demo-esp32-m5stack_cores3')
+})
+
+test('uses conditional build defaults only for undefined variables', (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'stackchan-mod-build-defaults-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const manifest = path.join(root, 'manifest.json')
+  mkdirSync(path.join(root, 'src'))
+  writeFileSync(path.join(root, 'src/mod.ts'), "import 'stackchan/voice'")
+  for (const key of ['SRC ?=', 'SRC?=']) {
+    writeFileSync(manifest, JSON.stringify({ build: { [key]: './src' }, modules: { mod: '$(SRC)/mod' } }))
+    assert.throws(() => checkProject(manifest, 'esp32', {}), /mod\.ts:1:.*stackchan\/voice/)
+    assert.doesNotThrow(() => checkProject(manifest, 'esp32', { SRC: './alternate' }))
+  }
+})

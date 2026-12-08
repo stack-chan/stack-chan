@@ -186,6 +186,7 @@ function snapshotConversationProvider<Provider>(provider: Provider, snapshotLive
 
   for (const key of ownKeys) {
     const descriptor = Reflect.get(descriptors, key)
+    if (snapshotLiveFields && LIVE_OPTION_KEYS.has(key)) descriptor.enumerable = true
     bindProviderAccessors(descriptor, provider)
     if (snapshotLiveFields && LIVE_CALLBACK_KEYS.has(key) && typeof descriptor.value === 'function') {
       descriptor.value = descriptor.value.bind(provider)

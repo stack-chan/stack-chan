@@ -88,9 +88,11 @@ function expandVariables(value, variables, resolving = new Set()) {
 
 function collectBuild(directory, build, variables) {
   for (const [key, value] of Object.entries(build ?? {})) {
+    const name = key.replace(/\s*\?=$/, '')
+    if (name !== key && variables.has(name)) continue
     const resolved = expandVariables(value, variables) ?? value
     variables.set(
-      key,
+      name,
       typeof resolved === 'string' && resolved.startsWith('./') ? path.resolve(directory, resolved) : resolved,
     )
   }
@@ -188,6 +190,9 @@ export function checkProject(input, target, env = process.env) {
   }
 
   if (target !== undefined) {
+    const separator = target.indexOf('/')
+    variables.set('PLATFORM', separator < 0 ? target : target.slice(0, separator))
+    if (separator >= 0) variables.set('SUBPLATFORM', target.slice(separator + 1))
     const sections = []
     collect(input, (manifest) => platformSection(manifest.platforms, target), variables, sections, visited)
     const sources = new Set()

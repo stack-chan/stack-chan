@@ -161,9 +161,9 @@ function present(ports: RuntimeScenePorts, useExpression: boolean): SceneOutputL
           neck = await acquireNeck(ports.withTemporaryTorque)
           assertOpen()
           neck.assertCurrent()
-          if (isPlaybackExpired()) return
         }
         if (frame.neck.yaw !== position?.yaw || frame.neck.pitch !== position?.pitch) {
+          if (isPlaybackExpired()) return
           await neck.move(frame.neck)
           lastMoveAckAt = Time.ticks
           assertOpen()

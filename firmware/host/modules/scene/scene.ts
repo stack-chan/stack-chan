@@ -323,6 +323,7 @@ class ScenePlayer implements Scene {
     if (this.#status === 'playing') return ok(undefined)
     const error = await this.#open()
     if (error) return err(error)
+    this.#unschedule()
     if (this.#status === 'finished' && this.timeline.durationMs > 0) this.#positionMs = 0
     await this.#present(this.#positionMs, true)
     this.#startMs = this.clock.now() - this.#positionMs
@@ -356,7 +357,10 @@ class ScenePlayer implements Scene {
       this.#unschedule()
       await this.#present(this.#currentPosition(), true)
       if (this.#positionMs === this.timeline.durationMs) await this.#finish()
-      else this.#status = 'paused'
+      else {
+        this.#status = 'paused'
+        this.#schedule()
+      }
       return ok(undefined)
     })
   }
@@ -478,24 +482,39 @@ class ScenePlayer implements Scene {
   }
 
   #schedule(): void {
-    if (this.#status !== 'playing') return
-    const atMs = this.#currentPosition()
+    const playing = this.#status === 'playing'
     const index = cueIndex(this.timeline.cues, this.#positionMs)
-    const next = this.timeline.cues[index + 1]?.atMs ?? this.timeline.durationMs
     const presentation = this.timeline.cues[index]?.presentation
-    const needsUpdates = presentation?.effect || (presentation?.neck && this.#lease?.assertCurrent)
-    const delayMs = Math.max(1, Math.min(next - atMs, needsUpdates ? UPDATE_MS : this.timeline.durationMs - atMs))
+    const pollsOwnership = presentation?.neck && this.#lease?.assertCurrent
+    if (!playing && !pollsOwnership) return
+    const atMs = playing ? this.#currentPosition() : this.#positionMs
+    const next = this.timeline.cues[index + 1]?.atMs ?? this.timeline.durationMs
+    const needsUpdates = presentation?.effect || pollsOwnership
+    const delayMs = playing
+      ? Math.max(1, Math.min(next - atMs, needsUpdates ? UPDATE_MS : this.timeline.durationMs - atMs))
+      : UPDATE_MS
     const version = this.#version
     this.#cancel = this.clock.schedule(delayMs, () => {
       void this.#command(async () => {
-        if (version !== this.#version || this.#status !== 'playing' || this.owner.isClosed()) return ok(undefined)
+        if (version !== this.#version || this.owner.isClosed()) return ok(undefined)
         this.#cancel = undefined
-        let expiredDuringAcquisition = false
+        if (!playing) {
+          this.#lease?.assertCurrent?.()
+          this.#schedule()
+          return ok(undefined)
+        }
+        if (this.clock.now() - this.#startMs > this.timeline.durationMs) {
+          this.#lease?.assertCurrent?.()
+          this.#positionMs = this.timeline.durationMs
+          await this.#finish()
+          return ok(undefined)
+        }
+        let expired = false
         await this.#present(this.#currentPosition(), false, () => {
-          expiredDuringAcquisition = this.#currentPosition() >= this.timeline.durationMs
-          return expiredDuringAcquisition
+          expired = this.#currentPosition() >= this.timeline.durationMs
+          return expired
         })
-        if (expiredDuringAcquisition || this.#positionMs === this.timeline.durationMs) {
+        if (expired || this.#positionMs === this.timeline.durationMs) {
           this.#positionMs = this.timeline.durationMs
           await this.#finish()
         } else this.#schedule()

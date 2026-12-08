@@ -533,36 +533,67 @@ test('a running neck cue checks the playback deadline after waiting for output',
   assert.equal(scene.positionMs, 100)
 })
 
-test('a neck-only timeline checks ownership and releases output between cues', async () => {
-  const clock = new Clock()
-  const lost = new Error('neck ownership lost')
-  let ownsNeck = true
-  let closedWith: string | undefined
-  const runtime = createSceneRuntime(
-    {
-      acquire: () => ({
-        assertCurrent() {
-          if (!ownsNeck) throw lost
-        },
-        present() {},
-        close(reason) {
-          closedWith = reason
-        },
-      }),
-    },
-    clock,
-  )
-  const frame = { neck: { yaw: 0.1, pitch: 0 } }
-  const created = runtime.create({ durationMs: 2000, cues: [{ atMs: 0, frame }] })
+test('a late playback tick does not send a new neck pose after the deadline', async () => {
+  const { clock, visits, runtime, releases } = setup()
+  const initial = { yaw: 0.1, pitch: 0 }
+  const created = runtime.create({
+    durationMs: 100,
+    cues: [
+      { atMs: 0, frame: { neck: initial } },
+      { atMs: 80, frame: { neck: { yaw: 0.2, pitch: 0 } } },
+    ],
+  })
   assert.ok(created.ok)
   const scene = created.value
   assert.ok((await scene.start()).ok)
-  ownsNeck = false
-  await clock.advance(100)
-  assert.deepEqual(scene.lastError, { kind: 'output-failed', cause: lost })
-  assert.equal(closedWith, 'interrupted')
-  ownsNeck = true
-  const next = runtime.create(frame)
-  assert.ok(next.ok)
-  assert.ok((await next.value.start()).ok)
+  await clock.advance(130)
+  assert.deepEqual(
+    visits.map(({ frame }) => frame.neck),
+    [initial],
+  )
+  assert.equal(scene.positionMs, 100)
+  assert.equal(scene.status, 'finished')
+  assert.equal(releases(), 1)
 })
+
+for (const mode of ['playing', 'paused', 'static'] as const) {
+  test(`a ${mode} neck scene detects lost ownership and releases output`, async () => {
+    const clock = new Clock()
+    const lost = new Error('neck ownership lost')
+    let ownsNeck = true
+    let closedWith: string | undefined
+    const runtime = createSceneRuntime(
+      {
+        acquire: () => ({
+          assertCurrent() {
+            if (!ownsNeck) throw lost
+          },
+          present() {},
+          close(reason) {
+            closedWith = reason
+          },
+        }),
+      },
+      clock,
+    )
+    const frame = { neck: { yaw: 0.1, pitch: 0 } }
+    const created = runtime.create(mode === 'static' ? frame : { durationMs: 2000, cues: [{ atMs: 0, frame }] })
+    assert.ok(created.ok)
+    const scene = created.value
+    assert.ok((await scene.start()).ok)
+    if (mode === 'paused') assert.ok((await scene.pause()).ok)
+    await clock.advance(100)
+    assert.equal(scene.lastError, undefined)
+    ownsNeck = false
+    await clock.advance(200)
+    assert.deepEqual(scene.lastError, { kind: 'output-failed', cause: lost })
+    assert.equal(closedWith, 'interrupted')
+    assert.equal(clock.time, undefined)
+    ownsNeck = true
+    const next = runtime.create(frame)
+    assert.ok(next.ok)
+    assert.ok((await next.value.start()).ok)
+    assert.ok((await next.value.stop()).ok)
+    assert.equal(clock.time, undefined)
+  })
+}

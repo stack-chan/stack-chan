@@ -39,3 +39,8 @@ Object.defineProperty(navigator, 'clipboard', {
   configurable: true,
   value: { writeText: async () => {} },
 })
+
+Object.defineProperty(Element.prototype, 'getAnimations', {
+  configurable: true,
+  value: () => [],
+})

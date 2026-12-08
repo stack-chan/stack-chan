@@ -74,11 +74,9 @@ The [host behavior tests](../host/app/__tests__/app-behavior.test.ts), run by `n
 
 | Example | What it demonstrates |
 | --- | --- |
-| [`mini_app_sample`](./examples/mini_app_sample/) | A mini app that retains the face screen and AppBar |
-| [`stackchan_catch`](./examples/stackchan_catch/) | A Game & Watch-style mini-app with discrete falling-item states |
-| [`stackchan_minigames`](./examples/stackchan_minigames/) | One mini-app archive that packages Stack-chan JUMP and CATCH together |
+| [`stackchan_minigames`](./examples/stackchan_minigames/) | Mini App Showcase with JUMP, CATCH, and UI Playground |
 | [`local_peer_hello`](./examples/local_peer_hello/) | Typed device-to-device messages without the internet |
-| [`web_radio`](./examples/web_radio/) | Network audio playback on M5StackChan CoreS3 |
+| [`media_player`](./examples/media_player/) | Media player with Podcast and WebRadio |
 | [`m5stackchan_smoke`](./examples/m5stackchan_smoke/) | [M5StackChan CoreS3 servo-power and head LED checks](../docs/m5stackchan-cores3-smoke.md) |
 
 ## References

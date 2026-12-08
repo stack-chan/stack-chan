@@ -4,16 +4,16 @@ import { fileURLToPath } from 'node:url'
 const examples = new URL('../', import.meta.url)
 const gallery = new URL('../../../../web/mod-gallery/samples/media-player/', import.meta.url)
 
-// Preserve the sibling paths in the firmware manifests. These are public source copies;
-// build the MOD from the repository so the host's fonts and typings are available.
+// ビルドにはホストのフォントと型定義が必要なため、リポジトリ内のmanifestを使う
 export function gallerySources() {
-  const files = ['web_radio/config.ts']
-  for (const folder of ['media_player', 'podcast']) {
+  const files = ['media_player/web_radio/config.ts']
+  for (const folder of ['media_player', 'media_player/podcast']) {
     for (const name of readdirSync(new URL(`${folder}/`, examples)))
       if (/\.(?:js|ts|json)$/.test(name)) files.push(`${folder}/${name}`)
   }
-  for (const name of readdirSync(new URL('podcast/strings/', examples))) files.push(`podcast/strings/${name}`)
-  files.push('podcast/assets/PodcastCJK-chars.txt')
+  for (const name of readdirSync(new URL('media_player/podcast/strings/', examples)))
+    files.push(`media_player/podcast/strings/${name}`)
+  files.push('media_player/podcast/assets/PodcastCJK-chars.txt')
   return files
 }
 

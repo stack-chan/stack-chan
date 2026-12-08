@@ -1,0 +1,41 @@
+{
+  "format": "tech.stackchan.visual-project",
+  "version": 1,
+  "id": "gallery-block-scene",
+  "name": "表情シーン",
+  "target": "m5stackchan-cores3",
+  "workspace": {
+    "blocks": {
+      "languageVersion": 0,
+      "blocks": [
+        {
+          "id": "scene-0",
+          "x": 24,
+          "y": 24,
+          "type": "stackchan_on_button",
+          "fields": {
+            "BUTTON": "a"
+          },
+          "inputs": {
+            "DO": {
+              "block": {
+                "type": "stackchan_play_scene",
+                "fields": {
+                  "EMOTION": "HAPPY"
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  },
+  "assets": [],
+  "settings": {
+    "educationalProfile": true,
+    "embedAssets": true,
+    "faceAsset": null
+  },
+  "createdAt": "2026-12-08T00:00:00.000Z",
+  "updatedAt": "2026-12-08T00:00:00.000Z"
+}

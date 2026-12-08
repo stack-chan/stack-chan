@@ -1,0 +1,23 @@
+{
+  "$schema": "https://stack-chan.github.io/stack-chan/web/schemas/stackchan-mod.schema.json",
+  "format": "tech.stackchan.mod",
+  "schemaVersion": 1,
+  "id": "tech.stackchan.samples.block-scene",
+  "version": "1.0.0",
+  "type": "block",
+  "name": "表情シーン",
+  "description": "Aボタンで短い笑顔のシーンを再生します。",
+  "author": "Stack-chan Community",
+  "license": "Apache-2.0",
+  "source": {
+    "path": "scene.stackchan-blocks.json"
+  },
+  "targets": [
+    "m5stackchan-cores3",
+    "simulator"
+  ],
+  "capabilities": [
+    "input.buttons",
+    "scene"
+  ]
+}

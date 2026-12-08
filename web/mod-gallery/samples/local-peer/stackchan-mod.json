@@ -1,0 +1,23 @@
+{
+  "$schema": "https://stack-chan.github.io/stack-chan/web/schemas/stackchan-mod.schema.json",
+  "format": "tech.stackchan.mod",
+  "schemaVersion": 1,
+  "id": "tech.stackchan.samples.block-local-peer",
+  "version": "1.0.0",
+  "type": "block",
+  "name": "近くのｽﾀｯｸﾁｬﾝと通信",
+  "description": "2台でこのMODを起動します。Aボタンでメッセージを送り、受信した側が笑顔になります。",
+  "author": "Stack-chan Community",
+  "license": "Apache-2.0",
+  "source": {
+    "path": "local-peer.stackchan-blocks.json"
+  },
+  "targets": [
+    "m5stackchan-cores3"
+  ],
+  "capabilities": [
+    "connectivity.localPeer",
+    "face",
+    "input.buttons"
+  ]
+}

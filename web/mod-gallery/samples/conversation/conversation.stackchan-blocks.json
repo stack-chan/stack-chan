@@ -1,0 +1,54 @@
+{
+  "format": "tech.stackchan.visual-project",
+  "version": 1,
+  "id": "gallery-block-conversation",
+  "name": "USB音声会話",
+  "target": "m5stackchan-cores3",
+  "workspace": {
+    "blocks": {
+      "languageVersion": 0,
+      "blocks": [
+        {
+          "id": "conversation-0",
+          "x": 24,
+          "y": 24,
+          "type": "stackchan_on_button",
+          "fields": {
+            "BUTTON": "a"
+          },
+          "inputs": {
+            "DO": {
+              "block": {
+                "type": "stackchan_start_conversation"
+              }
+            }
+          }
+        },
+        {
+          "id": "conversation-1",
+          "x": 24,
+          "y": 174,
+          "type": "stackchan_on_button",
+          "fields": {
+            "BUTTON": "b"
+          },
+          "inputs": {
+            "DO": {
+              "block": {
+                "type": "stackchan_stop_conversation"
+              }
+            }
+          }
+        }
+      ]
+    }
+  },
+  "assets": [],
+  "settings": {
+    "educationalProfile": true,
+    "embedAssets": true,
+    "faceAsset": null
+  },
+  "createdAt": "2026-12-08T00:00:00.000Z",
+  "updatedAt": "2026-12-08T00:00:00.000Z"
+}

@@ -184,8 +184,8 @@ try {
   assert.equal(await selectedMiniGames.getByRole('button', { name: '実機へ書き込む' }).count(), 0)
 
   await page.goto(`${baseUrl}/mod-gallery/`, { waitUntil: 'networkidle' })
-  await page.getByText('13件のアプリ', { exact: true }).waitFor()
-  assert.equal(await page.locator('[data-mod-id]').count(), 13)
+  await page.getByText('18件のアプリ', { exact: true }).waitFor()
+  assert.equal(await page.locator('[data-mod-id]').count(), 18)
   for (const sample of ['ai-conversation', 'pose-sync', 'image-avatar-lite']) {
     const card = page.locator(`[data-mod-id="tech.stackchan.samples.${sample}"]`)
     await card.waitFor()

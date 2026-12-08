@@ -179,7 +179,7 @@ muteButton.onclick = () => {
   muteButton.setAttribute('aria-pressed', String(!track.enabled))
 }
 
-const directions = {left:{pan:-1,tilt:0},right:{pan:1,tilt:0},up:{pan:0,tilt:1},down:{pan:0,tilt:-1}}
+const directions = {left:{pan:1,tilt:0},right:{pan:-1,tilt:0},up:{pan:0,tilt:1},down:{pan:0,tilt:-1}}
 for (const button of neck.querySelectorAll('button')) {
   const press = (owner, inputAtMs) => {
     const s = active

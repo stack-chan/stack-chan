@@ -19,6 +19,7 @@ import SCServo from 'protocols/scservo'
 import { type PY32IOExpander, tryGetSharedPY32IOExpander } from 'py32-io-expander'
 import type { Maybe, Rotation } from 'stackchan-util'
 import Time from 'time'
+import Timer from 'timer'
 
 type M5StackChanServoDriverProps = Partial<{
   panId: number
@@ -45,6 +46,7 @@ export class M5StackChanServoDriver {
   #bootRecovery?: Promise<void>
   prepareYawPWM?: (done: MotionCompletion) => void
   writeYawPWM?: (velocity: number, done: MotionCompletion) => void
+  #attached = false
   #feedbackAt?: number
   #feedbackYawRaw: number
   #pan: SCServo
@@ -54,7 +56,7 @@ export class M5StackChanServoDriver {
   #rotationResult: Maybe<Rotation> = { success: true, value: this.#rotation }
   #rotationErrorResult: { success: false; reason?: string } = { success: false }
   #servoPower?: {
-    setEnabled: (enabled: boolean) => void
+    setEnabled: (enabled: boolean) => boolean
   }
 
   constructor(param: M5StackChanServoDriverProps = {}) {
@@ -120,6 +122,7 @@ export class M5StackChanServoDriver {
       this.#pwm = new YawPWM({
         read: (address, length) => this.#pan.readYawRegister(address, length),
         write: (address, values) => this.#pan.writeYawRegister(address, values),
+        resetPower: param.servoPower?.type === 'none' ? undefined : () => this.#resetServoPower(),
         load: () => Preference.get('phone-pwm', key),
         save: (value) => Preference.set('phone-pwm', key, value),
         clear: () => Preference.delete('phone-pwm', key),
@@ -144,6 +147,7 @@ export class M5StackChanServoDriver {
   }
 
   onAttached() {
+    this.#attached = true
     this.#servoPower?.setEnabled(true)
     if (this.#pwm?.pending) {
       this.#bootRecovery = this.#pwm.stop()
@@ -152,7 +156,27 @@ export class M5StackChanServoDriver {
   }
 
   onDetached() {
+    this.#attached = false
     this.#servoPower?.setEnabled(false)
+  }
+
+  async #resetServoPower() {
+    this.#feedbackAt = undefined
+    await SCServo.withBusIdle(async () => {
+      if (!this.#attached || !this.#servoPower?.setEnabled(false)) throw new Error('Servo power off unconfirmed')
+      await new Promise<void>((resolve) => Timer.set(() => resolve(), 250))
+      if (!this.#attached || !this.#servoPower.setEnabled(true)) throw new Error('Servo power on unconfirmed')
+      await new Promise<void>((resolve) => Timer.set(() => resolve(), 1500))
+      if (!this.#attached) throw new Error('Servo detached during recovery')
+    })
+    try {
+      await new Promise<void>((resolve, reject) =>
+        SCServo.setPairTorque(this.#pan, this.#tilt, false, (error) => (error == null ? resolve() : reject(error))),
+      )
+    } catch (error) {
+      this.#servoPower?.setEnabled(false)
+      throw error
+    }
   }
 
   setTorque(torque: boolean, callback?: MotionCompletion): void {
@@ -272,8 +296,10 @@ class PY32ServoPower {
 
   setEnabled(enabled: boolean) {
     const expander = this.#expander
-    if (!expander) return
+    if (!expander) return false
     expander.digitalWrite(this.#pin, enabled)
-    trace(`[m5stackchan-servo] servo power ${enabled ? 'on' : 'off'} (${expander.getWriteValue(this.#pin)})\n`)
+    const actual = expander.getWriteValue(this.#pin)
+    trace(`[m5stackchan-servo] servo power ${enabled ? 'on' : 'off'} (${actual})\n`)
+    return actual === enabled
   }
 }

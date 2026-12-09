@@ -589,6 +589,16 @@ class SCServo {
     }, 1)
   }
 
+  static withBusIdle(operation: () => Promise<void>): Promise<void> {
+    return new Promise((resolve, reject) =>
+      bus.enqueue((release) => {
+        operation()
+          .finally(() => release())
+          .then(resolve, reject)
+      }),
+    )
+  }
+
   readYawRegister(address: number, length: number): Promise<number[]> {
     return new Promise((resolve, reject) =>
       this.#readRegister(address as Address, length, (v) => resolve(Array.from(v)), reject),

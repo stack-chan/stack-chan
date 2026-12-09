@@ -55,3 +55,56 @@ test('yaw PWM survives an interrupted mode change and restores the original limi
   assert.equal(registers[40], 0)
   assert.equal(journal, undefined)
 })
+
+test('yaw cleanup power-cycles once after persistent lost replies and restores without restarting motion', async () => {
+  const registers = new Uint8Array(64)
+  const limits = [0, 20, 3, 235]
+  registers.set(limits, 9)
+  registers.set([2, 0], 56)
+  registers[48] = 1
+  let journal: string | undefined
+  let offline = false
+  let resets = 0
+  const yaw = new YawPWM({
+    async read(address, length) {
+      if (offline) throw new Error('No servo reply')
+      return Array.from(registers.slice(address, address + length))
+    },
+    async write(address, values) {
+      if (!offline) registers.set(values, address)
+    },
+    async resetPower() {
+      resets++
+      offline = false
+      registers[40] = 0
+      registers.fill(0, 44, 46)
+    },
+    load: () => journal,
+    save: (value) => {
+      journal = value
+    },
+    clear: () => {
+      journal = undefined
+    },
+    log() {},
+  })
+  await yaw.prepare()
+  await yaw.write(128, () => true)
+  offline = true
+  const stopped = yaw.stop()
+  const stale = assert.rejects(
+    yaw.write(-112, () => true),
+    /Invalid PWM state/,
+  )
+  await stopped
+  await stale
+  assert.equal(resets, 1)
+  assert.equal(registers[40], 0)
+  assert.deepEqual(Array.from(registers.slice(44, 46)), [0, 0])
+  assert.deepEqual(Array.from(registers.slice(9, 13)), limits)
+  assert.equal(registers[48], 1)
+  assert.equal(journal, undefined)
+  await yaw.prepare()
+  await yaw.write(-112, () => true)
+  assert.deepEqual(Array.from(registers.slice(44, 46)), [4, 112])
+})

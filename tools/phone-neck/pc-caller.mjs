@@ -107,7 +107,7 @@ async function main() {
         return { x:box.x + box.width / 2, y:box.y + box.height / 2 }
       })()`)
       const yaw = direction === 'left' || direction === 'right'
-      const pressMs = hold ? 1800 : yaw ? 900 : 100
+      const pressMs = hold ? 3000 : yaw ? 2300 : 100
       const mediaAtPress = {incoming, outgoing}
       await page.send('Input.dispatchTouchEvent', {type:'touchStart', touchPoints:[point]})
       await sleep(pressMs)

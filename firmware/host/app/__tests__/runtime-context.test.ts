@@ -206,7 +206,7 @@ test('a torque lease samples the driver and rejects feedback arriving after rele
   await context.lifecycle.close()
 })
 
-test('yaw segments require the owning torque lease and stop reaching the driver after release', async () => {
+test('yaw PWM commands require the owning torque lease and stop reaching the driver after release', async () => {
   const writes: number[][] = []
   const context = createContext(undefined, {
     driver: {
@@ -215,8 +215,8 @@ test('yaw segments require the owning torque lease and stop reaching the driver 
       },
       applyRotation() {},
       getRotation() {},
-      writeYawSegment(velocity, duration, done) {
-        writes.push([velocity, duration])
+      writeYawPWM(velocity, done) {
+        writes.push([velocity])
         done()
       },
     },
@@ -224,10 +224,10 @@ test('yaw segments require the owning torque lease and stop reaching the driver 
   const acquired = await context.motion.acquireTorque()
   assert.ok(acquired.ok)
   const lease = acquired.value
-  assert.ok((await lease.writeYawSegment(-1, 180)).ok)
+  assert.ok((await lease.writeYawPWM(-1)).ok)
   await lease.close()
-  expectError(await lease.writeYawSegment(1, 250), 'context-closed')
-  assert.deepEqual(writes, [[-1, 180]])
+  expectError(await lease.writeYawPWM(1), 'context-closed')
+  assert.deepEqual(writes, [[-1]])
   await context.lifecycle.close()
 })
 

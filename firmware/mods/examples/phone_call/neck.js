@@ -4,6 +4,9 @@ const stepMs = 200
 const tapStep = 5 * rad
 const tapStepMs = 250
 const silenceMs = 300
+const feedbackSilenceMs = 650
+const yawGuard = (128 - 32) * rad
+const yawSpeedLimit = 36 * rad
 const stepDeadlineMs = 2000
 const clamp = (value, low, high) => Math.max(low, Math.min(value, high))
 
@@ -31,6 +34,7 @@ export function createNeck({
     generation++
     if (yaw) {
       if (yaw.timer !== undefined) cancel(yaw.timer)
+      if (yaw.feedbackTimer !== undefined) cancel(yaw.feedbackTimer)
       yaw = undefined
     }
     if (oneShot) {
@@ -106,7 +110,8 @@ export function createNeck({
       }
       renew()
       const first = !yaw
-      if (first) yaw = { velocity: 0, seq }
+      if (first) yaw = { velocity: 0, applied: 0, seq }
+      const changed = yaw.velocity !== msg.velocity
       if (Math.sign(yaw.velocity) !== Math.sign(msg.velocity)) yaw.intentSeq = seq
       yaw.seq = seq
       yaw.velocity = msg.velocity
@@ -114,7 +119,7 @@ export function createNeck({
       if (first) {
         log('receive', seq, 'yaw')
         tickYaw(yaw)
-      }
+      } else if (changed) runYaw(yaw)
       return
     }
     const discrete = msg.type === 'step'
@@ -163,11 +168,19 @@ export function createNeck({
   function tickYaw(state) {
     if (yaw !== state) return
     state.timer = arm(() => tickYaw(state), 100)
-    if (moving) return
+    if (!moving) runYaw(state)
+  }
+  function runYaw(state) {
+    if (moving) {
+      state.changed = true
+      return
+    }
+    state.changed = false
     moving = advanceYaw(state)
       .catch(() => yawFault(state, 'driver'))
       .finally(() => {
         moving = undefined
+        if (state.changed && yaw === state) runYaw(state)
       })
   }
   function yawFault(state, reason) {
@@ -199,39 +212,65 @@ export function createNeck({
       }
       lease = acquired.value
     }
-    if (!lease.writeYawSegment) {
+    if (!lease.prepareYawPWM || !lease.writeYawPWM || !lease.readYaw) {
       yawFault(state, 'unsupported')
       return
     }
+    if (!state.prepared) {
+      servoIO = lease.readRotation()
+      const pose = await servoIO
+      servoIO = undefined
+      if (!yawCurrent(state)) return
+      if (!pose.ok) return yawFault(state, 'feedback')
+      const { p, y } = pose.value
+      if (!(y >= -128 * rad && y <= 128 * rad && p >= -85.01 * rad && p <= -4.99 * rad)) return yawFault(state, 'pose')
+      servoIO = lease.prepareYawPWM()
+      const prepared = await servoIO
+      servoIO = undefined
+      if (!yawCurrent(state)) return
+      if (!prepared.ok) return yawFault(state, 'driver')
+      state.prepared = true
+    }
+    if (state.applied && Math.sign(state.velocity) !== Math.sign(state.applied)) {
+      servoIO = lease.writeYawPWM(0)
+      const stopped = await servoIO
+      servoIO = undefined
+      if (!yawCurrent(state)) return
+      if (!stopped.ok) return yawFault(state, 'write')
+      state.applied = 0
+      if (state.feedbackTimer !== undefined) cancel(state.feedbackTimer)
+      state.feedbackTimer = undefined
+    }
     const feedbackStarted = now()
-    const yawOnly = !!(state.checkedPose && lease.readYaw)
-    servoIO = yawOnly ? lease.readYaw() : lease.readRotation()
+    servoIO = lease.readYaw()
     const sample = await servoIO
     servoIO = undefined
     if (!yawCurrent(state)) return
-    if (sample.ok && !yawOnly) {
-      const { p, y } = sample.value
-      if (!(y >= -128 * rad && y <= 128 * rad && p >= -85.01 * rad && p <= -4.99 * rad)) {
-        yawFault(state, 'pose')
-        return
-      }
-      state.checkedPose = true
+    const age = elapsed(feedbackStarted, now())
+    if (!sample.ok || age >= silenceMs) {
+      if (state.applied && state.feedbackTimer !== undefined) return
+      return yawFault(state, 'feedback')
     }
-    if (!sample.ok || elapsed(feedbackStarted, now()) >= silenceMs) {
-      state.missingSince ??= feedbackStarted
-      if (elapsed(state.missingSince, now()) >= 1000) yawFault(state, 'feedback')
-      return
-    }
-    state.missingSince = undefined
-    const y = yawOnly ? sample.value : sample.value.y
-    if (!(y >= -128 * rad && y <= 128 * rad)) {
-      yawFault(state, 'pose')
-      return
-    }
+    const y = sample.value
+    if (!(y >= -128 * rad && y <= 128 * rad)) return yawFault(state, 'pose')
+    if (state.applied && Math.sign(state.velocity) !== Math.sign(state.applied)) return
+    if (state.feedbackTimer !== undefined) cancel(state.feedbackTimer)
+    state.feedbackTimer = arm(() => yawFault(state, 'feedback'), feedbackSilenceMs - age)
     const velocity = state.velocity
     const direction = Math.sign(velocity)
-    const atLimit = 128 * rad - direction * y < 0.4 * rad
+    if (direction * y >= yawGuard) return yawFault(state, 'limit')
     const time = now()
+    if (state.sampleTime === undefined || !state.applied) {
+      state.sampleTime = feedbackStarted
+      state.sampleYaw = y
+    } else {
+      const ms = elapsed(state.sampleTime, time)
+      if (Math.abs(y - state.sampleYaw) > yawSpeedLimit * ms / 1000 + 1.5 * rad) return yawFault(state, 'speed')
+      if (ms >= 250) {
+        state.sampleTime = feedbackStarted
+        state.sampleYaw = y
+      }
+    }
     if (state.direction !== direction) {
       state.origin = y
       state.motionSeen = false
@@ -240,7 +279,7 @@ export function createNeck({
       state.motionSeen = true
       log('yaw-moved', state.intentSeq, Math.round((y / rad) * 10) / 10)
     }
-    if (state.direction !== direction || state.anchor === undefined || atLimit) {
+    if (state.direction !== direction || state.anchor === undefined) {
       state.anchor = y
       state.since = time
       state.direction = direction
@@ -254,16 +293,13 @@ export function createNeck({
       state.anchor = y
       state.since = time
     }
-    if (atLimit) return
-    const durationMs = Math.min(250, silenceMs - elapsed(renewedAt, now()))
-    if (durationMs <= 0) {
-      expire()
-      return
-    }
-    servoIO = lease.writeYawSegment(velocity, durationMs)
+    if (state.applied === velocity) return
+    servoIO = lease.writeYawPWM(velocity)
     const write = await servoIO
     servoIO = undefined
-    if (!write.ok) yawFault(state, 'write')
+    if (!yawCurrent(state)) return
+    if (!write.ok) return yawFault(state, 'write')
+    state.applied = velocity
   }
   async function apply(seq, pan, tilt, version, tap) {
     function isCurrent() {

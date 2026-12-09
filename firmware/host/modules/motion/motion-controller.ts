@@ -16,7 +16,8 @@ type WriteMotionPose = (pose: Pose, time: MotionDurationSeconds | undefined, cal
 
 export type MotionDriver = {
   readYaw?: (callback: MotionResultCallback<Maybe<number>>) => void
-  writeYawSegment?: (velocity: number, durationMs: number, callback: MotionCompletion) => void
+  prepareYawPWM?: (callback: MotionCompletion) => void
+  writeYawPWM?: (velocity: number, callback: MotionCompletion) => void
   applyRotation: (ori: RotationType, time?: MotionDurationSeconds, callback?: MotionCompletion) => void
   getRotation: (callback: MotionResultCallback<Maybe<RotationType>>) => void
   setTorque: (torque: boolean, callback?: MotionCompletion) => void

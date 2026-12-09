@@ -48,7 +48,7 @@ const candidateTypes = ['host', 'srflx', 'prflx', 'relay']
 const metricEnums = {
   local: candidateTypes, remote: candidateTypes, channelState: ['connecting', 'open', 'closing', 'closed'],
   direction: ['up', 'down', 'left', 'right'], type: ['neck', 'stop', 'step', 'yaw'],
-  reason: ['torque', 'feedback', 'pose', 'superseded', 'busy', 'rate', 'release-required', 'write', 'deadline', 'driver', 'unsupported', 'stale-feedback', 'no-progress'],
+  reason: ['torque', 'feedback', 'pose', 'superseded', 'busy', 'rate', 'release-required', 'write', 'deadline', 'driver', 'unsupported', 'stale-feedback', 'no-progress', 'limit', 'speed'],
 }
 
 function sanitizeMetrics(samples) {

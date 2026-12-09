@@ -138,7 +138,8 @@ export type FaceCapability = {
 
 export type MotionTorqueLease = Readonly<{
   readYaw?(): AsyncResult<number, ModOperationError>
-  writeYawSegment?(velocity: number, durationMs: number): AsyncResult<void, ModOperationError>
+  prepareYawPWM?(): AsyncResult<void, ModOperationError>
+  writeYawPWM?(velocity: number): AsyncResult<void, ModOperationError>
   readRotation?(): AsyncResult<Pose['rotation'], ModOperationError>
   setPose(pose: Pose, time?: MotionDurationSeconds): AsyncResult<void, ModOperationError>
   close(): AsyncResult<void, ModOperationError>

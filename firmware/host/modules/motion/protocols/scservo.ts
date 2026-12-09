@@ -49,6 +49,7 @@ type Command = (typeof COMMAND)[keyof typeof COMMAND]
 
 const ADDRESS = {
   ID: 5,
+  ANGLE_LIMITS: 9,
   OFFSET: 31,
   TORQUE_ENABLE: 40,
   GOAL_ACC: 41,
@@ -501,7 +502,7 @@ class SCServo {
     let issuedAt = started
     let issued = 0
     guardedServoRead({
-      torqueReadback: address === ADDRESS.TORQUE_ENABLE,
+      controlReadback: address !== ADDRESS.PRESENT_POSITION,
       initialDelay,
       elapsed: () => Time.delta(started, Time.ticks),
       schedule: (fn, delay) => Timer.set(fn, delay),
@@ -588,14 +589,21 @@ class SCServo {
     }, 1)
   }
 
-  static setYawSegment(
-    pan: SCServo,
-    tilt: SCServo,
-    position: number,
-    durationMs: number,
-    callback: CompletionCallback,
-  ): void {
-    SCServo.#writePair(pan, tilt, ADDRESS.GOAL_POSITION, [...le(position), ...le(durationMs)], [], callback)
+  readYawRegister(address: number, length: number): Promise<number[]> {
+    return new Promise((resolve, reject) =>
+      this.#readRegister(address as Address, length, (v) => resolve(Array.from(v)), reject),
+    )
+  }
+  writeYawRegister(address: number, values: number[]): Promise<void> {
+    return new Promise((resolve, reject) =>
+      SCServo.#writePair(this, this, address, values, [], (error) => {
+        if (error) reject(error)
+        else {
+          trace(`[scservo] yaw issued id=${this.id} address=${address} data=${values}\n`)
+          resolve()
+        }
+      }),
+    )
   }
 
   static setPairPosition(

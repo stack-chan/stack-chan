@@ -145,7 +145,7 @@ test('a busy bus and late readback cannot trigger a new servo read', () => {
 })
 
 test('delayed first torque read can still verify the register while stale position reads expire', () => {
-  for (const [torqueReadback, wake, allowed] of [
+  for (const [controlReadback, wake, allowed] of [
     [true, 291, true],
     [false, 291, false],
     [true, 600, false],
@@ -154,7 +154,7 @@ test('delayed first torque read can still verify the register while stale positi
     let requests = 0
     let verified = false
     guardedServoRead({
-      torqueReadback,
+      controlReadback,
       initialDelay: 18,
       elapsed: () => elapsed,
       schedule(fn) {

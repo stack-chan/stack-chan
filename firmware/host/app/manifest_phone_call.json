@@ -3,6 +3,7 @@
   "config": { "phoneCallVerifiedMotion": true },
   "modules": {
     "stackchan/phone-verified-motion": "../modules/motion/phone-call/verified-motion",
+    "stackchan/yaw-pwm": "../modules/motion/phone-call/yaw-pwm",
     "phone-motion-outcome": "../modules/motion/phone-call/motion-outcome"
   }
 }

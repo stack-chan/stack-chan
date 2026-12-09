@@ -8,6 +8,7 @@ import {
 } from 'm5stackchan-servo'
 import config from 'mc/config'
 import Modules from 'modules'
+import Preference from 'preference'
 import {
   type MotionCompletion,
   type MotionDurationSeconds,
@@ -40,7 +41,10 @@ type M5StackChanServoDriverProps = Partial<{
 export class M5StackChanServoDriver {
   #verified?: typeof import('./phone-call/verified-motion').setVerifiedPosition
   readYaw?: (done: MotionResultCallback<Maybe<number>>) => void
-  writeYawSegment?: (velocity: number, durationMs: number, done: MotionCompletion) => void
+  #pwm?: import('./phone-call/yaw-pwm').YawPWM
+  #bootRecovery?: Promise<void>
+  prepareYawPWM?: (done: MotionCompletion) => void
+  writeYawPWM?: (velocity: number, done: MotionCompletion) => void
   #feedbackAt?: number
   #feedbackYawRaw: number
   #pan: SCServo
@@ -110,32 +114,30 @@ export class M5StackChanServoDriver {
           done({ success: true, value: this.#rotation.y })
         })
       }
-    if (guardedReads)
-      this.writeYawSegment = (velocity, durationMs, done) => {
+    if (guardedReads) {
+      const { YawPWM } = Modules.importNow('stackchan/yaw-pwm', true) as typeof import('./phone-call/yaw-pwm')
+      const key = 'yaw' + this.#pan.id
+      this.#pwm = new YawPWM({
+        read: (address, length) => this.#pan.readYawRegister(address, length),
+        write: (address, values) => this.#pan.writeYawRegister(address, values),
+        load: () => Preference.get('phone-pwm', key),
+        save: (value) => Preference.set('phone-pwm', key, value),
+        clear: () => Preference.delete('phone-pwm', key),
+        log: (message) => trace(`[yaw-pwm] ${message}\n`),
+      })
+      this.prepareYawPWM = (done) => this.#pwm.prepare().then(() => done(), done)
+      this.writeYawPWM = (velocity, done) => {
+        if (!Number.isFinite(velocity) || Math.abs(velocity) > 1) return done(new Error('Invalid yaw velocity'))
         const at = this.#feedbackAt
-        this.#feedbackAt = undefined
-        if (
-          !Number.isFinite(velocity) ||
-          Math.abs(velocity) > 1 ||
-          !Number.isInteger(durationMs) ||
-          durationMs < 1 ||
-          durationMs > 250 ||
-          at === undefined ||
-          Time.delta(at, Time.ticks) >= 300
-        ) {
-          done(new Error('Invalid or expired yaw segment'))
-          return
-        }
-        const axis = this.#config.yaw
-        const low = angleToRawPosition(axis.angleLimit.min, axis)
-        const high = angleToRawPosition(axis.angleLimit.max, axis)
-        const range = angleToRawPosition(50, axis) - angleToRawPosition(0, axis)
-        const target = Math.max(
-          low,
-          Math.min(high, this.#feedbackYawRaw + Math.trunc((velocity * range * durationMs) / 250)),
-        )
-        SCServo.setYawSegment(this.#pan, this.#tilt, target, durationMs, done)
+        const angle = rawPositionToAngle(this.#feedbackYawRaw, this.#config.yaw)
+        this.#pwm
+          .write(
+            Math.round(-velocity * 112),
+            () => at !== undefined && Time.delta(at, Time.ticks) < 300 && Math.sign(velocity) * angle < 960,
+          )
+          .then(() => done(), done)
       }
+    }
     if (param.servoPower?.type !== 'none') {
       this.#servoPower = new PY32ServoPower(param.servoPower?.pin ?? 0, param.servoPower?.address)
     }
@@ -143,6 +145,10 @@ export class M5StackChanServoDriver {
 
   onAttached() {
     this.#servoPower?.setEnabled(true)
+    if (this.#pwm?.pending) {
+      this.#bootRecovery = this.#pwm.stop()
+      void this.#bootRecovery.catch(() => trace('[yaw-pwm] boot recovery pending\n'))
+    }
   }
 
   onDetached() {
@@ -151,7 +157,13 @@ export class M5StackChanServoDriver {
 
   setTorque(torque: boolean, callback?: MotionCompletion): void {
     if (this.#verified) {
-      SCServo.setPairTorque(this.#pan, this.#tilt, torque, callback)
+      const setPair = () => SCServo.setPairTorque(this.#pan, this.#tilt, torque, callback)
+      if (this.#pwm?.pending || this.#bootRecovery) {
+        this.#bootRecovery = undefined
+        this.#pwm.stop().then(setPair, (error) => {
+          SCServo.setPairTorque(this.#pan, this.#tilt, false, () => callback?.(error))
+        })
+      } else setPair()
       return
     }
     this.#pan.setTorque(torque, (panError) => {

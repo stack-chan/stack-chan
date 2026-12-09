@@ -751,14 +751,26 @@ export class StackchanRuntimeContext implements StackchanContext {
                     return err(motionError(cause))
                   }
                 }),
-              writeYawSegment:
-                driver.writeYawSegment &&
-                (async (velocity, durationMs) => {
+              prepareYawPWM:
+                driver.prepareYawPWM &&
+                (async () => {
                   if (closing || context.#closed) return contextClosed()
                   return fromPromise(
                     waitForCompletion((done) => {
                       assertCurrent()
-                      driver.writeYawSegment(velocity, durationMs, done)
+                      driver.prepareYawPWM(done)
+                    }),
+                    motionError,
+                  )
+                }),
+              writeYawPWM:
+                driver.writeYawPWM &&
+                (async (velocity) => {
+                  if (closing || context.#closed) return contextClosed()
+                  return fromPromise(
+                    waitForCompletion((done) => {
+                      assertCurrent()
+                      driver.writeYawPWM(velocity, done)
                     }),
                     motionError,
                   )

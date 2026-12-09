@@ -1,5 +1,13 @@
 {
   "include": ["./manifest_openai_live.json"],
+  "defines": { "liveaudio": { "aec": 1 } },
+  "dependencies": [
+    {
+      "name": "esp-sr",
+      "version": "==2.4.7",
+      "includes": ["include/esp32s3", "src/include"]
+    }
+  ],
   "config": { "phoneCallVerifiedMotion": true },
   "modules": {
     "stackchan/phone-verified-motion": "../modules/motion/phone-call/verified-motion",

@@ -11,6 +11,9 @@
 #include "driver/i2s_std.h"
 #include "esp_heap_caps.h"
 #include "esp_ae_rate_cvt.h"
+#if MODDEF_LIVEAUDIO_AEC
+#include "esp_aec.h"
+#endif
 #include "audio_render.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -104,6 +107,9 @@ struct LiveAudio {
 	StreamBufferHandle_t input, output;
 
 	esp_ae_rate_cvt_handle_t resampler;
+#if MODDEF_LIVEAUDIO_AEC
+	aec_handle_t *aec;
+#endif
 	atomic_bool stopping, done, reading, muted;
 	bool fullDuplex;
 	atomic_uint playbackStop, quietBlocks;
@@ -278,7 +284,11 @@ static void audioTask(void *ctx)
 			mic[accumulated] = converted[i * 2];
 			ref[accumulated++] = converted[i * 2 + 1];
 			if (accumulated != a->chunk) continue;
-			memcpy(clean, mic, a->chunk * 2);
+#if MODDEF_LIVEAUDIO_AEC
+			if (a->aec) aec_process(a->aec, mic, ref, clean);
+			else
+#endif
+				memcpy(clean, mic, a->chunk * 2);
 			// Gate capture locally before any JavaScript or server mute ACK can run.
 			if (!a->fullDuplex && idle < 500) memset(clean, 0, a->chunk * 2);
 			unsigned m = 0, r = 0, c = 0;
@@ -319,9 +329,24 @@ int liveAudioOpen(LiveAudio **out, esp_webrtc_media_provider_t *provider, bool f
 	a->stage = "audio_buffers";
 	a->input = audioStreamCreate(CAPTURE_BYTES, 1);
 	a->output = audioStreamCreate(PLAYBACK_BYTES, 1);
-	a->stage = "aec_create";
 	if (!a->input || !a->output) return ESP_ERR_NO_MEM;
 	a->chunk = 160;
+#if MODDEF_LIVEAUDIO_AEC
+	if (fullDuplex) {
+		a->stage = "aec_create";
+		aec_config_t settings = {
+			.mic_num = 1, .ref_num = 1, .out_num = 1, .filter_length = 4,
+			.sample_rate = 16000, .caps = MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT,
+			.mode = AEC_MODE_FD_LOW_COST, .nlp_level = AEC_NLP_LEVEL_NORMAL
+		};
+		a->aec = aec_create_from_config(&settings);
+		if (!a->aec) return ESP_ERR_NO_MEM;
+		a->chunk = aec_get_chunksize(a->aec);
+		if (a->chunk <= 0 || a->chunk * sizeof(int16_t) > CAPTURE_BYTES || (a->chunk & 7))
+			return ESP_ERR_INVALID_SIZE;
+	}
+#endif
+	a->stage = "audio_buffers";
 	atomic_store(&a->outputIdleMs, 1000);
 	a->buffers = heap_caps_aligned_calloc(16, BLOCK * (8 + DMA_BLOCKS) + a->chunk * 3, sizeof(int16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
 	if (!a->buffers) return ESP_ERR_NO_MEM;
@@ -425,6 +450,9 @@ void liveAudioClose(LiveAudio *a)
 	if (a->rx) i2s_del_channel(a->rx);
 	if (a->tx) i2s_del_channel(a->tx);
 	if (a->resampler) esp_ae_rate_cvt_close(a->resampler);
+#if MODDEF_LIVEAUDIO_AEC
+	if (a->aec) aec_destroy(a->aec);
+#endif
 	if (a->input) audioStreamDelete(a->input);
 	if (a->output) audioStreamDelete(a->output);
 	free(a->buffers);

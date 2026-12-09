@@ -222,7 +222,7 @@ function wireChannel(s, dc) {
     s.lastPong = performance.now()
     clearTimeout(s.openTimer)
     report('channel-open', { callId: s.id })
-    s.pingTimer = setInterval(ping, 2000)
+    s.pingTimer = setInterval(ping, 3000)
     update(s)
     ping()
   }

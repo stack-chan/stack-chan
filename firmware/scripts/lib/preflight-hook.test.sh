@@ -19,7 +19,7 @@ cd "$tmp/work"
 git config user.name 'Preflight Test'
 git config user.email 'preflight@example.invalid'
 git config commit.gpgsign false
-git config core.hooksPath .git/hooks
+git config core.hooksPath "$tmp/work/.git/hooks"
 git remote add origin "$tmp/remote.git"
 
 mkdir -p .lefthook/pre-push firmware/scripts

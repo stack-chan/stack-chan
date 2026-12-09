@@ -1,4 +1,5 @@
 type ReadOptions = {
+  torqueReadback?: boolean
   initialDelay: number
   elapsed: () => number
   schedule: (callback: () => void, delay: number) => void
@@ -7,12 +8,12 @@ type ReadOptions = {
   done: (value: Uint8Array, attempts: number) => void
   fail: (error: unknown) => void
 }
-const budgetMs = 260
 const maxAttempts = 4
 const recoveryMs = 8
 const perAttemptMs = 50
 
 export function guardedServoRead(options: ReadOptions) {
+  const budgetMs = options.torqueReadback ? 550 : 260
   let attempts = 0
   const timeout = () => new Error('Servo read time budget expired')
   function attempt() {

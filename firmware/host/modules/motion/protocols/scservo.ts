@@ -614,6 +614,7 @@ class SCServo {
     let issuedAt = started
     let issued = 0
     guardedServoRead({
+      torqueReadback: address === ADDRESS.TORQUE_ENABLE,
       initialDelay,
       elapsed: () => Time.delta(started, Time.ticks),
       schedule: (fn, delay) => Timer.set(fn, delay),

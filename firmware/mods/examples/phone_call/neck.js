@@ -100,7 +100,6 @@ export function createNeck({
     if (msg.type === 'yaw') {
       if (!Number.isFinite(msg.velocity) || Math.abs(msg.velocity) > 1) return
       lastSeq = seq
-      receipt?.(seq)
       if (needsRelease || (!yaw && (moving || lease || oneShot || releasePending || watchdog !== undefined))) {
         ack(seq, false, needsRelease ? 'release-required' : 'busy')
         return

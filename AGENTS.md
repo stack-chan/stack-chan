@@ -94,10 +94,12 @@ Configuration is managed through preferences system with these key areas:
 
 ## Git Hooks
 
-Uses lefthook for pre-commit hooks:
+Uses lefthook for pre-commit and pre-push hooks:
 - Automatically runs linting and formatting on staged files
 - Install: `npm run install-hook`
 - Uninstall: `npm run uninstall-hook`
+- Install the hook in each development clone/worktree before pushing. Push only a clean checked-out commit; do not bypass the pre-push gate to silence failures.
+- Pre-push runs the change-aware preflight using the remote and local OIDs supplied by Git. See [local pre-push checks](docs/operations/local-preflight.md).
 
 ## Testing Approach
 

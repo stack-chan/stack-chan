@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { guardedServoRead } from '../internal/guarded-servo-read.js'
 import { ServoReadWindow } from '../internal/servo-read-window.js'
 import { motionOutcome } from '../phone-call/motion-outcome.js'
 
@@ -37,4 +38,61 @@ test('measured results distinguish bounded partial motion from stalled, reversed
   assert.equal(motionOutcome(start, target, angle(-24, -18)), 'drift')
   assert.equal(motionOutcome(start, start, start), 'at-limit')
   assert.equal(motionOutcome(start, start, angle(NaN)), 'invalid')
+})
+
+test('guarded servo reads can recover a fourth read and never restart once their time budget has elapsed', () => {
+  for (const starvation of [false, true]) {
+    const attempts: number[] = []
+    const result: string[] = []
+    let tick = 0
+    guardedServoRead({
+      initialDelay: 18,
+      elapsed: () => tick,
+      schedule(callback, delay) {
+        tick += delay
+        callback()
+      },
+      request(timeout, success, failure) {
+        attempts.push(timeout)
+        tick += starvation ? 300 : timeout
+        if (attempts.length === 4) success(Uint8Array.of(1))
+        else failure(new Error('missing'))
+      },
+      retryable: () => true,
+      done: (_, count) => result.push(`ok ${count}`),
+      fail: () => result.push('timeout'),
+    })
+    assert.deepEqual(result, [starvation ? 'timeout' : 'ok 4'])
+    assert.equal(attempts.length, starvation ? 1 : 4)
+    if (!starvation) assert.ok(tick <= 260)
+  }
+})
+test('a busy bus and late readback cannot trigger a new servo read', () => {
+  for (const late of [false, true]) {
+    let attempts = 0
+    let tick = 0
+    let failed = false
+    guardedServoRead({
+      initialDelay: 2,
+      elapsed: () => tick,
+      schedule(callback, delay) {
+        tick += delay
+        callback()
+      },
+      request(_timeout, received, failure) {
+        attempts++
+        if (late) {
+          tick += 300
+          received(Uint8Array.of(1))
+        } else failure(new Error('busy'))
+      },
+      retryable: () => false,
+      done: () => assert.fail('stale or busy'),
+      fail: () => {
+        failed = true
+      },
+    })
+    assert.equal(attempts, 1)
+    assert.equal(failed, true)
+  }
 })

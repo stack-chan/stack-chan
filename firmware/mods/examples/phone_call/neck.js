@@ -1,6 +1,6 @@
 const rad = Math.PI / 180
-const step = 2 * rad
-const stepMs = 100
+const step = 4 * rad
+const stepMs = 200
 const tapStep = 5 * rad
 const tapStepMs = 250
 const silenceMs = 300

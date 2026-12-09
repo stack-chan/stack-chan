@@ -74,7 +74,7 @@ test('device bounds axes, servo travel and send rate, and releases torque on sil
     [1, true],
     [2, false],
   ])
-  f.tick(100)
+  f.tick(f.writes[0].duration * 1000)
   await f.move(2, 0, 1)
   assert.equal(f.writes.length, 1)
   await f.move(3, 0, 1)
@@ -283,12 +283,12 @@ test('stop during travel cancels the remaining torque hold and no stale timer re
   const stopping = f.neck.receive({ type: 'stop', seq: 2, callId: 'new' })
   await Promise.all([moving, stopping])
   assert.equal(f.releases(), 1)
-  f.tick(101)
+  f.tick(201)
   const next = tap(f, 3)
   await settle()
-  f.tick(149)
+  f.tick(49)
   assert.equal(f.releases(), 1)
-  f.tick(101)
+  f.tick(201)
   await next
   assert.equal(f.releases(), 2)
 })

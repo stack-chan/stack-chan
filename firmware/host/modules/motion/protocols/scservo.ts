@@ -1,10 +1,12 @@
 import Serial from 'embedded:io/serial'
+import { guardedServoRead } from 'guarded-servo-read'
 import config from 'mc/config'
 import { PayloadBuffer } from 'payload-buffer'
 
 import { CommandTimeoutError } from 'servo-command-error'
 import { ServoReadWindow } from 'servo-read-window'
 import SingleWaitSlot from 'single-wait-slot'
+import Time from 'time'
 import Timer from 'timer'
 
 type Maybe<T> =
@@ -322,6 +324,7 @@ class SCServo {
     address: Address,
     onResult: CommandCallback,
     onError: ErrorCallback,
+    timeoutMs: number,
     ...values: number[]
   ): boolean {
     const waitsForResponse = command === COMMAND.READ || this.#awaitWriteResponse
@@ -360,10 +363,10 @@ class SCServo {
           deferNoResponseResult(onResult, onError)
           return
         }
-        const waiting = this.#waitSlot.wait(COMMAND_TIMEOUT_MS, onResult, () => {
+        const waiting = this.#waitSlot.wait(timeoutMs, onResult, () => {
           if (this.#guarded) packetHandler.resetReply(this.#id)
           trace(`[scservo] timeout id=${this.#id} command=${command} address=${address}\n`)
-          onError(new CommandTimeoutError('scservo', COMMAND_TIMEOUT_MS))
+          onError(new CommandTimeoutError('scservo', timeoutMs))
         })
         if (!waiting) {
           onError(new Error(COMMAND_BUSY_ERROR))
@@ -440,6 +443,7 @@ class SCServo {
           Timer.set(this.#drainCommandQueue, error instanceof CommandTimeoutError ? COMMAND_RECOVERY_DELAY_MS : 0)
         }
       },
+      COMMAND_TIMEOUT_MS,
       ...pending.values,
     )
   }
@@ -599,27 +603,42 @@ class SCServo {
     this.setRawPositionInTime(a, goalTimeMilliseconds, callback)
   }
 
-  #readRegister(address: Address, length: number, done: (values: Uint8Array) => void, fail: ErrorCallback): void {
-    const read = (retry: boolean) => {
-      const reject = (error: unknown) => {
-        if (!retry) return fail(error)
-        trace(`[scservo] retry read id=${this.#id} address=${address}\n`)
-        Timer.set(() => read(false), COMMAND_RECOVERY_DELAY_MS)
-      }
-      this.#sendCommand(
-        COMMAND.READ,
-        address,
-        (values) => {
-          if (values?.length === length) {
-            if (!retry) trace(`[scservo] recovered read id=${this.#id} address=${address}\n`)
-            done(values)
-          } else reject(new Error('Invalid servo read length'))
-        },
-        (error) => (error instanceof CommandTimeoutError ? reject(error) : fail(error)),
-        length,
-      )
-    }
-    Timer.set(() => read(true), 2)
+  #readRegister(
+    address: Address,
+    length: number,
+    done: (values: Uint8Array) => void,
+    fail: ErrorCallback,
+    initialDelay = 2,
+  ): void {
+    const started = Time.ticks
+    guardedServoRead({
+      initialDelay,
+      elapsed: () => Time.delta(started, Time.ticks),
+      schedule: (fn, delay) => Timer.set(fn, delay),
+      request: (timeout, success, failure) => {
+        if (this.#commandQueue.length) {
+          failure(new Error(COMMAND_BUSY_ERROR))
+          return
+        }
+        this.#dispatchCommand(
+          COMMAND.READ,
+          address,
+          (value) => {
+            if (value?.length === length) success(value)
+            else failure(new Error('Invalid servo reply length'))
+          },
+          failure,
+          timeout,
+          length,
+        )
+      },
+      retryable: (error) => error instanceof CommandTimeoutError,
+      done: (value, attempts) => {
+        if (attempts > 1) trace(`[scservo] recovered read id=${this.#id} address=${address} attempts=${attempts}\n`)
+        done(value)
+      },
+      fail,
+    })
   }
 
   static #writePair(
@@ -698,6 +717,7 @@ class SCServo {
             )
           },
           done,
+          enabled && servo === pan ? 18 : 2,
         )
       check(pan, (panError) => check(tilt, (tiltError) => callback?.(panError ?? tiltError)))
     })

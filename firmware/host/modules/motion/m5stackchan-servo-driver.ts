@@ -5,16 +5,17 @@ import {
   RAD_TO_01_DEGREE,
   rawPositionToAngle,
   rotationToM5StackChanServoAngles,
+  SCS_STEPS_PER_01_DEGREE,
 } from 'm5stackchan-servo'
 import config from 'mc/config'
 import Modules from 'modules'
-import Preference from 'preference'
 import {
   type MotionCompletion,
   type MotionDurationSeconds,
   type MotionResultCallback,
   motionDurationSecondsToMilliseconds,
 } from 'motion-controller'
+import Preference from 'preference'
 import SCServo from 'protocols/scservo'
 import { type PY32IOExpander, tryGetSharedPY32IOExpander } from 'py32-io-expander'
 import type { Maybe, Rotation } from 'stackchan-util'
@@ -42,6 +43,9 @@ type M5StackChanServoDriverProps = Partial<{
 export class M5StackChanServoDriver {
   #verified?: typeof import('./phone-call/verified-motion').setVerifiedPosition
   readYaw?: (done: MotionResultCallback<Maybe<number>>) => void
+  readYawSpeed?: (done: MotionResultCallback<Maybe<number>>) => void
+  readPitch?: (done: MotionResultCallback<Maybe<number>>) => void
+  acquireYawPWM?: (done: MotionCompletion) => void
   #pwm?: import('./phone-call/yaw-pwm').YawPWM
   #bootRecovery?: Promise<void>
   prepareYawPWM?: (done: MotionCompletion) => void
@@ -50,7 +54,7 @@ export class M5StackChanServoDriver {
   applyPitch?: (pitch: number, time: MotionDurationSeconds, done: MotionCompletion) => void
   #attached = false
   #feedbackAt?: number
-  #feedbackYawRaw: number
+  #positionTorque = false
   #pan: SCServo
   #tilt: SCServo
   #config: M5StackChanServoConfig
@@ -113,7 +117,6 @@ export class M5StackChanServoDriver {
             return
           }
           this.#feedbackAt = issuedAt
-          this.#feedbackYawRaw = position
           this.#rotation.y = rawPositionToAngle(position, axis) / RAD_TO_01_DEGREE
           done({ success: true, value: this.#rotation.y })
         })
@@ -125,11 +128,45 @@ export class M5StackChanServoDriver {
         read: (address, length) => this.#pan.readYawRegister(address, length),
         write: (address, values) => this.#pan.writeYawRegister(address, values),
         resetPower: param.servoPower?.type === 'none' ? undefined : () => this.#resetServoPower(),
+        cutPower: () => {
+          if (!this.#servoPower?.setEnabled(false)) throw new Error('Servo power off unconfirmed')
+        },
         load: () => Preference.get('phone-pwm', key),
         save: (value) => Preference.set('phone-pwm', key, value),
         clear: () => Preference.delete('phone-pwm', key),
         log: (message) => trace(`[yaw-pwm] ${message}\n`),
       })
+      this.acquireYawPWM = (done) => {
+        this.#positionTorque = false
+        this.#feedbackAt = undefined
+        const ready = () => SCServo.setPairTorque(this.#pan, this.#tilt, false, true, done)
+        if (this.#pwm.pending || this.#bootRecovery) {
+          this.#bootRecovery = undefined
+          this.#pwm.stop().then(ready, done)
+        } else ready()
+      }
+      this.readYawSpeed = (done) => {
+        const issuedAt = Time.ticks
+        this.#feedbackAt = undefined
+        this.#pan.readYawRegister(58, 2).then(
+          ([hi, lo]) => {
+            this.#feedbackAt = issuedAt
+            const raw = (hi << 8) | lo
+            const speed = (raw & 0x7fff) / SCS_STEPS_PER_01_DEGREE / RAD_TO_01_DEGREE
+            done({ success: true, value: raw & 0x8000 ? -speed : speed })
+          },
+          (error) => done({ success: false, reason: String(error) }),
+        )
+      }
+      this.readPitch = (done) => {
+        this.#tilt.readRawPosition((sample) => {
+          if (sample.success === false) return done(sample)
+          if (!this.#validPosition(sample.value.position, this.#config.pitch))
+            return done({ success: false, reason: 'Pitch encoder outside configured travel' })
+          this.#rotation.p = -rawPositionToAngle(sample.value.position, this.#config.pitch) / RAD_TO_01_DEGREE
+          done({ success: true, value: this.#rotation.p })
+        })
+      }
       this.applyPitch = (pitch, time, done) => {
         if (!Number.isFinite(pitch)) return done(new Error('Invalid pitch angle'))
         const before = { ...this.#rotation }
@@ -143,11 +180,17 @@ export class M5StackChanServoDriver {
           motionDurationSecondsToMilliseconds(time),
           before,
           target,
-          (callback) => this.getRotation(callback),
+          (callback) =>
+            this.readPitch((sample) =>
+              callback(sample.success === false ? sample : { success: true, value: { ...before, p: sample.value } }),
+            ),
           done,
         )
       }
-      this.prepareYawPWM = (done) => this.#pwm.prepare().then(() => done(), done)
+      this.prepareYawPWM = (done) => {
+        this.#positionTorque = false
+        this.#pwm.prepare().then(() => done(), done)
+      }
       this.restoreYawPWM = (done) => {
         if (this.#pwm.pending) this.#pwm.stop().then(() => done(), done)
         else done()
@@ -155,11 +198,10 @@ export class M5StackChanServoDriver {
       this.writeYawPWM = (velocity, done) => {
         if (!Number.isFinite(velocity) || Math.abs(velocity) > 1) return done(new Error('Invalid yaw velocity'))
         const at = this.#feedbackAt
-        const angle = rawPositionToAngle(this.#feedbackYawRaw, this.#config.yaw)
         this.#pwm
           .write(
-            Math.round(-velocity * (velocity < 0 ? 128 : 112)),
-            () => at !== undefined && Time.delta(at, Time.ticks) < 300 && Math.sign(velocity) * angle < 960,
+            Math.round(-velocity * (velocity < 0 ? 120 : 112)),
+            () => at !== undefined && Time.delta(at, Time.ticks) < 300,
           )
           .then(() => done(), done)
       }
@@ -194,7 +236,9 @@ export class M5StackChanServoDriver {
     })
     try {
       await new Promise<void>((resolve, reject) =>
-        SCServo.setPairTorque(this.#pan, this.#tilt, false, (error) => (error == null ? resolve() : reject(error))),
+        SCServo.setPairTorque(this.#pan, this.#tilt, false, false, (error) =>
+          error == null ? resolve() : reject(error),
+        ),
       )
     } catch (error) {
       this.#servoPower?.setEnabled(false)
@@ -204,13 +248,34 @@ export class M5StackChanServoDriver {
 
   setTorque(torque: boolean, callback?: MotionCompletion): void {
     if (this.#verified) {
-      const setPair = () => SCServo.setPairTorque(this.#pan, this.#tilt, torque, callback)
+      const setPair = (enabled: boolean, done?: MotionCompletion) =>
+        SCServo.setPairTorque(this.#pan, this.#tilt, enabled, enabled, done)
+      if (!torque) this.#positionTorque = false
+      const configure = () => {
+        if (!torque || this.#positionTorque) {
+          setPair(torque, callback)
+          return
+        }
+        this.#pan
+          .readYawRegister(56, 2)
+          .then(async (position) => {
+            const raw = (position[0] << 8) | position[1]
+            if (!this.#validPosition(raw, this.#config.yaw))
+              throw new Error('Yaw position unavailable for torque enable')
+            await this.#pan.writeYawRegister(42, position)
+            const goal = await this.#pan.readYawRegister(42, 2)
+            if (goal[0] !== position[0] || goal[1] !== position[1]) throw new Error('Yaw position goal unconfirmed')
+            setPair(true, (error) => {
+              this.#positionTorque = error == null
+              callback?.(error)
+            })
+          })
+          .catch((error) => callback?.(error))
+      }
       if (this.#pwm?.pending || this.#bootRecovery) {
         this.#bootRecovery = undefined
-        this.#pwm.stop().then(setPair, (error) => {
-          SCServo.setPairTorque(this.#pan, this.#tilt, false, () => callback?.(error))
-        })
-      } else setPair()
+        this.#pwm.stop().then(configure, (error) => setPair(false, () => callback?.(error)))
+      } else configure()
       return
     }
     this.#pan.setTorque(torque, (panError) => {
@@ -227,6 +292,10 @@ export class M5StackChanServoDriver {
     const panRawPosition = angleToRawPosition(angles.yaw, this.#config.yaw)
     const tiltRawPosition = angleToRawPosition(angles.pitch, this.#config.pitch)
     if (this.#verified) {
+      if (!this.#positionTorque || this.#pwm?.pending) {
+        callback?.(new Error('Yaw position control unavailable'))
+        return
+      }
       this.#verified(
         this.#pan,
         this.#tilt,
@@ -261,7 +330,6 @@ export class M5StackChanServoDriver {
   }
 
   getRotation(callback: MotionResultCallback<Maybe<Rotation>>): void {
-    this.#feedbackAt = undefined
     this.#pan.readRawPosition((panStatus) => {
       if (panStatus.success === false) {
         this.#returnRotationError(callback, panStatus.reason)
@@ -273,18 +341,14 @@ export class M5StackChanServoDriver {
           return
         }
         if (this.#verified) {
-          const valid = (raw: number, axis: M5StackChanServoConfig['yaw']) =>
-            raw >= angleToRawPosition(axis.angleLimit.min, axis) && raw <= angleToRawPosition(axis.angleLimit.max, axis)
           if (
-            !valid(panStatus.value.position, this.#config.yaw) ||
-            !valid(tiltStatus.value.position, this.#config.pitch)
+            !this.#validPosition(panStatus.value.position, this.#config.yaw) ||
+            !this.#validPosition(tiltStatus.value.position, this.#config.pitch)
           ) {
             this.#returnRotationError(callback, 'Encoder outside configured travel')
             return
           }
         }
-        this.#feedbackAt = panStatus.value.issuedAt
-        this.#feedbackYawRaw = panStatus.value.position
         const yawAngle = rawPositionToAngle(panStatus.value.position, this.#config.yaw)
         const pitchAngle = rawPositionToAngle(tiltStatus.value.position, this.#config.pitch)
         this.#rotation.y = yawAngle / RAD_TO_01_DEGREE
@@ -293,6 +357,10 @@ export class M5StackChanServoDriver {
         callback(this.#rotationResult)
       })
     })
+  }
+
+  #validPosition(raw: number, axis: M5StackChanServoConfig['yaw']) {
+    return raw >= angleToRawPosition(axis.angleLimit.min, axis) && raw <= angleToRawPosition(axis.angleLimit.max, axis)
   }
 
   #returnRotationError(callback: MotionResultCallback<Maybe<Rotation>>, reason?: string): void {

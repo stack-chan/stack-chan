@@ -2,6 +2,7 @@ type IO = {
   read(address: number, length: number): Promise<number[]>
   write(address: number, values: number[]): Promise<void>
   resetPower?(): Promise<void>
+  cutPower?(): void
   load(): unknown
   save(value: string): void
   clear(): void
@@ -68,7 +69,7 @@ export class YawPWM {
     return this.#run(async () => {
       if (!this.#ready || generation !== this.#generation || !Number.isInteger(value) || Math.abs(value) > 128)
         throw new Error('Invalid PWM state')
-      if (value && !canStart()) throw new Error('Yaw feedback expired or outside safe range')
+      if (value && !canStart()) throw new Error('Yaw feedback expired')
       if (value === this.#value && value) return
       const raw = Math.abs(value) | (value < 0 ? 1024 : 0)
       if (value) await this.io.write(44, [raw >> 8, raw & 255])
@@ -86,7 +87,12 @@ export class YawPWM {
         if (!this.io.resetPower) throw cause
         this.io.log(`stop unconfirmed; resetting servo power: ${String(cause)}`)
         await this.io.resetPower()
-        await this.#restore()
+        try {
+          await this.#restore()
+        } catch (error) {
+          this.io.cutPower?.()
+          throw error
+        }
       }
     })
   }
@@ -120,12 +126,8 @@ export class YawPWM {
       await this.#checked(9, limits)
     }
     if (currentLock !== lock) await this.#checked(48, [lock])
-    const position = await this.io.read(56, 2)
-    if (word(position) < word(limits) || word(position) > word(limits, 2))
-      throw new Error('Yaw encoder outside original limits')
-    await this.#checked(42, position)
     if (zeroError) throw zeroError
-    this.io.log(`restored limits=${limits} lock=${lock} position=${word(position)}`)
+    this.io.log(`restored limits=${limits} lock=${lock}; yaw torque off`)
     this.io.clear()
     if (this.pending) throw new Error('Yaw recovery journal still present')
   }

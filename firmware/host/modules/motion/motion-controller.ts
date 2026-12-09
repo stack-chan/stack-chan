@@ -16,6 +16,9 @@ type WriteMotionPose = (pose: Pose, time: MotionDurationSeconds | undefined, cal
 
 export type MotionDriver = {
   readYaw?: (callback: MotionResultCallback<Maybe<number>>) => void
+  readYawSpeed?: (callback: MotionResultCallback<Maybe<number>>) => void
+  readPitch?: (callback: MotionResultCallback<Maybe<number>>) => void
+  acquireYawPWM?: (callback: MotionCompletion) => void
   prepareYawPWM?: (callback: MotionCompletion) => void
   restoreYawPWM?: (callback: MotionCompletion) => void
   writeYawPWM?: (velocity: number, callback: MotionCompletion) => void
@@ -38,6 +41,7 @@ export class MotionTorqueCanceled extends Error {}
 type TemporaryMotion = {
   driver: MotionDriver
   superseded: boolean
+  yawPWM: boolean
   shutdownRequested?: true
   releaseCallbacks?: { enable: boolean; notify: MotionCompletion }[]
   finish?: MotionCompletion
@@ -154,7 +158,8 @@ export class MotionController {
       return
     }
     try {
-      this.#driver.setTorque(torque || owner?.driver === this.#driver, complete)
+      if (owner?.driver === this.#driver && owner.yawPWM) complete()
+      else this.#driver.setTorque(torque || owner?.driver === this.#driver, complete)
     } catch (error) {
       if (version === this.#torqueRequestVersion) this.#torqueRequested = false
       throw error
@@ -174,13 +179,14 @@ export class MotionController {
   withTemporaryTorque(
     move: (setPose: WriteMotionPose, done: MotionCompletion, assertCurrent: () => void) => void,
     callback: MotionCompletion,
+    yawPWM = false,
   ): void {
     if (this.#temporaryMotion || this.#gaze.isMoving || this.#closingGazeDriver) {
       callback(new MotionBusy('Motion is already owned'))
       return
     }
     const driver = this.#driver
-    const owner: TemporaryMotion = { driver, superseded: false }
+    const owner: TemporaryMotion = { driver, superseded: false, yawPWM }
     this.#temporaryMotion = owner
     const interruption = () => {
       if (owner.superseded) return new MotionOwnershipLost('Temporary motion was superseded')
@@ -192,7 +198,8 @@ export class MotionController {
       owner.superseded = true
       const callbacks: NonNullable<TemporaryMotion['releaseCallbacks']> = []
       owner.releaseCallbacks = callbacks
-      let appliedTorque = true
+      if (yawPWM && driver === this.#driver) this.#torqueRequested = false
+      let appliedTorque: boolean | undefined = yawPWM ? undefined : true
       const restore: MotionCompletion = (releaseError) => {
         const requestedTorque = driver === this.#driver && this.#torqueRequested
         if (
@@ -218,12 +225,21 @@ export class MotionController {
         }
         for (const notify of owner.closeCallbacks ?? []) notify(releaseError)
       }
-      if (driver.restoreYawPWM) {
-        driver.restoreYawPWM((error) => {
-          motionError ??= error
-          restore()
-        })
-      } else restore()
+      const releaseTorque: MotionCompletion = (error) => {
+        motionError ??= error
+        if (yawPWM) {
+          try {
+            driver.setTorque(false, (offError) => {
+              appliedTorque = false
+              restore(offError)
+            })
+          } catch (offError) {
+            restore(offError)
+          }
+        } else restore()
+      }
+      if (driver.restoreYawPWM) driver.restoreYawPWM(releaseTorque)
+      else releaseTorque()
     }
     const setPose: WriteMotionPose = (pose, time, done) => {
       const error = interruption()
@@ -251,7 +267,10 @@ export class MotionController {
       }
     }
     try {
-      if (this.#torqueRequested) begin()
+      if (yawPWM) {
+        if (driver.acquireYawPWM) driver.acquireYawPWM(begin)
+        else begin(new Error('Yaw PWM ownership unavailable'))
+      } else if (this.#torqueRequested) begin()
       else driver.setTorque(true, begin)
     } catch (error) {
       finish(error)

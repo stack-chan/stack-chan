@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createNeck } from './neck.js'
 
-function fixture(acquire, receipt, observe, yawFault) {
+function fixture(acquire, receipt, observe, yawFault, readVerticalAngularSpeed) {
   const writes = [],
     acks = [],
     timers = new Map()
@@ -37,6 +37,7 @@ function fixture(acquire, receipt, observe, yawFault) {
     receipt,
     observe,
     yawFault,
+    readVerticalAngularSpeed,
     ack: (seq, applied) => acks.push([seq, applied]),
   })
   return {
@@ -311,10 +312,10 @@ test('a tap reports sampled encoder angles even when they differ from the target
 
 const yaw = (f, seq, velocity, callId = 'new') => f.neck.receive({ type: 'yaw', seq, velocity, callId })
 
-function pwmFixture(configure = () => {}) {
+function pwmFixture(configure = () => {}, readVerticalAngularSpeed) {
   const commands = [],
     faults = []
-  let angle = 0,
+  let speed = 0,
     samples = 0
   const f = fixture(
     (lease) => {
@@ -322,9 +323,9 @@ function pwmFixture(configure = () => {}) {
         commands.push('prepare')
         return { ok: true }
       }
-      lease.readYaw = () => {
+      lease.readYawSpeed = () => {
         samples++
-        return { ok: true, value: angle }
+        return { ok: true, value: speed }
       }
       lease.writeYawPWM = (v) => {
         commands.push(v)
@@ -336,6 +337,7 @@ function pwmFixture(configure = () => {}) {
     undefined,
     undefined,
     (seq, reason) => faults.push([seq, reason]),
+    readVerticalAngularSpeed,
   )
   f.rotation.y = 0
   return {
@@ -343,8 +345,8 @@ function pwmFixture(configure = () => {}) {
     commands,
     faults,
     samples: () => samples,
-    angle: (v) => {
-      angle = (v * Math.PI) / 180
+    speed: (v) => {
+      speed = (v * Math.PI) / 180
     },
   }
 }
@@ -404,16 +406,16 @@ test('release, disconnect and expiry during PWM setup discard the pending nonzer
   }
 })
 
-test('a preflight refusal rechecks the encoder once while the caller still holds the control', async () => {
+test('a preflight refusal refreshes servo feedback once while the caller still holds the control', async () => {
   let attempts = 0,
     reads = 0
   const f = pwmFixture((lease, commands) => {
-    lease.readYaw = () => {
+    lease.readYawSpeed = () => {
       reads++
       return { ok: true, value: 0 }
     }
     lease.writeYawPWM = (velocity) => {
-      if (++attempts === 1) return { ok: false, error: { message: 'Yaw feedback expired or outside safe range' } }
+      if (++attempts === 1) return { ok: false, error: { message: 'Yaw feedback expired' } }
       commands.push(velocity)
       return { ok: true }
     }
@@ -434,7 +436,7 @@ test('reversal during outstanding PWM write or feedback applies only the latest 
     let reads = 0,
       writes = 0
     const f = pwmFixture((lease, commands) => {
-      lease.readYaw = () => (++reads === 2 && stage === 'read' ? blocked.promise : { ok: true, value: 0 })
+      lease.readYawSpeed = () => (++reads === 2 && stage === 'read' ? blocked.promise : { ok: true, value: 0 })
       lease.writeYawPWM = (v) => {
         commands.push(v)
         return ++writes === 1 && stage === 'write' ? blocked.promise : { ok: true }
@@ -456,17 +458,16 @@ test('reversal during outstanding PWM write or feedback applies only the latest 
   }
 })
 
-test('fresh heartbeats cannot mask a lost encoder sample, failed PWM write, stalled shaft or guarded end of travel', async () => {
-  for (const reason of ['feedback', 'write', 'limit', 'no-progress', 'speed']) {
+test('fresh heartbeats cannot mask a lost speed feedback, failed PWM write, overspeed or a stalled shaft', async () => {
+  for (const reason of ['feedback', 'write', 'no-progress', 'speed']) {
     let reads = 0
     const f = pwmFixture((lease) => {
-      if (reason === 'feedback') lease.readYaw = () => (++reads === 1 ? { ok: true, value: 0 } : { ok: false })
+      if (reason === 'feedback') lease.readYawSpeed = () => (++reads === 1 ? { ok: true, value: 0 } : { ok: false })
       if (reason === 'write') lease.writeYawPWM = () => ({ ok: false })
     })
     await yaw(f, 1, 1)
     await settle()
-    if (reason === 'limit') f.angle(109)
-    if (reason === 'speed') f.angle(6)
+    if (reason === 'speed') f.speed(38)
     for (let seq = 2; seq <= 14 && !f.faults.length; seq++) {
       f.tick(100)
       await yaw(f, seq, 1)
@@ -484,11 +485,11 @@ test('fresh heartbeats cannot mask a lost encoder sample, failed PWM write, stal
   }
 })
 
-test('fresh network updates cannot extend a blocked encoder read past its monitoring deadline', async () => {
+test('fresh network updates cannot extend a blocked speed read past its monitoring deadline', async () => {
   let reads = 0
   const blocked = Promise.withResolvers()
   const f = pwmFixture((lease) => {
-    lease.readYaw = () => (++reads === 1 ? { ok: true, value: 0 } : blocked.promise)
+    lease.readYawSpeed = () => (++reads === 1 ? { ok: true, value: 0 } : blocked.promise)
   })
   await yaw(f, 1, 1)
   await settle()
@@ -517,6 +518,8 @@ test('stop returns a negative acknowledgement when torque release cannot be conf
 test('pitch-only operation keeps yaw braked and reuses the same mode on the next gesture', async () => {
   const pitches = []
   const f = pwmFixture((lease) => {
+    lease.readRotation = () => ({ ok: false, error: { message: 'Yaw behind calibrated range' } })
+    lease.readPitch = () => ({ ok: true, value: (-84 * Math.PI) / 180 })
     lease.setPitch = (pitch) => {
       pitches.push(pitch)
       return { ok: true }
@@ -567,5 +570,37 @@ test('a failed zero write releases the existing lease', async () => {
   await settle()
   await assert.rejects(yaw(f, 2, 0), /Yaw stop unconfirmed/)
   assert.deepEqual(f.acks.at(-1), [2, false])
+  assert.equal(f.releases(), 1)
+})
+
+test('independent angular speed lets yaw continue across a servo speed spike and still stops overspeed', async () => {
+  let gyro = 0
+  const f = pwmFixture(
+    (lease) => {
+      lease.readYaw = lease.readRotation = () => {
+        throw new Error('Absolute angle unavailable behind')
+      }
+    },
+    () => gyro,
+  )
+  await yaw(f, 1, 1)
+  await settle()
+  assert.deepEqual(f.commands, ['prepare', 1])
+  f.speed(200)
+  gyro = 18
+  for (let seq = 2; seq <= 14; seq++) {
+    f.tick(100)
+    await yaw(f, seq, 1)
+    await settle()
+  }
+  assert.deepEqual(f.faults, [])
+  gyro = 48
+  for (let seq = 15; seq <= 19 && !f.faults.length; seq++) {
+    f.tick(100)
+    await yaw(f, seq, 1)
+    await settle()
+  }
+  assert.equal(f.faults[0]?.[1], 'speed')
+  await f.neck.close()
   assert.equal(f.releases(), 1)
 })

@@ -57,6 +57,7 @@ const ADDRESS = {
   GOAL_TIME: 44,
   LOCK: 48,
   PRESENT_POSITION: 56,
+  PRESENT_SPEED: 58,
 } as const
 type Address = (typeof ADDRESS)[keyof typeof ADDRESS]
 
@@ -502,7 +503,7 @@ class SCServo {
     let issuedAt = started
     let issued = 0
     guardedServoRead({
-      controlReadback: address !== ADDRESS.PRESENT_POSITION,
+      controlReadback: address !== ADDRESS.PRESENT_POSITION && address !== ADDRESS.PRESENT_SPEED,
       initialDelay,
       elapsed: () => Time.delta(started, Time.ticks),
       schedule: (fn, delay) => Timer.set(fn, delay),
@@ -629,12 +630,17 @@ class SCServo {
     else SCServo.#writePair(pan, tilt, ADDRESS.GOAL_POSITION, fields(yaw), fields(pitch), callback)
   }
 
-  static setPairTorque(pan: SCServo, tilt: SCServo, enabled: boolean, callback?: CompletionCallback): void {
-    const fields = [Number(enabled)]
+  static setPairTorque(
+    pan: SCServo,
+    tilt: SCServo,
+    yawEnabled: boolean,
+    pitchEnabled: boolean,
+    callback?: CompletionCallback,
+  ): void {
     const apply = (recover: boolean) =>
-      SCServo.#writePair(pan, tilt, ADDRESS.TORQUE_ENABLE, fields, fields, (err) => {
+      SCServo.#writePair(pan, tilt, ADDRESS.TORQUE_ENABLE, [Number(yawEnabled)], [Number(pitchEnabled)], (err) => {
         if (err) return callback?.(err)
-        const check = (servo: SCServo, done: CompletionCallback) =>
+        const check = (servo: SCServo, enabled: boolean, done: CompletionCallback) =>
           servo.#readRegister(
             ADDRESS.TORQUE_ENABLE,
             1,
@@ -649,8 +655,8 @@ class SCServo {
             done,
             enabled && servo === pan ? 18 : 2,
           )
-        check(pan, (panError) =>
-          check(tilt, (tiltError) => {
+        check(pan, yawEnabled, (panError) =>
+          check(tilt, pitchEnabled, (tiltError) => {
             const error = panError ?? tiltError
             if (error && recover) {
               trace('[scservo] torque OFF unconfirmed; retrying OFF and both readbacks\n')
@@ -659,7 +665,7 @@ class SCServo {
           }),
         )
       })
-    apply(!enabled)
+    apply(!yawEnabled && !pitchEnabled)
   }
 
   setRawPosition(rawPosition: number, callback?: CompletionCallback): void {

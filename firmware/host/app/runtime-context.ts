@@ -32,7 +32,12 @@ import { LocalPeerError, type LocalPeerSession } from 'local-peer-types'
 import { createI18nCapability } from 'localization'
 import type { openModConversation } from 'mod-conversation'
 import Modules from 'modules'
-import { MotionController, type MotionControllerConstructorParam, MotionTorqueCanceled } from 'motion-controller'
+import {
+  MotionController,
+  type MotionControllerConstructorParam,
+  type MotionDriver,
+  MotionTorqueCanceled,
+} from 'motion-controller'
 import { OwnedResources } from 'owned-resources'
 import { createRealtimePerformanceScope, type RealtimeQoSPort } from 'realtime-qos'
 import { type RuntimeAudioConstructorParam, StackchanRuntimeAudio } from 'runtime-audio'
@@ -725,7 +730,7 @@ export class StackchanRuntimeContext implements StackchanContext {
         if (context.#closed && (torque || !context.#releasingOwnedResources)) return Promise.resolve(contextClosed())
         return context.#setTorqueHold(context, torque, true)
       },
-      async acquireTorque() {
+      async acquireTorque(mode) {
         if (context.#closed) return contextClosed()
         const acquired = deferred<Result<MotionTorqueLease, ModOperationError>>()
         const completion = deferred<Result<void, ModOperationError>>()
@@ -736,21 +741,24 @@ export class StackchanRuntimeContext implements StackchanContext {
         context.#motionController.withTemporaryTorque(
           (setPose, finish, assertCurrent) => {
             const driver = context.#motionController.driver
-            lease = {
-              readYaw:
-                driver.readYaw &&
-                (async () => {
+            const readAxis = (read: MotionDriver['readYaw']) =>
+              read &&
+              (async () => {
+                if (closing || context.#closed) return contextClosed()
+                try {
+                  assertCurrent()
+                  const sample = await new Promise<Maybe<number>>((resolve) => read.call(driver, resolve))
                   if (closing || context.#closed) return contextClosed()
-                  try {
-                    assertCurrent()
-                    const sample = await new Promise<Maybe<number>>((resolve) => driver.readYaw(resolve))
-                    if (closing || context.#closed) return contextClosed()
-                    assertCurrent()
-                    return fromMaybe(sample, motionError)
-                  } catch (cause) {
-                    return err(motionError(cause))
-                  }
-                }),
+                  assertCurrent()
+                  return fromMaybe(sample, motionError)
+                } catch (cause) {
+                  return err(motionError(cause))
+                }
+              })
+            lease = {
+              readYaw: readAxis(driver.readYaw),
+              readYawSpeed: readAxis(driver.readYawSpeed),
+              readPitch: readAxis(driver.readPitch),
               prepareYawPWM:
                 driver.prepareYawPWM &&
                 (async () => {
@@ -832,6 +840,7 @@ export class StackchanRuntimeContext implements StackchanContext {
             completion.resolve(result)
             if (!lease) acquired.resolve(result.ok ? contextClosed() : result)
           },
+          mode === 'yaw-pwm',
         )
         const result = await acquired.promise
         if (context.#closed) {

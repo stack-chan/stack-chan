@@ -478,6 +478,9 @@ export function createScopedContext(
       return input.touch
     },
     imu: imu && {
+      readVerticalAngularSpeed() {
+        if (!closed()) return imu.readVerticalAngularSpeed()
+      },
       get onEvent() {
         return imuHandler
       },
@@ -630,7 +633,7 @@ export function createScopedContext(
           })
           return applyTorqueHold(torqueOwner, true)
         },
-        acquireTorque: () => open(() => motion.acquireTorque(), true),
+        acquireTorque: (mode) => open(() => motion.acquireTorque(mode), true),
         async withTemporaryTorque(move) {
           const acquired = await open(() => motion.acquireTorque(), true)
           if (acquired.ok === false) return acquired

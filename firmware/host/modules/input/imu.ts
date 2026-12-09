@@ -45,6 +45,14 @@ export default class IMU {
     return copySample(this.#lastSample)
   }
 
+  readVerticalAngularSpeed(): number | undefined {
+    const { accelerometer: gravity, gyroscope } = this.#sample()
+    if (!gravity || !gyroscope) return
+    const magnitude = Math.hypot(gravity.x, gravity.y, gravity.z)
+    if (magnitude > 0)
+      return Math.abs((gravity.x * gyroscope.x + gravity.y * gyroscope.y + gravity.z * gyroscope.z) / magnitude)
+  }
+
   subscribe(listener: (event: IMUInputEvent) => void): () => void {
     this.#listeners.add(listener)
     this.#startPolling()

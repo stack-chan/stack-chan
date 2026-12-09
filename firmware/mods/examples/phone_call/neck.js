@@ -5,7 +5,6 @@ const tapStep = 5 * rad
 const tapStepMs = 250
 const silenceMs = 300
 const feedbackSilenceMs = 650
-const yawGuard = (128 - 32) * rad
 const yawSpeedLimit = 36 * rad
 const stepDeadlineMs = 2000
 const clamp = (value, low, high) => Math.max(low, Math.min(value, high))
@@ -13,6 +12,7 @@ const clamp = (value, low, high) => Math.max(low, Math.min(value, high))
 export function createNeck({
   callId,
   motion,
+  readVerticalAngularSpeed,
   now,
   elapsed,
   arm,
@@ -225,7 +225,7 @@ export function createNeck({
   async function advanceYaw(state) {
     if (!yawCurrent(state)) return
     if (!lease) {
-      const acquired = await motion.acquireTorque()
+      const acquired = await motion.acquireTorque('yaw-pwm')
       if (!acquired.ok) {
         yawFault(state, 'torque')
         return
@@ -236,18 +236,11 @@ export function createNeck({
       }
       lease = acquired.value
     }
-    if (!lease.prepareYawPWM || !lease.writeYawPWM || !lease.readYaw) {
+    if (!lease.prepareYawPWM || !lease.writeYawPWM || !lease.readYawSpeed) {
       yawFault(state, 'unsupported')
       return
     }
     if (!yawPrepared) {
-      servoIO = lease.readRotation()
-      const pose = await servoIO
-      servoIO = undefined
-      if (!yawCurrent(state)) return
-      if (!pose.ok) return yawFault(state, 'feedback')
-      const { p, y } = pose.value
-      if (!(y >= -128 * rad && y <= 128 * rad && p >= -85.01 * rad && p <= -4.99 * rad)) return yawFault(state, 'pose')
       servoIO = lease.prepareYawPWM()
       const prepared = await servoIO
       servoIO = undefined
@@ -266,12 +259,13 @@ export function createNeck({
       state.feedbackTimer = undefined
     }
     const feedbackStarted = now()
-    servoIO = lease.readYaw()
+    servoIO = lease.readYawSpeed()
     const sample = await servoIO
     servoIO = undefined
     if (!yawCurrent(state)) return
     const age = elapsed(feedbackStarted, now())
-    if (!sample.ok || age >= silenceMs) {
+    const speed = Math.abs(readVerticalAngularSpeed ? readVerticalAngularSpeed() * rad : sample.value)
+    if (!sample.ok || !Number.isFinite(speed) || age >= silenceMs) {
       if (state.applied && state.feedbackTimer !== undefined) return
       if (!state.applied && !state.retriedStart) {
         state.retriedStart = true
@@ -279,47 +273,29 @@ export function createNeck({
       }
       return yawFault(state, 'feedback')
     }
-    const y = sample.value
-    if (!(y >= -128 * rad && y <= 128 * rad)) return yawFault(state, 'pose')
     if (state.applied && Math.sign(state.velocity) !== Math.sign(state.applied)) return
     if (state.feedbackTimer !== undefined) cancel(state.feedbackTimer)
     state.feedbackTimer = arm(() => yawFault(state, 'feedback'), feedbackSilenceMs - age)
-    const velocity = state.velocity
-    const direction = Math.sign(velocity)
-    if (direction * y >= yawGuard) return yawFault(state, 'limit')
     const time = now()
-    if (state.sampleTime === undefined || !state.applied) {
-      state.sampleTime = feedbackStarted
-      state.sampleYaw = y
-    } else {
-      const ms = elapsed(state.sampleTime, time)
-      if (Math.abs(y - state.sampleYaw) > (yawSpeedLimit * ms) / 1000 + 1.5 * rad) return yawFault(state, 'speed')
-      if (ms >= 250) {
-        state.sampleTime = feedbackStarted
-        state.sampleYaw = y
+    const velocity = state.velocity
+    if (state.applied) {
+      state.speedDistance += ((state.lastSpeed + speed) * elapsed(state.lastSpeedAt, time)) / 2000
+      state.lastSpeed = speed
+      state.lastSpeedAt = time
+      const window = elapsed(state.speedWindowAt, time)
+      if (window >= 250) {
+        if (state.speedDistance > (yawSpeedLimit * window) / 1000) return yawFault(state, 'speed')
+        state.speedWindowAt = time
+        state.speedDistance = 0
       }
-    }
-    if (state.direction !== direction) {
-      state.origin = y
-      state.motionSeen = false
-      log('yaw-start', state.intentSeq, Math.round((y / rad) * 10) / 10)
-    } else if (!state.motionSeen && (y - state.origin) * direction >= 0.3 * rad) {
-      state.motionSeen = true
-      log('yaw-moved', state.intentSeq, Math.round((y / rad) * 10) / 10)
-    }
-    if (state.direction !== direction || state.anchor === undefined) {
-      state.anchor = y
-      state.since = time
-      state.direction = direction
-    } else if (elapsed(state.since, time) >= 1000) {
-      const progress = (y - state.anchor) * direction
-      if (Math.abs(velocity) >= 0.25 && progress < rad) {
-        yawFault(state, 'no-progress')
-        return
-      }
-      log('yaw-feedback', state.seq, Math.round((y / rad) * 10) / 10)
-      state.anchor = y
-      state.since = time
+      if (speed >= rad) {
+        state.progressAt = time
+        if (!state.motionSeen) {
+          state.motionSeen = true
+          log('yaw-moved', state.intentSeq)
+        }
+      } else if (Math.abs(velocity) >= 0.25 && elapsed(state.progressAt, time) >= 1000)
+        return yawFault(state, 'no-progress')
     }
     if (state.applied === velocity) return
     servoIO = lease.writeYawPWM(velocity)
@@ -327,15 +303,20 @@ export function createNeck({
     servoIO = undefined
     if (!yawCurrent(state)) return
     if (!write.ok) {
-      if (
-        !state.applied &&
-        !state.retriedStart &&
-        write.error?.message === 'Yaw feedback expired or outside safe range'
-      ) {
+      if (!state.applied && !state.retriedStart && write.error?.message === 'Yaw feedback expired') {
         state.retriedStart = true
         return
       }
       return yawFault(state, 'write')
+    }
+    if (!state.applied) {
+      state.motionSeen = false
+      state.progressAt = now()
+      state.lastSpeed = speed
+      state.lastSpeedAt = state.progressAt
+      state.speedWindowAt = state.progressAt
+      state.speedDistance = 0
+      log('yaw-start', state.intentSeq)
     }
     state.retriedStart = false
     state.applied = velocity
@@ -349,7 +330,7 @@ export function createNeck({
     }
     if (releasePending) await releasing
     if (!isCurrent()) return
-    if (yawPrepared && (pan || !lease.setPitch)) {
+    if (yawPrepared && (pan || !lease.setPitch || !lease.readPitch)) {
       const held = lease
       lease = undefined
       yawPrepared = false
@@ -358,7 +339,7 @@ export function createNeck({
     }
     if (!lease) {
       log('torque-start', seq)
-      const result = await motion.acquireTorque()
+      const result = await motion.acquireTorque(pan ? undefined : 'yaw-pwm')
       if (!result.ok) {
         log('torque-error', seq, result.error?.code)
         if (active && !tap?.expired) ack(seq, false, 'torque')
@@ -370,8 +351,14 @@ export function createNeck({
       }
       lease = result.value
     }
+    const readPitch = pan === 0 && lease.readPitch && lease.setPitch
+    const readPose = async () => {
+      if (!readPitch) return lease.readRotation()
+      const result = await lease.readPitch()
+      return result.ok ? { ok: true, value: { p: result.value } } : result
+    }
     log('feedback-start', seq)
-    servoIO = lease.readRotation()
+    servoIO = readPose()
     const sample = await servoIO
     servoIO = undefined
     if (!isCurrent()) return
@@ -382,18 +369,19 @@ export function createNeck({
       return
     }
     const { y, p } = sample.value
-    if (!(y >= -128 * rad && y <= 128 * rad && p <= -4.99 * rad && p >= -85.01 * rad)) {
+    if (!(p <= -4.99 * rad && p >= -85.01 * rad) || (!readPitch && !(y >= -128 * rad && y <= 128 * rad))) {
       ack(seq, false, 'pose')
       await stop('pose')
       return
     }
     const angle = tap ? tapStep : step
     const duration = tap ? tapStepMs : stepMs
+    const pitch = clamp(p - tilt * angle, -85 * rad, -5 * rad)
     const target = {
       position: motion.pose.body.position,
       rotation: {
-        y: clamp(y + pan * angle, -128 * rad, 128 * rad),
-        p: clamp(p - tilt * angle, -85 * rad, -5 * rad),
+        y: readPitch ? undefined : clamp(y + pan * angle, -128 * rad, 128 * rad),
+        p: pitch,
         r: 0,
       },
     }
@@ -403,7 +391,7 @@ export function createNeck({
     }
     lastStep = now()
     log('accept', seq)
-    servoIO = yawPrepared ? lease.setPitch(target.rotation.p, duration / 1000) : lease.setPose(target, duration / 1000)
+    servoIO = readPitch ? lease.setPitch(pitch, duration / 1000) : lease.setPose(target, duration / 1000)
     const result = await servoIO
     servoIO = undefined
     log(result.ok ? 'servo-write' : 'servo-error', seq)
@@ -419,7 +407,7 @@ export function createNeck({
         }, duration)
       })
       if (observe && active && oneShot === tap) {
-        servoIO = lease.readRotation()
+        servoIO = readPose()
         const after = await servoIO
         servoIO = undefined
         if (active && oneShot === tap) {

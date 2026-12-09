@@ -49,7 +49,7 @@ test('yaw PWM survives an interrupted mode change and restores the original limi
   assert.equal(registers[40], 0)
   await restarted.stop()
   assert.deepEqual(Array.from(registers.slice(9, 13)), limits)
-  assert.deepEqual(Array.from(registers.slice(42, 46)), [1, 244, 0, 0])
+  assert.deepEqual(Array.from(registers.slice(42, 46)), [0, 0, 0, 0])
   assert.equal(registers[48], 0)
   assert.equal(registers[40], 0)
   assert.equal(journal, undefined)
@@ -136,5 +136,42 @@ test('a legacy yaw recovery journal repairs limits in persistent memory', async 
   assert.deepEqual(persistedLimits, limits)
   assert.equal(registers[48], 1)
   assert.equal(registers[40], 0)
+  assert.equal(journal, undefined)
+})
+
+test('closing PWM mode with yaw behind its position range leaves yaw unpowered and does not write a goal', async () => {
+  const limits = [0, 20, 3, 235]
+  const registers = new Uint8Array(64)
+  registers.set(limits, 9)
+  registers[48] = 1
+  registers.set([3, 132], 56)
+  let journal: string | undefined
+  let positionWrites = 0
+  const yaw = new YawPWM({
+    async read(address, length) {
+      if (address === 56) throw new Error('Position unavailable in the blind zone')
+      return Array.from(registers.slice(address, address + length))
+    },
+    async write(address, values) {
+      if (address === 42) positionWrites++
+      registers.set(values, address)
+    },
+    load: () => journal,
+    save: (value) => {
+      journal = value
+    },
+    clear: () => {
+      journal = undefined
+    },
+    log() {},
+  })
+  await yaw.prepare()
+  await yaw.write(128, () => true)
+  await yaw.stop()
+  assert.equal(registers[40], 0)
+  assert.deepEqual(Array.from(registers.slice(44, 46)), [0, 0])
+  assert.deepEqual(Array.from(registers.slice(9, 13)), limits)
+  assert.equal(registers[48], 1)
+  assert.equal(positionWrites, 0)
   assert.equal(journal, undefined)
 })

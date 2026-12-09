@@ -241,6 +241,37 @@ test('yaw PWM commands require the owning torque lease and stop reaching the dri
   await context.lifecycle.close()
 })
 
+test('PWM ownership opens the free-yaw path and disables torque before any explicit restore', async () => {
+  const operations: string[] = []
+  const context = createContext(undefined, {
+    driver: {
+      applyRotation() {},
+      getRotation() {},
+      acquireYawPWM(done) {
+        operations.push('free yaw')
+        done()
+      },
+      restoreYawPWM(done) {
+        operations.push('restore mode')
+        done()
+      },
+      setTorque(on, done) {
+        operations.push(on ? 'position on' : 'both off')
+        done?.()
+      },
+    },
+  })
+  const scoped = context.createScopedContext()
+  assert.ok((await context.motion.setTorque(true)).ok)
+  const acquired = await scoped.motion.acquireTorque('yaw-pwm')
+  assert.ok(acquired.ok)
+  assert.deepEqual(operations, ['position on', 'free yaw'])
+  assert.ok((await acquired.value.close()).ok)
+  assert.deepEqual(operations, ['position on', 'free yaw', 'restore mode', 'both off'])
+  await scoped.lifecycle.close()
+  await context.lifecycle.close()
+})
+
 test('torque leases share motion ownership and close idempotently', async () => {
   const { context, torque, rotations } = createMotionContext()
   const [acquired, busy] = await Promise.all([context.motion.acquireTorque(), context.motion.acquireTorque()])

@@ -251,6 +251,7 @@ export default defineMod({
       c.neck = createNeck({
         callId: c.id,
         motion,
+        readVerticalAngularSpeed: () => robot.input.imu?.readVerticalAngularSpeed?.(),
         yawFault: (seq, reason) => {
           try {
             c.peer.send(JSON.stringify({ type: 'yaw-fault', callId: c.id, seq, reason }))
@@ -265,7 +266,7 @@ export default defineMod({
         cancel: (t) => Timer.clear(t),
         log: (event, seq, reason) => log(event, { id: c.id, seq, reason }),
         observe(seq, before, target, after) {
-          const deg = (radians) => Math.round((radians * 1800) / Math.PI) / 10
+          const deg = (radians) => (radians === undefined ? undefined : Math.round((radians * 1800) / Math.PI) / 10)
           log('motion-feedback', {
             id: c.id,
             seq,

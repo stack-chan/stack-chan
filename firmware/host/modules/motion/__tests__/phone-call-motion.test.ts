@@ -26,6 +26,53 @@ test('a torque or position reply must match the waiting servo, length, status an
   assert.deepEqual(push([255, 255, 2, 3, 0, 0, 250]), [Uint8Array.of(0)])
 })
 
+function frame(status: number, ...data: number[]) {
+  const body = [1, 2 + data.length, status, ...data]
+  return [255, 255, ...body, ~body.reduce((a, b) => a + b, 0) & 255]
+}
+
+test('sliding status frame recovers from odd noise, invalid lengths, fragmented headers and throwing consumers', () => {
+  const window = new ServoReadWindow()
+  const delivered: unknown[] = []
+  const deliver = (bytes: number[], throwing = false) => {
+    for (const byte of bytes) {
+      const value = window.push(byte)
+      if (value === undefined) continue
+      if (throwing) throw new Error('consumer')
+      delivered.push(value)
+    }
+  }
+  for (const length of [0, 1, 61, 255]) {
+    window.begin(1, 1)
+    deliver([255, 255, 1, length, 13, 255])
+    deliver([255, ...frame(0, 12)])
+  }
+  assert.deepEqual(delivered, Array(4).fill(Uint8Array.of(12)))
+  window.begin(1, 0)
+  assert.throws(() => deliver(frame(0), true), /consumer/)
+  assert.equal(window.begin(1, 1), true)
+  deliver(frame(0, 42))
+  assert.deepEqual(delivered.at(-1), Uint8Array.of(42))
+})
+
+test('an exact READ echo is ignored and nonzero status rejects with or without payload', () => {
+  for (const status of [1, 2, 3, 32]) {
+    for (const data of [[], [0, 10]]) {
+      const window = new ServoReadWindow()
+      window.begin(1, 2)
+      const echo = Uint8Array.from(frame(2, 56, 2))
+      window.sent(echo)
+      for (const b of echo) assert.equal(window.push(b), undefined)
+      const results = frame(status, ...data)
+        .map((b) => window.push(b))
+        .filter((v) => v !== undefined)
+      assert.equal(results.length, 1)
+      assert.match(String(results[0]), new RegExp(`error=0x${status.toString(16)}`))
+      assert.equal(window.waiting, false)
+    }
+  }
+})
+
 test('measured results distinguish bounded partial motion from stalled, reversed and unsafe travel', () => {
   const start = angle(-19),
     target = angle(-24)

@@ -92,7 +92,7 @@ class PacketHandler extends Serial {
     super({
       ...option,
       format: 'buffer',
-      onReadable() {
+      onReadable(this: PacketHandler) {
         this.drainBuffered()
       },
     })
@@ -156,16 +156,10 @@ function failureFromError<T>(error: unknown): Maybe<T> {
   }
 }
 
-function deferNoResponseResult(onResult: CommandCallback, onError: ErrorCallback): void {
+function deferNoResponseResult(onResult: CommandCallback): void {
   // The M5StackChan driver chains pan/tilt writes. Keep no-response writes off the
   // current Serial.onReadable stack so nested callbacks cannot exhaust the XS stack.
-  Timer.set(() => {
-    try {
-      onResult(undefined)
-    } catch (error) {
-      onError(error)
-    }
-  }, 0)
+  Timer.set(() => onResult(undefined), 0)
 }
 
 const bus = new ServoBus((run, delay) => Timer.set(run, delay))
@@ -266,7 +260,7 @@ class SCServo {
       () => {
         this.#isWriting = false
         if (!waitsForResponse) {
-          deferNoResponseResult(onResult, onError)
+          deferNoResponseResult(onResult)
           return
         }
         const waiting = this.#waitSlot.wait(
@@ -310,11 +304,7 @@ class SCServo {
     if (!written) {
       return
     }
-    try {
-      onWritten()
-    } catch (error) {
-      onError(error)
-    }
+    onWritten()
   }
 
   #sendCommand(
@@ -325,17 +315,17 @@ class SCServo {
     ...values: number[]
   ): boolean {
     const id = this.#id
-    bus.enqueue(() =>
+    bus.enqueue((release) =>
       this.#dispatchCommand(
         id,
         command,
         address,
         (value) => {
-          bus.release()
+          release()
           onResult(value)
         },
         (error) => {
-          bus.release(error instanceof CommandTimeoutError ? COMMAND_RECOVERY_DELAY_MS : 0)
+          release(error instanceof CommandTimeoutError ? COMMAND_RECOVERY_DELAY_MS : 0)
           onError(error)
         },
         COMMAND_TIMEOUT_MS,
@@ -516,7 +506,8 @@ class SCServo {
       elapsed: () => Time.delta(started, Time.ticks),
       schedule: (fn, delay) => Timer.set(fn, delay),
       request: (timeout, success, failure) => {
-        if (!bus.acquire()) {
+        const release = bus.acquire()
+        if (!release) {
           failure(new Error(COMMAND_BUSY_ERROR))
           return
         }
@@ -527,12 +518,12 @@ class SCServo {
           COMMAND.READ,
           address,
           (value) => {
-            bus.release()
+            release()
             if (value?.length === length) success(value)
             else failure(new Error('Invalid servo reply length'))
           },
           (error) => {
-            bus.release(error instanceof CommandTimeoutError ? servoReadRecoveryMs : 0)
+            release(error instanceof CommandTimeoutError ? servoReadRecoveryMs : 0)
             failure(error)
           },
           timeout,
@@ -561,7 +552,8 @@ class SCServo {
     tiltValues: number[],
     callback?: CompletionCallback,
   ): void {
-    if (!bus.acquire()) {
+    const release = bus.acquire()
+    if (!release) {
       callback?.(new Error(COMMAND_BUSY_ERROR))
       return
     }
@@ -584,14 +576,14 @@ class SCServo {
       packetHandler.format = 'buffer'
       packetHandler.write(bytes)
     } catch (error) {
-      bus.release()
+      release()
       callback?.(error)
       return
     } finally {
       packetHandler.format = format
     }
     Timer.set(() => {
-      bus.release()
+      release()
       callback?.()
     }, 1)
   }

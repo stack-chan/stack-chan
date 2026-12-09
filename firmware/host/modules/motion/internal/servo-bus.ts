@@ -1,30 +1,35 @@
+type ReleaseBus = (delay?: number) => void
+type Transaction = (release: ReleaseBus) => void
+
 export class ServoBus {
   #schedule: (callback: () => void, delay: number) => void
   #busy = false
-  #queue: (() => void)[] = []
+  #queue: Transaction[] = []
 
   constructor(schedule: (callback: () => void, delay: number) => void) {
     this.#schedule = schedule
   }
 
-  acquire(): boolean {
-    if (this.#busy) return false
+  acquire(): ReleaseBus | undefined {
+    if (this.#busy) return
     this.#busy = true
-    return true
-  }
-
-  enqueue(run: () => void) {
-    if (this.acquire()) run()
-    else this.#queue.push(run)
-  }
-
-  release(delay = 0) {
-    const next = () => {
-      const run = this.#queue.shift()
-      if (run) run()
+    let released = false
+    return (delay = 0) => {
+      if (released) return
+      released = true
+      const next = () => {
+        this.#busy = false
+        const run = this.#queue.shift()
+        if (run) this.enqueue(run)
+      }
+      if (delay || this.#queue.length) this.#schedule(next, delay)
       else this.#busy = false
     }
-    if (delay || this.#queue.length) this.#schedule(next, delay)
-    else this.#busy = false
+  }
+
+  enqueue(run: Transaction) {
+    const release = this.acquire()
+    if (release) run(release)
+    else this.#queue.push(run)
   }
 }

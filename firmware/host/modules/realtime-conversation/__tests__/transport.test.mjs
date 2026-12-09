@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createTransport } from '../transport-core.js'
 
-function fixture() {
+function fixture(overrides = {}) {
   const timers = [],
     scheduled = [],
     events = []
@@ -25,14 +25,49 @@ function fixture() {
     Timer,
     ArrayBuffer: { fromString: (text) => new TextEncoder().encode(text).buffer },
     Base: class {},
-    native: (name) => () => {
-      calls.push(name)
-      if (name === 'xs_live_transport_read') return events.shift()
-      if (name === 'xs_live_transport_stats') return { samples: 10 }
-    },
+    native: (name) =>
+      overrides[name] ??
+      (() => {
+        calls.push(name)
+        if (name === 'xs_live_transport_read') return events.shift()
+        if (name === 'xs_live_transport_stats') return { samples: 10 }
+      }),
   })
   return { Transport, timers, scheduled, events, calls }
 }
+
+test('camera preview hands off a frame once and drops it when native sending is busy', async () => {
+  const offered = []
+  let clears = 0
+  const f = fixture({
+    xs_live_transport_offer_camera_frame(buffer) {
+      offered.push(buffer)
+      return offered.length === 1
+    },
+    xs_live_transport_clear_camera_frame() {
+      clears++
+    },
+  })
+  const transport = new f.Transport(() => {})
+  const first = new ArrayBuffer(18_432)
+  const second = new ArrayBuffer(18_432)
+  assert.equal(transport.offerCameraFrame(first), true)
+  assert.equal(transport.offerCameraFrame(second), false)
+  f.timers[0].callback(f.timers[0])
+  assert.equal(offered.length, 2)
+  assert.equal(offered[0], first)
+  assert.equal(offered[1], second)
+  assert.ok(!f.calls.includes('xs_live_transport_send'))
+  transport.clearCameraFrame()
+  const closed = transport.close()
+  assert.equal(transport.offerCameraFrame(second), false)
+  transport.clearCameraFrame()
+  assert.equal(clears, 1)
+  assert.equal(offered.length, 2)
+  f.events.push({ type: 'released' })
+  f.timers[0].callback(f.timers[0])
+  await closed
+})
 
 test('successful native polls reschedule the same timer from completion', async () => {
   const f = fixture()

@@ -4,6 +4,9 @@ const muteButton = element('mute')
 const endButton = element('end')
 const neck = element('neck')
 const remote = element('remote')
+const cameraToggle = element('camera-toggle')
+const cameraStatus = element('camera-status')
+const cameraImage = element('camera-image')
 const token = new URLSearchParams(location.hash.slice(1)).get('token')
 history.replaceState(null, '', location.pathname + location.search)
 
@@ -19,6 +22,60 @@ const report = (event, fields = {}) => {
   }
 }
 function status(message) { element('status').textContent = message }
+
+function cameraState(s, state, message = '') {
+  clearTimeout(s.cameraTimer)
+  s.cameraState = state
+  cameraToggle.setAttribute('aria-pressed', String(state === 'on'))
+  cameraToggle.disabled = state === 'pending' || s.ending || s.dc?.readyState !== 'open'
+  cameraStatus.textContent = message
+  cameraStatus.hidden = !message
+  if (state !== 'on') {
+    s.cameraFrame = undefined
+    cameraImage.getContext('2d')?.clearRect(0, 0, cameraImage.width, cameraImage.height)
+    cameraImage.hidden = true
+  }
+}
+
+function receiveCameraChunk(s, message) {
+  const headerBytes = 12
+  const imageBytes = cameraImage.width * cameraImage.height * 2
+  if (s.cameraState !== 'on' || !(message instanceof ArrayBuffer) ||
+      message.byteLength <= headerBytes || message.byteLength > headerBytes + 768) return
+  const header = new DataView(message)
+  const id = header.getUint32(0)
+  const offset = header.getUint32(4)
+  const total = header.getUint32(8)
+  const bytes = new Uint8Array(message, headerBytes)
+  if (!id || total !== imageBytes || offset + bytes.length > total) return
+
+  if (offset === 0) s.cameraFrame = { id, received: 0, bytes: new Uint8Array(total) }
+  const frame = s.cameraFrame
+  if (!frame || frame.id !== id || frame.received !== offset) {
+    s.cameraFrame = undefined
+    return
+  }
+  frame.bytes.set(bytes, offset)
+  frame.received += bytes.length
+  if (frame.received !== total) return
+  s.cameraFrame = undefined
+
+  const context = cameraImage.getContext('2d')
+  if (!context) return
+  const image = context.createImageData(cameraImage.width, cameraImage.height)
+  const pixels = new DataView(frame.bytes.buffer)
+  for (let i = 0, j = 0; i < total; i += 2, j += 4) {
+    const color = pixels.getUint16(i, true)
+    image.data[j] = (color >>> 11) * 255 / 31
+    image.data[j + 1] = ((color >>> 5) & 63) * 255 / 63
+    image.data[j + 2] = (color & 31) * 255 / 31
+    image.data[j + 3] = 255
+  }
+  context.putImageData(image, 0, 0)
+  cameraImage.hidden = false
+  cameraStatus.hidden = true
+  console.info('phone-neck', JSON.stringify({event:'camera-frame', callId:s.id, id, bytes:total, atMs:performance.now()}))
+}
 
 async function api(path, method = 'GET', body, keepalive = false) {
   const response = await fetch('/api/' + path, {
@@ -184,6 +241,7 @@ function finish(s, message) {
   if (active !== s) return
   if (s.ending) return
   s.ending = true
+  cameraState(s, 'off')
   cancelControl(s)
   report('end', { callId:s.id, message })
   flushMetrics(s, true)
@@ -233,6 +291,7 @@ async function sample(s) {
 function update(s) {
   if (active !== s) return
   const connected = s.pc?.connectionState === 'connected'
+  cameraToggle.disabled = s.cameraState === 'pending' || !connected || s.dc?.readyState !== 'open'
   neck.disabled = s.motionDisabled || Boolean(s.recoveryStop) || !connected || s.dc?.readyState !== 'open'
   if (connected) status(remote.controls && remote.paused ? '音声を再生してください' : '通話中')
 }
@@ -240,6 +299,7 @@ function update(s) {
 function wireChannel(s, dc) {
   if (dc.label !== 'oai-events' || s.dc || active !== s) { dc.close(); return }
   s.dc = dc
+  dc.binaryType = 'arraybuffer'
   s.pingMessage = JSON.stringify({ type:'ping', callId:s.id })
   function ping() {
     if (active !== s) return
@@ -261,13 +321,25 @@ function wireChannel(s, dc) {
   dc.onopen = opened
   dc.onclose = () => {
     clearInterval(s.pingTimer)
+    if (active === s) cameraState(s, 'off')
     element('retry-motion').hidden = true
     disableMotion(s, '首の操作回線が切断されました。', false)
   }
   dc.onmessage = ({data}) => {
+    if (active !== s) return
+    if (typeof data !== 'string') {
+      receiveCameraChunk(s, data)
+      return
+    }
     let ack
     try { ack = JSON.parse(data) } catch { return }
-    if (active !== s || ack?.callId !== s.id) return
+    if (ack?.callId !== s.id) return
+    if (ack.type === 'camera-status') {
+      if (ack.state === 'on' && s.cameraState === 'pending') cameraState(s, 'on', '画像を取得しています')
+      else if (ack.state === 'off') cameraState(s, 'off')
+      else if (ack.state === 'unavailable') cameraState(s, 'off', '本体のカメラを使えませんでした')
+      return
+    }
     if (ack.type === 'yaw-fault') {
       if (!Number.isSafeInteger(ack.seq) || ack.seq <= 0 || ack.seq > s.seq || s.motionDisabled) return
       report('yaw-fault', {callId:s.id, seq:ack.seq, reason:ack.reason})
@@ -416,6 +488,23 @@ async function start() {
 
 callButton.onclick = start
 endButton.onclick = () => finish(active, '通話を終了しました')
+cameraToggle.onclick = () => {
+  const s = active
+  if (!s || cameraToggle.disabled) return
+  const enabled = s.cameraState !== 'on'
+  const send = enabled => s.dc.send(JSON.stringify({ type: 'camera', callId: s.id, enabled }))
+  try {
+    send(enabled)
+    cameraState(s, 'pending', enabled ? '本体のカメラを準備しています' : '')
+    s.cameraTimer = setTimeout(() => {
+      if (active !== s) return
+      try { send(false) } catch {}
+      cameraState(s, 'off', '本体からカメラの応答がありませんでした')
+    }, 7000)
+  } catch {
+    cameraState(s, 'off', '本体のカメラに接続できませんでした')
+  }
+}
 muteButton.onclick = () => {
   const track = active.stream.getAudioTracks()[0]
   track.enabled = !track.enabled

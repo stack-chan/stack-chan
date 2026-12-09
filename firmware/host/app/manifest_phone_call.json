@@ -17,9 +17,11 @@
     "stackchan/phone-verified-motion": "../modules/motion/phone-call/verified-motion",
     "stackchan/yaw-pwm": "../modules/motion/phone-call/yaw-pwm",
     "stackchan/servo-worker-proxy": "../modules/motion/phone-call/servo-worker-proxy",
+    "stackchan/phone-camera-poll": "../modules/camera/device/phone-camera-poll",
     "*": [
       "../modules/realtime-conversation/esp32/phone-yaw-mailbox.h",
-      "../modules/motion/phone-call/servo-worker-imu.c"
+      "../modules/motion/phone-call/servo-worker-imu.c",
+      "../modules/camera/device/phone-camera-poll.c"
     ],
     "stackchan/servo-worker-motion": "../modules/motion/phone-call/servo-worker-motion",
     "stackchan/servo-worker": "../modules/motion/phone-call/servo-worker",

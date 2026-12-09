@@ -345,8 +345,9 @@ export type AudioCallSession = {
 
 export type IncomingAudioCall = {
   readonly id: string
+  readonly cameraAvailable?: true
   subscribeState(listener: (state: 'ringing' | 'accepting' | 'closed') => void): () => void
-  accept(options: { neckControl: boolean }): AsyncResult<AudioCallSession, ModOperationError>
+  accept(options: { neckControl: boolean; camera?: boolean }): AsyncResult<AudioCallSession, ModOperationError>
 }
 
 export type AudioCallListener = {

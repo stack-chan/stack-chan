@@ -1,6 +1,7 @@
 import type { ModCameraFrame, RobotCamera } from 'camera'
+import type { VoiceSignal } from 'stackchan/voice/contracts'
 import { type AsyncResult, err, ok } from 'stackchan-result'
-import type { CameraSession, LifecycleCapability, ModCameraCapability, ModOperationError } from './capabilities.js'
+import type { CameraSession, ModCameraCapability, ModOperationError } from './capabilities.js'
 
 function traceMessage(message: string): void {
   ;(globalThis as typeof globalThis & { trace?: (message: string) => void }).trace?.(message)
@@ -16,12 +17,11 @@ export type RuntimeCameraConstructorParam = {
   touchPanel?: ManagedTouchPanel
 }
 
-type CameraSignal = LifecycleCapability['signal']
-
 export type RuntimeCameraCapability = ModCameraCapability & {
   openScoped(
     options: Parameters<RobotCamera['start']>[0],
-    signal: CameraSignal,
+    signal: VoiceSignal,
+    releaseDevice?: boolean,
   ): ReturnType<ModCameraCapability['open']>
 }
 
@@ -42,7 +42,8 @@ export class StackchanRuntimeCamera {
     if (device && device.available !== false) {
       this.camera = {
         open: (options) => this.#open(device, isContextClosed, options),
-        openScoped: (options, signal) => this.#open(device, isContextClosed, options, signal),
+        openScoped: (options, signal, releaseDevice) =>
+          this.#open(device, isContextClosed, options, signal, releaseDevice),
       }
     }
   }
@@ -51,7 +52,8 @@ export class StackchanRuntimeCamera {
     device: RobotCamera,
     isContextClosed: () => boolean,
     options?: Parameters<RobotCamera['start']>[0],
-    signal?: CameraSignal,
+    signal?: VoiceSignal,
+    releaseDevice = false,
   ): AsyncResult<CameraSession, ModOperationError> {
     const closed = () => this.#closing !== undefined || isContextClosed() || signal?.aborted
     if (!closed() && this.#cancelingStart) await this.#cancelingStart
@@ -73,7 +75,7 @@ export class StackchanRuntimeCamera {
       if (startCanceled) return
       this.#pauseTouchPanel()
       traceMessage('[runtime-camera] start begin\n')
-      await device.start(options)
+      await device.start(options, releaseDevice ? 'on-demand' : undefined)
       traceMessage('[runtime-camera] start done\n')
     })
     const startup = Promise.race([started, canceled]).finally(() => {
@@ -123,12 +125,14 @@ export class StackchanRuntimeCamera {
       close: () =>
         (closing ??= (async () => {
           try {
-            if (!startCanceled) {
-              await startup
+            if (!startCanceled || releaseDevice) {
+              if (releaseDevice) await started.catch(() => {})
+              else await startup
               await Promise.all([...captures])
             }
             traceMessage('[runtime-camera] stop begin\n')
-            await device.stop()
+            if (releaseDevice && device.close) await device.close()
+            else await device.stop()
             traceMessage('[runtime-camera] stop camera done\n')
             return ok(undefined)
           } catch (cause) {

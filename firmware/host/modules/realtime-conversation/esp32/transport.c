@@ -28,6 +28,14 @@
 #define EVENT_COUNT 128
 #define COMMAND_COUNT 8
 
+#if MODDEF_PHONECALL_YAW_MAILBOX
+enum { kCameraFrameBytes = 96 * 96 * 2, kCameraChunkBytes = 768, kCameraHeaderBytes = 12, kCameraChunkMs = 40 };
+typedef struct {
+	unsigned generation;
+	uint8_t data[kCameraFrameBytes];
+} CameraPreviewFrame;
+#endif
+
 enum { kOffer = 1, kMessage, kError, kDisconnected, kAnswer, kSend, kControlLost };
 typedef struct { int type, size, code; char *data; } LiveMessage;
 typedef struct {
@@ -50,6 +58,15 @@ typedef struct {
 	esp_peer_signaling_cfg_t signal;
 	LiveAudioStats stats;
 	portMUX_TYPE lock;
+#if MODDEF_PHONECALL_YAW_MAILBOX
+	_Atomic(CameraPreviewFrame *) cameraFrame;
+	atomic_bool cameraOnline;
+	atomic_uint cameraGeneration;
+	atomic_uint cameraOffers, cameraOffline, cameraBusy, cameraChunks, cameraFrames, cameraSendErrors;
+	atomic_int cameraSendError;
+	uint32_t cameraId, cameraOffset;
+	TickType_t cameraLastSend;
+#endif
 } LiveTransport;
 
 /* I2S and media-library schedulers are process-wide resources. Multiple XS
@@ -125,6 +142,7 @@ static int onData(esp_webrtc_custom_data_via_t via, uint8_t *data, int size, voi
 static void reportControlLost(LiveTransport *t)
 {
 #if MODDEF_PHONECALL_YAW_MAILBOX
+	atomic_store(&t->cameraOnline, false);
 	closePhoneYaw(t);
 #endif
 	if (!atomic_exchange(&t->controlLost, true)) enqueue(t, kControlLost, NULL, 0);
@@ -135,6 +153,13 @@ static int onEvent(esp_webrtc_event_t *event, void *ctx)
 	if (atomic_load(&t->stopping)) return 0;
 	atomic_store(&t->lastPeerEvent, event->type);
 	if (event->type < 32) atomic_fetch_or(&t->peerEvents, 1U << event->type);
+#if MODDEF_PHONECALL_YAW_MAILBOX
+	if (event->type == ESP_WEBRTC_EVENT_DATA_CHANNEL_OPENED && t->audioWithoutControl)
+		atomic_store(&t->cameraOnline, true);
+	else if (event->type == ESP_WEBRTC_EVENT_DATA_CHANNEL_CLOSED ||
+		event->type == ESP_WEBRTC_EVENT_DATA_CHANNEL_DISCONNECTED || event->type == ESP_WEBRTC_EVENT_DISCONNECTED)
+		atomic_store(&t->cameraOnline, false);
+#endif
 	if (event->type == ESP_WEBRTC_EVENT_DATA_CHANNEL_CONNECTED) {
 		esp_peer_data_channel_cfg_t cfg = {.type = ESP_PEER_DATA_CHANNEL_RELIABLE, .ordered = true, .label = "oai-events"};
 		esp_peer_handle_t peer = NULL;
@@ -151,6 +176,61 @@ static int onEvent(esp_webrtc_event_t *event, void *ctx)
 		enqueue(t, kDisconnected, NULL, 0);
 	return 0;
 }
+#if MODDEF_PHONECALL_YAW_MAILBOX
+static void discardCameraFrame(LiveTransport *t)
+{
+	free(atomic_exchange(&t->cameraFrame, NULL));
+	t->cameraOffset = 0;
+}
+
+static void writeCameraWord(uint8_t *dest, uint32_t value)
+{
+	dest[0] = value >> 24;
+	dest[1] = value >> 16;
+	dest[2] = value >> 8;
+	dest[3] = value;
+}
+
+static void sendCameraChunk(LiveTransport *t)
+{
+	CameraPreviewFrame *frame = atomic_load(&t->cameraFrame);
+	if (!frame) return;
+	if (!atomic_load(&t->cameraOnline) || frame->generation != atomic_load(&t->cameraGeneration)) {
+		discardCameraFrame(t);
+		return;
+	}
+	TickType_t now = xTaskGetTickCount();
+	if ((TickType_t)(now - t->cameraLastSend) < pdMS_TO_TICKS(kCameraChunkMs) ||
+		uxQueueMessagesWaiting(t->commands)) return;
+	t->cameraLastSend = now;
+	if (!t->cameraOffset) t->cameraId++;
+	uint32_t remaining = kCameraFrameBytes - t->cameraOffset;
+	uint32_t size = remaining < kCameraChunkBytes ? remaining : kCameraChunkBytes;
+	uint8_t packet[kCameraHeaderBytes + kCameraChunkBytes];
+	writeCameraWord(packet, t->cameraId);
+	writeCameraWord(packet + 4, t->cameraOffset);
+	writeCameraWord(packet + 8, kCameraFrameBytes);
+	memcpy(packet + kCameraHeaderBytes, frame->data + t->cameraOffset, size);
+	esp_peer_handle_t peer = NULL;
+	esp_peer_data_frame_t message = {.type = ESP_PEER_DATA_CHANNEL_DATA,
+		.stream_id = 0, .data = packet, .size = kCameraHeaderBytes + size};
+	int err = esp_webrtc_get_peer_connection(t->rtc, &peer);
+	if (!err) err = esp_peer_send_data(peer, &message);
+	if (err) {
+		atomic_fetch_add(&t->cameraSendErrors, 1);
+		atomic_store(&t->cameraSendError, err);
+		discardCameraFrame(t);
+		return;
+	}
+	atomic_fetch_add(&t->cameraChunks, 1);
+	t->cameraOffset += size;
+	if (t->cameraOffset == kCameraFrameBytes) {
+		atomic_fetch_add(&t->cameraFrames, 1);
+		discardCameraFrame(t);
+	}
+}
+#endif
+
 static void scheduler(const char *name, media_lib_thread_cfg_t *cfg)
 {
 	/* Opus encoding and RTP sends can delay inbound RTP long enough to starve playback. */
@@ -240,7 +320,8 @@ static void worker(void *ctx)
 			err = ESP_ERR_TIMEOUT; break;
 		}
 		LiveMessage msg;
-		if (xQueueReceive(t->commands, &msg, pdMS_TO_TICKS(20)) == pdPASS) {
+		bool commandReady = xQueueReceive(t->commands, &msg, pdMS_TO_TICKS(20)) == pdPASS;
+		if (commandReady) {
 			if (msg.type == kAnswer) {
 				esp_peer_signaling_msg_t answer = {.type = ESP_PEER_SIGNALING_MSG_SDP, .data = (uint8_t *)msg.data, .size = msg.size};
 				err = t->signal.on_msg(&answer, t->signal.ctx);
@@ -257,6 +338,7 @@ static void worker(void *ctx)
 		if (replySize > 0 && replySize < sizeof(reply) &&
 			!esp_webrtc_send_custom_data(t->rtc, ESP_WEBRTC_CUSTOM_DATA_VIA_DATA_CHANNEL, (uint8_t *)reply, replySize))
 			phoneYawReplySent(t, replyKey);
+		if (!replySize && !commandReady) sendCameraChunk(t);
 #endif
 		if (!t->lease) {
 			liveAudioMute(audio, atomic_load(&t->muted));
@@ -271,6 +353,8 @@ static void worker(void *ctx)
 	}
 done:
 #if MODDEF_PHONECALL_YAW_MAILBOX
+	atomic_store(&t->cameraOnline, false);
+	discardCameraFrame(t);
 	closePhoneYaw(t);
 #endif
 	if (err) fail(t, err);
@@ -294,6 +378,7 @@ static void releaseAudioLease(AudioLease *lease)
 static void dispose(LiveTransport *t)
 {
 #if MODDEF_PHONECALL_YAW_MAILBOX
+	discardCameraFrame(t);
 	closePhoneYaw(t);
 #endif
 	LiveMessage msg;
@@ -435,6 +520,44 @@ static void command(xsMachine *the, int type)
 }
 void xs_live_transport_answer(xsMachine *the) { command(the, kAnswer); }
 void xs_live_transport_send(xsMachine *the) { command(the, kSend); }
+void xs_live_transport_offer_camera_frame(xsMachine *the)
+{
+	xsmcSetFalse(xsResult);
+#if MODDEF_PHONECALL_YAW_MAILBOX
+	LiveTransport *t = xsmcGetHostData(xsThis);
+	if (!t || atomic_load(&t->stopping)) return;
+	if (!atomic_load(&t->cameraOnline)) {
+		if (!atomic_fetch_add(&t->cameraOffline, 1)) modLog("[phone-camera] transport waiting for DataChannel");
+		return;
+	}
+	if (atomic_load(&t->cameraFrame)) {
+		if (!atomic_fetch_add(&t->cameraBusy, 1)) modLog("[phone-camera] transport frame slot busy");
+		return;
+	}
+	void *data;
+	xsUnsignedValue size;
+	xsmcGetBufferReadable(xsArg(0), &data, &size);
+	if (size != kCameraFrameBytes) return;
+	CameraPreviewFrame *frame = heap_caps_malloc(sizeof(*frame), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+	if (!frame) return;
+	frame->generation = atomic_load(&t->cameraGeneration);
+	memcpy(frame->data, data, size);
+	CameraPreviewFrame *expected = NULL;
+	if (!atomic_load(&t->cameraOnline) || !atomic_compare_exchange_strong(&t->cameraFrame, &expected, frame)) {
+		free(frame);
+		return;
+	}
+	atomic_fetch_add(&t->cameraOffers, 1);
+	xsmcSetTrue(xsResult);
+#endif
+}
+void xs_live_transport_clear_camera_frame(xsMachine *the)
+{
+#if MODDEF_PHONECALL_YAW_MAILBOX
+	LiveTransport *t = xsmcGetHostData(xsThis);
+	if (t) atomic_fetch_add(&t->cameraGeneration, 1);
+#endif
+}
 void xs_live_transport_mute(xsMachine *the)
 {
 	LiveTransport *t = xsmcGetHostData(xsThis);
@@ -535,6 +658,15 @@ void xs_live_transport_stats(xsMachine *the)
 	STAT("peerEvents", atomic_load(&t->peerEvents));
 	STAT("lastPeerEvent", atomic_load(&t->lastPeerEvent));
 	STAT("dataMessages", atomic_load(&t->dataMessages));
+#if MODDEF_PHONECALL_YAW_MAILBOX
+	STAT("cameraOffers", atomic_load(&t->cameraOffers));
+	STAT("cameraOffline", atomic_load(&t->cameraOffline));
+	STAT("cameraBusy", atomic_load(&t->cameraBusy));
+	STAT("cameraChunks", atomic_load(&t->cameraChunks));
+	STAT("cameraFrames", atomic_load(&t->cameraFrames));
+	STAT("cameraSendErrors", atomic_load(&t->cameraSendErrors));
+	STAT("cameraSendError", atomic_load(&t->cameraSendError));
+#endif
 	STAT("renderedSamples", stats.rendered);
 	STAT("audibleMs", stats.audibleMs);
 	STAT("underruns", stats.underruns);

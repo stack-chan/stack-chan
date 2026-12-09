@@ -6,6 +6,7 @@ import {
 } from 'camera-capture-options'
 import { waitForInitialCameraFrame } from 'camera-initial-frame'
 import Bitmap from 'commodetto/Bitmap'
+import Modules from 'modules'
 import type { CameraCaptureOptions, CameraFrame, CameraImageType, RobotCamera } from '../camera.js'
 
 export type { CameraCaptureOptions, CameraFrame, CameraImageType, ModCameraFrame, RobotCamera } from '../camera.js'
@@ -59,6 +60,8 @@ function closeFrame(frame: DisposableCameraBuffer | undefined): void {
   frame?.close?.()
 }
 
+type CameraPoll = { open(): void; read(): ArrayBuffer | undefined; close(): void }
+
 export default class Camera implements RobotCamera {
   readonly available = true
 
@@ -69,14 +72,25 @@ export default class Camera implements RobotCamera {
   #imageType: CameraImageType = DEFAULT_IMAGE_TYPE
   #request: CameraCaptureRequest = DEFAULT_CAPTURE_REQUEST
   #running = false
+  #poll: CameraPoll | undefined
 
   constructor(_options?: DeviceCameraConstructorOptions) {
     void _options
   }
 
-  start(options: CameraCaptureOptions = {}): void {
+  start(options: CameraCaptureOptions = {}, mode?: 'on-demand'): void {
     const request = normalizeCameraCaptureRequest(options, DEFAULT_CAPTURE_REQUEST)
     trace(`[camera] start request width=${request.width} height=${request.height} imageType=${request.imageType}\n`)
+    if (mode === 'on-demand' && Modules.has('stackchan/phone-camera-poll')) {
+      if (request.width !== 96 || request.height !== 96 || request.imageType !== 'rgb565le')
+        throw new Error('Unsupported phone camera format')
+      this.#closeCamera()
+      const poll = Modules.importNow('stackchan/phone-camera-poll') as CameraPoll
+      poll.open()
+      this.#poll = poll
+      this.#request = request
+      return
+    }
     const nativeImageType = toNativeImageType(request.imageType)
     if (nativeImageType === undefined) {
       this.#closeCamera()
@@ -117,6 +131,11 @@ export default class Camera implements RobotCamera {
   }
 
   async capture(options: CameraCaptureOptions = {}): Promise<CameraFrame | undefined> {
+    if (this.#poll) {
+      if (!cameraCaptureRequestMatches(options, this.#request, this.#request)) return undefined
+      const buffer = this.#poll.read()
+      return buffer ? { ...this.#request, buffer } : undefined
+    }
     const shouldRestart = this.#shouldRestart(options) || !this.#running
     trace(`[camera] capture begin restart=${shouldRestart}\n`)
     if (shouldRestart) {
@@ -152,6 +171,9 @@ export default class Camera implements RobotCamera {
   }
 
   #closeCamera(): void {
+    const poll = this.#poll
+    this.#poll = undefined
+    poll?.close()
     if (this.#camera) trace('[camera] close\n')
     this.#stopCamera()
     if (this.#camera) trace('[camera] native close begin\n')

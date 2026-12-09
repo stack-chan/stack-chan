@@ -7,6 +7,10 @@
 3. 音声だけの通話には `incoming.accept({ neckControl: false })` を使います。首の遠隔操作も許可する場合は、応答操作にその旨を表示し、利用者が選んだときに `neckControl: true` を渡します。
 4. 応答で得たセッションを使い、マイクのミュート、状態や再生レベルの購読、終了を行います。
 
+`incoming.cameraAvailable` が `true` のときは、スタックチャンのカメラ画像も共有できます。応答操作にカメラ共有の説明を表示し、利用者が許可したときだけ `incoming.accept` に `camera: true` を渡します。通話相手がブラウザから画像を要求すると、Hostがカメラを開きます。画像共有の停止または通話終了でカメラを解放します。カメラが利用できない場合も音声通話は続きます。
+
+CoreS3の通話デモは、96×96のRGB565画像をWebRTCのDataChannelで最大2秒に1枚送ります。操作メッセージを画像より優先します。
+
 ```ts
 import type { AudioCallEndpoint, IncomingAudioCall } from 'capabilities'
 

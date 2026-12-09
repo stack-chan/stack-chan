@@ -75,15 +75,19 @@ function createSession(id) {
 function createIncoming(id, options = {}) {
   const status = signal('ringing')
   const granted = []
+  const cameraGrants = []
   const session = createSession(id)
   return {
     id,
+    cameraAvailable: options.cameraAvailable,
     subscribeState: status.subscribe,
     status: status.emit,
     granted,
+    cameraGrants,
     session,
-    accept({ neckControl }) {
+    accept({ neckControl, camera }) {
       granted.push(neckControl)
+      cameraGrants.push(camera)
       status.emit('accepting')
       return options.accept ? options.accept() : Promise.resolve(ok(session))
     },
@@ -221,6 +225,7 @@ test('ringing needs an explicit local answer before permitting neck control and 
   touch({ gesture: 'release', tap: true })
   await settled()
   assert.deepEqual(incoming.granted, [true])
+  assert.deepEqual(incoming.cameraGrants, [undefined])
   assert.ok(f.traces.some((entry) => entry.event === 'answer-input' && entry.source === 'head'))
   assert.equal(f.head(), undefined)
   assert.equal(timers.size, 0)
@@ -238,6 +243,19 @@ test('ringing needs an explicit local answer before permitting neck control and 
   assert.equal(f.button('end'), undefined)
   await f.cleanup()
   assert.equal(f.uiEvents.at(-1), 'listener-closed')
+})
+
+test('the supported camera is disclosed before answering with sharing permission', async () => {
+  const f = fixture()
+  const incoming = createIncoming('test', { cameraAvailable: true })
+  f.listeners[0].incoming(incoming)
+  await settled()
+  assert.equal(f.button('answer').label, '首操作とカメラ共有を許可して応答')
+  assert.ok(f.uiEvents.some((message) => message.includes('カメラ共有を許可')))
+  assert.deepEqual(incoming.cameraGrants, [])
+  await f.button('answer').callback()
+  assert.deepEqual(incoming.cameraGrants, [true])
+  await f.cleanup()
 })
 
 test('a dismissed incoming call and its held touch cannot answer a later call', async () => {

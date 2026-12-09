@@ -104,10 +104,14 @@ export default defineMod({
       c.unsubscribeIncomingState = unsubscribe
 
       const panel = robot.input?.touchPanel
+      const camera = incoming.cameraAvailable === true
+      const answerLabel = camera ? '首操作とカメラ共有を許可して応答' : '首操作を許可して応答'
       c.balloon = ui.showBalloon(
         panel
-          ? '着信です。頭をタップすると通話と首操作を許可します'
-          : '着信です。「首操作を許可して応答」を押してください',
+          ? camera
+            ? '着信です。頭をタップすると通話・首操作・カメラ共有を許可します'
+            : '着信です。頭をタップすると通話と首操作を許可します'
+          : `着信です。「${answerLabel}」を押してください`,
       )
 
       async function answer(source) {
@@ -126,7 +130,7 @@ export default defineMod({
         await c.bell
         if (current !== c) return
 
-        const accepted = await incoming.accept({ neckControl: true })
+        const accepted = await incoming.accept({ neckControl: true, ...(camera && { camera: true }) })
         if (!accepted.ok) {
           log('answer-error', { id: c.id, code: accepted.error.code })
           dismiss(c)
@@ -156,7 +160,7 @@ export default defineMod({
 
       c.button = ui.drawer.addDrawerButton({
         key: 'phone-call:answer',
-        label: '首操作を許可して応答',
+        label: answerLabel,
         callback: () => answer('drawer'),
       })
       let pressed = false

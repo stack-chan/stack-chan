@@ -11,5 +11,9 @@ legend { font-weight: 650; margin-bottom: .75rem; }
 [data-dir] { user-select: none; -webkit-user-select: none; touch-action: none; }
 [data-dir="up"] { grid-area: up; }
 [data-dir="down"] { grid-area: down; }
+#camera-preview { margin-top: 1.25rem; }
+#camera-toggle { padding-inline: .75rem; }
+#camera-image { width: min(12rem, 100%); height: auto; margin: .5rem 0; vertical-align: top; }
+#camera-image:not([hidden]) { display: block; }
 [data-dir="left"] { grid-area: left; }
 [data-dir="right"] { grid-area: right; }

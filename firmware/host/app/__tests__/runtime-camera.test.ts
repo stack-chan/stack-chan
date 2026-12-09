@@ -101,6 +101,28 @@ test('camera keeps ownership during startup and asynchronous stop', async () => 
   assert.deepEqual(events, ['touch.stop', 'touch.start'])
 })
 
+test('a camera session that reserves the device deinitializes it before resuming touch', async () => {
+  const { camera, events } = fixture()
+  const opened = await camera.openScoped({ width: 96, height: 96 }, new AbortController().signal, true)
+  assert.ok(opened.ok)
+  assert.ok((await opened.value.close()).ok)
+  assert.deepEqual(events, ['touch.stop', 'camera.start', 'camera.close', 'touch.start'])
+  const reopened = await camera.open()
+  assert.ok(reopened.ok)
+  assert.ok((await reopened.value.close()).ok)
+})
+
+test('camera startup failure deinitializes an exclusively reserved device', async () => {
+  const { camera, events } = fixture({
+    start() {
+      throw new Error('camera startup failed')
+    },
+  })
+  const opened = await camera.openScoped({}, new AbortController().signal, true)
+  assert.ok(opened.ok === false && opened.error.message === 'camera startup failed')
+  assert.deepEqual(events, ['touch.stop', 'camera.close', 'touch.start'])
+})
+
 test('runtime shutdown stops the device before pending camera startup settles', async () => {
   const start = Promise.withResolvers<void>()
   const stop = Promise.withResolvers<void>()

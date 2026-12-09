@@ -21,6 +21,11 @@
   </fieldset>
   <button id="retry-motion" hidden>首操作を再開</button>
   <p id="motion-error" role="status" hidden></p>
+  <section id="camera-preview">
+    <button id="camera-toggle" aria-pressed="false" disabled>カメラ画像</button>
+    <p id="camera-status" role="status" hidden></p>
+    <canvas id="camera-image" width="96" height="96" role="img" aria-label="本体カメラの画像" hidden></canvas>
+  </section>
   <audio id="remote" autoplay playsinline></audio>
 </main>
 <script type="module" src="phone.js"></script>

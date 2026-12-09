@@ -7,6 +7,10 @@ On a compatible Host API 9 build, `context.connectivity.audioCall` listens for W
 3. Call `incoming.accept({ neckControl: false })` to accept an audio-only call. Offer a control that explains remote neck movement before passing `neckControl: true`.
 4. Use the returned session to mute the local microphone, subscribe to state or playback levels, or end the call.
 
+If `incoming.cameraAvailable` is `true`, the MOD can also offer to share images from the Stack-chan camera. Explain camera sharing on the answer control. Pass `camera: true` to `incoming.accept` only when the user chooses that control. The Host opens the camera when the connected browser requests images. Stopping the preview or ending the call releases the camera. An unavailable camera leaves the audio call active.
+
+The CoreS3 phone demo sends 96 × 96 RGB565 images at up to one frame every two seconds over its WebRTC DataChannel. Pending control messages take priority over image chunks.
+
 ```ts
 import type { AudioCallEndpoint, IncomingAudioCall } from 'capabilities'
 

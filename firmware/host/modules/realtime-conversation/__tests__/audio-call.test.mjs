@@ -9,7 +9,7 @@ const ok = (value) => ({ ok: true, value })
 const motionFailure = { ok: false, error: { code: 'motion-failed', message: 'Unavailable' } }
 let fixtureNumber = 0
 
-async function fixture(t, { grant, failNeck = false, openingAudio } = {}) {
+async function fixture(t, { grant, failNeck = false, openingAudio, openCamera } = {}) {
   const events = []
   const timers = new Map()
   const requirements = { duplex: 'full' }
@@ -49,6 +49,15 @@ async function fixture(t, { grant, failNeck = false, openingAudio } = {}) {
 
     send(data) {
       events.push(['send', JSON.parse(data)])
+    }
+
+    offerCameraFrame(buffer) {
+      events.push(['frame', buffer.byteLength])
+      return true
+    }
+
+    clearCameraFrame() {
+      events.push(['clear-frame'])
     }
 
     async close() {
@@ -154,6 +163,7 @@ async function fixture(t, { grant, failNeck = false, openingAudio } = {}) {
   const capability = createAudioCall({
     microphone,
     speaker,
+    openCamera,
     motion: {
       async acquireTorque(mode) {
         events.push(['torque', mode])
@@ -205,6 +215,9 @@ async function fixture(t, { grant, failNeck = false, openingAudio } = {}) {
     },
     emit(event) {
       peer.callback(event)
+    },
+    requestCamera(enabled, callId = id) {
+      peer.callback({ type: 'message', data: JSON.stringify({ type: 'camera', callId, enabled }) })
     },
     level(direction, value) {
       audioOptions.onLevel({ direction, value })
@@ -343,4 +356,140 @@ test('a mute requested while connecting remains in effect when the SDP answer ar
   assert.ok((await accepted.value.setMuted(false)).ok)
   assert.deepEqual(app.events.at(-1), ['input', true])
   assert.ok((await app.listener.close()).ok)
+})
+
+test('camera sharing requires consent, the matching call, and a browser request', async (t) => {
+  const received = []
+  const app = await fixture(t, {
+    async openCamera(options) {
+      received.push(options)
+      return ok({
+        async capture(request) {
+          assert.deepEqual(request, options)
+          return ok({
+            ...options,
+            buffer: new ArrayBuffer(96 * 96 * 2),
+            [Symbol.dispose]() {
+              received.push('frame-released')
+            },
+          })
+        },
+        async close() {
+          received.push('camera-closed')
+          return ok()
+        },
+      })
+    },
+  })
+  const incoming = await app.incoming
+  assert.equal(incoming.cameraAvailable, true)
+  const accepted = await incoming.accept({ neckControl: false, camera: true })
+  assert.ok(accepted.ok)
+  app.requestCamera(true)
+  await app.connect(accepted.value)
+  app.requestCamera(true, 'stale-call')
+  await settled()
+  assert.deepEqual(received, [])
+
+  app.requestCamera(true)
+  await settled()
+  assert.deepEqual(received, [{ width: 96, height: 96, imageType: 'rgb565le' }, 'frame-released'])
+  assert.ok(app.events.some(([name, bytes]) => name === 'frame' && bytes === 18432))
+  assert.deepEqual(app.events.find(([name, message]) => name === 'send' && message.type === 'camera-status')?.[1], {
+    type: 'camera-status',
+    callId: id,
+    state: 'on',
+  })
+
+  app.requestCamera(false)
+  await settled()
+  assert.equal(received.at(-1), 'camera-closed')
+  assert.deepEqual(app.events.at(-1), ['send', { type: 'camera-status', callId: id, state: 'off' }])
+  assert.equal(app.timers.size, 1, 'only the call watchdog remains')
+  assert.ok((await app.listener.close()).ok)
+})
+
+test('a browser request cannot start the camera without local permission', async (t) => {
+  const app = await fixture(t, {
+    async openCamera() {
+      assert.fail('camera opened without permission')
+    },
+  })
+  const accepted = await (await app.incoming).accept({ neckControl: false })
+  assert.ok(accepted.ok)
+  await app.connect(accepted.value)
+  app.requestCamera(true)
+  await settled()
+  assert.deepEqual(app.events.at(-1), ['send', { type: 'camera-status', callId: id, state: 'unavailable' }])
+  assert.ok((await accepted.value.setMuted(true)).ok)
+  assert.ok((await app.listener.close()).ok)
+})
+
+test('control loss releases an in-flight camera frame without ending audio', async (t) => {
+  const capture = Promise.withResolvers()
+  let releaseFrame = 0
+  let closeCamera = 0
+  let started
+  const app = await fixture(t, {
+    async openCamera(_options, signal) {
+      started = signal
+      return ok({
+        capture: () => capture.promise,
+        async close() {
+          closeCamera++
+          return ok()
+        },
+      })
+    },
+  })
+  const accepted = await (await app.incoming).accept({ neckControl: false, camera: true })
+  assert.ok(accepted.ok)
+  await app.connect(accepted.value)
+  app.requestCamera(true)
+  await settled()
+  assert.equal(started.aborted, false)
+  app.emit({ type: 'control-disconnected' })
+  assert.equal(started.aborted, true)
+  capture.resolve(
+    ok({
+      width: 96,
+      height: 96,
+      imageType: 'rgb565le',
+      buffer: new ArrayBuffer(18432),
+      [Symbol.dispose]() {
+        releaseFrame++
+      },
+    }),
+  )
+  await settled()
+  assert.equal(releaseFrame, 1)
+  assert.equal(closeCamera, 1)
+  assert.ok(!app.events.some(([name]) => name === 'frame' || name === 'audio-close'))
+  assert.ok((await app.listener.close()).ok)
+})
+
+test('call teardown reports camera release errors after closing audio and the transport', async (t) => {
+  const app = await fixture(t, {
+    async openCamera() {
+      return ok({
+        async capture() {
+          return ok(undefined)
+        },
+        async close() {
+          return { ok: false, error: { code: 'camera-failed', message: 'Camera deinit failed' } }
+        },
+      })
+    },
+  })
+  const accepted = await (await app.incoming).accept({ neckControl: false, camera: true })
+  assert.ok(accepted.ok)
+  await app.connect(accepted.value)
+  app.requestCamera(true)
+  await settled()
+  const result = await accepted.value.close()
+  assert.ok(result.ok === false && result.error.code === 'lifecycle-failed')
+  assert.ok(app.events.some(([name]) => name === 'audio-close'))
+  assert.ok(app.events.some(([name]) => name === 'peer-close'))
+  assert.ok((await app.listener.close()).ok)
+  assert.equal(app.timers.size, 0)
 })

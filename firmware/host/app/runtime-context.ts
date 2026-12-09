@@ -43,7 +43,11 @@ import {
 import { OwnedResources } from 'owned-resources'
 import { createRealtimePerformanceScope, type RealtimeQoSPort } from 'realtime-qos'
 import { type RuntimeAudioConstructorParam, StackchanRuntimeAudio } from 'runtime-audio'
-import { type RuntimeCameraConstructorParam, StackchanRuntimeCamera } from 'runtime-camera'
+import {
+  type RuntimeCameraCapability,
+  type RuntimeCameraConstructorParam,
+  StackchanRuntimeCamera,
+} from 'runtime-camera'
 import { type RuntimeInputConstructorParam, StackchanRuntimeInput } from 'runtime-input'
 import { type RuntimeLightingConstructorParam, StackchanRuntimeLighting } from 'runtime-lighting'
 import { StackchanRuntimeUI } from 'runtime-ui'
@@ -1153,13 +1157,16 @@ export class StackchanRuntimeContext implements StackchanContext {
           speaker: AudioCapability['speaker']
           motion: MotionCapability
           openPerformance: ConversationCapability['openRealtimePerformance']
+          openCamera?: RuntimeCameraCapability['openScoped']
         }): AudioCallCapability
       }
+      const camera = this.#cameraRuntime.camera
       return createAudioCall({
         microphone: this.#audioCapability.microphone,
         speaker: this.#audioCapability.speaker,
         motion: this.#motionCapability,
         openPerformance: this.#conversationCapability.openRealtimePerformance,
+        openCamera: camera ? (options, signal) => camera.openScoped(options, signal, true) : undefined,
       })
     }
     return {
@@ -1168,7 +1175,8 @@ export class StackchanRuntimeContext implements StackchanContext {
         audioCall: {
           listen(options: Parameters<AudioCallCapability['listen']>[0]) {
             if (context.#closed) return contextClosed()
-            const opened = (audioCall ??= openAudioCall()).listen(options)
+            audioCall ??= openAudioCall()
+            const opened = audioCall.listen(options)
             if (!opened.ok) return opened
             const listener = opened.value
             const close = listener.close.bind(listener)

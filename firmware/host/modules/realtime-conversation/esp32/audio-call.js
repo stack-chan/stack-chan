@@ -11,6 +11,23 @@ const validOrigin = /^https:\/\/[a-zA-Z0-9.-]+(?::[0-9]{1,5})?$/
 const failure = (code, message) => err({ code, message })
 const closed = () => failure('context-closed', 'Audio call is closed')
 const log = (event, fields) => trace(`[phone-call] ${JSON.stringify({ event, ticks: Time.ticks, ...fields })}\n`)
+const previewCapture = Object.freeze({ width: 96, height: 96, imageType: 'rgb565le' })
+
+function waitForPreviewFrame(signal) {
+  if (signal.aborted) return Promise.resolve()
+  return new Promise((resolve) => {
+    const cancel = () => {
+      Timer.clear(timer)
+      finish()
+    }
+    const finish = () => {
+      signal.removeEventListener('abort', cancel)
+      resolve()
+    }
+    const timer = Timer.set(finish, 2000)
+    signal.addEventListener('abort', cancel)
+  })
+}
 
 function notify(listener, value) {
   try {
@@ -35,7 +52,7 @@ function observe(listeners, listener, value, retain = true) {
   }
 }
 
-export function createAudioCall({ microphone, speaker, motion, openPerformance }) {
+export function createAudioCall({ microphone, speaker, motion, openPerformance, openCamera }) {
   let owner
   return {
     listen(options) {
@@ -51,7 +68,7 @@ export function createAudioCall({ microphone, speaker, motion, openPerformance }
         return failure('connectivity-failed', 'Invalid audio call endpoint')
       owner = openListener(
         { origin, deviceToken, certificate },
-        { microphone, speaker, motion, openPerformance },
+        { microphone, speaker, motion, openPerformance, openCamera },
         () => {
           owner = undefined
         },
@@ -61,7 +78,11 @@ export function createAudioCall({ microphone, speaker, motion, openPerformance }
   }
 }
 
-function openListener({ origin, deviceToken, certificate }, { microphone, speaker, motion, openPerformance }, release) {
+function openListener(
+  { origin, deviceToken, certificate },
+  { microphone, speaker, motion, openPerformance, openCamera },
+  release,
+) {
   const incomingListeners = new Set()
   let current, pollTimer, pollTask, closing
   const active = (call) => !closing && current === call && !call.closing
@@ -127,10 +148,120 @@ function openListener({ origin, deviceToken, certificate }, { microphone, speake
     }
   }
 
+  function sendCameraStatus(call, state) {
+    if (!active(call) || call.controlLost) return
+    try {
+      call.peer.send(JSON.stringify({ type: 'camera-status', callId: call.id, state }))
+    } catch {
+      log('camera-status-error', { id: call.id })
+    }
+  }
+
+  function clearPreviewFrame(call) {
+    try {
+      call.peer.clearCameraFrame()
+    } catch {
+      log('camera-clear-error', { id: call.id })
+    }
+  }
+
+  function stopPreview(call) {
+    const preview = call.preview
+    if (!preview) return call.previewClosing
+    call.preview = undefined
+    preview.scope.abort()
+    clearPreviewFrame(call)
+    call.previewClosing = preview.done
+    return call.previewClosing
+  }
+
+  function setPreview(call, enabled) {
+    if (!enabled) {
+      void Promise.resolve(stopPreview(call)).then((released) => {
+        if (!call.preview) sendCameraStatus(call, released === false ? 'unavailable' : 'off')
+      })
+      return
+    }
+    if (
+      !call.cameraAllowed ||
+      !openCamera ||
+      call.controlLost ||
+      !call.peer.offerCameraFrame ||
+      !call.peer.clearCameraFrame
+    ) {
+      sendCameraStatus(call, 'unavailable')
+      return
+    }
+    if (call.preview) return
+
+    const previous = call.previewClosing
+    const preview = { scope: createVoiceScope(call.scope.signal), done: undefined }
+    call.preview = preview
+    const { signal } = preview.scope
+    let released = true
+    preview.done = (async () => {
+      if ((await previous) === false) {
+        released = false
+        return
+      }
+      if (signal.aborted) return
+      const opened = await openCamera(previewCapture, signal)
+      if (!opened.ok && signal.aborted) return
+      if (!opened.ok) throw new Error(opened.error.message)
+      const camera = opened.value
+      try {
+        if (!signal.aborted) sendCameraStatus(call, 'on')
+        while (!signal.aborted) {
+          const captured = await camera.capture(previewCapture)
+          if (!captured.ok && signal.aborted) break
+          if (!captured.ok) throw new Error(captured.error.code)
+          const frame = captured.value
+          if (frame) {
+            try {
+              if (signal.aborted) break
+              if (
+                frame.width !== previewCapture.width ||
+                frame.height !== previewCapture.height ||
+                frame.imageType !== previewCapture.imageType ||
+                frame.buffer.byteLength !== previewCapture.width * previewCapture.height * 2
+              )
+                throw new Error('camera-format')
+              call.peer.offerCameraFrame(frame.buffer)
+            } finally {
+              frame[Symbol.dispose]()
+            }
+          }
+          await waitForPreviewFrame(signal)
+        }
+      } finally {
+        try {
+          released = (await camera.close()).ok
+        } catch {
+          released = false
+        }
+        if (!released) log('camera-release-error', { id: call.id })
+      }
+    })()
+      .catch((error) => {
+        if (!signal.aborted) log('camera-preview-error', { id: call.id, reason: error.message })
+      })
+      .then(() => {
+        preview.scope.dispose()
+        if (call.preview === preview) {
+          call.preview = undefined
+          call.previewClosing = preview.done
+          clearPreviewFrame(call)
+          sendCameraStatus(call, 'unavailable')
+        }
+        return released
+      })
+  }
+
   function loseControl(call, reason) {
     if (!active(call) || call.controlLost) return
     call.controlLost = true
     unbind(call)
+    void stopPreview(call)
     void releaseNeck(call)
     if (call.neckControl === 'active') updateSession(call, call.state, 'unavailable')
     log('neck-disabled', { id: call.id, reason })
@@ -192,6 +323,7 @@ function openListener({ origin, deviceToken, certificate }, { microphone, speake
       } catch {
         failed = true
       }
+      if ((await call.previewClosing) === false) failed = true
       try {
         call.performance?.close()
       } catch {
@@ -210,6 +342,7 @@ function openListener({ origin, deviceToken, certificate }, { microphone, speake
     })
     clearWatchdog(call)
     unbind(call)
+    void stopPreview(call)
     call.scope.abort()
     if (call.audio)
       void Promise.resolve()
@@ -247,7 +380,8 @@ function openListener({ origin, deviceToken, certificate }, { microphone, speake
         } catch {
           loseControl(call, 'pong-send')
         }
-      } else if (msg.type === 'end') void closeCall(call, true, 'caller-end')
+      } else if (msg.type === 'camera' && typeof msg.enabled === 'boolean') setPreview(call, msg.enabled)
+      else if (msg.type === 'end') void closeCall(call, true, 'caller-end')
     } else if (event.type === 'control-disconnected') loseControl(call, 'control-disconnected')
     else if (event.type === 'disconnected') void closeCall(call, true, 'peer-disconnected')
     else if (event.type === 'error') {
@@ -353,6 +487,7 @@ function openListener({ origin, deviceToken, certificate }, { microphone, speake
     }
     call.incoming = {
       id,
+      ...(openCamera && { cameraAvailable: true }),
       subscribeState(listener) {
         return observe(call.incomingStateListeners, listener, call.incomingState, active(call))
       },
@@ -363,6 +498,9 @@ function openListener({ origin, deviceToken, certificate }, { microphone, speake
         const neckControl = options?.neckControl
         if (typeof neckControl !== 'boolean')
           return failure('connectivity-failed', 'Audio call acceptance requires an explicit neck control choice')
+        if (options.camera !== undefined && typeof options.camera !== 'boolean')
+          return failure('connectivity-failed', 'Camera permission must be a boolean')
+        call.cameraAllowed = options.camera === true
         call.incomingState = 'accepting'
         call.starting = Promise.resolve().then(() => start(call, neckControl))
         emit(call.incomingStateListeners, 'accepting')

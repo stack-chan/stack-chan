@@ -52,6 +52,13 @@ export function createTransport({ Timer, Base, native: binding, ArrayBuffer: Buf
     acceptAnswer(sdp) {
       binding('xs_live_transport_answer').call(this, sdp)
     }
+    offerCameraFrame(buffer) {
+      if (this.#closing || this.#released) return false
+      return binding('xs_live_transport_offer_camera_frame')?.call(this, buffer) === true
+    }
+    clearCameraFrame() {
+      if (!this.#closing && !this.#released) binding('xs_live_transport_clear_camera_frame')?.call(this)
+    }
     send(data) {
       if (this.#closing || this.#released) throw new Error('Transport is closed')
       const bytes = BufferClass.fromString(data).byteLength

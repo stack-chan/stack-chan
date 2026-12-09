@@ -160,17 +160,17 @@ function ensureCleanHead(updates) {
 }
 
 function runPlan(plan, { dryRun, local }) {
+  const env = { ...process.env }
+  if (local) {
+    // Checks may invoke Git in a dependency checkout outside the pushing worktree.
+    for (const key of git('rev-parse', '--local-env-vars').trim().split('\n')) delete env[key]
+    for (const key of ['FILTER', 'SHARD_INDEX', 'SHARD_TOTAL']) delete env[`STACKCHAN_MODULE_TEST_${key}`]
+  }
   for (const { name, commands } of plan) {
     console.log(`[preflight] ${name}`)
     for (const command of commands) {
       console.log(`  ${command.join(' ')}`)
       if (dryRun) continue
-      const env = { ...process.env }
-      if (local) {
-        for (const key of ['FILTER', 'SHARD_INDEX', 'SHARD_TOTAL']) {
-          delete env[`STACKCHAN_MODULE_TEST_${key}`]
-        }
-      }
       // CI already sources this environment; local WSL/Linux developers may not.
       const args = sdkChecks.has(name)
         ? [

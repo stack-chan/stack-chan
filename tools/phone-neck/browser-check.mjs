@@ -66,19 +66,25 @@ async function tab(cdp, url) {
     const message = JSON.parse(event.data)
     pending.get(message.id)?.(message)
   }
-  return async expression => {
+  async function send(method, params) {
     const current = ++id
     const result = new Promise(resolve => pending.set(current, resolve))
-    ws.send(JSON.stringify({ id: current, method: 'Runtime.evaluate', params: {
-      expression, awaitPromise: true, returnByValue: true, userGesture: true,
-    } }))
-    const response = await result
+    ws.send(JSON.stringify({ id: current, method, params }))
+    const timeout = AbortSignal.timeout(10000)
+    const response = await Promise.race([result, new Promise((_, reject) => {
+      timeout.addEventListener('abort', () => reject(new Error('CDP timeout ' + method + ' ' + (params.type || ''))), {once:true})
+    })])
     pending.delete(current)
     if (response.error || response.result.exceptionDetails) {
       throw new Error(JSON.stringify(response.error || response.result.exceptionDetails))
     }
-    return response.result.result.value
+    return response.result
   }
+  const evaluate = async expression => (await send('Runtime.evaluate', {
+    expression, awaitPromise:true, returnByValue:true, userGesture:true,
+  })).result.value
+  evaluate.send = send
+  return evaluate
 }
 
 async function device(path, method = 'GET', body) {
@@ -185,6 +191,52 @@ try {
   })
   await phone("document.querySelector('#end').click()")
   await until('hangup', async () => (await device('call')).state === 'idle')
+  await peer('peer.getSenders().forEach(sender => sender.track?.stop()); peer.close()')
+
+  const gestures = await connect()
+  await phone.send('Page.bringToFront', {})
+  await phone.send('Emulation.setTouchEmulationEnabled', {enabled:true})
+  const point = await phone(`(() => {
+    const box = document.querySelector('[data-dir=up]').getBoundingClientRect()
+    return { x:box.x + box.width / 2, y:box.y + box.height / 2 }
+  })()`)
+  async function tap(ms, ending = 'touchEnd') {
+    await phone.send('Input.dispatchTouchEvent', {type:'touchStart', touchPoints:[point]})
+    await sleep(ms)
+    await phone.send('Input.dispatchTouchEvent', {type:ending, touchPoints:[]})
+  }
+  await tap(47, 'touchCancel')
+  assert.equal(await peer('commands.length'), 0)
+  await tap(47)
+  await until('47ms tap received', () => peer('commands.length === 1'))
+  await sleep(100)
+  await peer('window.acknowledge = false')
+  await tap(160)
+  await until('160ms tap received', () => peer('commands.length === 2'))
+  await tap(47)
+  assert.deepEqual(await peer('commands.map(m => m.type)'), ['step', 'step'])
+  await peer('channel.send(' + JSON.stringify(JSON.stringify({ type:'ack', callId:gestures, seq:2, applied:true })) + ')')
+  await sleep(100)
+  await key('keydown')
+  await until('held direction after taps', () => peer("commands.at(-1).type === 'neck'"))
+  await peer('channel.send(' + JSON.stringify(JSON.stringify({ type:'ack', callId:gestures, seq:3, applied:true })) + ')')
+  await key('keyup')
+  await until('hold released to stop', () => peer("commands.at(-1).type === 'stop'"))
+  const stopSeq = await peer('commands.at(-1).seq')
+  await sleep(2700)
+  assert.equal(await phone("document.querySelector('#neck').disabled"), false)
+  await peer('channel.send(' + JSON.stringify(JSON.stringify({ type:'ack', callId:gestures, seq:stopSeq, applied:true })) + ')')
+  await sleep(100)
+  assert.equal(await peer("commands.filter(m => m.type === 'stop').length"), 1)
+  await key('keydown')
+  await until('new hold', () => peer("commands.at(-1).type === 'neck'"))
+  await key('keyup')
+  await until('second hold stopped', () => peer("commands.filter(m => m.type === 'stop').length === 2"))
+  await until('missing stop ACK motion lock', () => phone("document.querySelector('#neck').disabled"))
+  assert.equal(await peer("commands.filter(m => m.type === 'stop').length"), 2)
+  assert.equal((await device('call')).state, 'answered')
+  await phone("document.querySelector('#end').click()")
+  await until('tap test hangup', async () => (await device('call')).state === 'idle')
   await peer('peer.getSenders().forEach(sender => sender.track?.stop()); peer.close()')
 
   const second = await connect()

@@ -47,8 +47,8 @@ const numericMetrics = [
 const candidateTypes = ['host', 'srflx', 'prflx', 'relay']
 const metricEnums = {
   local: candidateTypes, remote: candidateTypes, channelState: ['connecting', 'open', 'closing', 'closed'],
-  direction: ['up', 'down', 'left', 'right'], type: ['neck', 'stop'],
-  reason: ['torque', 'feedback', 'pose', 'superseded', 'busy', 'rate', 'release-required', 'write'],
+  direction: ['up', 'down', 'left', 'right'], type: ['neck', 'stop', 'step'],
+  reason: ['torque', 'feedback', 'pose', 'superseded', 'busy', 'rate', 'release-required', 'write', 'deadline'],
 }
 
 function sanitizeMetrics(samples) {

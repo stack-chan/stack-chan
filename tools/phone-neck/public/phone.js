@@ -42,11 +42,12 @@ function flushMetrics(s, final = false) {
 
 function command(s, type, axes = {}) {
   if (s.dc?.readyState !== 'open') return
-  if (type === 'neck') {
+  if (type === 'stop' && s.pending.get(s.seq)?.type === 'stop') return
+  if (type === 'neck' || type === 'step') {
     if (s.motionDisabled || s.held == null) return
     if (s.pending.size) {
       const pending = s.pending.get(s.seq)
-      if (pending?.type === 'neck' && pending.received && s.dc.bufferedAmount === 0 && performance.now() - pending.sent < 1000) {
+      if (type === 'neck' && pending?.type === 'neck' && pending.received && s.dc.bufferedAmount === 0 && performance.now() - pending.sent < 1000) {
         try {
           s.dc.send(JSON.stringify({ type: 'hold', callId: s.id, seq: s.seq }))
         } catch { finish(s, '首の操作回線が切断されました') }
@@ -69,22 +70,31 @@ function command(s, type, axes = {}) {
   } catch { if (!s.motionDisabled) finish(s, '首の操作回線が切断されました') }
 }
 
-function release(s) {
+function release(s, completed = false) {
   if (s?.held == null) return
+  clearTimeout(s.holdTimer)
   clearInterval(s.repeat)
+  if (s.holding && s.sentDuringPress) command(s, 'stop')
+  else if (!s.holding && completed) command(s, 'step', s.axes)
   s.held = null
-  if (s.sentDuringPress) command(s, 'stop')
-  else if (s.queueBlocked && !s.ending) {
+  if (s.queueBlocked && !s.sentDuringPress && !s.ending) {
     const error = element('motion-error')
     error.textContent = '操作回線が混み合い、首指令を送れませんでした。もう一度押してください。'
     error.hidden = false
   }
 }
 
+function cancelControl(s) {
+  if (!s) return
+  release(s)
+  if (s.pending.get(s.seq)?.type === 'step') command(s, 'stop')
+}
+
 function disableMotion(s, message) {
   if (s.motionDisabled) return
   s.motionDisabled = true
   neck.disabled = true
+  clearTimeout(s.holdTimer)
   clearInterval(s.repeat)
   s.held = null
   command(s, 'stop')
@@ -106,7 +116,7 @@ function finish(s, message) {
   if (active !== s) return
   if (s.ending) return
   s.ending = true
-  release(s)
+  cancelControl(s)
   report('end', { callId:s.id, message })
   flushMetrics(s, true)
   active = null
@@ -207,6 +217,11 @@ function wireChannel(s, dc) {
     })
     if (late) { s.expired.delete(ack.seq); return }
     s.pending.delete(ack.seq)
+    if (pending.type === 'stop' && ack.applied) {
+      for (const seq of s.pending.keys()) {
+        if (seq < ack.seq) s.pending.delete(seq)
+      }
+    }
     if (ack.applied === false && driverErrors.has(ack.reason)) disableMotion(s, driverErrors.get(ack.reason))
   }
   if (dc.readyState === 'open') opened()
@@ -255,7 +270,7 @@ async function start() {
   callButton.disabled = true
   element('motion-error').hidden = true
   endButton.disabled = false
-  report('call-start', { browserRevision: 2026120901 })
+  report('call-start', { browserRevision: 2026120902 })
   status('マイクを準備しています')
   try {
     const stream = await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true}, video:false})
@@ -275,7 +290,8 @@ async function start() {
         finish(s, '本体から10秒間応答がありませんでした')
       } else if (!s.motionDisabled) {
         for (const [seq, pending] of s.pending) {
-          const deadline = pending.received ? 3000 : 1000
+          if (seq < s.seq && s.pending.get(s.seq)?.type === 'stop') continue
+          const deadline = pending.type === 'stop' ? 4000 : (pending.received ? 3000 : 1000)
           if (now - pending.sent <= deadline) continue
           report('motion-timeout', { callId: s.id, seq })
           disableMotion(s, '本体が首指令を受理したか確認できないため、首操作を停止しました。')
@@ -310,35 +326,43 @@ const directions = {left:{pan:1,tilt:0},right:{pan:-1,tilt:0},up:{pan:0,tilt:1},
 for (const button of neck.querySelectorAll('button')) {
   const press = (owner, inputAtMs) => {
     const s = active
-    if (!s || neck.disabled || s.held != null) return
+    if (!s || neck.disabled || s.held != null || s.pending.size) return
     report('control-press', { callId:s.id, direction:button.dataset.dir, inputAtMs,
       bufferedBytes:s.dc.bufferedAmount, channelState:s.dc.readyState })
     s.sentDuringPress = false
     s.queueBlocked = false
     element('motion-error').hidden = true
     s.held = owner
-    const send = () => command(s, 'neck', directions[button.dataset.dir])
-    send()
-    s.repeat = setInterval(send, 100)
+    s.axes = directions[button.dataset.dir]
+    s.holding = false
+    s.holdTimer = setTimeout(() => {
+      if (active !== s || s.held !== owner) return
+      s.holding = true
+      const send = () => command(s, 'neck', s.axes)
+      send()
+      s.repeat = setInterval(send, 100)
+    }, 250)
   }
   button.onpointerdown = event => {
     if (event.button !== 0) return
     button.setPointerCapture(event.pointerId)
     press(event.pointerId, event.timeStamp)
   }
-  const lift = event => { if (active?.held === event.pointerId) release(active) }
-  button.onpointerup = button.onpointercancel = button.onlostpointercapture = lift
+  button.onpointerup = event => { if (active?.held === event.pointerId) release(active, true) }
+  button.onpointercancel = button.onlostpointercapture = event => {
+    if (active?.held === event.pointerId) release(active)
+  }
   button.onkeydown = event => {
     if ([' ', 'Enter'].includes(event.key)) { event.preventDefault(); press(button, event.timeStamp) }
   }
   button.onkeyup = event => {
-    if ([' ', 'Enter'].includes(event.key) && active?.held === button) release(active)
+    if ([' ', 'Enter'].includes(event.key) && active?.held === button) release(active, true)
   }
-  button.onblur = () => release(active)
+  button.onblur = () => { if (active?.held === button) release(active) }
 }
-window.addEventListener('blur', () => release(active))
+window.addEventListener('blur', () => cancelControl(active))
 window.addEventListener('pagehide', () => { if (active) finish(active, '通話を終了しました') })
-document.addEventListener('visibilitychange', () => { if (document.hidden) release(active) })
+document.addEventListener('visibilitychange', () => { if (document.hidden) cancelControl(active) })
 if (!token || !navigator.mediaDevices?.getUserMedia || !window.RTCPeerConnection) {
   callButton.disabled = true
   status(token ? 'マイクを使用できるHTTPS接続が必要です' : '登録済みの通話リンクを開いてください')

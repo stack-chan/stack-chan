@@ -44,7 +44,9 @@ function fixture(acquire, receipt) {
     rotation,
     releases: () => releases,
     move: (seq, pan, tilt, callId = 'new') => neck.receive({ type: 'neck', callId, seq, pan, tilt }),
-    elapseWithoutTimers(ms) { ticks += ms },
+    elapseWithoutTimers(ms) {
+      ticks += ms
+    },
     tick(ms) {
       ticks += ms
       for (const [fn, end] of timers)
@@ -113,10 +115,13 @@ test('stop and disconnect invalidate an acquisition that completes late', async 
 test('validated directions and stop are received while hardware feedback is pending', async () => {
   const receipts = []
   const feedback = Promise.withResolvers()
-  const f = fixture(lease => {
-    lease.readRotation = () => feedback.promise
-    return { ok: true, value: lease }
-  }, seq => receipts.push(seq))
+  const f = fixture(
+    (lease) => {
+      lease.readRotation = () => feedback.promise
+      return { ok: true, value: lease }
+    },
+    (seq) => receipts.push(seq),
+  )
   const moving = f.move(1, 1, 0)
   assert.deepEqual(receipts, [1])
   assert.deepEqual(f.acks, [])
@@ -135,13 +140,15 @@ test('watchdog invalidates new steps without interleaving torque writes with the
   const readStarted = Promise.withResolvers()
   const write = Promise.withResolvers()
   const events = []
-  const f = fixture(lease => {
+  const f = fixture((lease) => {
     lease.setPose = () => {
       events.push('position')
       readStarted.resolve()
       return write.promise
     }
-    lease.close = () => { events.push('release') }
+    lease.close = () => {
+      events.push('release')
+    }
     return { ok: true, value: lease }
   })
   const moving = f.move(1, 1, 0)
@@ -182,5 +189,105 @@ test('hold renews only the currently live step and cannot cause another write or
   await f.neck.close()
   await hold(4)
   assert.equal(f.writes.length, 2)
+  assert.equal(f.releases(), 2)
+})
+
+const settle = () => new Promise((resolve) => setImmediate(resolve))
+const tap = (f, seq, pan = -1, tilt = 0, callId = 'new') => f.neck.receive({ type: 'step', callId, seq, pan, tilt })
+
+test('a tap waits for fresh feedback beyond the hold watchdog, applies a single bounded target, and holds torque for its travel time', async () => {
+  const feedback = Promise.withResolvers()
+  const receipts = []
+  const f = fixture(
+    (lease) => {
+      lease.readRotation = () => feedback.promise
+      return { ok: true, value: lease }
+    },
+    (seq) => receipts.push(seq),
+  )
+  await tap(f, 1, 1, 1)
+  await tap(f, 1, 0, 1, 'old')
+  assert.deepEqual(receipts, [])
+  const applied = tap(f, 1)
+  assert.deepEqual(receipts, [1])
+  await settle()
+  f.tick(400)
+  await tap(f, 1)
+  await tap(f, 2)
+  assert.deepEqual(f.acks, [[2, false]])
+  feedback.resolve({ ok: true, value: f.rotation })
+  await settle()
+  assert.equal(f.writes.length, 1)
+  assert.ok(Math.abs(f.writes[0].target.rotation.y - (f.rotation.y - (5 * Math.PI) / 180)) < 1e-10)
+  assert.equal(f.writes[0].duration, 0.25)
+  assert.deepEqual(f.acks, [
+    [2, false],
+    [1, true],
+  ])
+  f.tick(249)
+  assert.equal(f.releases(), 0)
+  f.tick(1)
+  await applied
+  assert.equal(f.releases(), 1)
+  assert.equal(f.writes.length, 1)
+})
+
+test('expiry, stop and disconnect prevent a late torque acquisition from dispatching a tap', async () => {
+  for (const reason of ['timer', 'late-timer', 'stop', 'close']) {
+    const acquired = Promise.withResolvers()
+    let held
+    const f = fixture((lease) => {
+      held = lease
+      return acquired.promise
+    })
+    const moving = tap(f, 1)
+    await settle()
+    let stopping
+    if (reason === 'timer') f.tick(2000)
+    if (reason === 'late-timer') f.elapseWithoutTimers(2001)
+    if (reason === 'stop') stopping = f.neck.receive({ type: 'stop', seq: 2, callId: 'new' })
+    if (reason === 'close') stopping = f.neck.close()
+    acquired.resolve({ ok: true, value: held })
+    await Promise.all([moving, stopping])
+    assert.equal(f.writes.length, 0)
+    assert.equal(f.releases(), 1)
+    assert.deepEqual(
+      f.acks.filter(([s]) => s === 1),
+      reason === 'close' ? [] : [[1, false]],
+    )
+  }
+})
+
+test('expired feedback cannot move a tap after the deadline, even before the timer callback runs', async () => {
+  const feedback = Promise.withResolvers()
+  const f = fixture((lease) => {
+    lease.readRotation = () => feedback.promise
+    return { ok: true, value: lease }
+  })
+  const moving = tap(f, 1)
+  await settle()
+  f.elapseWithoutTimers(2000)
+  feedback.resolve({ ok: true, value: f.rotation })
+  await moving
+  assert.equal(f.writes.length, 0)
+  assert.equal(f.releases(), 1)
+  assert.deepEqual(f.acks, [[1, false]])
+})
+
+test('stop during travel cancels the remaining torque hold and no stale timer releases the next owner', async () => {
+  const f = fixture()
+  const moving = tap(f, 1, 1)
+  await settle()
+  assert.ok(f.writes[0].target.rotation.y <= (128 * Math.PI) / 180)
+  const stopping = f.neck.receive({ type: 'stop', seq: 2, callId: 'new' })
+  await Promise.all([moving, stopping])
+  assert.equal(f.releases(), 1)
+  f.tick(101)
+  const next = tap(f, 3)
+  await settle()
+  f.tick(149)
+  assert.equal(f.releases(), 1)
+  f.tick(101)
+  await next
   assert.equal(f.releases(), 2)
 })

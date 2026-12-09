@@ -1,28 +1,42 @@
 const rad = Math.PI / 180
 const step = 2 * rad
 const stepMs = 100
+const tapStep = 5 * rad
+const tapStepMs = 250
 const silenceMs = 300
+const stepDeadlineMs = 2000
 const clamp = (value, low, high) => Math.max(low, Math.min(value, high))
 
 export function createNeck({ callId, motion, now, elapsed, arm, cancel, log, receipt, ack, onFault }) {
   let lastSeq = 0
   let generation = 0
-  let watchdog, renewedAt, lease, moving, releasing, servoIO, lastStep
+  let watchdog, renewedAt, lease, moving, releasing, servoIO, lastStep, oneShot
   let active = true
   let needsRelease = false
-  function stop(reason) {
+  let releasePending = false
+  function stop(reason, seq = lastSeq) {
     generation++
+    if (oneShot) {
+      if (oneShot.timer !== undefined) cancel(oneShot.timer)
+      oneShot.finish?.()
+      oneShot = undefined
+    }
     if (watchdog !== undefined) cancel(watchdog)
     watchdog = undefined
     const held = lease
     lease = undefined
     if (held) {
-      log('stop', lastSeq, reason)
+      log('stop', seq, reason)
       const release = () => held.close()
       const closed = servoIO ? Promise.resolve(servoIO).then(release, release) : release()
-      releasing = Promise.resolve(closed).then((result) => {
-        if (result?.ok === false) throw new Error('Torque release failed')
-      })
+      releasePending = true
+      releasing = Promise.resolve(closed)
+        .then((result) => {
+          if (result?.ok === false) throw new Error('Torque release failed')
+        })
+        .finally(() => {
+          releasePending = false
+        })
     }
     return releasing
   }
@@ -34,6 +48,12 @@ export function createNeck({ callId, motion, now, elapsed, arm, cancel, log, rec
     if (watchdog !== undefined) cancel(watchdog)
     renewedAt = now()
     watchdog = arm(expire, silenceMs)
+  }
+  function expireStep(tap) {
+    if (oneShot !== tap) return
+    tap.expired = true
+    stop('step-timeout', tap.seq)?.catch(onFault)
+    if (active) ack(tap.seq, false, 'deadline')
   }
   async function receive(msg) {
     if (!active || msg?.callId !== callId || !Number.isSafeInteger(msg.seq)) return
@@ -54,65 +74,77 @@ export function createNeck({ callId, motion, now, elapsed, arm, cancel, log, rec
       if (active) ack(seq, true)
       return
     }
+    const discrete = msg.type === 'step'
     if (
-      msg.type !== 'neck' ||
+      (!discrete && msg.type !== 'neck') ||
       ![-1, 0, 1].includes(pan) ||
       ![-1, 0, 1].includes(tilt) ||
       Math.abs(pan) + Math.abs(tilt) !== 1
     )
       return
     lastSeq = seq
-    log('receive', seq, 'neck')
+    log('receive', seq, msg.type)
     receipt?.(seq)
     if (needsRelease) {
       ack(seq, false, 'release-required')
       return
     }
-    renew()
+    if (oneShot || (discrete && (watchdog !== undefined || releasePending))) {
+      ack(seq, false, 'busy')
+      return
+    }
+    if (!discrete) renew()
     if (moving || (lastStep !== undefined && elapsed(lastStep, now()) < stepMs)) {
       ack(seq, false, moving ? 'busy' : 'rate')
       return
     }
-    moving = apply(seq, pan, tilt, generation)
+    const tap = discrete ? { seq, started: now(), expired: false } : undefined
+    if (tap) {
+      oneShot = tap
+      tap.timer = arm(() => {
+        tap.timer = undefined
+        expireStep(tap)
+      }, stepDeadlineMs)
+    }
+    moving = apply(seq, pan, tilt, generation, tap)
     try {
       await moving
     } finally {
-      moving = undefined
+      try {
+        if (tap && oneShot === tap) await stop('step-complete', tap.seq)
+      } finally {
+        moving = undefined
+      }
     }
   }
-  async function apply(seq, pan, tilt, version) {
-    await releasing
-    if (version !== generation || seq !== lastSeq) {
-      if (active) ack(seq, false, 'superseded')
-      return
+  async function apply(seq, pan, tilt, version, tap) {
+    function isCurrent() {
+      if (tap && oneShot === tap && elapsed(tap.started, now()) >= stepDeadlineMs) expireStep(tap)
+      if (version === generation && (tap || seq === lastSeq)) return true
+      if (active && !tap?.expired) ack(seq, false, 'superseded')
+      return false
     }
+    await releasing
+    if (!isCurrent()) return
     if (!lease) {
       log('torque-start', seq)
       const result = await motion.acquireTorque()
       if (!result.ok) {
         log('torque-error', seq, result.error?.code)
-        if (active) ack(seq, false, 'torque')
+        if (active && !tap?.expired) ack(seq, false, 'torque')
         return
       }
-      if (version !== generation) {
+      if (!isCurrent()) {
         await result.value.close()
-        if (active) ack(seq, false, 'superseded')
         return
       }
       lease = result.value
-    }
-    if (seq !== lastSeq) {
-      ack(seq, false, 'superseded')
-      return
     }
     log('feedback-start', seq)
     servoIO = lease.readRotation()
     const sample = await servoIO
     servoIO = undefined
-    if (version !== generation || lastSeq !== seq) {
-      if (active) ack(seq, false, 'superseded')
-      return
-    }
+    if (!isCurrent()) return
     if (!sample.ok) {
       log('feedback-error', seq, sample.error?.code)
       ack(seq, false, 'feedback')
@@ -125,22 +157,38 @@ export function createNeck({ callId, motion, now, elapsed, arm, cancel, log, rec
       await stop('pose')
       return
     }
+    const angle = tap ? tapStep : step
+    const duration = tap ? tapStepMs : stepMs
     const target = {
       position: motion.pose.body.position,
       rotation: {
-        y: clamp(y + pan * step, -128 * rad, 128 * rad),
-        p: clamp(p - tilt * step, -85 * rad, -5 * rad),
+        y: clamp(y + pan * angle, -128 * rad, 128 * rad),
+        p: clamp(p - tilt * angle, -85 * rad, -5 * rad),
         r: 0,
       },
     }
+    if (tap) {
+      cancel(tap.timer)
+      tap.timer = undefined
+    }
     lastStep = now()
     log('accept', seq)
-    servoIO = lease.setPose(target, stepMs / 1000)
+    servoIO = lease.setPose(target, duration / 1000)
     const result = await servoIO
     servoIO = undefined
     log(result.ok ? 'servo-write' : 'servo-error', seq)
     if (active) ack(seq, result.ok, result.ok ? undefined : 'write')
     if (!result.ok && version === generation) await stop('driver')
+    if (result.ok && tap && oneShot === tap) {
+      await new Promise((resolve) => {
+        tap.finish = resolve
+        tap.timer = arm(() => {
+          tap.timer = undefined
+          tap.finish = undefined
+          resolve(undefined)
+        }, duration)
+      })
+    }
   }
   return {
     receive,

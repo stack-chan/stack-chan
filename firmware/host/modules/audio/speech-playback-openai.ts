@@ -1,11 +1,92 @@
 /* eslint-disable prefer-const */
 
 import OpenAIStreamer from 'openaistreamer'
-import type AudioOut from 'pins/audioout'
+import AudioOut from 'pins/audioout'
 import { runSpeechPlayback } from 'speech-playback-lifecycle'
 import type { SpeechCompletion, SpeechDoneListener, SpeechPlaybackListener } from 'speech-playback-types'
+import Timer from 'timer'
 
 /* global trace, SharedArrayBuffer */
+
+type WebSocketInstance = {
+  read(count: number): ArrayBuffer
+  write(data: ArrayBuffer, options?: { binary?: boolean; more?: boolean }): number
+  close(): void
+}
+type WebSocketConstructor = {
+  new (options: {
+    host: string
+    port: number
+    path: string
+    headers?: Array<[string, string]>
+    onReadable(count: number, options?: { binary?: boolean; more?: boolean }): void
+    onWritable(count: number): void
+    onControl?(opcode: number, data: ArrayBuffer): void
+    onError(error?: unknown): void
+    onClose?(): void
+  }): WebSocketInstance
+  readonly close?: number
+}
+type WebSocketNetwork = {
+  io?: WebSocketConstructor
+  [key: string]: unknown
+}
+
+declare const device: {
+  network?: {
+    wss?: WebSocketNetwork
+  }
+}
+
+export const DEFAULT_OPENAI_TTS_MODEL = 'gpt-realtime-2.1-mini'
+const LEGACY_REALTIME_VOICE_FALLBACK: Readonly<Record<string, string>> = {
+  fable: 'ballad',
+  nova: 'coral',
+  onyx: 'ash',
+}
+const BASE64_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
+
+function isRealtimeSpeechModel(model: string): boolean {
+  const normalized = model.trim().toLowerCase()
+  return normalized.startsWith('gpt-realtime') || normalized.includes('realtime')
+}
+
+function normalizeRealtimeVoice(voice: string): string {
+  const trimmed = voice.trim()
+  return LEGACY_REALTIME_VOICE_FALLBACK[trimmed.toLowerCase()] ?? trimmed
+}
+
+function decodeBase64(encoded: string): Uint8Array {
+  const cleaned = encoded.replace(/\s+/g, '')
+  if (cleaned.length % 4 !== 0) throw new Error('invalid base64 audio delta')
+  const padding = cleaned.endsWith('==') ? 2 : cleaned.endsWith('=') ? 1 : 0
+  const output = new Uint8Array((cleaned.length * 3) / 4 - padding)
+  let out = 0
+  for (let i = 0; i < cleaned.length; i += 4) {
+    const a = BASE64_ALPHABET.indexOf(cleaned[i])
+    const b = BASE64_ALPHABET.indexOf(cleaned[i + 1])
+    const c = cleaned[i + 2] === '=' ? 0 : BASE64_ALPHABET.indexOf(cleaned[i + 2])
+    const d = cleaned[i + 3] === '=' ? 0 : BASE64_ALPHABET.indexOf(cleaned[i + 3])
+    if (a < 0 || b < 0 || c < 0 || d < 0) throw new Error('invalid base64 audio delta')
+    const triple = (a << 18) | (b << 12) | (c << 6) | d
+    output[out++] = (triple >> 16) & 0xff
+    if (cleaned[i + 2] !== '=') output[out++] = (triple >> 8) & 0xff
+    if (cleaned[i + 3] !== '=') output[out++] = triple & 0xff
+  }
+  return output
+}
+
+function decodeUtf8(buffer: ArrayBuffer): string {
+  const fromArrayBuffer = (String as unknown as { fromArrayBuffer?: (value: ArrayBuffer) => string }).fromArrayBuffer
+  if (typeof fromArrayBuffer === 'function') return fromArrayBuffer(buffer)
+  return new TextDecoder().decode(new Uint8Array(buffer))
+}
+
+function buildRealtimeInstructions(instructions: string): string {
+  const base = 'Read the user text verbatim without adding, omitting, answering, or translating anything.'
+  const extra = instructions.trim()
+  return extra ? `${base}\n${extra}` : base
+}
 
 export type SpeechPlaybackOptions = {
   onPlayed?: SpeechPlaybackListener
@@ -34,7 +115,7 @@ export class SpeechPlayback {
     this.onDone = props.onDone
     this.streaming = false
     this.token = props.token
-    this.model = props.model ?? 'tts-1'
+    this.model = props.model ?? DEFAULT_OPENAI_TTS_MODEL
     this.voice = props.voice ?? 'alloy'
     this.speed = props.speed ?? 1
     this.instructions = props.instructions ?? ''
@@ -43,25 +124,268 @@ export class SpeechPlayback {
   stream(text: string, volume?: number, callback?: SpeechCompletion): void {
     runSpeechPlayback(this, callback, (lifecycle) => {
       const audio = lifecycle.openAudio({ streams: 1, bitsPerSample: 16, sampleRate: 24000 }, volume ?? this.volume)
-      lifecycle.attach(
-        new OpenAIStreamer({
-          input: text,
-          key: this.token,
-          model: this.model,
-          voice: this.voice,
-          speed: this.speed,
-          instructions: this.instructions,
-          response_format: 'wav',
-          audio: {
-            out: audio,
-            stream: 0,
-          },
-          onPlayed: lifecycle.onPlayed,
-          onReady: lifecycle.onReady,
-          onError: lifecycle.onError,
-          onDone: lifecycle.onDone,
-        }),
-      )
+      if (!isRealtimeSpeechModel(this.model)) {
+        lifecycle.attach(
+          new OpenAIStreamer({
+            input: text,
+            key: this.token,
+            model: this.model,
+            voice: this.voice,
+            speed: this.speed,
+            instructions: this.instructions,
+            response_format: 'wav',
+            audio: {
+              out: audio,
+              stream: 0,
+            },
+            onPlayed: lifecycle.onPlayed,
+            onReady: lifecycle.onReady,
+            onError: lifecycle.onError,
+            onDone: lifecycle.onDone,
+          }),
+        )
+        return
+      }
+
+      const network = device.network?.wss
+      const WebSocketClient = network?.io
+      if (!network || !WebSocketClient) {
+        throw new Error('OpenAI Realtime TTS requires device.network.wss')
+      }
+
+      const MAX_QUEUED_PCM_BYTES = 192 * 1024
+      let ws: WebSocketInstance | undefined
+      let closed = false
+      let started = false
+      let receivedAudio = false
+      let doneReceived = false
+      let doneEnqueued = false
+      let writable = 0
+      let nextChunkId = 1
+      let queuedBytes = 0
+      let textBuffer = ''
+      let pendingByte: Uint8Array | undefined
+      let pendingSend: ArrayBuffer | undefined
+      let sendOffset = 0
+      const pendingChunks: SharedArrayBuffer[] = []
+      const inFlightBuffers = new Map<number, SharedArrayBuffer>()
+      let timer: ReturnType<typeof Timer.set> | undefined
+
+      const clearTimer = () => {
+        if (timer !== undefined) {
+          Timer.clear(timer)
+          timer = undefined
+        }
+      }
+
+      const closeSocket = () => {
+        if (closed) return
+        closed = true
+        clearTimer()
+        pendingChunks.length = 0
+        inFlightBuffers.clear()
+        queuedBytes = 0
+        const active = ws
+        ws = undefined
+        if (active) {
+          Timer.set(() => {
+            try {
+              active.close()
+            } catch {
+              // Ignore close errors on already-closed sockets.
+            }
+          })
+        }
+      }
+
+      const flushSend = () => {
+        if (closed || !ws || !pendingSend || writable <= 0) return
+        const remaining = pendingSend.byteLength - sendOffset
+        const size = Math.min(writable, remaining)
+        if (size <= 0) return
+        const slice = pendingSend.slice(sendOffset, sendOffset + size)
+        sendOffset += size
+        const more = sendOffset < pendingSend.byteLength
+        if (!more) {
+          pendingSend = undefined
+          sendOffset = 0
+        }
+        try {
+          writable = ws.write(slice, { binary: false, more })
+        } catch (error) {
+          lifecycle.onError(error)
+        }
+      }
+
+      const drainAudioQueue = () => {
+        if (closed) return
+        try {
+          while (pendingChunks.length > 0 && audio.length(0) >= 2) {
+            const shared = pendingChunks.shift()
+            if (!shared) break
+            queuedBytes = Math.max(0, queuedBytes - shared.byteLength)
+            const chunkId = nextChunkId++
+            inFlightBuffers.set(chunkId, shared)
+            audio.enqueue(0, AudioOut.RawSamples, shared as unknown as HostBuffer)
+            audio.enqueue(0, AudioOut.Callback, chunkId)
+            const powerView = new Uint8Array(shared.byteLength)
+            powerView.set(new Uint8Array(shared))
+            lifecycle.onPlayed(powerView.buffer)
+            if (!started) {
+              started = true
+              lifecycle.onReady(true)
+            }
+          }
+          if (doneReceived && !doneEnqueued && pendingChunks.length === 0 && audio.length(0) >= 1) {
+            doneEnqueued = true
+            audio.enqueue(0, AudioOut.Callback, 0)
+          }
+        } catch (error) {
+          lifecycle.onError(error)
+        }
+      }
+
+      audio.callback = (id: number) => {
+        inFlightBuffers.delete(id)
+        if (id === 0) {
+          lifecycle.onDone()
+          return
+        }
+        drainAudioQueue()
+      }
+
+      timer = Timer.set(() => lifecycle.onError(new Error('OpenAI Realtime TTS timeout')), 45000)
+
+      ws = new WebSocketClient({
+        ...network,
+        host: 'api.openai.com',
+        port: 443,
+        path: `/v1/realtime?model=${encodeURIComponent(this.model)}`,
+        headers: [['Authorization', `Bearer ${this.token}`]],
+        onWritable(count) {
+          writable = count
+          flushSend()
+        },
+        onReadable: (count, options) => {
+          if (closed || !ws) return
+          const frame = ws.read(count)
+          if (options?.binary) return
+          textBuffer += decodeUtf8(frame)
+          if (options?.more) return
+          const raw = textBuffer
+          textBuffer = ''
+          let event: Record<string, unknown>
+          try {
+            event = JSON.parse(raw) as Record<string, unknown>
+          } catch {
+            lifecycle.onError(new Error('invalid realtime speech JSON'))
+            return
+          }
+          if (event.type === 'error') {
+            const detail =
+              event.error && typeof event.error === 'object'
+                ? String((event.error as { message?: unknown }).message ?? 'realtime speech error')
+                : 'realtime speech error'
+            lifecycle.onError(new Error(detail))
+            return
+          }
+          if (event.type === 'session.created') {
+            pendingSend = ArrayBuffer.fromString(
+              JSON.stringify({
+                type: 'response.create',
+                response: {
+                  conversation: 'none',
+                  output_modalities: ['audio'],
+                  instructions: buildRealtimeInstructions(this.instructions),
+                  input: [
+                    {
+                      type: 'message',
+                      role: 'user',
+                      content: [{ type: 'input_text', text }],
+                    },
+                  ],
+                  audio: {
+                    output: {
+                      format: { type: 'audio/pcm', rate: 24000 },
+                      voice: normalizeRealtimeVoice(this.voice),
+                      ...(this.speed !== 1 ? { speed: this.speed } : {}),
+                    },
+                  },
+                },
+              }),
+            )
+            sendOffset = 0
+            flushSend()
+            return
+          }
+          if (
+            (event.type === 'response.output_audio.delta' || event.type === 'response.audio.delta') &&
+            typeof event.delta === 'string' &&
+            event.delta.length > 0
+          ) {
+            try {
+              const decoded = decodeBase64(event.delta)
+              const combined = pendingByte
+                ? (() => {
+                    const merged = new Uint8Array(pendingByte.length + decoded.length)
+                    merged.set(pendingByte)
+                    merged.set(decoded, pendingByte.length)
+                    return merged
+                  })()
+                : decoded
+              const evenLength = combined.length - (combined.length % 2)
+              pendingByte = evenLength < combined.length ? combined.slice(evenLength) : undefined
+              if (evenLength > 0) {
+                if (queuedBytes + evenLength > MAX_QUEUED_PCM_BYTES) {
+                  lifecycle.onError(new Error('realtime speech playback buffer exceeded'))
+                  return
+                }
+                receivedAudio = true
+                const pcm = combined.subarray(0, evenLength)
+                // AudioOut.RawSamples requires a non-relocatable buffer retained until its callback fires.
+                const shared = new SharedArrayBuffer(evenLength)
+                new Uint8Array(shared).set(pcm)
+                pendingChunks.push(shared)
+                queuedBytes += evenLength
+                drainAudioQueue()
+              }
+            } catch (error) {
+              lifecycle.onError(error)
+            }
+            return
+          }
+          if (event.type === 'response.done') {
+            const response =
+              event.response && typeof event.response === 'object'
+                ? (event.response as { status?: unknown })
+                : undefined
+            if (response?.status !== 'completed') {
+              lifecycle.onError(new Error(`realtime speech ${String(response?.status ?? 'unknown')}`))
+              return
+            }
+            if (!receivedAudio) {
+              lifecycle.onError(new Error('realtime speech produced no audio'))
+              return
+            }
+            doneReceived = true
+            clearTimer()
+            drainAudioQueue()
+          }
+        },
+        onControl(opcode) {
+          if (WebSocketClient.close !== undefined && opcode === WebSocketClient.close && !closed && !doneReceived) {
+            lifecycle.onError(new Error('realtime speech closed early'))
+          }
+        },
+        onError(error) {
+          lifecycle.onError(error ?? new Error('realtime speech error'))
+        },
+        onClose() {
+          if (!closed && !doneReceived) lifecycle.onError(new Error('realtime speech closed early'))
+        },
+      })
+
+      lifecycle.attach({ close: closeSocket })
     })
   }
 }

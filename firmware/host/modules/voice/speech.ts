@@ -9,7 +9,80 @@ import { createVoiceScope, requireActive, voiceError } from 'stackchan/voice/sco
 import Whisper from 'stt-whisper'
 import Timer from 'timer'
 
-declare const device: { network: { https: { client: HTTPClientProvider } } }
+type WebSocketInstance = {
+  read(count: number): ArrayBuffer
+  write(data: ArrayBuffer, options?: { binary?: boolean; more?: boolean }): number
+  close(): void
+}
+type WebSocketConstructor = {
+  new (options: {
+    host: string
+    port: number
+    path: string
+    headers?: Array<[string, string]>
+    onReadable(count: number, options?: { binary?: boolean; more?: boolean }): void
+    onWritable(count: number): void
+    onControl?(opcode: number, data: ArrayBuffer): void
+    onError(error?: unknown): void
+    onClose?(): void
+  }): WebSocketInstance
+  readonly close?: number
+}
+type WebSocketNetwork = {
+  io?: WebSocketConstructor
+  [key: string]: unknown
+}
+
+declare const device: {
+  network: {
+    https: { client: HTTPClientProvider }
+    wss?: WebSocketNetwork
+  }
+}
+
+export const DEFAULT_OPENAI_TTS_MODEL = 'gpt-realtime-2.1-mini'
+const LEGACY_REALTIME_VOICE_FALLBACK: Readonly<Record<string, string>> = {
+  fable: 'ballad',
+  nova: 'coral',
+  onyx: 'ash',
+}
+const BASE64_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
+
+function isRealtimeSpeechModel(model: string): boolean {
+  const normalized = model.trim().toLowerCase()
+  return normalized.startsWith('gpt-realtime') || normalized.includes('realtime')
+}
+
+function normalizeRealtimeVoice(voice: string): string {
+  const trimmed = voice.trim()
+  return LEGACY_REALTIME_VOICE_FALLBACK[trimmed.toLowerCase()] ?? trimmed
+}
+
+function decodeBase64(encoded: string): Uint8Array {
+  const cleaned = encoded.replace(/\s+/g, '')
+  if (cleaned.length % 4 !== 0) throw voiceError('provider_failed', 'invalid base64 audio delta')
+  const padding = cleaned.endsWith('==') ? 2 : cleaned.endsWith('=') ? 1 : 0
+  const output = new Uint8Array((cleaned.length * 3) / 4 - padding)
+  let out = 0
+  for (let i = 0; i < cleaned.length; i += 4) {
+    const a = BASE64_ALPHABET.indexOf(cleaned[i])
+    const b = BASE64_ALPHABET.indexOf(cleaned[i + 1])
+    const c = cleaned[i + 2] === '=' ? 0 : BASE64_ALPHABET.indexOf(cleaned[i + 2])
+    const d = cleaned[i + 3] === '=' ? 0 : BASE64_ALPHABET.indexOf(cleaned[i + 3])
+    if (a < 0 || b < 0 || c < 0 || d < 0) throw voiceError('provider_failed', 'invalid base64 audio delta')
+    const triple = (a << 18) | (b << 12) | (c << 6) | d
+    output[out++] = (triple >> 16) & 0xff
+    if (cleaned[i + 2] !== '=') output[out++] = (triple >> 8) & 0xff
+    if (cleaned[i + 3] !== '=') output[out++] = triple & 0xff
+  }
+  return output
+}
+
+function decodeUtf8(buffer: ArrayBuffer): string {
+  const fromArrayBuffer = (String as unknown as { fromArrayBuffer?: (value: ArrayBuffer) => string }).fromArrayBuffer
+  if (typeof fromArrayBuffer === 'function') return fromArrayBuffer(buffer)
+  return new TextDecoder().decode(new Uint8Array(buffer))
+}
 
 function waveHeader(bytes: Uint8Array, format: PcmFormat, length: number) {
   const header = new DataView(bytes.buffer, bytes.byteOffset, 44)
@@ -162,6 +235,229 @@ function streamSpeech(
   })
 }
 
+const MAX_REALTIME_PCM_BACKLOG_BYTES = 65536
+
+function streamRealtimeSpeech(
+  apiKey: string,
+  model: string,
+  voice: string,
+  text: string,
+  signal: VoiceSignal,
+  consume: (bytes: Uint8Array) => void | Promise<void>,
+) {
+  return new Promise<void>((resolve, reject) => {
+    let ws: WebSocketInstance | undefined
+    let timer: ReturnType<typeof Timer.set> | undefined
+    let closed = false
+    let receivedAudio = false
+    let doneReceived = false
+    let writable = 0
+    let textBuffer = ''
+    let pendingByte: Uint8Array | undefined
+    let pendingSend: ArrayBuffer | undefined
+    let sendOffset = 0
+    let bufferedBytes = 0
+    let consumeChain: Promise<void> = Promise.resolve()
+
+    function clearTimer() {
+      if (timer !== undefined) {
+        Timer.clear(timer)
+        timer = undefined
+      }
+    }
+
+    function finish(error?: unknown) {
+      if (closed) return
+      closed = true
+      signal.removeEventListener('abort', abort)
+      clearTimer()
+      Timer.set(() => {
+        try {
+          ws?.close()
+        } catch (closeError) {
+          error ??= closeError
+        }
+        if (error) reject(error)
+        else resolve()
+      })
+    }
+
+    function flushSend() {
+      if (closed || !ws || !pendingSend || writable <= 0) return
+      const remaining = pendingSend.byteLength - sendOffset
+      const size = Math.min(writable, remaining)
+      if (size <= 0) return
+      const slice = pendingSend.slice(sendOffset, sendOffset + size)
+      sendOffset += size
+      const more = sendOffset < pendingSend.byteLength
+      if (!more) {
+        pendingSend = undefined
+        sendOffset = 0
+      }
+      try {
+        writable = ws.write(slice, { binary: false, more })
+      } catch (error) {
+        finish(error)
+      }
+    }
+
+    function sendEvent(event: Record<string, unknown>) {
+      pendingSend = ArrayBuffer.fromString(JSON.stringify(event))
+      sendOffset = 0
+      flushSend()
+    }
+
+    const abort = () => finish(signal.reason ?? voiceError('cancelled'))
+    try {
+      requireActive(signal)
+      const network = device.network.wss
+      const WebSocketClient = network?.io
+      if (!network || !WebSocketClient) {
+        throw voiceError('unsupported_capability', 'OpenAI Realtime TTS requires device.network.wss')
+      }
+      signal.addEventListener('abort', abort)
+      timer = Timer.set(() => finish(voiceError('deadline_exceeded')), 45000)
+      ws = new WebSocketClient({
+        ...network,
+        host: 'api.openai.com',
+        port: 443,
+        path: `/v1/realtime?model=${encodeURIComponent(model)}`,
+        headers: [['Authorization', `Bearer ${apiKey}`]],
+        onWritable(count) {
+          writable = count
+          flushSend()
+        },
+        onReadable(count, options) {
+          if (closed || !ws) return
+          const frame = ws.read(count)
+          if (options?.binary) return
+          textBuffer += decodeUtf8(frame)
+          if (options?.more) return
+          const raw = textBuffer
+          textBuffer = ''
+          let event: Record<string, unknown>
+          try {
+            event = JSON.parse(raw) as Record<string, unknown>
+          } catch {
+            finish(voiceError('provider_failed', 'invalid realtime speech JSON'))
+            return
+          }
+          if (event.type === 'error') {
+            const detail =
+              event.error && typeof event.error === 'object'
+                ? String((event.error as { message?: unknown }).message ?? 'realtime speech error')
+                : 'realtime speech error'
+            finish(voiceError('provider_failed', detail))
+            return
+          }
+          if (event.type === 'session.created') {
+            sendEvent({
+              type: 'response.create',
+              response: {
+                conversation: 'none',
+                output_modalities: ['audio'],
+                instructions:
+                  'Read the user text verbatim without adding, omitting, answering, or translating anything.',
+                input: [
+                  {
+                    type: 'message',
+                    role: 'user',
+                    content: [{ type: 'input_text', text }],
+                  },
+                ],
+                audio: {
+                  output: {
+                    format: { type: 'audio/pcm', rate: 24000 },
+                    voice: normalizeRealtimeVoice(voice),
+                  },
+                },
+              },
+            })
+            return
+          }
+          if (
+            (event.type === 'response.output_audio.delta' || event.type === 'response.audio.delta') &&
+            typeof event.delta === 'string' &&
+            event.delta.length > 0
+          ) {
+            try {
+              const decoded = decodeBase64(event.delta)
+              const combined = pendingByte
+                ? (() => {
+                    const merged = new Uint8Array(pendingByte.length + decoded.length)
+                    merged.set(pendingByte)
+                    merged.set(decoded, pendingByte.length)
+                    return merged
+                  })()
+                : decoded
+              const evenLength = combined.length - (combined.length % 2)
+              pendingByte = evenLength < combined.length ? combined.slice(evenLength) : undefined
+              if (evenLength > 0) {
+                if (bufferedBytes + evenLength > MAX_REALTIME_PCM_BACKLOG_BYTES) {
+                  finish(voiceError('resource_exhausted', 'realtime speech buffer exceeded'))
+                  return
+                }
+                receivedAudio = true
+                bufferedBytes += evenLength
+                const chunk = combined.subarray(0, evenLength)
+                consumeChain = consumeChain.then(
+                  async () => {
+                    if (closed) return
+                    try {
+                      await consume(chunk)
+                    } finally {
+                      bufferedBytes = Math.max(0, bufferedBytes - evenLength)
+                    }
+                  },
+                  (error) => {
+                    finish(error)
+                  },
+                )
+              }
+            } catch (error) {
+              finish(error)
+            }
+            return
+          }
+          if (event.type === 'response.done') {
+            const response =
+              event.response && typeof event.response === 'object'
+                ? (event.response as { status?: unknown })
+                : undefined
+            if (response?.status !== 'completed') {
+              finish(voiceError('provider_failed', `realtime speech ${String(response?.status ?? 'unknown')}`))
+              return
+            }
+            if (!receivedAudio) {
+              finish(voiceError('provider_failed', 'realtime speech produced no audio'))
+              return
+            }
+            doneReceived = true
+            clearTimer()
+            consumeChain.then(
+              () => finish(),
+              (error) => finish(error),
+            )
+          }
+        },
+        onControl(opcode) {
+          if (WebSocketClient.close !== undefined && opcode === WebSocketClient.close && !closed && !doneReceived) {
+            finish(voiceError('provider_failed', 'realtime speech closed early'))
+          }
+        },
+        onError(error) {
+          finish(error ?? voiceError('provider_failed', 'realtime speech error'))
+        },
+        onClose() {
+          if (!closed && !doneReceived) finish(voiceError('provider_failed', 'realtime speech closed early'))
+        },
+      })
+    } catch (error) {
+      finish(error)
+    }
+  })
+}
+
 function createOpenAISpeechTTS(options: { apiKey: string; model?: string }): TTS {
   return {
     capabilities: { input: 'segmented', output: 'streaming' },
@@ -194,10 +490,16 @@ function createOpenAISpeechTTS(options: { apiKey: string; model?: string }): TTS
         if (!text) return Promise.resolve()
         const segment = text
         text = ''
-        const body = ArrayBuffer.fromString(
-          JSON.stringify({ model: options.model ?? 'tts-1', voice, input: segment, response_format: 'pcm' }),
-        )
-        active = streamSpeech(options.apiKey, body, scope.signal, source.offer).then(
+        const model = options.model ?? DEFAULT_OPENAI_TTS_MODEL
+        const stream = isRealtimeSpeechModel(model)
+          ? streamRealtimeSpeech(options.apiKey, model, voice, segment, scope.signal, source.offer)
+          : streamSpeech(
+              options.apiKey,
+              ArrayBuffer.fromString(JSON.stringify({ model, voice, input: segment, response_format: 'pcm' })),
+              scope.signal,
+              source.offer,
+            )
+        active = stream.then(
           () => {
             active = undefined
           },

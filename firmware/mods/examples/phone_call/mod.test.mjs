@@ -401,3 +401,68 @@ test('bench-only auto-answer shares manual acceptance and is cancelled when the 
     timers.clear()
   }
 })
+
+test('head answer reports the failing stage and redacts unknown exception messages', async () => {
+  for (const [error, cause] of [
+    [Object.assign(new Error('busy'), { code: 'device_busy' }), 'device_busy'],
+    [new Error('private-local-value'), 'unclassified'],
+  ]) {
+    timers.clear()
+    const traces = []
+    let touch
+    globalThis.trace = (line) => traces.push(JSON.parse(line.slice('[phone-call] '.length)))
+    modules.set('mod/config', { phoneCall: { deviceToken: 'test', origin: 'https://demo.test' } })
+    modules.set('realtimeConversation/audioLease', { fullDuplexAudioRequirements: {} })
+    modules.set('realtimeConversation/transport', { default: class {} })
+    modules.set('realtimeConversation/http', {
+      async default() {
+        return { ok: true, text: async () => JSON.stringify({ state: 'ringing', id: 'local' }) }
+      },
+    })
+    mod.setup(
+      {
+        input: {
+          touchPanel: {
+            subscribe(fn) {
+              touch = fn
+              return () => {}
+            },
+          },
+        },
+        audio: {
+          tone: async () => ({ ok: true }),
+          microphone: {
+            runtime: {
+              acquire() {
+                throw error
+              },
+            },
+          },
+          speaker: {},
+        },
+        ui: {
+          showBalloon() {},
+          closeDrawer() {},
+          drawer: {
+            addDrawerButton() {
+              return { [Symbol.dispose]() {} }
+            },
+          },
+        },
+        lifecycle: { signal: {}, onClose() {} },
+      },
+      { config: { driver: { type: 'm5stackchan' } } },
+    )
+    await settled()
+    touch({ gesture: 'press' })
+    touch({ gesture: 'release', tap: true })
+    await settled()
+    assert.ok(traces.some((entry) => entry.event === 'answer-input' && entry.source === 'head'))
+    assert.ok(
+      traces.some((entry) => entry.event === 'start-error' && entry.stage === 'audio-acquire' && entry.cause === cause),
+    )
+    assert.ok(!JSON.stringify(traces).includes('private-local-value'))
+  }
+  globalThis.trace = () => {}
+  timers.clear()
+})

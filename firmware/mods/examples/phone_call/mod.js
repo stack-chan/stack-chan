@@ -6,6 +6,27 @@ import Timer from 'timer'
 
 const callVolume = 0.1
 
+function startError(error) {
+  const message = error?.message
+  if (['device_busy', 'unsupported_capability', 'cancelled'].includes(error?.code)) return error.code
+  if (/^Signaling HTTP [1-5][0-9]{2}$/.test(message)) return message
+  const known = [
+    'HTTPS request timed out',
+    'HTTPS request capacity',
+    'Audio device busy',
+    'Cannot open CoreS3 duplex audio',
+    'CoreS3 amplifier unavailable',
+    'Realtime media initialization failed',
+    'Realtime codec registration failed',
+    'No memory for audio lease',
+    'No memory for WebRTC task',
+    'Invalid audio lease',
+    'Transport cannot start',
+    'Expected a CoreS3 WebRTC audio lease',
+  ]
+  return known.includes(message) ? message : 'unclassified'
+}
+
 export default defineMod({
   setup(robot, option) {
     const config = /** @type {{phoneCall?: {origin: string, deviceToken: string, certificate?: string}}} */ (
@@ -180,12 +201,17 @@ export default defineMod({
       }
     }
     async function start(c) {
+      c.stage = 'pause-face'
       c.resumeFace = ui.pauseFaceMotion?.()
+      c.stage = 'performance'
       c.performance = robot.conversation?.openRealtimePerformance?.()
+      c.stage = 'signaling-accept'
       await post(path(c, 'accept'))
+      c.stage = 'ring-tone'
       await c.bell
       if (current !== c) return
       log('local-answer', { id: c.id })
+      c.stage = 'audio-acquire'
       c.lease = await microphone.runtime.acquire(microphone, speaker, fullDuplexAudioRequirements, {
         budget: { maxBufferedBytes: 131072, maxBufferedMs: 1000 },
         signal: lifecycle.signal,
@@ -195,7 +221,9 @@ export default defineMod({
         },
       })
       if (current !== c) return
+      c.stage = 'audio-volume'
       c.lease.setVolume(callVolume)
+      c.stage = 'transport-create'
       c.peer = new Transport((event) => handle(c, event), borrowLiveAudio(c.lease.input, c.lease.output))
       c.neck = createNeck({
         callId: c.id,
@@ -229,6 +257,7 @@ export default defineMod({
         ack: (seq, applied, reason) =>
           c.peer.send(JSON.stringify({ type: 'ack', callId: c.id, seq, applied, reason, deviceTicks: Time.ticks })),
       })
+      c.stage = 'transport-start'
       c.peer.start()
     }
     function ring(id) {
@@ -238,9 +267,10 @@ export default defineMod({
       c.balloon = ui.showBalloon(
         panel ? '着信です。頭をタップして応答' : '着信です。メニューの「応答」を押してください',
       )
-      function answer() {
+      function answer(source) {
         if (current !== c || !c.ringing || stopped) return
         c.ringing = false
+        log('answer-input', { id, source })
         clearRing(c)
         c.button[Symbol.dispose]()
         c.button = ui.drawer.addDrawerButton({
@@ -250,14 +280,21 @@ export default defineMod({
         })
         ui.closeDrawer()
         c.starting = start(c)
-        void c.starting.catch(() => fail(c, 'start'))
+        void c.starting.catch((error) => {
+          log('start-error', { id, stage: c.stage, cause: startError(error) })
+          fail(c, 'start')
+        })
       }
-      c.button = ui.drawer.addDrawerButton({ key: 'phone-call:answer', label: '応答', callback: answer })
+      c.button = ui.drawer.addDrawerButton({
+        key: 'phone-call:answer',
+        label: '応答',
+        callback: () => answer('drawer'),
+      })
       let pressed = false
       c.unsubscribeHead = panel?.subscribe((event) => {
         if (event.gesture === 'press') pressed = true
         if (event.gesture === 'release') {
-          if (pressed && event.tap) answer()
+          if (pressed && event.tap) answer('head')
           pressed = false
         }
       })
@@ -281,7 +318,7 @@ export default defineMod({
       c.cancelBenchAnswer = bench?.schedule(() => {
         if (current !== c || !c.ringing || stopped) return
         log('bench-auto-answer', { id })
-        answer()
+        answer('bench')
       })
       ringTone()
     }

@@ -3,6 +3,10 @@
 
 #include "xsmc.h"
 #include "xsHost.h"
+#include "mc.defines.h"
+#if MODDEF_PHONECALL_YAW_MAILBOX
+#include "phone-yaw-mailbox.h"
+#endif
 #include "esp_webrtc.h"
 #include "esp_capture_sink.h"
 #include "esp_webrtc_defaults.h"
@@ -103,10 +107,26 @@ static int onData(esp_webrtc_custom_data_via_t via, uint8_t *data, int size, voi
 {
 	if (via == ESP_WEBRTC_CUSTOM_DATA_VIA_DATA_CHANNEL)
 		atomic_fetch_add(&((LiveTransport *)ctx)->dataMessages, 1);
+#if MODDEF_PHONECALL_YAW_MAILBOX
+	LiveTransport *transport = ctx;
+	if (via == ESP_WEBRTC_CUSTOM_DATA_VIA_DATA_CHANNEL && !atomic_load(&transport->stopping)) {
+		char ack[176] = {0};
+		if (receivePhoneYaw(transport, data, size, ack, sizeof(ack))) {
+			if (ack[0]) {
+				LiveMessage message = {.type = kSend, .size = strlen(ack), .data = strdup(ack)};
+				if (message.data && xQueueSend(transport->commands, &message, 0) != pdPASS) free(message.data);
+			}
+			return 0;
+		}
+	}
+#endif
 	return via == ESP_WEBRTC_CUSTOM_DATA_VIA_DATA_CHANNEL ? enqueue(ctx, kMessage, data, size) : 0;
 }
 static void reportControlLost(LiveTransport *t)
 {
+#if MODDEF_PHONECALL_YAW_MAILBOX
+	closePhoneYaw(t);
+#endif
 	if (!atomic_exchange(&t->controlLost, true)) enqueue(t, kControlLost, NULL, 0);
 }
 static int onEvent(esp_webrtc_event_t *event, void *ctx)
@@ -230,6 +250,14 @@ static void worker(void *ctx)
 			if (err && msg.type == kSend && t->audioWithoutControl) { reportControlLost(t); err = 0; }
 			if (err) break;
 		}
+#if MODDEF_PHONECALL_YAW_MAILBOX
+		char reply[176];
+		PhoneYawReplyKey replyKey;
+		int replySize = phoneYawReply(t, reply, sizeof(reply), &replyKey);
+		if (replySize > 0 && replySize < sizeof(reply) &&
+			!esp_webrtc_send_custom_data(t->rtc, ESP_WEBRTC_CUSTOM_DATA_VIA_DATA_CHANNEL, (uint8_t *)reply, replySize))
+			phoneYawReplySent(t, replyKey);
+#endif
 		if (!t->lease) {
 			liveAudioMute(audio, atomic_load(&t->muted));
 			liveAudioVolume(audio, atomic_load(&t->volume));
@@ -242,6 +270,9 @@ static void worker(void *ctx)
 		if ((err = liveAudioError(audio))) { t->failureStage = liveAudioStage(audio); break; }
 	}
 done:
+#if MODDEF_PHONECALL_YAW_MAILBOX
+	closePhoneYaw(t);
+#endif
 	if (err) fail(t, err);
 	atomic_store(&t->stopping, true);
 	if (t->lease) liveAudioDetach(audio);
@@ -262,6 +293,9 @@ static void releaseAudioLease(AudioLease *lease)
 }
 static void dispose(LiveTransport *t)
 {
+#if MODDEF_PHONECALL_YAW_MAILBOX
+	closePhoneYaw(t);
+#endif
 	LiveMessage msg;
 	if (t->events) { while (xQueueReceive(t->events, &msg, 0) == pdPASS) free(msg.data); vQueueDelete(t->events); }
 	if (t->commands) { while (xQueueReceive(t->commands, &msg, 0) == pdPASS) free(msg.data); vQueueDelete(t->commands); }
@@ -415,8 +449,30 @@ void xs_live_transport_volume(xsMachine *the)
 	if (!(value >= 0 && value <= 1)) xsRangeError("Invalid volume");
 	atomic_store(&t->volume, (unsigned)(value * 1024));
 }
+void xs_live_transport_bind_yaw(xsMachine *the)
+{
+#if MODDEF_PHONECALL_YAW_MAILBOX
+	LiveTransport *t = xsmcGetHostData(xsThis);
+	const char *id = xsmcToString(xsArg(0));
+	if (!t || t->started || strlen(id) != 36) xsRangeError("Invalid yaw session");
+	for (size_t i = 0; i < 36; ++i)
+		if (!strchr("0123456789abcdef-", id[i])) xsRangeError("Invalid yaw session");
+	bindPhoneYaw(t, id);
+	xsmcSetTrue(xsResult);
+#else
+	xsmcSetFalse(xsResult);
+#endif
+}
+void xs_live_transport_unbind_yaw(xsMachine *the)
+{
+#if MODDEF_PHONECALL_YAW_MAILBOX
+	LiveTransport *t = xsmcGetHostData(xsThis);
+	if (t) closePhoneYaw(t);
+#endif
+}
 void xs_live_transport_close(xsMachine *the)
 {
+	xs_live_transport_unbind_yaw(the);
 	LiveTransport *t = xsmcGetHostData(xsThis);
 	if (!t) return;
 	atomic_store(&t->stopping, true);

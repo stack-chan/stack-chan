@@ -138,7 +138,17 @@ export function createStackchanContext(
     ['scservo', (param) => new SCServoDriver(param as ConstructorParameters<typeof SCServoDriver>[0])],
     [
       'm5stackchan',
-      (param) => new M5StackChanServoDriver(param as ConstructorParameters<typeof M5StackChanServoDriver>[0]),
+      (param) => {
+        const options = param as ConstructorParameters<typeof M5StackChanServoDriver>[0]
+        if (config.phoneCallServoWorker) {
+          const { createServoWorker } = Modules.importNow(
+            'stackchan/servo-worker-proxy',
+            true,
+          ) as typeof import('../modules/motion/phone-call/servo-worker-proxy')
+          return createServoWorker(options)
+        }
+        return new M5StackChanServoDriver(options)
+      },
     ],
     ['dynamixel', (param) => new DynamixelDriver(param as ConstructorParameters<typeof DynamixelDriver>[0])],
     ['pwm', (param) => new PWMServoDriver(param as ConstructorParameters<typeof PWMServoDriver>[0])],

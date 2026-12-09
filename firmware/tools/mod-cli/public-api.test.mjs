@@ -56,7 +56,7 @@ test('mini-app create detects aliases of the outer context and its capabilities'
 const setup = (body) => `defineMod({ async setup(ctx) { ${body} } })`
 
 test('bare high-risk context calls report ignored Results, including bare await', () => {
-  for (const method of ['camera.open', 'audio.media.open', 'connectivity.localPeer.open',
+  for (const method of ['camera.open', 'audio.media.open', 'connectivity.localPeer.open', 'connectivity.audioCall.listen',
     'motion.acquireTorque', 'audio.record', 'scene.create']) {
     assert.match(check(setup(`await (ctx.${method}())`))[0], /src\/mod.ts:1: check the Result/)
   }

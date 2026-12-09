@@ -2,7 +2,7 @@ type IO = {
   read(address: number, length: number): Promise<number[]>
   write(address: number, values: number[]): Promise<void>
   resetPower?(): Promise<void>
-  cutPower?(): void
+  cutPower?(): void | Promise<void>
   load(): unknown
   save(value: string): void
   clear(): void
@@ -90,7 +90,7 @@ export class YawPWM {
         try {
           await this.#restore()
         } catch (error) {
-          this.io.cutPower?.()
+          await this.io.cutPower?.()
           throw error
         }
       }

@@ -674,6 +674,15 @@ export function createScopedContext(
     conversation: scopedConversation as ConversationCapability,
     connectivity: connectivity && {
       network: connectivity.network,
+      ...(connectivity.audioCall && {
+        audioCall: {
+          listen(options) {
+            const opened = closed() ?? connectivity.audioCall.listen(options)
+            if (opened.ok) ownClose(opened.value)
+            return opened
+          },
+        },
+      }),
       localPeer: peer && {
         get id() {
           return peer.id

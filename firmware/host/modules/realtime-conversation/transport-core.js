@@ -36,7 +36,18 @@ export function createTransport({ Timer, Base, native: binding, ArrayBuffer: Buf
       }
     }
     start(options) {
-      binding('xs_live_transport_start').call(this, options?.captureOnly === true, this.#audioLease, options?.audioWithoutControl === true)
+      binding('xs_live_transport_start').call(
+        this,
+        options?.captureOnly === true,
+        this.#audioLease,
+        options?.audioWithoutControl === true,
+      )
+    }
+    bindYaw(callId) {
+      return binding('xs_live_transport_bind_yaw')?.call(this, callId)
+    }
+    unbindYaw() {
+      if (!this.#released) binding('xs_live_transport_unbind_yaw')?.call(this)
     }
     acceptAnswer(sdp) {
       binding('xs_live_transport_answer').call(this, sdp)

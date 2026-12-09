@@ -3,5 +3,5 @@
     "$(MODDABLE)/examples/manifest_mod.json",
     "../../../typings/mod/manifest-host-api.json"
   ],
-  "modules": { "*": ["./mod"], "phone-call/neck": "./neck" }
+  "modules": { "*": ["./mod"] }
 }

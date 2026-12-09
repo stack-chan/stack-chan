@@ -76,7 +76,7 @@ export default defineMod({
 - `context.lighting`: `led`、`lightOn(...)`、`lightOff(...)`、`lightBlink(...)`、`lightRainbow(...)`
 - `context.camera?`: 静止画撮影の `open(...)`（カメラ非搭載機種では `undefined`）
 - `context.conversation`: `PushToTalk`、`CascadedConversation`、`LiveConversation`、`remoteSession`
-- `context.connectivity`: `network?.ready`、`localPeer`、`HttpServer`
+- `context.connectivity`: `network?.ready`、`localPeer`、`HttpServer`、対応Hostで使える [`audioCall`](audio-call_ja.md)
 - `context.lifecycle`: `closed`、`signal`、`onClose(...)`、`close()`
 - `context.log`: `info(...)`、`warn(...)`、`error(...)`、`debug(...)`
 - `context.ui`: `showBalloon(...)`、`drawer.addDrawerButton(...)`、`miniApps.register(...)`、`setMain(...)`、`addEffect(...)`

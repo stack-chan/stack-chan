@@ -2134,3 +2134,67 @@ test('HttpServer.create validates and forwards inherited HTTP options', () => {
   assert.deepEqual(received, { port: 8080, maxRequestBodyBytes: 256, onNotFound: undefined })
   assert.deepEqual(routes, ['/health'])
 })
+
+test('audioCall is optional and each context closes its own listener', async () => {
+  resetModules()
+  const oldHost = createContext()
+  assert.equal(Object.hasOwn(oldHost.connectivity, 'audioCall'), false)
+  assert.equal(Object.hasOwn(oldHost.createScopedContext().connectivity, 'audioCall'), false)
+  await oldHost.lifecycle.close()
+
+  const events: string[] = []
+  const fake = {
+    createAudioCall() {
+      return {
+        listen({ endpoint }: { endpoint: { origin: string } }) {
+          const origin = endpoint.origin
+          events.push(`listen ${origin}`)
+          return {
+            ok: true,
+            value: {
+              subscribeIncoming() {
+                return () => {}
+              },
+              async close() {
+                await Promise.resolve()
+                events.push(`close ${origin}`)
+                return { ok: true, value: undefined }
+              },
+            },
+          }
+        },
+      }
+    },
+  }
+  resetModules({ 'realtimeConversation/audioCall': fake })
+  const host = createContext()
+  const first = host.createScopedContext()
+  const second = host.createScopedContext()
+  const endpoint = (origin: string) => ({ endpoint: { origin, deviceToken: 'fixture-token' } })
+
+  try {
+    const rootListener = required(host.connectivity.audioCall).listen(endpoint('https://root.test'))
+    assert.ok(rootListener.ok)
+    assert.ok(required(first.connectivity.audioCall).listen(endpoint('https://first.test')).ok)
+    assert.ok(required(second.connectivity.audioCall).listen(endpoint('https://second.test')).ok)
+
+    assert.ok((await first.lifecycle.close()).ok)
+    assert.deepEqual(events, [
+      'listen https://root.test',
+      'listen https://first.test',
+      'listen https://second.test',
+      'close https://first.test',
+    ])
+    expectError(required(first.connectivity.audioCall).listen(endpoint('https://late.test')), 'context-closed')
+
+    assert.ok((await host.lifecycle.close()).ok)
+    assert.deepEqual(events.filter((event) => event.startsWith('close ')).sort(), [
+      'close https://first.test',
+      'close https://root.test',
+      'close https://second.test',
+    ])
+  } finally {
+    await host.lifecycle.close()
+    resetModules()
+  }
+})

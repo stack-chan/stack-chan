@@ -86,7 +86,7 @@ export function signaling({ callerToken, deviceToken, iceServers = [], iceTransp
       lastSeen[role] = t
       if (!call) return { state: 'idle' }
       const { id, state, answer, offer } = call
-      if (role === 'device') return { id, state, answer }
+      if (role === 'device') return state === 'ringing' ? { id, state, neckControlAllowed: true } : { id, state, answer }
       return state === 'offered' ? { id, state, offer } : { id, state }
     }
     if (method === 'GET' && path === '/api/ice') return { iceServers, iceTransportPolicy }

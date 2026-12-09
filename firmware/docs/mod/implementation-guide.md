@@ -59,7 +59,7 @@ Full type definitions live in [capabilities.ts](../../host/app/capabilities.ts).
 | `context.lighting` | Turn LEDs on, blink, rainbow | `led` (available keys depend on hardware) |
 | `context.camera?` | Capture still photos | The whole namespace is `undefined` on boards without a camera |
 | `context.conversation` | Voice conversation (Cascaded / Live) and Push-to-Talk | `remoteSession`, `openRealtimePerformance` |
-| `context.connectivity` | Local HTTP server, Wi-Fi readiness, nearby BLE / ESP-NOW (`localPeer`) | `network`, `localPeer` |
+| `context.connectivity` | Local HTTP server, Wi-Fi readiness, nearby messaging, [browser audio calls](audio-call.md) | `network`, `localPeer`, `audioCall` |
 | `context.i18n` | Localized strings matching the device language | None |
 | `context.log` | Debug logging (`info`, `warn`, `error`, `debug`; trailing newline added automatically) | None |
 | `context.lifecycle` | Scope state (`closed`, `signal`) and custom teardown hooks (`onClose`) | None |

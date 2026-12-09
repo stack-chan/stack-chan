@@ -57,7 +57,7 @@ export default defineMod({
 | `context.lighting` | LED を光らせる・点滅させる | `led`（搭載数は機種依存） |
 | `context.camera?` | カメラで写真を撮る | 名前空間ごと `undefined` になる機種あり |
 | `context.conversation` | 音声会話（話しかけて返事をもらう機能） | `remoteSession`, `openRealtimePerformance` |
-| `context.connectivity` | HTTP サーバー、Wi-Fi 接続待ち、近くの端末との BLE 通信 | `network`, `localPeer` |
+| `context.connectivity` | HTTP サーバー、Wi-Fi 接続待ち、近くの端末との通信、[ブラウザとの音声通話](audio-call_ja.md) | `network`、`localPeer`、`audioCall` |
 | `context.i18n` | 本体の言語設定に合わせたテキスト取得 | なし |
 | `context.log` | デバッグ用ログ出力（`info`, `warn`, `error`, `debug`） | なし |
 | `context.lifecycle` | 終了したかの確認（`closed`）、終了時に実行したい後処理（`onClose`） | なし |

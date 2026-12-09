@@ -1,5 +1,7 @@
 import type { BorrowedAudioBuffer, OwnedAudioBuffer } from 'audio-buffer'
 import type {
+  AudioCallCapability,
+  AudioCallListener,
   AudioCapability,
   ConnectivityCapability,
   ConversationCapability,
@@ -302,6 +304,7 @@ export class StackchanRuntimeContext implements StackchanContext {
   #lightingCapability: LightingCapability
   #lightingRuntime: StackchanRuntimeLighting
   #httpListeners = new Set<() => void>()
+  #audioCallListeners = new Set<AudioCallListener>()
   #pendingConversationClosers = new Set<() => Promise<void>>()
   #conversationClosers = new Set<() => Promise<void>>()
   #localPeerSessions = new Set<LocalPeerSession>()
@@ -771,6 +774,14 @@ export class StackchanRuntimeContext implements StackchanContext {
                     motionError,
                   )
                 }),
+              renewYawPWM:
+                mode === 'yaw-pwm' &&
+                driver.renewYawPWM &&
+                ((receivedAt) => {
+                  if (closing || context.#closed) return
+                  assertCurrent()
+                  driver.renewYawPWM(receivedAt)
+                }),
               writeYawPWM:
                 driver.writeYawPWM &&
                 (async (velocity) => {
@@ -971,15 +982,23 @@ export class StackchanRuntimeContext implements StackchanContext {
 
   private createLifecycleCapability(): LifecycleCapability {
     let motionClosed: Promise<void>
+    let audioCallsClosed: Promise<Result<void, ModOperationError>[]>
     const { lifecycle } = createContextLifecycle(() => closeContextChildren(this.#children))
     lifecycle.signal.addEventListener('abort', () => {
       this.#closed = true
+      audioCallsClosed = Promise.all(
+        [...this.#audioCallListeners].map((listener) =>
+          listener
+            .close()
+            .catch(() => err<ModOperationError>({ code: 'lifecycle-failed', message: 'Audio call shutdown failed' })),
+        ),
+      )
       this.#motionController.cancelTorqueRestore()
       this.#cameraRuntime.cancelPendingStart()
       motionClosed = waitForCompletion((done) => this.#motionController.close(done))
       void motionClosed.catch(() => {})
     })
-    lifecycle.onClose(() => this.#close(motionClosed))
+    lifecycle.onClose(() => this.#close(motionClosed, audioCallsClosed))
     return lifecycle
   }
 
@@ -1126,8 +1145,43 @@ export class StackchanRuntimeContext implements StackchanContext {
   private createConnectivityCapability(connectivity: HostConnectivity): ConnectivityCapability {
     const localPeer = connectivity.localPeer
     const context = this
+    let audioCall: AudioCallCapability | undefined
+    const openAudioCall = () => {
+      const { createAudioCall } = Modules.importNow('realtimeConversation/audioCall', true) as {
+        createAudioCall(options: {
+          microphone: AudioCapability['microphone']
+          speaker: AudioCapability['speaker']
+          motion: MotionCapability
+          openPerformance: ConversationCapability['openRealtimePerformance']
+        }): AudioCallCapability
+      }
+      return createAudioCall({
+        microphone: this.#audioCapability.microphone,
+        speaker: this.#audioCapability.speaker,
+        motion: this.#motionCapability,
+        openPerformance: this.#conversationCapability.openRealtimePerformance,
+      })
+    }
     return {
       ...connectivity,
+      ...(Modules.has('realtimeConversation/audioCall') && {
+        audioCall: {
+          listen(options: Parameters<AudioCallCapability['listen']>[0]) {
+            if (context.#closed) return contextClosed()
+            const opened = (audioCall ??= openAudioCall()).listen(options)
+            if (!opened.ok) return opened
+            const listener = opened.value
+            const close = listener.close.bind(listener)
+            listener.close = async () => {
+              const result = await close()
+              if (result.ok) context.#audioCallListeners.delete(listener)
+              return result
+            }
+            context.#audioCallListeners.add(listener)
+            return opened
+          },
+        },
+      }),
       HttpServer: {
         create(configuration) {
           if (context.#closed) return contextClosed()
@@ -1336,7 +1390,10 @@ export class StackchanRuntimeContext implements StackchanContext {
     if (this.#updateFaceHandler !== undefined) Timer.schedule(this.#updateFaceHandler, INTERVAL_FACE, INTERVAL_FACE)
   }
 
-  async #close(motionClosed: Promise<void>): Promise<void> {
+  async #close(
+    motionClosed: Promise<void>,
+    audioCallsClosed: Promise<Result<void, ModOperationError>[]>,
+  ): Promise<void> {
     this.#unsubscribeScreenChange?.()
     this.#unsubscribeScreenChange = undefined
     if (this.#updateFaceHandler) {
@@ -1393,6 +1450,10 @@ export class StackchanRuntimeContext implements StackchanContext {
       this.#releasingOwnedResources = false
     }
     await pendingConversations
+    for (const result of await audioCallsClosed) {
+      if (result.ok === false) rememberCloseError(new Error(result.error.message))
+    }
+    this.#audioCallListeners.clear()
     await this.#torquePending?.catch(() => {})
     if (this.#torqueHeld) {
       try {

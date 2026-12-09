@@ -10,7 +10,14 @@
 #include "liveAudio.h"
 #include "driver/i2s_std.h"
 #include "esp_heap_caps.h"
+#define CAPTURE_RATE 16000
+#ifndef MODDEF_LIVEAUDIO_I2S_RATE
+#define MODDEF_LIVEAUDIO_I2S_RATE 48000
+#endif
+#define I2S_RATE MODDEF_LIVEAUDIO_I2S_RATE
+#if I2S_RATE != CAPTURE_RATE
 #include "esp_ae_rate_cvt.h"
+#endif
 #if MODDEF_LIVEAUDIO_AEC
 #include "esp_aec.h"
 #endif
@@ -44,7 +51,7 @@ static esp_err_t measuredRead(i2s_chan_handle_t handle, void *data, size_t size,
   return err;
 }
 // Stream buffers are copied by the CPU, never handed to I2S DMA. FreeRTOS's
-// dynamic allocator would place all 25.6 KB in internal RAM. Keep only its
+// dynamic allocator keeps sample storage in internal RAM. Keep only its
 // control blocks internal, and put sample storage in PSRAM.
 
 
@@ -83,11 +90,11 @@ extern int stackchanInstallOpusPolicy(void);
  * directions for the entire session; do not open device.audio at the same time.
  * Three 10 ms DMA buffers separate a submitted sample from the capture clock.
  * AEC receives the software-volume-adjusted samples, including silence. */
-#define BLOCK 480
+#define PLAYBACK_BLOCK_MS 10
+#define BLOCK (I2S_RATE / 1000 * PLAYBACK_BLOCK_MS)
 #define DMA_BLOCKS 3
 #define CAPTURE_BYTES 6400
-#define PLAYBACK_BYTES 19200
-#define PLAYBACK_BLOCK_MS 10
+#define PLAYBACK_BYTES (I2S_RATE / 1000 * 200 * 2)
 #define PLAYBACK_IDLE_MS 500
 #if defined(MODDEF_LIVEAUDIO_PREFILL) && MODDEF_LIVEAUDIO_PREFILL
 #define PLAYBACK_PREFILL_BLOCKS (MODDEF_LIVEAUDIO_PREFILL / PLAYBACK_BLOCK_MS)
@@ -106,7 +113,9 @@ struct LiveAudio {
 	i2s_chan_handle_t tx, rx;
 	StreamBufferHandle_t input, output;
 
+#if I2S_RATE != CAPTURE_RATE
 	esp_ae_rate_cvt_handle_t resampler;
+#endif
 #if MODDEF_LIVEAUDIO_AEC
 	aec_handle_t *aec;
 #endif
@@ -138,7 +147,7 @@ static esp_capture_err_t sourceNegotiate(esp_capture_audio_src_if_t *s, esp_capt
 	LiveAudio *a = (LiveAudio *)s;
 	atomic_store(&a->requestedRate, in->sample_rate); atomic_store(&a->requestedChannels, in->channel);
 	if (in->format_id != ESP_CAPTURE_FMT_ID_PCM) return ESP_CAPTURE_ERR_NOT_SUPPORTED;
-	*out = (esp_capture_audio_info_t){.format_id = ESP_CAPTURE_FMT_ID_PCM, .sample_rate = 16000, .channel = 1, .bits_per_sample = 16};
+	*out = (esp_capture_audio_info_t){.format_id = ESP_CAPTURE_FMT_ID_PCM, .sample_rate = CAPTURE_RATE, .channel = 1, .bits_per_sample = 16};
 	return ESP_CAPTURE_ERR_OK;
 }
 static esp_capture_err_t sourceStart(esp_capture_audio_src_if_t *s)
@@ -164,7 +173,7 @@ static esp_capture_err_t sourceRead(esp_capture_audio_src_if_t *s, esp_capture_s
 	) memset(frame->data, 0, frame->size);
 	else liveAudioTransformCapture((int16_t *)frame->data, frame->size / 2);
 	atomic_fetch_add(&a->sourceSamples, frame->size / 2);
-	frame->pts = a->pts / 16;
+	frame->pts = a->pts / (CAPTURE_RATE / 1000);
 	a->pts += frame->size / 2;
 	return ESP_CAPTURE_ERR_OK;
 }
@@ -176,7 +185,7 @@ static esp_capture_err_t sourceStop(esp_capture_audio_src_if_t *s)
 static audio_render_handle_t renderInit(void *cfg, int size) { return *(LiveAudio **)cfg; }
 static int renderOpen(audio_render_handle_t h, av_render_audio_frame_info_t *info)
 {
-	return (info->sample_rate == 48000 && info->channel == 1 && info->bits_per_sample == 16) ? 0 : -1;
+	return (info->sample_rate == I2S_RATE && info->channel == 1 && info->bits_per_sample == 16) ? 0 : -1;
 }
 static int renderWrite(audio_render_handle_t h, av_render_audio_frame_t *frame)
 {
@@ -191,12 +200,12 @@ static int renderWrite(audio_render_handle_t h, av_render_audio_frame_t *frame)
 static int renderLatency(audio_render_handle_t h, uint32_t *ms)
 {
 	LiveAudio *a = h;
-	*ms = xStreamBufferBytesAvailable(a->output) / 96 + DMA_BLOCKS * 10;
+	*ms = xStreamBufferBytesAvailable(a->output) / (I2S_RATE / 1000 * sizeof(int16_t)) + DMA_BLOCKS * PLAYBACK_BLOCK_MS;
 	return 0;
 }
 static int renderInfo(audio_render_handle_t h, av_render_audio_frame_info_t *info)
 {
-	*info = (av_render_audio_frame_info_t){.sample_rate = 48000, .channel = 1, .bits_per_sample = 16};
+	*info = (av_render_audio_frame_info_t){.sample_rate = I2S_RATE, .channel = 1, .bits_per_sample = 16};
 	return 0;
 }
 static int renderClose(audio_render_handle_t h) { return 0; }
@@ -206,8 +215,14 @@ static void audioTask(void *ctx)
 {
 	LiveAudio *a = ctx;
 	int16_t *tx = a->buffers, *rx = tx + BLOCK * 2;
-	int16_t *pair = rx + BLOCK * 2, *converted = pair + BLOCK * 2;
-	int16_t *reference = converted + BLOCK * 2;
+	int16_t *pair = rx + BLOCK * 2;
+#if I2S_RATE != CAPTURE_RATE
+	int16_t *capture = pair + BLOCK * 2;
+	int16_t *reference = capture + BLOCK * 2;
+#else
+	int16_t *capture = pair;
+	int16_t *reference = pair + BLOCK * 2;
+#endif
 	int16_t *mic = reference + BLOCK * DMA_BLOCKS;
 	int16_t *ref = mic + a->chunk, *clean = ref + a->chunk;
 	int accumulated = 0, delay = 0;
@@ -275,14 +290,16 @@ static void audioTask(void *ctx)
 			delay = (delay + 1) % (BLOCK * DMA_BLOCKS);
 		}
 		uint32_t count = BLOCK;
-		err = esp_ae_rate_cvt_process(a->resampler, pair, BLOCK, converted, &count);
+#if I2S_RATE != CAPTURE_RATE
+		err = esp_ae_rate_cvt_process(a->resampler, pair, BLOCK, capture, &count);
 		if (err) { atomic_store(&a->error, err); break; }
+#endif
 		atomic_fetch_add(&a->rendered, got / 2);
 		if (playbackStop && !got) atomic_fetch_add(&a->quietBlocks, 1);
 		else atomic_store(&a->quietBlocks, 0);
 		for (uint32_t i = 0; i < count; i++) {
-			mic[accumulated] = converted[i * 2];
-			ref[accumulated++] = converted[i * 2 + 1];
+			mic[accumulated] = capture[i * 2];
+			ref[accumulated++] = capture[i * 2 + 1];
 			if (accumulated != a->chunk) continue;
 #if MODDEF_LIVEAUDIO_AEC
 			if (a->aec) aec_process(a->aec, mic, ref, clean);
@@ -330,13 +347,13 @@ int liveAudioOpen(LiveAudio **out, esp_webrtc_media_provider_t *provider, bool f
 	a->input = audioStreamCreate(CAPTURE_BYTES, 1);
 	a->output = audioStreamCreate(PLAYBACK_BYTES, 1);
 	if (!a->input || !a->output) return ESP_ERR_NO_MEM;
-	a->chunk = 160;
+	a->chunk = CAPTURE_RATE / 1000 * PLAYBACK_BLOCK_MS;
 #if MODDEF_LIVEAUDIO_AEC
 	if (fullDuplex) {
 		a->stage = "aec_create";
 		aec_config_t settings = {
 			.mic_num = 1, .ref_num = 1, .out_num = 1, .filter_length = 4,
-			.sample_rate = 16000, .caps = MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT,
+			.sample_rate = CAPTURE_RATE, .caps = MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT,
 			.mode = AEC_MODE_FD_LOW_COST, .nlp_level = AEC_NLP_LEVEL_NORMAL
 		};
 		a->aec = aec_create_from_config(&settings);
@@ -348,13 +365,19 @@ int liveAudioOpen(LiveAudio **out, esp_webrtc_media_provider_t *provider, bool f
 #endif
 	a->stage = "audio_buffers";
 	atomic_store(&a->outputIdleMs, 1000);
-	a->buffers = heap_caps_aligned_calloc(16, BLOCK * (8 + DMA_BLOCKS) + a->chunk * 3, sizeof(int16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+	size_t ioSamples = BLOCK * (6 + DMA_BLOCKS);
+#if I2S_RATE != CAPTURE_RATE
+	ioSamples += BLOCK * 2;
+#endif
+	a->buffers = heap_caps_aligned_calloc(16, ioSamples + a->chunk * 3, sizeof(int16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
 	if (!a->buffers) return ESP_ERR_NO_MEM;
-	esp_ae_rate_cvt_cfg_t rate = {.src_rate = 48000, .dest_rate = 16000, .channel = 2,
+#if I2S_RATE != CAPTURE_RATE
+	esp_ae_rate_cvt_cfg_t rate = {.src_rate = I2S_RATE, .dest_rate = CAPTURE_RATE, .channel = 2,
 		.bits_per_sample = 16, .complexity = 2, .perf_type = ESP_AE_RATE_CVT_PERF_TYPE_SPEED};
 	a->stage = "resampler_open";
 	err = esp_ae_rate_cvt_open(&rate, &a->resampler);
 	if (err) return err;
+#endif
 	i2s_chan_config_t channel = I2S_CHANNEL_DEFAULT_CONFIG(
 		MODDEF_AUDIOOUT_I2S_NUM,
 		I2S_ROLE_MASTER);
@@ -365,7 +388,7 @@ int liveAudioOpen(LiveAudio **out, esp_webrtc_media_provider_t *provider, bool f
 	err = i2s_new_channel(&channel, &a->tx, &a->rx);
 	if (err) return err;
 	i2s_std_config_t config = {
-		.clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(48000),
+		.clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(I2S_RATE),
 		.slot_cfg = I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO),
 		.gpio_cfg = {.mclk = MODDEF_AUDIOOUT_I2S_MCK_PIN,
 			.bclk = MODDEF_AUDIOOUT_I2S_BCK_PIN, .ws = MODDEF_AUDIOOUT_I2S_LR_PIN,
@@ -449,7 +472,9 @@ void liveAudioClose(LiveAudio *a)
 	if (a->txEnabled) i2s_channel_disable(a->tx);
 	if (a->rx) i2s_del_channel(a->rx);
 	if (a->tx) i2s_del_channel(a->tx);
+#if I2S_RATE != CAPTURE_RATE
 	if (a->resampler) esp_ae_rate_cvt_close(a->resampler);
+#endif
 #if MODDEF_LIVEAUDIO_AEC
 	if (a->aec) aec_destroy(a->aec);
 #endif
@@ -476,6 +501,10 @@ void liveAudioStats(LiveAudio *a, LiveAudioStats *s)
 	*s = (LiveAudioStats){atomic_load(&a->captured), atomic_load(&a->rendered), atomic_load(&a->underruns),
 		atomic_load(&a->overruns), atomic_load(&a->micLevel), atomic_load(&a->cleanLevel), atomic_load(&a->referenceLevel), atomic_load(&a->outputIdleMs), atomic_load(&a->silenceMs), atomic_load(&a->maxSilenceMs), atomic_load(&a->sourceSamples), atomic_load(&a->requestedRate), atomic_load(&a->requestedChannels), atomic_load(&a->sourceFrameBytes)};
 	s->audibleMs = atomic_load(&a->audibleMs);
+}
+
+void xs_live_audio_playback_rate(xsMachine *the) {
+  xsmcSetInteger(xsResult, I2S_RATE);
 }
 
 void xs_io_audio_levels(xsMachine *the) {

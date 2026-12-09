@@ -22,7 +22,7 @@ import type { Maybe, Rotation } from 'stackchan-util'
 import Time from 'time'
 import Timer from 'timer'
 
-type M5StackChanServoDriverProps = Partial<{
+export type M5StackChanServoDriverProps = Partial<{
   panId: number
   tiltId: number
   yawZeroPosition: number
@@ -50,8 +50,13 @@ export class M5StackChanServoDriver {
   #bootRecovery?: Promise<void>
   prepareYawPWM?: (done: MotionCompletion) => void
   restoreYawPWM?: (done: MotionCompletion) => void
-  writeYawPWM?: (velocity: number, done: MotionCompletion) => void
-  applyPitch?: (pitch: number, time: MotionDurationSeconds, done: MotionCompletion) => void
+  writeYawPWM?: (velocity: number, done: MotionCompletion, current?: () => boolean) => void
+  applyPitch?: (
+    pitch: number,
+    time: MotionDurationSeconds,
+    done: MotionCompletion,
+    options?: import('./phone-call/verified-motion').VerifiedPositionOptions,
+  ) => void
   #attached = false
   #feedbackAt?: number
   #positionTorque = false
@@ -62,10 +67,10 @@ export class M5StackChanServoDriver {
   #rotationResult: Maybe<Rotation> = { success: true, value: this.#rotation }
   #rotationErrorResult: { success: false; reason?: string } = { success: false }
   #servoPower?: {
-    setEnabled: (enabled: boolean) => boolean
+    setEnabled: (enabled: boolean) => boolean | Promise<boolean>
   }
 
-  constructor(param: M5StackChanServoDriverProps = {}) {
+  constructor(param: M5StackChanServoDriverProps = {}, remotePower?: (enabled: boolean) => Promise<boolean>) {
     this.#config = createM5StackChanServoConfig({
       serial: {
         ...param.config?.serial,
@@ -128,8 +133,8 @@ export class M5StackChanServoDriver {
         read: (address, length) => this.#pan.readYawRegister(address, length),
         write: (address, values) => this.#pan.writeYawRegister(address, values),
         resetPower: param.servoPower?.type === 'none' ? undefined : () => this.#resetServoPower(),
-        cutPower: () => {
-          if (!this.#servoPower?.setEnabled(false)) throw new Error('Servo power off unconfirmed')
+        cutPower: async () => {
+          if (!(await this.#servoPower?.setEnabled(false))) throw new Error('Servo power off unconfirmed')
         },
         load: () => Preference.get('phone-pwm', key),
         save: (value) => Preference.set('phone-pwm', key, value),
@@ -167,7 +172,7 @@ export class M5StackChanServoDriver {
           done({ success: true, value: this.#rotation.p })
         })
       }
-      this.applyPitch = (pitch, time, done) => {
+      this.applyPitch = (pitch, time, done, options) => {
         if (!Number.isFinite(pitch)) return done(new Error('Invalid pitch angle'))
         const before = { ...this.#rotation }
         const target = { ...before, p: pitch }
@@ -185,6 +190,7 @@ export class M5StackChanServoDriver {
               callback(sample.success === false ? sample : { success: true, value: { ...before, p: sample.value } }),
             ),
           done,
+          options,
         )
       }
       this.prepareYawPWM = (done) => {
@@ -195,25 +201,27 @@ export class M5StackChanServoDriver {
         if (this.#pwm.pending) this.#pwm.stop().then(() => done(), done)
         else done()
       }
-      this.writeYawPWM = (velocity, done) => {
+      this.writeYawPWM = (velocity, done, current) => {
         if (!Number.isFinite(velocity) || Math.abs(velocity) > 1) return done(new Error('Invalid yaw velocity'))
         const at = this.#feedbackAt
         this.#pwm
           .write(
-            Math.round(-velocity * (velocity < 0 ? 120 : 112)),
-            () => at !== undefined && Time.delta(at, Time.ticks) < 300,
+            Math.round(-velocity * (velocity < 0 ? 120 : 124)),
+            () => at !== undefined && Time.delta(at, Time.ticks) < 300 && (current?.() ?? true),
           )
           .then(() => done(), done)
       }
     }
     if (param.servoPower?.type !== 'none') {
-      this.#servoPower = new PY32ServoPower(param.servoPower?.pin ?? 0, param.servoPower?.address)
+      this.#servoPower = remotePower
+        ? { setEnabled: remotePower }
+        : new PY32ServoPower(param.servoPower?.pin ?? 0, param.servoPower?.address)
     }
   }
 
-  onAttached() {
+  onAttached(powerAlreadyOn = false) {
     this.#attached = true
-    this.#servoPower?.setEnabled(true)
+    if (!powerAlreadyOn && this.#servoPower) void this.#servoPower.setEnabled(true)
     if (this.#pwm?.pending) {
       this.#bootRecovery = this.#pwm.stop()
       void this.#bootRecovery.catch(() => trace('[yaw-pwm] boot recovery pending\n'))
@@ -222,15 +230,16 @@ export class M5StackChanServoDriver {
 
   onDetached() {
     this.#attached = false
-    this.#servoPower?.setEnabled(false)
+    if (this.#servoPower) void this.#servoPower.setEnabled(false)
   }
 
   async #resetServoPower() {
     this.#feedbackAt = undefined
     await SCServo.withBusIdle(async () => {
-      if (!this.#attached || !this.#servoPower?.setEnabled(false)) throw new Error('Servo power off unconfirmed')
+      if (!this.#attached || !(await this.#servoPower?.setEnabled(false)))
+        throw new Error('Servo power off unconfirmed')
       await new Promise<void>((resolve) => Timer.set(() => resolve(), 250))
-      if (!this.#attached || !this.#servoPower.setEnabled(true)) throw new Error('Servo power on unconfirmed')
+      if (!this.#attached || !(await this.#servoPower.setEnabled(true))) throw new Error('Servo power on unconfirmed')
       await new Promise<void>((resolve) => Timer.set(() => resolve(), 1500))
       if (!this.#attached) throw new Error('Servo detached during recovery')
     })
@@ -241,7 +250,7 @@ export class M5StackChanServoDriver {
         ),
       )
     } catch (error) {
-      this.#servoPower?.setEnabled(false)
+      await this.#servoPower?.setEnabled(false)
       throw error
     }
   }
@@ -369,7 +378,7 @@ export class M5StackChanServoDriver {
   }
 }
 
-class PY32ServoPower {
+export class PY32ServoPower {
   #pin: number
   #expander?: PY32IOExpander
 

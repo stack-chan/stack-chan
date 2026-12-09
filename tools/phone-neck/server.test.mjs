@@ -36,7 +36,7 @@ test('registered caller can negotiate one call only after the device accepts it'
   assert.equal(created, 200)
   assert.equal(ring.state, 'ringing')
   assert.equal((await api(caller, 'call'))[0], 409)
-  assert.deepEqual(await api(device, 'poll'), [200, ring])
+  assert.deepEqual(await api(device, 'poll'), [200, { ...ring, neckControlAllowed: true }])
   const call = 'call/' + ring.id + '/'
   assert.equal((await api(caller, call + 'accept'))[0], 403)
   assert.equal((await api(device, call + 'offer', 'POST', { sdp: offer }))[0], 409)
@@ -53,7 +53,7 @@ test('registered caller can negotiate one call only after the device accepts it'
   const [, next] = await api(caller, 'call')
   assert.notEqual(next.id, ring.id)
   assert.equal((await api(device, call + 'end'))[0], 404)
-  assert.deepEqual(await api(device, 'poll'), [200, next])
+  assert.deepEqual(await api(device, 'poll'), [200, { ...next, neckControlAllowed: true }])
 })
 
 test('either peer going silent invalidates the call even if the other keeps polling', async t => {
@@ -62,7 +62,7 @@ test('either peer going silent invalidates the call even if the other keeps poll
     await api(device, 'poll')
     const [, ring] = await api(caller, 'call')
     advance(4000)
-    assert.deepEqual(await api(live, 'poll'), [200, ring])
+    assert.deepEqual(await api(live, 'poll'), [200, live === device ? { ...ring, neckControlAllowed: true } : ring])
     advance(4000)
     assert.deepEqual(await api(live, 'poll'), [200, { state: 'idle' }])
     assert.equal((await api(device, 'call/' + ring.id + '/accept'))[0], 404)

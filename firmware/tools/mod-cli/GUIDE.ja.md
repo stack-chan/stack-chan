@@ -76,6 +76,8 @@ npm pkg set 'scripts.build=stackchan-mod build'
 
 ## 3. MODの構造と失敗の受け取り方
 
+対応Hostで着信を扱うMODは [`context.connectivity.audioCall` のガイド](../../docs/mod/audio-call_ja.md) を参照してください。古いAPI 9 Hostではプロパティの有無で対応を判定できます。
+
 最初の例では、ホストが呼ぶ関数を `defineMod` でまとめています。`setup` に「起動した後に何をするか」を書きます。`defineMod` 自体が画面を出すわけではありません。実際に吹き出しが出るのはホストから `setup` が呼ばれたときです。
 
 吹き出しとドロワーボタンを登録する操作は `Disposable` を返します。ポートを開く、マイクを借りる、Sceneを最後まで再生するといった、**起こりうる失敗を持つ操作**は `Result` で返すのが公開APIの方針です。`ok` を見ると、成功側の `value` と失敗側の `error` に型が分かれます。確認しないまま `value` を取るコードはビルドで止まります。

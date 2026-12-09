@@ -141,6 +141,7 @@ export type MotionTorqueLease = Readonly<{
   readYawSpeed?(): AsyncResult<number, ModOperationError>
   readPitch?(): AsyncResult<number, ModOperationError>
   prepareYawPWM?(): AsyncResult<void, ModOperationError>
+  renewYawPWM?(receivedAt: number): void
   writeYawPWM?(velocity: number): AsyncResult<void, ModOperationError>
   setPitch?(pitch: number, time: MotionDurationSeconds): AsyncResult<void, ModOperationError>
   readRotation?(): AsyncResult<Pose['rotation'], ModOperationError>
@@ -323,7 +324,42 @@ export type ModLocalPeerCapability = Pick<LocalPeerCapability, 'id'> & {
   open(options: LocalPeerOpenOptions): AsyncResult<LocalPeerSession, ModOperationError>
 }
 
+export type AudioCallEndpoint = {
+  origin: string
+  deviceToken: string
+  certificate?: string
+}
+
+export type AudioCallState = Readonly<{
+  state: 'connecting' | 'connected' | 'closed'
+  neckControl: 'disabled' | 'active' | 'unavailable'
+}>
+
+export type AudioCallSession = {
+  readonly id: string
+  subscribeState(listener: (state: AudioCallState) => void): () => void
+  subscribePlaybackLevel(listener: (level: number) => void): () => void
+  setMuted(muted: boolean): AsyncResult<void, ModOperationError>
+  close(): AsyncResult<void, ModOperationError>
+}
+
+export type IncomingAudioCall = {
+  readonly id: string
+  subscribeState(listener: (state: 'ringing' | 'accepting' | 'closed') => void): () => void
+  accept(options: { neckControl: boolean }): AsyncResult<AudioCallSession, ModOperationError>
+}
+
+export type AudioCallListener = {
+  subscribeIncoming(listener: (incoming: IncomingAudioCall) => void): () => void
+  close(): AsyncResult<void, ModOperationError>
+}
+
+export type AudioCallCapability = {
+  listen(options: { endpoint: AudioCallEndpoint }): Result<AudioCallListener, ModOperationError>
+}
+
 export type ConnectivityCapability = Omit<HostConnectivity, 'localPeer'> & {
+  audioCall?: AudioCallCapability
   localPeer?: ModLocalPeerCapability
   readonly HttpServer: {
     create(options: HttpServerCreateOptions): Result<HttpServer, ModOperationError>

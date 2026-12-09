@@ -1,6 +1,9 @@
 {
   "include": ["./manifest_openai_live.json"],
-  "defines": { "liveaudio": { "aec": 1 } },
+  "defines": {
+    "liveaudio": { "aec": 1, "i2s_rate": 16000 },
+    "phonecall": { "yaw_mailbox": 1 }
+  },
   "dependencies": [
     {
       "name": "esp-sr",
@@ -8,10 +11,18 @@
       "includes": ["include/esp32s3", "src/include"]
     }
   ],
-  "config": { "phoneCallVerifiedMotion": true },
+  "config": { "phoneCallVerifiedMotion": true, "phoneCallServoWorker": true },
   "modules": {
+    "realtimeConversation/audioCall": "../modules/realtime-conversation/esp32/audio-call",
     "stackchan/phone-verified-motion": "../modules/motion/phone-call/verified-motion",
     "stackchan/yaw-pwm": "../modules/motion/phone-call/yaw-pwm",
+    "stackchan/servo-worker-proxy": "../modules/motion/phone-call/servo-worker-proxy",
+    "*": [
+      "../modules/realtime-conversation/esp32/phone-yaw-mailbox.h",
+      "../modules/motion/phone-call/servo-worker-imu.c"
+    ],
+    "stackchan/servo-worker-motion": "../modules/motion/phone-call/servo-worker-motion",
+    "stackchan/servo-worker": "../modules/motion/phone-call/servo-worker",
     "phone-motion-outcome": "../modules/motion/phone-call/motion-outcome"
   }
 }

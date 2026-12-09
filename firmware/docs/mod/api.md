@@ -73,7 +73,7 @@ See how the [media player example](../../mods/examples/media_player/look-around.
 - `context.lighting`: `led`, `lightOn(...)`, `lightOff(...)`, `lightBlink(...)`, `lightRainbow(...)`
 - `context.camera?`: `open(...)` for still photo capture (undefined on boards without a camera)
 - `context.conversation`: `PushToTalk`, `CascadedConversation`, `LiveConversation`, `remoteSession`
-- `context.connectivity`: `network?.ready`, `localPeer`, `HttpServer`
+- `context.connectivity`: `network?.ready`, `localPeer`, `HttpServer`, and optional [`audioCall`](audio-call.md)
 - `context.lifecycle`: `closed`, `signal`, `onClose(...)`, `close()`
 - `context.log`: `info(...)`, `warn(...)`, `error(...)`, `debug(...)`
 - `context.ui`: `showBalloon(...)`, `drawer.addDrawerButton(...)`, `miniApps.register(...)`, `setMain(...)`, `addEffect(...)`

@@ -20,6 +20,7 @@ export type MotionDriver = {
   readPitch?: (callback: MotionResultCallback<Maybe<number>>) => void
   acquireYawPWM?: (callback: MotionCompletion) => void
   prepareYawPWM?: (callback: MotionCompletion) => void
+  renewYawPWM?: (receivedAt: number) => void
   restoreYawPWM?: (callback: MotionCompletion) => void
   writeYawPWM?: (velocity: number, callback: MotionCompletion) => void
   applyPitch?: (pitch: number, time: MotionDurationSeconds, callback: MotionCompletion) => void

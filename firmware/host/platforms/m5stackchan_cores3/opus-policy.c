@@ -1,4 +1,5 @@
 // CoreS3 voice encoding policy, using the codec's public registration API.
+#include "mc.defines.h"
 #include "esp_audio_enc_reg.h"
 #include "esp_opus_enc.h"
 #include "esp_audio_dec_reg.h"
@@ -27,6 +28,9 @@ static esp_audio_err_t openMonoDecoder(void *options, uint32_t size, void **hand
   // count through the standard decoder info, instead of decoding two outputs
   // and converting them to mono in the renderer.
   config.channel = 1;
+#if defined(MODDEF_LIVEAUDIO_I2S_RATE)
+  config.sample_rate = MODDEF_LIVEAUDIO_I2S_RATE;
+#endif
   return originalDecoder.open(&config, size, handle);
 }
 int stackchanInstallOpusPolicy(void) {

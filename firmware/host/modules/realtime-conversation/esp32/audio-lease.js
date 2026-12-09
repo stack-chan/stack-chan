@@ -24,9 +24,10 @@ class NativeAudio extends Native('xs_live_audio_lease_destructor') {
 
 const handles = new WeakMap()
 const pcm = (sampleRate) => Object.freeze({ encoding: 'pcm_s16le', channels: 1, sampleRate })
+const playbackRate = native('xs_live_audio_playback_rate')()
 export const liveAudioRequirements = Object.freeze({
   input: [pcm(16000)],
-  output: [pcm(48000)],
+  output: [pcm(playbackRate)],
   duplex: 'half',
   nativeBackend: 'gpt-live-webrtc',
 })
@@ -46,7 +47,7 @@ export function openRealtimeAudioLease({ budget, signal, onLevel, requirements }
   if (!amp) throw new Error('CoreS3 amplifier unavailable')
   let device
   try {
-    amp.sampleRate = 48000
+    amp.sampleRate = playbackRate
     device = new NativeAudio(requirements?.duplex === 'full')
   } catch (error) {
     amp.sampleRate = 24000

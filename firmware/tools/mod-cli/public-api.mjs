@@ -2,9 +2,10 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import path from 'node:path'
 import ts from 'typescript-syntax'
 
-const hostInternal = (name) => name === 'http-server-service' || /^stackchan\/voice(?:\/|$)/.test(name)
+const hostInternal = (name) => name === 'http-server-service' || name === 'realtimeConversation/audioCall' || /^stackchan\/voice(?:\/|$)/.test(name)
 const resourceMethods = new Set([
-  'camera.open', 'audio.media.open', 'connectivity.localPeer.open', 'motion.acquireTorque', 'audio.record', 'scene.create',
+  'camera.open', 'audio.media.open', 'connectivity.localPeer.open', 'connectivity.audioCall.listen',
+  'motion.acquireTorque', 'audio.record', 'scene.create',
 ])
 
 function unwrap(expression) {

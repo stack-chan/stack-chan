@@ -127,8 +127,33 @@ function disableMotion(s, message, sendStop = true) {
   s.expired = s.pending
   s.pending = new Map()
   const error = element('motion-error')
-  error.textContent = message + ' 首操作を再開するには通話をかけ直してください。'
+  error.textContent = message
+  element('retry-motion').hidden = s.dc?.readyState !== 'open'
   error.hidden = false
+}
+
+function finishRetry(s, success) {
+  clearTimeout(s.retryTimer)
+  s.pending.delete(s.retrySeq)
+  s.retrySeq = undefined
+  s.motionDisabled = !success
+  const button = element('retry-motion')
+  button.hidden = success || s.dc?.readyState !== 'open'
+  button.disabled = false
+  element('motion-error').textContent = success
+    ? '停止を確認しました。動かしたい方向を押してください。'
+    : '本体の停止を確認できませんでした。通信が戻ったら再試行してください。'
+  update(s)
+}
+
+element('retry-motion').onclick = () => {
+  const s = active
+  if (!s?.motionDisabled || s.retrySeq || s.dc?.readyState !== 'open') return
+  s.retrySeq = s.seq + 1
+  element('retry-motion').disabled = true
+  element('motion-error').textContent = '本体の停止を確認しています。'
+  command(s, 'stop')
+  s.retryTimer = setTimeout(() => finishRetry(s, false), motionDeadlines.stop.completion)
 }
 
 const driverErrors = new Map([
@@ -158,6 +183,9 @@ function finish(s, message) {
   cancelControl(s)
   report('end', { callId:s.id, message })
   flushMetrics(s, true)
+  clearTimeout(s.retryTimer)
+  element('retry-motion').hidden = true
+  element('retry-motion').disabled = false
   active = null
   clearInterval(s.metricsTimer)
   clearTimeout(s.openTimer)
@@ -229,6 +257,7 @@ function wireChannel(s, dc) {
   dc.onopen = opened
   dc.onclose = () => {
     clearInterval(s.pingTimer)
+    element('retry-motion').hidden = true
     disableMotion(s, '首の操作回線が切断されました。', false)
   }
   dc.onmessage = ({data}) => {
@@ -265,6 +294,11 @@ function wireChannel(s, dc) {
     })
     if (late) { s.expired.delete(ack.seq); return }
     s.pending.delete(ack.seq)
+    if (s.retrySeq === ack.seq && pending.type === 'stop') {
+      s.recoveryStop = undefined
+      finishRetry(s, ack.applied)
+      return
+    }
     if (pending.type === 'stop') {
       if (!ack.applied) {
         disableMotion(s, '本体での停止を確認できませんでした。', false)

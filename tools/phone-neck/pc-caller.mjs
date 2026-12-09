@@ -45,7 +45,7 @@ async function main() {
   const fakeAudio = process.env.PHONE_NECK_TEST_AUDIO === '1'
   if (fakeAudio) flags.push('--use-fake-device-for-media-stream')
   const browser = await launchChrome(flags)
-  let page, callId, ice, muted, ended = false
+  let page, callId, ice, muted, yawFaultSeq, ended = false
   const presses = [], commands = [], acknowledgements = new Map()
   const results = []
   let incoming = 0, outgoing = 0
@@ -62,11 +62,13 @@ async function main() {
     if (sample.event === 'outbound-rtp') outgoing = sample.packetsSent
     if (sample.event === 'ice-path') ice = {local:sample.local, remote:sample.remote}
     if (sample.event === 'control-press') presses.push(sample.direction)
-    if (sample.event === 'command-send') commands.push({seq:sample.seq, type:sample.type})
+    if (sample.event === 'command-send') commands.push({seq:sample.seq, type:sample.type, velocity:sample.velocity, atMs:sample.atMs})
     if (sample.event === 'ack' && !sample.late) acknowledgements.set(sample.seq, sample)
+    if (sample.event === 'yaw-fault') yawFaultSeq = sample.seq
     if (sample.event === 'mute') muted = sample.muted
   }
   function alive() {
+    if (yawFaultSeq !== undefined) throw new Error('Device reported a yaw fault on sequence ' + yawFaultSeq)
     if (ended) throw new Error('Call ended before verification completed')
   }
   try {
@@ -110,11 +112,12 @@ async function main() {
       await page.send('Input.dispatchTouchEvent', {type:'touchEnd', touchPoints:[]})
       const holdRtp = hold ? {packetsReceived:incoming - mediaAtPress.incoming, packetsSent:outgoing - mediaAtPress.outgoing} : undefined
       if (hold && !(holdRtp.packetsReceived > 0 && holdRtp.packetsSent > 0)) throw new Error('RTP did not advance in both directions during the hold')
-      const expectedType = hold ? 'stop' : 'step'
+      const yaw = direction === 'left' || direction === 'right'
+      const expectedType = hold || yaw ? 'stop' : 'step'
       const terminal = await until(direction + ' ' + expectedType + ' command', () => {
         alive()
         return commands.slice(start).find(command => command.type === expectedType)
-      }, 4000)
+      }, 4000).catch(error => { throw new Error(error.message + ' (commands ' + JSON.stringify(commands.slice(start)) + ', presses ' + JSON.stringify(presses.slice(pressCount)) + ')') })
       const ack = await until(direction + ' ' + expectedType + ' ACK', () => {
         alive()
         return acknowledgements.get(terminal.seq)
@@ -124,24 +127,35 @@ async function main() {
       const sent = commands.slice(start)
       if (presses.length !== pressCount + 1 || presses[pressCount] !== direction)
         throw new Error('Unexpected gesture in control telemetry')
-      if (sent.at(-1) !== terminal || (!hold && sent.length !== 1))
+      if (sent.at(-1) !== terminal || (!hold && !yaw && sent.length !== 1))
         throw new Error('Unexpected additional command after ' + direction + ' ' + expectedType)
       const appliedSeqs = []
-      if (hold) {
+      let maxSetpointGapMs
+      if (hold || yaw) {
         const movements = sent.slice(0, -1)
+        if (yaw) {
+          const velocity = direction === 'left' ? 1 : -1
+          if (movements.some(command => command.velocity !== velocity)) throw new Error('Incorrect yaw direction')
+          if (hold) {
+            const intervals = movements.slice(1).map((command, i) => command.atMs - movements[i].atMs)
+            maxSetpointGapMs = Math.max(...intervals)
+            if (!intervals.length || maxSetpointGapMs >= 300 || terminal.atMs - movements.at(-1).atMs >= 300)
+              throw new Error('Setpoint stream stalled during the hold')
+          }
+        }
         for (const motion of movements) {
           const response = acknowledgements.get(motion.seq)
-          if (motion.type !== 'neck' || motion.seq >= terminal.seq)
+          if (motion.type !== (yaw ? 'yaw' : 'neck') || motion.seq >= terminal.seq)
             throw new Error('Unexpected command in held movement')
-          if (!response && motion !== movements.at(-1)) throw new Error('Missing ACK for held movement ' + motion.seq)
+          if (!yaw && !response && motion !== movements.at(-1)) throw new Error('Missing ACK for held movement ' + motion.seq)
           if (response?.applied === true) appliedSeqs.push(motion.seq)
           else if (response && !['busy','rate','superseded'].includes(response.reason))
             throw new Error('Device rejected held movement ' + motion.seq)
         }
-        if (!appliedSeqs.length) throw new Error('No applied movement ACK during the hold')
+        if (!appliedSeqs.length) throw new Error('No applied setpoint ACK for the gesture')
       } else appliedSeqs.push(terminal.seq)
       results.push({direction, gesture:hold ? 'hold' : 'tap', appliedSeqs,
-        terminalSeq:terminal.seq, terminalType:terminal.type, ackRttMs:ack.roundTripMs, holdRtp})
+        terminalSeq:terminal.seq, terminalType:terminal.type, ackRttMs:ack.roundTripMs, maxSetpointGapMs, holdRtp})
     }
 
     if (allControls) {
@@ -156,7 +170,7 @@ async function main() {
     } else await gesture('left')
     if (!commands.every((command, index) => command.seq === index + 1)) throw new Error('Duplicate or missing command sequence')
     console.log(JSON.stringify({result:'PASS', callId,
-      ...(allControls ? {controls:results, muteToggleVerified:true} : {stepSeq:results[0].terminalSeq, ackRttMs:results[0].ackRttMs}),
+      ...(allControls ? {controls:results, muteToggleVerified:true} : {stopSeq:results[0].terminalSeq, ackRttMs:results[0].ackRttMs}),
       packetsReceived:incoming, packetsSent:outgoing, ice}))
   } finally {
     try {

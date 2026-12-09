@@ -41,6 +41,7 @@ function flushMetrics(s, final = false) {
 }
 
 const motionDeadlines = {
+  yaw: { receipt:1200, completion:1200 },
   neck: { receipt:1000, completion:3000 },
   step: { receipt:4000, completion:6000 },
   stop: { receipt:4000, completion:4000 },
@@ -49,6 +50,21 @@ const motionDeadlines = {
 function command(s, type, axes = {}) {
   if (s.dc?.readyState !== 'open') return
   if (type === 'stop' && s.pending.get(s.seq)?.type === 'stop') return
+  if (type === 'yaw') {
+    if (s.motionDisabled || s.held == null) return
+    if (s.dc.bufferedAmount > s.pingMessage.length) {
+      s.queueBlocked = true
+      s.blockedSince ??= performance.now()
+      if (performance.now() - s.blockedSince >= 300) disableMotion(s, '首の操作回線が混み合っています。')
+      return
+    }
+    s.blockedSince = undefined
+    if (s.pending.size >= 12) {
+      disableMotion(s, '首の速度指令への応答が途絶えました。')
+      return
+    }
+    s.sentDuringPress = true
+  }
   if (type === 'neck' || type === 'step') {
     if (s.motionDisabled || s.held == null) return
     if (s.pending.size) {
@@ -56,7 +72,7 @@ function command(s, type, axes = {}) {
       if (type === 'neck' && pending?.type === 'neck' && pending.received && s.dc.bufferedAmount === 0 && performance.now() - pending.sent < 1000) {
         try {
           s.dc.send(JSON.stringify({ type: 'hold', callId: s.id, seq: s.seq }))
-        } catch { finish(s, '首の操作回線が切断されました') }
+        } catch { disableMotion(s, '首の操作回線が切断されました。', false) }
       }
       return
     }
@@ -72,8 +88,8 @@ function command(s, type, axes = {}) {
   s.pending.set(seq, { sent, type, received:false })
   try {
     s.dc.send(JSON.stringify({type, callId:s.id, seq, ...axes}))
-    report('command-send', {callId:s.id, seq, type})
-  } catch { if (!s.motionDisabled) finish(s, '首の操作回線が切断されました') }
+    report('command-send', {callId:s.id, seq, type, velocity:axes.velocity})
+  } catch { disableMotion(s, '首の操作回線が切断されました。', false) }
 }
 
 function release(s, completed = false) {
@@ -103,7 +119,7 @@ function discardGesture(s) {
 }
 
 function disableMotion(s, message, sendStop = true) {
-  if (s.motionDisabled) return
+  if (active !== s || s.ending || s.motionDisabled) return
   s.motionDisabled = true
   neck.disabled = true
   discardGesture(s)
@@ -198,7 +214,7 @@ function wireChannel(s, dc) {
     try {
       dc.send(s.pingMessage)
     } catch {
-      finish(s, '首の操作回線が切断されました')
+      disableMotion(s, '首の操作回線が切断されました。', false)
     }
   }
   function opened() {
@@ -211,11 +227,20 @@ function wireChannel(s, dc) {
     ping()
   }
   dc.onopen = opened
-  dc.onclose = () => finish(s, '首の操作回線が切断されました')
+  dc.onclose = () => {
+    clearInterval(s.pingTimer)
+    disableMotion(s, '首の操作回線が切断されました。', false)
+  }
   dc.onmessage = ({data}) => {
     let ack
     try { ack = JSON.parse(data) } catch { return }
     if (active !== s || ack?.callId !== s.id) return
+    if (ack.type === 'yaw-fault') {
+      if (!Number.isSafeInteger(ack.seq) || ack.seq <= 0 || ack.seq > s.seq || s.motionDisabled) return
+      report('yaw-fault', {callId:s.id, seq:ack.seq, reason:ack.reason})
+      disableMotion(s, '本体が首の左右操作を停止しました。' + (driverErrors.get(ack.reason) ?? 'サーボの動作を確認できませんでした。'))
+      return
+    }
     if (ack.type === 'pong') {
       report('pong', { callId: s.id })
       s.lastPong = performance.now()
@@ -295,7 +320,7 @@ async function answer(s, offer) {
   if (s.dc?.readyState !== 'open') {
     s.openTimer = setTimeout(() => {
       report('channel-timeout', { callId: s.id })
-      finish(s, '本体との操作回線を開けませんでした')
+      disableMotion(s, '本体との操作回線を開けませんでした。', false)
     }, 15000)
   }
   s.stats = setInterval(() => sample(s).catch(() => {}), 1000)
@@ -307,7 +332,7 @@ async function start() {
   callButton.disabled = true
   element('motion-error').hidden = true
   endButton.disabled = false
-  report('call-start', { browserRevision: 2026120904 })
+  report('call-start', { browserRevision: 2026120905 })
   status('マイクを準備しています')
   try {
     const stream = await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true}, video:false})
@@ -322,9 +347,9 @@ async function start() {
     status('本体の応答を待っています')
     s.watch = setInterval(() => {
       const now = performance.now()
-      if (s.lastPong !== undefined && now - s.lastPong >= 10000) {
+      if (!s.motionDisabled && s.lastPong !== undefined && now - s.lastPong >= 10000) {
         report('pong-timeout', { callId: s.id })
-        finish(s, '本体から10秒間応答がありませんでした')
+        disableMotion(s, '本体から10秒間応答がありませんでした。')
       } else if (!s.motionDisabled) {
         for (const [seq, pending] of s.pending) {
           if (seq < s.seq && s.pending.get(s.seq)?.type === 'stop') continue
@@ -369,10 +394,26 @@ for (const button of neck.querySelectorAll('button')) {
       bufferedBytes:s.dc.bufferedAmount, channelState:s.dc.readyState })
     s.sentDuringPress = false
     s.queueBlocked = false
+    s.blockedSince = undefined
     element('motion-error').hidden = true
     s.held = owner
     s.axes = directions[button.dataset.dir]
-    s.holding = false
+    s.holding = Boolean(s.axes.pan)
+    if (s.holding) {
+      let previous = performance.now()
+      const send = () => {
+        const now = performance.now()
+        if (now - previous >= 300) {
+          disableMotion(s, '首の速度指令の送信が途絶えました。')
+          return
+        }
+        previous = now
+        command(s, 'yaw', {velocity:s.axes.pan})
+      }
+      send()
+      s.repeat = setInterval(send, 100)
+      return
+    }
     s.holdTimer = setTimeout(() => {
       if (active !== s || s.held !== owner) return
       s.holding = true

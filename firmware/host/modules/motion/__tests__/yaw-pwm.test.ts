@@ -7,7 +7,6 @@ test('yaw PWM survives an interrupted mode change and restores the original limi
   const limits = [0, 19, 3, 231]
   registers.set(limits, 9)
   registers.set([1, 244], 56)
-  registers[48] = 1
   let journal: string | undefined
   const writes: [number, number[]][] = []
   const io = {
@@ -16,7 +15,7 @@ test('yaw PWM survives an interrupted mode change and restores the original limi
       if (address === 9) {
         assert.ok(journal)
         assert.equal(registers[40], 0)
-        assert.equal(registers[48], 0)
+        assert.equal(registers[48], 1)
       }
       registers.set(bytes, address)
       writes.push([address, [...bytes]])
@@ -51,7 +50,7 @@ test('yaw PWM survives an interrupted mode change and restores the original limi
   await restarted.stop()
   assert.deepEqual(Array.from(registers.slice(9, 13)), limits)
   assert.deepEqual(Array.from(registers.slice(42, 46)), [1, 244, 0, 0])
-  assert.equal(registers[48], 1)
+  assert.equal(registers[48], 0)
   assert.equal(registers[40], 0)
   assert.equal(journal, undefined)
 })
@@ -107,4 +106,35 @@ test('yaw cleanup power-cycles once after persistent lost replies and restores w
   await yaw.prepare()
   await yaw.write(-112, () => true)
   assert.deepEqual(Array.from(registers.slice(44, 46)), [4, 112])
+})
+
+test('a legacy yaw recovery journal repairs limits in persistent memory', async () => {
+  const registers = new Uint8Array(64)
+  registers[48] = 1
+  registers.set([1, 244], 56)
+  const limits = [0, 20, 3, 235]
+  let persistedLimits = [0, 0, 0, 0]
+  let journal: string | undefined = JSON.stringify([1, ...limits])
+  const yaw = new YawPWM({
+    async read(address, length) {
+      return Array.from(registers.slice(address, address + length))
+    },
+    async write(address, values) {
+      registers.set(values, address)
+      if (address === 9 && registers[48] === 0) persistedLimits = [...values]
+    },
+    load: () => journal,
+    save: (value) => {
+      journal = value
+    },
+    clear: () => {
+      journal = undefined
+    },
+    log() {},
+  })
+  await yaw.stop()
+  assert.deepEqual(persistedLimits, limits)
+  assert.equal(registers[48], 1)
+  assert.equal(registers[40], 0)
+  assert.equal(journal, undefined)
 })

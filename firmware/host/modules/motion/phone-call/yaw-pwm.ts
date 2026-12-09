@@ -45,16 +45,15 @@ export class YawPWM {
       const limits = await this.io.read(9, 4)
       const [lock] = await this.io.read(48, 1)
       if (!validLimits(limits) || (lock !== 0 && lock !== 1)) throw new Error('Invalid original yaw limits or lock')
-      const journal = JSON.stringify([lock, ...limits])
+      const journal = JSON.stringify({ lock, limits })
       this.io.save(journal)
       if (this.io.load() !== journal) throw new Error('Yaw recovery journal unconfirmed')
       this.io.log(`original limits=${limits} lock=${lock}`)
       try {
         await this.#checked(40, [0])
         await this.#checked(44, [0, 0])
-        if (lock) await this.#checked(48, [0])
+        if (!lock) await this.#checked(48, [1])
         await this.#checked(9, [0, 0, 0, 0])
-        if (lock) await this.#checked(48, [lock])
         if (generation !== this.#generation) throw new Error('Yaw acquisition canceled')
         await this.#checked(40, [1])
         this.#ready = true
@@ -106,14 +105,21 @@ export class YawPWM {
     await this.#checked(40, [0])
     this.io.log('yaw torque OFF verified')
     const saved = JSON.parse(String(stored))
-    if (!Array.isArray(saved) || ![0, 1].includes(saved[0]) || !validLimits(saved.slice(1)))
+    const legacy = Array.isArray(saved)
+    const lock = legacy ? saved[0] : saved?.lock
+    const limits = legacy ? saved.slice(1) : saved?.limits
+    if (![0, 1].includes(lock) || !Array.isArray(limits) || !validLimits(limits))
       throw new Error('Invalid yaw recovery journal')
-    const [lock, ...limits] = saved
+    let currentLock = (await this.io.read(48, 1))[0]
     if (!same(await this.io.read(9, 4), limits)) {
-      if ((await this.io.read(48, 1))[0] !== 0) await this.#checked(48, [0])
+      const writeLock = legacy ? 0 : 1
+      if (currentLock !== writeLock) {
+        await this.#checked(48, [writeLock])
+        currentLock = writeLock
+      }
       await this.#checked(9, limits)
     }
-    if ((await this.io.read(48, 1))[0] !== lock) await this.#checked(48, [lock])
+    if (currentLock !== lock) await this.#checked(48, [lock])
     const position = await this.io.read(56, 2)
     if (word(position) < word(limits) || word(position) > word(limits, 2))
       throw new Error('Yaw encoder outside original limits')

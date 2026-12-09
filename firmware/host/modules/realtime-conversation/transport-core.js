@@ -36,7 +36,7 @@ export function createTransport({ Timer, Base, native: binding, ArrayBuffer: Buf
       }
     }
     start(options) {
-      binding('xs_live_transport_start').call(this, options?.captureOnly === true, this.#audioLease)
+      binding('xs_live_transport_start').call(this, options?.captureOnly === true, this.#audioLease, options?.audioWithoutControl === true)
     }
     acceptAnswer(sdp) {
       binding('xs_live_transport_answer').call(this, sdp)

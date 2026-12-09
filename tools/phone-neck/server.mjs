@@ -37,7 +37,7 @@ async function readBody(req) {
 const metricEvents = new Set([
   'call-start', 'ring', 'channel-open', 'channel-timeout', 'pong', 'pong-timeout', 'mute',
   'ice-path', 'inbound-rtp', 'outbound-rtp', 'first-observed-duplex-rtp',
-  'control-press', 'control-blocked', 'command-send', 'receipt', 'ack', 'motion-timeout', 'end',
+  'control-press', 'control-blocked', 'command-send', 'receipt', 'ack', 'motion-timeout', 'yaw-fault', 'end',
 ])
 const numericMetrics = [
   'atMs', 'epochMs', 'bufferedBytes', 'browserRevision', 'elapsedMs', 'inputAtMs', 'deviceTicks', 'seq', 'roundTripMs',
@@ -47,7 +47,7 @@ const numericMetrics = [
 const candidateTypes = ['host', 'srflx', 'prflx', 'relay']
 const metricEnums = {
   local: candidateTypes, remote: candidateTypes, channelState: ['connecting', 'open', 'closing', 'closed'],
-  direction: ['up', 'down', 'left', 'right'], type: ['neck', 'stop', 'step'],
+  direction: ['up', 'down', 'left', 'right'], type: ['neck', 'stop', 'step', 'yaw'],
   reason: ['torque', 'feedback', 'pose', 'superseded', 'busy', 'rate', 'release-required', 'write', 'deadline'],
 }
 
@@ -59,6 +59,8 @@ function sanitizeMetrics(samples) {
     for (const key of numericMetrics) {
       if (Number.isFinite(sample[key])) clean[key] = sample[key]
     }
+    if (sample.type === 'yaw' && Number.isFinite(sample.velocity) && Math.abs(sample.velocity) <= 1)
+      clean.velocity = sample.velocity
     for (const key of ['muted', 'applied', 'late']) {
       if (typeof sample[key] === 'boolean') clean[key] = sample[key]
     }
@@ -75,7 +77,7 @@ export function signaling({ callerToken, deviceToken, iceServers = [], iceTransp
   if (!Array.isArray(iceServers) || !['all', 'relay'].includes(iceTransportPolicy)) throw new Error('Invalid ICE configuration')
   const tokens = { caller: digest(callerToken), device: digest(deviceToken) }
   const lastSeen = { caller: -Infinity, device: -Infinity }
-  let call
+  let call, lastEndedId
 
   function signal(method, path, role, body) {
     const t = now()
@@ -98,7 +100,11 @@ export function signaling({ callerToken, deviceToken, iceServers = [], iceTransp
       return { ...call }
     }
 
-    const match = /^\/api\/call\/([a-f\d-]+)\/(accept|offer|answer|end|metrics)$/.exec(path)
+    const match = /^\/api\/call\/([a-f\d-]+)\/(accept|offer|answer|end|metrics|media-status)$/.exec(path)
+    if (match?.[2] === 'media-status') {
+      if (role !== 'device') fail(403, 'device only')
+      return { state: match[1] === lastEndedId ? 'ended' : match[1] === call?.id ? 'active' : 'unknown' }
+    }
     if (!call || !match || match[1] !== call.id) fail(404, 'unknown call')
     const action = match[2]
     if (action === 'metrics') {
@@ -108,6 +114,7 @@ export function signaling({ callerToken, deviceToken, iceServers = [], iceTransp
       return { received: samples.length }
     }
     if (action === 'end') {
+      lastEndedId = call.id
       if (call.answerSent) lastSeen.device = -Infinity
       call = undefined
       return { state: 'idle' }

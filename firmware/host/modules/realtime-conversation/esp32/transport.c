@@ -24,7 +24,7 @@
 #define EVENT_COUNT 128
 #define COMMAND_COUNT 8
 
-enum { kOffer = 1, kMessage, kError, kDisconnected, kAnswer, kSend };
+enum { kOffer = 1, kMessage, kError, kDisconnected, kAnswer, kSend, kControlLost };
 typedef struct { int type, size, code; char *data; } LiveMessage;
 typedef struct {
 	LiveAudio *audio;
@@ -37,7 +37,8 @@ typedef struct {
 	atomic_bool stopping, done, muted;
 	atomic_int failure;
 	atomic_uint queuedBytes, volume, lastPollTick;
-	bool started, errorRead, captureOnly;
+	bool started, errorRead, captureOnly, audioWithoutControl;
+	atomic_bool controlLost;
 	atomic_uint encodedFrames, encodedPts;
 	atomic_uint peerEvents, lastPeerEvent, dataMessages;
 	const char *failureStage;
@@ -104,6 +105,10 @@ static int onData(esp_webrtc_custom_data_via_t via, uint8_t *data, int size, voi
 		atomic_fetch_add(&((LiveTransport *)ctx)->dataMessages, 1);
 	return via == ESP_WEBRTC_CUSTOM_DATA_VIA_DATA_CHANNEL ? enqueue(ctx, kMessage, data, size) : 0;
 }
+static void reportControlLost(LiveTransport *t)
+{
+	if (!atomic_exchange(&t->controlLost, true)) enqueue(t, kControlLost, NULL, 0);
+}
 static int onEvent(esp_webrtc_event_t *event, void *ctx)
 {
 	LiveTransport *t = ctx;
@@ -115,9 +120,12 @@ static int onEvent(esp_webrtc_event_t *event, void *ctx)
 		esp_peer_handle_t peer = NULL;
 		int err = esp_webrtc_get_peer_connection(t->rtc, &peer);
 		if (!err) err = esp_peer_create_data_channel(peer, &cfg);
-		if (err) fail(t, err);
+		if (err && t->audioWithoutControl) reportControlLost(t);
+		else if (err) fail(t, err);
 	}
 	else if (event->type == ESP_WEBRTC_EVENT_CONNECT_FAILED) fail(t, ESP_FAIL);
+	else if (t->audioWithoutControl && (event->type == ESP_WEBRTC_EVENT_DATA_CHANNEL_CLOSED ||
+		event->type == ESP_WEBRTC_EVENT_DATA_CHANNEL_DISCONNECTED)) reportControlLost(t);
 	else if (event->type == ESP_WEBRTC_EVENT_DISCONNECTED || event->type == ESP_WEBRTC_EVENT_DATA_CHANNEL_CLOSED ||
 		event->type == ESP_WEBRTC_EVENT_DATA_CHANNEL_DISCONNECTED)
 		enqueue(t, kDisconnected, NULL, 0);
@@ -219,6 +227,7 @@ static void worker(void *ctx)
 			}
 			else err = esp_webrtc_send_custom_data(t->rtc, ESP_WEBRTC_CUSTOM_DATA_VIA_DATA_CHANNEL, (uint8_t *)msg.data, msg.size);
 			free(msg.data);
+			if (err && msg.type == kSend && t->audioWithoutControl) { reportControlLost(t); err = 0; }
 			if (err) break;
 		}
 		if (!t->lease) {
@@ -355,6 +364,7 @@ void xs_live_transport_start(xsMachine *the)
 	LiveTransport *t = xsmcGetHostData(xsThis);
 	if (!t || t->started || atomic_load(&t->stopping)) xsUnknownError("Transport cannot start");
 	initializeMedia(the);
+	t->audioWithoutControl = xsmcArgc > 2 && xsmcToBoolean(xsArg(2));
 	t->captureOnly = xsmcArgc && xsmcToBoolean(xsArg(0));
 	if (xsmcArgc >= 2 && xsmcTypeOf(xsArg(1)) == xsReferenceType) {
 		AudioLease *lease = xsmcGetHostData(xsArg(1));
@@ -426,7 +436,7 @@ void xs_live_transport_read(xsMachine *the)
 	xsTry {
 		xsmcVars(1);
 		xsmcSetNewObject(xsResult);
-		xsmcSetString(xsVar(0), msg.type == kOffer ? "offer" : msg.type == kMessage ? "message" : msg.type == kError ? "error" : msg.type == kDisconnected ? "disconnected" : "released");
+		xsmcSetString(xsVar(0), msg.type == kOffer ? "offer" : msg.type == kMessage ? "message" : msg.type == kError ? "error" : msg.type == kControlLost ? "control-disconnected" : msg.type == kDisconnected ? "disconnected" : "released");
 		xsmcSet(xsResult, xsID("type"), xsVar(0));
 		if (msg.data) {
 			xsmcSetString(xsVar(0), msg.data);

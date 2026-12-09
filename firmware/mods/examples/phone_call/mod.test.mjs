@@ -171,7 +171,7 @@ test('local answer is required per call, and hanging up during audio acquisition
 })
 
 test('answered sessions replace HTTPS polling with call-scoped heartbeats and resume polling on every exit', async () => {
-  for (const reason of ['ping-timeout', 'peer-disconnected', 'caller-end', 'local-end', 'mod-close']) {
+  for (const reason of ['ping-timeout', 'control-disconnected', 'peer-disconnected', 'caller-end', 'local-end', 'mod-close']) {
     timers.clear()
     const traces = [],
       requests = [],
@@ -183,12 +183,14 @@ test('answered sessions replace HTTPS polling with call-scoped heartbeats and re
       cleanup,
       emit,
       levels
+    const stats = { renderedSamples: 0 }
     const mouth = []
     globalThis.trace = (line) => traces.push(JSON.parse(line.slice('[phone-call] '.length)))
     modules.set('mod/config', { phoneCall: { deviceToken: 'test', origin: 'https://demo.test' } })
     modules.set('realtimeConversation/audioLease', { fullDuplexAudioRequirements: {}, borrowLiveAudio() {} })
     modules.set('realtimeConversation/transport', {
       default: class {
+        get stats() { return stats }
         constructor(callback) {
           emit = callback
         }
@@ -303,7 +305,18 @@ test('answered sessions replace HTTPS polling with call-scoped heartbeats and re
     assert.ok(!timers.has(original))
     assert.deepEqual([...timers.values()], [10000])
     assert.equal(requests.filter((path) => path === '/api/poll').length, 2)
-    if (reason === 'ping-timeout') await fire(10000)
+    if (reason === 'ping-timeout' || reason === 'control-disconnected') {
+      if (reason === 'ping-timeout') await fire(10000)
+      else emit({ type: 'control-disconnected' })
+      state = { state: 'unknown' }
+      for (let i = 0; i < 6; i++) {
+        stats.renderedSamples += 16000
+        await fire(2500)
+      }
+      assert.deepEqual(operations, [])
+      state = { state: 'ended' }
+      await fire(2500)
+    }
     if (reason === 'peer-disconnected') emit({ type: 'disconnected' })
     if (reason === 'caller-end') send('end')
     if (reason === 'local-end') await buttons.get('phone-call:end')()
@@ -313,7 +326,7 @@ test('answered sessions replace HTTPS polling with call-scoped heartbeats and re
     assert.deepEqual(mouth, [1, 0, 1, 0.5, 0])
     assert.deepEqual(performance, ['face-paused', 'connecting', 'connected', 'released', 'face-resumed'])
     assert.deepEqual(operations, ['mute', 'close-peer', 'release-audio'])
-    assert.equal(traces.find((e) => e.event === 'end')?.reason, reason)
+    assert.equal(traces.find((e) => e.event === 'end')?.reason, ['ping-timeout', 'control-disconnected'].includes(reason) ? 'caller-end' : reason)
     send('ping')
     assert.equal(sent.length, 1)
     if (reason !== 'mod-close') {

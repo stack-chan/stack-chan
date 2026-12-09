@@ -139,3 +139,15 @@ test('metrics admit only a bounded batch from the caller and omit free-form fiel
   assert.equal((await api(caller, path, 'POST', { samples }))[0], 404)
   assert.equal(batches.length, 1)
 })
+test('device can distinguish explicit hangup from signaling lease expiry during media fallback', async t => {
+  const { api, advance } = await fixture(t)
+  const id = await offerAndAnswer(api)
+  const status = 'call/' + id + '/media-status'
+  assert.equal((await api(caller, status))[0], 403)
+  assert.deepEqual(await api(device, status), [200, { state: 'active' }])
+  await api(caller, 'call/' + id + '/end')
+  assert.deepEqual(await api(device, status), [200, { state: 'ended' }])
+  const second = await offerAndAnswer(api)
+  advance(16000)
+  assert.deepEqual(await api(device, 'call/' + second + '/media-status'), [200, { state: 'unknown' }])
+})

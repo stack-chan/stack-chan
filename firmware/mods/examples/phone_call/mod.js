@@ -83,9 +83,31 @@ export default defineMod({
       if (!stopped && !polling && pollTimer === undefined && !teardown && !current?.answered)
         pollTimer = Timer.set(poll, 1000)
     }
-    function watchPeer(c) {
+    function loseControl(c, reason) {
+      if (current !== c || c.controlLost) return
+      c.controlLost = true
+      stopNeck(c, reason)
       if (c.watchdog !== undefined) Timer.clear(c.watchdog)
-      c.watchdog = Timer.set(() => fail(c, 'ping-timeout'), 10000)
+      let previous = c.peer.stats.renderedSamples
+      let misses = 0
+      async function check() {
+        let state
+        try {
+          state = (await post(path(c, 'media-status'))).state
+        } catch {}
+        if (current !== c) return
+        const samples = c.peer.stats.renderedSamples
+        misses = samples === previous && state !== 'active' ? misses + 1 : 0
+        previous = samples
+        if (state === 'ended' || misses >= 4) return fail(c, state === 'ended' ? 'caller-end' : 'peer-timeout')
+        c.watchdog = Timer.set(check, 2500)
+      }
+      c.watchdog = Timer.set(check, 2500)
+    }
+    function watchPeer(c) {
+      if (c.controlLost) return
+      if (c.watchdog !== undefined) Timer.clear(c.watchdog)
+      c.watchdog = Timer.set(() => loseControl(c, 'ping-timeout'), 10000)
     }
     function clearRing(c) {
       c.cancelBenchAnswer?.()
@@ -190,11 +212,12 @@ export default defineMod({
               }
             }
           } catch {
-            fail(c, 'pong-send')
+            loseControl(c, 'pong-send')
           }
         } else if (msg.type === 'end') fail(c, 'caller-end')
         else if (!c.neckFailed) void c.neck.receive(msg).catch(() => stopNeck(c, 'neck-command'))
-      } else if (event.type === 'disconnected') fail(c, 'peer-disconnected')
+      } else if (event.type === 'control-disconnected') loseControl(c, 'control-disconnected')
+      else if (event.type === 'disconnected') fail(c, 'peer-disconnected')
       else if (event.type === 'error') {
         log('peer-error', { id: c.id, stage: event.stage, code: event.code })
         fail(c, 'transport-error')
@@ -228,6 +251,13 @@ export default defineMod({
       c.neck = createNeck({
         callId: c.id,
         motion,
+        yawFault: (seq, reason) => {
+          try {
+            c.peer.send(JSON.stringify({ type: 'yaw-fault', callId: c.id, seq, reason }))
+          } catch {
+            loseControl(c, 'fault-send')
+          }
+        },
         onFault: () => stopNeck(c, 'neck-release'),
         now: () => Time.ticks,
         elapsed: (a, b) => Time.delta(a, b),
@@ -258,7 +288,7 @@ export default defineMod({
           c.peer.send(JSON.stringify({ type: 'ack', callId: c.id, seq, applied, reason, deviceTicks: Time.ticks })),
       })
       c.stage = 'transport-start'
-      c.peer.start()
+      c.peer.start({ audioWithoutControl: true })
     }
     function ring(id) {
       const c = { id, mouth: 0, ringing: true }

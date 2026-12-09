@@ -42,8 +42,8 @@ test('local answer is required per call, and hanging up during audio acquisition
   const connecting = []
   const dismissed = [],
     unsubscribed = []
-  let head,
-    tones = 0
+  let head
+  const tones = []
   const events = [],
     buttons = new Map()
   let cleanup
@@ -106,7 +106,10 @@ test('local answer is required per call, and hanging up during audio acquisition
         },
       },
       audio: {
-        tone: async () => (++tones === 1 ? { ok: true } : ringing.promise),
+        tone: async (frequency) => {
+          tones.push(frequency)
+          return state.id === 'first' ? { ok: true } : ringing.promise
+        },
         microphone: {
           runtime: {
             acquire(_mic, _speaker, requirements) {
@@ -129,7 +132,13 @@ test('local answer is required per call, and hanging up during audio acquisition
   )
   await settled()
   assert.deepEqual(events, ['/api/poll'])
-  assert.equal(tones, 1)
+  for (const delay of [65, 900]) {
+    const [nextNote] = [...timers].find(([, ms]) => ms === delay)
+    timers.delete(nextNote)
+    nextNote()
+    await settled()
+  }
+  assert.deepEqual(tones, [660, 880, 660])
   assert.deepEqual(connecting, [])
   const oldHead = head
   const oldButton = buttons.get('phone-call:answer')
@@ -155,6 +164,7 @@ test('local answer is required per call, and hanging up during audio acquisition
   assert.ok(!events.includes('acquire'))
   ringing.resolve({ ok: true })
   await settled()
+  assert.deepEqual(tones, [660, 880, 660, 660])
   assert.deepEqual(events.slice(-2), ['/api/call/second/accept', 'acquire'])
   const closing = buttons.get('phone-call:end')()
   acquired.resolve({

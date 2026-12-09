@@ -399,6 +399,30 @@ test('release, disconnect and expiry during PWM setup discard the pending nonzer
   }
 })
 
+test('a preflight refusal rechecks the encoder once while the caller still holds the control', async () => {
+  let attempts = 0,
+    reads = 0
+  const f = pwmFixture((lease, commands) => {
+    lease.readYaw = () => {
+      reads++
+      return { ok: true, value: 0 }
+    }
+    lease.writeYawPWM = (velocity) => {
+      if (++attempts === 1) return { ok: false, error: { message: 'Yaw feedback expired or outside safe range' } }
+      commands.push(velocity)
+      return { ok: true }
+    }
+  })
+  await yaw(f, 1, 1)
+  await settle()
+  assert.deepEqual(f.commands, ['prepare'])
+  f.tick(100)
+  await settle()
+  assert.equal(reads, 2)
+  assert.deepEqual(f.commands, ['prepare', 1])
+  await f.neck.close()
+})
+
 test('reversal during outstanding PWM write or feedback applies only the latest velocity after zero', async () => {
   for (const stage of ['read', 'write']) {
     const blocked = Promise.withResolvers()

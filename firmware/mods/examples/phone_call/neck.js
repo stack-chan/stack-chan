@@ -249,6 +249,10 @@ export function createNeck({
     const age = elapsed(feedbackStarted, now())
     if (!sample.ok || age >= silenceMs) {
       if (state.applied && state.feedbackTimer !== undefined) return
+      if (!state.applied && !state.retriedStart) {
+        state.retriedStart = true
+        return
+      }
       return yawFault(state, 'feedback')
     }
     const y = sample.value
@@ -265,7 +269,7 @@ export function createNeck({
       state.sampleYaw = y
     } else {
       const ms = elapsed(state.sampleTime, time)
-      if (Math.abs(y - state.sampleYaw) > yawSpeedLimit * ms / 1000 + 1.5 * rad) return yawFault(state, 'speed')
+      if (Math.abs(y - state.sampleYaw) > (yawSpeedLimit * ms) / 1000 + 1.5 * rad) return yawFault(state, 'speed')
       if (ms >= 250) {
         state.sampleTime = feedbackStarted
         state.sampleYaw = y
@@ -298,7 +302,18 @@ export function createNeck({
     const write = await servoIO
     servoIO = undefined
     if (!yawCurrent(state)) return
-    if (!write.ok) return yawFault(state, 'write')
+    if (!write.ok) {
+      if (
+        !state.applied &&
+        !state.retriedStart &&
+        write.error?.message === 'Yaw feedback expired or outside safe range'
+      ) {
+        state.retriedStart = true
+        return
+      }
+      return yawFault(state, 'write')
+    }
+    state.retriedStart = false
     state.applied = velocity
   }
   async function apply(seq, pan, tilt, version, tap) {

@@ -328,21 +328,27 @@ export default defineMod({
           pressed = false
         }
       })
+      let highNote = false
       function ringTone() {
         c.bellTimer = undefined
         if (current !== c || !c.ringing) return
+        const frequency = highNote ? 880 : 660
+        highNote = !highNote
         c.bell = robot.audio
-          .tone(740, 100, 0.2)
+          .tone(frequency, 160, 0.2)
           .then((result) => {
             if (!result.ok) log('ring-tone-error', { id })
             else if (!c.tonePlayed) {
               c.tonePlayed = true
-              log('first-tone-played', { id })
+              log('first-tone-played', { id, frequency })
+            } else if (!c.ringPairPlayed && frequency === 880) {
+              c.ringPairPlayed = true
+              log('ring-pair-played', { id, frequency })
             }
           })
           .catch(() => log('ring-tone-error', { id }))
         void c.bell.then(() => {
-          if (current === c && c.ringing) c.bellTimer = Timer.set(ringTone, 1400)
+          if (current === c && c.ringing) c.bellTimer = Timer.set(ringTone, highNote ? 65 : 900)
         })
       }
       c.cancelBenchAnswer = bench?.schedule(() => {

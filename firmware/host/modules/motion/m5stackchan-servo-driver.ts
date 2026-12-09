@@ -132,7 +132,7 @@ export class M5StackChanServoDriver {
         const angle = rawPositionToAngle(this.#feedbackYawRaw, this.#config.yaw)
         this.#pwm
           .write(
-            Math.round(-velocity * 112),
+            Math.round(-velocity * (velocity < 0 ? 128 : 112)),
             () => at !== undefined && Time.delta(at, Time.ticks) < 300 && Math.sign(velocity) * angle < 960,
           )
           .then(() => done(), done)

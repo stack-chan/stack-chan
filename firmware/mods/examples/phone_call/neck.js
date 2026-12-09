@@ -85,10 +85,15 @@ export function createNeck({
     if (msg.type === 'stop' || (msg.type === 'yaw' && msg.velocity === 0)) {
       lastSeq = seq
       needsRelease = false
-      const released = stop('release')
-      log('receive', seq, 'stop')
-      receipt?.(seq)
-      await Promise.all([released, moving])
+      try {
+        const released = stop('release')
+        log('receive', seq, 'stop')
+        receipt?.(seq)
+        await Promise.all([released, moving])
+      } catch (error) {
+        if (active) ack(seq, false, 'release-unconfirmed')
+        throw error
+      }
       if (active) ack(seq, true)
       return
     }

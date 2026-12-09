@@ -612,6 +612,7 @@ class SCServo {
   ): void {
     const started = Time.ticks
     let issuedAt = started
+    let issued = 0
     guardedServoRead({
       initialDelay,
       elapsed: () => Time.delta(started, Time.ticks),
@@ -622,6 +623,7 @@ class SCServo {
           return
         }
         issuedAt = Time.ticks
+        issued++
         this.#dispatchCommand(
           COMMAND.READ,
           address,
@@ -639,7 +641,12 @@ class SCServo {
         if (attempts > 1) trace(`[scservo] recovered read id=${this.#id} address=${address} attempts=${attempts}\n`)
         done(value, issuedAt)
       },
-      fail,
+      fail: (error) => {
+        trace(
+          `[scservo] read failed id=${this.#id} address=${address} issued=${issued} elapsedMs=${Time.delta(started, Time.ticks)} cause=${error instanceof Error ? error.message : String(error)}\n`,
+        )
+        fail(error)
+      },
     })
   }
 
@@ -713,25 +720,35 @@ class SCServo {
 
   static setPairTorque(pan: SCServo, tilt: SCServo, enabled: boolean, callback?: CompletionCallback): void {
     const fields = [Number(enabled)]
-    SCServo.#writePair(pan, tilt, ADDRESS.TORQUE_ENABLE, fields, fields, (err) => {
-      if (err) return callback?.(err)
-      const check = (servo: SCServo, done: CompletionCallback) =>
-        servo.#readRegister(
-          ADDRESS.TORQUE_ENABLE,
-          1,
-          (values) => {
-            trace(`[scservo] torque readback expected=${Number(enabled)} id=${servo.id} raw=${values?.[0]}\n`)
-            done(
-              values?.length === 1 && values[0] === Number(enabled)
-                ? undefined
-                : new Error('Torque setting unconfirmed'),
-            )
-          },
-          done,
-          enabled && servo === pan ? 18 : 2,
+    const apply = (recover: boolean) =>
+      SCServo.#writePair(pan, tilt, ADDRESS.TORQUE_ENABLE, fields, fields, (err) => {
+        if (err) return callback?.(err)
+        const check = (servo: SCServo, done: CompletionCallback) =>
+          servo.#readRegister(
+            ADDRESS.TORQUE_ENABLE,
+            1,
+            (values) => {
+              trace(`[scservo] torque readback expected=${Number(enabled)} id=${servo.id} raw=${values?.[0]}\n`)
+              done(
+                values?.length === 1 && values[0] === Number(enabled)
+                  ? undefined
+                  : new Error('Torque setting unconfirmed'),
+              )
+            },
+            done,
+            enabled && servo === pan ? 18 : 2,
+          )
+        check(pan, (panError) =>
+          check(tilt, (tiltError) => {
+            const error = panError ?? tiltError
+            if (error && recover) {
+              trace('[scservo] torque OFF unconfirmed; retrying OFF and both readbacks\n')
+              apply(false)
+            } else callback?.(error)
+          }),
         )
-      check(pan, (panError) => check(tilt, (tiltError) => callback?.(panError ?? tiltError)))
-    })
+      })
+    apply(!enabled)
   }
 
   setRawPosition(rawPosition: number, callback?: CompletionCallback): void {

@@ -492,3 +492,13 @@ test('ongoing fresh yaw input survives a blocked initial pose read and uses fres
   assert.deepEqual(faults, [])
   await f.neck.close()
 })
+
+test('stop returns a negative acknowledgement when torque release cannot be confirmed', async () => {
+  const f = fixture((lease) => {
+    lease.close = () => ({ ok: false })
+    return { ok: true, value: lease }
+  })
+  await f.move(1, 1, 0)
+  await assert.rejects(f.neck.receive({ type: 'stop', seq: 2, callId: 'new' }))
+  assert.deepEqual(f.acks.at(-1), [2, false])
+})

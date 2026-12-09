@@ -9,7 +9,7 @@ type ReadOptions = {
   fail: (error: unknown) => void
 }
 const maxAttempts = 4
-const recoveryMs = 8
+export const servoReadRecoveryMs = 8
 const perAttemptMs = 50
 
 export function guardedServoRead(options: ReadOptions) {
@@ -30,11 +30,15 @@ export function guardedServoRead(options: ReadOptions) {
         else options.done(value, attempts)
       },
       (error) => {
-        if (!options.retryable(error) || attempts >= maxAttempts || options.elapsed() + recoveryMs >= budgetMs) {
+        if (
+          !options.retryable(error) ||
+          attempts >= maxAttempts ||
+          options.elapsed() + servoReadRecoveryMs >= budgetMs
+        ) {
           options.fail(error)
           return
         }
-        options.schedule(attempt, recoveryMs)
+        options.schedule(attempt, servoReadRecoveryMs)
       },
     )
   }

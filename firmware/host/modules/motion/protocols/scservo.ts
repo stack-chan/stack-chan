@@ -1,7 +1,8 @@
 import Serial from 'embedded:io/serial'
-import { guardedServoRead } from 'guarded-servo-read'
+import { guardedServoRead, servoReadRecoveryMs } from 'guarded-servo-read'
 import config from 'mc/config'
 
+import { ServoBus } from 'servo-bus'
 import { CommandTimeoutError } from 'servo-command-error'
 import { ServoReadWindow } from 'servo-read-window'
 import SingleWaitSlot from 'single-wait-slot'
@@ -67,7 +68,7 @@ class PacketHandler extends Serial {
   #recipient: number
   expectReply(id: number, size: number): boolean {
     if (this.#window.waiting) return false
-    this.read(this.#snapshot)
+    while (this.read(this.#snapshot) === this.#snapshot.length) {}
     this.#recipient = id
     return this.#window.begin(id, size)
   }
@@ -137,13 +138,6 @@ type CommandCallback = (values: Uint8Array | undefined) => void
 type ErrorCallback = (error: unknown) => void
 type CompletionCallback = (error?: unknown) => void
 type ResultCallback<T> = (result: Maybe<T>) => void
-type PendingCommand = {
-  command: Command
-  address: Address
-  onResult: CommandCallback
-  onError: ErrorCallback
-  values: number[]
-}
 const COMMAND_BUSY_ERROR = 'command is already waiting for response'
 const COMMAND_TIMEOUT_MS = 120
 const COMMAND_RECOVERY_DELAY_MS = 20
@@ -174,6 +168,7 @@ function deferNoResponseResult(onResult: CommandCallback, onError: ErrorCallback
   }, 0)
 }
 
+const bus = new ServoBus((run, delay) => Timer.set(run, delay))
 let packetHandler: PacketHandler = null
 let packetHandlerSerialKey: string | null = null
 class SCServo {
@@ -181,7 +176,6 @@ class SCServo {
   #onCommandRead: (reply: ServoReply) => void
   #txBuf: Uint8Array
   #waitSlot: SingleWaitSlot<ServoReply>
-  #commandQueue: PendingCommand[] = []
   #offset: number
   #awaitWriteResponse: boolean
   #guarded: boolean
@@ -234,6 +228,7 @@ class SCServo {
   }
 
   #dispatchCommand(
+    id: number,
     command: Command,
     address: Address,
     onResult: CommandCallback,
@@ -246,14 +241,14 @@ class SCServo {
       onError(new Error(COMMAND_BUSY_ERROR))
       return false
     }
-    if (waitsForResponse && !packetHandler.expectReply(this.#id, command === COMMAND.READ ? values[0] : 0)) {
+    if (waitsForResponse && !packetHandler.expectReply(id, command === COMMAND.READ ? values[0] : 0)) {
       onError(new Error(COMMAND_BUSY_ERROR))
       return false
     }
     this.#isWriting = true
     this.#txBuf[0] = 0xff
     this.#txBuf[1] = 0xff
-    this.#txBuf[2] = this.#id
+    this.#txBuf[2] = id
     this.#txBuf[3] = values.length + 3
     this.#txBuf[4] = command // write or read
     this.#txBuf[5] = address
@@ -278,22 +273,19 @@ class SCServo {
           timeoutMs,
           (reply) => (reply instanceof Error ? onError(reply) : onResult(reply)),
           () => {
-            packetHandler.resetReply(this.#id)
-            trace(`[scservo] timeout id=${this.#id} command=${command} address=${address}\n`)
+            packetHandler.resetReply(id)
+            trace(`[scservo] timeout id=${id} command=${command} address=${address}\n`)
             onError(new CommandTimeoutError('scservo', timeoutMs))
           },
         )
         if (!waiting) {
           onError(new Error(COMMAND_BUSY_ERROR))
-        } else {
-          Timer.set(this.#drainCommandQueue, 0)
         }
       },
       (error) => {
-        packetHandler.resetReply(this.#id)
+        packetHandler.resetReply(id)
         this.#isWriting = false
         onError(error)
-        Timer.set(this.#drainCommandQueue, 0)
       },
     )
     return true
@@ -332,35 +324,25 @@ class SCServo {
     onError: ErrorCallback,
     ...values: number[]
   ): boolean {
-    this.#commandQueue.push({ command, address, onResult, onError, values })
-    this.#drainCommandQueue()
-    return true
-  }
-
-  #drainCommandQueue = (): void => {
-    if (this.#isWriting || this.#waitSlot.isWaiting) return
-    const pending = this.#commandQueue.shift()
-    if (pending == null) return
-    this.#dispatchCommand(
-      pending.command,
-      pending.address,
-      (values) => {
-        try {
-          pending.onResult(values)
-        } finally {
-          Timer.set(this.#drainCommandQueue, 0)
-        }
-      },
-      (error) => {
-        try {
-          pending.onError(error)
-        } finally {
-          Timer.set(this.#drainCommandQueue, error instanceof CommandTimeoutError ? COMMAND_RECOVERY_DELAY_MS : 0)
-        }
-      },
-      COMMAND_TIMEOUT_MS,
-      ...pending.values,
+    const id = this.#id
+    bus.enqueue(() =>
+      this.#dispatchCommand(
+        id,
+        command,
+        address,
+        (value) => {
+          bus.release()
+          onResult(value)
+        },
+        (error) => {
+          bus.release(error instanceof CommandTimeoutError ? COMMAND_RECOVERY_DELAY_MS : 0)
+          onError(error)
+        },
+        COMMAND_TIMEOUT_MS,
+        ...values,
+      ),
     )
+    return true
   }
 
   #lock(callback?: CompletionCallback): void {
@@ -534,20 +516,25 @@ class SCServo {
       elapsed: () => Time.delta(started, Time.ticks),
       schedule: (fn, delay) => Timer.set(fn, delay),
       request: (timeout, success, failure) => {
-        if (this.#commandQueue.length) {
+        if (!bus.acquire()) {
           failure(new Error(COMMAND_BUSY_ERROR))
           return
         }
-        issuedAt = Time.ticks
+        if (!issued) issuedAt = Time.ticks
         issued++
         this.#dispatchCommand(
+          this.#id,
           COMMAND.READ,
           address,
           (value) => {
+            bus.release()
             if (value?.length === length) success(value)
             else failure(new Error('Invalid servo reply length'))
           },
-          failure,
+          (error) => {
+            bus.release(error instanceof CommandTimeoutError ? servoReadRecoveryMs : 0)
+            failure(error)
+          },
           timeout,
           length,
         )
@@ -574,14 +561,7 @@ class SCServo {
     tiltValues: number[],
     callback?: CompletionCallback,
   ): void {
-    if (
-      pan.#isWriting ||
-      tilt.#isWriting ||
-      pan.#waitSlot.isWaiting ||
-      tilt.#waitSlot.isWaiting ||
-      pan.#commandQueue.length ||
-      tilt.#commandQueue.length
-    ) {
+    if (!bus.acquire()) {
       callback?.(new Error(COMMAND_BUSY_ERROR))
       return
     }
@@ -604,12 +584,16 @@ class SCServo {
       packetHandler.format = 'buffer'
       packetHandler.write(bytes)
     } catch (error) {
+      bus.release()
       callback?.(error)
       return
     } finally {
       packetHandler.format = format
     }
-    Timer.set(() => callback?.(), 1)
+    Timer.set(() => {
+      bus.release()
+      callback?.()
+    }, 1)
   }
 
   static setYawSegment(

@@ -8,7 +8,7 @@ import Timer from 'timer'
 export function setVerifiedPosition(
   pan: SCServo,
   tilt: SCServo,
-  yawRaw: number,
+  yawRaw: number | undefined,
   pitchRaw: number,
   duration: number,
   before: Rotation,

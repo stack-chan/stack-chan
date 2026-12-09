@@ -370,9 +370,14 @@ test('same yaw input only renews the deadman; speed changes write once and rever
   assert.deepEqual(f.commands, ['prepare', 1, 0.5, 0, -1])
   await yaw(f, 10, 0)
   f.tick(500)
-  assert.equal(f.releases(), 1)
+  assert.equal(f.releases(), 0)
   await yaw(f, 9, -1)
-  assert.equal(f.commands.length, 5)
+  assert.deepEqual(f.commands, ['prepare', 1, 0.5, 0, -1, 0])
+  await yaw(f, 11, 1)
+  await settle()
+  assert.deepEqual(f.commands, ['prepare', 1, 0.5, 0, -1, 0, 1])
+  await f.neck.close()
+  assert.equal(f.releases(), 1)
 })
 
 test('release, disconnect and expiry during PWM setup discard the pending nonzero command', async () => {
@@ -507,4 +512,60 @@ test('stop returns a negative acknowledgement when torque release cannot be conf
   await f.move(1, 1, 0)
   await assert.rejects(f.neck.receive({ type: 'stop', seq: 2, callId: 'new' }))
   assert.deepEqual(f.acks.at(-1), [2, false])
+})
+
+test('pitch-only operation keeps yaw braked and reuses the same mode on the next gesture', async () => {
+  const pitches = []
+  const f = pwmFixture((lease) => {
+    lease.setPitch = (pitch) => {
+      pitches.push(pitch)
+      return { ok: true }
+    }
+  })
+  await yaw(f, 1, 1)
+  await settle()
+  await yaw(f, 2, 0)
+  const step = f.neck.receive({ type: 'step', callId: 'new', seq: 3, pan: 0, tilt: -1 })
+  await settle()
+  f.tick(250)
+  await step
+  assert.equal(pitches.length, 1)
+  assert.equal(f.writes.length, 0)
+  assert.equal(f.releases(), 0)
+  await yaw(f, 4, -1)
+  await settle()
+  await f.neck.close()
+  assert.deepEqual(f.commands, ['prepare', 1, 0, -1])
+  assert.equal(f.releases(), 1)
+})
+
+test('yaw expiry writes zero and requires release before the next command', async () => {
+  const f = pwmFixture()
+  await yaw(f, 1, 1)
+  await settle()
+  f.tick(300)
+  await settle()
+  await yaw(f, 2, -1)
+  assert.deepEqual(f.acks.at(-1), [2, false])
+  assert.deepEqual(f.commands, ['prepare', 1, 0])
+  assert.equal(f.releases(), 0)
+  await yaw(f, 3, 0)
+  await yaw(f, 4, -1)
+  await settle()
+  assert.deepEqual(f.commands, ['prepare', 1, 0, -1])
+  await f.neck.close()
+})
+
+test('a failed zero write releases the existing lease', async () => {
+  const f = pwmFixture((lease, commands) => {
+    lease.writeYawPWM = (v) => {
+      commands.push(v)
+      return { ok: v !== 0 }
+    }
+  })
+  await yaw(f, 1, 1)
+  await settle()
+  await assert.rejects(yaw(f, 2, 0), /Yaw stop unconfirmed/)
+  assert.deepEqual(f.acks.at(-1), [2, false])
+  assert.equal(f.releases(), 1)
 })

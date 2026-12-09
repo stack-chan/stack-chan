@@ -30,8 +30,10 @@ export function createNeck({
   let active = true
   let needsRelease = false
   let releasePending = false
-  function stop(reason, seq = lastSeq) {
+  let yawPrepared = false
+  function stop(reason, seq = lastSeq, keepYaw = false) {
     generation++
+    const wasYawing = yaw !== undefined
     if (yaw) {
       if (yaw.timer !== undefined) cancel(yaw.timer)
       if (yaw.feedbackTimer !== undefined) cancel(yaw.feedbackTimer)
@@ -45,25 +47,44 @@ export function createNeck({
     if (watchdog !== undefined) cancel(watchdog)
     watchdog = undefined
     const held = lease
-    lease = undefined
-    if (held) {
+    const keep = keepYaw && yawPrepared
+    if (held && (!keep || wasYawing)) {
+      if (!keep) {
+        lease = undefined
+        yawPrepared = false
+      }
       log('stop', seq, reason)
+      const prior = releasePending ? releasing : servoIO
       const release = () => held.close()
-      const closed = servoIO ? Promise.resolve(servoIO).then(release, release) : release()
+      const brake = async () => {
+        let stopped = false
+        try {
+          stopped = (await held.writeYawPWM(0)).ok
+          if (!stopped) throw new Error('Yaw stop unconfirmed')
+        } finally {
+          if (!stopped && lease === held) {
+            lease = undefined
+            yawPrepared = false
+            await release()
+          }
+        }
+      }
+      const finish = keep ? brake : release
       releasePending = true
-      releasing = Promise.resolve(closed)
+      const completion = Promise.resolve(prior ? Promise.resolve(prior).then(finish, finish) : finish())
         .then((result) => {
           if (result?.ok === false) throw new Error('Torque release failed')
         })
         .finally(() => {
-          releasePending = false
+          if (releasing === completion) releasePending = false
         })
+      releasing = completion
     }
     return releasing
   }
   function expire() {
     needsRelease = true
-    stop('timeout')?.catch(onFault)
+    stop('timeout', lastSeq, yaw !== undefined)?.catch(onFault)
   }
   function renew() {
     if (watchdog !== undefined) cancel(watchdog)
@@ -90,7 +111,7 @@ export function createNeck({
       lastSeq = seq
       needsRelease = false
       try {
-        const released = stop('release')
+        const released = stop('release', seq, yaw !== undefined || !moving)
         log('receive', seq, 'stop')
         receipt?.(seq)
         await Promise.all([released, moving])
@@ -104,7 +125,10 @@ export function createNeck({
     if (msg.type === 'yaw') {
       if (!Number.isFinite(msg.velocity) || Math.abs(msg.velocity) > 1) return
       lastSeq = seq
-      if (needsRelease || (!yaw && (moving || lease || oneShot || releasePending || watchdog !== undefined))) {
+      if (
+        needsRelease ||
+        (!yaw && (moving || (lease && !yawPrepared) || oneShot || releasePending || watchdog !== undefined))
+      ) {
         ack(seq, false, needsRelease ? 'release-required' : 'busy')
         return
       }
@@ -159,7 +183,7 @@ export function createNeck({
       await moving
     } finally {
       try {
-        if (tap && oneShot === tap) await stop('step-complete', tap.seq)
+        if (tap && oneShot === tap) await stop('step-complete', tap.seq, true)
       } finally {
         moving = undefined
       }
@@ -216,7 +240,7 @@ export function createNeck({
       yawFault(state, 'unsupported')
       return
     }
-    if (!state.prepared) {
+    if (!yawPrepared) {
       servoIO = lease.readRotation()
       const pose = await servoIO
       servoIO = undefined
@@ -229,7 +253,7 @@ export function createNeck({
       servoIO = undefined
       if (!yawCurrent(state)) return
       if (!prepared.ok) return yawFault(state, 'driver')
-      state.prepared = true
+      yawPrepared = true
     }
     if (state.applied && Math.sign(state.velocity) !== Math.sign(state.applied)) {
       servoIO = lease.writeYawPWM(0)
@@ -325,6 +349,13 @@ export function createNeck({
     }
     if (releasePending) await releasing
     if (!isCurrent()) return
+    if (yawPrepared && (pan || !lease.setPitch)) {
+      const held = lease
+      lease = undefined
+      yawPrepared = false
+      if ((await held.close())?.ok === false) throw new Error('Torque release failed')
+      if (!isCurrent()) return
+    }
     if (!lease) {
       log('torque-start', seq)
       const result = await motion.acquireTorque()
@@ -372,7 +403,7 @@ export function createNeck({
     }
     lastStep = now()
     log('accept', seq)
-    servoIO = lease.setPose(target, duration / 1000)
+    servoIO = yawPrepared ? lease.setPitch(target.rotation.p, duration / 1000) : lease.setPose(target, duration / 1000)
     const result = await servoIO
     servoIO = undefined
     log(result.ok ? 'servo-write' : 'servo-error', seq)

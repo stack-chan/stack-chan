@@ -17,7 +17,9 @@ type WriteMotionPose = (pose: Pose, time: MotionDurationSeconds | undefined, cal
 export type MotionDriver = {
   readYaw?: (callback: MotionResultCallback<Maybe<number>>) => void
   prepareYawPWM?: (callback: MotionCompletion) => void
+  restoreYawPWM?: (callback: MotionCompletion) => void
   writeYawPWM?: (velocity: number, callback: MotionCompletion) => void
+  applyPitch?: (pitch: number, time: MotionDurationSeconds, callback: MotionCompletion) => void
   applyRotation: (ori: RotationType, time?: MotionDurationSeconds, callback?: MotionCompletion) => void
   getRotation: (callback: MotionResultCallback<Maybe<RotationType>>) => void
   setTorque: (torque: boolean, callback?: MotionCompletion) => void
@@ -216,7 +218,12 @@ export class MotionController {
         }
         for (const notify of owner.closeCallbacks ?? []) notify(releaseError)
       }
-      restore()
+      if (driver.restoreYawPWM) {
+        driver.restoreYawPWM((error) => {
+          motionError ??= error
+          restore()
+        })
+      } else restore()
     }
     const setPose: WriteMotionPose = (pose, time, done) => {
       const error = interruption()

@@ -6,7 +6,7 @@ import { pathToFileURL } from 'node:url'
 
 test('SCServo serializes both axes and dates retried feedback from the earliest request', async () => {
   const base = pathToFileURL(`${resolve('host/modules/motion')}/`)
-  const writes: { id: number; at: number }[] = []
+  const writes: { id: number; at: number; packet: Uint8Array }[] = []
   const rx: number[] = []
   let received: () => void
   class Serial {
@@ -19,7 +19,7 @@ test('SCServo serializes both axes and dates retried feedback from the earliest 
       return batch.length
     }
     write(packet: Uint8Array) {
-      writes.push({ id: packet[2], at: Date.now() })
+      writes.push({ id: packet[2], at: Date.now(), packet: packet.slice() })
     }
   }
   const callbackErrors: unknown[] = []
@@ -135,6 +135,11 @@ test('SCServo serializes both axes and dates retried feedback from the earliest 
     await waitForWrites(8)
     assert.equal(writes[7].id, 2)
     reply(2)
+
+    await new Promise<void>((done, fail) =>
+      Servo.setPairPosition(pan, tilt, undefined, 500, 200, (error?: unknown) => (error ? fail(error) : done())),
+    )
+    assert.deepEqual(Array.from(writes[8].packet.slice(4, -1)), [0x83, 42, 4, 2, 1, 244, 0, 200])
   } finally {
     hooks.deregister()
   }

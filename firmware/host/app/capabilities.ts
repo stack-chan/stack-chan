@@ -140,6 +140,7 @@ export type MotionTorqueLease = Readonly<{
   readYaw?(): AsyncResult<number, ModOperationError>
   prepareYawPWM?(): AsyncResult<void, ModOperationError>
   writeYawPWM?(velocity: number): AsyncResult<void, ModOperationError>
+  setPitch?(pitch: number, time: MotionDurationSeconds): AsyncResult<void, ModOperationError>
   readRotation?(): AsyncResult<Pose['rotation'], ModOperationError>
   setPose(pose: Pose, time?: MotionDurationSeconds): AsyncResult<void, ModOperationError>
   close(): AsyncResult<void, ModOperationError>

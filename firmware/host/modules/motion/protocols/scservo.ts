@@ -619,13 +619,14 @@ class SCServo {
   static setPairPosition(
     pan: SCServo,
     tilt: SCServo,
-    yaw: number,
+    yaw: number | undefined,
     pitch: number,
     ms: number,
     callback?: CompletionCallback,
   ): void {
     const fields = (position: number) => (ms > 0 ? [...le(position), ...le(ms)] : le(position))
-    SCServo.#writePair(pan, tilt, ADDRESS.GOAL_POSITION, fields(yaw), fields(pitch), callback)
+    if (yaw === undefined) SCServo.#writePair(tilt, tilt, ADDRESS.GOAL_POSITION, fields(pitch), [], callback)
+    else SCServo.#writePair(pan, tilt, ADDRESS.GOAL_POSITION, fields(yaw), fields(pitch), callback)
   }
 
   static setPairTorque(pan: SCServo, tilt: SCServo, enabled: boolean, callback?: CompletionCallback): void {

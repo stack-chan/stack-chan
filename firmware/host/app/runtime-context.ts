@@ -775,6 +775,18 @@ export class StackchanRuntimeContext implements StackchanContext {
                     motionError,
                   )
                 }),
+              setPitch:
+                driver.applyPitch &&
+                (async (pitch, time) => {
+                  if (closing || context.#closed) return contextClosed()
+                  return fromPromise(
+                    waitForCompletion((done) => {
+                      assertCurrent()
+                      driver.applyPitch(pitch, time, done)
+                    }),
+                    motionError,
+                  )
+                }),
               async readRotation() {
                 if (closing || context.#closed) return contextClosed()
                 try {

@@ -45,7 +45,9 @@ export class M5StackChanServoDriver {
   #pwm?: import('./phone-call/yaw-pwm').YawPWM
   #bootRecovery?: Promise<void>
   prepareYawPWM?: (done: MotionCompletion) => void
+  restoreYawPWM?: (done: MotionCompletion) => void
   writeYawPWM?: (velocity: number, done: MotionCompletion) => void
+  applyPitch?: (pitch: number, time: MotionDurationSeconds, done: MotionCompletion) => void
   #attached = false
   #feedbackAt?: number
   #feedbackYawRaw: number
@@ -128,7 +130,28 @@ export class M5StackChanServoDriver {
         clear: () => Preference.delete('phone-pwm', key),
         log: (message) => trace(`[yaw-pwm] ${message}\n`),
       })
+      this.applyPitch = (pitch, time, done) => {
+        if (!Number.isFinite(pitch)) return done(new Error('Invalid pitch angle'))
+        const before = { ...this.#rotation }
+        const target = { ...before, p: pitch }
+        const raw = angleToRawPosition(rotationToM5StackChanServoAngles(target).pitch, this.#config.pitch)
+        this.#verified(
+          this.#pan,
+          this.#tilt,
+          undefined,
+          raw,
+          motionDurationSecondsToMilliseconds(time),
+          before,
+          target,
+          (callback) => this.getRotation(callback),
+          done,
+        )
+      }
       this.prepareYawPWM = (done) => this.#pwm.prepare().then(() => done(), done)
+      this.restoreYawPWM = (done) => {
+        if (this.#pwm.pending) this.#pwm.stop().then(() => done(), done)
+        else done()
+      }
       this.writeYawPWM = (velocity, done) => {
         if (!Number.isFinite(velocity) || Math.abs(velocity) > 1) return done(new Error('Invalid yaw velocity'))
         const at = this.#feedbackAt

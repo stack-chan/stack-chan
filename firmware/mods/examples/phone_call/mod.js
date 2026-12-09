@@ -38,6 +38,11 @@ export default defineMod({
     const { lifecycle, motion, ui } = robot
     const log = (event, fields = {}) =>
       trace(`[phone-call] ${JSON.stringify({ event, ticks: Time.ticks, ...fields })}\n`)
+    const bench = Modules.has('phone-call/bench-answer')
+      ? /** @type {typeof import('./bench/answer.js')} */ (
+          Modules.importNow('phone-call/bench-answer', true)
+        ).createBenchAnswer(() => Time.ticks, Timer)
+      : undefined
     let current, pollTimer, teardown
     let stopped = false
     let polling = false
@@ -62,6 +67,8 @@ export default defineMod({
       c.watchdog = Timer.set(() => fail(c, 'ping-timeout'), 10000)
     }
     function clearRing(c) {
+      c.cancelBenchAnswer?.()
+      c.cancelBenchAnswer = undefined
       c.balloon?.[Symbol.dispose]()
       c.balloon = undefined
       c.unsubscribeHead?.()
@@ -199,6 +206,19 @@ export default defineMod({
         arm: (fn, ms) => Timer.set(fn, ms),
         cancel: (t) => Timer.clear(t),
         log: (event, seq, reason) => log(event, { id: c.id, seq, reason }),
+        observe(seq, before, target, after) {
+          const deg = (radians) => Math.round((radians * 1800) / Math.PI) / 10
+          log('motion-feedback', {
+            id: c.id,
+            seq,
+            yawBefore: deg(before.y),
+            yawTarget: deg(target.y),
+            yawAfter: deg(after.y),
+            pitchBefore: deg(before.p),
+            pitchTarget: deg(target.p),
+            pitchAfter: deg(after.p),
+          })
+        },
         receipt(seq) {
           try {
             c.peer.send(JSON.stringify({ type: 'receipt', callId: c.id, seq, deviceTicks: Time.ticks }))
@@ -258,6 +278,11 @@ export default defineMod({
           if (current === c && c.ringing) c.bellTimer = Timer.set(ringTone, 1400)
         })
       }
+      c.cancelBenchAnswer = bench?.schedule(() => {
+        if (current !== c || !c.ringing || stopped) return
+        log('bench-auto-answer', { id })
+        answer()
+      })
       ringTone()
     }
     async function poll() {
@@ -286,6 +311,7 @@ export default defineMod({
     }
     lifecycle.onClose(() => {
       stopped = true
+      bench?.close()
       if (pollTimer !== undefined) Timer.clear(pollTimer)
       return close(current, true, 'mod-close')
     })

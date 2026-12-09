@@ -97,3 +97,33 @@ test('SingleWaitSlot reports overlapping waits without queuing them', () => {
     false,
   )
 })
+
+test('a buffered response wins over a delayed timeout and a reentrant wait keeps its own deadline', () => {
+  const deadlines: Array<() => void> = []
+  const results: string[] = []
+  let buffered = true
+  const slot = new SingleWaitSlot<string>(
+    (fn) => deadlines.push(fn),
+    () => {},
+    () => {
+      if (buffered) slot.resolve('first')
+      buffered = false
+    },
+  )
+  slot.wait(
+    120,
+    (value) => {
+      results.push(value)
+      slot.wait(
+        120,
+        () => {},
+        () => results.push('second timeout'),
+      )
+    },
+    () => results.push('first timeout'),
+  )
+  deadlines[0]()
+  assert.deepEqual(results, ['first'])
+  deadlines[1]()
+  assert.deepEqual(results, ['first', 'second timeout'])
+})

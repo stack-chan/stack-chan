@@ -326,3 +326,78 @@ test('answered sessions replace HTTPS polling with call-scoped heartbeats and re
     assert.equal(timers.size, 0)
   }
 })
+
+test('bench-only auto-answer shares manual acceptance and is cancelled when the call changes', async () => {
+  const { createBenchAnswer } = await import('./bench/answer.js')
+  modules.set('phone-call/bench-answer', { createBenchAnswer })
+  try {
+    for (const cancel of [true, false]) {
+      timers.clear()
+      let call = 'first'
+      let cleanup
+      const bell = Promise.withResolvers()
+      const accepted = []
+      const handlers = new Map()
+      modules.set('mod/config', { phoneCall: { deviceToken: 'test', origin: 'https://demo.test' } })
+      modules.set('realtimeConversation/audioLease', { fullDuplexAudioRequirements: {} })
+      modules.set('realtimeConversation/transport', { default: class {} })
+      modules.set('realtimeConversation/http', {
+        default: async (url) => {
+          const path = new URL(url).pathname
+          if (path.endsWith('/accept')) accepted.push(path)
+          return { ok: true, text: async () => JSON.stringify({ id: call, state: 'ringing' }) }
+        },
+      })
+      mod.setup(
+        {
+          input: {},
+          motion: {},
+          audio: { tone: () => (cancel ? Promise.resolve({ ok: true }) : bell.promise), microphone: {}, speaker: {} },
+          ui: {
+            showBalloon() {
+              return { [Symbol.dispose]() {} }
+            },
+            closeDrawer() {},
+            drawer: {
+              addDrawerButton({ key, callback }) {
+                handlers.set(key, callback)
+                return { [Symbol.dispose]: () => handlers.delete(key) }
+              },
+            },
+          },
+          lifecycle: {
+            onClose(fn) {
+              cleanup = fn
+            },
+          },
+        },
+        { config: { driver: { type: 'm5stackchan' } } },
+      )
+      await settled()
+      const timer = [...timers].find(([, ms]) => ms === 1500)?.[0]
+      assert.ok(timer)
+      if (cancel) {
+        call = 'replacement'
+        await [...timers].find(([, ms]) => ms === 1000)[0]()
+        assert.ok(!timers.has(timer))
+        timer()
+        assert.deepEqual(accepted, [])
+        assert.ok(![...timers.values()].includes(1500))
+        await cleanup()
+      } else {
+        timer()
+        await settled()
+        assert.deepEqual(accepted, ['/api/call/first/accept'])
+        assert.ok(handlers.has('phone-call:end'))
+        timer()
+        assert.equal(accepted.length, 1)
+        const closed = cleanup()
+        bell.resolve({ ok: true })
+        await closed
+      }
+    }
+  } finally {
+    modules.delete('phone-call/bench-answer')
+    timers.clear()
+  }
+})

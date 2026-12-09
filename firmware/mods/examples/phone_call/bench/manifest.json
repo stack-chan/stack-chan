@@ -1,0 +1,4 @@
+{
+  "include": ["../manifest.local.json"],
+  "modules": { "phone-call/bench-answer": "./answer" }
+}

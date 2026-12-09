@@ -1,0 +1,8 @@
+{
+  "include": ["./manifest_openai_live.json"],
+  "config": { "phoneCallVerifiedMotion": true },
+  "modules": {
+    "stackchan/phone-verified-motion": "../modules/motion/phone-call/verified-motion",
+    "phone-motion-outcome": "../modules/motion/phone-call/motion-outcome"
+  }
+}

@@ -3,6 +3,7 @@ import config from 'mc/config'
 import { PayloadBuffer } from 'payload-buffer'
 
 import { CommandTimeoutError } from 'servo-command-error'
+import { ServoReadWindow } from 'servo-read-window'
 import SingleWaitSlot from 'single-wait-slot'
 import Timer from 'timer'
 
@@ -29,7 +30,6 @@ function el(h: number, l: number) {
   return ((h << 8) & 0xff00) + (l & 0xff)
 }
 
-// biome-ignore lint/correctness/noUnusedVariables: constant for future use
 const BROADCAST_ID = 0xfe // 254
 // biome-ignore lint/correctness/noUnusedVariables: constant for future use
 const MAX_ID = 0xfc // 252
@@ -75,8 +75,35 @@ class PacketHandler extends Serial {
   #idx: number
   #state: RxState
   #count: number
-  constructor(option) {
+  #snapshot?: Uint8Array
+  #window?: ServoReadWindow
+  #recipient: number
+  expectReply(id: number, size: number): boolean {
+    if (!this.#window) return true
+    if (this.#window.waiting) return false
+    this.read(this.#snapshot)
+    this.#recipient = id
+    return this.#window.begin(id, size)
+  }
+  resetReply(id: number) {
+    this.#window?.reset(id)
+  }
+  drainBuffered(): void {
+    const count = this.read(this.#snapshot) as number | undefined
+    for (let i = 0; i < (count ?? 0); i++) {
+      const payload = this.#window.push(this.#snapshot[i])
+      if (payload !== undefined) {
+        this.#callbacks.get(this.#recipient)?.(payload, payload.length)
+        break
+      }
+    }
+  }
+  constructor(option, guarded: boolean) {
     const onReadable = function (this: PacketHandler, byte: number) {
+      if (guarded) {
+        this.drainBuffered()
+        return
+      }
       const rxBuf = this.#rxBuffer
       for (let b = 0; b < byte; b++) {
         // NOTE: We can safely read a number
@@ -133,9 +160,13 @@ class PacketHandler extends Serial {
     }
     super({
       ...option,
-      format: 'number',
+      format: guarded ? 'buffer' : 'number',
       onReadable,
     })
+    if (guarded) {
+      this.#snapshot = new Uint8Array(128)
+      this.#window = new ServoReadWindow()
+    }
     this.#callbacks = new Map<number, (buffer: Uint8Array, length: number) => void>()
     this.#rxBuffer = new Uint8Array(64)
     this.#payloadBuffer = new PayloadBuffer(32)
@@ -171,6 +202,7 @@ function checksum(buffer: Uint8Array, length: number): number {
 type SCServoConstructorParam = {
   id: number
   awaitWriteResponse?: boolean
+  guardedReads?: boolean
   serial?: Partial<{
     receive: number
     transmit: number
@@ -229,10 +261,21 @@ class SCServo {
   #commandQueue: PendingCommand[] = []
   #offset: number
   #awaitWriteResponse: boolean
+  #guarded: boolean
   #isWriting = false
-  constructor({ id, awaitWriteResponse = true, serial: serialOverride }: SCServoConstructorParam) {
+  constructor({
+    id,
+    awaitWriteResponse = true,
+    guardedReads = false,
+    serial: serialOverride,
+  }: SCServoConstructorParam) {
     this.#id = id
-    this.#waitSlot = new SingleWaitSlot<Uint8Array>(Timer.set, Timer.clear)
+    this.#guarded = guardedReads
+    this.#waitSlot = new SingleWaitSlot<Uint8Array>(
+      Timer.set,
+      Timer.clear,
+      guardedReads ? () => packetHandler.drainBuffered() : undefined,
+    )
     this.#offset = 0
     this.#awaitWriteResponse = awaitWriteResponse
     this.#onCommandRead = (values, _length) => {
@@ -244,15 +287,18 @@ class SCServo {
     const receive = serial.receive ?? 16
     const transmit = serial.transmit ?? 17
     const baud = serial.baud ?? 1_000_000
-    const serialKey = `${port}:${transmit}:${receive}:${baud}`
+    const serialKey = `${port}:${transmit}:${receive}:${baud}:${guardedReads}`
     if (packetHandler == null) {
       trace(`[scservo] serial port=${port} tx=${transmit} rx=${receive} baud=${baud}\n`)
-      packetHandler = new PacketHandler({
-        receive,
-        transmit,
-        baud,
-        port,
-      })
+      packetHandler = new PacketHandler(
+        {
+          receive,
+          transmit,
+          baud,
+          port,
+        },
+        guardedReads,
+      )
       packetHandlerSerialKey = serialKey
     } else if (packetHandlerSerialKey !== serialKey) {
       throw new Error(
@@ -283,6 +329,14 @@ class SCServo {
       onError(new Error(COMMAND_BUSY_ERROR))
       return false
     }
+    if (
+      this.#guarded &&
+      waitsForResponse &&
+      !packetHandler.expectReply(this.#id, command === COMMAND.READ ? values[0] : 0)
+    ) {
+      onError(new Error(COMMAND_BUSY_ERROR))
+      return false
+    }
     this.#isWriting = true
     this.#txBuf[0] = 0xff
     this.#txBuf[1] = 0xff
@@ -307,6 +361,7 @@ class SCServo {
           return
         }
         const waiting = this.#waitSlot.wait(COMMAND_TIMEOUT_MS, onResult, () => {
+          if (this.#guarded) packetHandler.resetReply(this.#id)
           trace(`[scservo] timeout id=${this.#id} command=${command} address=${address}\n`)
           onError(new CommandTimeoutError('scservo', COMMAND_TIMEOUT_MS))
         })
@@ -317,6 +372,7 @@ class SCServo {
         }
       },
       (error) => {
+        if (this.#guarded) packetHandler.resetReply(this.#id)
         this.#isWriting = false
         onError(error)
         Timer.set(this.#drainCommandQueue, 0)
@@ -543,6 +599,110 @@ class SCServo {
     this.setRawPositionInTime(a, goalTimeMilliseconds, callback)
   }
 
+  #readRegister(address: Address, length: number, done: (values: Uint8Array) => void, fail: ErrorCallback): void {
+    const read = (retry: boolean) => {
+      const reject = (error: unknown) => {
+        if (!retry) return fail(error)
+        trace(`[scservo] retry read id=${this.#id} address=${address}\n`)
+        Timer.set(() => read(false), COMMAND_RECOVERY_DELAY_MS)
+      }
+      this.#sendCommand(
+        COMMAND.READ,
+        address,
+        (values) => {
+          if (values?.length === length) {
+            if (!retry) trace(`[scservo] recovered read id=${this.#id} address=${address}\n`)
+            done(values)
+          } else reject(new Error('Invalid servo read length'))
+        },
+        (error) => (error instanceof CommandTimeoutError ? reject(error) : fail(error)),
+        length,
+      )
+    }
+    Timer.set(() => read(true), 2)
+  }
+
+  static #writePair(
+    pan: SCServo,
+    tilt: SCServo,
+    address: number,
+    panValues: number[],
+    tiltValues: number[],
+    callback?: CompletionCallback,
+  ): void {
+    if (
+      pan.#isWriting ||
+      tilt.#isWriting ||
+      pan.#waitSlot.isWaiting ||
+      tilt.#waitSlot.isWaiting ||
+      pan.#commandQueue.length ||
+      tilt.#commandQueue.length
+    ) {
+      callback?.(new Error(COMMAND_BUSY_ERROR))
+      return
+    }
+    const bytes = Uint8Array.of(
+      255,
+      255,
+      BROADCAST_ID,
+      6 + 2 * panValues.length,
+      0x83,
+      address,
+      panValues.length,
+      pan.id,
+      ...panValues,
+      tilt.id,
+      ...tiltValues,
+      0,
+    )
+    bytes[bytes.length - 1] = checksum(bytes, bytes.length - 1)
+    const format = packetHandler.format
+    try {
+      packetHandler.format = 'buffer'
+      packetHandler.write(bytes)
+    } catch (error) {
+      callback?.(error)
+      return
+    } finally {
+      packetHandler.format = format
+    }
+    Timer.set(() => callback?.(), 1)
+  }
+
+  static setPairPosition(
+    pan: SCServo,
+    tilt: SCServo,
+    yaw: number,
+    pitch: number,
+    ms: number,
+    callback?: CompletionCallback,
+  ): void {
+    const fields = (position: number) => (ms > 0 ? [...le(position), ...le(ms)] : le(position))
+    SCServo.#writePair(pan, tilt, ADDRESS.GOAL_POSITION, fields(yaw), fields(pitch), callback)
+  }
+
+  static setPairTorque(pan: SCServo, tilt: SCServo, enabled: boolean, callback?: CompletionCallback): void {
+    const fields = [Number(enabled)]
+    SCServo.#writePair(pan, tilt, ADDRESS.TORQUE_ENABLE, fields, fields, (err) => {
+      if (err) return callback?.(err)
+      const check = (servo: SCServo, done: CompletionCallback) =>
+        servo.#readRegister(
+          ADDRESS.TORQUE_ENABLE,
+          1,
+          (values) => {
+            trace(`[scservo] torque readback expected=${Number(enabled)} id=${servo.id} raw=${values?.[0]}\n`)
+            done(
+              values?.length === 1 && values[0] === Number(enabled)
+                ? undefined
+                : new Error('Torque setting unconfirmed'),
+            )
+          },
+          done,
+        )
+      check(pan, (panError) => check(tilt, (tiltError) => callback?.(panError ?? tiltError)))
+    })
+  }
+
   setRawPosition(rawPosition: number, callback?: CompletionCallback): void {
     const position = Math.floor(clamp(rawPosition, 0, 0x03ff))
     this.#sendCommand(COMMAND.WRITE, ADDRESS.GOAL_POSITION, () => callback?.(), callback ?? (() => {}), ...le(position))
@@ -565,6 +725,15 @@ class SCServo {
   }
 
   readRawPosition(callback: ResultCallback<{ position: number }>): void {
+    if (this.#guarded) {
+      this.#readRegister(
+        ADDRESS.PRESENT_POSITION,
+        2,
+        (values) => callback({ success: true, value: { position: el(values[0], values[1]) } }),
+        (error) => callback(failureFromError(error)),
+      )
+      return
+    }
     this.#sendCommand(
       COMMAND.READ,
       ADDRESS.PRESENT_POSITION,

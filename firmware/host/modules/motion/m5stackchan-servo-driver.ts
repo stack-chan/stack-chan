@@ -6,6 +6,8 @@ import {
   rawPositionToAngle,
   rotationToM5StackChanServoAngles,
 } from 'm5stackchan-servo'
+import config from 'mc/config'
+import Modules from 'modules'
 import {
   type MotionCompletion,
   type MotionDurationSeconds,
@@ -35,6 +37,7 @@ type M5StackChanServoDriverProps = Partial<{
 }>
 
 export class M5StackChanServoDriver {
+  #verified?: typeof import('./phone-call/verified-motion').setVerifiedPosition
   #pan: SCServo
   #tilt: SCServo
   #config: M5StackChanServoConfig
@@ -62,8 +65,23 @@ export class M5StackChanServoDriver {
         ...(param.pitchZeroPosition !== undefined ? { zeroPosition: param.pitchZeroPosition } : {}),
       },
     })
-    this.#pan = new SCServo({ id: this.#config.yaw.id, serial: this.#config.serial, awaitWriteResponse: true })
-    this.#tilt = new SCServo({ id: this.#config.pitch.id, serial: this.#config.serial, awaitWriteResponse: true })
+    const guardedReads = config.phoneCallVerifiedMotion === true
+    if (guardedReads)
+      this.#verified = (
+        Modules.importNow('stackchan/phone-verified-motion', true) as typeof import('./phone-call/verified-motion')
+      ).setVerifiedPosition
+    this.#pan = new SCServo({
+      id: this.#config.yaw.id,
+      serial: this.#config.serial,
+      awaitWriteResponse: true,
+      guardedReads,
+    })
+    this.#tilt = new SCServo({
+      id: this.#config.pitch.id,
+      serial: this.#config.serial,
+      awaitWriteResponse: true,
+      guardedReads,
+    })
     if (param.servoPower?.type !== 'none') {
       this.#servoPower = new PY32ServoPower(param.servoPower?.pin ?? 0, param.servoPower?.address)
     }
@@ -78,6 +96,10 @@ export class M5StackChanServoDriver {
   }
 
   setTorque(torque: boolean, callback?: MotionCompletion): void {
+    if (this.#verified) {
+      SCServo.setPairTorque(this.#pan, this.#tilt, torque, callback)
+      return
+    }
     this.#pan.setTorque(torque, (panError) => {
       if (panError != null) {
         callback?.(panError)
@@ -91,6 +113,20 @@ export class M5StackChanServoDriver {
     const angles = rotationToM5StackChanServoAngles(ori)
     const panRawPosition = angleToRawPosition(angles.yaw, this.#config.yaw)
     const tiltRawPosition = angleToRawPosition(angles.pitch, this.#config.pitch)
+    if (this.#verified) {
+      this.#verified(
+        this.#pan,
+        this.#tilt,
+        panRawPosition,
+        tiltRawPosition,
+        motionDurationSecondsToMilliseconds(time),
+        { ...this.#rotation },
+        { ...ori },
+        (done) => this.getRotation(done),
+        callback,
+      )
+      return
+    }
     if (time === 0) {
       this.#pan.setRawPosition(panRawPosition, (panError) => {
         if (panError != null) {
@@ -121,6 +157,17 @@ export class M5StackChanServoDriver {
         if (tiltStatus.success === false) {
           this.#returnRotationError(callback, tiltStatus.reason)
           return
+        }
+        if (this.#verified) {
+          const valid = (raw: number, axis: M5StackChanServoConfig['yaw']) =>
+            raw >= angleToRawPosition(axis.angleLimit.min, axis) && raw <= angleToRawPosition(axis.angleLimit.max, axis)
+          if (
+            !valid(panStatus.value.position, this.#config.yaw) ||
+            !valid(tiltStatus.value.position, this.#config.pitch)
+          ) {
+            this.#returnRotationError(callback, 'Encoder outside configured travel')
+            return
+          }
         }
         const yawAngle = rawPositionToAngle(panStatus.value.position, this.#config.yaw)
         const pitchAngle = rawPositionToAngle(tiltStatus.value.position, this.#config.pitch)

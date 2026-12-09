@@ -5,13 +5,15 @@ export type WaitSlotCallback<T> = (value: T) => void
 
 export default class SingleWaitSlot<T> {
   #setTimer: SetTimer
+  #drainPending?: () => void
   #clearTimer: ClearTimer
   #callback: WaitSlotCallback<T> | null = null
   #timerHandle: TimerHandle | null = null
 
-  constructor(setTimer: SetTimer, clearTimer: ClearTimer) {
+  constructor(setTimer: SetTimer, clearTimer: ClearTimer, drainPending?: () => void) {
     this.#setTimer = setTimer
     this.#clearTimer = clearTimer
+    this.#drainPending = drainPending
   }
 
   get isWaiting(): boolean {
@@ -22,15 +24,16 @@ export default class SingleWaitSlot<T> {
     if (this.#callback != null) {
       return false
     }
-    this.#callback = (value) => {
-      this.#callback = null
-      callback(value)
-    }
-    this.#timerHandle = this.#setTimer(() => {
-      this.#callback = null
+    this.#callback = callback
+    const handle = this.#setTimer(() => {
+      if (this.#timerHandle !== handle) return
       this.#timerHandle = null
+      this.#drainPending?.()
+      if (this.#callback !== callback || this.#timerHandle !== null) return
+      this.#callback = null
       onTimeout?.()
     }, timeout)
+    this.#timerHandle = handle
     return true
   }
 

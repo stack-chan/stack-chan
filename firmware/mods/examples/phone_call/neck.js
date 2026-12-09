@@ -7,7 +7,7 @@ const silenceMs = 300
 const stepDeadlineMs = 2000
 const clamp = (value, low, high) => Math.max(low, Math.min(value, high))
 
-export function createNeck({ callId, motion, now, elapsed, arm, cancel, log, receipt, ack, onFault }) {
+export function createNeck({ callId, motion, now, elapsed, arm, cancel, log, receipt, ack, observe, onFault }) {
   let lastSeq = 0
   let generation = 0
   let watchdog, renewedAt, lease, moving, releasing, servoIO, lastStep, oneShot
@@ -124,7 +124,7 @@ export function createNeck({ callId, motion, now, elapsed, arm, cancel, log, rec
       if (active && !tap?.expired) ack(seq, false, 'superseded')
       return false
     }
-    await releasing
+    if (releasePending) await releasing
     if (!isCurrent()) return
     if (!lease) {
       log('torque-start', seq)
@@ -188,6 +188,15 @@ export function createNeck({ callId, motion, now, elapsed, arm, cancel, log, rec
           resolve(undefined)
         }, duration)
       })
+      if (observe && active && oneShot === tap) {
+        servoIO = lease.readRotation()
+        const after = await servoIO
+        servoIO = undefined
+        if (active && oneShot === tap) {
+          if (after.ok) observe(seq, { y, p }, target.rotation, after.value)
+          else log('observation-error', seq, after.error?.code)
+        }
+      }
     }
   }
   return {

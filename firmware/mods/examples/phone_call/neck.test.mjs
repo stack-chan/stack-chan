@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createNeck } from './neck.js'
 
-function fixture(acquire, receipt) {
+function fixture(acquire, receipt, observe) {
   const writes = [],
     acks = [],
     timers = new Map()
@@ -35,6 +35,7 @@ function fixture(acquire, receipt) {
     cancel: (fn) => timers.delete(fn),
     log() {},
     receipt,
+    observe,
     ack: (seq, applied) => acks.push([seq, applied]),
   })
   return {
@@ -290,4 +291,19 @@ test('stop during travel cancels the remaining torque hold and no stale timer re
   f.tick(101)
   await next
   assert.equal(f.releases(), 2)
+})
+
+test('a tap reports sampled encoder angles even when they differ from the target', async () => {
+  const samples = []
+  const f = fixture(undefined, undefined, (...args) => samples.push(args))
+  const moving = tap(f, 1)
+  await settle()
+  f.tick(250)
+  await moving
+  assert.equal(samples.length, 1)
+  const [seq, before, target, after] = samples[0]
+  assert.equal(seq, 1)
+  assert.equal(after.y, before.y)
+  assert.notEqual(after.y, target.y)
+  assert.equal(f.releases(), 1)
 })

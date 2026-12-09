@@ -40,6 +40,12 @@ function flushMetrics(s, final = false) {
     .finally(() => { s.metricsBusy = false })
 }
 
+const motionDeadlines = {
+  neck: { receipt:1000, completion:3000 },
+  step: { receipt:4000, completion:6000 },
+  stop: { receipt:4000, completion:4000 },
+}
+
 function command(s, type, axes = {}) {
   if (s.dc?.readyState !== 'open') return
   if (type === 'stop' && s.pending.get(s.seq)?.type === 'stop') return
@@ -90,14 +96,18 @@ function cancelControl(s) {
   if (s.pending.get(s.seq)?.type === 'step') command(s, 'stop')
 }
 
-function disableMotion(s, message) {
-  if (s.motionDisabled) return
-  s.motionDisabled = true
-  neck.disabled = true
+function discardGesture(s) {
   clearTimeout(s.holdTimer)
   clearInterval(s.repeat)
   s.held = null
-  command(s, 'stop')
+}
+
+function disableMotion(s, message, sendStop = true) {
+  if (s.motionDisabled) return
+  s.motionDisabled = true
+  neck.disabled = true
+  discardGesture(s)
+  if (sendStop) command(s, 'stop')
   s.expired = s.pending
   s.pending = new Map()
   const error = element('motion-error')
@@ -107,10 +117,23 @@ function disableMotion(s, message) {
 
 const driverErrors = new Map([
   ['write', 'サーボに指令を書き込めませんでした。'],
-  ['feedback', 'サーボから位置を読み取れませんでした。'],
   ['pose', '本体が安全な首の姿勢を確認できませんでした。'],
   ['torque', '首のサーボを有効にできませんでした。'],
 ])
+
+function stopAfterFeedbackError(s) {
+  discardGesture(s)
+  neck.disabled = true
+  command(s, 'stop')
+  if (s.pending.get(s.seq)?.type !== 'stop') {
+    disableMotion(s, '本体での停止を確認できませんでした。', false)
+    return
+  }
+  s.recoveryStop = s.seq
+  const error = element('motion-error')
+  error.textContent = 'サーボから位置を読み取れませんでした。本体の停止を確認しています。'
+  error.hidden = false
+}
 
 function finish(s, message) {
   if (active !== s) return
@@ -162,7 +185,7 @@ async function sample(s) {
 function update(s) {
   if (active !== s) return
   const connected = s.pc?.connectionState === 'connected'
-  neck.disabled = s.motionDisabled || !connected || s.dc?.readyState !== 'open'
+  neck.disabled = s.motionDisabled || Boolean(s.recoveryStop) || !connected || s.dc?.readyState !== 'open'
   if (connected) status(remote.controls && remote.paused ? '音声を再生してください' : '通話中')
 }
 
@@ -210,19 +233,33 @@ function wireChannel(s, dc) {
       })
       return
     }
-    if (ack.type !== 'ack') return
+    if (ack.type !== 'ack' || typeof ack.applied !== 'boolean') return
     report('ack', {
       callId:s.id, seq:ack.seq, late, applied:ack.applied, reason:ack.reason, deviceTicks:ack.deviceTicks,
       roundTripMs:performance.now()-pending.sent
     })
     if (late) { s.expired.delete(ack.seq); return }
     s.pending.delete(ack.seq)
-    if (pending.type === 'stop' && ack.applied) {
+    if (pending.type === 'stop') {
+      if (!ack.applied) {
+        disableMotion(s, '本体での停止を確認できませんでした。', false)
+        return
+      }
       for (const seq of s.pending.keys()) {
         if (seq < ack.seq) s.pending.delete(seq)
       }
+      if (s.recoveryStop === ack.seq) {
+        s.recoveryStop = undefined
+        update(s)
+        element('motion-error').textContent = '位置の読み取りに失敗しました。本体の停止を確認しました。もう一度押してください。'
+      }
+    } else if (!ack.applied) {
+      if (ack.reason === 'feedback') stopAfterFeedbackError(s)
+      else if (ack.reason === 'superseded' && s.pending.get(s.seq)?.type === 'stop') return
+      else if (!['busy', 'rate'].includes(ack.reason)) {
+        disableMotion(s, driverErrors.get(ack.reason) ?? '本体が首指令を完了できませんでした。')
+      }
     }
-    if (ack.applied === false && driverErrors.has(ack.reason)) disableMotion(s, driverErrors.get(ack.reason))
   }
   if (dc.readyState === 'open') opened()
 }
@@ -270,7 +307,7 @@ async function start() {
   callButton.disabled = true
   element('motion-error').hidden = true
   endButton.disabled = false
-  report('call-start', { browserRevision: 2026120902 })
+  report('call-start', { browserRevision: 2026120904 })
   status('マイクを準備しています')
   try {
     const stream = await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true}, video:false})
@@ -291,7 +328,8 @@ async function start() {
       } else if (!s.motionDisabled) {
         for (const [seq, pending] of s.pending) {
           if (seq < s.seq && s.pending.get(s.seq)?.type === 'stop') continue
-          const deadline = pending.type === 'stop' ? 4000 : (pending.received ? 3000 : 1000)
+          const limits = motionDeadlines[pending.type]
+          const deadline = pending.received ? limits.completion : limits.receipt
           if (now - pending.sent <= deadline) continue
           report('motion-timeout', { callId: s.id, seq })
           disableMotion(s, '本体が首指令を受理したか確認できないため、首操作を停止しました。')
@@ -353,7 +391,10 @@ for (const button of neck.querySelectorAll('button')) {
     if (active?.held === event.pointerId) release(active)
   }
   button.onkeydown = event => {
-    if ([' ', 'Enter'].includes(event.key)) { event.preventDefault(); press(button, event.timeStamp) }
+    if ([' ', 'Enter'].includes(event.key)) {
+      event.preventDefault()
+      if (!event.repeat) press(button, event.timeStamp)
+    }
   }
   button.onkeyup = event => {
     if ([' ', 'Enter'].includes(event.key) && active?.held === button) release(active, true)

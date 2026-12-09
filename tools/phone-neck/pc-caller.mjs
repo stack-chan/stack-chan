@@ -106,13 +106,14 @@ async function main() {
         const box = document.querySelector('[data-dir=${direction}]').getBoundingClientRect()
         return { x:box.x + box.width / 2, y:box.y + box.height / 2 }
       })()`)
+      const yaw = direction === 'left' || direction === 'right'
+      const pressMs = hold ? 1800 : yaw ? 900 : 100
       const mediaAtPress = {incoming, outgoing}
       await page.send('Input.dispatchTouchEvent', {type:'touchStart', touchPoints:[point]})
-      await sleep(hold ? 1800 : 100)
+      await sleep(pressMs)
       await page.send('Input.dispatchTouchEvent', {type:'touchEnd', touchPoints:[]})
       const holdRtp = hold ? {packetsReceived:incoming - mediaAtPress.incoming, packetsSent:outgoing - mediaAtPress.outgoing} : undefined
       if (hold && !(holdRtp.packetsReceived > 0 && holdRtp.packetsSent > 0)) throw new Error('RTP did not advance in both directions during the hold')
-      const yaw = direction === 'left' || direction === 'right'
       const expectedType = hold || yaw ? 'stop' : 'step'
       const terminal = await until(direction + ' ' + expectedType + ' command', () => {
         alive()
@@ -123,6 +124,7 @@ async function main() {
         return acknowledgements.get(terminal.seq)
       }, 8000)
       if (ack.applied !== true) throw new Error('Device did not confirm the ' + direction + ' ' + expectedType)
+      if (expectedType === 'step') await sleep(1000)
       await checkDuplex()
       const sent = commands.slice(start)
       if (presses.length !== pressCount + 1 || presses[pressCount] !== direction)
@@ -136,12 +138,10 @@ async function main() {
         if (yaw) {
           const velocity = direction === 'left' ? 1 : -1
           if (movements.some(command => command.velocity !== velocity)) throw new Error('Incorrect yaw direction')
-          if (hold) {
-            const intervals = movements.slice(1).map((command, i) => command.atMs - movements[i].atMs)
-            maxSetpointGapMs = Math.max(...intervals)
-            if (!intervals.length || maxSetpointGapMs >= 300 || terminal.atMs - movements.at(-1).atMs >= 300)
-              throw new Error('Setpoint stream stalled during the hold')
-          }
+          const intervals = movements.slice(1).map((command, i) => command.atMs - movements[i].atMs)
+          maxSetpointGapMs = Math.max(...intervals)
+          if (!intervals.length || maxSetpointGapMs >= 300 || terminal.atMs - movements.at(-1).atMs >= 300)
+            throw new Error('Setpoint stream stalled during the hold')
         }
         for (const motion of movements) {
           const response = acknowledgements.get(motion.seq)
@@ -154,7 +154,7 @@ async function main() {
         }
         if (!appliedSeqs.length) throw new Error('No applied setpoint ACK for the gesture')
       } else appliedSeqs.push(terminal.seq)
-      results.push({direction, gesture:hold ? 'hold' : 'tap', appliedSeqs,
+      results.push({direction, gesture:hold || yaw ? 'hold' : 'tap', pressMs, appliedSeqs,
         terminalSeq:terminal.seq, terminalType:terminal.type, ackRttMs:ack.roundTripMs, maxSetpointGapMs, holdRtp})
     }
 

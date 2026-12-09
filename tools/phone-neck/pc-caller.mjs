@@ -29,6 +29,9 @@ async function certificatePin(url, path) {
 }
 
 async function main() {
+  const args = process.argv.slice(2)
+  if (args.length && (args.length !== 1 || args[0] !== '--all-controls')) throw new Error('Usage: node pc-caller.mjs [--all-controls]')
+  const allControls = args[0] === '--all-controls'
   if (!process.env.PHONE_NECK_CALLER_URL) throw new Error('Set PHONE_NECK_CALLER_URL to the authorized caller link')
   const url = new URL(process.env.PHONE_NECK_CALLER_URL)
   const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
@@ -42,7 +45,9 @@ async function main() {
   const fakeAudio = process.env.PHONE_NECK_TEST_AUDIO === '1'
   if (fakeAudio) flags.push('--use-fake-device-for-media-stream')
   const browser = await launchChrome(flags)
-  let page, callId, stepSeq, stepAck, ice, ended = false
+  let page, callId, ice, muted, ended = false
+  const presses = [], commands = [], acknowledgements = new Map()
+  const results = []
   let incoming = 0, outgoing = 0
   function metrics(message) {
     if (message.method !== 'Runtime.consoleAPICalled') return
@@ -56,8 +61,10 @@ async function main() {
     if (sample.event === 'inbound-rtp') incoming = sample.packetsReceived
     if (sample.event === 'outbound-rtp') outgoing = sample.packetsSent
     if (sample.event === 'ice-path') ice = {local:sample.local, remote:sample.remote}
-    if (sample.event === 'command-send' && sample.type === 'step') stepSeq = sample.seq
-    if (sample.event === 'ack' && stepSeq !== undefined && sample.seq === stepSeq) stepAck = sample
+    if (sample.event === 'control-press') presses.push(sample.direction)
+    if (sample.event === 'command-send') commands.push({seq:sample.seq, type:sample.type})
+    if (sample.event === 'ack' && !sample.late) acknowledgements.set(sample.seq, sample)
+    if (sample.event === 'mute') muted = sample.muted
   }
   function alive() {
     if (ended) throw new Error('Call ended before verification completed')
@@ -74,26 +81,82 @@ async function main() {
       return page("!document.querySelector('#neck').disabled")
     }, 90000)
     await until('first inbound and outbound RTP samples', () => { alive(); return incoming > 0 && outgoing > 0 })
-    const before = {incoming, outgoing}
-    await until('RTP packet counts increasing in both directions', () => {
-      alive()
-      return incoming > before.incoming && outgoing > before.outgoing
-    })
+    async function checkDuplex() {
+      const before = {incoming, outgoing}
+      await until('RTP counts increasing in both directions', () => {
+        alive()
+        return incoming > before.incoming && outgoing > before.outgoing
+      })
+    }
+    async function toggleMute(expected) {
+      const pressed = await page("document.querySelector('#mute').click(); document.querySelector('#mute').getAttribute('aria-pressed')")
+      if (pressed !== String(expected)) throw new Error('Unexpected mute button state')
+      await until('microphone mute state', () => { alive(); return muted === expected })
+      await checkDuplex()
+    }
+    await checkDuplex()
     await page.send('Page.bringToFront')
     await page.send('Emulation.setTouchEmulationEnabled', {enabled:true})
-    const point = await page(`(() => {
-      const box = document.querySelector('[data-dir=left]').getBoundingClientRect()
-      return { x:box.x + box.width / 2, y:box.y + box.height / 2 }
-    })()`)
-    await page.send('Input.dispatchTouchEvent', {type:'touchStart', touchPoints:[point]})
-    await sleep(100)
-    await page.send('Input.dispatchTouchEvent', {type:'touchEnd', touchPoints:[]})
-    await until('on-time applied ACK for the left step', () => {
-      alive()
-      if (stepAck && (!stepAck.applied || stepAck.late)) throw new Error('Device did not confirm the left step in time')
-      return stepAck?.applied === true && stepAck.late !== true
-    }, 8000)
-    console.log(JSON.stringify({result:'PASS', callId, stepSeq, ackRttMs:stepAck.roundTripMs,
+
+    async function gesture(direction, hold = false) {
+      const start = commands.length, pressCount = presses.length
+      const point = await page(`(() => {
+        const box = document.querySelector('[data-dir=${direction}]').getBoundingClientRect()
+        return { x:box.x + box.width / 2, y:box.y + box.height / 2 }
+      })()`)
+      const mediaAtPress = {incoming, outgoing}
+      await page.send('Input.dispatchTouchEvent', {type:'touchStart', touchPoints:[point]})
+      await sleep(hold ? 1800 : 100)
+      await page.send('Input.dispatchTouchEvent', {type:'touchEnd', touchPoints:[]})
+      const holdRtp = hold ? {packetsReceived:incoming - mediaAtPress.incoming, packetsSent:outgoing - mediaAtPress.outgoing} : undefined
+      if (hold && !(holdRtp.packetsReceived > 0 && holdRtp.packetsSent > 0)) throw new Error('RTP did not advance in both directions during the hold')
+      const expectedType = hold ? 'stop' : 'step'
+      const terminal = await until(direction + ' ' + expectedType + ' command', () => {
+        alive()
+        return commands.slice(start).find(command => command.type === expectedType)
+      }, 4000)
+      const ack = await until(direction + ' ' + expectedType + ' ACK', () => {
+        alive()
+        return acknowledgements.get(terminal.seq)
+      }, 8000)
+      if (ack.applied !== true) throw new Error('Device did not confirm the ' + direction + ' ' + expectedType)
+      await checkDuplex()
+      const sent = commands.slice(start)
+      if (presses.length !== pressCount + 1 || presses[pressCount] !== direction)
+        throw new Error('Unexpected gesture in control telemetry')
+      if (sent.at(-1) !== terminal || (!hold && sent.length !== 1))
+        throw new Error('Unexpected additional command after ' + direction + ' ' + expectedType)
+      const appliedSeqs = []
+      if (hold) {
+        const movements = sent.slice(0, -1)
+        for (const motion of movements) {
+          const response = acknowledgements.get(motion.seq)
+          if (motion.type !== 'neck' || motion.seq >= terminal.seq)
+            throw new Error('Unexpected command in held movement')
+          if (!response && motion !== movements.at(-1)) throw new Error('Missing ACK for held movement ' + motion.seq)
+          if (response?.applied === true) appliedSeqs.push(motion.seq)
+          else if (response && !['busy','rate','superseded'].includes(response.reason))
+            throw new Error('Device rejected held movement ' + motion.seq)
+        }
+        if (!appliedSeqs.length) throw new Error('No applied movement ACK during the hold')
+      } else appliedSeqs.push(terminal.seq)
+      results.push({direction, gesture:hold ? 'hold' : 'tap', appliedSeqs,
+        terminalSeq:terminal.seq, terminalType:terminal.type, ackRttMs:ack.roundTripMs, holdRtp})
+    }
+
+    if (allControls) {
+      await gesture('right')
+      await gesture('left')
+      await toggleMute(true)
+      await toggleMute(false)
+      await gesture('up')
+      await gesture('down')
+      await gesture('left', true)
+      await gesture('right')
+    } else await gesture('left')
+    if (!commands.every((command, index) => command.seq === index + 1)) throw new Error('Duplicate or missing command sequence')
+    console.log(JSON.stringify({result:'PASS', callId,
+      ...(allControls ? {controls:results, muteToggleVerified:true} : {stepSeq:results[0].terminalSeq, ackRttMs:results[0].ackRttMs}),
       packetsReceived:incoming, packetsSent:outgoing, ice}))
   } finally {
     try {

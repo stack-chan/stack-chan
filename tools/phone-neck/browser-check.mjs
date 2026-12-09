@@ -82,8 +82,8 @@ try {
     return id
   }
 
-  async function checkPcCaller(expectedSuccess) {
-    const child = spawn(process.execPath, [fileURLToPath(new URL('./pc-caller.mjs', import.meta.url))], {
+  async function checkPcCaller(expectedSuccess, allControls = false) {
+    const child = spawn(process.execPath, [fileURLToPath(new URL('./pc-caller.mjs', import.meta.url)), ...(allControls ? ['--all-controls'] : [])], {
       windowsHide:true, stdio:['ignore', 'pipe', 'pipe'], env:{
         ...process.env, PHONE_NECK_CALLER_URL:base + '/#token=' + callerToken,
         PHONE_NECK_TEST_AUDIO:'1', PHONE_NECK_PIN_CERT:'',
@@ -106,7 +106,18 @@ try {
       assert.equal(code, expectedSuccess ? 0 : 1, output)
       if (expectedSuccess) assert.match(output, /"result":"PASS"/)
       else assert.match(output, /did not confirm the left step/)
-      assert.deepEqual(await peer('commands.filter(m => m.type === "step").map(m => m.pan)'), [1])
+      if (allControls) {
+        const steps = await peer("commands.filter(m => m.type === 'step').map(m => [m.pan,m.tilt])")
+        assert.deepEqual(steps, [[-1,0],[1,0],[0,1],[0,-1],[-1,0]])
+        const wire = await peer('commands')
+        assert.ok(wire.every((m, i) => m.seq === i + 1 && m.callId === id))
+        assert.ok(wire.some(m => m.type === 'neck' && m.pan === 1 && m.tilt === 0))
+        assert.deepEqual(wire.slice(-2).map(m => m.type), ['stop','step'])
+        const summary = JSON.parse(output.split(/\r?\n/).find(line => line.startsWith('{')))
+        assert.equal(summary.controls.length, 6)
+        assert.equal(summary.muteToggleVerified, true)
+        assert.deepEqual((received.get(id) || []).filter(m => m.event === 'mute').map(m => m.muted), [true,false])
+      } else assert.deepEqual(await peer('commands.filter(m => m.type === "step").map(m => m.pan)'), [1])
       await until('standalone caller hangup', async () => (await device('call')).state === 'idle')
       await peer('peer.getSenders().forEach(sender => sender.track?.stop()); peer.close()')
     } finally {
@@ -115,6 +126,7 @@ try {
   }
   await checkPcCaller(true)
   await checkPcCaller(false)
+  await checkPcCaller(true, true)
   console.log('PASS standalone PC caller: duplex RTP, positive step ACK, nonzero exit for rejected step')
 
   const first = await connect()

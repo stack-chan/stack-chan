@@ -223,18 +223,45 @@ test('a tap waits for fresh feedback beyond the hold watchdog, applies a single 
   assert.equal(f.writes.length, 1)
   assert.ok(Math.abs(f.writes[0].target.rotation.y - (f.rotation.y - (5 * Math.PI) / 180)) < 1e-10)
   assert.equal(f.writes[0].duration, 0.25)
-  assert.deepEqual(f.acks, [
-    [2, false],
-    [1, true],
-  ])
+  assert.deepEqual(f.acks, [[2, false]])
   f.tick(249)
   assert.equal(f.releases(), 0)
   f.tick(1)
   await applied
   assert.equal(f.releases(), 1)
+  assert.deepEqual(f.acks, [
+    [2, false],
+    [1, true],
+  ])
   assert.equal(f.writes.length, 1)
 })
 
+test('a verified pitch tap starts releasing immediately and only acknowledges once the release finishes', async () => {
+  const travel = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  let releasing = false
+  const f = fixture((lease) => {
+    lease.readPitch = () => ({ ok: true, value: (-45 * Math.PI) / 180 })
+    lease.setPitch = () => travel.promise
+    lease.close = () => {
+      releasing = true
+      return release.promise
+    }
+    return { ok: true, value: lease }
+  })
+
+  const moving = tap(f, 1, 0, 1)
+  await settle()
+  f.tick(300)
+  travel.resolve({ ok: true })
+  await settle()
+  assert.equal(releasing, true)
+  assert.deepEqual(f.acks, [])
+
+  release.resolve({ ok: true })
+  await moving
+  assert.deepEqual(f.acks, [[1, true]])
+})
 test('expiry, stop and disconnect prevent a late torque acquisition from dispatching a tap', async () => {
   for (const reason of ['timer', 'late-timer', 'stop', 'close']) {
     const acquired = Promise.withResolvers()

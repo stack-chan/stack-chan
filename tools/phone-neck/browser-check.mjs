@@ -314,7 +314,7 @@ try {
   await sleep(250)
   assert.equal(await peer('holds.length'), releasedHolds)
   await peer('channel.send(' + JSON.stringify(JSON.stringify({ type: 'ack', callId: failed, seq: 1, applied: false, reason: 'write' })) + ')')
-  await until('explicit driver error', () => phone("!document.querySelector('#motion-error').hidden && document.querySelector('#motion-error').textContent.includes('サーボに指令を書き込めませんでした')"))
+  await until('explicit driver error', () => phone("!document.querySelector('#motion-error').hidden && document.querySelector('#motion-error').textContent.includes('サーボが指令を実行したか確認できませんでした')"))
   assert.equal((await device('call')).state, 'answered')
   await phone("document.querySelector('#end').click()")
   await until('hangup following driver error', async () => (await device('call')).state === 'idle')

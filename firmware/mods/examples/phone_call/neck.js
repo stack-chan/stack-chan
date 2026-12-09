@@ -179,15 +179,20 @@ export function createNeck({
       }, stepDeadlineMs)
     }
     moving = apply(seq, pan, tilt, generation, tap)
+    let completed
     try {
-      await moving
-    } finally {
       try {
-        if (tap && oneShot === tap) await stop('step-complete', tap.seq, true)
+        completed = await moving
       } finally {
-        moving = undefined
+        if (tap && oneShot === tap) await stop('step-complete', tap.seq, true)
       }
+    } catch (error) {
+      if (active && completed) ack(seq, false, 'release-unconfirmed')
+      throw error
+    } finally {
+      moving = undefined
     }
+    if (active && completed) ack(seq, true)
   }
   function tickYaw(state) {
     if (yaw !== state) return
@@ -395,17 +400,19 @@ export function createNeck({
     const result = await servoIO
     servoIO = undefined
     log(result.ok ? 'servo-write' : 'servo-error', seq)
-    if (active) ack(seq, result.ok, result.ok ? undefined : 'write')
+    if (active && (!tap || !result.ok)) ack(seq, result.ok, result.ok ? undefined : 'write')
     if (!result.ok && version === generation) await stop('driver')
     if (result.ok && tap && oneShot === tap) {
-      await new Promise((resolve) => {
-        tap.finish = resolve
-        tap.timer = arm(() => {
-          tap.timer = undefined
-          tap.finish = undefined
-          resolve(undefined)
-        }, duration)
-      })
+      const remaining = readPitch ? duration - elapsed(lastStep, now()) : duration
+      if (remaining > 0)
+        await new Promise((resolve) => {
+          tap.finish = resolve
+          tap.timer = arm(() => {
+            tap.timer = undefined
+            tap.finish = undefined
+            resolve(undefined)
+          }, remaining)
+        })
       if (observe && active && oneShot === tap) {
         servoIO = readPose()
         const after = await servoIO
@@ -415,6 +422,7 @@ export function createNeck({
           else log('observation-error', seq, after.error?.code)
         }
       }
+      return oneShot === tap
     }
   }
   return {

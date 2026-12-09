@@ -42,6 +42,7 @@ async function main() {
     if (url.protocol !== 'https:') throw new Error('Certificate pinning requires HTTPS')
     flags.push('--ignore-certificate-errors-spki-list=' + await certificatePin(url, process.env.PHONE_NECK_PIN_CERT))
   }
+  const usbLog = process.env.PHONE_NECK_TEST_USB_LOG
   const fakeAudio = process.env.PHONE_NECK_TEST_AUDIO === '1'
   if (fakeAudio) flags.push('--use-fake-device-for-media-stream')
   const browser = await launchChrome(flags)
@@ -100,6 +101,23 @@ async function main() {
     await page.send('Page.bringToFront')
     await page.send('Emulation.setTouchEmulationEnabled', {enabled:true})
 
+    async function observedMotion(direction, firstSeq, lastSeq) {
+      const label = '[phone-call] '
+      for (const line of (await readFile(usbLog, 'utf8')).split(/\r?\n/)) {
+        if (!line.includes(callId) || !line.includes(label)) continue
+        let event
+        try { event = JSON.parse(line.slice(line.indexOf(label) + label.length)) } catch { continue }
+        if (event.id !== callId || !Number.isSafeInteger(event.seq) || event.seq < firstSeq || event.seq > lastSeq) continue
+        if (direction === 'left' || direction === 'right') {
+          if (event.event === 'yaw-moved') return { seq:event.seq, deviceTicks:event.ticks }
+        } else if (event.event === 'motion-feedback') {
+          const change = event.pitchAfter - event.pitchBefore
+          if (change * (direction === 'up' ? -1 : 1) >= 1)
+            return { seq:event.seq, deviceTicks:event.ticks, pitchChange:change }
+        }
+      }
+    }
+
     async function gesture(direction, hold = false) {
       const start = commands.length, pressCount = presses.length
       const point = await page(`(() => {
@@ -154,8 +172,11 @@ async function main() {
         }
         if (!appliedSeqs.length) throw new Error('No applied setpoint ACK for the gesture')
       } else appliedSeqs.push(terminal.seq)
+      const motion = usbLog && await until(direction + ' movement in the device USB log',
+        () => observedMotion(direction, sent[0].seq, terminal.seq), 2000)
       results.push({direction, gesture:hold || yaw ? 'hold' : 'tap', pressMs, appliedSeqs,
-        terminalSeq:terminal.seq, terminalType:terminal.type, ackRttMs:ack.roundTripMs, maxSetpointGapMs, holdRtp})
+        terminalSeq:terminal.seq, terminalType:terminal.type, ackRttMs:ack.roundTripMs, maxSetpointGapMs, holdRtp,
+        ...(motion && {motion})})
     }
 
     if (allControls) {

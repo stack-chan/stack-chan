@@ -7,15 +7,32 @@ const silenceMs = 300
 const stepDeadlineMs = 2000
 const clamp = (value, low, high) => Math.max(low, Math.min(value, high))
 
-export function createNeck({ callId, motion, now, elapsed, arm, cancel, log, receipt, ack, observe, onFault }) {
+export function createNeck({
+  callId,
+  motion,
+  now,
+  elapsed,
+  arm,
+  cancel,
+  log,
+  receipt,
+  ack,
+  observe,
+  yawFault: notifyYawFault,
+  onFault,
+}) {
   let lastSeq = 0
   let generation = 0
-  let watchdog, renewedAt, lease, moving, releasing, servoIO, lastStep, oneShot
+  let watchdog, renewedAt, lease, moving, releasing, servoIO, lastStep, oneShot, yaw
   let active = true
   let needsRelease = false
   let releasePending = false
   function stop(reason, seq = lastSeq) {
     generation++
+    if (yaw) {
+      if (yaw.timer !== undefined) cancel(yaw.timer)
+      yaw = undefined
+    }
     if (oneShot) {
       if (oneShot.timer !== undefined) cancel(oneShot.timer)
       oneShot.finish?.()
@@ -59,12 +76,13 @@ export function createNeck({ callId, motion, now, elapsed, arm, cancel, log, rec
     if (!active || msg?.callId !== callId || !Number.isSafeInteger(msg.seq)) return
     if (watchdog !== undefined && elapsed(renewedAt, now()) >= silenceMs) expire()
     if (msg.type === 'hold') {
+      if (yaw) return
       if (msg.seq === lastSeq && watchdog !== undefined && !needsRelease) renew()
       return
     }
     if (msg.seq <= lastSeq) return
     const { pan, tilt, seq } = msg
-    if (msg.type === 'stop') {
+    if (msg.type === 'stop' || (msg.type === 'yaw' && msg.velocity === 0)) {
       lastSeq = seq
       needsRelease = false
       const released = stop('release')
@@ -72,6 +90,27 @@ export function createNeck({ callId, motion, now, elapsed, arm, cancel, log, rec
       receipt?.(seq)
       await Promise.all([released, moving])
       if (active) ack(seq, true)
+      return
+    }
+    if (msg.type === 'yaw') {
+      if (!Number.isFinite(msg.velocity) || Math.abs(msg.velocity) > 1) return
+      lastSeq = seq
+      receipt?.(seq)
+      if (needsRelease || (!yaw && (moving || lease || oneShot || releasePending || watchdog !== undefined))) {
+        ack(seq, false, needsRelease ? 'release-required' : 'busy')
+        return
+      }
+      renew()
+      const first = !yaw
+      if (first) yaw = { velocity: 0, seq }
+      if (Math.sign(yaw.velocity) !== Math.sign(msg.velocity)) yaw.intentSeq = seq
+      yaw.seq = seq
+      yaw.velocity = msg.velocity
+      ack(seq, true)
+      if (first) {
+        log('receive', seq, 'yaw')
+        tickYaw(yaw)
+      }
       return
     }
     const discrete = msg.type === 'step'
@@ -89,7 +128,7 @@ export function createNeck({ callId, motion, now, elapsed, arm, cancel, log, rec
       ack(seq, false, 'release-required')
       return
     }
-    if (oneShot || (discrete && (watchdog !== undefined || releasePending))) {
+    if (yaw || oneShot || (discrete && (watchdog !== undefined || releasePending))) {
       ack(seq, false, 'busy')
       return
     }
@@ -116,6 +155,104 @@ export function createNeck({ callId, motion, now, elapsed, arm, cancel, log, rec
         moving = undefined
       }
     }
+  }
+  function tickYaw(state) {
+    if (yaw !== state) return
+    state.timer = arm(() => tickYaw(state), 100)
+    if (moving) return
+    moving = advanceYaw(state)
+      .catch(() => yawFault(state, 'driver'))
+      .finally(() => {
+        moving = undefined
+      })
+  }
+  function yawFault(state, reason) {
+    if (yaw !== state) return
+    needsRelease = true
+    log('yaw-fault', state.seq, reason)
+    stop(reason)?.catch(onFault)
+    notifyYawFault?.(state.seq, reason)
+  }
+  function yawCurrent(state) {
+    if (!active || yaw !== state) return false
+    if (elapsed(renewedAt, now()) >= silenceMs) {
+      expire()
+      return false
+    }
+    return true
+  }
+  async function advanceYaw(state) {
+    if (!yawCurrent(state)) return
+    if (!lease) {
+      const acquired = await motion.acquireTorque()
+      if (!acquired.ok) {
+        yawFault(state, 'torque')
+        return
+      }
+      if (!yawCurrent(state)) {
+        await acquired.value.close()
+        return
+      }
+      lease = acquired.value
+    }
+    if (!lease.writeYawSegment) {
+      yawFault(state, 'unsupported')
+      return
+    }
+    const feedbackStarted = now()
+    servoIO = lease.readRotation()
+    const sample = await servoIO
+    servoIO = undefined
+    if (!yawCurrent(state)) return
+    if (!sample.ok) {
+      yawFault(state, 'feedback')
+      return
+    }
+    const { y, p } = sample.value
+    if (!(y >= -128 * rad && y <= 128 * rad && p >= -85.01 * rad && p <= -4.99 * rad)) {
+      yawFault(state, 'pose')
+      return
+    }
+    if (elapsed(feedbackStarted, now()) >= silenceMs) {
+      yawFault(state, 'stale-feedback')
+      return
+    }
+    const velocity = state.velocity
+    const direction = Math.sign(velocity)
+    const atLimit = 128 * rad - direction * y < 0.4 * rad
+    const time = now()
+    if (state.direction !== direction) {
+      state.origin = y
+      state.motionSeen = false
+      log('yaw-start', state.intentSeq, Math.round((y / rad) * 10) / 10)
+    } else if (!state.motionSeen && (y - state.origin) * direction >= 0.3 * rad) {
+      state.motionSeen = true
+      log('yaw-moved', state.intentSeq, Math.round((y / rad) * 10) / 10)
+    }
+    if (state.direction !== direction || state.anchor === undefined || atLimit) {
+      state.anchor = y
+      state.since = time
+      state.direction = direction
+    } else if (elapsed(state.since, time) >= 1000) {
+      const progress = (y - state.anchor) * direction
+      if (Math.abs(velocity) >= 0.25 && progress < rad) {
+        yawFault(state, 'no-progress')
+        return
+      }
+      log('yaw-feedback', state.seq, Math.round((y / rad) * 10) / 10)
+      state.anchor = y
+      state.since = time
+    }
+    if (atLimit) return
+    const durationMs = Math.min(250, silenceMs - elapsed(renewedAt, now()))
+    if (durationMs <= 0) {
+      expire()
+      return
+    }
+    servoIO = lease.writeYawSegment(velocity, durationMs)
+    const write = await servoIO
+    servoIO = undefined
+    if (!write.ok) yawFault(state, 'write')
   }
   async function apply(seq, pan, tilt, version, tap) {
     function isCurrent() {

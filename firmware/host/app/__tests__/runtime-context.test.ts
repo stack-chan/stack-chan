@@ -206,6 +206,31 @@ test('a torque lease samples the driver and rejects feedback arriving after rele
   await context.lifecycle.close()
 })
 
+test('yaw segments require the owning torque lease and stop reaching the driver after release', async () => {
+  const writes: number[][] = []
+  const context = createContext(undefined, {
+    driver: {
+      setTorque(_enable, done) {
+        done?.()
+      },
+      applyRotation() {},
+      getRotation() {},
+      writeYawSegment(velocity, duration, done) {
+        writes.push([velocity, duration])
+        done()
+      },
+    },
+  })
+  const acquired = await context.motion.acquireTorque()
+  assert.ok(acquired.ok)
+  const lease = acquired.value
+  assert.ok((await lease.writeYawSegment(-1, 180)).ok)
+  await lease.close()
+  expectError(await lease.writeYawSegment(1, 250), 'context-closed')
+  assert.deepEqual(writes, [[-1, 180]])
+  await context.lifecycle.close()
+})
+
 test('torque leases share motion ownership and close idempotently', async () => {
   const { context, torque, rotations } = createMotionContext()
   const [acquired, busy] = await Promise.all([context.motion.acquireTorque(), context.motion.acquireTorque()])

@@ -660,18 +660,17 @@ class SCServo {
       callback?.(new Error(COMMAND_BUSY_ERROR))
       return
     }
+    const parameters = [pan.id, ...panValues]
+    if (tiltValues.length) parameters.push(tilt.id, ...tiltValues)
     const bytes = Uint8Array.of(
       255,
       255,
       BROADCAST_ID,
-      6 + 2 * panValues.length,
+      4 + parameters.length,
       0x83,
       address,
       panValues.length,
-      pan.id,
-      ...panValues,
-      tilt.id,
-      ...tiltValues,
+      ...parameters,
       0,
     )
     bytes[bytes.length - 1] = checksum(bytes, bytes.length - 1)
@@ -686,6 +685,16 @@ class SCServo {
       packetHandler.format = format
     }
     Timer.set(() => callback?.(), 1)
+  }
+
+  static setYawSegment(
+    pan: SCServo,
+    tilt: SCServo,
+    position: number,
+    durationMs: number,
+    callback: CompletionCallback,
+  ): void {
+    SCServo.#writePair(pan, tilt, ADDRESS.GOAL_POSITION, [...le(position), ...le(durationMs)], [], callback)
   }
 
   static setPairPosition(

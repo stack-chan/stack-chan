@@ -735,7 +735,20 @@ export class StackchanRuntimeContext implements StackchanContext {
         context.#torqueAcquisitions.add(release)
         context.#motionController.withTemporaryTorque(
           (setPose, finish, assertCurrent) => {
+            const driver = context.#motionController.driver
             lease = {
+              writeYawSegment:
+                driver.writeYawSegment &&
+                (async (velocity, durationMs) => {
+                  if (closing || context.#closed) return contextClosed()
+                  return fromPromise(
+                    waitForCompletion((done) => {
+                      assertCurrent()
+                      driver.writeYawSegment(velocity, durationMs, done)
+                    }),
+                    motionError,
+                  )
+                }),
               async readRotation() {
                 if (closing || context.#closed) return contextClosed()
                 try {

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createNeck } from './neck.js'
 
-function fixture(acquire, receipt, observe) {
+function fixture(acquire, receipt, observe, yawFault) {
   const writes = [],
     acks = [],
     timers = new Map()
@@ -36,6 +36,7 @@ function fixture(acquire, receipt, observe) {
     log() {},
     receipt,
     observe,
+    yawFault,
     ack: (seq, applied) => acks.push([seq, applied]),
   })
   return {
@@ -306,4 +307,145 @@ test('a tap reports sampled encoder angles even when they differ from the target
   assert.equal(after.y, before.y)
   assert.notEqual(after.y, target.y)
   assert.equal(f.releases(), 1)
+})
+
+const yaw = (f, seq, velocity, callId = 'new') => f.neck.receive({ type: 'yaw', seq, velocity, callId })
+
+test('yaw cadence samples fresh feedback and applies only the latest intent with no queued writes', async () => {
+  const feedback = Promise.withResolvers()
+  const sent = []
+  let reads = 0
+  const f = fixture((lease) => {
+    lease.readRotation = () => (++reads === 1 ? feedback.promise : { ok: true, value: f.rotation })
+    lease.writeYawSegment = (v) => {
+      sent.push(v)
+      return { ok: true }
+    }
+    return { ok: true, value: lease }
+  })
+  await yaw(f, 1, 2)
+  await yaw(f, 1, NaN)
+  await yaw(f, 1, -1, 'old')
+  await yaw(f, 1, 1)
+  await settle()
+  f.tick(100)
+  await yaw(f, 2, -1)
+  await yaw(f, 1, 1)
+  f.tick(100)
+  assert.equal(reads, 1)
+  feedback.resolve({ ok: true, value: f.rotation })
+  await settle()
+  assert.deepEqual(sent, [-1])
+  assert.deepEqual(f.acks, [
+    [1, true],
+    [2, true],
+  ])
+  f.tick(100)
+  await settle()
+  assert.deepEqual(sent, [-1, -1])
+  await yaw(f, 3, 0)
+  f.tick(300)
+  assert.deepEqual(sent, [-1, -1])
+  assert.equal(f.releases(), 1)
+})
+
+test('expiry, stop and disconnect discard in-flight velocity before any motor write', async () => {
+  for (const why of ['stop', 'close', 'expiry']) {
+    const pending = Promise.withResolvers()
+    const moves = []
+    const f = fixture((lease) => {
+      lease.readRotation = () => pending.promise
+      lease.writeYawSegment = (v) => {
+        moves.push(v)
+        return { ok: true }
+      }
+      return { ok: true, value: lease }
+    })
+    await yaw(f, 1, 1)
+    await settle()
+    let ending
+    if (why === 'stop') ending = f.neck.receive({ type: 'stop', callId: 'new', seq: 2 })
+    if (why === 'close') ending = f.neck.close()
+    if (why === 'expiry') {
+      f.elapseWithoutTimers(301)
+      await f.neck.receive({ type: 'hold', callId: 'new', seq: 1 })
+    }
+    pending.resolve({ ok: true, value: f.rotation })
+    await ending
+    await settle()
+    assert.deepEqual(moves, [])
+    assert.equal(f.releases(), 1)
+    if (why === 'expiry') {
+      await yaw(f, 3, 1)
+      assert.deepEqual(f.acks.at(-1), [3, false])
+    }
+  }
+})
+
+test('yaw at model limit issues no motor write; read failure releases ownership and rejects renewals', async () => {
+  let reads = 0
+  const writes = []
+  const f = fixture((lease) => {
+    lease.readRotation = () =>
+      ++reads === 1 ? { ok: true, value: { ...f.rotation, y: (128 * Math.PI) / 180 } } : { ok: false }
+    lease.writeYawSegment = (v) => {
+      writes.push(v)
+      return { ok: true }
+    }
+    return { ok: true, value: lease }
+  })
+  await yaw(f, 1, 1)
+  await settle()
+  f.tick(100)
+  await settle()
+  await yaw(f, 2, 1)
+  assert.deepEqual(writes, [])
+  assert.deepEqual(f.acks, [
+    [1, true],
+    [2, false],
+  ])
+  assert.equal(f.releases(), 1)
+})
+
+test('an in-flight velocity segment never extends past the last valid command expiry', async () => {
+  const sent = []
+  const feedback = Promise.withResolvers()
+  const f = fixture((lease) => {
+    lease.readRotation = () => feedback.promise
+    lease.writeYawSegment = (velocity, ms) => {
+      sent.push([velocity, ms])
+      return { ok: true }
+    }
+    return { ok: true, value: lease }
+  })
+  await yaw(f, 1, 0.75)
+  await settle()
+  f.elapseWithoutTimers(220)
+  feedback.resolve({ ok: true, value: f.rotation })
+  await settle()
+  assert.deepEqual(sent, [[0.75, 80]])
+  await f.neck.close()
+})
+
+test('a stalled yaw notifies the caller even after accepting velocity setpoints and releases torque once', async () => {
+  const faults = []
+  const f = fixture(
+    (lease) => {
+      lease.writeYawSegment = () => ({ ok: true })
+      return { ok: true, value: lease }
+    },
+    undefined,
+    undefined,
+    (seq, reason) => faults.push([seq, reason]),
+  )
+  for (let seq = 1; seq <= 11; seq++) {
+    await yaw(f, seq, -1)
+    await settle()
+    f.tick(100)
+    await settle()
+  }
+  assert.equal(faults.length, 1)
+  assert.equal(faults[0][1], 'no-progress')
+  assert.equal(f.releases(), 1)
+  assert.deepEqual(f.acks.at(-1), [11, false])
 })

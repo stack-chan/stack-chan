@@ -15,6 +15,7 @@ export type { MotionControllerPose }
 type WriteMotionPose = (pose: Pose, time: MotionDurationSeconds | undefined, callback: MotionCompletion) => void
 
 export type MotionDriver = {
+  writeYawSegment?: (velocity: number, durationMs: number, callback: MotionCompletion) => void
   applyRotation: (ori: RotationType, time?: MotionDurationSeconds, callback?: MotionCompletion) => void
   getRotation: (callback: MotionResultCallback<Maybe<RotationType>>) => void
   setTorque: (torque: boolean, callback?: MotionCompletion) => void

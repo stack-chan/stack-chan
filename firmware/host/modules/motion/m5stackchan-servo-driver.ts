@@ -17,6 +17,7 @@ import {
 import SCServo from 'protocols/scservo'
 import { type PY32IOExpander, tryGetSharedPY32IOExpander } from 'py32-io-expander'
 import type { Maybe, Rotation } from 'stackchan-util'
+import Time from 'time'
 
 type M5StackChanServoDriverProps = Partial<{
   panId: number
@@ -38,6 +39,9 @@ type M5StackChanServoDriverProps = Partial<{
 
 export class M5StackChanServoDriver {
   #verified?: typeof import('./phone-call/verified-motion').setVerifiedPosition
+  writeYawSegment?: (velocity: number, durationMs: number, done: MotionCompletion) => void
+  #feedbackAt?: number
+  #feedbackYawRaw: number
   #pan: SCServo
   #tilt: SCServo
   #config: M5StackChanServoConfig
@@ -82,6 +86,32 @@ export class M5StackChanServoDriver {
       awaitWriteResponse: true,
       guardedReads,
     })
+    if (guardedReads)
+      this.writeYawSegment = (velocity, durationMs, done) => {
+        const at = this.#feedbackAt
+        this.#feedbackAt = undefined
+        if (
+          !Number.isFinite(velocity) ||
+          Math.abs(velocity) > 1 ||
+          !Number.isInteger(durationMs) ||
+          durationMs < 1 ||
+          durationMs > 250 ||
+          at === undefined ||
+          Time.delta(at, Time.ticks) >= 300
+        ) {
+          done(new Error('Invalid or expired yaw segment'))
+          return
+        }
+        const axis = this.#config.yaw
+        const low = angleToRawPosition(axis.angleLimit.min, axis)
+        const high = angleToRawPosition(axis.angleLimit.max, axis)
+        const range = angleToRawPosition(50, axis) - angleToRawPosition(0, axis)
+        const target = Math.max(
+          low,
+          Math.min(high, this.#feedbackYawRaw + Math.trunc((velocity * range * durationMs) / 250)),
+        )
+        SCServo.setYawSegment(this.#pan, this.#tilt, target, durationMs, done)
+      }
     if (param.servoPower?.type !== 'none') {
       this.#servoPower = new PY32ServoPower(param.servoPower?.pin ?? 0, param.servoPower?.address)
     }
@@ -148,6 +178,8 @@ export class M5StackChanServoDriver {
   }
 
   getRotation(callback: MotionResultCallback<Maybe<Rotation>>): void {
+    const started = this.#verified ? Time.ticks : undefined
+    this.#feedbackAt = undefined
     this.#pan.readRawPosition((panStatus) => {
       if (panStatus.success === false) {
         this.#returnRotationError(callback, panStatus.reason)
@@ -169,6 +201,8 @@ export class M5StackChanServoDriver {
             return
           }
         }
+        this.#feedbackAt = started
+        this.#feedbackYawRaw = panStatus.value.position
         const yawAngle = rawPositionToAngle(panStatus.value.position, this.#config.yaw)
         const pitchAngle = rawPositionToAngle(tiltStatus.value.position, this.#config.pitch)
         this.#rotation.y = yawAngle / RAD_TO_01_DEGREE

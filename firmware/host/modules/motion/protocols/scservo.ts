@@ -606,11 +606,12 @@ class SCServo {
   #readRegister(
     address: Address,
     length: number,
-    done: (values: Uint8Array) => void,
+    done: (values: Uint8Array, issuedAt: number) => void,
     fail: ErrorCallback,
     initialDelay = 2,
   ): void {
     const started = Time.ticks
+    let issuedAt = started
     guardedServoRead({
       initialDelay,
       elapsed: () => Time.delta(started, Time.ticks),
@@ -620,6 +621,7 @@ class SCServo {
           failure(new Error(COMMAND_BUSY_ERROR))
           return
         }
+        issuedAt = Time.ticks
         this.#dispatchCommand(
           COMMAND.READ,
           address,
@@ -635,7 +637,7 @@ class SCServo {
       retryable: (error) => error instanceof CommandTimeoutError,
       done: (value, attempts) => {
         if (attempts > 1) trace(`[scservo] recovered read id=${this.#id} address=${address} attempts=${attempts}\n`)
-        done(value)
+        done(value, issuedAt)
       },
       fail,
     })
@@ -753,12 +755,12 @@ class SCServo {
     )
   }
 
-  readRawPosition(callback: ResultCallback<{ position: number }>): void {
+  readRawPosition(callback: ResultCallback<{ position: number; issuedAt?: number }>): void {
     if (this.#guarded) {
       this.#readRegister(
         ADDRESS.PRESENT_POSITION,
         2,
-        (values) => callback({ success: true, value: { position: el(values[0], values[1]) } }),
+        (values, issuedAt) => callback({ success: true, value: { position: el(values[0], values[1]), issuedAt } }),
         (error) => callback(failureFromError(error)),
       )
       return

@@ -396,14 +396,13 @@ test('yaw at model limit issues no motor write; read failure releases ownership 
   })
   await yaw(f, 1, 1)
   await settle()
-  f.tick(100)
-  await settle()
-  await yaw(f, 2, 1)
+  for (let seq = 2; seq <= 13; seq++) {
+    f.tick(100)
+    await settle()
+    await yaw(f, seq, 1)
+  }
   assert.deepEqual(writes, [])
-  assert.deepEqual(f.acks, [
-    [1, true],
-    [2, false],
-  ])
+  assert.deepEqual(f.acks.at(-1), [13, false])
   assert.equal(f.releases(), 1)
 })
 
@@ -448,4 +447,48 @@ test('a stalled yaw notifies the caller even after accepting velocity setpoints 
   assert.equal(faults[0][1], 'no-progress')
   assert.equal(f.releases(), 1)
   assert.deepEqual(f.acks.at(-1), [11, false])
+})
+
+test('ongoing fresh yaw input survives a blocked initial pose read and uses fresh yaw-only feedback next', async () => {
+  const initial = Promise.withResolvers(),
+    writes = [],
+    faults = []
+  let pairReads = 0,
+    yawReads = 0
+  const f = fixture(
+    (lease) => {
+      lease.readRotation = () => {
+        pairReads++
+        return initial.promise
+      }
+      lease.readYaw = () => {
+        yawReads++
+        return { ok: true, value: -0.5 }
+      }
+      lease.writeYawSegment = (v, ms) => {
+        writes.push([v, ms])
+        return { ok: true }
+      }
+      return { ok: true, value: lease }
+    },
+    undefined,
+    undefined,
+    (_seq, why) => faults.push(why),
+  )
+  await yaw(f, 1, 1)
+  await settle()
+  for (let s = 2; s <= 5; s++) {
+    f.tick(100)
+    await yaw(f, s, -1)
+  }
+  initial.resolve({ ok: true, value: f.rotation })
+  await settle()
+  assert.deepEqual(writes, [])
+  f.tick(100)
+  await settle()
+  assert.equal(pairReads, 1)
+  assert.equal(yawReads, 1)
+  assert.deepEqual(writes, [[-1, 200]])
+  assert.deepEqual(faults, [])
+  await f.neck.close()
 })

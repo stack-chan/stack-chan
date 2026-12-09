@@ -200,21 +200,28 @@ export function createNeck({
       return
     }
     const feedbackStarted = now()
-    servoIO = lease.readRotation()
+    const yawOnly = !!(state.checkedPose && lease.readYaw)
+    servoIO = yawOnly ? lease.readYaw() : lease.readRotation()
     const sample = await servoIO
     servoIO = undefined
     if (!yawCurrent(state)) return
-    if (!sample.ok) {
-      yawFault(state, 'feedback')
+    if (sample.ok && !yawOnly) {
+      const { p, y } = sample.value
+      if (!(y >= -128 * rad && y <= 128 * rad && p >= -85.01 * rad && p <= -4.99 * rad)) {
+        yawFault(state, 'pose')
+        return
+      }
+      state.checkedPose = true
+    }
+    if (!sample.ok || elapsed(feedbackStarted, now()) >= silenceMs) {
+      state.missingSince ??= feedbackStarted
+      if (elapsed(state.missingSince, now()) >= 1000) yawFault(state, 'feedback')
       return
     }
-    const { y, p } = sample.value
-    if (!(y >= -128 * rad && y <= 128 * rad && p >= -85.01 * rad && p <= -4.99 * rad)) {
+    state.missingSince = undefined
+    const y = yawOnly ? sample.value : sample.value.y
+    if (!(y >= -128 * rad && y <= 128 * rad)) {
       yawFault(state, 'pose')
-      return
-    }
-    if (elapsed(feedbackStarted, now()) >= silenceMs) {
-      yawFault(state, 'stale-feedback')
       return
     }
     const velocity = state.velocity

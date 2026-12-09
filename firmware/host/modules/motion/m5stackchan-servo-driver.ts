@@ -39,6 +39,7 @@ type M5StackChanServoDriverProps = Partial<{
 
 export class M5StackChanServoDriver {
   #verified?: typeof import('./phone-call/verified-motion').setVerifiedPosition
+  readYaw?: (done: MotionResultCallback<Maybe<number>>) => void
   writeYawSegment?: (velocity: number, durationMs: number, done: MotionCompletion) => void
   #feedbackAt?: number
   #feedbackYawRaw: number
@@ -86,6 +87,29 @@ export class M5StackChanServoDriver {
       awaitWriteResponse: true,
       guardedReads,
     })
+    if (guardedReads)
+      this.readYaw = (done) => {
+        this.#feedbackAt = undefined
+        this.#pan.readRawPosition((sample) => {
+          if (sample.success === false) {
+            done(sample)
+            return
+          }
+          const axis = this.#config.yaw
+          const { position, issuedAt } = sample.value
+          if (
+            position < angleToRawPosition(axis.angleLimit.min, axis) ||
+            position > angleToRawPosition(axis.angleLimit.max, axis)
+          ) {
+            done({ success: false, reason: 'Encoder outside configured travel' })
+            return
+          }
+          this.#feedbackAt = issuedAt
+          this.#feedbackYawRaw = position
+          this.#rotation.y = rawPositionToAngle(position, axis) / RAD_TO_01_DEGREE
+          done({ success: true, value: this.#rotation.y })
+        })
+      }
     if (guardedReads)
       this.writeYawSegment = (velocity, durationMs, done) => {
         const at = this.#feedbackAt
@@ -178,7 +202,6 @@ export class M5StackChanServoDriver {
   }
 
   getRotation(callback: MotionResultCallback<Maybe<Rotation>>): void {
-    const started = this.#verified ? Time.ticks : undefined
     this.#feedbackAt = undefined
     this.#pan.readRawPosition((panStatus) => {
       if (panStatus.success === false) {
@@ -201,7 +224,7 @@ export class M5StackChanServoDriver {
             return
           }
         }
-        this.#feedbackAt = started
+        this.#feedbackAt = panStatus.value.issuedAt
         this.#feedbackYawRaw = panStatus.value.position
         const yawAngle = rawPositionToAngle(panStatus.value.position, this.#config.yaw)
         const pitchAngle = rawPositionToAngle(tiltStatus.value.position, this.#config.pitch)

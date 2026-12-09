@@ -737,6 +737,20 @@ export class StackchanRuntimeContext implements StackchanContext {
           (setPose, finish, assertCurrent) => {
             const driver = context.#motionController.driver
             lease = {
+              readYaw:
+                driver.readYaw &&
+                (async () => {
+                  if (closing || context.#closed) return contextClosed()
+                  try {
+                    assertCurrent()
+                    const sample = await new Promise<Maybe<number>>((resolve) => driver.readYaw(resolve))
+                    if (closing || context.#closed) return contextClosed()
+                    assertCurrent()
+                    return fromMaybe(sample, motionError)
+                  } catch (cause) {
+                    return err(motionError(cause))
+                  }
+                }),
               writeYawSegment:
                 driver.writeYawSegment &&
                 (async (velocity, durationMs) => {

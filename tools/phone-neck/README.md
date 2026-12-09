@@ -2,6 +2,45 @@
 
 基点は `origin/develop` の `3ef8b7ed1f7fc4a0d5b668e4545e468d83d99f8f`。試験ごとに `git rev-parse HEAD`、Hostバイナリと設定済みMODのSHA-256、対象機種、ブラウザの版、回線を記録する。過去の人対人PoCのソースと実機ログは [prior-art.md](./prior-art.md) にある。
 
+## 最終版の実機試験（同一LAN）
+
+実機に書き込んだソースは `1bc8d225`、CoreS3用HostのSHA-256は `4c098bf23bbf3abe0b62817d7150e8ec609f5ee1577e227610e5a73b93263581`。音声にはOpus、操縦にはDataChannelを使用した。首の1回の目標はタップで5度・250ms、長押し中の各区間は4度・200ms。実際の変位は本体のエンコーダーで確かめた。試験はPCのChromeから行い、CoreS3の口パク・マイク・スピーカーを有効にした。PCの入力は模擬マイクで、PCのスピーカーは消音した。
+
+| 同一LANの通話 | 初めて双方向RTPを観測 | 首の操作結果 | 音声の観測 |
+| --- | --- | --- | --- |
+| `44bd681d` | 発信から8.024秒 | 右3.7°、左3.7°、上4.1°、下5.0°。左を1.8秒長押しして9.4°移動し、離して停止。その後の右タップにも成功 | host/host、約28秒でRTP損失0、本体の再生アンダーラン0、Chrome補間1194サンプル |
+| `ac4b7232` | 発信から7.984秒 | 上下左右の順で再試験。右を1.9秒長押しして3区間移動し、その後の左タップにも成功 | host/host、約28秒でRTP損失0、本体の再生アンダーラン1、Chrome補間1173サンプル |
+
+両通話とも、5回のタップ、長押し中の3区間、停止の9指令すべてに本体の成功応答が返った。ミュートと解除ではPCの送信トラックの状態が切り替わった。2通話のタップ計10回で、PCが送信してから本体の受信をUSBで観測するまで33–474ms、目標の角度を検査して書き込みを開始するまで141–692ms、指令方向への1度以上の変位を初めて観測するまで422–1015ms。送信とUSB取得は同じPCの時計で比較した。最後の値には角度を読む間隔とUSBログ取得の時間が入る。人が聞いた音切れとエコーはこの試験では評価していない。モバイル回線とTURNも未試験。
+
+同じHostでリポジトリの `node tools/phone-neck/pc-caller.mjs --all-controls` を実行した通話 `0c3de3a0` も成功した。1.8秒の長押しの間にPCのRTPは送受信とも51パケット増え、3区間が適用された。停止の往復は603ms、本体の再生アンダーラン・入力オーバーランはともに0。
+
+長押し中にPCのChromeを強制終了した最終版の試験では、本体の自動停止を295ms後、両軸のトルク無効を555ms後にUSBで確認した。CoreS3を再起動せずに発信し直し、前の通話IDと連番1001を送った3秒間に指令処理・応答は発生しなかった。現在の通話IDと連番1への応答は成功で、水平角が−20.9°から−24.6°に変わった。
+
+試験後に通常の手動応答MOD（SHA-256 `c0c52b315ef61908b9079ed733da1fae345e3ac0dd37fc90edc96dd3f171dfed`）を書き戻し、実機と照合した。通常版に発信した着信は8.08秒待っても応答されず、着信音が鳴り、SDP offerは送信されなかった。発信側から取り消した後、本体が着信待ちに戻った。USB・WebRTC統計とPC試験ログは試験PCの `%LOCALAPPDATA%/StackChanPhoneNeck/20261209` に保存した（`phone-new-usb.log`、`server.stdout.txt`、`pc-tracked-final.out`、`manual-final-gate.out`）。
+
+## 12月9日の比較試験
+
+使用コミットは `114c9319`（`demo/phone-neck`）、ブラウザ版は `2026120904`。同一LANの実機試験で、CoreS3は通常のマイク・スピーカーと口パクを有効にし、PCのChromeから模擬マイクで発信した。専用Host `host/app/manifest_phone_call.json` はLive用のメモリ・描画設定を使い、公開モーションAPIからパン・チルトの絶対目標を1回の同期書き込みで送り、チェックサム付きのサーボ応答とエンコーダーで結果を確かめる。音声はOpus、操縦はWebRTC DataChannel。既存のAIサービスへの接続は不要。
+
+| 同じ通話中の操作 | エンコーダーの変化 | 結果 |
+| --- | --- | --- |
+| 右タップ | 水平 −26.8° → −30.6° | 3.8°、成功応答 |
+| 左タップ | 水平 −30.6° → −26.2° | 4.4°、成功応答 |
+| 上タップ | 上下 −25.6° → −29.6° | 4.0°、成功応答 |
+| 下タップ | 上下 −29.3° → −23.7° | 5.6°、成功応答 |
+| 左を1.8秒長押し | 水平 −26.2° → −23.7° | 2件適用。離した後、保留中の次の指令を取り消した |
+| もう一度右タップ | 水平 −24.0° → −27.8° | 3.8°、成功応答 |
+
+通話IDは `e156dd55-7ccf-49ec-9539-04da250c51b6`。初めて双方向RTPを観測したのは発信から6.60秒後。5回のタップではPCの送信から本体の受信ログをUSBで取得するまで36–462ms、正しい方向の変位を最初に観測するまで約517–876ms、操作結果がPCへ戻るまで541–1175msだった。同じPCの時計で送信とUSBログ取得を比較した値で、サーボが実際に動き始めた瞬間はエンコーダーの観測間隔内にある。長押しを離して停止応答が返るまで394ms。本体の停止受信から両軸のトルク無効を読み戻すまで約333msだった。
+
+選択されたICE候補はhost/host。約28秒間にChromeの受信RTPは44→1442、送信は45→1445に増え、累計損失は1パケット。Chromeの補間サンプルは514→7486。本体の再生アンダーランと入力オーバーランはいずれも0。ミュートと解除でPC側の送信トラックが切り替わった。スマホでの聞き取りと口パクは以前のLAN試験で操作者が確認した。修正版での人同士の聞き取り、エコー、モバイル回線とTURNは未測定。
+
+別の通話では長押し中にPCのChromeプロセスを強制終了した。最後の指令が本体で受理されたのはPC終了の56ms後、自動停止のUSB記録は390ms後、両軸のトルク無効を読み戻したのは438ms後だった。通話自体の終了は9.21秒後。同じ本体を再起動せず再接続し、古い通話IDの指令を再送した3秒間には本体の指令処理・サーボ動作・応答は記録されなかった。新しい通話IDの指令には成功応答が返り、水平角は−24.6°から−28.4°に変わった。
+
+同じ構成の繰り返し試験では、3回目のタップでトルク有効化の読み戻しに2回失敗し、停止した。別の長押し試験では2度の目標に対する実測変位が0.6度にとどまった。これらの試行は成功件数に含めていない。
+
+首が動かなかった通話でも、スマホの指令はDataChannelで本体まで届いていた。実機USBでサーボ応答の欠落とチェックサム不一致を確認した。口パク停止、スピーカー消音、PCMA、自動応答後のJS優先度引き上げだけでは解消しなかった。実機の発信用・端末用HTTPS APIへ未登録トークンで要求した試験はいずれもHTTP 401だった。
 ## 用意するもの
 
 M5StackChan CoreS3（標準の本体内蔵ドライバー）、USBログを取るPC、マイクを使えるスマホ、両側の聞き取りを確認する二人を用意する。最初は同一LANを使う。本体のWi-Fi設定を済ませ、両端から同じ名前でアクセスできるPCにHTTPSサーバーを置く。証明書はその名前を含み、スマホが信頼するものを使う。秘密鍵はPCだけに置く。
@@ -30,7 +69,7 @@ M5StackChan CoreS3（標準の本体内蔵ドライバー）、USBログを取�
    node tools/phone-neck/server.mjs
    ```
 
-3. Moddable SDK 10.1.1とESP-IDF 6.1のビルド環境を有効にし、別のシェルで `firmware/` に移動する。初回はリポジトリの `npm run setup:xsl` を適用する。ビルドのみなら `npm run build` と `npm run mod:build -- mods/examples/phone_call/manifest.local.json` を実行する。対象のUSB機を確認して書き込むときは `npm run deploy`、次に `npm run mod -- mods/examples/phone_call/manifest.local.json` を使う。
+3. Moddable SDK 10.1.1とESP-IDF 6.1のビルド環境を有効にし、別のシェルで `firmware/` に移動する。初回はリポジトリの `npm run setup:xsl` を適用する。ビルドのみなら `npm run build -- --manifest host/app/manifest_phone_call.json` と `npm run mod:build -- mods/examples/phone_call/manifest.local.json` を実行する。対象のUSB機を確認して書き込むときは `npm run deploy -- --manifest host/app/manifest_phone_call.json`、次に `npm run mod -- mods/examples/phone_call/manifest.local.json` を使う。
 4. スマホで `https://<証明書のホスト名>:8443/#token=<利用者トークン>` を開く。リンクを持つ人がこの本体に発信できる。スマホで「通話」を押し、本体に着信が表示されたまま一度待つ。この間は音声offerが届かず、本体マイクの音も届かないことを記録する。本体の着信音を確認し、頭を短くタップするか本体のメニューで「応答」を押す。着信表示と着信音が止まることを確認する。
 5. 双方で相手の選んだ短い言葉を復唱する。スマホから話すと本体の口が動き、間を空けると閉じることを確認する。次に二人が同時に数字を読み、スマホで右を短く1回タップして首の動きと通話の継続を確認する。続いて上下左右を順番に長押しし、指を離した後に動きが止まることを確認する。各側で聞こえた言葉、声の欠落、エコー、動いた方向を記録する。スマホのミュート中と解除後も同じ手順で試す。本体側の声はミュート中もスマホに届くことを確認する。
 
@@ -59,7 +98,7 @@ M5StackChan CoreS3（標準の本体内蔵ドライバー）、USBログを取�
 リポジトリのルートで実行する。ブラウザ試験にはNode 24とChrome、ChromiumまたはEdgeが必要。ブラウザを自動検出できない場合は `CHROME_PATH` を設定する。
 
 ```sh
-node --test tools/phone-neck/server.test.mjs firmware/mods/examples/phone_call/mod.test.mjs firmware/mods/examples/phone_call/neck.test.mjs
+node --test tools/phone-neck/server.test.mjs firmware/mods/examples/phone_call/mod.test.mjs firmware/mods/examples/phone_call/bench-answer.test.mjs firmware/mods/examples/phone_call/neck.test.mjs
 node tools/phone-neck/browser-check.mjs
 ```
 
@@ -121,3 +160,21 @@ COM6に修正版MODを書き込み、実機の読み戻し照合に成功した�
 操作者がスマホの声に合わせた口パクを確認した。左を47ms、右を160ms押した。DataChannelは開いており、本体は左右とも移動指令を受領した。左の受領は送信から534ms後、右は1012ms後にスマホへ届いた。どちらも指を離した時の停止指令が先に処理され、移動の結果は `superseded` だった。右を離した際の停止指令は受領が1173ms後、完了が2704ms後に届いた。画面は受領前の1065msでタイムアウトを表示した。これらはスマホで測った往復時間で、機体での片道受理時間や首の動き始めを示さない。
 
 修正版は250ms未満のタップで1回だけ最大5度を250msかけて動かす。長押しは離した時に停止する。同じCoreS3で通話を起動せずに右タップ相当の指令を与えると、エンコーダーの水平角は−5.0度から−9.3度に変わり、上下角は変わらなかった。本体の受信から受領通知まで1ms、サーボ書き込み成功まで386ms、ACK送出まで388ms、自動トルク解放開始まで642ms。首が動き始めた時刻とスマホ通話中の変位はこの試験では測っていない。
+
+### PCから実機へ発信して自動応答したLAN試験
+
+12月9日09:17、コミット `e853974b` の通話MODに実機試験用の応答処理を加えてCOM6へ書き込んだ。試験版は起動から120秒以内の最初の着信に限り、着信音開始から1.5秒後に頭タップと同じ応答処理を呼ぶ。PCのChromeは模擬マイクで発信し、操作画面から右90ms、左750ms、ミュート、終了を順に入力した。再試験用スクリプトは試験PCの `%LOCALAPPDATA%/StackChanPhoneNeck/20261209` にある。`install-auto.ps1 -Mode phone` で試験版を書き込み、起動後に別の端末で `node pc-real.mjs` を実行する。試験後はUSBモニターを閉じて `install-test-mod.ps1 -Mode phone` で手動応答版に戻す。
+
+本体USBで着信音、自動応答、SDP確定、口の開き、ping、右タップ指令の順に観測した。ICEはhost/host。右指令の受領通知がPCへ戻るまで約1.57秒かかり、画面は約1.02秒で首操作を停止した。サーボはトルク取得中にID 2のアドレス40への書き込みがタイムアウトし、位置書き込みに達しなかった。左操作は無効化済みで未試験。画面の通話状態は維持され、ミュートの表示切替と終話を確認した。模擬マイクなので人の聞き取りやエコーは評価していない。
+
+自動応答を含めて再試験するには、資格情報を含む `manifest.local.json` を用意し、`firmware/` で `npm run mod -- mods/examples/phone_call/bench/manifest.json` を実行する。PCから起動後120秒以内に発信する。試験後は `npm run mod -- mods/examples/phone_call/manifest.local.json` で本体操作による応答に戻す。PCのリポジトリルートから `tools/phone-neck/pc-caller.mjs` を実行する。次の例はPCのChromeで模擬音声を使う。接続先と資格情報はPC内のファイルから読み込む。
+
+```powershell
+$trial = Join-Path $env:LOCALAPPDATA 'StackChanPhoneNeck/20261209'
+$env:PHONE_NECK_CALLER_URL = (Get-Content "$trial/caller-url.txt" -Raw).Trim()
+$env:PHONE_NECK_PIN_CERT = "$trial/lan-server.pem"
+$env:PHONE_NECK_TEST_AUDIO = '1'
+node tools/phone-neck/pc-caller.mjs --all-controls
+```
+
+PC試験（`c266c987`）は双方向RTPの増加、上下左右タップ、長押しと停止、ミュートと解除を検査する。成功判定には同じ通話・連番の端末ACKを使う。首の変位は別途、実機の角度センサーで確認する。

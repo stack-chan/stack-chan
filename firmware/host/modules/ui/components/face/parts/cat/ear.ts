@@ -1,7 +1,7 @@
 import { Outline } from 'commodetto/outline'
 import type { FaceSkinPalette } from 'face-skin'
 import { DEFAULT_FACE_PRIMARY_COLOR, Emotion, type FaceEyeKey, type FaceState, toPiuColorNumber } from 'face-state'
-import { getFillStrokeSkin, rememberCachedValue } from 'parts/shape-utils'
+import { getStrokeSkin, rememberCachedValue } from 'parts/shape-utils'
 import type { Skin as PiuSkin } from 'piu/MC'
 import type { Shape as PiuShape } from 'piu/shape'
 import { defineShapeTemplate } from 'template'
@@ -10,8 +10,10 @@ export type CatEarOptions = {
   cx: number
   cy: number
   side: FaceEyeKey
-  width?: number
+  halfWidth?: number
   height?: number
+  lean?: number
+  stroke?: number
   canvasWidth?: number
   canvasHeight?: number
 }
@@ -26,52 +28,61 @@ type PositionedShape = Omit<PiuShape, 'fillOutline' | 'strokeOutline'> & {
 let catEarOutlineCache: Map<string, Outline> | null = null
 
 function earDroop(emotion: FaceState['emotion']): number {
-  if (emotion === Emotion.ANGRY) return 0.4
-  if (emotion === Emotion.SAD || emotion === Emotion.SLEEPY) return 0.3
+  if (emotion === Emotion.ANGRY) return 0.3
+  if (emotion === Emotion.SAD) return 0.45
+  if (emotion === Emotion.SLEEPY) return 0.5
   return 0
 }
 
-function getCatEarFillOutline(
+function getCatEarStrokeOutline(
   cx: number,
   cy: number,
-  direction: number,
-  width: number,
+  lean: number,
+  halfWidth: number,
   height: number,
+  stroke: number,
   emotion: FaceState['emotion'],
 ): Outline {
   if (!catEarOutlineCache) catEarOutlineCache = new Map()
-  const key = `${cx}:${cy}:${direction}:${width}:${height}:${emotion}`
+  const key = `${cx}:${cy}:${lean}:${halfWidth}:${height}:${stroke}:${emotion}`
   const cached = catEarOutlineCache.get(key)
   if (cached) return cached
 
   const droop = earDroop(emotion)
-  const baseY = cy + height * 0.55
-  const innerX = cx - direction * width * 0.32
-  const outerX = cx + direction * width * 0.5
-  const tipX = cx + direction * width * (0.08 + droop * 0.5)
-  const tipY = cy - height * (1 - droop)
+  const h = height * (1 - droop)
+  const tipX = cx + lean
+  const tipY = cy - h
 
   const path = new Outline.CanvasPath()
-  path.moveTo(innerX, baseY)
-  path.quadraticCurveTo(cx - direction * width * 0.24, cy - height * 0.4, tipX, tipY)
-  path.quadraticCurveTo(cx + direction * width * 0.4, cy - height * 0.3, outerX, baseY)
-  path.quadraticCurveTo(cx, baseY + 4, innerX, baseY)
-  path.closePath()
+  path.moveTo(cx - halfWidth, cy)
+  path.lineTo(tipX, tipY)
+  path.lineTo(cx + halfWidth, cy)
 
-  const outline = Outline.fill(path)
+  const outline = Outline.stroke(path, stroke)
   return rememberCachedValue(catEarOutlineCache, key, outline)
 }
 
 export const CatEar = defineShapeTemplate((opts: CatEarOptions) => {
-  const { cx, cy, side, width = 30, height = 30, canvasWidth = 200, canvasHeight = 120 } = opts
-  const direction = side === 'left' ? -1 : 1
+  const {
+    cx,
+    cy,
+    side,
+    halfWidth = 11,
+    height = 24,
+    lean = 3,
+    stroke = 3,
+    canvasWidth = 200,
+    canvasHeight = 120,
+  } = opts
+  const leanSign = side === 'left' ? -1 : 1
+  const tipLean = lean * leanSign
 
   return {
     left: 0,
     top: 0,
     width: canvasWidth,
     height: canvasHeight,
-    skin: getFillStrokeSkin(DEFAULT_FACE_PRIMARY_COLOR),
+    skin: getStrokeSkin(DEFAULT_FACE_PRIMARY_COLOR),
     Behavior: class extends Behavior {
       #lastEmotion: FaceState['emotion'] | null = null
       #palette: FaceSkinPalette | null = null
@@ -91,19 +102,18 @@ export const CatEar = defineShapeTemplate((opts: CatEarOptions) => {
           const primary = toPiuColorNumber(face.theme.primary)
           if (primary !== this.#primary) {
             this.#primary = primary
-            shape.skin = getFillStrokeSkin(primary)
+            shape.skin = getStrokeSkin(primary)
           }
         }
 
-        const emotion = face.emotion
-        if (emotion === this.#lastEmotion) return
-        this.#updatePath(shape, emotion)
+        if (face.emotion === this.#lastEmotion) return
+        this.#updatePath(shape, face.emotion)
       }
 
       #updatePath(shape: PositionedShape, emotion: FaceState['emotion']) {
         this.#lastEmotion = emotion
-        shape.fillOutline = getCatEarFillOutline(cx, cy, direction, width, height, emotion)
-        shape.strokeOutline = undefined
+        shape.strokeOutline = getCatEarStrokeOutline(cx, cy, tipLean, halfWidth, height, stroke, emotion)
+        shape.fillOutline = undefined
       }
     },
   }

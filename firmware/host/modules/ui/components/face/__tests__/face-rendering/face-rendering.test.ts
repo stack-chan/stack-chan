@@ -155,20 +155,20 @@ catClosed.emotion = Emotion.SAD
 catClosed.eyes.left.open = 0.7
 catClosed.mouth.open = 0
 applyFaceState(catFace, catClosed)
-assert(catLeftEar.fillOutline, 'CatFace ear should render through a curved fill outline')
+assert(catLeftEar.strokeOutline, 'CatFace ear should render through a thin stroke outline')
 assert(catLeftEyelid.fillOutline, 'CatFace eyelid should render through a Shape fill outline')
 assert(catNose.fillOutline, 'CatFace nose should render through a curved fill outline')
 assert(catMouth.strokeOutline, 'CatFace mouth should render through a curved stroke outline')
 assert(catLeftWhisker.strokeOutline, 'CatFace whiskers should render through a stroke outline')
 
-const catEarSad = catLeftEar.fillOutline
+const catEarSad = catLeftEar.strokeOutline
 const catMouthClosed = catMouth.strokeOutline
 const catOpen = createFaceState()
 catOpen.emotion = Emotion.ANGRY
 catOpen.eyes.left.open = 0.2
 catOpen.mouth.open = 1
 applyFaceState(catFace, catOpen)
-assertChanged(catEarSad, catLeftEar.fillOutline, 'CatFace ear should change with expression')
+assertChanged(catEarSad, catLeftEar.strokeOutline, 'CatFace ear should change with expression')
 assertChanged(catMouthClosed, catMouth.strokeOutline, 'CatFace mouth should change with mouth open')
 
 const imageFace = new ImageFace({ motions: [] }) as PiuNode

@@ -43,7 +43,7 @@ function getCatNoseFillOutline(cx: number, cy: number, width: number, height: nu
 }
 
 export const CatNose = defineShapeTemplate((opts: CatNoseOptions) => {
-  const { cx, cy, width = 14, height = 12, canvasWidth = 200, canvasHeight = 120 } = opts
+  const { cx, cy, width = 10, height = 8, canvasWidth = 200, canvasHeight = 120 } = opts
 
   return {
     left: 0,

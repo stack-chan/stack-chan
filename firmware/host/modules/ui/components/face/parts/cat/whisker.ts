@@ -11,6 +11,9 @@ export type CatWhiskerOptions = {
   cy: number
   side: FaceEyeKey
   length?: number
+  baseOffset?: number
+  spread?: number
+  stroke?: number
   canvasWidth?: number
   canvasHeight?: number
 }
@@ -22,31 +25,49 @@ type PositionedShape = Omit<PiuShape, 'fillOutline' | 'strokeOutline'> & {
   strokeOutline?: Outline
 }
 
-const STROKE = 2
 let catWhiskerOutlineCache: Map<string, Outline> | null = null
 
-function getCatWhiskerStrokeOutline(cx: number, cy: number, direction: number, length: number): Outline {
+function getCatWhiskerStrokeOutline(
+  cx: number,
+  cy: number,
+  direction: number,
+  baseOffset: number,
+  length: number,
+  spread: number,
+  stroke: number,
+): Outline {
   if (!catWhiskerOutlineCache) catWhiskerOutlineCache = new Map()
-  const key = `${cx}:${cy}:${direction}:${length}`
+  const key = `${cx}:${cy}:${direction}:${baseOffset}:${length}:${spread}:${stroke}`
   const cached = catWhiskerOutlineCache.get(key)
   if (cached) return cached
 
-  const baseX = cx + direction * 14
-  const tipX = cx + direction * (14 + length)
-  const path = new Outline.CanvasPath()
-  path.moveTo(baseX, cy - 6)
-  path.lineTo(tipX, cy - 14)
-  path.moveTo(baseX, cy)
-  path.lineTo(tipX - direction * 4, cy)
-  path.moveTo(baseX, cy + 6)
-  path.lineTo(tipX, cy + 12)
+  const baseX = cx + direction * baseOffset
+  const tipX = cx + direction * (baseOffset + length)
 
-  const outline = Outline.stroke(path, STROKE)
+  const path = new Outline.CanvasPath()
+  path.moveTo(baseX, cy - spread)
+  path.lineTo(tipX, cy - spread * 2)
+  path.moveTo(baseX, cy)
+  path.lineTo(tipX - direction * spread, cy)
+  path.moveTo(baseX, cy + spread)
+  path.lineTo(tipX, cy + spread * 2)
+
+  const outline = Outline.stroke(path, stroke)
   return rememberCachedValue(catWhiskerOutlineCache, key, outline)
 }
 
 export const CatWhisker = defineShapeTemplate((opts: CatWhiskerOptions) => {
-  const { cx, cy, side, length = 44, canvasWidth = 200, canvasHeight = 120 } = opts
+  const {
+    cx,
+    cy,
+    side,
+    length = 20,
+    baseOffset = 10,
+    spread = 4,
+    stroke = 2,
+    canvasWidth = 200,
+    canvasHeight = 120,
+  } = opts
   const direction = side === 'left' ? -1 : 1
 
   return {
@@ -60,7 +81,7 @@ export const CatWhisker = defineShapeTemplate((opts: CatWhiskerOptions) => {
       #primary = DEFAULT_FACE_PRIMARY_COLOR
 
       onCreate(shape: PositionedShape) {
-        shape.strokeOutline = getCatWhiskerStrokeOutline(cx, cy, direction, length)
+        shape.strokeOutline = getCatWhiskerStrokeOutline(cx, cy, direction, baseOffset, length, spread, stroke)
         shape.fillOutline = undefined
       }
 

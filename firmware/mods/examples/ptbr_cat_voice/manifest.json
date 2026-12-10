@@ -5,17 +5,13 @@
   ],
   "modules": {
     "*": ["./mod"],
-    "ptbr-voice-cascaded": "./cascaded",
     "ptbr-voice-live": "./live",
-    "ptbr-voice-modes": "./modes",
-    "ptbr-voice-decisions-reactions": "./decisions-reactions",
-    "ptbr-voice-session": "./session"
+    "ptbr-voice-modes": "./modes"
   },
   "config": {
-    "openaiLive": {
-      "model": "gpt-live-1",
-      "backendModel": "gpt-6-luna",
-      "voice": "marin",
+    "geminiLive": {
+      "model": "gemini-2.5-flash-native-audio-preview-12-2025",
+      "voice": "aoede",
       "instructions": "Você é o Stack-chan, um robô de estimação do tamanho da palma da mão. Responda sempre em português do Brasil, com frases curtas e naturais. Não use emojis nem símbolos difíceis de falar. Demonstre suas emoções no rosto.",
       "volume": 0.1
     }

@@ -1,6 +1,7 @@
 import type { BorrowedAudioBuffer, OwnedAudioBuffer } from 'audio-buffer'
 import type {
   AudioCapability,
+  ChatConversationConfig,
   ConnectivityCapability,
   ConversationCapability,
   ConversationCreateOptions,
@@ -1011,6 +1012,20 @@ export class StackchanRuntimeContext implements StackchanContext {
             (provider, microphone, speaker) => voice().getLiveConversation(microphone, speaker)?.create(provider),
             true,
             { maxBufferedBytes: 128 * 1024, maxBufferedMs: 1000 },
+          ),
+      },
+      ChatConversation: {
+        create: (options) =>
+          create(
+            options,
+            (provider) => {
+              const chat = Modules.importNow('chat', true) as
+                | { ChatConversation: { create(input: { config: ChatConversationConfig }): Conversation } }
+                | undefined
+              return chat?.ChatConversation.create({ config: provider })
+            },
+            false,
+            { maxBufferedBytes: 128 * 1024, maxBufferedMs: 2000 },
           ),
       },
       ...(remoteSession

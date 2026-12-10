@@ -1,209 +1,165 @@
-import { createDecisionsReactions } from 'ptbr-voice-decisions-reactions'
-import { LiveSession } from 'ptbr-voice-session'
-import * as Voice from 'stackchan/voice'
-import { wait } from 'stackchan-util'
-
-const SESSION = 'openai-live:session'
-const MUTE = 'openai-live:mute'
-const WAKE = 'openai-live:wake'
+const SESSION = 'gemini-live:session'
+const MUTE = 'gemini-live:mute'
 const messages = {
-  idle: 'Conversa OpenAI encerrada',
-  connecting: 'Conectando à OpenAI',
-  connected: 'Conversa OpenAI ativa',
-  closing: 'Encerrando conversa',
-  configuration: 'Configure a chave da API',
+  idle: 'Conversa Gemini encerrada',
+  connecting: 'Conectando ao Gemini...',
+  connected: 'Conversa Gemini ativa',
+  closing: 'Encerrando conversa...',
+  configuration: 'Configure a chave da API do Gemini',
   error: 'Erro na conversa. Inicie novamente',
 }
 
-export function openLiveMode(robot, settings) {
-  const { microphone, speaker } = robot.audio
-  if (!Voice.getLiveConversation) {
-    robot.ui.showBalloon('OpenAI WebRTC: atualize o host e o MOD juntos')
-    return
-  }
-  const liveProvider = Voice.getLiveConversation(microphone, speaker)
-  if (!liveProvider) {
-    robot.ui.showBalloon('Este host precisa de suporte a OpenAI WebRTC')
-    return
-  }
-  const drawer = robot.ui.drawer
+export function openLiveMode(context, settings) {
+  const drawer = context.ui.drawer
   const controls = []
   const addControl = (spec) => controls.push(drawer.addDrawerButton(spec))
-  const networkReady = robot.connectivity.network?.ready
-  let coordinator
-  let wakeUnavailable = false
-  let manualPending = false
+  const networkReady = context.connectivity.network?.ready
+
+  let session = null
+  let active = false
+  let muted = false
   let disposed = false
   let statusBalloon
-  function showStatus(text) {
-    statusBalloon = robot.ui.showBalloon(text)
-  }
-  function renderWake() {
-    if (disposed || !coordinator) return
-    if (coordinator.status === 'fault') {
-      showStatus('Não foi possível confirmar a liberação do áudio')
-    } else if (wakeUnavailable) {
-      showStatus('Não foi possível iniciar a palavra de ativação')
-    } else if (coordinator.wakeEnabled && coordinator.status === 'listening') {
-      showStatus('Diga "Hi, Stack Chan" para conversar')
-    }
-    drawer.setDrawerButtonState(WAKE, coordinator.wakeEnabled)
-  }
-  function afterWake(task) {
-    // Render opt-in immediately; a listening balloon still requires acquired audio.
-    if (!disposed && coordinator) {
-      try {
-        drawer.setDrawerButtonState(WAKE, coordinator.wakeEnabled)
-      } catch {}
-    }
-    // A rendering error must not stop serialized audio handoff and teardown.
-    void Promise.resolve(task)
-      .then(renderWake)
-      .catch(() => {})
-  }
-  function stopListening() {
-    afterWake(coordinator.disable())
-  }
-  let changingMute = false
-  let liveConnected = false
-  let lastMouthUpdate = -Infinity
-  let lastMouth = 0
   let releaseFacePause
-  function updateMouth(value) {
-    if (value === lastMouth) return
-    lastMouth = value
+  let lastMouthUpdate = -Infinity
+
+  function showStatus(text) {
+    statusBalloon = context.ui.showBalloon(text)
+  }
+
+  function setMouth(value) {
     try {
-      robot.face.setMouthOpen(value, true)
+      context.face.setMouthOpen(value, true)
     } catch {
       // A rendering failure must not prevent session cleanup.
     }
   }
-  const session = new LiveSession({
-    createConversation: liveProvider.create,
-    createPipeline: (conversation) =>
-      Voice.ConversationPipeline.create({
-        conversation,
-        microphone,
-        speaker,
-        onEvent(event) {
-          if (event.type !== 'output.level' || !liveConnected) return
-          const now = Date.now()
-          if (event.value !== 0 && now - lastMouthUpdate < 100) return
-          lastMouthUpdate = event.value === 0 ? -Infinity : now
-          updateMouth(Math.min(10, Math.round((event.value * 32768) / 200)) / 10)
-        },
-        mediaBudget: { maxBufferedBytes: 128 * 1024, maxBufferedMs: 1000 },
-      }),
-    networkReady,
-    openRealtimePerformance: () => robot.conversation.openRealtimePerformance?.(),
-    settings,
-    reactions: settings.decisionsReactions === true ? createDecisionsReactions(robot, wait) : undefined,
-    onState(state) {
-      const active = ['connecting', 'connected', 'closing'].includes(state)
-      liveConnected = state === 'connected'
-      if (!liveConnected) {
-        lastMouthUpdate = -Infinity
-        updateMouth(0)
-      }
+
+  function resetMouth() {
+    lastMouthUpdate = -Infinity
+    setMouth(0)
+  }
+
+  function pauseFace() {
+    if (!releaseFacePause) {
       try {
-        if (active) releaseFacePause ??= robot.ui.pauseFaceMotion?.()
-        else if (releaseFacePause) {
-          const resume = releaseFacePause
-          releaseFacePause = undefined
-          resume()
-        }
+        releaseFacePause = context.ui.pauseFaceMotion?.()
+      } catch {
+        releaseFacePause = undefined
+      }
+    }
+  }
+
+  function resumeFace() {
+    if (releaseFacePause) {
+      const resume = releaseFacePause
+      releaseFacePause = undefined
+      try {
+        resume()
       } catch {
         // Optional face controls must not prevent session cleanup.
       }
-      try {
-        if (disposed) return
-        drawer.setDrawerButtonState(SESSION, active)
-        drawer.setDrawerButtonState(MUTE, false)
-        showStatus(coordinator && state === 'connected' ? 'Pode falar' : messages[state])
-      } catch {
-        // Display failures must not prevent native audio/radio cleanup.
-      }
-      // Never log credentials, server error bodies, SDP or transcripts.
-      trace(`[openai-live] ${state}\n`)
-    },
-  })
-  if (networkReady && typeof settings.apiKey === 'string' && settings.apiKey.trim()) {
-    try {
-      const wakeWord = Voice.getWakeWordSupport?.(microphone, speaker)
-      if (wakeWord) {
-        const live = session
-        coordinator = wakeWord.createConversation({
-          async openDetector(onWake, scope, onFault) {
-            const opening = await wakeWord.openDetector(
-              () => {
-                onWake()
-                afterWake(coordinator.whenIdle())
-              },
-              scope,
-              () => {
-                wakeUnavailable = true
-                onFault()
-                afterWake(coordinator.whenIdle())
-              },
-            )
-            if ('status' in opening && opening.status === 'unavailable' && scope.isCurrent()) wakeUnavailable = true
-            return opening
-          },
-          startConversation(onEnded, scope) {
-            manualPending = false
-            if (!scope.isCurrent()) return { close() {} }
-            return live.startOwned((reason) => {
-              onEnded(reason)
-              afterWake(coordinator.whenIdle())
-            })
-          },
-        })
-        addControl({
-          key: WAKE,
-          label: 'Aguardando palavra de ativação',
-          kind: 'toggle',
-          initialState: false,
-          callback: () => {
-            if (disposed) return
-            wakeUnavailable = false
-            afterWake(coordinator.wakeEnabled ? coordinator.disable() : coordinator.enable())
-          },
-        })
-      }
-    } catch {
-      // An optional firmware capability cannot replace the established manual path.
-      coordinator = undefined
     }
   }
+
+  async function start() {
+    if (disposed || active) return
+    if (typeof settings.apiKey !== 'string' || !settings.apiKey.trim()) {
+      showStatus(messages.configuration)
+      return
+    }
+    try {
+      const ready = await networkReady
+      if (disposed) return
+      if (ready && ready.status !== 'connected') {
+        showStatus('Sem rede')
+        return
+      }
+    } catch {
+      // Proceed without a network-ready signal; the worker reports its own failures.
+    }
+    showStatus(messages.connecting)
+    drawer.setDrawerButtonState(SESSION, true)
+
+    const prepared = context.conversation.ChatConversation.create({
+      provider: {
+        type: 'googleGeminiLive',
+        apiKey: settings.apiKey,
+        modelID: settings.model,
+        voiceID: settings.voice,
+        instructions: settings.instructions,
+      },
+      microphoneMuted: false,
+      onEvent(event) {
+        if (disposed || !active) return
+        if (event.type === 'output.level') {
+          const now = Date.now()
+          if (event.value !== 0 && now - lastMouthUpdate < 100) return
+          lastMouthUpdate = event.value === 0 ? -Infinity : now
+          setMouth(Math.min(10, Math.round((event.value * 32768) / 200)) / 10)
+        } else if (event.type === 'turn.ended' || event.type === 'error') {
+          resetMouth()
+        }
+      },
+    })
+    if (prepared.ok === false) {
+      showStatus(messages.error)
+      drawer.setDrawerButtonState(SESSION, false)
+      return
+    }
+    let opened
+    try {
+      opened = await prepared.value.start()
+    } catch {
+      opened = undefined
+    }
+    if (disposed) return
+    if (!opened || opened.ok === false) {
+      showStatus(messages.error)
+      drawer.setDrawerButtonState(SESSION, false)
+      return
+    }
+    session = opened.value
+    active = true
+    muted = false
+    try {
+      session.setVolume(settings.volume ?? 0.1)
+    } catch {
+      // Volume is optional; keep the default.
+    }
+    pauseFace()
+    drawer.setDrawerButtonState(MUTE, false)
+    showStatus(messages.connected)
+  }
+
+  async function stop() {
+    const s = session
+    session = null
+    if (!active) return
+    active = false
+    resetMouth()
+    showStatus(messages.closing)
+    if (s) {
+      try {
+        await s.close({ mode: 'abort' })
+      } catch {
+        // A failed close is reported by the host; release local state regardless.
+      }
+    }
+    resumeFace()
+    drawer.setDrawerButtonState(SESSION, false)
+    drawer.setDrawerButtonState(MUTE, false)
+    if (!disposed) showStatus(messages.idle)
+  }
+
   addControl({
     key: SESSION,
-    label: 'Conversa OpenAI',
+    label: 'Conversa Gemini',
     kind: 'toggle',
     initialState: false,
     callback: () => {
       if (disposed) return
-      if (!coordinator) {
-        if (session.active) void session.stop()
-        else void session.start()
-        return
-      }
-      wakeUnavailable = false
-      if (
-        session.active ||
-        manualPending ||
-        ['starting-conversation', 'conversing', 'closing-conversation'].includes(coordinator.status)
-      ) {
-        manualPending = false
-        afterWake(coordinator.stop())
-      } else {
-        manualPending = true
-        const starting = coordinator.startManually()
-        afterWake(
-          starting.then(() => {
-            manualPending = false
-          }),
-        )
-      }
+      void (active ? stop() : start())
     },
   })
   addControl({
@@ -213,29 +169,23 @@ export function openLiveMode(robot, settings) {
     initialState: false,
     callback: () => {
       if (disposed) return
-      if (coordinator && !session.active) {
-        // Mute must not imply privacy while the local wake detector is listening.
-        if (coordinator.wakeEnabled) stopListening()
+      if (!active || !session) {
         drawer.setDrawerButtonState(MUTE, false)
         return
       }
-      if (changingMute) return
-      changingMute = true
-      const muted = !session.active?.muted
-      void session.setMicrophoneMuted(muted).then((value) => {
-        changingMute = false
-        if (!disposed) drawer.setDrawerButtonState(MUTE, value)
+      const next = !muted
+      void session.setMicrophoneMuted(next).then((result) => {
+        if (disposed) return
+        muted = result.ok ? next : muted
+        drawer.setDrawerButtonState(MUTE, muted)
       })
     },
   })
+
   return async () => {
     disposed = true
-    statusBalloon?.[Symbol.dispose]()
-    for (const control of controls) control?.[Symbol.dispose]()
-    if (coordinator) await coordinator.shutdown()
-    await session.stop()
-    if (session.releaseFailed || coordinator?.status === 'fault') {
-      throw new Error('Conversation audio release unconfirmed')
-    }
+    statusBalloon?.[Symbol.dispose]?.()
+    for (const control of controls) control?.[Symbol.dispose]?.()
+    await stop()
   }
 }

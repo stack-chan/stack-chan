@@ -1,6 +1,7 @@
 {
   "include": [
     "$(MODDABLE)/examples/manifest_mod.json",
+    "../../../typings/mod/manifest-host-api.json",
     "$(MODDABLE)/examples/manifest_typings.json",
     "../../../host/app/manifest_typings.json"
   ],
@@ -17,7 +18,8 @@
       "./assets/m5stack",
       "./assets/bubble",
       "./assets/bomb",
-      "./assets/miss"
+      "./assets/miss",
+      "$(MODDABLE)/examples/assets/fonts/OpenSans-Regular-16"
     ]
   }
 }

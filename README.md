@@ -88,7 +88,8 @@ See the [schematics](./schematics/README.md) for board information.
 
 - [Firmware development](./firmware/README.md)
 - [MOD development](./firmware/mods/README.md)
-- [Firmware API](./firmware/docs/api.md)
+- [MOD implementation guide](./firmware/docs/mod/implementation-guide.md)
+- [Firmware API](./firmware/docs/mod/api.md)
 - [Contribution guide](./CONTRIBUTING.md)
 - [Latest release](https://github.com/stack-chan/stack-chan/releases/latest)
 - [Development roadmap](./docs/ROADMAP.md)

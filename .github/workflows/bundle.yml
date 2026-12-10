@@ -125,6 +125,9 @@ jobs:
       - name: Build web application
         working-directory: ./firmware
         run: npm --prefix ../web run build
+      - name: Build and stage official Gallery MOD archives
+        working-directory: ./firmware
+        run: source "$HOME/.local/share/xs-dev-export.sh" && node scripts/build-gallery-mods.mjs
       - name: Upload web application
         uses: actions/upload-artifact@v7
         with:

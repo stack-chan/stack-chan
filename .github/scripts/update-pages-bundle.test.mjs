@@ -21,6 +21,12 @@ async function fixture() {
   await write(join(webDirectory, 'index.html'), 'candidate web')
   await write(join(webDirectory, 'simulator/mc.js'), 'candidate simulator JavaScript')
   await write(join(webDirectory, 'simulator/mc.wasm'), 'candidate simulator WebAssembly')
+  const gallerySample = 'mod-gallery/samples/media-player'
+  await write(join(webDirectory, gallerySample, 'media-player.xsa'), 'candidate Gallery archive')
+  await write(
+    join(webDirectory, gallerySample, 'stackchan-mod.json'),
+    JSON.stringify({ artifacts: [{ format: 'xsa', path: 'media-player.xsa', target: 'm5stackchan-cores3' }] })
+  )
   await write(join(webDirectory, 'flash/tech.moddable.stackchan/stale.bin'), 'stale web firmware')
   await write(join(webDirectory, 'schematics/index.html'), 'stale web schematics')
   await write(join(firmwareDirectory, 'm5stackchan_cores3/xs_esp32.bin'), 'candidate firmware')
@@ -51,6 +57,9 @@ test('updates the selected Pages channel with candidate artifacts', async (t) =>
 
   assert.equal(result.targetDirectory, destination)
   assert.equal(await readFile(join(destination, 'index.html'), 'utf8'), 'candidate web')
+  const gallerySample = join(destination, 'mod-gallery/samples/media-player')
+  const definition = JSON.parse(await readFile(join(gallerySample, 'stackchan-mod.json'), 'utf8'))
+  assert.equal(await readFile(join(gallerySample, definition.artifacts[0].path), 'utf8'), 'candidate Gallery archive')
   assert.equal(
     await readFile(join(destination, 'flash/tech.moddable.stackchan/m5stackchan_cores3/xs_esp32.bin'), 'utf8'),
     'candidate firmware'

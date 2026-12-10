@@ -35,7 +35,7 @@ Checking unresolved PR comments identified further issues outside the initial AP
 
 - Pending transcription no longer blocks the next press. A new press cancels the old utterance; late old results cannot submit or stop its replacement. Two regression tests fail against `1cd30081` and pass after the fix. Failed STT cleanup retains the resource and makes session close fail.
 - Tool waits settle on cancellation, but unfinished effects are explicitly `cancelled_unconfirmed`. The same ToolSet rejects further execution until actual settlement, and cascaded interruption requires restart. This also fixes a fresh reviewer's executable finding that a simple abort race hid pending effects from the conversation.
-- MCP schemas outside the built-in subset accept explicit per-tool validators. Missing validators produce a named error. Tool JSON serialization checks its output, traversal, and nesting budgets before building an oversized string. See [tool contracts](../../firmware/docs/ai-tools.md).
+- MCP schemas outside the built-in subset accept explicit per-tool validators. Missing validators produce a named error. Tool JSON serialization checks its output, traversal, and nesting budgets before building an oversized string. See [tool contracts](../../firmware/docs/voice/ai-tools.md).
 - Live keeps separate in-flight IDs and bounded completed-ID history. More than 256 sequential delegations work; capacity rejection, failure, and timeout send bounded failure results. Uncooperative timed-out work keeps its slot until actual settlement.
 - Failed MOD close clears its operation references while leaving runtime resource quarantine intact. An XS/Piu regression verifies failure reporting, safe retry rejection, and suppression of stale callbacks.
 - Public PCM consumers retain their method receiver, and end callbacks may reenter close without recursively receiving the same end event. Both defects were independently reproduced with production code by a new reviewer.
@@ -63,7 +63,7 @@ Constructing the repository's minimal example also exposed a public barrel type/
 The environment used Node 24, TypeScript 7.0.2, Moddable SDK 10.1.0 at `2d54ac4308501a03f45d4fcfe33beee45ee44ac4`, and ESP-IDF 6.1 for initial builds. Develop integration uses SDK 10.1.1 at `61c84af99c4f6b4ee191862fa1d07cb284caaf50` in an isolated checkout. Tests never intentionally contacted a live provider or accessed a device.
 
 - Unit tests: 693 passed after follow-up fixes and dependency refresh (676 in the initial run). Parallel execution on WSL over NTFS intermittently failed while separate test processes replaced shared alias packages. `test:unit` now uses `node --test --test-concurrency=1` with the same file list, so the normal command preserves the passing execution order.
-- Minimal example: `npm run test:voice-example`, three tests passed, including public import/construction type-checking.
+- Minimal example: the then-current voice example test command, three tests passed, including public import/construction type-checking.
 - RFID regressions: `npm run test:rfid`, 11 passed.
 - Architecture: `npm run check:architecture`, 78 passed.
 - Static checks: `biome ci . --error-on-warnings` passed; informational legacy-style suggestions remain.

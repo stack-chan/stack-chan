@@ -23,6 +23,7 @@ import { type OperationState } from '@/features/operations/operation-state'
 import {
   type CameraStatus,
   type InstalledMod,
+  type SimulatorGesture,
   type SimulatorModResult,
 } from '@/services/simulator/simulator-engine.mjs'
 import { cn } from '@/lib/utils'
@@ -45,6 +46,7 @@ export type SimulatorSurfaceController = {
   clearMod: () => Promise<void>
   connectCamera: () => Promise<void>
   pushButton: (name: 'a' | 'b' | 'c') => void
+  pushGesture: (name: SimulatorGesture) => void
 }
 
 function formatByteSize(bytes?: number) {
@@ -200,6 +202,23 @@ function SimulatorToolbar({ controller }: { controller: SimulatorSurfaceControll
           {(['a', 'b', 'c'] as const).map((name) => (
             <Button key={name} variant="outline" onClick={() => controller.pushButton(name)}>
               {name.toUpperCase()}
+            </Button>
+          ))}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>{t('センサー操作')}</CardTitle>
+        </CardHeader>
+        <CardContent className="flex flex-wrap gap-2">
+          {([
+            ['shake', '本体をゆさぶる'],
+            ['head-tap', '頭にタッチ'],
+            ['head-pet', '頭をなでる'],
+          ] as const).map(([gesture, label]) => (
+            <Button key={gesture} variant="outline" onClick={() => controller.pushGesture(gesture)}>
+              {t(label)}
             </Button>
           ))}
         </CardContent>

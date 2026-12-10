@@ -42,9 +42,11 @@ npm run flash
 
 `npm run flash` builds and flashes the standard host.
 For Stack-chan RT or Takao Core2 + SG90, use `npm run flash:stackchan_rt` or `npm run flash:takao_core2_sg90`.
-When updating only a MOD, pass its manifest: `npm run mod -- mods/examples/look_around/manifest.json`.
+When updating only a MOD, pass its manifest: `npm run mod -- mods/examples/media_player/manifest.json`.
 The command builds a MOD archive, discovers the device's `xs` partition, and writes it directly with `esptool`.
 Because it does not use the xsbug install channel, the installed host can be either a debug or release build.
+
+For your first MOD, use the [Blockly editor](https://stack-chan.github.io/stack-chan/web/editor/) or the [MOD CLI examples](tools/mod-cli/examples/).
 
 ## Features
 
@@ -71,7 +73,7 @@ They manage the Moddable output directory and keep host, MOD, and test build art
 - Use the named `build:release:<target>` scripts for individual release builds.
   CI uses the same scripts before `bundle:package` assembles their artifacts.
 
-See [Building and Writing Programs](docs/flashing-firmware.md) for target-specific commands and detailed output paths.
+See [Building and Writing Programs](docs/setup/flashing-firmware.md) for target-specific commands and detailed output paths.
 
 ## Directory structure
 
@@ -87,17 +89,19 @@ See [Building and Writing Programs](docs/flashing-firmware.md) for target-specif
 ### Use the browser tools
 
 - [Browser tools](https://stack-chan.github.io/stack-chan/web/)
-- [Flash firmware from a browser](docs/flashing-firmware-web.md)
-- [Change preferences from a browser](docs/setting-preferences-web.md)
+- [Flash firmware from a browser](docs/setup/flashing-firmware-web.md)
+- [Change preferences from a browser](docs/setup/setting-preferences-web.md)
 - [MOD Gallery](https://stack-chan.github.io/stack-chan/web/mod-gallery/)
 
 ### Develop locally
 
-- [Set up the development environment](docs/getting-started.md)
-- [Build and flash programs](docs/flashing-firmware.md)
-- [API](docs/api.md)
+- [Firmware documentation index](docs/README.md)
+- [Set up the development environment](docs/setup/getting-started.md)
+- [Build and flash programs](docs/setup/flashing-firmware.md)
+- [MOD implementation guide](docs/mod/implementation-guide.md)
+- [API](docs/mod/api.md)
 - [MODs](mods/README.md)
-- [Localization](docs/localization.md)
-- [Mini apps (experimental, Japanese)](docs/mini-apps_ja.md)
+- [Localization](docs/mod/localization.md)
+- [Mini apps (experimental, Japanese)](docs/mod/mini-apps_ja.md)
 - [v1.1.0 release notes](../docs/release-notes/v1.1.0.md)
 - [v1.0.0 release notes](../docs/release-notes/v1.0.0.md)

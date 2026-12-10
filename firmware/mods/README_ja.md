@@ -35,13 +35,23 @@ MODを選ぶときは、カードに表示される使用機能と対応機種�
 MODはJavaScriptまたはTypeScriptのモジュールとして実装できます。
 TypeScriptのMODでは、Stack-chanのcapability APIが公開する型とModdableのモジュール指定子を使用します。
 
+[MOD CLIのガイド](../tools/mod-cli/GUIDE.ja.md)は、[00-helloから08-cameraまでのTypeScriptサンプル](../tools/mod-cli/examples/)を使ってビルド方法と各APIの使い方を説明します。
+
 ローカル環境からMODを書き込む場合は、`firmware`ディレクトリで`manifest.json`を指定します。
 
 ```console
-npm run mod -- mods/examples/hello_balloon/manifest.json
+npm run mod -- mods/examples/media_player/manifest.json
 ```
 
-環境構築、ターゲット別のコマンド、書き込み方法は[プログラムのビルドと書き込み](../docs/flashing-firmware_ja.md)を参照してください。
+環境構築、ターゲット別のコマンド、書き込み方法は[プログラムのビルドと書き込み](../docs/setup/flashing-firmware_ja.md)を参照してください。
+
+### ドロワーから専用画面を開く
+
+1. `context.ui.drawer.addDrawerButton()`でドロワーにボタンを登録します。コールバックでは、専用画面を開く前に`context.ui.closeDrawer()`を呼びます。
+2. `context.ui.setMain(content, { onClose })`で画面を開きます。戻り値の関数を戻るボタンから呼びます。
+3. `onClose`で画面のタイマーや購読を解除します。画面の置き換えが予約されていると、`setMain()`が戻る前に`onClose`が呼ばれることがあります。戻り値の関数を画面が開いている印にする場合は、`onClose`がまだ呼ばれていないときだけ保存します。`defineMod()`の`setup`で受け取ったコンテキストから登録したドロワーボタンは、MODの終了時に削除されます。
+
+日本語を表示するラベルには、ホストのフォント`k8x12-12`を使います。
 
 ## MODの実行モデル
 
@@ -53,23 +63,10 @@ MODが省略したフックや `undefined` としてエクスポートしたフ�
 MODは、対象機種とホストが使用するXSバージョンに合わせてビルドする必要があります。
 WASMホストで使う場合も、`lin`などTypeScriptをサポートするターゲットでビルドした`.xsb`またはアーカイブを読み込みます。
 
-表示文字列は[`context.i18n`を使ったファームウェアのローカライズ](../docs/localization_ja.md)に従って追加します。
-顔画面とホストのAppBarを維持したままPiu UIを追加する場合は、実験的な[ミニアプリ](../docs/mini-apps_ja.md)を利用できます。
+表示文字列は[`context.i18n`を使ったファームウェアのローカライズ](../docs/mod/localization_ja.md)に従って追加します。
+顔画面とホストのAppBarを維持したままPiu UIを追加する場合は、実験的な[ミニアプリ](../docs/mod/mini-apps_ja.md)を利用できます。
 
-### フックを1つだけ定義する例
-
-[`hello_balloon` MOD](./examples/hello_balloon/mod.js)は `onContextCreated` だけをエクスポートします。
-ホストは既定の `onLaunch` で起動画面を表示し、起動を進めます。
-コンテキストが作成されると、MODの `onContextCreated` が吹き出しに `Hello from a MOD!` と表示します。
-
-Moddable SDKとXvfbを導入済みのLinux環境では、`firmware` ディレクトリで既存のシミュレーター起動テストを実行できます。
-テストはサンプルのアーカイブを読み込み、MODが吹き出しを表示した後に出すログを確認します。
-
-```sh
-STACKCHAN_LIN_SMOKE_ARCHIVE_MANIFEST="$PWD/mods/examples/hello_balloon/manifest.json" \
-STACKCHAN_LIN_SMOKE_EXPECT="[hello_balloon] balloon shown" \
-npm run smoke:lin
-```
+[00-hello](../tools/mod-cli/examples/00-hello/mod.ts)は、`defineMod()`の`setup`で吹き出しを表示します。
 
 `npm run test:unit` で実行される[ホストの動作テスト](../host/app/__tests__/app-behavior.test.ts)では、`onContextCreated` だけを定義したMODでも既定の `onLaunch` が使われることと、MODがない場合や読み込みに失敗した場合に既定の動作へ戻ることを確認しています。
 
@@ -77,19 +74,18 @@ npm run smoke:lin
 
 | サンプル | 確認できる機能 |
 | --- | --- |
-| [`look_around`](./examples/look_around/) | モーションAPIを使った最小限の首振り |
-| [`localized_drawer`](./examples/localized_drawer/) | `context.i18n`を使ったローカライズ済みUI |
-| [`mini_app_sample`](./examples/mini_app_sample/) | 顔画面とAppBarを維持するミニアプリ |
-| [`stackchan_catch`](./examples/stackchan_catch/) | 落下物を離散状態で動かすゲーム&ウォッチ風ミニアプリ |
-| [`stackchan_minigames`](./examples/stackchan_minigames/) | JUMPとCATCHを1つのarchiveへまとめるミニゲーム集 |
-| [`local_peer_hello`](./examples/local_peer_hello/) | インターネットを経由しない端末間の型付きメッセージ |
-| [`web_radio`](./examples/web_radio/) | M5StackChan CoreS3でのネットワーク音声再生 |
-| [`m5stackchan_smoke`](./examples/m5stackchan_smoke/) | [M5StackChan CoreS3のサーボ電源とヘッドLEDの確認](../docs/m5stackchan-cores3-smoke.md) |
+| [`stackchan_minigames`](./examples/stackchan_minigames/) | JUMP、CATCH、UI Playgroundを収録したミニアプリショーケース |
+| [`ai_conversation`](./examples/ai_conversation/) | プッシュ・トゥ・トークとLive WebRTCの音声対話 |
+| [`pose_sync`](./examples/pose_sync/) | Local Peerで端末間の首の向きを同期 |
+| [`dock_bridge`](./examples/dock_bridge/) | M5StackChan CoreS3でUSB Dockの会話を操作 |
+| [`media_player`](./examples/media_player/) | PodcastとWebRadioをまとめたメディアプレーヤー |
+| [`m5stackchan_smoke`](./examples/m5stackchan_smoke/) | [M5StackChan CoreS3のサーボ電源とヘッドLEDの確認](../docs/host/m5stackchan-cores3-smoke.md) |
 
 ## 参考資料
 
-- [プログラムのビルドと書き込み](../docs/flashing-firmware_ja.md)
-- [ファームウェアAPI](../docs/api_ja.md)
+- [MOD実装ガイド (Host API 9)](../docs/mod/implementation-guide_ja.md)
+- [プログラムのビルドと書き込み](../docs/setup/flashing-firmware_ja.md)
+- [ファームウェアAPI](../docs/mod/api_ja.md)
 - [MODパッケージ仕様](../../docs/specs/stackchan-mod.md)
-- [ローカライズ](../docs/localization_ja.md)
-- [ミニアプリ（実験的）](../docs/mini-apps_ja.md)
+- [ローカライズ](../docs/mod/localization_ja.md)
+- [ミニアプリ（実験的）](../docs/mod/mini-apps_ja.md)

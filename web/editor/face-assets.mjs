@@ -327,8 +327,10 @@ function prependImport(source, statement, moduleName) {
 
 export function applyFaceAssetToSource(source, asset) {
   const normalized = createFaceAsset(asset)
-  const marker = '  const runtime = createVisualRuntime(robot)'
-  const entrypoint = 'export async function onContextCreated(robot)'
+  const scoped = source.includes('export default defineMod({')
+  const marker = scoped ? '    const robot = context' : '  const runtime = createVisualRuntime(robot)'
+  const entrypoint = scoped ? 'export default defineMod({' : 'export async function onContextCreated(robot)'
+  const indentation = scoped ? '    ' : '  '
   if (!source.includes(marker) || !source.includes(entrypoint)) {
     throw new TypeError('生成コードにVisual Programmingのエントリポイントがありません')
   }
@@ -336,7 +338,7 @@ export function applyFaceAssetToSource(source, asset) {
   let result = source.replace(entrypoint, `${shapeFaceDefinition(normalized)}\n\n${entrypoint}`)
   const statements = faceAssetStatements(normalized)
     .split('\n')
-    .map((line) => `  ${line}`)
+    .map((line) => `${indentation}${line}`)
     .join('\n')
   result = result.replace(marker, `${marker}\n${statements}`)
   if (normalized.shape.mouth.visible) {

@@ -7,6 +7,7 @@ import { toAppError } from '@/lib/errors/app-error'
 import {
   type CameraStatus,
   type InstalledMod,
+  type SimulatorGesture,
   type SimulatorModStorage,
   type SimulatorModResult,
   type SimulatorReady,
@@ -143,5 +144,6 @@ export function useSimulatorEngine({
     clearMod: () => run((engine) => engine.clearMod()),
     connectCamera: () => run((engine) => engine.connectCamera()),
     pushButton: (name: 'a' | 'b' | 'c') => engineRef.current?.pushButton(name),
+    pushGesture: (name: SimulatorGesture) => engineRef.current?.pushGesture(name),
   }
 }

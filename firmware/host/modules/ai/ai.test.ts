@@ -12,15 +12,65 @@ const directory = dirname(fileURLToPath(import.meta.url))
 for (const name of ['ai-core', 'ai-image', 'ai-wire', 'ai-responses']) {
   writeAliasPackage(resolve(directory, '../../..'), 'stackchan-' + name, resolve(directory, name + '.js'))
 }
-const { asDelegateAgent, createAgent, createToolSet, createVision, outputText, toolsFromMCP } = await import(
-  './ai-core.js'
-)
+const { adaptRobotCamera, asDelegateAgent, createAgent, createToolSet, createVision, outputText, toolsFromMCP } =
+  await import('./ai-core.js')
 const { createResponsesLLM, prepareBody } = await import('./ai-responses.js')
 const { streamResponse } = await import('./ai-http-stream.js')
 const { createChatLLM } = await import('./ai-chat.js')
 
 ArrayBuffer.fromString ??= (s: string) => new TextEncoder().encode(s).buffer as ArrayBuffer
 String.fromArrayBuffer ??= (b: ArrayBuffer) => new TextDecoder().decode(b)
+test('the MOD camera adapter copies a frame without slice before releasing the frame and session', async () => {
+  const buffer = Uint8Array.of(0, 248).buffer
+  Object.defineProperty(buffer, 'slice', { value: undefined })
+  assert.equal(typeof buffer.slice, 'undefined')
+  const events: string[] = []
+  const camera = adaptRobotCamera({
+    async open() {
+      return {
+        ok: true,
+        value: {
+          async capture() {
+            return {
+              ok: true,
+              value: {
+                width: 1,
+                height: 1,
+                imageType: 'rgb565le',
+                buffer,
+                close() {
+                  events.push('frame.close')
+                  buffer.transfer()
+                },
+                [Symbol.dispose]() {
+                  this.close()
+                },
+              },
+            }
+          },
+          async close() {
+            events.push('session.close')
+            return { ok: true, value: undefined }
+          },
+          async [Symbol.asyncDispose]() {
+            await this.close()
+          },
+        },
+      }
+    },
+  })
+  const scope = createVoiceScope()
+  try {
+    const captured = await camera.capture({ ...scope, width: 1, height: 1 })
+    assert.deepEqual(events, ['frame.close', 'session.close'])
+    assert.deepEqual(captured.image.data, Uint8Array.of(0, 248))
+    captured.release()
+    assert.deepEqual(events, ['frame.close', 'session.close'])
+  } finally {
+    scope.dispose()
+  }
+})
+
 const call: FunctionCall = {
   type: 'function_call',
   id: 'item',

@@ -11,31 +11,31 @@ test('resolves mcrun archives using the observable output contract', () => {
     resolveModArchivePath({
       outputDirectory: '/repo/firmware/dist',
       mode: 'debug',
-      projectName: 'look_around',
+      projectName: 'media_player',
     }),
-    path.join('/repo/firmware/dist', 'bin', 'esp32', 'debug', 'look_around', 'look_around.xsa'),
+    path.join('/repo/firmware/dist', 'bin', 'esp32', 'debug', 'media_player', 'media_player.xsa'),
   )
   assert.equal(
     resolveModArchivePath({
       outputDirectory: '/repo/firmware/dist',
       mode: 'instrument',
-      projectName: 'look_around',
+      projectName: 'media_player',
     }),
-    path.join('/repo/firmware/dist', 'bin', 'esp32', 'instrument', 'look_around', 'look_around.xsa'),
+    path.join('/repo/firmware/dist', 'bin', 'esp32', 'instrument', 'media_player', 'media_player.xsa'),
   )
   assert.equal(
     resolveModArchivePath({
       outputDirectory: '/repo/firmware/dist',
       mode: 'release',
-      projectName: 'look_around',
+      projectName: 'media_player',
     }),
-    path.join('/repo/firmware/dist', 'bin', 'esp32', 'release', 'look_around', 'look_around.xsa'),
+    path.join('/repo/firmware/dist', 'bin', 'esp32', 'release', 'media_player', 'media_player.xsa'),
   )
 })
 
 test('reads the live partition layout before writing and verifying a MOD', () => {
   const fixture = mkdtempSync(path.join(tmpdir(), 'stackchan-mod-flash-test-'))
-  const archivePath = path.join(fixture, 'look_around.xsa')
+  const archivePath = path.join(fixture, 'media_player.xsa')
   const archive = makeArchive(192)
   const partitionTable = makePartitionTable({ xsOffset: 0xfa0000, xsSize: 0x40000 })
   const appHeader = makeAppHeader({ version: '9.5.0+stackchan.1', projectName: 'xs_esp32' })
@@ -109,7 +109,7 @@ test('rejects an oversized MOD before reading or writing the application partiti
 
 test('rejects a non-Moddable firmware project before writing', () => {
   const fixture = mkdtempSync(path.join(tmpdir(), 'stackchan-mod-flash-host-'))
-  const archivePath = path.join(fixture, 'look_around.xsa')
+  const archivePath = path.join(fixture, 'media_player.xsa')
   let calls = 0
 
   try {
@@ -138,7 +138,7 @@ test('rejects a non-Moddable firmware project before writing', () => {
 
 test('rejects an incompatible firmware version before writing', () => {
   const fixture = mkdtempSync(path.join(tmpdir(), 'stackchan-mod-flash-version-'))
-  const archivePath = path.join(fixture, 'look_around.xsa')
+  const archivePath = path.join(fixture, 'media_player.xsa')
   let calls = 0
 
   try {
@@ -184,8 +184,13 @@ function makeArchive(size) {
   const archive = Buffer.alloc(size)
   archive.writeUInt32BE(size, 0)
   archive.write('XS_A', 4, 'ascii')
+  archive.writeUInt32BE(12, 8)
   archive.write('VERS', 12, 'ascii')
   archive.set([17, 8, 0], 16)
+  if (size >= 28) {
+    archive.writeUInt32BE(size - 20, 20)
+    archive.write('PAD ', 24, 'ascii')
+  }
   return archive
 }
 

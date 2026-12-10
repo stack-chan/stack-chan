@@ -1,0 +1,23 @@
+{
+  "include": [
+    "$(MODDABLE)/examples/manifest_mod.json",
+    "../../../../typings/mod/manifest-host-api.json",
+    "$(MODDABLE)/examples/manifest_typings.json",
+    "../../../../typings/voice-api/manifest.json"
+  ],
+  "modules": {
+    "mod": "./mod",
+    "web-radio-config": "./config",
+    "web-radio-domain": "./domain",
+    "web-radio-workflow": "./workflow",
+    "web-radio-adapters": "./adapters"
+  },
+  "typescript": {
+    "tsconfig": {
+      "compilerOptions": {
+        "noImplicitAny": false,
+        "useUnknownInCatchVariables": false
+      }
+    }
+  }
+}

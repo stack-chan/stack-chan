@@ -2,6 +2,9 @@
   "platforms": {
     "esp32/m5stack": {
       "dependency": [{ "idf": "esp_driver_dac" }],
+      "resources": {
+        "~": "$(MODDABLE)/examples/assets/sounds/bflatmajor"
+      },
       "config": {
         "driver": {
           "pwmPan": 5,

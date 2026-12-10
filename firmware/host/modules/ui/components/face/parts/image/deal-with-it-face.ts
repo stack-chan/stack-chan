@@ -11,7 +11,12 @@ export class DealWithItFace extends SimpleFace {
       if (this.first) this.remove(this.first)
     }
     // Texture-backed skins must be created at runtime, after WASM preloading.
-    const glassesSkin = new Skin({ texture: { path: 'deal-with-it-eyes.png' }, width: 252, height: 52 })
+    const glassesSkin = new Skin({
+      texture: { path: 'deal-with-it-eyes.png' },
+      color: '#000000',
+      width: 252,
+      height: 52,
+    })
     const glasses = new Content(null, { left: 0, top: 7, width: 252, height: 52, skin: glassesSkin })
     if (this.first) {
       const mouth = this.first

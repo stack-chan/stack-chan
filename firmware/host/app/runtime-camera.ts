@@ -1,22 +1,9 @@
-import type { RobotCamera } from 'camera'
-
-const NULL_CAMERA: RobotCamera = {
-  available: false,
-  start() {},
-  stop() {},
-  close() {},
-  async capture() {
-    return undefined
-  },
-}
+import type { ModCameraFrame, RobotCamera } from 'camera'
+import { type AsyncResult, err, ok } from 'stackchan-result'
+import type { CameraSession, LifecycleCapability, ModCameraCapability, ModOperationError } from './capabilities.js'
 
 function traceMessage(message: string): void {
   ;(globalThis as typeof globalThis & { trace?: (message: string) => void }).trace?.(message)
-}
-
-function isThenable(value: unknown): value is Promise<void> {
-  if (!value || typeof value !== 'object') return false
-  return typeof (value as { then?: unknown }).then === 'function'
 }
 
 type ManagedTouchPanel = {
@@ -29,119 +16,167 @@ export type RuntimeCameraConstructorParam = {
   touchPanel?: ManagedTouchPanel
 }
 
-export class StackchanRuntimeCamera implements RobotCamera {
-  #camera: RobotCamera
-  #cameraActive = false
-  #touchPanel: ManagedTouchPanel | undefined
+type CameraSignal = LifecycleCapability['signal']
+
+export type RuntimeCameraCapability = ModCameraCapability & {
+  openScoped(
+    options: Parameters<RobotCamera['start']>[0],
+    signal: CameraSignal,
+  ): ReturnType<ModCameraCapability['open']>
+}
+
+export class StackchanRuntimeCamera {
+  #device?: RobotCamera
+  #touchPanel?: ManagedTouchPanel
   #touchPanelPaused = false
+  #session?: CameraSession
+  #closing?: Promise<void>
+  #cancelStart?: () => void
+  #cancelingStart?: ReturnType<CameraSession['close']>
+  readonly camera?: RuntimeCameraCapability
 
-  constructor(params: RuntimeCameraConstructorParam) {
-    this.#camera = params.camera ?? NULL_CAMERA
+  constructor(params: RuntimeCameraConstructorParam, isContextClosed = () => false) {
+    this.#device = params.camera
     this.#touchPanel = params.touchPanel
+    const device = this.#device
+    if (device && device.available !== false) {
+      this.camera = {
+        open: (options) => this.#open(device, isContextClosed, options),
+        openScoped: (options, signal) => this.#open(device, isContextClosed, options, signal),
+      }
+    }
   }
 
-  get available(): boolean | undefined {
-    return this.#camera.available
-  }
+  async #open(
+    device: RobotCamera,
+    isContextClosed: () => boolean,
+    options?: Parameters<RobotCamera['start']>[0],
+    signal?: CameraSignal,
+  ): AsyncResult<CameraSession, ModOperationError> {
+    const closed = () => this.#closing !== undefined || isContextClosed() || signal?.aborted
+    if (!closed() && this.#cancelingStart) await this.#cancelingStart
+    if (closed()) return err({ code: 'context-closed', message: 'Stack-chan context is closed' })
+    if (this.#session) return err({ code: 'camera-busy', message: 'Camera already has an open session' })
 
-  get camera(): RobotCamera {
-    return this
-  }
-
-  start(options?: Parameters<RobotCamera['start']>[0]): Promise<void> | void {
-    const wasActive = this.#cameraActive
-    if (!wasActive) this.#pauseTouchPanel()
-    try {
+    let startCanceled = false
+    let resolveCanceled!: () => void
+    const canceled = new Promise<void>((resolve) => {
+      resolveCanceled = resolve
+    })
+    const cancel = () => {
+      if (startCanceled) return
+      startCanceled = true
+      resolveCanceled()
+      this.#cancelingStart = Promise.resolve().then(() => session.close())
+    }
+    const started = Promise.resolve().then(async () => {
+      if (startCanceled) return
+      this.#pauseTouchPanel()
       traceMessage('[runtime-camera] start begin\n')
-      const result = this.#camera.start(options)
-      if (isThenable(result)) {
-        return result.then(
-          () => {
-            traceMessage('[runtime-camera] start done\n')
-            this.#cameraActive = true
-          },
-          (error) => {
-            if (!wasActive) this.#resumeTouchPanel()
-            throw error
-          },
-        )
-      }
+      await device.start(options)
       traceMessage('[runtime-camera] start done\n')
-      this.#cameraActive = true
-    } catch (error) {
-      if (!wasActive) this.#resumeTouchPanel()
-      throw error
-    }
-  }
+    })
+    const startup = Promise.race([started, canceled]).finally(() => {
+      signal?.removeEventListener('abort', cancel)
+      this.#cancelStart = undefined
+    })
+    let closing: AsyncResult<void, ModOperationError> | undefined
+    const captures = new Set<ReturnType<CameraSession['capture']>>()
+    const session: CameraSession = {
+      capture: (captureOptions) => {
+        if (closing || closed()) {
+          return Promise.resolve(err({ code: 'lifecycle-failed', message: 'Camera session is closed' }))
+        }
+        let capture: ReturnType<CameraSession['capture']> | undefined
+        capture = (async (): ReturnType<CameraSession['capture']> => {
+          await Promise.resolve()
+          try {
+            traceMessage('[runtime-camera] capture begin\n')
+            const frame = await device.capture(captureOptions)
+            traceMessage(`[runtime-camera] capture done frame=${frame ? 'yes' : 'no'}\n`)
+            if (closing || closed()) {
+              frame?.close?.()
+              return err<ModOperationError>({ code: 'camera-failed', message: 'Camera session closed during capture' })
+            }
+            if (!frame) return ok(undefined)
 
-  stop(): Promise<void> | void {
-    const wasActive = this.#cameraActive
-    const finish = () => {
-      traceMessage('[runtime-camera] stop camera done\n')
-      this.#cameraActive = false
-      if (wasActive) {
-        traceMessage('[runtime-camera] touch panel resume begin\n')
-        this.#resumeTouchPanel()
-        traceMessage('[runtime-camera] touch panel resume done\n')
-      }
+            let released = false
+            const release = () => {
+              if (released) return
+              released = true
+              frame.close?.()
+            }
+            return ok<ModCameraFrame>({
+              ...frame,
+              ...(frame.close ? { close: release } : {}),
+              [Symbol.dispose]: release,
+            })
+          } catch (cause) {
+            return cameraFailure(cause)
+          } finally {
+            if (capture) captures.delete(capture)
+          }
+        })()
+        captures.add(capture)
+        return capture
+      },
+      close: () =>
+        (closing ??= (async () => {
+          try {
+            if (!startCanceled) {
+              await startup
+              await Promise.all([...captures])
+            }
+            traceMessage('[runtime-camera] stop begin\n')
+            await device.stop()
+            traceMessage('[runtime-camera] stop camera done\n')
+            return ok(undefined)
+          } catch (cause) {
+            return cameraFailure(cause)
+          } finally {
+            if (startCanceled) await startup.catch(() => {})
+            this.#resumeTouchPanel()
+            this.#session = undefined
+            this.#cancelingStart = undefined
+          }
+        })()),
+      async [Symbol.asyncDispose]() {
+        const closed = await this.close()
+        if (!closed.ok) throw Object.assign(new Error(closed.error.message), { code: closed.error.code })
+      },
     }
-
+    this.#session = session
+    this.#cancelStart = cancel
+    signal?.addEventListener('abort', cancel)
     try {
-      traceMessage('[runtime-camera] stop begin\n')
-      const result = this.#camera.stop()
-      if (isThenable(result)) {
-        return result.then(
-          () => finish(),
-          (error) => {
-            this.#cameraActive = false
-            if (wasActive) this.#resumeTouchPanel()
-            throw error
-          },
-        )
-      }
-      finish()
-    } catch (error) {
-      this.#cameraActive = false
-      if (wasActive) this.#resumeTouchPanel()
-      throw error
+      await startup
+    } catch (cause) {
+      await session.close()
+      return cameraFailure(cause)
     }
+    if (closed()) {
+      await session.close()
+      return err({ code: 'context-closed', message: 'Stack-chan context is closed' })
+    }
+    return ok(session)
   }
 
-  close(): Promise<void> | void {
-    const finish = () => {
-      const result = this.#camera.close?.()
-      const done = () => {
+  cancelPendingStart(): void {
+    if (this.#cancelStart) void this.close().catch(() => {})
+  }
+
+  close(): Promise<void> {
+    this.#closing ??= Promise.resolve().then(async () => {
+      try {
+        this.#cancelStart?.()
+        const result = await this.#session?.close()
+        if (result?.ok === false) throw new Error(result.error.message)
+      } finally {
+        await this.#device?.close?.()
         traceMessage('[runtime-camera] close done\n')
       }
-      if (isThenable(result)) return result.then(done)
-      done()
-    }
-
-    try {
-      traceMessage('[runtime-camera] close begin\n')
-      const result = this.#camera.stop()
-      this.#cameraActive = false
-      this.#touchPanelPaused = false
-      if (isThenable(result)) return result.then(() => finish())
-      return finish()
-    } catch (error) {
-      this.#cameraActive = false
-      this.#touchPanelPaused = false
-      throw error
-    }
-  }
-
-  async capture(options?: Parameters<RobotCamera['capture']>[0]) {
-    const wasActive = this.#cameraActive
-    if (!wasActive) this.#pauseTouchPanel()
-    try {
-      traceMessage('[runtime-camera] capture begin\n')
-      const frame = await this.#camera.capture(options)
-      traceMessage(`[runtime-camera] capture done frame=${frame ? 'yes' : 'no'}\n`)
-      return frame
-    } finally {
-      if (!wasActive) this.#resumeTouchPanel()
-    }
+    })
+    return this.#closing
   }
 
   #pauseTouchPanel(): void {
@@ -166,4 +201,8 @@ function errorMessage(error: unknown): string {
     return String((error as { message: unknown }).message)
   }
   return String(error)
+}
+
+function cameraFailure(cause: unknown) {
+  return err<ModOperationError>({ code: 'camera-failed', message: errorMessage(cause) })
 }

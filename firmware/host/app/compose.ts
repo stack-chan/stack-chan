@@ -3,7 +3,7 @@ import { createAppControllerApplication } from 'app-controller'
 import { DogFace, SimpleFace, SmallFace } from 'behaviors/face'
 import Camera from 'camera'
 import type {
-  ConnectivityCapability,
+  HostConnectivity,
   MediaCapability,
   RemoteConversationSession,
   RobotLed,
@@ -29,6 +29,7 @@ import { ImageAvatarFace } from 'parts/image/image-avatar-face'
 import type { Container as PiuContainer } from 'piu/MC'
 import Preference from 'preference'
 import PY32Led from 'py32-led'
+import type { RealtimeQoSPort } from 'realtime-qos'
 import { RS30XDriver } from 'rs30x-driver'
 import { lazySpeechPlayback } from 'runtime-audio'
 import { StackchanRuntimeContext } from 'runtime-context'
@@ -60,8 +61,9 @@ type UIOptions = {
 }
 
 export type StackchanContextOptions = {
-  connectivity?: ConnectivityCapability
+  connectivity?: HostConnectivity
   remoteConversationSession?: RemoteConversationSession
+  realtimeQoS?: RealtimeQoSPort
   closeHandlers?: ReadonlyArray<() => void | Promise<void>>
 }
 
@@ -218,16 +220,23 @@ export function createStackchanContext(
   })
 
   const touch = config.Touch ? new Touch(config.Touch, createTouchOptions()) : undefined
-  const touchPanelConstructor = (config.TouchPanel ?? globalEnv.device?.sensor?.TouchPanel) as
-    | ConstructorParameters<typeof TouchPanel>[0]
-    | undefined
-  if (touchPanelConstructor && !config.TouchPanel) {
+  const wasmSensors = Modules.has('wasm-button-bridge')
+    ? (Modules.importNow('wasm-button-bridge') as {
+        WasmTouchPanel: ConstructorParameters<typeof TouchPanel>[0]
+        WasmIMU: ConstructorParameters<typeof IMU>[0]
+      })
+    : undefined
+  const touchPanelConstructor = (config.TouchPanel ??
+    globalEnv.device?.sensor?.TouchPanel ??
+    wasmSensors?.WasmTouchPanel) as ConstructorParameters<typeof TouchPanel>[0] | undefined
+  if (globalEnv.device?.sensor?.TouchPanel && !config.TouchPanel) {
     trace('[main] using device.sensor.TouchPanel fallback\n')
   }
   const touchPanel = touchPanelConstructor ? new TouchPanel(touchPanelConstructor) : undefined
-  const imu = globalEnv.device?.sensor?.IMU
-    ? new IMU(globalEnv.device.sensor.IMU as ConstructorParameters<typeof IMU>[0])
-    : undefined
+  const imuConstructor = (globalEnv.device?.sensor?.IMU ?? wasmSensors?.WasmIMU) as
+    | ConstructorParameters<typeof IMU>[0]
+    | undefined
+  const imu = imuConstructor ? new IMU(imuConstructor) : undefined
   const microphone = Modules.has('audio-in') ? new Microphone() : undefined
   const camera = new Camera()
   const speaker = new Speaker({ volume: ttsPrefs.volume })
@@ -305,6 +314,7 @@ export function createStackchanContext(
     imu,
     connectivity: options.connectivity,
     remoteConversationSession: options.remoteConversationSession,
+    realtimeQoS: options.realtimeQoS,
     closeHandlers: options.closeHandlers,
     speaker,
     media,

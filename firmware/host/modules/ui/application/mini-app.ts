@@ -1,29 +1,31 @@
 import type { Container as PiuContainer } from 'piu/MC'
+import type { StackchanContext } from '../../../app/capabilities.js'
 
 export const MINI_APP_BAR_HEIGHT = 44
+
+export type MiniAppScope = Readonly<{ own(cleanup: () => void): void }>
 
 export type MiniAppContext = Readonly<{
   width: number
   height: number
   close(): void
-}>
-
-export type MiniAppInstance = Readonly<{
-  content: PiuContainer
-  dispose?(): void
+  scope: MiniAppScope
+  context?: StackchanContext
 }>
 
 export type MiniAppDefinition = Readonly<{
   id: string
   title: string
   icon?: 'play'
-  create(context: MiniAppContext): PiuContainer | MiniAppInstance
+  create(context: MiniAppContext): PiuContainer
 }>
 
 export type RegisteredMiniApp = Readonly<Pick<MiniAppDefinition, 'id' | 'title' | 'icon'>>
 
+export type MiniAppContextFactory = () => StackchanContext
+
 export type MiniAppRegistryCapability = Readonly<{
-  register(definition: MiniAppDefinition): () => void
+  register(definition: MiniAppDefinition, createContext?: MiniAppContextFactory | null): () => void
 }>
 
 type RegistryListener = () => void
@@ -57,12 +59,14 @@ function validateDefinition(definition: MiniAppDefinition): MiniAppDefinition {
 
 export class MiniAppRegistry implements MiniAppRegistryCapability {
   #definitions = new Map<string, MiniAppDefinition>()
+  #contextFactories = new Map<string, MiniAppContextFactory | null>()
   #listeners = new Set<RegistryListener>()
 
-  register(definition: MiniAppDefinition): () => void {
+  register(definition: MiniAppDefinition, createContext?: MiniAppContextFactory | null): () => void {
     const validated = validateDefinition(definition)
     if (this.#definitions.has(validated.id)) throw new Error(`mini app id is already registered: ${validated.id}`)
     this.#definitions.set(validated.id, validated)
+    if (createContext !== undefined) this.#contextFactories.set(validated.id, createContext)
     this.#notify()
     let registered = true
     return () => {
@@ -70,6 +74,7 @@ export class MiniAppRegistry implements MiniAppRegistryCapability {
       registered = false
       if (this.#definitions.get(validated.id) !== validated) return
       this.#definitions.delete(validated.id)
+      this.#contextFactories.delete(validated.id)
       this.#notify()
     }
   }
@@ -78,9 +83,19 @@ export class MiniAppRegistry implements MiniAppRegistryCapability {
     return this.#definitions.get(id)
   }
 
+  getContextFactory(id: string): MiniAppContextFactory | null | undefined {
+    return this.#contextFactories.get(id)
+  }
+
   list(): RegisteredMiniApp[] {
     return [...this.#definitions.values()]
-      .map(({ id, title, icon }) => Object.freeze({ id, title, ...(icon ? { icon } : {}) }))
+      .map(({ id, title, icon }) =>
+        Object.freeze({
+          id,
+          title,
+          ...(icon ? { icon } : {}),
+        }),
+      )
       .sort((left, right) => left.title.localeCompare(right.title))
   }
 

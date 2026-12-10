@@ -1,3 +1,5 @@
+import { STACKCHAN_HOST_API_VERSION } from '../../../../firmware/host/app/mod-host-api.js'
+import { checkModHostApi } from '../../../editor/mod-host-api.mjs'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
@@ -8,6 +10,7 @@ import {
   createHostAudioInBridge,
   createHostAudioOutBridge,
   createHostButtonBridge,
+  createHostGestureBridge,
   createHostCameraBridge,
   createHostDriverBridge,
   installModArchiveIntoWasm,
@@ -352,12 +355,13 @@ class StackchanScene {
   }
 }
 
-class WasmView {
+export class WasmView {
   constructor({
     scene,
     screen,
     modStorage,
     hostBridge,
+    clearGestures,
     runtimeBaseUrl,
     onStatus = () => {},
     onTrace = () => {},
@@ -368,6 +372,7 @@ class WasmView {
     this.scene = scene
     this.screen = screen
     this.modStorage = modStorage
+    this.clearGestures = clearGestures
     this.runtimeBaseUrl = runtimeBaseUrl
     this.onStatus = onStatus
     this.onTrace = onTrace
@@ -488,6 +493,12 @@ class WasmView {
   async installSavedModArchive() {
     try {
       const installedMod = await this.modStorage.loadInstalledMod()
+      if (installedMod && !checkModHostApi(new Uint8Array(installedMod.bytes), STACKCHAN_HOST_API_VERSION).compatible) {
+        const error = `ホスト API ${STACKCHAN_HOST_API_VERSION} 用に MOD を再ビルドしてください`
+        const result = { status: 'error', error }
+        this.onModInstallStatus(result, installedMod)
+        return { pointer: undefined, result }
+      }
       const result = installModArchiveIntoWasm(this.mc, installedMod)
       console.log('[bridge] MOD archive install', result)
       this.onModInstallStatus(result, installedMod)
@@ -566,6 +577,7 @@ class WasmView {
   }
 
   launch(archive) {
+    this.clearGestures()
     console.log('[bridge] launch', {
       width: this.screen.width,
       height: this.screen.height,
@@ -582,6 +594,7 @@ class WasmView {
       throw new Error('WASM is not ready')
     }
     console.log('[bridge] restart simulator')
+    this.clearGestures()
     this.fxMainQuit?.()
     this.interval = 0
     this.when = 0
@@ -760,6 +773,7 @@ export class SimulatorEngine {
     this.onError = onError
     this.modStorage = modStorage
     this.buttonBridge = createHostButtonBridge({ logger: (message) => this.onTrace(message) })
+    this.gestureBridge = createHostGestureBridge()
     this.audioOutBridge = createHostAudioOutBridge()
     this.audioInBridge = createHostAudioInBridge()
     this.cameraBridge = createHostCameraBridge()
@@ -770,6 +784,7 @@ export class SimulatorEngine {
     })
     this.hostBridge = {
       Button: this.buttonBridge.Button,
+      Gestures: this.gestureBridge.Gestures,
       AudioOut: this.audioOutBridge,
       AudioIn: this.audioInBridge,
       Camera: this.cameraBridge,
@@ -780,6 +795,7 @@ export class SimulatorEngine {
       screen,
       modStorage: this.modStorage,
       hostBridge: this.hostBridge,
+      clearGestures: this.gestureBridge.clear,
       runtimeBaseUrl,
       onStatus,
       onTrace,
@@ -828,6 +844,9 @@ export class SimulatorEngine {
 
   async installMod(file) {
     const bytes = new Uint8Array(await file.arrayBuffer())
+    if (!checkModHostApi(bytes, STACKCHAN_HOST_API_VERSION).compatible) {
+      throw new Error(`ホスト API ${STACKCHAN_HOST_API_VERSION} 用に MOD を再ビルドしてください`)
+    }
     const installedMod = await this.modStorage.saveInstalledMod({ name: file.name, bytes })
     this.onModStatus({ status: 'restarting' }, installedMod)
     await this.wasmView.restart()
@@ -860,10 +879,15 @@ export class SimulatorEngine {
     this.buttonBridge.push(name)
   }
 
+  pushGesture(name) {
+    if (!this.disposed) this.gestureBridge.push(name)
+  }
+
   dispose() {
     if (this.disposed) return
     this.disposed = true
     if (this.animationFrame) window.cancelAnimationFrame(this.animationFrame)
+    this.gestureBridge.clear()
     this.unbindViewport?.()
     this.wasmView.dispose()
     this.scene.dispose()

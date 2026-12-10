@@ -42,9 +42,11 @@ npm run flash
 
 `npm run flash`は標準構成のホストをビルドして書き込みます。
 Stack-chan RTまたはタカオ版Core2 + SG90では、`npm run flash:stackchan_rt`または`npm run flash:takao_core2_sg90`を使います。
-MODだけを更新する場合は、`npm run mod -- mods/examples/look_around/manifest.json`のようにMODの`manifest.json`を指定します。
+MODだけを更新する場合は、`npm run mod -- mods/examples/media_player/manifest.json`のようにMODの`manifest.json`を指定します。
 このコマンドはMODアーカイブをビルドし、実機の`xs`パーティションを検出して`esptool`で直接書き込みます。
 xsbugの書き込み経路を使わないため、ホストはデバッグビルドとリリースビルドのどちらでも構いません。
+
+初めてMODを作る場合は、[Blocklyエディター](https://stack-chan.github.io/stack-chan/web/editor/)や[MOD CLIのサンプル](tools/mod-cli/examples/)を参照してください。
 
 ## 特徴
 
@@ -70,7 +72,7 @@ xsbugの書き込み経路を使わないため、ホストはデバッグビル
 - 対象ごとのリリースビルドには、名前付きの`build:release:<target>`スクリプトを使います。
   CIも同じスクリプトでビルドし、`bundle:package`で成果物を組み立てます。
 
-ターゲット別のコマンドと詳しい出力先は、[プログラムのビルドと書き込み](docs/flashing-firmware_ja.md)を参照してください。
+ターゲット別のコマンドと詳しい出力先は、[プログラムのビルドと書き込み](docs/setup/flashing-firmware_ja.md)を参照してください。
 
 ## ディレクトリ構成
 
@@ -86,17 +88,19 @@ xsbugの書き込み経路を使わないため、ホストはデバッグビル
 ### ブラウザーで使う
 
 - [Webツール](https://stack-chan.github.io/stack-chan/web/)
-- [Webブラウザーからのファームウェア書き込み](docs/flashing-firmware-web_ja.md)
-- [Webブラウザーからの設定変更](docs/setting-preferences-web_ja.md)
+- [Webブラウザーからのファームウェア書き込み](docs/setup/flashing-firmware-web_ja.md)
+- [Webブラウザーからの設定変更](docs/setup/setting-preferences-web_ja.md)
 - [MOD Gallery](https://stack-chan.github.io/stack-chan/web/mod-gallery/)
 
 ### ローカルで開発する
 
-- [環境構築](docs/getting-started_ja.md)
-- [プログラムのビルドと書き込み](docs/flashing-firmware_ja.md)
-- [API](docs/api_ja.md)
+- [ドキュメント一覧](docs/README_ja.md)
+- [環境構築](docs/setup/getting-started_ja.md)
+- [プログラムのビルドと書き込み](docs/setup/flashing-firmware_ja.md)
+- [MOD実装ガイド](docs/mod/implementation-guide_ja.md)
+- [API](docs/mod/api_ja.md)
 - [MOD](mods/README_ja.md)
-- [ローカライズ](docs/localization_ja.md)
-- [ミニアプリ（実験的）](docs/mini-apps_ja.md)
+- [ローカライズ](docs/mod/localization_ja.md)
+- [ミニアプリ（実験的）](docs/mod/mini-apps_ja.md)
 - [v1.1.0リリースノート](../docs/release-notes/v1.1.0.md)
 - [v1.0.0リリースノート](../docs/release-notes/v1.0.0.md)

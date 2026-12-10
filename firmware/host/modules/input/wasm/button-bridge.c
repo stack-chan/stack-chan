@@ -14,3 +14,12 @@ void xs_stackchan_wasm_button_read(xsMachine* the)
 	}, index);
 	xsmcSetInteger(xsResult, pressed);
 }
+
+void xs_stackchan_wasm_gesture_read(xsMachine* the)
+{
+	int channel = xsmcToInteger(xsArg(0));
+	int gesture = EM_ASM_INT({
+		return stackchanRuntime.host?.Gestures?.read($0) ?? 0;
+	}, channel);
+	xsmcSetInteger(xsResult, gesture);
+}

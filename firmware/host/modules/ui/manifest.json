@@ -8,12 +8,14 @@
     "$(MODDABLE)/modules/piu/MC/qrcode/manifest.json",
     "$(MODULES)/commodetto/outline/manifest.json",
     "../util/manifest.json",
+    "../../../typings/voice-api/manifest.json",
     "./components/face/jitome/manifest.json",
     "$(MODDABLE)/modules/piu/MC/outline/manifestRoundRect.json",
     "./components/face/avatar-native/manifest.json"
   ],
   "modules": {
     "app-controller": "./application/app-controller",
+    "screen-coordinator": "./application/screen-coordinator",
     "mini-app": "./application/mini-app",
     "mini-app-launcher": "./views/mini-app/mini-app-launcher",
     "chat-status-bar": "./components/status-bar/chat-status-bar",
@@ -28,6 +30,7 @@
     "settings-status-model": "./views/settings/settings-status-model",
     "timezone-model": "../preferences/timezone-model",
     "volume-model": "../preferences/volume-model",
+    "avatar-expression": "./state/avatar-expression",
     "face-state": "./state/face-state",
     "face-skin": "./state/face-skin",
     "hand-sprites": "./components/hands/hand-sprites",
@@ -54,7 +57,6 @@
     "piuView": "$(PIU)/MC/piuView"
   },
   "resources": {
-    "*": ["./assets/images/faces/deal-with-it/deal-with-it-eyes"],
     "*-alpha-monochrome": [
       "./components/hands/assets/hands-outer-mask",
       "./components/hands/assets/hands-inner-mask"
@@ -63,7 +65,6 @@
       "./assets/images/microphone",
       "./assets/images/indicator",
       "./assets/images/bubble",
-      "./assets/images/emoticon",
       "./assets/images/faces/image-face/moddable-avatar/eye",
       "./assets/images/faces/image-face/moddable-avatar/eyelid",
       "./assets/images/faces/image-face/moddable-avatar/mouth",
@@ -79,9 +80,27 @@
       "./assets/images/faces/image-avatar/stackchan-demo/stackchan-demo-mouth-sad",
       "./assets/images/faces/image-avatar/stackchan-demo/stackchan-demo-mouth-angry",
       "$(MODDABLE)/examples/assets/fonts/OpenSans-Regular-20",
-      "$(MODDABLE)/examples/assets/fonts/OpenSans-Regular-16",
       "$(MODDABLE)/examples/assets/fonts/OpenSans-Regular-24"
     ]
+  },
+  "platforms": {
+    "esp32/m5stack": {
+      "resources": {
+        "*-mask": [
+          "./assets/images/emoticon",
+          "./assets/images/faces/deal-with-it/deal-with-it-eyes"
+        ]
+      }
+    },
+    "...": {
+      "resources": {
+        "*": [
+          "./assets/images/emoticon",
+          "./assets/images/faces/deal-with-it/deal-with-it-eyes"
+        ],
+        "*-mask": ["$(MODDABLE)/examples/assets/fonts/OpenSans-Regular-16"]
+      }
+    }
   },
   "preload": [
     "piu/Application",

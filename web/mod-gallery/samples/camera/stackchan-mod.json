@@ -1,0 +1,23 @@
+{
+  "$schema": "https://stack-chan.github.io/stack-chan/web/schemas/stackchan-mod.schema.json",
+  "format": "tech.stackchan.mod",
+  "schemaVersion": 1,
+  "id": "tech.stackchan.samples.block-camera",
+  "version": "1.0.0",
+  "type": "block",
+  "name": "カメラで撮影",
+  "description": "Aボタンで写真を撮り、画像サイズをログに表示します。",
+  "author": "Stack-chan Community",
+  "license": "Apache-2.0",
+  "source": {
+    "path": "camera.stackchan-blocks.json"
+  },
+  "targets": [
+    "m5stackchan-cores3",
+    "simulator"
+  ],
+  "capabilities": [
+    "camera",
+    "input.buttons"
+  ]
+}

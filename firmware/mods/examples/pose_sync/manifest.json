@@ -1,0 +1,11 @@
+{
+  "include": [
+    "$(MODDABLE)/examples/manifest_mod.json",
+    "../../../typings/mod/manifest-host-api.json"
+  ],
+  "modules": {
+    "*": "./mod",
+    "pose-sync-text": "./message-text",
+    "pose-sync-pose": "./pose"
+  }
+}

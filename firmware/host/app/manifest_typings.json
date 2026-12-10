@@ -1,6 +1,8 @@
 {
   "modules": {
     "*": ["../../typings/*"],
+    "stackchan/scene": "../../typings/scene.d.ts",
+    "effects/*": ["../../typings/effects/*"],
     "piu/*": ["../../typings/piu/*"]
   },
   "typescript": {

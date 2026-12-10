@@ -3,11 +3,10 @@ import { type CloseHandler, OwnedResources } from 'owned-resources'
 import type { Application as PiuApplication } from 'piu/MC'
 import { Label } from 'piu/MC'
 import Timer from 'timer'
+import type { StackchanContext } from '../../capabilities.js'
 
-export type StackchanContext = {
-  ui: { miniApps: unknown }
-  lifecycle: { close(): Promise<void> }
-}
+export type { StackchanContext } from '../../capabilities.js'
+
 export type StackchanDockRuntime = {
   close(): void
   onContextCreated(context: StackchanContext): void
@@ -113,6 +112,7 @@ export function createStackchanContext(
   options: {
     connectivity?: unknown
     remoteConversationSession?: unknown
+    realtimeQoS?: unknown
     closeHandlers?: ReadonlyArray<CloseHandler>
   },
 ): StackchanContext {
@@ -126,6 +126,7 @@ export function createStackchanContext(
   const resources = new OwnedResources(options.closeHandlers)
   return {
     ui: { miniApps: {} },
+    input: {},
     lifecycle: {
       async close() {
         state.closeCount++
@@ -137,8 +138,11 @@ export function createStackchanContext(
             new Label(null, { string: 'New screen', top: 0, left: 0, width: 320, height: 40 }),
           )
         }
-        if (state.closeError !== undefined) throw state.closeError
+        if (state.closeError !== undefined) {
+          return { ok: false, error: { code: 'lifecycle-failed', message: 'context shutdown failed' } }
+        }
+        return { ok: true, value: undefined }
       },
     },
-  }
+  } as StackchanContext
 }

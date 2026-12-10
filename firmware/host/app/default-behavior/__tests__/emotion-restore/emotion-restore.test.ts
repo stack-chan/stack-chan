@@ -6,7 +6,7 @@ import Timer from 'timer'
 const clock = Timer as typeof Timer & { reset(): void; advance(milliseconds: number): void }
 
 type TouchEvent = { gesture: string; ticks: number }
-type Button = { key: string; callback?: (target: unknown, value?: string) => void }
+type Button = { key: string; callback?: (value?: string) => void }
 
 function createHarness(baseEmotion: Emotion = Emotion.NEUTRAL) {
   clock.reset()
@@ -16,34 +16,40 @@ function createHarness(baseEmotion: Emotion = Emotion.NEUTRAL) {
   let touchListener: ((event: TouchEvent) => void) | undefined
   const imu = { start() {}, onEvent: (_event: { motion: string }) => {} }
   const robot = {
-    drawer: { addDrawerButton: (button: Button) => buttons.push(button) },
     ui: {
+      drawer: { addDrawerButton: (button: Button) => buttons.push(button) },
       application: { distribute() {} },
       addEffect: (effect: unknown) => effects.add(effect),
       removeEffect: (effect: unknown) => effects.delete(effect),
       setHandAnimation() {},
     },
-    pose: { body: { position: { x: 0, y: 0, z: 0 }, rotation: { y: 0, p: 0, r: 0 } } },
-    camera: { available: false },
-    led: {},
-    lookAway() {},
-    setEmotion: (value: Emotion) => {
-      emotion = value
+    motion: {
+      pose: { body: { position: { x: 0, y: 0, z: 0 }, rotation: { y: 0, p: 0, r: 0 } } },
+      lookAway() {},
+      // Keep the simulated petting motion pending; these tests exercise emotion
+      // timers without running a motion sequence or opening any hardware.
+      setTorque: () => new Promise<void>(() => {}),
+      setPose: () => new Promise<void>(() => {}),
     },
-    // Keep the simulated petting motion pending; these tests exercise emotion
-    // timers without running a motion sequence or opening any hardware.
-    setTorque: () => new Promise<void>(() => {}),
-    setPose: () => new Promise<void>(() => {}),
-    imu,
-    touchPanel: {
-      subscribe: (listener: (event: TouchEvent) => void) => {
-        touchListener = listener
+    camera: { available: false },
+    lighting: { led: {} },
+    face: {
+      setEmotion: (value: Emotion) => {
+        emotion = value
+      },
+    },
+    input: {
+      imu,
+      touchPanel: {
+        subscribe: (listener: (event: TouchEvent) => void) => {
+          touchListener = listener
+        },
       },
     },
   }
   onContextCreated?.(robot as never, { config: { ui: { type: 'simple' } } } as never)
   const selectEmotion = (value: Emotion) => {
-    buttons.find((button) => button.key === 'cycleEmotion')?.callback?.(robot, String(value))
+    buttons.find((button) => button.key === 'cycleEmotion')?.callback?.(String(value))
   }
   selectEmotion(baseEmotion)
   return {

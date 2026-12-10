@@ -15,12 +15,5 @@
   },
   "entrypoints": ["miniapp"],
   "targets": ["m5stackchan-cores3"],
-  "capabilities": [],
-  "artifacts": [
-    {
-      "format": "xsa",
-      "path": "ui-playground.xsa",
-      "target": "m5stackchan-cores3"
-    }
-  ]
+  "capabilities": []
 }

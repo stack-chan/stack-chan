@@ -35,13 +35,23 @@ Follow the [block editor tutorial](https://stack-chan.github.io/stack-chan/web/e
 A MOD can be implemented as a JavaScript or TypeScript module.
 TypeScript MODs use the public Stack-chan capability types and Moddable module specifiers.
 
+The [MOD CLI guide (Japanese)](../tools/mod-cli/GUIDE.ja.md) uses [TypeScript examples 00-hello through 08-camera](../tools/mod-cli/examples/) to show how to build a MOD and use the public APIs.
+
 To install a MOD from a local environment, specify its manifest from the `firmware` directory:
 
 ```console
-npm run mod -- mods/examples/hello_balloon/manifest.json
+npm run mod -- mods/examples/media_player/manifest.json
 ```
 
-See [Build and flash programs](../docs/flashing-firmware.md) for setup, target-specific commands, and installation details.
+See [Build and flash programs](../docs/setup/flashing-firmware.md) for setup, target-specific commands, and installation details.
+
+### Open a screen from the drawer
+
+1. Register a drawer button with `context.ui.drawer.addDrawerButton()`. In the callback, call `context.ui.closeDrawer()` before opening your screen.
+2. Open your screen with `context.ui.setMain(content, { onClose })`. Connect the function it returns to your Back button.
+3. Cancel the screen's timers and subscriptions in `onClose`. A queued screen replacement can call `onClose` before `setMain()` returns. If you keep the returned function as a marker that the screen is open, save it only if `onClose` has not run. A drawer button registered through the `defineMod()` setup context is removed when the MOD closes.
+
+Use the host font `k8x12-12` for Japanese labels.
 
 ## MOD runtime model
 
@@ -53,23 +63,10 @@ If there is no `mod` module or the host fails to import it, the host runs the de
 A MOD must be built for the target device and the XS version used by its host.
 For the WASM host, load an `.xsb` or archive built with a target that supports TypeScript, such as `lin`.
 
-Add localized UI text as described in [Firmware localization](../docs/localization.md) through `context.i18n`.
-To add a Piu UI while retaining the face screen and host AppBar, use the experimental [mini-app framework (Japanese)](../docs/mini-apps_ja.md).
+Add localized UI text as described in [Firmware localization](../docs/mod/localization.md) through `context.i18n`.
+To add a Piu UI while retaining the face screen and host AppBar, use the experimental [mini-app framework (Japanese)](../docs/mod/mini-apps_ja.md).
 
-### Example with one hook
-
-The [`hello_balloon` MOD](./examples/hello_balloon/mod.js) exports only `onContextCreated`.
-The host shows its default startup screen and boots through the default `onLaunch`.
-Once the context is ready, the MOD's `onContextCreated` displays `Hello from a MOD!` in a speech balloon.
-
-To run the example on Linux with the Moddable SDK and Xvfb, run the existing simulator smoke test from `firmware`.
-The test loads the example archive and checks for the trace emitted after the MOD shows the balloon.
-
-```sh
-STACKCHAN_LIN_SMOKE_ARCHIVE_MANIFEST="$PWD/mods/examples/hello_balloon/manifest.json" \
-STACKCHAN_LIN_SMOKE_EXPECT="[hello_balloon] balloon shown" \
-npm run smoke:lin
-```
+[00-hello](../tools/mod-cli/examples/00-hello/mod.ts) shows a speech balloon from the `defineMod()` setup hook.
 
 The [host behavior tests](../host/app/__tests__/app-behavior.test.ts), run by `npm run test:unit`, also check that an `onContextCreated`-only MOD keeps the default `onLaunch` and that the host falls back when the MOD is absent or fails to import.
 
@@ -77,19 +74,18 @@ The [host behavior tests](../host/app/__tests__/app-behavior.test.ts), run by `n
 
 | Example | What it demonstrates |
 | --- | --- |
-| [`look_around`](./examples/look_around/) | Minimal head movement through the motion API |
-| [`localized_drawer`](./examples/localized_drawer/) | Localized UI through `context.i18n` |
-| [`mini_app_sample`](./examples/mini_app_sample/) | A mini app that retains the face screen and AppBar |
-| [`stackchan_catch`](./examples/stackchan_catch/) | A Game & Watch-style mini-app with discrete falling-item states |
-| [`stackchan_minigames`](./examples/stackchan_minigames/) | One mini-app archive that packages Stack-chan JUMP and CATCH together |
-| [`local_peer_hello`](./examples/local_peer_hello/) | Typed device-to-device messages without the internet |
-| [`web_radio`](./examples/web_radio/) | Network audio playback on M5StackChan CoreS3 |
-| [`m5stackchan_smoke`](./examples/m5stackchan_smoke/) | [M5StackChan CoreS3 servo-power and head LED checks](../docs/m5stackchan-cores3-smoke.md) |
+| [`stackchan_minigames`](./examples/stackchan_minigames/) | Mini App Showcase with JUMP, CATCH, and UI Playground |
+| [`ai_conversation`](./examples/ai_conversation/) | Push-to-talk and Live WebRTC conversations |
+| [`pose_sync`](./examples/pose_sync/) | Neck pose synchronization over Local Peer |
+| [`dock_bridge`](./examples/dock_bridge/) | USB Dock conversation controls on M5StackChan CoreS3 |
+| [`media_player`](./examples/media_player/) | Media player with Podcast and WebRadio |
+| [`m5stackchan_smoke`](./examples/m5stackchan_smoke/) | [M5StackChan CoreS3 servo-power and head LED checks](../docs/host/m5stackchan-cores3-smoke.md) |
 
 ## References
 
-- [Build and flash programs](../docs/flashing-firmware.md)
-- [Firmware API](../docs/api.md)
+- [MOD implementation guide (Host API 9)](../docs/mod/implementation-guide.md)
+- [Build and flash programs](../docs/setup/flashing-firmware.md)
+- [Firmware API](../docs/mod/api.md)
 - [MOD package specification](../../docs/specs/stackchan-mod.md)
-- [Localization](../docs/localization.md)
-- [Mini apps (experimental, Japanese)](../docs/mini-apps_ja.md)
+- [Localization](../docs/mod/localization.md)
+- [Mini apps (experimental, Japanese)](../docs/mod/mini-apps_ja.md)

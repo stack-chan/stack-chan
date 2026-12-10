@@ -1,6 +1,7 @@
 {
   "include": [
     "../../../modules/ui/manifest.json",
+    "../../../modules/input/manifest.json",
     "../../../modules/testing/manifest.json",
     "$(MODULES)/base/modules/manifest.json",
     "$(MODDABLE)/modules/embedded/system/manifest.json"
@@ -25,8 +26,11 @@
   },
   "modules": {
     "host-main": "../../main",
+    "runtime-input": "../../runtime-input",
+    "mod-host-api": "../../mod-host-api",
     "app-behavior": "../../app-behavior",
     "owned-resources": "../../owned-resources",
+    "realtime-qos": "../../realtime-qos",
     "app-behavior-resolver": "../../app-behavior-resolver",
     "app-launch": "../../app-launch",
     "app-default-behavior": "./behavior",

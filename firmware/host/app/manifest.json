@@ -13,6 +13,7 @@
     "$(MODULES)/data/crc/manifest.json",
     "$(MODULES)/network/http/manifest.json",
     "$(MODDABLE)/modules/embedded/system/manifest.json",
+    "../modules/scene/manifest.json",
     "../modules/motion/manifest.json",
     "../modules/audio/manifest.json",
     "../modules/voice/manifest.json",
@@ -53,7 +54,12 @@
       "./runtime-input",
       "./runtime-lighting",
       "./runtime-ui",
-      "./owned-resources"
+      "./owned-resources",
+      "./mod-kit",
+      "./context-scope",
+      "./mod-conversation",
+      "./mod-host-api",
+      "./realtime-qos"
     ],
     "startup-splash": "../modules/ui/views/splash/splash-view",
     "camera-preview": "../modules/ui/views/camera-preview/camera-preview-view",
@@ -62,7 +68,10 @@
     "app-default-behavior": "./default-behavior/behavior",
     "app-default-behavior/on-context-created": "./default-behavior/on-context-created",
     "app-default-behavior/on-launch": "./default-behavior/on-launch",
-    "app-default-behavior/startup-choice": "./default-behavior/startup-choice"
+    "app-default-behavior/startup-choice": "./default-behavior/startup-choice",
+    "app-default-behavior/features/emotion-control": "./default-behavior/features/emotion-control",
+    "app-default-behavior/features/hand-gesture": "./default-behavior/features/hand-gesture",
+    "app-default-behavior/features/camera-preview-feature": "./default-behavior/features/camera-preview-feature"
   },
   "preload": [
     "runtime-context",

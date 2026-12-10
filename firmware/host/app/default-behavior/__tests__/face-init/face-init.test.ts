@@ -1,7 +1,8 @@
-import { onContextCreated } from 'app-default-behavior/on-context-created'
+import { onClose, onContextCreated } from 'app-default-behavior/on-context-created'
 import { Emotion } from 'face-state'
 import { isJitomeFaceSupported } from 'jitome-face'
 import { assert, equal } from 'testing/assert'
+import Timer from 'timer'
 
 trace('=== default-mod face init test ===\n')
 
@@ -12,7 +13,7 @@ type RegisteredButton = {
   initialState?: boolean
   value?: string
   options?: { value?: string; label?: string }[]
-  callback?: (target: unknown, value?: string) => Promise<void> | void
+  callback?: (value?: string) => Promise<void> | void
 }
 
 const buttons: RegisteredButton[] = []
@@ -28,6 +29,8 @@ const balloonMessages: string[] = []
 const torqueRequests: boolean[] = []
 let servoFailure: Error | undefined
 let drawerCloseCount = 0
+let balloonHides = 0
+let finishTone: (() => void) | undefined
 type TouchPanelTestEvent = {
   gesture: 'forwardSwipe' | 'backwardSwipe'
   position: number
@@ -50,70 +53,57 @@ const robot = {
   audio: {
     say: (text: string) => {
       speechRequests.push(text)
-      return Promise.resolve({})
+      return Promise.resolve({ ok: true, value: text })
     },
-  },
-  drawer: {
-    addDrawerButton: (button: RegisteredButton) => {
-      buttons.push(button)
-    },
-    setDrawerButtonState: (key: string, active: boolean) => {
-      drawerStates.push([key, active])
-    },
+    tone: () =>
+      new Promise((resolve) => {
+        finishTone = () => resolve({ ok: true, value: undefined })
+      }),
   },
   ui: {
-    application: {
-      distribute: (event: string, payload: unknown) => {
-        events.push([event, payload])
-      },
+    drawer: {
+      addDrawerButton: (button: RegisteredButton) => buttons.push(button),
+      setDrawerButtonState: (key: string, active: boolean) => drawerStates.push([key, active]),
     },
-    addEffect: (effect: unknown) => {
-      effects.push(effect)
-    },
+    application: { distribute: (event: string, payload: unknown) => events.push([event, payload]) },
+    addEffect: (effect: unknown) => effects.push(effect),
     removeEffect: () => {},
-    setFace: (face: unknown) => {
-      faces.push(face)
-    },
-    setHandAnimation: (animation: string) => {
-      selectedHandAnimations.push(animation)
-    },
+    setFace: (face: unknown) => faces.push(face),
+    setHandAnimation: (animation: string) => selectedHandAnimations.push(animation),
     closeDrawer: () => {
       drawerCloseCount += 1
     },
-  },
-  led: {},
-  button: {
-    a: null,
-    b: null,
-    c: null,
-  },
-  camera: {
-    available: false,
-  },
-  touchPanel,
-  pose: {
-    body: {
-      position: { x: 0, y: 0, z: 0 },
-      rotation: { y: 0, p: 0, r: 0 },
+    showBalloon: (message: string) => balloonMessages.push(message),
+    hideBalloon: () => {
+      balloonHides += 1
     },
   },
-  lookAway: () => {},
-  lookAt: () => {},
-  setPose: () => (servoFailure ? Promise.reject(servoFailure) : Promise.resolve()),
-  setTorque: (enabled: boolean) => {
-    torqueRequests.push(enabled)
-    return servoFailure ? Promise.reject(servoFailure) : Promise.resolve()
+  lighting: { led: {} },
+  input: { button: { a: null, b: null, c: null }, touchPanel },
+  camera: { available: false },
+  motion: {
+    pose: {
+      body: {
+        position: { x: 0, y: 0, z: 0 },
+        rotation: { y: 0, p: 0, r: 0 },
+      },
+    },
+    lookAway: () => {},
+    lookAt: () => {},
+    setPose: () => Promise.resolve(servoResult()),
+    setTorque: (enabled: boolean) => {
+      torqueRequests.push(enabled)
+      return Promise.resolve(servoResult())
+    },
   },
-  showBalloon: (message: string) => {
-    balloonMessages.push(message)
+  face: {
+    setEmotion: (emotion: unknown) => emotions.push(emotion),
+    setColor: (key: string, r: number, g: number, b: number) => colors.push([key, r, g, b]),
   },
-  hideBalloon: () => {},
-  setEmotion: (emotion: unknown) => {
-    emotions.push(emotion)
-  },
-  setColor: (key: string, r: number, g: number, b: number) => {
-    colors.push([key, r, g, b])
-  },
+}
+
+function servoResult() {
+  return servoFailure ? { ok: false, error: { message: servoFailure.message } } : { ok: true, value: undefined }
 }
 
 if (!onContextCreated) {
@@ -172,7 +162,7 @@ const handAnimations = ['none', 'rock-paper-scissors', 'clap', 'thinking'] as co
 const drawerCloseCountBeforeHandSelections = drawerCloseCount
 for (const animation of handAnimations) {
   const selectionCount = selectedHandAnimations.length
-  handsButton?.callback?.(robot, animation)
+  handsButton?.callback?.(animation)
   equal(selectedHandAnimations[selectionCount], animation, `${animation} should use the typed hand animation API`)
 }
 equal(
@@ -181,18 +171,18 @@ equal(
   'hand animation choices should close the drawer so the result is visible',
 )
 const selectionCountBeforeInvalidAnimation = selectedHandAnimations.length
-handsButton?.callback?.(robot, 'wave')
+handsButton?.callback?.('wave')
 equal(selectedHandAnimations.length, selectionCountBeforeInvalidAnimation, 'unknown hand animations should be ignored')
 equal(drawerStates.length, 0, 'hand choices should not masquerade as binary toggles')
-buttons.find((button) => button.key === 'toggleFace')?.callback?.(robot, 'dog')
+buttons.find((button) => button.key === 'toggleFace')?.callback?.('dog')
 equal(faces.length, 1, 'face choice should replace the rendered face')
 equal(events[events.length - 1]?.[1], 'dog', 'face choice should distribute the selected face mode')
-buttons[0]?.callback?.(robot, 'deal-with-it')
+buttons[0]?.callback?.('deal-with-it')
 equal(faces.length, 2, 'sunglasses choice should replace the rendered face')
 equal(events[events.length - 1]?.[1], 'deal-with-it', 'sunglasses choice should distribute its mode')
-buttons.find((button) => button.key === 'cycleEmotion')?.callback?.(robot, String(Emotion.ANGRY))
+buttons.find((button) => button.key === 'cycleEmotion')?.callback?.(String(Emotion.ANGRY))
 equal(emotions[emotions.length - 1], Emotion.ANGRY, 'emotion choice should update the face context')
-buttons.find((button) => button.key === 'toggleColor')?.callback?.(robot, 'dark')
+buttons.find((button) => button.key === 'toggleColor')?.callback?.('dark')
 equal(colors[colors.length - 2]?.[0], 'primary', 'color choice should update the primary face color')
 equal(colors[colors.length - 2]?.[1], 0x00, 'dark color choice should make the primary face color black')
 equal(colors[colors.length - 1]?.[0], 'secondary', 'color choice should update the secondary face color')
@@ -211,7 +201,7 @@ assert(effects.length > 0, 'petting should add a visible emotion effect')
 
 async function testSpeakStackchan() {
   const drawerCloseCountBeforeSpeech = drawerCloseCount
-  await speakButton?.callback?.(robot)
+  await speakButton?.callback?.()
   equal(speechRequests.length, 1, 'speakStackchan should request one utterance')
   equal(speechRequests[0], 'こんにちわ。すたっくちゃんです。', 'speakStackchan should request its greeting')
   equal(drawerCloseCount - drawerCloseCountBeforeSpeech, 1, 'speakStackchan should close the drawer before speaking')
@@ -222,11 +212,11 @@ async function testServoRecovery() {
   assert(servoButton, 'servoTest button should be registered')
   try {
     servoFailure = new Error('servo unavailable')
-    await servoButton.callback?.(robot)
+    await servoButton.callback?.()
     assert(balloonMessages.includes('servo error'), 'servo failures should be visible instead of aborting the runtime')
     const requestsAfterFirstFailure = torqueRequests.length
 
-    await servoButton.callback?.(robot)
+    await servoButton.callback?.()
     assert(torqueRequests.length > requestsAfterFirstFailure, 'servo failure should release the moving guard for retry')
   } finally {
     servoFailure = undefined
@@ -236,6 +226,19 @@ async function testServoRecovery() {
 async function runAsyncTests() {
   await testSpeakStackchan()
   await testServoRecovery()
+  const toneButton = buttons.find((button) => button.key === 'playTone')
+  assert(toneButton?.callback, 'the tone button should be registered')
+  const tone = toneButton?.callback?.()
+  assert(finishTone, 'the tone remains pending at scope close')
+  await onClose()
+  equal(torqueRequests[torqueRequests.length - 1], false, 'scope close should leave torque off')
+  const messagesAfterClose = balloonMessages.length
+  finishTone?.()
+  await tone
+  equal(balloonMessages.length, messagesAfterClose, 'a tone completed after scope close must not show a balloon')
+  const hidesAfterClose = balloonHides
+  await new Promise<void>((resolve) => Timer.set(() => resolve(), 1000))
+  equal(balloonHides, hidesAfterClose, 'a tone completed after scope close must not schedule a balloon hide')
   trace('@@STACKCHAN_TEST:PASS@@\n')
 }
 

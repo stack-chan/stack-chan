@@ -10,13 +10,13 @@ export function installVolume(context) {
     const nearest = candidates.reduce((best, value) =>
       Math.abs(value - volume) < Math.abs(best - volume) ? value : best,
     )
-    context.drawer.addDrawerButton({
+    context.ui.drawer.addDrawerButton({
       key: 'media:volume',
       label: localize('media.volume', { percent: Math.round(volume * 100) }),
       kind: 'choice',
       value: String(nearest),
       options: LEVELS.map((value, index) => ({ value: String(value), label: localize(`media.${KEYS[index]}`) })),
-      callback(_context, value) {
+      callback(value) {
         if (!LEVELS.some((level) => String(level) === value)) return
         context.audio.volume = Number(value)
         sync()

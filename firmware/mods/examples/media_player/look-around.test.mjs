@@ -10,18 +10,25 @@ function harness(torque = async () => {}) {
   const context = {
     audio: { volume: 0.25, media: { state: 'playing' } },
     i18n: { localize: () => '見回す' },
-    drawer: {
-      addDrawerButton(value) {
-        button = value
-      },
-      setDrawerButtonState(_key, enabled) {
-        states.push(enabled)
+    ui: {
+      drawer: {
+        addDrawerButton(value) {
+          button = value
+        },
+        setDrawerButtonState(_key, enabled) {
+          states.push(enabled)
+        },
       },
     },
     motion: {
       async setTorque(enabled) {
         events.push(['torque', enabled])
-        await torque(enabled)
+        try {
+          await torque(enabled)
+          return { ok: true, value: undefined }
+        } catch (error) {
+          return { ok: false, error: { message: error.message } }
+        }
       },
       lookAt(point) {
         events.push(['look', point])

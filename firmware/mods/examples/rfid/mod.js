@@ -54,7 +54,7 @@ export function onContextCreated(robot) {
       report(`RFID poll failed: ${error}`)
     }
   }
-  const selectPolling = (_context, value) => {
+  const selectPolling = (value) => {
     if (!['off', '250', '1000'].includes(value)) return
     try {
       stop()

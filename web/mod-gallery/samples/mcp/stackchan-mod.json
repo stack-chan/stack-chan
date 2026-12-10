@@ -14,12 +14,5 @@
     "entrypoint": "mod/mod.js"
   },
   "targets": ["m5stackchan-cores3"],
-  "capabilities": ["face", "audio.speech", "connectivity.network", "ui.drawer"],
-  "artifacts": [
-    {
-      "format": "xsa",
-      "path": "mcp.xsa",
-      "target": "m5stackchan-cores3"
-    }
-  ]
+  "capabilities": ["face", "audio.speech", "connectivity.network", "ui.drawer"]
 }

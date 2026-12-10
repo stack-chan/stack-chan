@@ -5,7 +5,7 @@
 MediaPipe BLE追従の配布アーカイブにCodex Voiceの実行入口が混入していた問題を修正しました。宣言されたMediaPipeソースからクリーンビルドしたアーカイブへ差し替え、取得先を版番号付きのファイル名にしています。
 
 - [安定版GalleryでMediaPipe BLE追従を選択](https://stack-chan.github.io/stack-chan/web/mod-gallery/?mod=tech.stackchan.samples.mediapipe-ble)
-- [v1.2.1アーカイブ](https://stack-chan.github.io/stack-chan/web/mod-gallery/samples/mediapipe-ble/mediapipe-ble-v1.2.1.xsa)
+- 安定版Galleryは現在のホストAPI向けに生成したアーカイブを配布します。
 - 対応プロファイル: `m5stackchan-cores3`、XS 17.9を受け入れるSDK 10.0系ホスト。対応ホストを使用中なら、MODだけを更新できます。
 
 SDK 10.0.2のクリーン再ビルドと配布物が一致することを確認しています。2026-10-20に実機での受入確認OKの報告を受けています。個別操作や回数の内訳は記録されていないため、全機種・全条件の試験完了とは扱いません。

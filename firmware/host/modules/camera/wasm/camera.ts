@@ -2,7 +2,7 @@ declare const setTimeout: (callback: () => void, delay?: number) => unknown
 
 import type { CameraCaptureOptions, CameraFrame, CameraImageType, RobotCamera } from '../camera.js'
 
-export type { CameraCaptureOptions, CameraFrame, CameraImageType, RobotCamera } from '../camera.js'
+export type { CameraCaptureOptions, CameraFrame, CameraImageType, ModCameraFrame, RobotCamera } from '../camera.js'
 
 const DEFAULT_WIDTH = 96
 const DEFAULT_HEIGHT = 96
@@ -43,11 +43,15 @@ const schedule = (bridge: WasmCameraBridge, callback: () => void, delay: number)
   else setTimeout(callback, delay)
 }
 
-const waitForWasmCameraStart = (bridge: WasmCameraBridge): Promise<void> => {
+const waitForWasmCameraStart = (bridge: WasmCameraBridge, isCurrent: () => boolean): Promise<void> => {
   if (!bridge.startStatus) return Promise.resolve()
 
   return new Promise((resolve, reject) => {
     const poll = () => {
+      if (!isCurrent()) {
+        reject(new Error('browser camera startup canceled'))
+        return
+      }
       const status = bridge.startStatus?.() ?? 1
       if (status === 0) {
         schedule(bridge, poll, WASM_CAMERA_BRIDGE_POLL_INTERVAL_MS)
@@ -120,7 +124,7 @@ function copyFrameToWasmHeap(frame: CameraFrame): CameraFrame {
 export default class Camera implements RobotCamera {
   readonly available = true
 
-  #started = false
+  #startGeneration = 0
   #useBrowserCamera: boolean
 
   constructor(options: WasmCameraConstructorOptions = {}) {
@@ -128,6 +132,7 @@ export default class Camera implements RobotCamera {
   }
 
   async start(options?: WasmCameraStartOptions): Promise<void> {
+    const generation = ++this.#startGeneration
     const wasmBridge = wasmCameraBridge()
     if (wasmBridge) {
       const startResult = wasmBridge.start(
@@ -136,26 +141,23 @@ export default class Camera implements RobotCamera {
         resolveUseBrowserCamera(options, this.#useBrowserCamera),
       )
       if (wasmBridge.startStatus) {
-        await waitForWasmCameraStart(wasmBridge)
+        await waitForWasmCameraStart(wasmBridge, () => this.#startGeneration === generation)
       } else {
         await startResult
       }
-      this.#started = true
       return
     }
     await hostCamera()?.start?.(createHostCameraStartOptions(options, this.#useBrowserCamera))
-    this.#started = true
   }
 
   async stop(): Promise<void> {
+    this.#startGeneration++
     const wasmBridge = wasmCameraBridge()
     if (wasmBridge) {
       wasmBridge.stop()
-      this.#started = false
       return
     }
     await hostCamera()?.stop?.()
-    this.#started = false
   }
 
   async capture(options: CameraCaptureOptions = {}): Promise<CameraFrame | undefined> {

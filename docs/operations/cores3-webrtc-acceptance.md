@@ -366,7 +366,7 @@ differences from an unmodified standard host. The measured app SHA-256 was
 all three stops received `close_requested` and finalized native closure. All
 three HTTP Workers terminated, audio/radio leases returned to zero, and all 12
 observed I2S channel creations had matching deletions. Four plays of the local
-`cheerup_ble_lite/assets/01-yay.wav` completed, each with 12 AudioOut played
+`01-yay.wav` fixture from the legacy BLE cheer-up example completed, each with 12 AudioOut played
 callbacks; amplifier-rate restoration succeeded. This is driver/callback
 evidence, not an acoustic listening test. The original app was restored and
 protected regions were verified unchanged; USB was released.

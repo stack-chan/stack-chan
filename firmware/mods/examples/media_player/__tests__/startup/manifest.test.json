@@ -12,7 +12,7 @@
     "media-volume": "../../volume",
     "media-look-around": "../../look-around",
     "media-apps": "./ports",
-    "web-radio-config": "../../../web_radio/config",
+    "web-radio-config": "../../web_radio/config",
     "stackchan-util": "./random"
   }
 }

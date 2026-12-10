@@ -37,3 +37,29 @@ export function installWasmButtons() {
     c: new WasmButton(2),
   }
 }
+
+const readGesture = native('xs_stackchan_wasm_gesture_read')
+const touchGestures = [undefined, 'press', 'release', 'forwardSwipe', 'backwardSwipe']
+
+export class WasmIMU {
+  sample() {
+    return {}
+  }
+
+  readMotion() {
+    return readGesture(0) === 1 ? 'shake' : undefined
+  }
+}
+
+export class WasmTouchPanel {
+  sample() {
+    return [0, 0, 0]
+  }
+
+  readGesture() {
+    const type = touchGestures[readGesture(1)]
+    if (!type) return undefined
+    if (type === 'release') return { type, tap: { durationMs: 50, maxMovement: 0, position: 0.5 } }
+    return { type }
+  }
+}

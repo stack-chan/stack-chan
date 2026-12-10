@@ -1,16 +1,5 @@
 import type { HTTPClientProvider } from 'embedded:network/http/client'
 import MP3Streamer from 'buffered-mp3streamer'
-import type {
-  FiniteMediaSession,
-  FiniteMediaSource,
-  LiveMediaSource,
-  MediaCapability,
-  MediaOpenOptions,
-  MediaProgress,
-  MediaSession,
-  MediaStartOptions,
-  MediaState,
-} from 'capabilities'
 import type { CBRSeekInfo } from 'mp3streamer'
 import type { Speaker } from 'stackchan/voice/contracts'
 import { mono } from 'stackchan/voice/media'
@@ -19,6 +8,17 @@ import Timer from 'timer'
 import { URL } from 'url'
 import { MAX_MEDIA_VOLUME } from 'volume-model'
 import WebRadioAudioOut from 'web-radio-audio-out'
+import type {
+  DeviceFiniteMediaSession,
+  DeviceMediaSession,
+  FiniteMediaSource,
+  LiveMediaSource,
+  MediaCapability,
+  MediaOpenOptions,
+  MediaProgress,
+  MediaStartOptions,
+  MediaState,
+} from '../../media-types.js'
 
 type NetworkTransport = HTTPClientProvider
 type Session = { audio: WebRadioAudioOut; streamer?: MP3Streamer }
@@ -555,9 +555,9 @@ export default class MediaPlayer implements MediaCapability {
     return this.#current?.progress ?? { position: 0, estimated: false, seekable: false }
   }
 
-  open(source: LiveMediaSource, options: MediaOpenOptions): Promise<MediaSession>
-  open(source: FiniteMediaSource, options: MediaOpenOptions): Promise<FiniteMediaSession>
-  async open(source: LiveMediaSource | FiniteMediaSource, options: MediaOpenOptions): Promise<MediaSession> {
+  open(source: LiveMediaSource, options: MediaOpenOptions): Promise<DeviceMediaSession>
+  open(source: FiniteMediaSource, options: MediaOpenOptions): Promise<DeviceFiniteMediaSession>
+  async open(source: LiveMediaSource | FiniteMediaSource, options: MediaOpenOptions): Promise<DeviceMediaSession> {
     const settings = { ...options, ...source }
     requireActive(options.signal)
     validateOptions(settings)
@@ -565,7 +565,7 @@ export default class MediaPlayer implements MediaCapability {
     const stream = new StreamSession(this.#getSpeaker)
     this.#current = stream
     const retired = this.#retire(previous)
-    const stop = () => stream.stop()
+    const stop = () => (this.#current === stream ? this.stop() : stream.stop())
     const abort = () => {
       void stop().catch(() => {})
     }
@@ -581,7 +581,7 @@ export default class MediaPlayer implements MediaCapability {
       await stop()
       throw error
     }
-    const session: MediaSession = {
+    const session: DeviceMediaSession = {
       get state() {
         return stream.state
       },

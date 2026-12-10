@@ -1,15 +1,14 @@
 import { flashTestState } from 'flash-test-state'
 
 export default class FlashStub {
-  readonly byteLength = 64
+  readonly byteLength = flashTestState.storage.length
   readonly blockSize = 16
-  readonly storage = new Uint8Array(this.byteLength)
+  readonly storage = flashTestState.storage
 
-  constructor(_partition: string) {
-    flashTestState.writes = 0
-  }
+  constructor(_partition: string) {}
 
   erase(sector: number): void {
+    flashTestState.erases += 1
     const offset = sector * this.blockSize
     this.storage.fill(0xff, offset, offset + this.blockSize)
   }

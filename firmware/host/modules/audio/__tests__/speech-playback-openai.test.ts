@@ -64,6 +64,12 @@ function installAliases(): void {
   writeAliasPackageSubpath(modulesRoot, 'pins', 'audioout', resolve(modulesRoot, 'testing/fakes/audio-out.js'), {
     hasDefaultExport: true,
   })
+  writeAliasPackageSubpath(
+    modulesRoot,
+    'realtimeConversation',
+    'http-core',
+    resolve(modulesRoot, '../../../host/modules/realtime-conversation/http-core.js'),
+  )
   writeAliasPackage(modulesRoot, 'speech-playback-types', resolve(modulesRoot, 'audio/speech-playback-types.js'))
   writeAliasPackage(
     modulesRoot,
@@ -211,9 +217,7 @@ test('SpeechPlayback defaults to gpt-realtime-2.1-mini over Realtime WebSocket, 
   // Drain chunk 2 -> frees 2 slots -> enqueues completion sentinel 0
   freeSlots += 2
   callback?.(2)
-  const completionEntry = audio.enqueued.find(
-    (entry) => entry.kind === audioOut.default.Callback && entry.value === 0,
-  )
+  const completionEntry = audio.enqueued.find((entry) => entry.kind === audioOut.default.Callback && entry.value === 0)
   assert.ok(completionEntry, 'completion callback sentinel 0 must be enqueued after final PCM chunk')
   // Completion sentinel 0 fires -> completes playback
   freeSlots += 1
@@ -244,4 +248,61 @@ test('SpeechPlayback falls back to OpenAIStreamer only when an explicit non-real
   assert.equal(fakeStreamer.getOpenAIStreamerCalls().length, 1)
   assert.equal(fakeStreamer.getOpenAIStreamerCalls()[0].model, 'custom-http-tts')
   assert.equal(completed, true)
+})
+
+test('playback levels follow queued audio and silence between chunks', async () => {
+  const { SpeechPlayback, audioOut } = await setup()
+  const levels: number[] = []
+  let rejectLevel = false
+  const player = new SpeechPlayback({
+    token: 'test',
+    onPlayed: (level) => {
+      if (rejectLevel) throw new Error('level failed')
+      levels.push(level)
+    },
+  })
+  let failure: unknown
+  player.stream('levels', 1, (error) => {
+    failure = error
+  })
+  const socket = FakeWebSocket.sockets[0]
+  const audio = audioOut.getAudioOutInstances()[0]
+  const send = (delta: string) => socket.deliverJson({ type: 'response.output_audio.delta', delta })
+  send('AQI=')
+  send('AQIDBA==')
+  assert.deepEqual(levels, [2])
+  audio.callback?.(1)
+  assert.deepEqual(levels, [2, 4])
+  audio.callback?.(2)
+  assert.deepEqual(levels, [2, 4, 0])
+  send('AQI=')
+  send('AQIDBA==')
+  rejectLevel = true
+  audio.callback?.(3)
+  assert.match(String(failure), /level failed/)
+  assert.equal(audio.closed, true)
+})
+
+test('cancelling playback isolates the new utterance from stale callbacks', async () => {
+  const { SpeechPlayback, audioOut } = await setup()
+  const player = new SpeechPlayback({ token: 'test' })
+  const finished: unknown[] = []
+  player.stream('first', 1, (error) => finished.push(error))
+  const first = FakeWebSocket.sockets[0]
+  first.deliverJson({ type: 'response.output_audio.delta', delta: 'AQI=' })
+  player.cancel?.()
+  const previous = audioOut.getAudioOutInstances()[0]
+  assert.equal(previous.closed, true)
+  player.stream('next', 1, (error) => finished.push(error))
+  previous.callback?.(0)
+  first.options.onError(new Error('old connection'))
+  Timer.advance(0)
+  assert.equal(player.streaming, true)
+  assert.equal(finished.length, 1)
+  assert.match(String(finished[0]), /cancel/)
+  const next = FakeWebSocket.sockets[1]
+  next.deliverJson({ type: 'response.output_audio.delta', delta: 'AQID' })
+  next.deliverJson({ type: 'response.done', response: { status: 'completed' } })
+  assert.match(String(finished[1]), /incomplete PCM/)
+  assert.equal(player.streaming, false)
 })

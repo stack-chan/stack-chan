@@ -13,6 +13,7 @@ declare module 'realtimeConversation/http-core' {
     },
     platform: object,
   ): Promise<{ status: number; body: ArrayBuffer }>
+  export function guardRealtimeNetwork<T extends object>(network: T, isClosed: () => boolean): T
   export function guardSocketCallbacks<T>(Socket: T): T
   export function createClosingClient(Client: unknown, options: ClientOptions): Pick<HTTPClient, 'request' | 'close'>
 }

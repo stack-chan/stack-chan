@@ -1,5 +1,6 @@
 /* eslint-disable prefer-const */
 
+import { guardRealtimeNetwork } from 'realtimeConversation/http-core'
 import OpenAIStreamer from 'openaistreamer'
 import AudioOut from 'pins/audioout'
 import { runSpeechPlayback } from 'speech-playback-lifecycle'
@@ -79,9 +80,8 @@ function decodeBase64(encoded: string): Uint8Array {
 function decodeUtf8(buffer: ArrayBuffer): string {
   const fromArrayBuffer = (String as unknown as { fromArrayBuffer?: (value: ArrayBuffer) => string }).fromArrayBuffer
   if (typeof fromArrayBuffer === 'function') return fromArrayBuffer(buffer)
-  const Decoder = (
-    globalThis as unknown as { TextDecoder?: new () => { decode(value: Uint8Array): string } }
-  ).TextDecoder
+  const Decoder = (globalThis as unknown as { TextDecoder?: new () => { decode(value: Uint8Array): string } })
+    .TextDecoder
   if (Decoder) return new Decoder().decode(new Uint8Array(buffer))
   throw new Error('UTF-8 decoder unavailable')
 }
@@ -129,6 +129,7 @@ export class SpeechPlayback {
   instructions: string
   volume: number
   streaming: boolean
+  cancel?: () => void
   constructor(props: SpeechPlaybackOptions) {
     this.onPlayed = props.onPlayed
     this.onDone = props.onDone
@@ -142,6 +143,10 @@ export class SpeechPlayback {
   }
   stream(text: string, volume?: number, callback?: SpeechCompletion): void {
     runSpeechPlayback(this, callback, (lifecycle) => {
+      this.cancel = () => lifecycle.fail(new Error('speech playback cancelled'))
+      lifecycle.addCleanup(() => {
+        this.cancel = undefined
+      })
       const audio = lifecycle.openAudio({ streams: 1, bitsPerSample: 16, sampleRate: 24000 }, volume ?? this.volume)
       if (!isRealtimeSpeechModel(this.model)) {
         lifecycle.attach(
@@ -206,12 +211,11 @@ export class SpeechPlayback {
         pendingChunks.length = 0
         inFlightBuffers.clear()
         queuedBytes = 0
-        const active = ws
-        ws = undefined
-        if (active) {
+        if (ws) {
           Timer.set(() => {
             try {
-              active.close()
+              ws?.close()
+              ws = undefined
             } catch {
               // Ignore close errors on already-closed sockets.
             }
@@ -281,16 +285,15 @@ export class SpeechPlayback {
             if (!shared) break
             queuedBytes = Math.max(0, queuedBytes - shared.byteLength)
             const chunkId = nextChunkId++
+            const playsNext = inFlightBuffers.size === 0
             inFlightBuffers.set(chunkId, shared)
             audio.enqueue(0, AudioOut.RawSamples, shared as unknown as HostBuffer)
             audio.enqueue(0, AudioOut.Callback, chunkId)
-            const powerView = new Uint8Array(shared.byteLength)
-            powerView.set(new Uint8Array(shared))
-            lifecycle.onPlayed(powerView.buffer)
             if (!started) {
               started = true
               lifecycle.onReady(true)
             }
+            if (playsNext) lifecycle.onPlayed(shared)
           }
           if (doneReceived && !doneEnqueued && pendingChunks.length === 0 && audio.length(0) >= 1) {
             doneEnqueued = true
@@ -302,18 +305,27 @@ export class SpeechPlayback {
       }
 
       audio.callback = (id: number) => {
-        inFlightBuffers.delete(id)
+        if (closed) return
         if (id === 0) {
           lifecycle.onDone()
           return
         }
-        drainAudioQueue()
+        if (!inFlightBuffers.delete(id)) return
+        try {
+          const playing = inFlightBuffers.get(id + 1)
+          if (playing) lifecycle.onPlayed(playing)
+          else if (!doneReceived && pendingChunks.length === 0) lifecycle.onPower(0)
+          drainAudioQueue()
+        } catch (error) {
+          lifecycle.onError(error)
+        }
       }
 
+      lifecycle.addCleanup(closeSocket)
       timer = Timer.set(() => lifecycle.onError(new Error('OpenAI Realtime TTS timeout')), 45000)
 
       ws = new WebSocketClient({
-        ...network,
+        ...guardRealtimeNetwork(network, () => closed),
         host: 'api.openai.com',
         port: 443,
         path: `/v1/realtime?model=${encodeURIComponent(this.model)}`,
@@ -325,7 +337,7 @@ export class SpeechPlayback {
         onReadable: (count, options) => {
           if (closed || !ws) return
           const frame = ws.read(count)
-          if (options?.binary) return
+          if (options?.binary || doneReceived) return
           if (frame.byteLength > 0) textChunks.push(new Uint8Array(frame))
           if (options?.more) return
           const chunks = textChunks
@@ -356,7 +368,7 @@ export class SpeechPlayback {
                     output: {
                       format: { type: 'audio/pcm', rate: 24000 },
                       voice: normalizeRealtimeVoice(this.voice),
-                      speed: this.speed,
+                      speed: Number.isFinite(this.speed) ? Math.min(1.5, Math.max(0.25, this.speed)) : 1,
                     },
                   },
                 },
@@ -415,6 +427,10 @@ export class SpeechPlayback {
               lifecycle.onError(new Error(`realtime speech ${String(response?.status ?? 'unknown')}`))
               return
             }
+            if (pendingByte) {
+              lifecycle.onError(new Error('realtime speech ended with an incomplete PCM sample'))
+              return
+            }
             if (!receivedAudio) {
               lifecycle.onError(new Error('realtime speech produced no audio'))
               return
@@ -430,14 +446,14 @@ export class SpeechPlayback {
           }
         },
         onError(error) {
-          lifecycle.onError(error ?? new Error('realtime speech error'))
+          ws = undefined
+          if (!closed && !doneReceived) lifecycle.onError(error ?? new Error('realtime speech error'))
         },
         onClose() {
+          ws = undefined
           if (!closed && !doneReceived) lifecycle.onError(new Error('realtime speech closed early'))
         },
       })
-
-      lifecycle.attach({ close: closeSocket })
     })
   }
 }

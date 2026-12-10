@@ -6,6 +6,7 @@ export type SpeechDoneListener = () => void
 
 export type SpeechPlayback = {
   stream(text: string, volume?: number, callback?: SpeechCompletion): void
+  cancel?(): void
   streamKoe?(koe: string, volume?: number, callback?: SpeechCompletion): void
   onPlayed?: SpeechPlaybackListener
   onDone?: SpeechDoneListener

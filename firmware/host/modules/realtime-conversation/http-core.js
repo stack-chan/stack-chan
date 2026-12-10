@@ -94,17 +94,7 @@ export function requestHttps(request, platform) {
 // late callbacks so closing a timed-out request cannot create a new socket.
 export function createClosingClient(Client, options) {
   let closed = false
-  class DNS extends options.dns.io {
-    resolve(request) {
-      const guarded = { ...request }
-      for (const name of ['onResolved', 'onError'])
-        guarded[name] = function (...args) {
-          if (!closed) request[name]?.apply(this, args)
-        }
-      return super.resolve(guarded)
-    }
-  }
-  const client = new Client({ ...options, dns: { ...options.dns, io: DNS } })
+  const client = new Client({ ...options, dns: guardDNS(options.dns, () => closed) })
   return {
     request: (request) => client.request(request),
     close() {
@@ -112,6 +102,28 @@ export function createClosingClient(Client, options) {
       client.close()
     },
   }
+}
+
+function guardDNS(dns, isClosed) {
+  class DNS extends dns.io {
+    resolve(request) {
+      const guarded = { ...request }
+      for (const name of ['onResolved', 'onError'])
+        guarded[name] = function (...args) {
+          if (!isClosed()) request[name]?.apply(this, args)
+        }
+      return super.resolve(guarded)
+    }
+  }
+  return { ...dns, io: DNS }
+}
+
+export function guardRealtimeNetwork(network, isClosed) {
+  const options = { ...network }
+  if (network.dns?.io) options.dns = guardDNS(network.dns, isClosed)
+  const socket = network.socket
+  if (socket?.TCP?.io) options.socket = { ...socket, TCP: { ...socket.TCP, io: guardSocketCallbacks(socket.TCP.io) } }
+  return options
 }
 
 // TLS authentication failures must reach HTTP onError, not escape an I/O callback.

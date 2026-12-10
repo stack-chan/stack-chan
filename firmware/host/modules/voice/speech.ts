@@ -1,4 +1,4 @@
-import { createClosingClient, guardSocketCallbacks } from 'realtimeConversation/http-core'
+import { createClosingClient, guardRealtimeNetwork, guardSocketCallbacks } from 'realtimeConversation/http-core'
 import type HTTPClient from 'embedded:network/http/client'
 import type { HTTPClientProvider } from 'embedded:network/http/client'
 import Headers from 'headers'
@@ -81,9 +81,8 @@ function decodeBase64(encoded: string): Uint8Array {
 function decodeUtf8(buffer: ArrayBuffer): string {
   const fromArrayBuffer = (String as unknown as { fromArrayBuffer?: (value: ArrayBuffer) => string }).fromArrayBuffer
   if (typeof fromArrayBuffer === 'function') return fromArrayBuffer(buffer)
-  const Decoder = (
-    globalThis as unknown as { TextDecoder?: new () => { decode(value: Uint8Array): string } }
-  ).TextDecoder
+  const Decoder = (globalThis as unknown as { TextDecoder?: new () => { decode(value: Uint8Array): string } })
+    .TextDecoder
   if (Decoder) return new Decoder().decode(new Uint8Array(buffer))
   throw voiceError('provider_failed', 'UTF-8 decoder unavailable')
 }
@@ -270,6 +269,7 @@ function streamRealtimeSpeech(
     let closed = false
     let receivedAudio = false
     let doneReceived = false
+    let socketClosed = false
     let writable = 0
     let textChunks: Uint8Array[] = []
     let pendingByte: Uint8Array | undefined
@@ -292,7 +292,7 @@ function streamRealtimeSpeech(
       clearTimer()
       Timer.set(() => {
         try {
-          ws?.close()
+          if (!socketClosed) ws?.close()
         } catch (closeError) {
           error ??= closeError
         }
@@ -337,7 +337,7 @@ function streamRealtimeSpeech(
       signal.addEventListener('abort', abort)
       timer = Timer.set(() => finish(voiceError('deadline_exceeded')), 45000)
       ws = new WebSocketClient({
-        ...network,
+        ...guardRealtimeNetwork(network, () => closed || socketClosed),
         host: 'api.openai.com',
         port: 443,
         path: `/v1/realtime?model=${encodeURIComponent(model)}`,
@@ -349,7 +349,7 @@ function streamRealtimeSpeech(
         onReadable(count, options) {
           if (closed || !ws) return
           const frame = ws.read(count)
-          if (options?.binary) return
+          if (options?.binary || doneReceived) return
           if (frame.byteLength > 0) textChunks.push(new Uint8Array(frame))
           if (options?.more) return
           const chunks = textChunks
@@ -420,19 +420,16 @@ function streamRealtimeSpeech(
                 receivedAudio = true
                 bufferedBytes += evenLength
                 const chunk = combined.subarray(0, evenLength)
-                consumeChain = consumeChain.then(
-                  async () => {
-                    if (closed) return
-                    try {
-                      await consume(chunk)
-                    } finally {
-                      bufferedBytes = Math.max(0, bufferedBytes - evenLength)
-                    }
-                  },
-                  (error) => {
+                consumeChain = consumeChain.then(async () => {
+                  if (closed) return
+                  try {
+                    await consume(chunk)
+                  } catch (error) {
                     finish(error)
-                  },
-                )
+                  } finally {
+                    bufferedBytes -= evenLength
+                  }
+                })
               }
             } catch (error) {
               finish(error)
@@ -446,6 +443,10 @@ function streamRealtimeSpeech(
                 : undefined
             if (response?.status !== 'completed') {
               finish(voiceError('provider_failed', `realtime speech ${String(response?.status ?? 'unknown')}`))
+              return
+            }
+            if (pendingByte) {
+              finish(voiceError('provider_failed', 'realtime speech ended with a partial PCM sample'))
               return
             }
             if (!receivedAudio) {
@@ -467,9 +468,11 @@ function streamRealtimeSpeech(
           }
         },
         onError(error) {
-          finish(error ?? voiceError('provider_failed', 'realtime speech error'))
+          socketClosed = true
+          if (!doneReceived) finish(error ?? voiceError('provider_failed', 'realtime speech error'))
         },
         onClose() {
+          socketClosed = true
           if (!closed && !doneReceived) finish(voiceError('provider_failed', 'realtime speech closed early'))
         },
       })

@@ -206,7 +206,9 @@ self.onmessage = (message) => {
         seekSeconds: message.seekSeconds,
         onMetadata: (value) => self.postMessage({ id: 'metadata', value }),
         onCheckpoint: (value) => self.postMessage({ id: 'checkpoint', value }),
-        onOutputStart: (seconds) => self.postMessage({ id: 'position', seconds }),
+        onOutputStart: (seconds, estimated) => self.postMessage({ id: 'position', seconds, estimated }),
+        onSeekInfo: (value) => self.postMessage({ id: 'seek-info', value }),
+        onSeekInvalid: (reason) => self.postMessage({ id: 'seek-invalid', reason }),
         audio: { out: audio, stream: 0, sampleRate: message.sampleRate },
         onReady: (value) => self.postMessage({ id: 'ready', value }),
         onError: (reason) => self.postMessage({ id: 'error', reason: String(reason) }),
@@ -223,20 +225,18 @@ self.onmessage = (message) => {
       streamer?.end(message.reason)
       pump()
       break
-    case 'close':
+    case 'close': {
+      let reason
       try {
         if (completionTimer !== undefined) Timer.clear(completionTimer)
         streamer?.close()
       } catch (error) {
-        trace(`[web-radio-worker] close failed: ${String(error)}\n`)
+        reason = String(error)
       }
       completionTimer = undefined
       streamer = audio = undefined
-      try {
-        self.postMessage({ id: 'closed' })
-      } finally {
-        self.close()
-      }
+      self.postMessage({ id: 'closed', reason })
       break
+    }
   }
 }

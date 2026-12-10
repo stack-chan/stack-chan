@@ -1,15 +1,19 @@
 {
   "name": "stackchan-web",
-  "version": "1.1.0",
+  "version": "2.1.0",
   "type": "module",
   "description": "Stack-chan browser tools",
   "scripts": {
     "dev": "vite",
-    "build": "tsc --noEmit && vite build",
+    "build": "tsc --noEmit && vite build && node mediapipe/check-runtime-assets.mjs",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "test": "npm run test:legacy && npm run test:react",
-    "test:legacy": "node --test simulator/*.test.mjs editor/*.test.mjs face-editor/*.test.mjs mediapipe/*.test.mjs mod-gallery/*.test.mjs local-peer/*.test.mjs *.test.mjs",
+    "test:legacy": "node --test simulator/*.test.mjs editor/*.test.mjs face-editor/*.test.mjs avatar-dsl/*.test.mjs avatar-dsl/runtime/*.test.mjs mediapipe/*.test.mjs mod-gallery/*.test.mjs local-peer/*.test.mjs *.test.mjs",
+    "check:avatar-dsl:compiler": "node avatar-dsl/compiler-acceptance-check.mjs",
+    "build:avatar-dsl": "node avatar-dsl/build-wasm.mjs",
+    "test:avatar-dsl": "node --test avatar-dsl/*.test.mjs avatar-dsl/runtime/*.test.mjs",
+    "test:avatar-dsl:browser": "npm run build && node avatar-dsl/browser-check.mjs && node avatar-dsl/webmcp-browser-check.mjs && node avatar-dsl/lifecycle-browser-check.mjs",
     "test:react": "vitest run",
     "test:i18n-visual": "npm run build && node i18n-visual-test.mjs",
     "check:editor-artifacts": "node check-editor-artifacts.mjs",
@@ -21,6 +25,7 @@
   "dependencies": {
     "@base-ui/react": "^1.7.0",
     "@fontsource-variable/geist": "^5.3.0",
+    "@mediapipe/tasks-vision": "0.10.35",
     "blockly": "^13.2.0",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
@@ -48,8 +53,8 @@
     "prettier": "3.9.6",
     "tailwindcss": "4.3.3",
     "typescript": "7.0.2",
-    "vite": "8.2.1",
-    "vitest": "4.1.10",
+    "vite": "8.2.4",
+    "vitest": "4.1.12",
     "yaml": "2.9.0"
   }
 }

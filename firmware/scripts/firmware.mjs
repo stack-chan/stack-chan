@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import {
   assertNoCustomBuildOutput,
@@ -10,17 +11,12 @@ import {
   hostApplicationName,
   moddableOutputArguments,
 } from './lib/build-output.mjs'
-import {
-  buildVariantMarkerPath,
-  readBuildVariant,
-  resolveBuildVariant,
-  writeBuildVariant,
-} from './lib/build-variant.mjs'
 import { aliases, devices, resolveDevice } from './lib/devices.mjs'
 import { validateFirmwareBundleTarget } from './lib/firmware-bundle.mjs'
 import { prepareCoreS3IdfDependencies } from './lib/idf-dependencies.mjs'
 import { installModArchive, resolveModArchivePath } from './lib/mod-flash.mjs'
 import { prepareCoreS3VersionSdkconfig, prepareVersionSdkconfig, readModdableVersion } from './lib/moddable-version.mjs'
+import { manifestUsesWebRtc, prepareWebRtcSolution } from './lib/webrtc-solution.mjs'
 
 const command = process.argv[2]
 const rawArgs = process.argv.slice(3)
@@ -70,6 +66,20 @@ const uploadPort =
   readOption(rawArgs, 'port') ?? process.env.STACKCHAN_PORT ?? process.env.UPLOAD_PORT ?? process.env.ESPPORT
 const uploadBaud = readOption(rawArgs, 'baud') ?? process.env.STACKCHAN_BAUD ?? process.env.ESPBAUD
 let subprocessEnvironment = uploadPort ? { ...process.env, UPLOAD_PORT: uploadPort } : process.env
+let realtime = false
+let solutionDirectory
+if (!dryRun && deviceName === 'm5stackchan_cores3' && ['build', 'flash', 'deploy', 'debug'].includes(command)) {
+  try {
+    realtime = manifestUsesWebRtc(manifest, deviceName)
+    if (realtime) {
+      solutionDirectory = prepareWebRtcSolution()
+      subprocessEnvironment = { ...subprocessEnvironment, ESP_WEBRTC_SOLUTION: solutionDirectory }
+    }
+  } catch (error) {
+    console.error(`[stack-chan] WebRTC dependency setup failed: ${error.message}`)
+    process.exit(1)
+  }
+}
 
 if (
   deviceName === 'm5stackchan_cores3' &&
@@ -81,21 +91,35 @@ if (
   )
 }
 
-if (!dryRun && deviceName === 'm5stackchan_cores3' && command !== 'mod' && command !== 'mod:build') {
+if (
+  !dryRun &&
+  ['m5stackchan_cores3', 'stackchan_rt'].includes(deviceName) &&
+  command !== 'mod' &&
+  command !== 'mod:build'
+) {
   try {
     prepareCoreS3IdfDependencies({
       outputDirectory: buildOutputDirectory,
       platformName: deviceName,
       applicationName: hostApplicationName,
       mode: buildMode,
+      realtime,
+      solutionDirectory,
     })
   } catch (error) {
     console.error(`[stack-chan] IDF dependencies could not be prepared: ${error.message}`)
     process.exit(1)
   }
+}
+
+if (!dryRun && deviceName === 'm5stackchan_cores3' && command !== 'mod' && command !== 'mod:build') {
   try {
-    const versionSdkconfig = prepareCoreS3VersionSdkconfig()
+    const versionSdkconfig = prepareCoreS3VersionSdkconfig({
+      realtime,
+      manifestPath: manifest,
+    })
     subprocessEnvironment = { ...subprocessEnvironment, SDKCONFIGPATH: versionSdkconfig.directory }
+    if (versionSdkconfig.wakewordUi) expectedDescriptorVersion = versionSdkconfig.version
   } catch (error) {
     console.error(`[stack-chan] CoreS3 firmware version could not be prepared: ${error.message}`)
     process.exit(1)
@@ -132,23 +156,6 @@ if (!dryRun && device.sdkconfigTarget && ['build', 'flash', 'deploy', 'debug'].i
     process.on('exit', () => rmSync(toolManifest, { force: true }))
   } catch (error) {
     console.error(`[stack-chan] firmware version could not be prepared: ${error.message}`)
-    process.exit(1)
-  }
-}
-
-const buildVariantChanged =
-  !dryRun && ['build', 'flash', 'deploy', 'debug'].includes(command) ? prepareBuildVariant() : false
-
-if (buildVariantChanged && deviceName === 'm5stackchan_cores3') {
-  try {
-    prepareCoreS3IdfDependencies({
-      outputDirectory: buildOutputDirectory,
-      platformName: deviceName,
-      applicationName: hostApplicationName,
-      mode: buildMode,
-    })
-  } catch (error) {
-    console.error(`[stack-chan] IDF dependencies could not be prepared after target clean: ${error.message}`)
     process.exit(1)
   }
 }
@@ -197,17 +204,32 @@ switch (command) {
     const modInput = args[0]
     if (!modInput) {
       console.error(
-        '[stack-chan] MOD manifestを指定してください: npm run mod -- mods/examples/look_around/manifest.json',
+        '[stack-chan] MOD manifestを指定してください: npm run mod -- mods/examples/media_player/manifest.json',
       )
       process.exit(1)
     }
     const packageDirectory = findPackageDirectory(modInput)
     const projectDirectory = packageDirectory ?? path.dirname(path.resolve(modInput))
-    const projectName = path.basename(projectDirectory)
+    const projectName = packageDirectory
+      ? path.basename(JSON.parse(readFileSync(path.join(packageDirectory, 'package.json'), 'utf8')).name)
+      : path.basename(projectDirectory)
     if (packageDirectory) {
+      // mcpack lowercases the complete -p argument, including custom paths.
+      // A lowercase temporary alias preserves case-sensitive checkout paths.
+      let packagePlatformPath = path.resolve(device.platform)
+      if (process.platform !== 'win32' && packagePlatformPath !== packagePlatformPath.toLowerCase()) {
+        const aliasRoot = path.join('/tmp', `stackchan-mod-platform-${randomUUID()}`)
+        packagePlatformPath = path.join(aliasRoot, 'board')
+        if (!dryRun) {
+          mkdirSync(aliasRoot, { mode: 0o700 })
+          process.once('exit', () => rmSync(aliasRoot, { recursive: true, force: true }))
+          symlinkSync(path.resolve(device.platform), packagePlatformPath, 'dir')
+        }
+      }
+      const packagePlatform = `esp32:${packagePlatformPath}`
       run(
         'mcpack',
-        ['mcrun', ...buildModeArgs, '-m', '-p', platform, '-t', 'build', ...outputArgs, ...args.slice(1)],
+        ['mcrun', ...buildModeArgs, '-m', '-p', packagePlatform, '-t', 'build', ...outputArgs, ...args.slice(1)],
         packageDirectory,
       )
     } else {
@@ -270,37 +292,6 @@ function run(bin, binArgs, cwd = process.cwd()) {
     process.exit(1)
   }
   if (result.status !== 0) process.exit(result.status ?? 1)
-}
-
-/**
- * Cleans a shared Moddable target before switching its application manifest.
- * mcconfig otherwise may reuse generated resources and configuration from the
- * previous manifest because every host variant has the same application name.
- */
-function prepareBuildVariant() {
-  const markerPath = buildVariantMarkerPath({
-    outputDirectory: buildOutputDirectory,
-    deviceName,
-    mode: buildMode,
-    applicationName: hostApplicationName,
-  })
-  const selectedVariant = resolveBuildVariant(manifest)
-  if (readBuildVariant(markerPath) === selectedVariant) return false
-
-  console.log(`[stack-chan] cleaning target before manifest switch: ${manifest}`)
-  ensureBuildOutputDirectory()
-  const result = spawnSync(
-    'mcconfig',
-    [...buildModeArgs, '-m', '-p', platform, '-t', 'clean', ...outputArgs, selectedVariant],
-    { env: subprocessEnvironment, stdio: 'inherit' },
-  )
-  if (result.error) {
-    console.error(`[stack-chan] mcconfigを実行できませんでした: ${result.error.message}`)
-    process.exit(1)
-  }
-  if (result.status !== 0) process.exit(result.status ?? 1)
-  writeBuildVariant(markerPath, selectedVariant)
-  return true
 }
 
 /**
@@ -430,7 +421,7 @@ Examples:
   npm run build:m5stackchan_cores3 -- --mode=debug
   npm run build:m5stackchan_cores3 -- --mode=instrument
   npm run debug:xsdb -- --port /dev/ttyACM1
-  npm run mod:build -- mods/examples/mini_app_sample/manifest.json --mode=release
-  npm run mod -- mods/examples/look_around/manifest.json --port /dev/ttyACM1
-  STACKCHAN_DEVICE=takao_core2_sg90 npm run mod -- mods/examples/look_around/manifest.json`)
+  npm run mod:build -- mods/examples/stackchan_minigames/manifest.json --mode=release
+  npm run mod -- mods/examples/media_player/manifest.json --port /dev/ttyACM1
+  STACKCHAN_DEVICE=takao_core2_sg90 npm run mod -- mods/examples/pose_sync/manifest.json`)
 }

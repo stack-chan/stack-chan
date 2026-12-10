@@ -7,17 +7,36 @@ import {
   toolboxForTarget,
   unsupportedRequirements,
 } from './capabilities.mjs'
+import { analyzeWorkspace } from './project-validator.mjs'
 
 test('capability requirements are unique and target-aware', () => {
   assert.deepEqual(requirementsForBlockTypes(['stackchan_on_imu', 'stackchan_on_imu', 'stackchan_say']), [
     'audio.speech',
     'input.imu',
   ])
-  assert.deepEqual(unsupportedRequirements('simulator', ['input.imu', 'face']), ['input.imu'])
+  assert.deepEqual(unsupportedRequirements('simulator', ['input.imu', 'face']), [])
   assert.deepEqual(requirementsForBlockTypes(['stackchan_on_head_touch']), ['input.headTouch'])
   assert.deepEqual(unsupportedRequirements('m5stackchan-cores3', ['input.headTouch']), [])
-  assert.deepEqual(unsupportedRequirements('simulator', ['input.headTouch']), ['input.headTouch'])
+  assert.deepEqual(unsupportedRequirements('simulator', ['input.headTouch']), [])
   assert.deepEqual(unsupportedRequirements('portable', ['input.headTouch']), ['input.headTouch'])
+})
+
+test('the simulator accepts shake but rejects IMU motions that require hardware', () => {
+  const analyzeMotion = (motion, target) =>
+    analyzeWorkspace(
+      { blocks: { blocks: [{ id: 'motion', type: 'stackchan_on_imu', fields: { MOTION: motion } }] } },
+      { target }
+    )
+
+  assert.equal(analyzeMotion('shake', 'simulator').canBuild, true)
+  for (const motion of ['fallenForward', 'upsideDown']) {
+    const result = analyzeMotion(motion, 'simulator')
+    assert.equal(result.canBuild, false)
+    assert.equal(result.diagnostics.length, 1)
+    assert.equal(result.diagnostics[0].code, 'VP_UNSUPPORTED_IMU_MOTION')
+    assert.equal(result.diagnostics[0].blockId, 'motion')
+    assert.equal(analyzeMotion(motion, 'm5stackchan-cores3').canBuild, true)
+  }
 })
 
 test('singing blocks are available only on stackchan-voice targets', () => {
@@ -154,4 +173,22 @@ test('deployment compatibility gates versioned capabilities on the detected Stac
     requireArchive: true,
   })
   assert.equal(legacyBasicMod.compatible, true)
+})
+
+
+test('SDK10.1 archive acceptance preserves host API capability requirements', () => {
+  for (const hostApiVersion of [0, 1, 2]) {
+    const result = inspectDeploymentCompatibility('m5stackchan-cores3', {
+      chip: 'ESP32-S3',
+      xsVersion: [17, 9, 2],
+      firmwareVersion: `10.1.0+stackchan.${hostApiVersion}`,
+      hostApiVersion,
+      requirements: ['audio.volume'],
+      requireFirmware: true,
+      requireArchive: true,
+    })
+    assert.equal(result.compatible, hostApiVersion >= 2)
+    assert.deepEqual(result.diagnostics.map((item) => item.code),
+      hostApiVersion >= 2 ? [] : ['VP_HOST_CAPABILITY_UNAVAILABLE'])
+  }
 })

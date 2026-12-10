@@ -6,6 +6,9 @@ import MediaPlayer from 'media-player'
 import { PodcastController } from 'podcast-controller'
 import { loadFeed } from 'podcast-feed'
 import { loadFeed as loadWorkerFeed } from 'podcast-feed-proxy'
+import { createAudioRuntime } from 'stackchan/voice/device'
+import { mono } from 'stackchan/voice/media'
+import { createVoiceScope } from 'stackchan/voice/scope'
 import Client, { clients } from 'test-http'
 import { assert, equal } from 'testing/assert'
 import Timer from 'timer'
@@ -15,6 +18,17 @@ import { workers } from 'worker'
 
 async function runTests() {
   trace('media tests started\n')
+  const runtime = createAudioRuntime({ acquireExclusive: () => () => {} })
+  const getSpeaker = () => runtime.speaker
+  const settle = async () => {
+    for (let n = 0; n < 32; n++) await Promise.resolve()
+  }
+  async function drainDriver(driver) {
+    for (let n = 0; n < 8; n++) {
+      driver.writable(10240)
+      await settle()
+    }
+  }
   function frame(rate = 44100) {
     const bytes = new Uint8Array(rate === 44100 ? 417 : 384)
     bytes.set([255, 251, rate === 44100 ? 0x90 : 0x94, 0])
@@ -323,39 +337,297 @@ async function runTests() {
     )
     core.close()
   }
+  {
+    const input = SharedByteRing.allocate(262144),
+      audio = new Sink(),
+      hints = []
+    for (let n = 0; n < 160; n++) put(input, frame())
+    const variable = new Uint8Array(522)
+    variable.set([255, 251, 0xa0, 0])
+    put(input, variable)
+    const core = new Core({
+      input: input.buffers,
+      mode: 'finite',
+      audio: { out: audio },
+      onSeekInfo: (value) => hints.push(value),
+    })
+    core.source({ totalBytes: 160 * 417 + variable.length })
+    core.end()
+    for (let n = 0; n < 8; n++) {
+      core.pump()
+      audio.complete()
+    }
+    assert(
+      hints.some((value) => value?.bitRate === 128000),
+      'a constant prefix offers an approximate seek candidate',
+    )
+    equal(hints.at(-1), null, 'later VBR invalidates the candidate')
+    core.close()
+  }
+  {
+    const input = SharedByteRing.allocate(131072),
+      audio = new Sink(),
+      points = [],
+      metadata = []
+    const prefix = new Uint8Array(137)
+    prefix.set(frame().subarray(0, 4), 10)
+    put(input, prefix)
+    for (let n = 0; n < 128; n++) put(input, frame())
+    let outputStart,
+      approximate,
+      rejected = 0
+    const core = new Core({
+      input: input.buffers,
+      mode: 'finite',
+      seekSeconds: 120,
+      audio: { out: audio },
+      onCheckpoint: (value) => points.push(value),
+      onMetadata: (value) => metadata.push(value),
+      onOutputStart: (seconds, estimated) => {
+        outputStart = seconds
+        approximate = estimated
+      },
+      onSeekInvalid: () => rejected++,
+    })
+    core.source({
+      offset: 1888034,
+      seconds: 118,
+      estimated: true,
+      synchronize: true,
+      cbr: { offset: 34, bitRate: 128000, sampleRate: 44100, version: 3, layer: 1 },
+    })
+    core.end()
+    for (let n = 0; n < 8; n++) {
+      core.pump()
+      audio.complete()
+    }
+    equal(rejected, 0)
+    equal(points[0].offset, 1888034 + prefix.length, 'false header must not become the time anchor')
+    assert(
+      points.every((point) => point.estimated),
+      'derived checkpoints retain their approximate clock',
+    )
+    assert(Math.abs(outputStart - 120) < 1 / 44100)
+    assert(approximate, 'preroll cannot establish an absolute exact timestamp')
+    assert(metadata.at(-1).estimated, 'EOF cannot make an approximate timeline exact')
+    core.close()
+  }
+  {
+    const input = SharedByteRing.allocate(32768),
+      audio = new Sink()
+    put(input, new Uint8Array(20000))
+    let invalid = 0
+    const core = new Core({
+      input: input.buffers,
+      mode: 'finite',
+      seekSeconds: 120,
+      audio: { out: audio },
+      onSeekInvalid: () => invalid++,
+    })
+    core.source({
+      offset: 1000,
+      seconds: 118,
+      estimated: true,
+      synchronize: true,
+      cbr: { offset: 0, bitRate: 128000, sampleRate: 44100, version: 3, layer: 1 },
+    })
+    core.pump()
+    core.pump()
+    equal(invalid, 1, 'unusable approximate range requests one exact fallback')
+    equal(audio.frames, 0)
+    core.close()
+  }
+  {
+    const input = SharedByteRing.allocate(8192),
+      audio = new Sink(),
+      outcomes = []
+    put(input, new Uint8Array(4096))
+    const core = new Core({
+      input: input.buffers,
+      mode: 'finite',
+      seekSeconds: 120,
+      audio: { out: audio },
+      onSeekInvalid: () => outcomes.push('seek invalid'),
+      onError: (reason) => outcomes.push(reason),
+    })
+    core.source({
+      offset: 1000,
+      seconds: 118,
+      estimated: true,
+      synchronize: true,
+      cbr: { offset: 0, bitRate: 128000, sampleRate: 44100, version: 3, layer: 1 },
+    })
+    core.end('connection reset')
+    core.pump()
+    equal(outcomes.join(), 'connection reset', 'network errors before synchronization never retry the range')
+    core.pump()
+    equal(outcomes.join(), 'connection reset', 'pumping again after the error must not request an exact fallback')
+    core.close()
+  }
+  for (const estimated of [false, true]) {
+    const input = SharedByteRing.allocate(131072),
+      audio = new Sink(),
+      hints = [],
+      metadata = []
+    for (let n = 0; n < 160; n++) put(input, frame())
+    const variable = new Uint8Array(522)
+    variable.set([255, 251, 0xa0, 0])
+    put(input, variable)
+    let invalid = 0
+    const core = new Core({
+      input: input.buffers,
+      mode: 'finite',
+      seekSeconds: 20,
+      audio: { out: audio },
+      onSeekInfo: (value) => hints.push(value),
+      onSeekInvalid: () => invalid++,
+      onMetadata: (value) => metadata.push(value),
+    })
+    core.source({
+      offset: 100000,
+      seconds: 20,
+      estimated,
+      cbr: { offset: 0, bitRate: 128000, sampleRate: 44100, version: 3, layer: 1 },
+    })
+    core.end()
+    for (let n = 0; n < 8; n++) {
+      core.pump()
+      audio.complete()
+    }
+    equal(hints.at(-1), null, 'VBR observed after a checkpoint resume invalidates CBR extrapolation')
+    equal(invalid, 0, 'observed checkpoint playback must not restart after output')
+    equal(metadata.at(-1).estimated, estimated, 'resumed timelines retain their original precision')
+    assert(audio.samples > 0)
+    core.close()
+  }
+  {
+    const input = SharedByteRing.allocate(262144),
+      audio = new Sink()
+    let ready = 0
+    for (let n = 0; n < 90; n++) put(input, frame())
+    const core = new Core({
+      input: input.buffers,
+      mode: 'finite',
+      seekSeconds: 1,
+      audio: { out: audio },
+      onReady: (value) => {
+        if (value) ready++
+      },
+    })
+    core.source({ offset: 1000, seconds: 0, estimated: true })
+    for (let n = 0; n < 4; n++) core.pump()
+    equal(ready, 0, 'preroll must not discard the approximate resume safety buffer')
+    equal(audio.frames, 0)
+    for (let n = 0; n < 160; n++) put(input, frame())
+    core.pump()
+    equal(ready, 1, 'sufficient compressed data allows playback before EOF')
+    assert(audio.frames > 0)
+    core.close()
+  }
+  {
+    const input = SharedByteRing.allocate(131072),
+      audio = new Sink()
+    for (let n = 0; n < 90; n++) put(input, frame())
+    const variable = new Uint8Array(522)
+    variable.set([255, 251, 0xa0, 0])
+    put(input, variable)
+    for (let n = 0; n < 50; n++) put(input, frame())
+    let invalid = 0
+    const core = new Core({
+      input: input.buffers,
+      mode: 'finite',
+      seekSeconds: 120,
+      audio: { out: audio },
+      onSeekInvalid: () => invalid++,
+    })
+    core.source({
+      offset: 1000000,
+      seconds: 118,
+      estimated: true,
+      synchronize: true,
+      cbr: { offset: 0, bitRate: 128000, sampleRate: 44100, version: 3, layer: 1 },
+    })
+    core.end()
+    for (let n = 0; n < 4; n++) core.pump()
+    equal(invalid, 1, 'CBR mismatch in pending PCM still falls back before playback starts')
+    equal(audio.frames, 0)
+    core.close()
+  }
+  {
+    const input = SharedByteRing.allocate(262144),
+      audio = new Sink(),
+      hints = []
+    for (let n = 0; n < 240; n++) put(input, frame())
+    let invalid = 0
+    const core = new Core({
+      input: input.buffers,
+      mode: 'finite',
+      audio: { out: audio },
+      onSeekInfo: (value) => hints.push(value),
+      onSeekInvalid: () => invalid++,
+    })
+    core.source({
+      offset: 1000,
+      seconds: 0,
+      estimated: true,
+      synchronize: true,
+      cbr: { offset: 0, bitRate: 128000, sampleRate: 44100, version: 3, layer: 1 },
+    })
+    for (let n = 0; n < 4; n++) {
+      core.pump()
+      audio.complete()
+    }
+    const played = audio.samples
+    assert(played > 0, 'approximate playback starts before the format changes')
+    const variable = new Uint8Array(522)
+    variable.set([255, 251, 0xa0, 0])
+    put(input, variable)
+    core.end()
+    for (let n = 0; n < 8; n++) {
+      core.pump()
+      audio.complete()
+    }
+    equal(hints.at(-1), null)
+    equal(invalid, 0, 'an approximate jump must not restart after PCM playback starts')
+    assert(audio.samples > played, 'playback continues through the format change')
+    core.close()
+  }
   // Output completion is later than PCM consumption, and cancellation rejects drain.
   trace('media: output completion\n')
   {
-    const audio = new AudioOut({}),
-      output = SharedByteRing.allocate(32),
-      completion = new Int32Array(new SharedArrayBuffer(4))
-    put(output, new Uint8Array([1, 2, 3, 4, 5, 6]))
+    const lease = await runtime.acquirePlayback(runtime.speaker, [mono(24000)], {
+      ...createVoiceScope(),
+      budget: { maxBufferedMs: 250, maxBufferedBytes: 24576 },
+    })
+    const audio = new AudioOut(lease, (error) => {
+      throw error
+    })
+    const output = SharedByteRing.allocate(16384)
+    const completion = new Int32Array(new SharedArrayBuffer(4))
+    const pcm = Uint8Array.from({ length: 12006 }, (_, index) => index % 251)
+    put(output, pcm)
     audio.attachSharedOutput(output, completion, () => {})
     audio.start()
-    equal(Atomics.load(completion, 0), 6)
+    const driver = outputs.at(-1)
+    equal(Atomics.load(completion, 0), 10240, 'return only the prefix accepted by DMA')
+    equal(output.readableBytes, pcm.length - 10240, 'the decoder cannot reuse a pending tail')
     equal(audio.playedSeconds, 0, 'queued PCM is not played PCM')
+    driver.writable(10240)
+    await settle()
+    equal(output.readableBytes, 0)
+    equal(Atomics.load(completion, 0), pcm.length)
+    equal(driver.writes[1][0], pcm[10240], 'a resumed write starts at the first unaccepted byte')
     let drained = false
     const promise = audio.drain().then(() => {
       drained = true
     })
     await Promise.resolve()
     assert(!drained)
-    const driver = outputs[outputs.length - 1]
-    driver.writable(8)
-    driver.writable(8)
-    await Promise.resolve()
-    assert(!drained)
-    driver.writable(16)
+    await drainDriver(driver)
     await promise
     assert(drained)
-    equal(audio.playedSeconds, 6 / 48000, 'drain padding is not progress')
-    const cancelled = audio.drain().then(
-      () => false,
-      () => true,
-    )
-    audio.stop()
-    assert(await cancelled)
-    audio.close()
+    equal(audio.playedSeconds, pcm.length / 48000, 'drain padding is not progress')
+    await audio.close()
   }
   // Actual worker entry point and resampler run in XS with message and DMA boundaries controlled.
   trace('media: worker entry\n')
@@ -392,7 +664,7 @@ async function runTests() {
   // Public finite mode never retries and waits for hardware drain before ended.
   trace('media: finite playback\n')
   {
-    const player = new MediaPlayer(),
+    const player = new MediaPlayer(getSpeaker),
       states = []
     await player.start({
       url: 'http://example.test/episode',
@@ -413,21 +685,17 @@ async function runTests() {
     await Promise.resolve()
     assert(player.state !== 'ended')
     const driver = outputs[outputs.length - 1]
-    driver.writable(8)
-    driver.writable(8)
-    driver.writable(16)
-    await Promise.resolve()
-    await Promise.resolve()
+    await drainDriver(driver)
     equal(player.state, 'ended')
     equal(states.filter((state) => state === 'ended').length, 1)
-    player.stop()
+    await player.stop()
     worker.send({ id: 'done' })
     equal(player.state, 'idle')
   }
   // Pause retains consumed position and source identity; resume uses a frame checkpoint + preroll.
   trace('media: pause and resume\n')
   {
-    const player = new MediaPlayer()
+    const player = new MediaPlayer(getSpeaker)
     await player.start({ url: 'https://example.test/audio', mode: 'finite', duration: 100 })
     tick()
     let worker = workers.at(-1)
@@ -438,10 +706,10 @@ async function runTests() {
     worker.send({ id: 'position', seconds: 12 })
     worker.send({ id: 'ready', value: true })
     const output = new SharedByteRing(worker.messages[0].output.data, worker.messages[0].output.state)
-    put(output, new Uint8Array(16))
+    put(output, new Uint8Array(4096))
     worker.send({ id: 'output' })
     equal(player.progress.position, 12)
-    outputs.at(-1).writable(16)
+    outputs.at(-1).writable(10240)
     const position = player.progress.position
     assert(position > 12)
     player.pause()
@@ -465,13 +733,180 @@ async function runTests() {
     equal(lastClient().callbacks.headers.get('if-range'), '"episode"')
     lastClient().headers(206, { 'content-length': '99000', 'content-range': 'bytes 1000-99999/100000' })
     equal(worker.messages.find((message) => message.id === 'source').seconds, 10)
-    player.stop()
+    await player.stop()
     worker.send({ id: 'position', seconds: 30 })
     equal(player.progress.position, 0, 'stale worker cannot update stopped progress')
   }
+  const cbr = { offset: 34, bitRate: 128000, sampleRate: 44100, version: 3, layer: 1 }
+  const totalBytes = 4587136
+  async function approximateSession(accuracy = 'approximate', onProgress) {
+    const player = new MediaPlayer(getSpeaker)
+    await player.start({
+      url: 'https://example.test/audio',
+      mode: 'finite',
+      duration: 280,
+      onProgress,
+      ...(accuracy === 'default' ? {} : { seekAccuracy: accuracy }),
+    })
+    tick()
+    const worker = workers.at(-1)
+    lastClient().headers(200, { 'content-length': String(totalBytes), etag: '"episode"' })
+    worker.send({ id: 'seek-info', value: cbr })
+    worker.send({ id: 'checkpoint', value: { offset: 160530, seconds: 10 } })
+    player.pause()
+    await player.seek(120)
+    await player.resume()
+    tick()
+    return player
+  }
+  for (const accuracy of ['default', 'exact', 'approximate']) {
+    const player = await approximateSession(accuracy)
+    const worker = workers.at(-1)
+    const offset = Number(lastClient().callbacks.headers.get('range').slice(6, -1))
+    if (accuracy !== 'approximate') {
+      equal(offset, 160530, 'exact remains the default frame-index path')
+      assert(!player.progress.positionEstimated)
+    } else {
+      assert(offset > 1800000, 'an unvisited distant position avoids downloading the full prefix')
+      assert(offset < (120 * 128000) / 8, 'range includes decoder preroll')
+      assert(player.progress.positionEstimated)
+    }
+    lastClient().headers(206, {
+      'content-length': String(totalBytes - offset),
+      'content-range': `bytes ${offset}-${totalBytes - 1}/${totalBytes}`,
+      etag: '"episode"',
+    })
+    const source = worker.messages.find((message) => message.id === 'source')
+    equal(source.estimated, accuracy === 'approximate')
+    equal(source.synchronize, accuracy === 'approximate')
+    assert(source.cbr, 'exact checkpoint resumes must continue checking the observed CBR candidate')
+    if (accuracy === 'approximate') {
+      const observed = offset + 10000
+      worker.send({ id: 'checkpoint', value: { offset: observed, seconds: 123, estimated: true } })
+      worker.send({ id: 'position', seconds: 125, estimated: true })
+      worker.send({ id: 'seek-info', value: null })
+      player.pause()
+      await player.resume()
+      tick()
+      equal(
+        lastClient().callbacks.headers.get('range'),
+        `bytes=${observed}-`,
+        'resume preserves the observed approximate time domain after CBR rejection',
+      )
+      assert(player.progress.positionEstimated)
+      player.pause()
+      await player.seek(60)
+      await player.resume()
+      tick()
+      equal(
+        lastClient().callbacks.headers.get('range'),
+        'bytes=160530-',
+        'an explicit later seek uses the exact index after rejection',
+      )
+      assert(!player.progress.positionEstimated)
+    }
+    await player.stop()
+  }
+  {
+    const player = await approximateSession()
+    const range = lastClient().callbacks.headers.get('range')
+    await player.pause()
+    await player.resume()
+    tick()
+    equal(lastClient().callbacks.headers.get('range'), range, 'resume before the first checkpoint retries the range')
+    assert(player.progress.positionEstimated)
+    await player.stop()
+  }
+  {
+    const player = await approximateSession()
+    const client = lastClient()
+    const offset = Number(client.callbacks.headers.get('range').slice(6, -1))
+    client.headers(206, {
+      'content-length': String(totalBytes - offset),
+      'content-range': `bytes ${offset}-${totalBytes - 1}/${totalBytes}`,
+      etag: '"episode"',
+    })
+    const worker = workers.at(-1)
+    const observed = offset + 10000
+    worker.send({ id: 'checkpoint', value: { offset: observed, seconds: 123, estimated: true } })
+    worker.send({ id: 'position', seconds: 125, estimated: true })
+    worker.send({ id: 'seek-info', value: null })
+    await player.pause()
+    await player.resume()
+    tick()
+    lastClient().headers(206, {
+      'content-length': String(totalBytes - observed),
+      'content-range': `bytes ${observed}-${totalBytes - 1}/${totalBytes}`,
+    })
+    await player.pause()
+    await player.seek(150)
+    await player.resume()
+    tick()
+    equal(lastClient().callbacks.headers.get('if-range'), '"episode"')
+    equal(
+      lastClient().callbacks.headers.get('range'),
+      'bytes=160530-',
+      'omitted validation metadata keeps the exact index',
+    )
+    assert(!player.progress.positionEstimated)
+    await player.stop()
+  }
+  {
+    const progress = []
+    const player = await approximateSession('approximate', (value) => progress.push(value))
+    Timer.advance(250)
+    assert(progress.at(-1).positionEstimated)
+    workers.at(-1).send({ id: 'seek-invalid', reason: 'short-tail' })
+    assert(!progress.at(-1).positionEstimated, 'switching to the exact index immediately clears the approximation')
+    await settle()
+    tick()
+    equal(lastClient().callbacks.headers.get('range'), 'bytes=160530-', 'short tail retries from the exact index')
+    await player.seek(150)
+    tick()
+    assert(player.progress.positionEstimated, 'a short tail does not rule out later CBR jumps')
+    await player.stop()
+  }
+  for (const action of ['fallback', 'stop', 'ignored', 'changed']) {
+    const player = await approximateSession()
+    const worker = workers.at(-1),
+      client = lastClient(),
+      count = workers.length
+    if (action === 'ignored') {
+      client.headers(200, { 'content-length': String(totalBytes), etag: '"episode"' })
+      const source = worker.messages.find((message) => message.id === 'source')
+      equal(source.seconds, 0)
+      equal(source.estimated, false)
+      equal(source.synchronize, false)
+      assert(!player.progress.positionEstimated)
+    } else if (action === 'changed') {
+      const offset = Number(client.callbacks.headers.get('range').slice(6, -1))
+      client.headers(206, {
+        'content-length': String(totalBytes - offset),
+        'content-range': `bytes ${offset}-${totalBytes - 1}/${totalBytes}`,
+        etag: '"replacement"',
+      })
+      equal(player.state, 'error', 'same-sized replacement cannot reuse a seek anchor')
+    } else {
+      worker.send({ id: 'seek-invalid' })
+      if (action === 'stop') await player.stop()
+      await settle()
+      tick()
+      if (action === 'stop') equal(workers.length, count, 'stop cancels a pending exact fallback')
+      else {
+        equal(workers.length, count + 1)
+        equal(
+          lastClient().callbacks.headers.get('range'),
+          'bytes=160530-',
+          'failed synchronization retries from a verified checkpoint',
+        )
+        assert(!player.progress.positionEstimated)
+      }
+    }
+    await player.stop()
+  }
   // Unvalidated bytes cannot anchor a later seek, including after a validator appears.
   for (const headers of [{}, { etag: 'W/"episode"' }]) {
-    const player = new MediaPlayer()
+    const player = new MediaPlayer(getSpeaker)
     await player.start({ url: 'https://example.test/audio', mode: 'finite', duration: 100 })
     tick()
     lastClient().headers(200, { 'content-length': '100000', ...headers })
@@ -497,30 +932,139 @@ async function runTests() {
     equal(worker.messages[0].seekSeconds, 30)
     equal(lastClient().callbacks.headers.get('range'), 'bytes=2000-', 'only the replacement checkpoint is reused')
     equal(lastClient().callbacks.headers.get('if-range'), '"replacement"')
-    player.stop()
+    await player.stop()
   }
   // A live decoder failure restarts at current audio, even after a long listening session.
   {
-    const player = new MediaPlayer()
+    const player = new MediaPlayer(getSpeaker)
     await player.start({ url: 'http://example.test/live', mode: 'live' })
     tick()
     const worker = workers.at(-1)
     worker.send({ id: 'ready', value: true })
-    put(new SharedByteRing(worker.messages[0].output.data, worker.messages[0].output.state), new Uint8Array(16))
+    put(new SharedByteRing(worker.messages[0].output.data, worker.messages[0].output.state), new Uint8Array(4096))
     worker.send({ id: 'output' })
-    outputs.at(-1).writable(16)
+    outputs.at(-1).writable(10240)
     assert(player.progress.position > 0, 'audio was consumed before the failure')
     worker.send({ id: 'error', reason: 'decoder failed' })
     equal(player.state, 'retrying')
     Timer.advance(1000)
+    await settle()
     const replacement = workers.at(-1)
     assert(replacement !== worker, 'recovery opens a fresh decoder session')
     equal(replacement.messages[0].seekSeconds, 0, 'live reconnect must not discard previously played time')
-    player.stop()
+    await player.stop()
   }
+  // HTTP retries retain the decoder and both rings while notifying the public session.
+  {
+    const player = new MediaPlayer(getSpeaker)
+    const states = []
+    const session = await player.open(
+      { url: 'http://example.test/live', mode: 'live' },
+      { ...createVoiceScope(), onStateChanged: (state, reason) => states.push({ state, reason }) },
+    )
+    tick()
+    const worker = workers.at(-1)
+    const workerCount = workers.length
+    const config = worker.messages[0]
+    const input = new SharedByteRing(config.input.data, config.input.state)
+    const output = new SharedByteRing(config.output.data, config.output.state)
+    lastClient().headers(503)
+    equal(session.state, 'retrying')
+    assert(states.at(-1).reason.includes('503'))
+    worker.send({ id: 'ready', value: true })
+    equal(session.state, 'retrying', 'decoder readiness cannot hide a pending HTTP retry')
+    Timer.advance(250)
+    const connected = lastClient()
+    connected.headers(200, { 'transfer-encoding': 'chunked' })
+    equal(session.state, 'buffering')
+    put(output, new Uint8Array(4096))
+    worker.send({ id: 'output' })
+    equal(session.state, 'playing')
+    const driver = outputs.at(-1)
+    connected.data(frame())
+    const buffered = input.readableBytes
+    assert(buffered > 0)
+    connected.done(new Error('network lost'))
+    equal(session.state, 'retrying')
+    put(output, new Uint8Array(4096))
+    worker.send({ id: 'output' })
+    equal(session.state, 'retrying', 'buffered audio may play while the transport reconnects')
+    worker.send({ id: 'ready', value: false })
+    equal(session.state, 'retrying')
+    Timer.advance(250)
+    lastClient().headers(200, { 'transfer-encoding': 'chunked' })
+    equal(session.state, 'stalled', 'connection recovery still waits for PCM after underrun')
+    equal(input.readableBytes, buffered, 'HTTP recovery preserves compressed input')
+    equal(workers.length, workerCount, 'HTTP recovery keeps the existing decoder')
+    equal(outputs.at(-1), driver, 'HTTP recovery keeps the speaker')
+    worker.send({ id: 'ready', value: true })
+    put(output, new Uint8Array(1024))
+    worker.send({ id: 'output' })
+    equal(session.state, 'playing')
+    equal(states.filter(({ state }) => state === 'retrying').length, 2)
+    await session.stop()
+    equal(await session.done, 'stopped')
+  }
+  {
+    const player = new MediaPlayer(getSpeaker)
+    let stopping
+    const session = await player.open(
+      { url: 'http://example.test/live', mode: 'live' },
+      {
+        ...createVoiceScope(),
+        onStateChanged: (state) => {
+          if (state === 'retrying') stopping = session.stop()
+        },
+      },
+    )
+    tick()
+    const count = clients.length
+    lastClient().headers(503)
+    await stopping
+    Timer.advance(30000)
+    equal(clients.length, count, 'stop inside retry notification cancels the scheduled connection')
+    equal(await session.done, 'stopped')
+  }
+  for (const stopViaAbort of [false, true]) {
+    const stopError = new Error('media output close failed after release')
+    let failClose = true
+    const player = new MediaPlayer(() => ({
+      runtime: {
+        async acquirePlayback(_speaker, formats, options) {
+          const lease = await runtime.acquirePlayback(runtime.speaker, formats, options)
+          return {
+            ...lease,
+            async close() {
+              await lease.close()
+              if (failClose) {
+                failClose = false
+                throw stopError
+              }
+            },
+          }
+        },
+      },
+    }))
+    const scope = createVoiceScope()
+    const failed = await player.open({ url: 'http://example.test/old', mode: 'live' }, scope)
+    tick()
+    if (stopViaAbort) {
+      scope.abort()
+      equal(await failed.done.catch((error) => error), stopError, 'abort reports the stop failure through done')
+    } else {
+      equal(await failed.stop().catch((error) => error), stopError, 'the old session reports its stop failure')
+    }
+    const replacement = await player.open({ url: 'http://example.test/new', mode: 'live' }, createVoiceScope())
+    tick()
+    equal(lastClient().callbacks.path, '/new', 'the next open starts after a reported stop failure')
+    equal(await failed.stop().catch((error) => error), stopError, 'the old stop handle stays bound to its session')
+    assert(!lastClient().closed, 'stopping the old session must leave the replacement connected')
+    await replacement.stop()
+  }
+
   // Replacing playback from a state callback opens only the replacement session.
   {
-    const player = new MediaPlayer()
+    const player = new MediaPlayer(getSpeaker)
     const before = workers.length
     await player.start({
       url: 'http://example.test/old',
@@ -530,13 +1074,15 @@ async function runTests() {
       },
     })
     tick()
+    await settle()
+    tick()
     equal(workers.length, before + 1)
     equal(lastClient().callbacks.path, '/new')
-    player.stop()
+    await player.stop()
   }
   // Finite failures never reconnect; live streams retain their reconnect behavior.
   for (const mode of ['finite', 'live']) {
-    const player = new MediaPlayer()
+    const player = new MediaPlayer(getSpeaker)
     await player.start({ url: 'http://example.test/episode', mode })
     tick()
     const failedClient = lastClient()
@@ -550,14 +1096,14 @@ async function runTests() {
       Timer.advance(250)
       assert(clients.length > before, 'live connection must reconnect')
     }
-    player.stop()
+    await player.stop()
     const stoppedCount = clients.length
     Timer.advance(30000)
     equal(clients.length, stoppedCount, 'stop must cancel reconnect')
   }
   // Stop during hardware drain cancels ended, even if the old output later reports completion.
   {
-    const player = new MediaPlayer()
+    const player = new MediaPlayer(getSpeaker)
     const states = []
     await player.start({
       url: 'http://example.test/episode',
@@ -571,7 +1117,7 @@ async function runTests() {
     worker.send({ id: 'output' })
     worker.send({ id: 'done' })
     const driver = outputs.at(-1)
-    player.stop()
+    await player.stop()
     driver.writable(16)
     await Promise.resolve()
     await Promise.resolve()
@@ -668,8 +1214,12 @@ async function runTests() {
     const context = {
       audio: {
         media: {
-          start: async (options) => {
-            starts.push(options)
+          open: async (source, options) => {
+            starts.push({ ...source, ...options })
+            options.signal.addEventListener('abort', () => {
+              stopped++
+            })
+            return { stop: async () => {}, pause: async () => {}, resume: async () => {}, seek: async () => {} }
           },
           stop: () => {
             stopped++
@@ -721,6 +1271,9 @@ async function runTests() {
           notes = false
         },
       },
+      undefined,
+      [],
+      createVoiceScope,
     )
     const snapshots = []
     const unsubscribe = controller.subscribe((state) => snapshots.push(state))

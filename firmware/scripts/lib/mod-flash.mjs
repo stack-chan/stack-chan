@@ -9,6 +9,7 @@ import {
   xsArchiveByteLength,
 } from '../../../web/editor/esptool-installer.mjs'
 import { xsArchiveVersion } from '../../../web/editor/mod-builder.mjs'
+import { checkModHostApi } from '../../../web/editor/mod-host-api.mjs'
 import { isXsVersionCompatible, xsArchiveVersionRangeForFirmware } from '../../../web/editor/xs-compatibility.mjs'
 import { buildOutputDirectory } from './build-output.mjs'
 
@@ -120,10 +121,14 @@ export function installModArchive({
       throw new Error(`Incompatible Moddable version: ${firmware.moddableVersion} != ${expectedFirmwareVersion}`)
     }
 
+    if (!checkModHostApi(archive, firmware.hostApiVersion).compatible) {
+      throw new Error(`Incompatible MOD host API: rebuild the MOD for host API ${firmware.hostApiVersion}`)
+    }
+
     const archiveRange = xsArchiveVersionRangeForFirmware(firmware.moddableVersion)
     if (!archiveRange) {
       throw new Error(
-        `Unsupported Moddable firmware version: ${firmware.moddableVersion}; supported SDKs: 9.5 and 10.0`,
+        `Unsupported Moddable firmware version: ${firmware.moddableVersion}; supported SDKs: 9.5, 10.0 and 10.1`,
       )
     }
     if (!isXsVersionCompatible(archiveVersion, archiveRange)) {

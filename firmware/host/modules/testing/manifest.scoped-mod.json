@@ -1,0 +1,9 @@
+{
+  "include": ["./manifest.json", "../util/manifest.json"],
+  "modules": {
+    "mod-kit": "../../app/mod-kit",
+    "context-scope": "../../app/context-scope",
+    "stackchan/voice/contracts": "../voice/contracts",
+    "stackchan/voice/scope": "../voice/scope"
+  }
+}

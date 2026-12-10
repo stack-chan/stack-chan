@@ -2,25 +2,28 @@
  * Stack-chan Blockly blocks and JavaScript code generation.
  *
  * The generated program is a Stack-chan MOD module: the workspace code becomes
- * the body of `export async function onContextCreated(robot)`. Event blocks
- * (start / button / interval) register handlers on the robot context.
+ * the body of defineMod setup. Event blocks register handlers on the scoped context.
  */
 
 import { t } from '../i18n.mjs'
+import { DEFAULT_IMU_MOTION } from './capabilities.mjs'
 
 export const VISUAL_RUNTIME_RESERVED_WORDS = Object.freeze([
   'robot',
+  'context',
+  'visualCapabilities',
+  'createVisualCapabilities',
+  'visualTimer',
   'Timer',
   'Emotion',
   'wait',
   'randomBetween',
   'hexToRgb',
   'trace',
+  'requireCommand',
   'createVisualLoopGuard',
   'visualLoopGuard',
   'reportVisualError',
-  'createVisualRuntime',
-  'runtime',
   'onButton',
   'onImu',
   'onHeadTouch',
@@ -60,123 +63,178 @@ function reportVisualError(errorCode, blockId, error, context = '') {
     block_id: error?.visualBlockId || blockId,
     message: (context ? context + ': ' : '') + String(error),
   }) + '\\n')
-}
-
-function createVisualRuntime(robot) {
-  robot.__visualProgram?.dispose?.()
-  const disposers = []
-  const runtime = {
-    add(disposer) {
-      if (typeof disposer === 'function') disposers.push(disposer)
-      return disposer
-    },
-    addTimer(timer) {
-      runtime.add(() => Timer.clear(timer))
-      return timer
-    },
-    dispose() {
-      while (disposers.length) {
-        try { disposers.pop()() } catch (error) { reportVisualError('VP_LIFECYCLE_CLEANUP', '', error) }
-      }
-    },
-  }
-  robot.__visualProgram = runtime
-  return runtime
 }`
 
-// Event dispatch helpers. A driver exposes a single \`onEvent\`, so multiple
-// blocks for the same driver (e.g. button press + release, or several IMU
-// motions) must share one handler. Each helper stores per-key handlers on the
-// driver object and installs one dispatching \`onEvent\` the first time.
 const HELPER_ON_BUTTON = `function onButton(robot, name, edge, handler) {
-  const button = robot.input.button?.[name]
-  if (!button) return undefined
-  const handlers = (button.__handlers ??= {})
-  const callbacks = (handlers[edge] ??= new Set())
-  callbacks.add(handler)
-  if (!button.__visualWired) {
-    button.__visualWired = true
-    button.__visualPrevious = button.onEvent
-    button.onEvent = (event) => {
-      for (const callback of [...(button.__handlers?.[event.pressed ? 'press' : 'release'] ?? [])]) callback(event)
-      button.__visualPrevious?.(event)
-    }
-  }
-  return () => {
-    callbacks.delete(handler)
-    if (callbacks.size === 0) delete handlers[edge]
-    if (Object.keys(button.__handlers ?? {}).length === 0) {
-      button.onEvent = button.__visualPrevious
-      delete button.__visualPrevious
-      button.__visualWired = false
-    }
-  }
+  return robot.input.button?.[name]?.subscribe((event) => {
+    if ((event.pressed ? 'press' : 'release') === edge) handler(event)
+  })
 }`
 
-const HELPER_ON_IMU = `function onImu(robot, motion, handler) {
-  const imu = robot.input.imu
-  if (!imu) return undefined
-  const handlers = (imu.__handlers ??= {})
-  const callbacks = (handlers[motion] ??= new Set())
-  callbacks.add(handler)
-  if (!imu.__visualWired) {
-    imu.__visualWired = true
-    imu.__visualPrevious = imu.onEvent
-    imu.onEvent = (event) => {
-      for (const callback of [...(imu.__handlers?.[event.motion] ?? [])]) callback(event)
-      imu.__visualPrevious?.(event)
-    }
-    imu.start?.()
+const HELPER_ON_IMU = `function onImu(context, motion, handler) {
+  const imu = context.input.imu
+  if (!imu) return
+  const listener = (event) => {
+    if (event.motion === motion) handler(event)
   }
-  return () => {
-    callbacks.delete(handler)
-    if (callbacks.size === 0) delete handlers[motion]
-    if (Object.keys(imu.__handlers ?? {}).length === 0) {
-      imu.onEvent = imu.__visualPrevious
-      delete imu.__visualPrevious
-      imu.__visualWired = false
-    }
+  if (imu.subscribe) return imu.subscribe(listener)
+  const previous = imu.onEvent
+  const dispatch = (event) => {
+    previous?.call(imu, event)
+    if (!context.lifecycle.closed) listener(event)
   }
+  imu.onEvent = dispatch
+  context.lifecycle.onClose(() => {
+    if (imu.onEvent === dispatch) imu.onEvent = previous
+  })
+  imu.start?.()
 }`
 
-const HELPER_ON_HEAD_TOUCH = `function onHeadTouch(robot, gesture, handler) {
-  const panel = robot.input.touchPanel
-  if (!panel) return undefined
-  const pettingWindowMs = 1500
-  const handlers = (panel.__handlers ??= {})
-  const callbacks = (handlers[gesture] ??= new Set())
-  callbacks.add(handler)
-  if (!panel.__visualWired) {
-    panel.__visualWired = true
-    panel.__visualPrevious = panel.onEvent
-    panel.onEvent = (event) => {
-      for (const callback of [...(panel.__handlers?.[event.gesture] ?? [])]) callback(event)
-      if (event.gesture === 'forwardSwipe') panel.__visualLastForwardSwipeTicks = event.ticks
-      if (event.gesture === 'backwardSwipe') panel.__visualLastBackwardSwipeTicks = event.ticks
-      if (
-        (event.gesture === 'forwardSwipe' || event.gesture === 'backwardSwipe') &&
-        Number.isFinite(panel.__visualLastForwardSwipeTicks) &&
-        Number.isFinite(panel.__visualLastBackwardSwipeTicks) &&
-        Math.abs(panel.__visualLastForwardSwipeTicks - panel.__visualLastBackwardSwipeTicks) <= pettingWindowMs
-      ) {
-        const pettingEvent = { ...event, gesture: 'petting' }
-        delete panel.__visualLastForwardSwipeTicks
-        delete panel.__visualLastBackwardSwipeTicks
-        for (const callback of [...(panel.__handlers?.petting ?? [])]) callback(pettingEvent)
+const HELPER_ON_HEAD_TOUCH = `function onHeadTouch(context, gesture, handler) {
+  let forward
+  let backward
+  return context.input.touchPanel?.subscribe((event) => {
+    if (event.gesture === gesture) handler(event)
+    if (gesture !== 'petting') return
+    if (event.gesture === 'forwardSwipe') forward = event.ticks
+    else if (event.gesture === 'backwardSwipe') backward = event.ticks
+    else return
+    if (Number.isFinite(forward) && Number.isFinite(backward) && Math.abs(forward - backward) <= 1500) {
+      forward = backward = undefined
+      handler({ ...event, gesture: 'petting' })
+    }
+  })
+}`
+
+const HELPER_REQUIRE_COMMAND = `async function requireCommand(operation) {
+  const result = await operation
+  if (!result.ok) throw new Error(result.error.message)
+  return result.value
+}`
+
+const HELPER_CAPABILITIES = `function createVisualCapabilities(context) {
+  let playback
+  let playbackQueue = Promise.resolve()
+  let peerOpening
+  let conversationCleanupRegistered = false
+  let closeConversation
+
+  function resultValue(result, label) {
+    if (result?.ok) return result.value
+    context.log.warn(label + ': ' + (result?.error?.message ?? result?.error?.code ?? 'unavailable'))
+  }
+
+  async function closePlayback() {
+    if (!playback) return
+    const result = await playback.close()
+    resultValue(result, 'Stop playback')
+    if (result.ok) playback = undefined
+  }
+
+  function changePlayback(change) {
+    const operation = playbackQueue.then(() => {
+      if (!context.lifecycle.closed) return change()
+    })
+    playbackQueue = operation.catch(() => {})
+    return operation
+  }
+
+  async function openPeer() {
+    if (!peerOpening) {
+      peerOpening = (async () => {
+        const result = await context.connectivity.localPeer?.open({ service: 'stackchan-blockly' })
+        return resultValue(result, 'Nearby Stack-chan')
+      })()
+      peerOpening.then(
+        (peer) => { if (!peer) peerOpening = undefined },
+        () => { peerOpening = undefined },
+      )
+    }
+    return peerOpening
+  }
+
+  return {
+    async playScene(expression) {
+      const scene = resultValue(context.scene?.create({
+        durationMs: 1200,
+        cues: [{ atMs: 0, frame: { expression } }, { atMs: 900, frame: { expression: null } }],
+      }), 'Scene')
+      if (scene) resultValue(await scene.play(), 'Play scene')
+      else if (!context.scene && !context.lifecycle.closed) context.face.setEmotion(expression)
+    },
+    playAudio(url, live) {
+      return changePlayback(async () => {
+        await closePlayback()
+        if (playback || context.lifecycle.closed) return
+        const result = live
+          ? await context.audio.webRadio?.open({ url: String(url) })
+          : await context.audio.media?.open({ mode: 'finite', url: String(url) }, { signal: context.lifecycle.signal })
+        playback = resultValue(result, live ? 'Web radio' : 'Audio')
+      })
+    },
+    stopAudio() {
+      return changePlayback(closePlayback)
+    },
+    async openPeer() {
+      await openPeer()
+    },
+    async sendPeer(type, payload) {
+      const peer = await openPeer()
+      if (peer && !context.lifecycle.closed) await peer.broadcast(type, payload)
+    },
+    async onPeer(handler) {
+      const peer = await openPeer()
+      if (peer) peer.subscribe('*', handler)
+    },
+    async captureFrame() {
+      const camera = resultValue(await context.camera?.open(), 'Camera')
+      if (!camera) return
+      try {
+        const frame = resultValue(await camera.capture(), 'Capture frame')
+        if (!frame) return
+        try {
+          context.log.info('Camera: ' + frame.width + ' × ' + frame.height)
+        } finally {
+          frame[Symbol.dispose]()
+        }
+      } finally {
+        resultValue(await camera.close(), 'Close camera')
       }
-      panel.__visualPrevious?.(event)
-    }
-  }
-  return () => {
-    callbacks.delete(handler)
-    if (callbacks.size === 0) delete handlers[gesture]
-    if (Object.keys(panel.__handlers ?? {}).length === 0) {
-      panel.onEvent = panel.__visualPrevious
-      delete panel.__visualPrevious
-      delete panel.__visualLastForwardSwipeTicks
-      delete panel.__visualLastBackwardSwipeTicks
-      panel.__visualWired = false
-    }
+    },
+    startConversation() {
+      if (context.lifecycle.closed) return
+      const remote = context.conversation?.remoteSession
+      if (closeConversation && remote.state !== 'blocked' && remote.state !== 'standby') return
+      const alreadyActive = remote?.activationState === 'active'
+      if (!alreadyActive) {
+        const activated = remote?.activate()
+        resultValue(activated, 'Voice conversation')
+        if (!activated?.ok) return
+      }
+      const started = remote.requestStart()
+      resultValue(started, 'Start conversation')
+      if (!started.ok) {
+        if (!alreadyActive && !closeConversation) resultValue(remote.deactivate(), 'Close conversation')
+        return
+      }
+      closeConversation ??= () => {
+        if (!alreadyActive) resultValue(remote.deactivate(), 'Close conversation')
+        closeConversation = undefined
+      }
+      if (conversationCleanupRegistered) return
+      conversationCleanupRegistered = true
+      context.lifecycle.onClose(() => {
+        if (!closeConversation) return
+        resultValue(remote.requestStop(), 'Stop conversation')
+        closeConversation()
+      })
+    },
+    stopConversation() {
+      if (!closeConversation) return
+      const stopped = context.conversation.remoteSession.requestStop()
+      resultValue(stopped, 'Stop conversation')
+      if (stopped.ok) closeConversation()
+    },
   }
 }`
 
@@ -185,30 +243,45 @@ const HELPER_ON_HEAD_TOUCH = `function onHeadTouch(robot, gesture, handler) {
  * Imports and helpers are included only when the body references them.
  */
 export function assembleModSource(body) {
-  const imports = []
+  const imports = ["import { defineMod } from 'mod-kit'"]
   if (/\bTimer\s*\./.test(body)) imports.push("import Timer from 'timer'")
   const utilNames = ['randomBetween', 'wait'].filter((name) => new RegExp(`\\b${name}\\s*\\(`).test(body))
   if (utilNames.length) imports.push(`import { ${utilNames.join(', ')} } from 'stackchan-util'`)
   if (/\bEmotion\s*\./.test(body)) imports.push("import { Emotion } from 'face-state'")
 
   const helpers = [HELPER_VISUAL_RUNTIME]
+  if (/\brequireCommand\s*\(/.test(body)) helpers.push(HELPER_REQUIRE_COMMAND)
   if (/\bhexToRgb\s*\(/.test(body)) helpers.push(HELPER_HEX_TO_RGB)
   if (/\bonButton\s*\(/.test(body)) helpers.push(HELPER_ON_BUTTON)
   if (/\bonImu\s*\(/.test(body)) helpers.push(HELPER_ON_IMU)
   if (/\bonHeadTouch\s*\(/.test(body)) helpers.push(HELPER_ON_HEAD_TOUCH)
   if (/\bsingScore\s*\(/.test(body)) helpers.push(HELPER_SING_SCORE)
 
+  const usesCapabilities = /\bvisualCapabilities\./.test(body)
+  if (usesCapabilities) helpers.push(HELPER_CAPABILITIES)
+
   const indentedBody = body
     .split('\n')
-    .map((line) => (line.length ? `  ${line}` : line))
+    .map((line) => (line.length ? `    ${line}` : line))
     .join('\n')
     .replace(/\s+$/, '')
 
   const sections = []
-  if (imports.length) sections.push(imports.join('\n'))
-  if (helpers.length) sections.push(helpers.join('\n\n'))
+  sections.push(imports.join('\n'), helpers.join('\n\n'))
+  const setup = [
+    'const robot = context',
+    'const visualLoopGuard = createVisualLoopGuard()',
+    ...(usesCapabilities ? ['const visualCapabilities = createVisualCapabilities(context)'] : []),
+  ]
   sections.push(
-    `export async function onContextCreated(robot) {\n  const runtime = createVisualRuntime(robot)\n  const visualLoopGuard = createVisualLoopGuard()\n${indentedBody}\n}`
+    `export default defineMod({
+  ${/\bawait\b/.test(body) ? 'async ' : ''}setup(context) {
+` +
+      setup.map((line) => `    ${line}`).join('\n') +
+      `
+${indentedBody}
+  },
+})`
   )
   return `${sections.join('\n\n')}\n`
 }
@@ -482,7 +555,45 @@ const BLOCK_STYLE = {
   util: 330,
 }
 
+const CAPABILITY_CATEGORIES = [
+  ['シーン', [
+    ['play_scene', '表情シーン %1 を再生', [{ type: 'field_dropdown', name: 'EMOTION', options: EMOTION_OPTIONS }]],
+  ]],
+  ['メディア', [
+    ['play_audio', '音声 URL %1 を再生', [{ type: 'input_value', name: 'URL', check: 'String' }]],
+    ['play_radio', 'ラジオ URL %1 を再生', [{ type: 'input_value', name: 'URL', check: 'String' }]],
+    ['stop_audio', '音声・ラジオを停止'],
+  ]],
+  ['近くのｽﾀｯｸﾁｬﾝ', [
+    ['open_peer', '近くのｽﾀｯｸﾁｬﾝと通信をはじめる'],
+    ['send_peer_text', '近くのｽﾀｯｸﾁｬﾝに %1 を送る', [{ type: 'input_value', name: 'TEXT', check: 'String' }]],
+    ['send_peer_pose', '近くのｽﾀｯｸﾁｬﾝに姿勢を送る 上下 %1 左右 %2 (度)', [
+      { type: 'field_number', name: 'PITCH', value: 0, min: -90, max: 90 },
+      { type: 'field_number', name: 'YAW', value: 0, min: -180, max: 180 },
+    ]],
+    ['on_peer', '近くのｽﾀｯｸﾁｬﾝからメッセージを受け取ったとき %1 %2', [
+      { type: 'input_dummy' },
+      { type: 'input_statement', name: 'DO' },
+    ]],
+  ]],
+  ['カメラ', [
+    ['capture_frame', 'カメラで写真を撮ってサイズをログに出す'],
+  ]],
+  ['音声会話', [
+    ['start_conversation', 'USB音声会話をはじめる'],
+    ['stop_conversation', 'USB音声会話を止める'],
+  ]],
+]
+
 const BLOCK_DEFINITIONS = [
+  ...CAPABILITY_CATEGORIES.flatMap(([, blocks]) => blocks.map(([name, message0, args0 = []]) => ({
+    type: `stackchan_${name}`,
+    message0,
+    args0,
+    ...(name === 'on_peer'
+      ? { colour: BLOCK_STYLE.event }
+      : { previousStatement: null, nextStatement: null, colour: BLOCK_STYLE.util }),
+  }))),
   {
     type: 'stackchan_on_start',
     message0: 'スタートしたとき %1 %2',
@@ -525,7 +636,7 @@ const BLOCK_DEFINITIONS = [
         type: 'field_dropdown',
         name: 'MOTION',
         options: [
-          ['ゆさぶられた', 'shake'],
+          ['ゆさぶられた', DEFAULT_IMU_MOTION],
           ['前に倒れた', 'fallenForward'],
           ['後ろに倒れた', 'fallenBackward'],
           ['左に倒れた', 'fallenLeft'],
@@ -899,7 +1010,7 @@ function localizeBlocklyData(value, key = '') {
 // for `field_input` values (e.g. the LED NAME) so a name containing ' or \
 // cannot break the generated source.
 export function escapeSingleQuoted(value) {
-  return String(value).replace(/\\/g, '\\\\').replace(/'/g, "\\'")
+  return String(value).replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/\r/g, '\\r').replace(/\n/g, '\\n').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029')
 }
 
 function songDurationMilliseconds(beatsValue, bpm) {
@@ -955,7 +1066,7 @@ export function singingScoreToKoe(bpmValue, scoreValue) {
 async function singScore(robot, bpm, score) {
   const koe = singingScoreToKoe(bpm, score)
   const result = await robot.audio.sing(koe)
-  if (!result?.success) throw new Error(result?.reason || '歌唱に失敗しました')
+  if (!result.ok) throw new Error(result.error.message || '歌唱に失敗しました')
   return result
 }
 
@@ -1051,6 +1162,29 @@ export function registerStackchanBlocks(Blockly, generator, Order) {
 
   const forBlock = generator.forBlock ?? generator
 
+  forBlock['stackchan_play_scene'] = (block) => {
+    const emotion = block.getFieldValue('EMOTION')
+    const selected = EMOTION_OPTIONS.some(([, value]) => value === emotion) ? emotion : 'HAPPY'
+    return `await visualCapabilities.playScene(Emotion.${selected})\n`
+  }
+  for (const [type, live] of [['stackchan_play_audio', false], ['stackchan_play_radio', true]]) {
+    forBlock[type] = (block, gen) =>
+      `await visualCapabilities.playAudio(${gen.valueToCode(block, 'URL', Order.COMMA) || "''"}, ${live})\n`
+  }
+  forBlock['stackchan_stop_audio'] = () => 'await visualCapabilities.stopAudio()\n'
+  forBlock['stackchan_open_peer'] = () => 'await visualCapabilities.openPeer()\n'
+  forBlock['stackchan_send_peer_text'] = (block, gen) =>
+    `await visualCapabilities.sendPeer('text', String(${gen.valueToCode(block, 'TEXT', Order.COMMA) || "''"}))\n`
+  forBlock['stackchan_send_peer_pose'] = (block) =>
+    `await visualCapabilities.sendPeer('pose', { pitch: ${Number(block.getFieldValue('PITCH'))}, yaw: ${Number(block.getFieldValue('YAW'))} })\n`
+  forBlock['stackchan_on_peer'] = (block, gen) => {
+    const handler = eventHandler(asyncHandlerBody(gen, block), 'nearby Stack-chan', block.id)
+    return `await visualCapabilities.onPeer(${handler}).catch((error) => reportVisualError('VP_RUNTIME_HANDLER', '${escapeSingleQuoted(block.id)}', error))\n`
+  }
+  forBlock['stackchan_capture_frame'] = () => 'await visualCapabilities.captureFrame()\n'
+  forBlock['stackchan_start_conversation'] = () => 'visualCapabilities.startConversation()\n'
+  forBlock['stackchan_stop_conversation'] = () => 'visualCapabilities.stopConversation()\n'
+
   forBlock['stackchan_on_start'] = (block, gen) => {
     const body = asyncHandlerBody(gen, block)
     return `;(async () => {\n  const visualLoopGuard = createVisualLoopGuard()\n${body}\n})().catch((error) => reportVisualError('VP_RUNTIME_START', '${escapeSingleQuoted(block.id)}', error))\n`
@@ -1060,29 +1194,26 @@ export function registerStackchanBlocks(Blockly, generator, Order) {
     const button = block.getFieldValue('BUTTON')
     const edge = block.getFieldValue('EDGE')
     const body = asyncHandlerBody(gen, block)
-    return `runtime.add(onButton(robot, '${button}', '${edge}', ${eventHandler(body, `button ${button}`, block.id)}))\n`
+    return `onButton(robot, '${button}', '${edge}', ${eventHandler(body, `button ${button}`, block.id)})\n`
   }
 
   forBlock['stackchan_on_imu'] = (block, gen) => {
-    const motion = block.getFieldValue('MOTION')
+    const motion = block.getFieldValue('MOTION') ?? DEFAULT_IMU_MOTION
     const body = asyncHandlerBody(gen, block)
-    return `runtime.add(onImu(robot, '${motion}', ${eventHandler(body, 'imu', block.id)}))\n`
+    return `onImu(robot, '${motion}', ${eventHandler(body, 'imu', block.id)})\n`
   }
 
   forBlock['stackchan_on_head_touch'] = (block, gen) => {
     const gesture = block.getFieldValue('GESTURE')
     const body = asyncHandlerBody(gen, block)
-    return `runtime.add(onHeadTouch(robot, '${gesture}', ${eventHandler(body, 'head touch', block.id)}))\n`
+    return `onHeadTouch(robot, '${gesture}', ${eventHandler(body, 'head touch', block.id)})\n`
   }
 
   forBlock['stackchan_on_drawer_button'] = (block, gen) => {
     const label = escapeSingleQuoted(block.getFieldValue('LABEL'))
     const key = escapeSingleQuoted(block.id)
     const body = asyncHandlerBody(gen, block)
-    return (
-      `robot.ui.drawer?.addDrawerButton({ key: '${key}', label: '${label}', callback: ${eventHandler(body, 'drawer', block.id, '')} })\n` +
-      `runtime.add(() => robot.ui.drawer?.removeDrawerButton?.('${key}'))\n`
-    )
+    return `robot.ui.drawer?.addDrawerButton({ key: '${key}', label: '${label}', callback: ${eventHandler(body, 'drawer', block.id, '')} })\n`
   }
 
   forBlock['stackchan_every'] = (block, gen) => {
@@ -1090,11 +1221,11 @@ export function registerStackchanBlocks(Blockly, generator, Order) {
     const interval = Math.max(1, Math.round(seconds * 1000))
     const body = asyncHandlerBody(gen, block)
     return (
-      `runtime.addTimer(Timer.repeat(() => {\n` +
+      `{\nconst visualTimer = Timer.repeat(() => {\n` +
       `  void (async () => {\n` +
       `    const visualLoopGuard = createVisualLoopGuard()\n${body.replace(/^/gm, '  ')}\n` +
       `  })().catch((error) => reportVisualError('VP_RUNTIME_TIMER', '${escapeSingleQuoted(block.id)}', error))\n` +
-      `}, ${interval}))\n`
+      `}, ${interval})\ncontext.lifecycle.onClose(() => Timer.clear(visualTimer))\n}\n`
     )
   }
 
@@ -1114,11 +1245,11 @@ export function registerStackchanBlocks(Blockly, generator, Order) {
 
   forBlock['stackchan_say'] = (block, gen) => {
     const text = gen.valueToCode(block, 'TEXT', Order.NONE) || "''"
-    return `await robot.audio.say(String(${text}))\n`
+    return `await requireCommand(robot.audio.say(String(${text})))\n`
   }
 
   forBlock['stackchan_sing'] = (block) => {
-    return `await robot.audio.sing('${escapeSingleQuoted(singingKoeFromBlock(block))}')\n`
+    return `await requireCommand(robot.audio.sing('${escapeSingleQuoted(singingKoeFromBlock(block))}'))\n`
   }
 
   forBlock['stackchan_sing_score'] = (block, gen) => {
@@ -1155,7 +1286,7 @@ export function registerStackchanBlocks(Blockly, generator, Order) {
   forBlock['stackchan_tone'] = (block) => {
     const note = Number(block.getFieldValue('NOTE'))
     const duration = Number(block.getFieldValue('DURATION'))
-    return `await robot.audio.tone(${note}, ${duration})\n`
+    return `await requireCommand(robot.audio.tone(${note}, ${duration}))\n`
   }
 
   forBlock['stackchan_look_at'] = (block) => {
@@ -1168,14 +1299,14 @@ export function registerStackchanBlocks(Blockly, generator, Order) {
   forBlock['stackchan_look_away'] = () => `robot.motion.lookAway()\n`
 
   forBlock['stackchan_set_torque'] = (block) => {
-    return `await robot.motion.setTorque(${block.getFieldValue('TORQUE')})\n`
+    return `await requireCommand(robot.motion.setTorque(${block.getFieldValue('TORQUE')}))\n`
   }
 
   forBlock['stackchan_set_pose'] = (block) => {
     const pitch = Number(block.getFieldValue('PITCH'))
     const yaw = Number(block.getFieldValue('YAW'))
     const time = Number(block.getFieldValue('TIME'))
-    return `await robot.motion.setPose({ rotation: { p: (${pitch} * Math.PI) / 180, y: (${yaw} * Math.PI) / 180, r: 0 } }, ${time})\n`
+    return `await requireCommand(robot.motion.setPose({ rotation: { p: (${pitch} * Math.PI) / 180, y: (${yaw} * Math.PI) / 180, r: 0 } }, ${time}))\n`
   }
 
   forBlock['stackchan_light_on'] = (block) => {
@@ -1211,7 +1342,7 @@ export function registerStackchanBlocks(Blockly, generator, Order) {
 
   forBlock['stackchan_trace'] = (block, gen) => {
     const text = gen.valueToCode(block, 'TEXT', Order.NONE) || "''"
-    return `trace(String(${text}) + '\\n')\n`
+    return `context.log.info(String(${text}))\n`
   }
 
   forBlock['stackchan_random'] = (block) => {
@@ -1245,7 +1376,8 @@ export function registerAsyncProcedureGenerators(generator, Order) {
     let returnValue = block.getInput('RETURN') ? gen.valueToCode(block, 'RETURN', Order.NONE) || '' : ''
     const suffixBeforeReturn = branch && returnValue ? prefix : ''
     if (returnValue) returnValue = `${gen.INDENT}return ${returnValue};\n`
-    const args = ['visualLoopGuard', ...block.getVars().map((variable) => gen.getVariableName(variable))]
+    const variableIds = block.getVarModels?.().map((variable) => variable.getId()) ?? block.getVars()
+    const args = ['visualLoopGuard', ...variableIds.map((id) => gen.getVariableName(id))]
     let code =
       `async function ${functionName}(${args.join(', ')}) {\n` +
       prefix +
@@ -1265,7 +1397,7 @@ export function registerAsyncProcedureGenerators(generator, Order) {
     const functionName = gen.getProcedureName(block.getFieldValue('NAME'))
     const args = [
       'visualLoopGuard',
-      ...block.getVars().map((_variable, index) => gen.valueToCode(block, `ARG${index}`, Order.NONE) || 'null'),
+      ...(block.getVarModels?.() ?? block.getVars()).map((_variable, index) => gen.valueToCode(block, `ARG${index}`, Order.NONE) || 'null'),
     ]
     return [`await ${functionName}(${args.join(', ')})`, Order.AWAIT ?? Order.FUNCTION_CALL]
   }
@@ -1461,6 +1593,18 @@ export const TOOLBOX = {
         { kind: 'block', type: 'lists_setIndex' },
       ],
     },
+    ...CAPABILITY_CATEGORIES.map(([name, blocks]) => ({
+      kind: 'category',
+      name,
+      colour: BLOCK_STYLE.util,
+      contents: blocks.map(([block, , args]) => ({
+        kind: 'block',
+        type: `stackchan_${block}`,
+        ...(args?.[0]?.type === 'input_value' ? {
+          inputs: { [args[0].name]: { shadow: { type: 'text', fields: { TEXT: '' } } } },
+        } : {}),
+      })),
+    })),
     { kind: 'category', name: '変数', categorystyle: 'variable_category', custom: 'VARIABLE' },
     { kind: 'category', name: '関数', categorystyle: 'procedure_category', custom: 'PROCEDURE' },
   ],

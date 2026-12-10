@@ -7,6 +7,7 @@ import { toAppError } from '@/lib/errors/app-error'
 import {
   type CameraStatus,
   type InstalledMod,
+  type SimulatorGesture,
   type SimulatorModStorage,
   type SimulatorModResult,
   type SimulatorReady,
@@ -35,6 +36,7 @@ type SimulatorEngineOptions = {
 const SIMULATOR_STATUS_MESSAGES: Record<SimulatorStatusCode, string> = {
   'wasm-loading': 'WASMを読み込み中',
   'wasm-load-failed': 'WASMを読み込めませんでした',
+  'firmware-startup-failed': 'ファームウェアの起動に失敗しました',
   'firmware-ready-timeout': 'ファームウェアの起動準備がタイムアウトしました',
   'firmware-ready': '準備完了',
 }
@@ -142,5 +144,6 @@ export function useSimulatorEngine({
     clearMod: () => run((engine) => engine.clearMod()),
     connectCamera: () => run((engine) => engine.connectCamera()),
     pushButton: (name: 'a' | 'b' | 'c') => engineRef.current?.pushButton(name),
+    pushGesture: (name: SimulatorGesture) => engineRef.current?.pushGesture(name),
   }
 }

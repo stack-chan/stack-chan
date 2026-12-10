@@ -1,6 +1,7 @@
 import { Emotion } from 'face-state'
 import { handPairFromTracking, handSpriteForFingerCount, parseTrackingPayload } from 'mediapipe-tracking-message'
 import { TrackingReceiver } from 'mediapipe-tracking-receiver'
+import mod from 'mod'
 import { assert, equal } from 'testing/assert'
 
 trace('=== MediaPipe BLE receiver test ===\n')
@@ -84,7 +85,7 @@ const robot = {
   motion: {
     setTorque(value) {
       torqueStates.push(value)
-      return { catch() {} }
+      return Promise.resolve({ ok: true, value: undefined })
     },
     setPose(value, duration) {
       poseRotations.push(value.rotation)
@@ -148,7 +149,7 @@ assert(
 equal(emotions.length, 1, 'face-only packets should preserve emotion')
 equal(handStates.length, 1, 'face-only packets should preserve hand state')
 equal(poses.length, 1, 'the latest face update should be coalesced while the servo is busy')
-poseCompletions[0].resolve()
+poseCompletions[0].resolve({ ok: true, value: undefined })
 equal(poses.length, 2, 'the coalesced latest face update should run as soon as the pose Promise resolves')
 equal(poses[1].value.rotation.y, -0.75, 'coalescing should retain the latest yaw')
 equal(poses[1].value.rotation.p, 0.5, 'coalescing should retain the latest pitch')
@@ -156,7 +157,7 @@ poseCompletions[1].reject(new Error('servo timeout'))
 receiver.tick(350)
 equal(poses.length, 3, 'a rejected pose Promise should release the slot and retry the latest pose')
 equal(poses[2].value.rotation.y, -0.75, 'a retry should retain the latest coalesced yaw')
-poseCompletions[2].resolve()
+poseCompletions[2].resolve({ ok: true, value: undefined })
 
 receiver.tick(1249)
 equal(handStates.length, 1, 'receiver should retain visual state before the timeout')
@@ -168,5 +169,44 @@ equal(eyeStates[eyeStates.length - 2].value, 1, 'timeout should reopen the left 
 equal(eyeStates[eyeStates.length - 1].value, 1, 'timeout should reopen the right eye')
 equal(mouthStates[mouthStates.length - 1], 0, 'timeout should close the mouth')
 equal(Object.keys(handStates[handStates.length - 1]).length, 0, 'timeout should hide both hands')
+
+let effect
+let removedEffect
+let closeCount = 0
+let unsubscribeCount = 0
+await mod.onContextCreated({
+  connectivity: {
+    localPeer: {
+      async open() {
+        return {
+          ok: true,
+          value: {
+            subscribe() {
+              return () => unsubscribeCount++
+            },
+            close() {
+              closeCount++
+            },
+          },
+        }
+      },
+    },
+  },
+  motion: robot.motion,
+  face: robot.face,
+  ui: {
+    addEffect(value) {
+      effect = value
+    },
+    removeEffect(value) {
+      removedEffect = value
+    },
+  },
+})
+assert(effect, 'tracking setup should install the hands effect')
+await mod.onClose()
+equal(removedEffect, effect, 'disposal should remove the hands effect')
+equal(closeCount, 1, 'disposal should close the tracking session')
+equal(unsubscribeCount, 1, 'disposal should remove the tracking subscription')
 
 trace('@@STACKCHAN_TEST:PASS@@\n')

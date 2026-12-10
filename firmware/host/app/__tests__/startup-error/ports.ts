@@ -1,17 +1,19 @@
 import config from 'mc/config'
+import { type CloseHandler, OwnedResources } from 'owned-resources'
 import type { Application as PiuApplication } from 'piu/MC'
 import { Label } from 'piu/MC'
+import Timer from 'timer'
+import type { StackchanContext } from '../../capabilities.js'
 
-export type StackchanContext = {
-  ui: { miniApps: unknown }
-  lifecycle: { close(): Promise<void> }
-}
+export type { StackchanContext } from '../../capabilities.js'
+
 export type StackchanDockRuntime = {
   close(): void
   onContextCreated(context: StackchanContext): void
   remoteConversationSession?: unknown
 }
 export type BootWiFiStatus = { attempt: number; maxAttempts: number; message: string }
+export type BootWiFiRecoveryStatus = BootWiFiStatus & { reason: string; sntpHost?: string }
 export type PreferenceConfig = Record<string, Record<string, unknown>>
 export type TestState = {
   phase: 'early' | 'launch' | 'network' | 'context' | 'behavior' | 'success'
@@ -19,6 +21,9 @@ export type TestState = {
   replaceUI: boolean
   closeCount: number
   dockCloseCount: number
+  behaviorCloseCount: number
+  behaviorClosePending?: boolean
+  closeEvents: string[]
   closeError?: unknown
   close?: () => Promise<void>
   status?: (status: BootWiFiStatus) => void
@@ -36,6 +41,8 @@ if (!environment.startupErrorTestState) {
     replaceUI: true,
     closeCount: 0,
     dockCloseCount: 0,
+    behaviorCloseCount: 0,
+    closeEvents: [],
     closeError: testConfig.startupErrorCleanupFailure ? new TypeError('password=cleanup-secret') : undefined,
     replaceOnClose: testConfig.startupErrorReplaceOnClose === true,
   }
@@ -64,6 +71,7 @@ export function startStackchanDock(_modules: unknown, _config: unknown): Stackch
   return {
     close() {
       state.dockCloseCount++
+      state.closeEvents.push('dock')
       if (state.closeError !== undefined) throw state.closeError
     },
     onContextCreated() {},
@@ -76,10 +84,18 @@ export function onLaunch() {
 export function onContextCreated() {
   if (state.phase === 'behavior') throw state.error
 }
+export async function onClose() {
+  state.behaviorClosePending = true
+  await new Promise<void>((resolve) => Timer.set(() => resolve(), 30))
+  state.behaviorClosePending = false
+  state.behaviorCloseCount++
+  state.closeEvents.push('behavior')
+  if (state.closeError !== undefined) throw state.closeError
+}
 export function startHostBootServices(options: {
   wifi: {
     onStatusChanged(status: BootWiFiStatus): void
-    promptRecoveryChoice(status: BootWiFiStatus & { reason: string }): Promise<'retry' | 'offline'>
+    promptRecoveryChoice(status: BootWiFiRecoveryStatus): Promise<'retry' | 'offline'>
   }
 }) {
   state.status = options.wifi.onStatusChanged
@@ -91,7 +107,15 @@ export function startHostBootServices(options: {
     },
   }
 }
-export function createStackchanContext(_preferences: unknown, _options: unknown): StackchanContext {
+export function createStackchanContext(
+  _preferences: unknown,
+  options: {
+    connectivity?: unknown
+    remoteConversationSession?: unknown
+    realtimeQoS?: unknown
+    closeHandlers?: ReadonlyArray<CloseHandler>
+  },
+): StackchanContext {
   if (state.replaceUI) {
     environment.application?.empty()
     environment.application?.add(
@@ -99,11 +123,14 @@ export function createStackchanContext(_preferences: unknown, _options: unknown)
     )
   }
   if (state.phase === 'context') throw state.error
+  const resources = new OwnedResources(options.closeHandlers)
   return {
     ui: { miniApps: {} },
+    input: {},
     lifecycle: {
       async close() {
         state.closeCount++
+        await resources.close()
         await state.close?.()
         if (state.replaceOnClose) {
           environment.application?.empty()
@@ -111,8 +138,11 @@ export function createStackchanContext(_preferences: unknown, _options: unknown)
             new Label(null, { string: 'New screen', top: 0, left: 0, width: 320, height: 40 }),
           )
         }
-        if (state.closeError !== undefined) throw state.closeError
+        if (state.closeError !== undefined) {
+          return { ok: false, error: { code: 'lifecycle-failed', message: 'context shutdown failed' } }
+        }
+        return { ok: true, value: undefined }
       },
     },
-  }
+  } as StackchanContext
 }

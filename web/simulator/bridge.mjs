@@ -303,8 +303,8 @@ export function createHostCameraBridge({
       return false
     }
 
+    const startGeneration = browserStartGeneration
     try {
-      const startGeneration = browserStartGeneration
       const stream = await getUserMedia({ video: options.video ?? true })
       if (startGeneration !== browserStartGeneration || !started || !browserCameraRequested) {
         for (const track of stream?.getTracks?.() ?? []) track.stop?.()
@@ -314,9 +314,11 @@ export function createHostCameraBridge({
       mediaStream = stream
       video.srcObject = mediaStream
       if (typeof video.play === 'function') await video.play()
+      if (startGeneration !== browserStartGeneration) return false
       browserCameraStarted = true
       return true
     } catch (error) {
+      if (startGeneration !== browserStartGeneration) return false
       stopBrowserCamera()
       logWarning('[bridge] browser camera unavailable; using synthetic Host.Camera fallback', error)
       return false
@@ -530,5 +532,27 @@ export function summarizeImageData(imageData, { sampleLimit = 1024 } = {}) {
     nonZeroAlpha,
     nonZeroRgb,
     firstPixel: Array.from(data.slice(0, 4)),
+  }
+}
+
+export function createHostGestureBridge() {
+  const pending = [[], []]
+
+  function enqueue(channel, ...events) {
+    if (pending[channel].length + events.length <= 32) pending[channel].push(...events)
+  }
+
+  return {
+    Gestures: {
+      read: (channel) => pending[channel]?.shift() ?? 0,
+    },
+    push(name) {
+      if (name === 'shake') enqueue(0, 1)
+      if (name === 'head-tap') enqueue(1, 1, 2)
+      if (name === 'head-pet') enqueue(1, 3, 4)
+    },
+    clear() {
+      for (const queue of pending) queue.length = 0
+    },
   }
 }

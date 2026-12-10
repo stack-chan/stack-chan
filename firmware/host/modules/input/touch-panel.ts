@@ -12,6 +12,7 @@ import {
 
 type TouchPanelDriver = {
   sample: () => TouchPanelSample
+  readGesture?: () => Pick<TouchPanelGesture, 'type' | 'tap'> | undefined
   configure?: (options: unknown) => void
   close?: () => void
 }
@@ -89,6 +90,11 @@ export default class TouchPanel {
         return
       }
 
+      const simulated = this.#driver.readGesture?.()
+      if (simulated) {
+        this.#emit(createTouchPanelInputEvent(simulated.type, 0.5, 1, ticks ?? Date.now(), simulated.tap))
+        return
+      }
       const gesture = this.#recognizer.update(sample, ticks)
       if (gesture) {
         const intensity = Math.max(sample[0] ?? 0, sample[1] ?? 0, sample[2] ?? 0)

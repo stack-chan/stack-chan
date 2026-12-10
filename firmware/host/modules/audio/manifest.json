@@ -1,12 +1,13 @@
 {
   "include": [
+    "$(MODDABLE)/examples/manifest_net.json",
     "$(MODDABLE)/examples/manifest_typings.json",
     "$(MODDABLE)/examples/pins/audioout/resource-stream/manifest_streamer.json",
     "$(MODDABLE)/examples/pins/audioout/http-stream/manifest_wavstreamer.json",
     "$(MODDABLE)/examples/pins/audioout/elevenlabs-stream/manifest_elevenlabsstreamer.json",
     "$(MODDABLE)/examples/pins/audioout/openai-stream/manifest_openaistreamer.json",
     "$(MODDABLE)/examples/pins/audioout/mp3-http-stream/manifest_mp3streamer.json",
-    "$(MODDABLE)/examples/io/tcp/fetch/manifest_fetch.json",
+    "$(MODULES)/web/fetch/manifest.json",
     "$(MODDABLE)/modules/base/worker/manifest.json",
     "$(MODDABLE)/modules/base/uuid/manifest.json",
     "$(MODDABLE)/modules/data/headers/manifest.json",
@@ -16,6 +17,10 @@
     "../../app/manifest_typings.json"
   ],
   "modules": {
+    "realtimeConversation/http-core": [
+      "../realtime-conversation/http-core",
+      "../ai/http-core-types.d.ts"
+    ],
     "*": [
       "./*",
       "$(MODDABLE)/examples/pins/audioout/http-stream/calculatePower",
@@ -31,15 +36,8 @@
     "audio-buffer",
     "microphone",
     "speaker",
-    "stt-whisper",
     "calculatePower",
-    "tts-local",
-    "tts-remote",
-    "tts-voicevox",
-    "tts-voicevox-web",
-    "tts-elevenlabs",
-    "tts-openai",
-    "tts-stackchan-voice"
+    "speech-playback-local"
   ],
   "data": {
     "*": [
@@ -62,8 +60,8 @@
   "platforms": {
     "mac": {
       "modules": {
-        "*": "$(MODDABLE)/modules/io/common/builtinCommon",
-        "embedded:io/audio/in": "$(MODDABLE)/modules/io/audioin/mac/audioin"
+        "*": "$(MODDABLE)/modules/embedded/common/builtinCommon",
+        "embedded:io/audio/in": "$(MODDABLE)/modules/embedded/io/audio/in/mac/audioin"
       },
       "defines": {
         "audioOut": {
@@ -74,22 +72,22 @@
       }
     },
     "lin": {
-      "include": ["$(MODDABLE)/modules/io/audioout/manifest.json"],
+      "include": ["$(MODDABLE)/modules/embedded/io/audio/out/manifest.json"],
       "modules": {
-        "*": "$(MODDABLE)/modules/io/common/builtinCommon",
-        "embedded:io/audio/in": "$(MODDABLE)/modules/io/audioin/lin/audioin"
+        "*": "$(MODDABLE)/modules/embedded/common/builtinCommon",
+        "embedded:io/audio/in": "$(MODDABLE)/modules/embedded/io/audio/in/lin/audioin"
       }
     },
     "win": {
       "modules": {
-        "*": "$(MODDABLE)/modules/io/common/builtinCommon",
-        "embedded:io/audio/in": "$(MODDABLE)/modules/io/audioin/win/audioin"
+        "*": "$(MODDABLE)/modules/embedded/common/builtinCommon",
+        "embedded:io/audio/in": "$(MODDABLE)/modules/embedded/io/audio/in/win/audioin"
       }
     },
     "esp32": {
       "modules": {
-        "*": "$(MODDABLE)/modules/io/common/builtinCommon",
-        "embedded:io/audio/in": "$(MODDABLE)/modules/io/audioin/esp32/audioin"
+        "*": "$(MODDABLE)/modules/embedded/common/builtinCommon",
+        "embedded:io/audio/in": "$(MODDABLE)/modules/embedded/io/audio/in/esp32/audioin"
       },
       "dependency": [
         {
@@ -120,7 +118,7 @@
     },
     "esp32/m5stackchan_cores3": {
       "include": [
-        "$(MODDABLE)/modules/io/audioout/manifest.json",
+        "$(MODDABLE)/modules/embedded/io/audio/out/manifest.json",
         "../../../vendor/stackchan-voice/manifest.json",
         "./platforms/m5stackchan-cores3/manifest.json"
       ],
@@ -128,13 +126,13 @@
         "SDKCONFIGPATH ?=": "./platforms/m5stackchan-cores3/sdkconfig"
       },
       "modules": {
-        "~": "./tts-stackchan-voice",
-        "*": "$(MODDABLE)/modules/io/common/builtinCommon",
+        "~": "./speech-playback-stackchan-voice",
+        "*": "$(MODDABLE)/modules/embedded/common/builtinCommon",
         "esp32-mp3-decoder": "./platforms/m5stackchan-cores3/esp32-mp3-decoder",
         "stackchanOpusDecoder": "./platforms/m5stackchan-cores3/esp32-opus-decoder",
         "stackchanOpusEncoder": "./platforms/m5stackchan-cores3/esp32-opus-encoder",
-        "embedded:io/audio/in": "$(MODDABLE)/modules/io/audioin/esp32/audioin",
-        "tts-stackchan-voice": "./stackchan-voice/tts-stackchan-voice"
+        "embedded:io/audio/in": "$(MODDABLE)/modules/embedded/io/audio/in/esp32/audioin",
+        "speech-playback-stackchan-voice": "./stackchan-voice/speech-playback-stackchan-voice"
       },
       "dependency": [
         {
@@ -175,8 +173,8 @@
     },
     "esp32/stackchan_rt": {
       "modules": {
-        "*": "$(MODDABLE)/modules/io/common/builtinCommon",
-        "embedded:io/audio/in": "$(MODDABLE)/modules/io/audioin/esp32/audioin"
+        "*": "$(MODDABLE)/modules/embedded/common/builtinCommon",
+        "embedded:io/audio/in": "$(MODDABLE)/modules/embedded/io/audio/in/esp32/audioin"
       },
       "dependency": [
         {

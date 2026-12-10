@@ -1,0 +1,45 @@
+{
+  "modules": {
+    "realtimeConversation/http-core": [
+      "../realtime-conversation/http-core",
+      "../ai/http-core-types.d.ts"
+    ],
+    "stackchan/voice/live-options": "./live-options-types.d.ts",
+    "stackchan/voice/adapters": "./adapters",
+    "stackchan/voice/audio-arbiter": "./audio-arbiter",
+    "stackchan/voice/contracts": "./contracts",
+    "stackchan/voice/scope": "./scope",
+    "stackchan/voice/media": "./media",
+    "stackchan/voice/pipeline": "./pipeline",
+    "stackchan/voice/cascaded": "./cascaded",
+    "stackchan/voice/runtime": "./runtime",
+    "stackchan/voice/levels": "./levels",
+    "stackchan/voice/device": "./pcm-device",
+    "stackchan/voice/pcm-http": "./pcm-http",
+    "stackchan/voice/speech": "./speech"
+  },
+  "platforms": {
+    "...": {
+      "modules": {
+        "stackchan/voice": "./index-classic"
+      }
+    },
+    "esp32/m5stack_cores3": {
+      "modules": {
+        "stackchan/voice": "./index",
+        "stackchan/voice/available-conversations": "./available-conversations"
+      }
+    },
+    "esp32/m5stackchan_cores3": {
+      "include": ["../../../vendor/stackchan-voice/manifest.json"],
+      "modules": {
+        "stackchan/voice": "./index",
+        "stackchan/voice/available-conversations": "./available-conversations",
+        "stackchan/voice/cores3-pcm-output": "./cores3-pcm-output",
+        "stackchan/voice/pcm-magnitude": "./pcm-magnitude",
+        "stackchan/voice/play-speech": "./play-speech",
+        "stackchan/voice/stackchan-voice": "./stackchan-voice"
+      }
+    }
+  }
+}

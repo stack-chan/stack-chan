@@ -5,21 +5,15 @@
   "id": "sample.stackchan-minigames",
   "version": "1.0.0",
   "type": "text",
-  "name": "ｽﾀｯｸﾁｬﾝ ミニゲーム集",
-  "description": "1つのMODでJUMPとCATCHを収録。障害物を飛び越えるアクションと、アイテムを集めて爆弾を避けるゲーム&ウォッチ風ゲームを遊べます。",
+  "name": "ミニアプリショーケース",
+  "description": "JUMPとCATCHを遊び、UI Playgroundで選択肢、ヘルプ、通知を試せます。",
   "author": "Stack-chan Community",
   "license": "Apache-2.0 AND MIT",
   "source": {
-    "path": "miniapp/manifest.json"
+    "path": "miniapp/manifest.json",
+    "entrypoint": "miniapp/miniapp.ts"
   },
   "entrypoints": ["miniapp"],
   "targets": ["m5stackchan-cores3", "simulator"],
-  "capabilities": [],
-  "artifacts": [
-    {
-      "format": "xsa",
-      "path": "stackchan-minigames.xsa",
-      "target": "m5stackchan-cores3"
-    }
-  ]
+  "capabilities": []
 }

@@ -1,10 +1,15 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-
-import { assembleModSource } from './blocks.mjs'
+import { STACKCHAN_HOST_API_VERSION } from '../../firmware/host/app/mod-host-api.js'
+import * as Blockly from 'blockly'
+import { javascriptGenerator, Order } from 'blockly/javascript'
+import { assembleModSource, generateModSource, registerStackchanBlocks } from './blocks.mjs'
+import { VISUAL_SAMPLES } from './samples.mjs'
+import { inspectDeploymentCompatibility, profileFor } from './capabilities.mjs'
+import { applyFaceAssetToSource, createFaceAsset } from './face-assets.mjs'
 import {
-  buildModArchive,
   buildDirectoryName,
+  buildModArchive,
   DEFAULT_MOD_MANIFEST,
   detectToolsVersionMismatch,
   findFileWithSuffix,
@@ -12,9 +17,8 @@ import {
   manifestForProjectAssets,
   xsArchiveVersion,
 } from './mod-builder.mjs'
+import { checkModHostApi } from './mod-host-api.mjs'
 import createTools from './vendor/tools.js'
-import { inspectDeploymentCompatibility, profileFor } from './capabilities.mjs'
-import { applyFaceAssetToSource, createFaceAsset } from './face-assets.mjs'
 
 test('detectToolsVersionMismatch parses the TOOL warning', () => {
   const logs = [
@@ -66,17 +70,32 @@ test('buildModArchive compiles a mod to a valid XS archive via wasm mcrun', asyn
   assert.ok(archive instanceof Uint8Array)
   assert.ok(archive.length > 100, `archive too small: ${archive.length}`)
   assert.ok(isXsArchive(archive), 'archive must start with XS_A atom')
+  assert.equal(checkModHostApi(archive, STACKCHAN_HOST_API_VERSION).compatible, true)
+  assert.equal(checkModHostApi(archive, 4).compatible, false)
   const version = xsArchiveVersion(archive)
   assert.deepEqual(version, profileFor('m5stackchan-cores3').xsArchiveVersion)
-  assert.equal(inspectDeploymentCompatibility('simulator', {
-    xsVersion: version, requireArchive: true,
-  }).compatible, true)
-  for (const firmwareVersion of ['9.5.0+stackchan.1', '10.0.0+stackchan.1']) {
+  assert.equal(
+    inspectDeploymentCompatibility('simulator', {
+      xsVersion: version,
+      requireArchive: true,
+    }).compatible,
+    true,
+  )
+  for (const firmwareVersion of [
+    '9.5.0+stackchan.1',
+    '10.0.0+stackchan.1',
+    '10.1.0+stackchan.2',
+    '10.1.1',
+    '10.1.1+stackchan.2',
+  ]) {
     const result = inspectDeploymentCompatibility('m5stackchan-cores3', {
-      chip: 'ESP32-S3', xsVersion: version, firmwareVersion,
-      requireFirmware: true, requireArchive: true,
+      chip: 'ESP32-S3',
+      xsVersion: version,
+      firmwareVersion,
+      requireFirmware: true,
+      requireArchive: true,
     })
-    assert.equal(result.compatible, firmwareVersion.startsWith('10.0.'))
+    assert.equal(result.compatible, !firmwareVersion.startsWith('9.5.'))
   }
   const text = logs.join('\n')
   assert.match(text, /mcrun/, 'log should include the mcrun invocation')
@@ -93,6 +112,11 @@ function hexToRgb(hex) {
   return [(n >> 16) & 255, (n >> 8) & 255, n & 255]
 }
 
+let unsubscribe
+export function onClose() {
+  unsubscribe?.()
+}
+
 export async function onContextCreated(robot) {
   ;(async () => {
     robot.face.setEmotion(Emotion.HAPPY)
@@ -100,13 +124,13 @@ export async function onContextCreated(robot) {
     robot.ui.showBalloon(String('こんにちは'))
   })().catch((error) => trace('start handler failed: ' + error + '\\n'))
   if (robot.input.button?.a) {
-    robot.input.button.a.onEvent = (event) => {
+    unsubscribe = robot.input.button.a.subscribe((event) => {
       if (!event.pressed) return
       void (async () => {
         await robot.audio.say(String('やあ'))
         await wait(randomBetween(100, 200))
       })().catch((error) => trace('button a handler failed: ' + error + '\\n'))
-    }
+    })
   }
   Timer.repeat(() => {
     robot.motion.lookAt([1, 0.5, 0])
@@ -118,9 +142,7 @@ export async function onContextCreated(robot) {
 })
 
 test('buildModArchive compiles the generated list-based singing helper', async () => {
-  const source = assembleModSource(
-    "await singScore(robot, 120, [['C4', 1, 'き'], ['C4', 1, 'ら'], ['R', 0.5, '']])\n"
-  )
+  const source = assembleModSource("await singScore(robot, 120, [['C4', 1, 'き'], ['C4', 1, 'ら'], ['R', 0.5, '']])\n")
   assert.match(source, /function singingScoreToKoe/)
   assert.match(source, /await singScore\(robot, 120/)
 
@@ -143,13 +165,31 @@ test('buildModArchive compiles a MOD using the new event/motion/ui blocks', asyn
   assert.ok(isXsArchive(archive))
 })
 
+test('buildModArchive compiles the API 9 Blockly presets into real XS archives', async () => {
+  registerStackchanBlocks(Blockly, javascriptGenerator, Order)
+  for (const sample of VISUAL_SAMPLES.slice(5)) {
+    const workspace = new Blockly.Workspace()
+    try {
+      Blockly.serialization.workspaces.load(sample.workspace, workspace)
+      const modJs = generateModSource(javascriptGenerator, workspace)
+      const usbAudio = sample.id === 'conversation'
+      const manifest = manifestForProjectAssets([], { usbAudio })
+      const archive = await buildModArchive(createTools, { modJs, name: sample.id, manifest })
+      assert.ok(isXsArchive(archive), sample.id)
+      assert.equal(Buffer.from(archive).includes('PATHmod/config\0'), usbAudio, sample.id)
+    } finally {
+      workspace.dispose()
+    }
+  }
+})
+
 test('buildModArchive surfaces syntax errors from xsc', async () => {
   await assert.rejects(
     buildModArchive(createTools, { modJs: 'export function {{{ broken', name: 'brokenmod' }),
     (error) => {
       assert.match(String(error.message), /build step failed|mcrun failed/)
       return true
-    }
+    },
   )
 })
 
@@ -189,7 +229,7 @@ test('buildModArchive compiles a generated Shape Face implementation', async () 
         },
         mouth: { visible: false, x: 106, y: 91, minWidth: 28, maxWidth: 110, minHeight: 5, maxHeight: 48 },
       },
-    })
+    }),
   )
   assert.match(source, /robot\.ui\.setFace/)
   assert.match(source, /shape: 'roundRect'/)
@@ -208,7 +248,7 @@ test('buildModArchive rejects project files that escape the project directory', 
       modJs: 'export function onContextCreated() {}',
       files: [{ path: '../secret', bytes: new Uint8Array([1]) }],
     }),
-    /invalid project file path/
+    /invalid project file path/,
   )
 })
 

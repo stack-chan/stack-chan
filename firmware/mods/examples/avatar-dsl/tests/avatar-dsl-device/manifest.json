@@ -1,0 +1,21 @@
+{
+  "include": [
+    "$(MODDABLE)/examples/manifest_mod.json",
+    "../../../../../typings/mod/manifest-host-api.json"
+  ],
+  "modules": {
+    "mod": "./mod",
+    "avatar-dsl/face": "../../face",
+    "avatar-dsl/vm": "../../vm",
+    "avatar-dsl/context": "../../context",
+    "avatar-dsl/driver": "../../driver",
+    "avatar-dsl/vendor/compiler/opcodes": "../../vendor/compiler/opcodes"
+  },
+  "resources": {
+    "*": [
+      "../../assets/default_face.avbc",
+      "../../assets/omega_mouth.avbc",
+      "../../assets/aokko_face.avbc"
+    ]
+  }
+}

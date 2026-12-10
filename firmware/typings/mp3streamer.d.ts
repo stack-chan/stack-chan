@@ -1,6 +1,9 @@
 declare module "mp3streamer" {
   import type AudioOut from "pins/audioout"
   import type { HTTPClientProvider } from "embedded:network/http/client";
+  export type CBRSeekInfo = {
+    offset: number; bitRate: number; sampleRate: number; version: number; layer: number
+  }
   export type MP3StreamerOptions<Output = AudioOut> = {
     protocol?: "http" | "https",
     http: HTTPClientProvider
@@ -9,12 +12,14 @@ declare module "mp3streamer" {
     path: string,
     reconnect?: boolean,
     mode?: "live" | "finite",
-    seek?: { offset: number; seconds: number; target: number }
+    seek?: { offset: number; seconds: number; target: number; estimated?: boolean; synchronize?: boolean; cbr?: CBRSeekInfo }
     source?: { url: string; totalBytes?: number; validator?: string }
     onSource?: (source: { url: string; totalBytes?: number; validator?: string }, reset: boolean) => void
     onMetadata?: (metadata: { duration?: number; estimated: boolean }) => void
-    onCheckpoint?: (point: { offset: number; seconds: number }) => void
-    onOutputStart?: (seconds: number) => void
+    onCheckpoint?: (point: { offset: number; seconds: number; estimated?: boolean }) => void
+    onOutputStart?: (seconds: number, estimated?: boolean) => void
+    onSeekInfo?: (info: CBRSeekInfo | null) => void
+    onSeekInvalid?: (reason: 'short-tail' | 'invalid-sync') => void
     audio: {
       out: Output,
       sampleRate?: number,
@@ -24,6 +29,7 @@ declare module "mp3streamer" {
     onPlayed?: (buffer: ArrayBuffer) => void
     onReady?: (state: boolean) => void
     onError?: (message: string) => void
+    onRetry?: (reason: string) => void
     onDone?: () => void
   }
   export default class MP3Streamer {
@@ -45,11 +51,10 @@ declare module "buffered-mp3streamer" {
     detachSharedOutput(output: { readableView(maximum?: number): Uint8Array; advanceRead(count: number): void }): void
     pumpSharedOutput(): void
     start(): void
-    stop(): void
-    close(): void
+    close(): Promise<void>
   }
   export default class BufferedMP3Streamer {
     constructor(options: MP3StreamerOptions<AudioOut | SharedPCMOutput>);
-    close(): void;
+    close(): Promise<void>;
   }
 }

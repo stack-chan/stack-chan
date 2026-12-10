@@ -12,7 +12,7 @@ from PIL import Image, ImageChops, ImageDraw
 
 STATE_COUNT = 5
 DIRECTION_COUNT = 8
-CELL_SIZE = 88
+CELL_SIZE = 76
 TARGET_EXTENT = 76
 MIRRORED_DIRECTION = (0, 7, 6, 5, 4, 3, 2, 1)
 # The first four rows came from one generation and side-open from another. Keep

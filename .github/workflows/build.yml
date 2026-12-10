@@ -15,9 +15,11 @@ on:
       - ".github/actions/setup/action.yml"
       - ".github/workflows/build.yml"
       - "lefthook.yml"
+      - ".lefthook/**"
   pull_request:
     branches:
       - develop
+      - feat/webrtc-runtime-coexistence
       - feat/moddable-v10-foundation
       - main
     paths:
@@ -29,6 +31,7 @@ on:
       - ".github/actions/setup/action.yml"
       - ".github/workflows/build.yml"
       - "lefthook.yml"
+      - ".lefthook/**"
   workflow_dispatch:
 
 permissions:
@@ -59,6 +62,7 @@ jobs:
               - ".github/actions/setup/action.yml"
               - ".github/workflows/build.yml"
               - "lefthook.yml"
+              - ".lefthook/**"
 
   biome:
     needs: changes
@@ -73,7 +77,7 @@ jobs:
           install-moddable: "false"
       - name: Run Biome
         working-directory: ./firmware
-        run: npx biome ci . --error-on-warnings
+        run: node scripts/preflight.mjs --check biome
 
   test-fast:
     runs-on: ubuntu-latest
@@ -90,6 +94,17 @@ jobs:
       - name: Run firmware tests
         working-directory: ./firmware
         run: npm run test
+      - name: Test local preflight selection and actual Git hook
+        working-directory: ./firmware
+        run: |
+          node --test scripts/lib/preflight.test.mjs
+          bash scripts/lib/preflight-hook.test.sh
+      - name: Verify native AVDS engine and sanitizers
+        working-directory: ./firmware
+        run: npm run test:avatar-dsl:native && AVDS_SANITIZE=1 npm run test:avatar-dsl:native
+      - name: Verify AVDS strict clip and continuous damage planning
+        working-directory: ./firmware
+        run: npm run test:avatar-dsl:damage && AVDS_SANITIZE=1 npm run test:avatar-dsl:damage
       - name: Run legacy name checks
         working-directory: ./firmware
         run: npm run check:legacy-names
@@ -103,7 +118,8 @@ jobs:
   test-moddable:
     needs: changes
     if: needs.changes.outputs.firmware == 'true' || github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-latest
+    # Match the Ubuntu 24.04 / Python 3.12 ESP-IDF toolchain cache.
+    runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
@@ -126,27 +142,35 @@ jobs:
       - name: Run manifest preflight
         if: matrix.shard == 0
         working-directory: ./firmware
-        run: source "$HOME/.local/share/xs-dev-export.sh" && npm run check:manifest
+        run: source "$HOME/.local/share/xs-dev-export.sh" && node scripts/preflight.mjs --check manifest
       - name: Run Moddable module tests
         working-directory: ./firmware
         env:
           STACKCHAN_MODULE_TEST_SHARD_INDEX: ${{ matrix.shard }}
           STACKCHAN_MODULE_TEST_SHARD_TOTAL: 2
           STACKCHAN_MODULE_TEST_LOG_DIR: dist/test-logs
-        run: source "$HOME/.local/share/xs-dev-export.sh" && npm run test:moddable
+        run: source "$HOME/.local/share/xs-dev-export.sh" && node scripts/preflight.mjs --check xs
+
+      - name: Build package MOD regression fixtures
+        if: matrix.shard == 0
+        working-directory: ./firmware
+        run: source "$HOME/.local/share/xs-dev-export.sh" && node scripts/preflight.mjs --check package
 
       - name: Upload simulator test logs
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: moddable-simulator-logs-${{ matrix.shard }}
-          path: firmware/dist/test-logs
+          path: |
+            firmware/dist/test-logs
+            firmware/dist/package-mod-regression/**/build.log
           if-no-files-found: warn
 
   test-smoke:
     needs: changes
     if: needs.changes.outputs.firmware == 'true' || github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-latest
+    # Match the Ubuntu 24.04 / Python 3.12 ESP-IDF toolchain cache.
+    runs-on: ubuntu-24.04
     env:
       STACKCHAN_LIN_SMOKE_CLEAN: "0"
     steps:
@@ -167,6 +191,12 @@ jobs:
       - name: Smoke test Linux simulator startup
         working-directory: ./firmware
         run: source "$HOME/.local/share/xs-dev-export.sh" && npm run smoke:lin
+      - name: Compare native Avatar DSL pixels and lifecycle
+        working-directory: ./firmware
+        run: source "$HOME/.local/share/xs-dev-export.sh" && npm run test:avatar-dsl:native:render
+      - name: Compare strict groups, continuous damage, and historical preset pixels
+        working-directory: ./firmware
+        run: source "$HOME/.local/share/xs-dev-export.sh" && npm run test:avatar-dsl:groups:rotations
       - name: Smoke test mini app on Linux simulator
         working-directory: ./firmware
         run: source "$HOME/.local/share/xs-dev-export.sh" && npm run smoke:mini-app:lin
@@ -199,14 +229,15 @@ jobs:
           done
 
   web-visual:
-    runs-on: ubuntu-latest
+    # Match the Ubuntu 24.04 / Python 3.12 ESP-IDF toolchain cache.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup
         with:
-          target-branch: "10.0.1"
+          target-branch: "10.1.1"
           install-emscripten: "true"
       - name: Install web test dependencies
         working-directory: ./firmware
@@ -216,7 +247,7 @@ jobs:
         run: npm --prefix ../web audit --audit-level=high
       - name: Build WebAssembly simulator
         working-directory: ./firmware
-        run: source "$HOME/.local/share/xs-dev-export.sh" && npm run build:wasm
+        run: source "$HOME/.local/share/xs-dev-export.sh" && node scripts/preflight.mjs --check wasm
       - name: Run responsive and editor browser tests
         working-directory: ./firmware
         run: |

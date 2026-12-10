@@ -27,7 +27,7 @@ Codex Voice MODでは、`onContextCreated()`から通信を有効化し、音声
 - `firmware/host/app/remote-session/`
 - `firmware/host/modules/usb-audio/`
 - `firmware/host/app/manifest_android_usb_audio.json`
-- `firmware/mods/examples/codex_voice/`
+- `firmware/mods/examples/dock_bridge/`
 
 既存のUSB dockは、`usbAudio.enabled=true`のときにhost起動中の`StackchanDock.start()`から`startUsbAudioBridge()`を呼ぶ。
 
@@ -332,7 +332,7 @@ npm run check:architecture
 npm run check:manifest
 npm run build:m5stackchan_cores3
 npm run build:android-usb-audio
-npm run mod:build -- mods/examples/codex_voice/manifest.json --mode=release
+npm run mod:build -- mods/examples/dock_bridge/manifest.json --mode=release
 ```
 
 通常hostがpartition上限へ近づく場合は、release binary sizeをCIで上限検査する。

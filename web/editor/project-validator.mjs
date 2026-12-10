@@ -1,4 +1,4 @@
-import { BLOCK_CAPABILITIES, profileFor, requirementsForBlockTypes } from './capabilities.mjs'
+import { BLOCK_CAPABILITIES, CAPABILITIES, DEFAULT_IMU_MOTION, profileFor, requirementsForBlockTypes } from './capabilities.mjs'
 import { t } from '../i18n.mjs'
 
 const EVENT_BLOCKS = new Set([
@@ -6,6 +6,7 @@ const EVENT_BLOCKS = new Set([
   'stackchan_on_button',
   'stackchan_on_imu',
   'stackchan_on_head_touch',
+  'stackchan_on_peer',
   'stackchan_on_drawer_button',
   'stackchan_every',
 ])
@@ -121,7 +122,8 @@ export function analyzeWorkspace(workspace, { target = 'm5stackchan-cores3' } = 
   }
 
   const requirements = requirementsForBlockTypes(blocks.map((block) => block.type))
-  const supported = new Set(profileFor(target).capabilities)
+  const profile = profileFor(target)
+  const supported = new Set(profile.capabilities)
   for (const capability of requirements) {
     if (supported.has(capability)) continue
     const source = blocks.find((block) => BLOCK_CAPABILITIES[block.type]?.includes(capability))
@@ -131,10 +133,27 @@ export function analyzeWorkspace(workspace, { target = 'm5stackchan-cores3' } = 
       blockId: source?.id ?? null,
       capability,
       message: t('{profile}は「{capability}」に対応していません', {
-        profile: t(profileFor(target).label),
+        profile: t(profile.label),
         capability,
       }),
     })
+  }
+
+  if (profile.imuMotions) {
+    for (const block of blocks) {
+      if (block.type !== 'stackchan_on_imu') continue
+      const motion = block.fields.MOTION ?? DEFAULT_IMU_MOTION
+      if (profile.imuMotions.includes(motion)) continue
+      diagnostics.push({
+        severity: 'error',
+        code: 'VP_UNSUPPORTED_IMU_MOTION',
+        blockId: block.id,
+        message: t('{profile}は「{capability}」に対応していません', {
+          profile: t(profile.label),
+          capability: `${CAPABILITIES.IMU} (${motion})`,
+        }),
+      })
+    }
   }
 
   return {

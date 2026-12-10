@@ -14,6 +14,8 @@ export default class {
   #worker
   #callbacks = {}
   #closed = false
+  #closing
+  #onClosed
   #request
   #networkOptions
   #networkGeneration = 0
@@ -32,8 +34,9 @@ export default class {
     if (options.onPlayed) this.#callbacks.onPlayed = options.onPlayed
     if (options.onReady) this.#callbacks.onReady = options.onReady
     if (options.onError) this.#callbacks.onError = options.onError
+    if (options.onRetry) this.#callbacks.onRetry = options.onRetry
     if (options.onDone) this.#callbacks.onDone = options.onDone
-    for (const name of ['onMetadata', 'onCheckpoint', 'onOutputStart', 'onSource'])
+    for (const name of ['onMetadata', 'onCheckpoint', 'onOutputStart', 'onSource', 'onSeekInfo', 'onSeekInvalid'])
       this.#callbacks[name] = options[name]
     this.#seek = options.seek ?? { offset: 0, seconds: 0, target: 0 }
     this.#source = options.source
@@ -45,59 +48,84 @@ export default class {
       if (!this.#closed) this.#callbacks.onPlayed?.call(this)
     })
 
-    this.#worker = new Worker('web-radio-stream-worker', {
-      static: 512 * 1024,
-      chunk: {
-        initial: 96 * 1024,
-        incremental: 16 * 1024,
-      },
-      heap: {
-        initial: 2048,
-        incremental: 256,
-      },
-      stack: 1024,
-      // The measured high-water mark shows about 3.5 KiB maximum use while
-      // decoding this stream. Keep nearly twice that amount as headroom and
-      // return scarce internal RAM to the decoder's hot work buffers.
-      nativeStack: 10 * 1024,
-      core: 1,
-      priority: 1,
-    })
-    this.#worker.onmessage = (message) => this.#onMessage(message)
-    this.#worker.postMessage({
-      id: 'start',
-      mode: options.mode,
-      seekSeconds: this.#seek.target,
-      queueLength: WORKER_AUDIO_QUEUE_LENGTH,
-      sampleRate: options.audio.sampleRate ?? 44100,
-      outputSampleRate: this.#audio.sampleRate,
-      completion: this.#completion,
-      input: this.#input.buffers,
-      output: this.#output.buffers,
-    })
-    this.#networkOptions = {
-      protocol: options.protocol ?? (options.port === 443 ? 'https' : 'http'),
-      host: options.host,
-      port: options.port,
-      path: options.path,
-      request: options.request,
+    try {
+      this.#worker = new Worker('web-radio-stream-worker', {
+        static: 512 * 1024,
+        chunk: {
+          initial: 96 * 1024,
+          incremental: 16 * 1024,
+        },
+        heap: {
+          initial: 2048,
+          incremental: 256,
+        },
+        stack: 1024,
+        // The measured high-water mark shows about 3.5 KiB maximum use while
+        // decoding this stream. Keep nearly twice that amount as headroom and
+        // return scarce internal RAM to the decoder's hot work buffers.
+        nativeStack: 10 * 1024,
+        core: 1,
+        priority: 1,
+      })
+      this.#worker.onmessage = (message) => this.#onMessage(message)
+      this.#worker.postMessage({
+        id: 'start',
+        mode: options.mode,
+        seekSeconds: this.#seek.target,
+        queueLength: WORKER_AUDIO_QUEUE_LENGTH,
+        sampleRate: options.audio.sampleRate ?? 44100,
+        outputSampleRate: this.#audio.sampleRate,
+        completion: this.#completion,
+        input: this.#input.buffers,
+        output: this.#output.buffers,
+      })
+      this.#networkOptions = {
+        protocol: options.protocol ?? (options.port === 443 ? 'https' : 'http'),
+        host: options.host,
+        port: options.port,
+        path: options.path,
+        request: options.request,
+      }
+      this.#openNetwork()
+    } catch (error) {
+      this.#audio.detachSharedOutput(this.#output)
+      this.#closeNetwork()
+      this.#worker?.terminate()
+      throw error
     }
-    this.#openNetwork()
   }
 
   close() {
-    if (this.#closed) return
+    if (this.#closing) return this.#closing
     this.#closed = true
-    Atomics.store(this.#completion, 0, 0)
     this.#audio?.detachSharedOutput(this.#output)
     this.#closeNetwork()
-    try {
-      this.#worker?.postMessage({ id: 'close' })
-    } catch {
-      this.#worker?.terminate()
-      this.#worker = undefined
-    }
+    const worker = this.#worker
+    this.#closing = new Promise((resolve, reject) => {
+      const terminate = (error) => {
+        try {
+          worker.terminate()
+          if (error) reject(error)
+          else resolve()
+        } catch (error) {
+          reject(error)
+        } finally {
+          this.#worker = this.#onClosed = undefined
+        }
+      }
+      const timer = Timer.set(() => terminate(), 5000)
+      this.#onClosed = (reason) => {
+        Timer.clear(timer)
+        terminate(reason && new Error(reason))
+      }
+      try {
+        worker.postMessage({ id: 'close' })
+      } catch {
+        this.#onClosed()
+      }
+    })
     this.#audio = this.#input = this.#output = this.#networkOptions = undefined
+    return this.#closing
   }
 
   #openNetwork() {
@@ -117,14 +145,22 @@ export default class {
           this.#networkBackoffIndex = 0
           if (info.start && this.#source?.totalBytes !== undefined && info.totalBytes !== this.#source.totalBytes)
             throw new Error('Media changed while seeking')
-          const source = { url, totalBytes: info.totalBytes, validator: info.validator }
+          const expected = this.#source?.validator
+          const returned = expected && _headers.get(expected.startsWith('"') ? 'etag' : 'last-modified')
+          if (info.start && returned && returned !== expected) throw new Error('Media changed while seeking')
+          const validator = info.start ? (expected ?? info.validator) : info.validator
+          const source = { url, totalBytes: info.totalBytes, validator }
           this.#callbacks.onSource?.(source, this.#seek.offset > 0 && info.start === 0)
+          if (this.#closed || generation !== this.#networkGeneration) return
           if (this.#finite)
             this.#worker.postMessage({
               id: 'source',
               offset: info.start,
               seconds: info.start ? this.#seek.seconds : 0,
               totalBytes: info.totalBytes,
+              estimated: !!info.start && !!this.#seek.estimated,
+              synchronize: !!info.start && !!this.#seek.synchronize,
+              cbr: info.start ? this.#seek.cbr : undefined,
             })
         },
         onReadable: () => this.#drainNetwork(),
@@ -180,6 +216,7 @@ export default class {
     this.#closeNetwork(false)
     trace(`[web-radio-network] reconnect reason=${reason} delay=${delay}ms buffered=${buffered}\n`)
     this.#networkReconnectTimer = Timer.set(() => this.#openNetwork(), delay)
+    this.#callbacks.onRetry?.call(this, reason)
   }
 
   #closeNetwork(clearReconnect = true) {
@@ -197,7 +234,7 @@ export default class {
 
   #onMessage(message) {
     if (message.id === 'closed') {
-      this.#worker = undefined
+      this.#onClosed?.(message.reason)
       return
     }
     if (this.#closed) return
@@ -209,7 +246,13 @@ export default class {
         this.#callbacks.onCheckpoint?.(message.value)
         break
       case 'position':
-        this.#callbacks.onOutputStart?.(message.seconds)
+        this.#callbacks.onOutputStart?.(message.seconds, message.estimated)
+        break
+      case 'seek-info':
+        this.#callbacks.onSeekInfo?.(message.value)
+        break
+      case 'seek-invalid':
+        this.#callbacks.onSeekInvalid?.(message.reason)
         break
       case 'output':
         this.#audio.pumpSharedOutput()

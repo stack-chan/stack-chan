@@ -1,20 +1,22 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
-
+import { firmwareDescriptorVersion } from '../../firmware/scripts/lib/moddable-version.mjs'
+import { inspectDeploymentCompatibility } from './capabilities.mjs'
 import {
   bytesToBinaryString,
   DEVICE_OPERATION_STATUS,
-  findXsPartition,
-  findAppPartition,
-  installModToDevice,
   equalBytes,
+  findAppPartition,
+  findXsPartition,
+  installModToDevice,
+  PARTITION_TABLE_OFFSET,
+  parseEspAppDescriptor,
+  parsePartitionTable,
   removeModFromDevice,
   xsArchiveByteLength,
-  parsePartitionTable,
-  parseEspAppDescriptor,
-  PARTITION_TABLE_OFFSET,
-  PARTITION_TABLE_SIZE,
 } from './esptool-installer.mjs'
+import { xsArchiveVersion } from './mod-builder.mjs'
 
 // Build a synthetic ESP-IDF partition table image.
 function makePartitionTable(entries) {
@@ -56,6 +58,10 @@ function makeArchive(size = 32) {
   const archive = new Uint8Array(size)
   new DataView(archive.buffer).setUint32(0, size, false)
   archive.set([0x58, 0x53, 0x5f, 0x41], 4)
+  if (size >= 16) {
+    new DataView(archive.buffer).setUint32(8, size - 8, false)
+    archive.set(new TextEncoder().encode('PAD '), 12)
+  }
   return archive
 }
 
@@ -108,7 +114,7 @@ test('bytesToBinaryString preserves every byte value', () => {
   assert.equal(s.length, bytes.length)
   assert.deepEqual(
     [...s].map((c) => c.charCodeAt(0)),
-    [...bytes]
+    [...bytes],
   )
 })
 
@@ -138,6 +144,65 @@ test('installModToDevice returns cancellation without writing when preflight is 
   assert.equal(result.status, DEVICE_OPERATION_STATUS.CANCELLED)
   assert.equal(result.operation, 'install')
   assert.deepEqual(calls, ['disconnect'])
+})
+
+test('Installing a current Host API archive with Media Player requirements rejects older hosts before writing', async () => {
+  const base = new URL('../mod-gallery/samples/media-player/', import.meta.url)
+  const definition = JSON.parse(readFileSync(new URL('stackchan-mod.json', base), 'utf8'))
+  const archive = new Uint8Array(readFileSync(new URL('../simulator/samples/stackchan-sample-mod.xsa', import.meta.url)))
+  const current = firmwareDescriptorVersion('10.1.1')
+  for (const version of ['10.0.1', '10.0.1+stackchan.1', '10.0.1+stackchan.4', current]) {
+    let writes = 0,
+      confirmations = 0,
+      disconnects = 0
+    const loader = {
+      transport: {
+        async disconnect() {
+          disconnects++
+        },
+      },
+      async main() {
+        return 'ESP32-S3'
+      },
+      async readFlash(address) {
+        if (address === PARTITION_TABLE_OFFSET) return CORES3_TABLE
+        if (address === 0x10000) return makeAppHeader(version)
+        throw new Error(`unexpected read: ${address}`)
+      },
+      async writeFlash() {
+        writes++
+      },
+    }
+    const install = installModToDevice(async () => loader, {}, archive, {
+      verify: false,
+      onPreflight({ chip, firmware }) {
+        const result = inspectDeploymentCompatibility(definition.targets[0], {
+          chip,
+          firmwareVersion: firmware.version,
+          hostApiVersion: firmware.hostApiVersion,
+          xsVersion: xsArchiveVersion(archive),
+          entrypoints: definition.entrypoints ?? ['mod'],
+          requirements: definition.capabilities,
+          requireArchive: true,
+          requireFirmware: true,
+        })
+        if (!result.compatible) throw new Error(result.diagnostics.map((item) => item.code).join(','))
+        confirmations++
+        return true
+      },
+    })
+    if (version === current) {
+      assert.equal((await install).status, DEVICE_OPERATION_STATUS.INSTALLED)
+      assert.equal(writes, 1)
+      assert.equal(confirmations, 1)
+    } else {
+      const hostApi = version.includes('+stackchan.') ? version.split('+stackchan.')[1] : '0'
+      await assert.rejects(install, new RegExp(`API ${hostApi} `))
+      assert.equal(writes, 0)
+      assert.equal(confirmations, 0)
+    }
+    assert.equal(disconnects, 1)
+  }
 })
 
 test('installModToDevice reads the table, targets the xs offset, and resets', async () => {
@@ -178,7 +243,7 @@ test('installModToDevice reads the table, targets the xs offset, and resets', as
   })
   assert.deepEqual(
     calls.map((c) => c[0]),
-    ['main', 'readFlash', 'readFlash', 'writeFlash', 'readFlash', 'resetToRunApp']
+    ['main', 'readFlash', 'readFlash', 'writeFlash', 'readFlash', 'resetToRunApp'],
   )
   assert.equal(progress, 1)
   assert.equal(result.verified, true)
@@ -225,7 +290,7 @@ test('installModToDevice does not reboot when readback verification fails', asyn
 
   await assert.rejects(
     installModToDevice(async () => fakeLoader, {}, archive),
-    /書き込み後の検証に失敗しました/
+    /書き込み後の検証に失敗しました/,
   )
   assert.deepEqual(calls, ['write', 'disconnect'])
 })
@@ -246,7 +311,7 @@ test('installModToDevice rejects a MOD larger than the partition', async () => {
   }
   await assert.rejects(
     installModToDevice(async () => fakeLoader, {}, big),
-    /MODが大きすぎます/
+    /MODが大きすぎます/,
   )
 })
 
@@ -289,7 +354,7 @@ test('removeModFromDevice clears the first xs sector and reboots', async () => {
         preflight = information
         return true
       },
-    }
+    },
   )
   assert.equal(calls[0].address, 0xfa0000)
   assert.equal(calls[0].data.length, 4096)
@@ -347,7 +412,7 @@ test('removeModFromDevice rejects an xs partition smaller than the blank archive
 
   await assert.rejects(
     removeModFromDevice(async () => fakeLoader, {}),
-    /xsパーティションが小さすぎます/
+    /xsパーティションが小さすぎます/,
   )
   assert.deepEqual(calls, [])
 })
@@ -380,7 +445,7 @@ test('removeModFromDevice reports reset failure without losing verified success'
     {
       onLog: (message) => logs.push(message),
       onPrompt: (message) => prompts.push(message),
-    }
+    },
   )
   assert.equal(result.status, DEVICE_OPERATION_STATUS.REMOVED)
   assert.equal(result.verified, true)

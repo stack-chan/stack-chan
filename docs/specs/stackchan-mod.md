@@ -55,6 +55,14 @@ API 1では、標準CoreS3 hostへ`audio.usb`、`conversation.remote`、`ui.appr
 
 これらを要求するMODはAPI 0のhostへ書き込めず、利用者へhost firmwareの更新を案内します。
 
+API 2では、標準CoreS3 hostへ共有音量の`audio.volume`を追加します。これを要求するメディアプレイヤーMODはAPI 0・1のhostへ書き込めません。従来のcapabilityを要求するMODは引き続き利用できます。
+
+API 5 は、flat API の削除などを含む互換性のない世代です。`+stackchan.5` のホストには、同じ世代を宣言した MOD だけをインストールできます。API 4 以前の無印アーカイブは、従来の機能要件に従って旧ホストで利用できます。
+
+世代は、XS アーカイブの通常のリソース `stackchan-host-api.txt` に ASCII 十進数で格納します。これは XS のバイトコードバージョンとは別で、既存のアーカイブ形式は変更しません。値がない旧アーカイブは API 5 のホストで起動しません。更新済みの CLI、Web 書き込み、シミュレーターは世代が違うアーカイブを拒否します。旧ホストの実装自体には新しい判定がないため、旧ツールで書き込みを強行しないでください。
+
+同梱のサンプルの manifest は世代を宣言します。旧 MOD を更新するときは、公開 API の呼び出しを移行したうえで、対象ホストと同じ checkout から再ビルドしてください。Gallery の古い配布済みファイルは旧ホスト向けです。
+
 ## 実行入口
 
 任意の`entrypoints`は、XS archiveが公開する実行入口を列挙します。
@@ -87,3 +95,21 @@ Galleryは編集ソースと実行成果物を別々に扱い、`type`から実�
 ## スキーマ
 
 機械検証には[`stackchan-mod.schema.json`](./stackchan-mod.schema.json)を使用します。
+
+### Galleryの公式MODをビルドする
+
+デプロイCIは、Webアプリのビルド後に `firmware/mods/examples/` にある公式MODの正本から、現在のホストAPIに対応するリリース版の `.xsa` をビルドします。XSとホストAPIの互換性を確認し、`web/dist/mod-gallery/samples/` の各MODにアーカイブと `artifacts` を含む定義を配置します。この出力をCloudflare PagesのPRプレビューとGitHub Pagesで公開します。
+
+ミニアプリショーケースはCoreS3向けにビルドしたアーカイブをWebシミュレーターでも使います。デプロイCIは両方のXSプロファイルに対して互換性を確認します。
+
+通常のローカルWebビルドではGalleryの定義と閲覧用ソースを配置します。配布用アーカイブも生成する場合は、Webアプリをビルドし、Moddable SDKの環境を読み込んでから `firmware/` で次を実行します。
+
+```sh
+node scripts/build-gallery-mods.mjs
+```
+
+MODを個別にビルドする場合は、対象ホストと同じチェックアウトとModdable SDKを使います。たとえば `firmware/` からMediaPipe BLEをビルドできます。
+
+```sh
+npm run mod:build -- mods/examples/mediapipe_ble/manifest.json --mode=release
+```

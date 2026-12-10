@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { existsSync, globSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { basename, dirname, join } from 'node:path'
 import { test } from 'node:test'
 
 const MODULE_ROOT = 'host/modules'
@@ -38,6 +38,39 @@ function readJson(path: string) {
   return JSON.parse(readFileSync(path, 'utf8'))
 }
 
+test('voice API typings map host module names without adding runtime modules to MODs', () => {
+  const hostAliases = new Set<string>()
+  for (const path of walkFiles(MODULE_ROOT).filter(isProductionManifest)) {
+    const manifest = readJson(path)
+    const platforms = Object.values(manifest.platforms ?? {}) as { modules?: Record<string, unknown> }[]
+    for (const modules of [manifest.modules, ...platforms.map((platform) => platform.modules)]) {
+      if (!modules) continue
+      for (const [name, sources] of Object.entries(modules)) {
+        if (!name.includes('*')) {
+          hostAliases.add(name)
+          continue
+        }
+        for (const source of collectStringValues(sources).filter((source) => !source.includes('$('))) {
+          for (const file of globSync(join(dirname(path), source))) {
+            if (/\.(ts|js)$/.test(file))
+              hostAliases.add(name.replace('*', basename(file).replace(/(?:\.d)?\.(ts|js)$/, '')))
+          }
+        }
+      }
+    }
+  }
+  const path = 'typings/voice-api/manifest.json'
+  const manifest = readJson(path)
+  assert.equal(manifest.typescript?.tsconfig?.compilerOptions?.paths, undefined)
+  assert.equal(manifest.modules['stackchan/voice/available-conversations'], undefined)
+  for (const [name, source] of Object.entries(manifest.modules)) {
+    assert.ok(hostAliases.has(name), `${name} must name an existing host module`)
+    assert.equal(typeof source, 'string')
+    assert.ok((source as string).endsWith('.d.ts'), `${name} must provide declarations only`)
+    assert.ok(existsSync(join(dirname(path), source as string)), `${name} declaration must exist`)
+  }
+})
+
 function collectStringValues(value: unknown): string[] {
   if (typeof value === 'string') return [value]
   if (Array.isArray(value)) return value.flatMap(collectStringValues)
@@ -49,7 +82,8 @@ function isProductionManifest(path: string): boolean {
   return (
     /[/\\]manifest(?:_[^/\\]+)?\.json$/.test(path) &&
     !path.endsWith('manifest.test.json') &&
-    !path.endsWith('manifest_local.json')
+    !path.endsWith('manifest_local.json') &&
+    !isTestOrArchitectureTarget(path)
   )
 }
 
@@ -340,7 +374,6 @@ test('runtime state machines keep internal state as numeric constants', () => {
 
 test('UI palette state stays numeric and converts colors at Piu render boundaries', () => {
   const colorStateSources = [
-    join(MODULE_ROOT, 'ui', 'components', 'effects', 'emoticon.ts'),
     join(MODULE_ROOT, 'ui', 'components', 'face', 'parts', 'mouth.ts'),
     join(MODULE_ROOT, 'ui', 'components', 'face', 'parts', 'dog', 'eyebrow.ts'),
     join(MODULE_ROOT, 'ui', 'components', 'face', 'parts', 'dog', 'mouth.ts'),
@@ -365,12 +398,6 @@ test('UI palette state stays numeric and converts colors at Piu render boundarie
       `${sourcePath} should type palette state as numeric color values`,
     )
   }
-
-  const emoticon = readFileSync(join(MODULE_ROOT, 'ui', 'components', 'effects', 'emoticon.ts'), 'utf8')
-  assert.match(emoticon, /function primaryColor\(face\?: FaceState\): number/)
-  assert.match(emoticon, /function secondaryColor\(face\?: FaceState\): number/)
-  assert.match(emoticon, /function drawSpriteCell\([^)]*color: number/)
-  assert.match(emoticon, /drawTexture\(\s*getEmoticonTexture\(\),\s*colorString\(color\)/)
 })
 
 test('shared fakes live in modules/testing and module-local fakes stay under module tests', () => {
@@ -399,7 +426,7 @@ test('sample MOD manifests live under mods/examples', () => {
     .map((entry) => join('mods', 'examples', entry.name, 'manifest.json'))
     .filter(existsSync)
 
-  assert.ok(exampleManifests.includes(join('mods', 'examples', 'look_around', 'manifest.json')))
+  assert.ok(exampleManifests.includes(join('mods', 'examples', 'media_player', 'manifest.json')))
   assert.ok(exampleManifests.includes(join('mods', 'examples', 'm5stackchan_smoke', 'manifest.json')))
 })
 
@@ -421,7 +448,7 @@ test('sample MOD relative manifest includes resolve from examples directories', 
 
 test('sample MODs use namespaced context capabilities', () => {
   const flatApiPattern =
-    /\brobot\.(say|record|tone|playAudio|useTTS|lookAt|lookAway|setPose|setTorque|setEmotion|setColor|showBalloon|hideBalloon|lightOn|lightOff|lightBlink|lightRainbow|button|touch|touchPanel|imu|led|tts|microphone|drawer)\b/
+    /\brobot\.(say|record|tone|playAudio|useTTS|useSpeechPlayback|setSpeechPlayback|lookAt|lookAway|setPose|setTorque|setEmotion|setColor|showBalloon|hideBalloon|lightOn|lightOff|lightBlink|lightRainbow|button|touch|touchPanel|imu|led|tts|microphone|drawer)\b/
 
   const offenders = walkFiles(join('mods', 'examples'))
     .filter((path) => path.endsWith('.js'))
@@ -524,7 +551,7 @@ test('Node unit test tsconfig discovers host tests by glob and excludes Moddable
   }
 })
 
-test('module Moddable test manifests include implementation and testing manifests', () => {
+test('module Moddable tests load production modules and the testing manifest', () => {
   const testingManifestPath = join(MODULE_ROOT, 'testing', 'manifest.json')
   const manifestPaths = walkFiles(MODULE_ROOT).filter((path) => path.endsWith('manifest.test.json'))
 
@@ -535,12 +562,25 @@ test('module Moddable test manifests include implementation and testing manifest
       .map((includePath: string) => join(dirname(manifestPath), includePath))
 
     assert.ok(resolvedIncludes.includes(testingManifestPath), `${manifestPath} should include testing manifest`)
-    assert.ok(
-      resolvedIncludes.some(
-        (includePath: string) => includePath.endsWith('manifest.json') && includePath !== testingManifestPath,
-      ),
-      `${manifestPath} should include the implementation manifest under test`,
+    let includesImplementation = resolvedIncludes.some(
+      (includePath: string) => includePath.endsWith('manifest.json') && includePath !== testingManifestPath,
     )
+    if (!includesImplementation) {
+      const productionManifest = join(manifestPath.replaceAll('\\', '/').split('/__tests__/')[0], 'manifest.json')
+      const modules = existsSync(productionManifest) ? readJson(productionManifest).modules : {}
+      includesImplementation = Object.entries(manifest.modules ?? {}).some(([alias, sources]) =>
+        collectStringValues(sources).some(
+          (source) =>
+            source.startsWith('.') &&
+            collectStringValues(modules?.[alias]).some(
+              (productionSource) =>
+                productionSource.startsWith('.') &&
+                join(dirname(manifestPath), source) === join(dirname(productionManifest), productionSource),
+            ),
+        ),
+      )
+    }
+    assert.ok(includesImplementation, `${manifestPath} should load the production implementation under test`)
   }
 })
 
@@ -581,6 +621,22 @@ test('UI views own Moddable test manifests under their view directories', () => 
         manifest.include.includes('../../../../../testing/manifest.json'),
         `${manifestPath} should include testing manifest`,
       )
+    }
+  }
+})
+
+test('isolated MOD test manifests resolve the same mod-kit runtime dependencies', () => {
+  const referencePath = 'host/app/default-behavior/__tests__/face-init/manifest.test.json'
+  const dependencies = ['mod-kit', 'context-scope', 'stackchan/voice/scope']
+  const reference = readJson(referencePath).modules
+  for (const path of walkFiles('host').filter((path) => path.endsWith('manifest.test.json'))) {
+    const modules = readJson(path).modules
+    if (!modules?.['mod-kit']) continue
+    for (const dependency of dependencies) {
+      assert.ok(modules[dependency], `${path} must map ${dependency}`)
+      const source = join(dirname(path), modules[dependency])
+      assert.equal(source, join(dirname(referencePath), reference[dependency]))
+      assert.ok(existsSync(`${source}.ts`), `${path} must resolve ${dependency}`)
     }
   }
 })

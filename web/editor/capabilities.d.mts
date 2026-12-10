@@ -1,8 +1,12 @@
 export const CAPABILITIES: Readonly<{
   FACE: 'face'
+  SCENE: 'scene'
+  CAMERA: 'camera'
   SPEECH: 'audio.speech'
   SINGING: 'audio.singing'
   TONE: 'audio.tone'
+  MEDIA: 'audio.media'
+  VOLUME: 'audio.volume'
   MOTION: 'motion'
   LIGHTING: 'lighting'
   BUTTONS: 'input.buttons'
@@ -11,12 +15,14 @@ export const CAPABILITIES: Readonly<{
   DRAWER: 'ui.drawer'
   APPROVAL: 'ui.approval'
   NETWORK: 'connectivity.network'
+  LOCAL_PEER: 'connectivity.localPeer'
   USB_AUDIO: 'audio.usb'
   REMOTE_CONVERSATION: 'conversation.remote'
 }>
 
 export type Capability = (typeof CAPABILITIES)[keyof typeof CAPABILITIES]
 export const CAPABILITY_HOST_API_VERSIONS: Readonly<Partial<Record<Capability, number>>>
+export const DEFAULT_IMU_MOTION: 'shake'
 
 export type DeviceProfile = {
   label: string
@@ -27,6 +33,7 @@ export type DeviceProfile = {
   firmwareVersionPrefixes: readonly string[]
   chipPatterns: readonly string[]
   entrypoints: readonly ('mod' | 'miniapp')[]
+  imuMotions?: readonly string[]
   capabilities: readonly Capability[]
 }
 

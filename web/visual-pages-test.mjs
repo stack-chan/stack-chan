@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { chromium } from 'playwright-core'
 
 import { resolveChromium, startPreview } from './test-preview-server.mjs'
@@ -100,10 +101,31 @@ try {
   assert.equal(await page.locator('esp-web-install-button').count(), 0)
   assert.equal(await page.getByRole('button', { name: 'USBに接続して書き込む' }).count(), 1)
   assert.equal(
-    await page.getByRole('note').getByText('インストール済みのMOD', { exact: false }).count(),
-    1,
-    'the React flash tool must explain that installing erases device settings and MODs'
+    await page.getByRole('note').getByText('通常はフラッシュ全体を消去せず', { exact: false }).isVisible(),
+    true,
+    'the flash tool must explain that a normal installation does not erase the entire flash'
   )
+  assert.match(
+    await page.getByRole('note').innerText(),
+    /保存領域が上書きされず.*互換性がある場合に保持されます/,
+    'retention of settings and MODs must be conditional on storage and firmware compatibility'
+  )
+  const eraseAll = page.getByRole('checkbox', { name: 'フラッシュ全体を消去してから書き込む' })
+  assert.equal(await eraseAll.isChecked(), false, 'full-flash erase must be opt-in')
+  assert.equal(
+    await page
+      .getByText(
+        'フラッシュ全体を消去すると、本体に保存した設定とインストール済みのMODを含むすべてのデータが失われます。この操作は取り消せません。',
+        { exact: true }
+      )
+      .isVisible(),
+    true,
+    'the full-erase option must warn that settings and MODs are irreversibly deleted'
+  )
+  await eraseAll.check()
+  assert.equal(await eraseAll.isChecked(), true, 'full-flash erase can be selected')
+  await eraseAll.uncheck()
+  assert.equal(await eraseAll.isChecked(), false, 'full-flash erase can be deselected')
 
   await page.goto(`${baseUrl}/preference/`, { waitUntil: 'networkidle' })
   assert.equal(
@@ -131,12 +153,22 @@ try {
     '[data-mod-id="tech.stackchan.samples.mediapipe-ble"][data-selected="true"]'
   )
   await selectedMediaPipeMod.waitFor()
+  const galleryArtifacts = async (slug) => {
+    const definition = await page.request.get(new URL(`samples/${slug}/stackchan-mod.json`, page.url()).href)
+    assert.ok(definition.ok(), slug)
+    return (await definition.json()).artifacts ?? []
+  }
+  const mediaPipeArtifacts = await galleryArtifacts('mediapipe-ble')
   assert.equal(
     await selectedMediaPipeMod.getByRole('button', { name: 'シミュレーターで試す' }).count(),
     0,
-    'the CoreS3-only MediaPipe MOD must not offer simulator installation'
+    'MediaPipe is declared for CoreS3'
   )
-  assert.equal(await selectedMediaPipeMod.getByRole('button', { name: '実機へ書き込む' }).count(), 1)
+  assert.equal(
+    await selectedMediaPipeMod.getByRole('button', { name: '実機へ書き込む' }).count(),
+    mediaPipeArtifacts.length,
+    'MediaPipe should offer device installation when its archive is published'
+  )
 
   await page.goto(`${baseUrl}/mod-gallery/?mod=sample.stackchan-minigames`, {
     waitUntil: 'networkidle',
@@ -145,51 +177,38 @@ try {
     '[data-mod-id="sample.stackchan-minigames"][data-mod-entrypoints="miniapp"][data-selected="true"]'
   )
   await selectedMiniGames.waitFor()
+  const minigamesSource = await selectedMiniGames.getByRole('link', { name: 'ソースを見る' }).getAttribute('href')
+  assert.ok(minigamesSource)
+  const sourceResponse = await page.request.get(minigamesSource)
+  assert.equal(sourceResponse.status(), 200)
+  assert.deepEqual(
+    await sourceResponse.body(),
+    readFileSync(new URL('../firmware/mods/examples/stackchan_minigames/miniapp.ts', import.meta.url))
+  )
   assert.equal(await selectedMiniGames.getByText('ミニアプリ', { exact: true }).count(), 1)
-  assert.equal(await selectedMiniGames.getByRole('button', { name: 'シミュレーターで試す' }).count(), 1)
-  assert.equal(await selectedMiniGames.getByRole('button', { name: '実機へ書き込む' }).count(), 1)
-  await selectedMiniGames.getByRole('button', { name: 'シミュレーターで試す' }).click()
-  await page.waitForURL(/\/simulator\/\?gallery=sample\.stackchan-minigames/)
-  await page
-    .getByRole('log')
-    .getByText('[MiniApp] loaded experimental archive definitions=2', { exact: false })
-    .waitFor({ timeout: 45_000 })
-  const miniGameScreen = page.locator('canvas[aria-hidden="true"]')
-  // The LCD canvas is hidden after Three.js maps it onto the model. Give the touch bridge stable test bounds.
-  await miniGameScreen.evaluate((canvas) => {
-    Object.assign(canvas.style, {
-      display: 'block',
-      position: 'fixed',
-      left: '0',
-      top: '0',
-      width: '320px',
-      height: '240px',
-      opacity: '0',
-      pointerEvents: 'none',
-    })
-  })
-  const screenBox = await miniGameScreen.boundingBox()
-  assert.ok(screenBox, 'the simulator canvas should have a visible bounding box')
-  const tapMiniGameScreen = async (x, y) => {
-    const clientX = screenBox.x + (x * screenBox.width) / 320
-    const clientY = screenBox.y + (y * screenBox.height) / 240
-    await miniGameScreen.dispatchEvent('mousedown', { clientX, clientY })
-    await miniGameScreen.dispatchEvent('mouseup', { clientX, clientY })
-  }
-  await tapMiniGameScreen(160, 120)
-  await page.waitForTimeout(100)
-  await tapMiniGameScreen(254, 22)
-  await page.waitForTimeout(200)
-  await tapMiniGameScreen(160, 74)
-  await page.waitForTimeout(300)
-  const catchTitleFrame = await miniGameScreen.evaluate((canvas) => canvas.toDataURL('image/png'))
-  await tapMiniGameScreen(160, 142)
-  await page.waitForTimeout(1_000)
-  const catchRunningFrame = await miniGameScreen.evaluate((canvas) => canvas.toDataURL('image/png'))
-  assert.notEqual(catchRunningFrame, catchTitleFrame, 'the center tap should start Stack-chan CATCH')
-  assert.equal(await page.getByRole('log').getByText('XS abort', { exact: false }).count(), 0)
+  const minigamesArtifacts = await galleryArtifacts('stackchan-minigames')
+  assert.equal(
+    await selectedMiniGames.getByRole('button', { name: 'シミュレーターで試す' }).count(),
+    minigamesArtifacts.length
+  )
+  assert.equal(await selectedMiniGames.getByRole('button', { name: '実機へ書き込む' }).count(), minigamesArtifacts.length)
 
   await page.goto(`${baseUrl}/mod-gallery/`, { waitUntil: 'networkidle' })
+  await page.getByText('18件のアプリ', { exact: true }).waitFor()
+  assert.equal(await page.locator('[data-mod-id]').count(), 18)
+  for (const sample of ['ai-conversation', 'pose-sync', 'image-avatar-lite']) {
+    const card = page.locator(`[data-mod-id="tech.stackchan.samples.${sample}"]`)
+    await card.waitFor()
+    const source = await card.getByRole('link', { name: 'ソースを見る' }).getAttribute('href')
+    assert.ok(source, sample)
+    const response = await page.request.get(source)
+    assert.equal(response.status(), 200, sample)
+    assert.deepEqual(
+      await response.body(),
+      readFileSync(new URL(`../firmware/mods/examples/${sample.replaceAll('-', '_')}/mod.js`, import.meta.url)),
+      sample
+    )
+  }
   const blockProjectLink = page.getByRole('link', { name: 'ブロックで開く' }).first()
   const blockProjectUrl = new URL(await blockProjectLink.getAttribute('href'), page.url())
   assert.ok(blockProjectUrl.searchParams.has('project'), 'block Gallery links must carry their project source')

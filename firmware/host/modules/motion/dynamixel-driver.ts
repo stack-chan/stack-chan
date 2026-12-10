@@ -95,6 +95,20 @@ class PControl {
     this.#updateCurrent(callback)
   }
 
+  readPresentPosition(callback: MotionCompletion): void {
+    this.servo.readPresentPosition((result) => {
+      if (result.success === false) {
+        if (isCommandTimeoutReason(result.reason)) {
+          trace(`[DynamixelDriver] ${this.name} present position timeout; skip this cycle\n`)
+        }
+        callback()
+        return
+      }
+      this.presentPosition = result.value - this._offset
+      callback()
+    })
+  }
+
   #updateCurrent(callback: MotionCompletion): void {
     this.servo.readPresentPosition((result) => {
       if (result.success === false) {
@@ -210,16 +224,8 @@ export class DynamixelDriver {
           return
         }
         this._initialized = true
-        if (!this._torque) {
-          this.#finishControl(undefined, callback)
-          return
-        }
         this.#updateControlAt(0, callback)
       })
-      return
-    }
-    if (!this._torque) {
-      this.#finishControl(undefined, callback)
       return
     }
     this.#updateControlAt(0, callback)
@@ -266,13 +272,18 @@ export class DynamixelDriver {
       return
     }
     // TODO: use bulk write/read instruction for performance
-    this._controls[index].update((error) => {
+    const step = (error?: unknown) => {
       if (error != null) {
         this.#finishControl(error, callback)
         return
       }
       this.#updateControlAt(index + 1, callback)
-    })
+    }
+    if (this._torque) {
+      this._controls[index].update(step)
+    } else {
+      this._controls[index].readPresentPosition(step)
+    }
   }
 
   #finishControl(error?: unknown, callback?: MotionCompletion): void {

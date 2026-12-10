@@ -393,6 +393,10 @@ export class LocalPeerSessionImpl implements LocalPeerSession {
     }
   }
 
+  [Symbol.dispose](): void {
+    this.close()
+  }
+
   close(): void {
     if (this.closed) return
     this.closed = true

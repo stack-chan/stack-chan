@@ -1,17 +1,26 @@
-import loadPreferences, { loadModConfig, loadPreferenceConfig } from 'loadPreference'
+import loadPreferences, { ignoreModConfig, loadModConfig, loadPreferenceConfig } from 'loadPreference'
+import Resource from 'Resource'
 import System from 'embedded:system'
 import { runContextCreatedBehaviors, type StackchanAppBehavior } from 'app-behavior'
 import { resolveAppBehaviors } from 'app-behavior-resolver'
 import defaultBehavior from 'app-default-behavior'
-import { installLaunchShortcut, type LaunchShortcutButton, prepareAppLaunch } from 'app-launch'
-import { type BootWiFiStatus, startHostBootServices } from 'boot-services'
-import type { StackchanContext } from 'capabilities'
+import { installLaunchShortcut, prepareAppLaunch } from 'app-launch'
+import { type BootWiFiRecoveryStatus, startHostBootServices } from 'boot-services'
+import type { Button, StackchanContext } from 'capabilities'
 import { createStackchanContext, getHostDeviceEnvironment } from 'compose'
 import { DOMAIN } from 'consts'
 import { type StackchanDockRuntime, startStackchanDock } from 'dock'
 import { prepareExperimentalMiniApps, registerExperimentalMiniApps } from 'experimental-mini-app-loader'
 import { initializeLocalization } from 'localization'
+import {
+  decodeModHostApiVersion,
+  isModHostApiCompatible,
+  MOD_HOST_API_RESOURCE,
+  STACKCHAN_HOST_API_VERSION,
+} from 'mod-host-api'
 import Modules from 'modules'
+import { createRealtimeQoS, type RealtimeQoSAdapter, type RealtimeQoSPort } from 'realtime-qos'
+import { type RuntimeInputConstructorParam, StackchanRuntimeInput } from 'runtime-input'
 import {
   type StartupPhase,
   showStartupError,
@@ -28,7 +37,7 @@ type DeviceButton = {
 
 type GlobalEnvironment = {
   application?: ReturnType<typeof showStartupSplash>
-  button?: Partial<Record<'a' | 'c', DeviceButton>> & { power?: LaunchShortcutButton }
+  button?: Partial<Record<'a' | 'c', DeviceButton>> & Pick<NonNullable<RuntimeInputConstructorParam['button']>, 'power'>
 }
 
 const globalEnv = globalThis as typeof globalThis & GlobalEnvironment
@@ -48,10 +57,9 @@ function loadAppBehaviors(): StackchanAppBehavior[] {
   })
 }
 
-function installModManagerShortcut(): void {
-  const powerButton = globalEnv.button?.power
+function installModManagerShortcut(powerButton: Button | undefined): (() => void) | undefined {
   if (!powerButton || !Modules.has('mod-manager')) return
-  installLaunchShortcut(powerButton, async () => {
+  return installLaunchShortcut(powerButton, async () => {
     try {
       const startModManager = Modules.importNow('mod-manager') as (
         application: ReturnType<typeof showStartupSplash>,
@@ -64,7 +72,17 @@ function installModManagerShortcut(): void {
   })
 }
 
-function waitForBootWiFiRecoveryChoice(status: BootWiFiStatus & { reason: string }): Promise<'retry' | 'offline'> {
+function installStartupModManagerShortcut(): void {
+  const power = globalEnv.button?.power
+  if (!power || !Modules.has('mod-manager')) return
+  const previous = power.onChanged
+  const input = new StackchanRuntimeInput({ button: { power } })
+  const button = input.button?.power
+  if (previous) button?.subscribe(() => previous.call(power))
+  installModManagerShortcut(button)
+}
+
+function waitForBootWiFiRecoveryChoice(status: BootWiFiRecoveryStatus): Promise<'retry' | 'offline'> {
   return new Promise((resolve) => {
     let resolved = false
     const previousAHandler = globalEnv.button?.a?.onChanged
@@ -85,9 +103,11 @@ function waitForBootWiFiRecoveryChoice(status: BootWiFiStatus & { reason: string
       resolve(choice)
     }
 
-    trace(`[network] ${status.message}: ${status.reason}\n`)
+    const server = status.sntpHost ? `\n${status.sntpHost}` : ''
+    trace(`[network] ${status.message}${server}: ${status.reason}\n`)
     showWiFiRecoveryChoice({
       message: status.message,
+      sntpHost: status.sntpHost,
       onRetry: () => choose('retry'),
       onOffline: () => choose('offline'),
     })
@@ -100,12 +120,39 @@ function waitForBootWiFiRecoveryChoice(status: BootWiFiStatus & { reason: string
   })
 }
 
+function loadRealtimeQoS(): RealtimeQoSPort {
+  if (Modules.has('stackchan/realtime-qos-adapter')) {
+    try {
+      const adapter = Modules.importNow('stackchan/realtime-qos-adapter') as RealtimeQoSAdapter
+      return createRealtimeQoS(adapter)
+    } catch {
+      trace('[main] realtime QoS adapter unavailable\n')
+    }
+  }
+  return createRealtimeQoS()
+}
+
 async function main() {
   trace('[main] start\n')
   let dockRuntime: StackchanDockRuntime | undefined
   let context: StackchanContext | undefined
   let phase: StartupPhase = 'initialization'
   try {
+    const realtimeQoS = loadRealtimeQoS()
+    try {
+      realtimeQoS.prepare()
+    } catch {
+      trace('[main] realtime UI scheduling unavailable\n')
+    }
+    const hasMod = Modules.has('mod') || Modules.has('miniapp') || Modules.has('mod/config')
+    const archiveHostApi = Resource.exists(MOD_HOST_API_RESOURCE)
+      ? decodeModHostApiVersion(new Uint8Array(new Resource(MOD_HOST_API_RESOURCE)))
+      : undefined
+    const modCompatible = !hasMod || isModHostApiCompatible(STACKCHAN_HOST_API_VERSION, archiveHostApi)
+    if (!modCompatible) {
+      ignoreModConfig()
+      trace(`[main] MOD host API incompatible; rebuild for host API ${STACKCHAN_HOST_API_VERSION}\n`)
+    }
     dockRuntime = startStackchanDock(Modules, loadModConfig())
     if (dockRuntime) trace('[main] Stackchan Dock started\n')
     installPlatformInputBridge()
@@ -113,14 +160,14 @@ async function main() {
     applyTimezone(loadPreferences(DOMAIN.time).timezone)
 
     trace('[main] loading app behaviors\n')
-    const appBehaviors = loadAppBehaviors()
+    const appBehaviors = modCompatible ? loadAppBehaviors() : [defaultBehavior]
     // Launch behaviors run before startHostBootServices so the splash screen is
     // visible while network setup blocks.
     phase = 'launch'
-    const launch = await prepareAppLaunch(appBehaviors, prepareExperimentalMiniApps)
+    const launch = await prepareAppLaunch(appBehaviors, modCompatible ? prepareExperimentalMiniApps : () => null)
     trace(`[main] onLaunch shouldCreateContext=${launch.shouldCreateContext}\n`)
     if (!launch.shouldCreateContext) {
-      installModManagerShortcut()
+      installStartupModManagerShortcut()
       const unownedDock = dockRuntime
       dockRuntime = undefined
       unownedDock?.close()
@@ -137,13 +184,19 @@ async function main() {
     })
     const networkReady = await bootServices.connectivity.network.ready
     trace(`[main] network ready: ${networkReady.status}\n`)
+    let unsubscribeShortcut: (() => void) | undefined
     phase = 'context'
     const preferences = loadPreferenceConfig()
     const ownedDock = dockRuntime
     context = createStackchanContext(preferences, {
       connectivity: bootServices.connectivity,
       remoteConversationSession: ownedDock?.remoteConversationSession,
-      closeHandlers: ownedDock ? [() => ownedDock.close()] : undefined,
+      realtimeQoS,
+      closeHandlers: [
+        () => unsubscribeShortcut?.(),
+        ...appBehaviors.map((behavior) => () => behavior.onClose?.()),
+        ...(ownedDock ? [() => ownedDock.close()] : []),
+      ],
     })
     phase = 'behavior'
     ownedDock?.onContextCreated(context)
@@ -154,7 +207,7 @@ async function main() {
       config: preferences,
     })
     trace('[main] app behaviors ready\n')
-    installModManagerShortcut()
+    unsubscribeShortcut = installModManagerShortcut(context.input.button?.power)
   } catch (error) {
     // A newer/disposed view during async cleanup owns its screen. Do not
     // replace it with an older startup attempt's failure.
@@ -162,8 +215,10 @@ async function main() {
     const failedBehavior = failedApplication?.behavior
     const failedContent = failedApplication?.first
     try {
-      if (context) await context.lifecycle.close()
-      else dockRuntime?.close()
+      if (context) {
+        const cleanup = await context.lifecycle.close()
+        if (cleanup.ok === false) trace(`[main] cleanup error ${cleanup.error.code}\n`)
+      } else dockRuntime?.close()
     } catch (closeError) {
       trace(`[main] cleanup error ${startupErrorClass(closeError)}\n`)
     }
@@ -175,7 +230,7 @@ async function main() {
     ) {
       try {
         showStartupError({ phase, error, onRestart: () => System.restart?.() })
-        installModManagerShortcut()
+        installStartupModManagerShortcut()
       } catch (displayError) {
         trace(`[main] startup error display failed ${startupErrorClass(displayError)}\n`)
       }

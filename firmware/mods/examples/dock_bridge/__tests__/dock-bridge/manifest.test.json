@@ -1,0 +1,11 @@
+{
+  "include": [
+    "$(MODDABLE)/examples/manifest_base.json",
+    "../../manifest.json",
+    "../../../../../host/modules/testing/manifest.scoped-mod.json"
+  ],
+  "modules": {
+    "main": "./dock-bridge.test"
+  },
+  "defines": { "main": { "async": 1 } }
+}

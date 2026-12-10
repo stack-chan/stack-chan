@@ -1,4 +1,11 @@
-export type SimulatorStatusCode = 'wasm-loading' | 'wasm-load-failed' | 'firmware-ready-timeout' | 'firmware-ready'
+export type SimulatorGesture = 'shake' | 'head-tap' | 'head-pet'
+
+export type SimulatorStatusCode =
+  | 'wasm-loading'
+  | 'wasm-load-failed'
+  | 'firmware-startup-failed'
+  | 'firmware-ready-timeout'
+  | 'firmware-ready'
 
 export type SimulatorStatus = {
   status: 'pending' | 'success' | 'error'
@@ -59,5 +66,6 @@ export class SimulatorEngine {
   clearMod(): Promise<void>
   connectCamera(): Promise<void>
   pushButton(name: 'a' | 'b' | 'c'): void
+  pushGesture(name: SimulatorGesture): void
   dispose(): void
 }

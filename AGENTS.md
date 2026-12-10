@@ -47,6 +47,7 @@ All commands should be run from the `firmware/` directory:
 - Use the repository npm scripts instead of invoking `mcconfig`, `mcrun`, or `mcpack` directly. The wrappers supply the managed Moddable `-o` argument.
 - Normal host, MOD, and test builds write programs to `firmware/dist/bin/` and intermediate files to `firmware/dist/tmp/`.
 - The host application name is always `stack-chan-host`.
+- Use one build configuration per target. The wrappers do not detect configuration changes or automatically clean; run `npm run clean` explicitly or use a separate worktree when changing configuration.
 - Do not add a custom `-o`; repository commands reject it to keep worktree output isolated under `firmware/dist`.
 - `npm run clean` removes all generated files under `firmware/dist`.
 - `npm run bundle` builds every release target under `firmware/dist/`, stages validated target artifacts in `firmware/dist/bundle-targets/`, and writes the assembled directory and ZIP under `firmware/host/app/`.
@@ -93,15 +94,17 @@ Configuration is managed through preferences system with these key areas:
 
 ## Git Hooks
 
-Uses lefthook for pre-commit hooks:
+Uses lefthook for pre-commit and pre-push hooks:
 - Automatically runs linting and formatting on staged files
 - Install: `npm run install-hook`
 - Uninstall: `npm run uninstall-hook`
+- Install the hook in each development clone/worktree before pushing. Push only a clean checked-out commit; do not bypass the pre-push gate to silence failures.
+- Pre-push runs the change-aware preflight using the remote and local OIDs supplied by Git. See [local pre-push checks](docs/operations/local-preflight.md).
 
 ## Testing Approach
 
 Moddable test modules live under the target implementation with `manifest.test.json`; substantial tests get their own manifest for isolated execution.
-Cheap constructor smokes are consolidated into shared manifests (`firmware/host/modules/__tests__/module-smoke`, `firmware/mods/examples/provider-dialogues/__tests__/dialogue-smoke`) because each manifest pays a full mcconfig build.
+Cheap constructor smokes are consolidated into shared manifests (`firmware/host/modules/__tests__/module-smoke`, `firmware/host/modules/ai/__tests__/dialogue-smoke`) because each manifest pays a full mcconfig build.
 Node.js unit tests live next to pure helper implementations and run through `npm run test:unit`.
 Prefer XS-driven Moddable tests for behavior that touches the platform (Piu, Timer, drivers); keep Node.js tests for pure logic.
 Tests must verify observable behavior or relational invariants.

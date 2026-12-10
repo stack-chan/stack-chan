@@ -3,15 +3,16 @@ import { createAppControllerApplication } from 'app-controller'
 import { DogFace, SimpleFace, SmallFace } from 'behaviors/face'
 import Camera from 'camera'
 import type {
-  ConnectivityCapability,
+  HostConnectivity,
   MediaCapability,
   RemoteConversationSession,
   RobotLed,
   RobotUI,
+  SpeechPlayback,
   StackchanContext,
-  TTS,
 } from 'capabilities'
 import { type BatteryLevelReader, ChatStatusBar } from 'chat-status-bar'
+import { DOMAIN } from 'consts'
 import type { DrawerButtonViewSpec } from 'drawer'
 import { DynamixelDriver } from 'dynamixel-driver'
 import IMU from 'imu'
@@ -23,23 +24,30 @@ import Microphone from 'microphone'
 import Modules from 'modules'
 import type { MotionDriver } from 'motion-controller'
 import { NoneDriver } from 'none-driver'
+import { DealWithItFace } from 'parts/image/deal-with-it-face'
 import { ImageAvatarFace } from 'parts/image/image-avatar-face'
 import type { Container as PiuContainer } from 'piu/MC'
+import Preference from 'preference'
 import PY32Led from 'py32-led'
+import type { RealtimeQoSPort } from 'realtime-qos'
 import { RS30XDriver } from 'rs30x-driver'
+import { lazySpeechPlayback } from 'runtime-audio'
 import { StackchanRuntimeContext } from 'runtime-context'
 import { SCServoDriver } from 'scservo-driver'
 import { PWMServoDriver } from 'sg90-driver'
 import Speaker from 'speaker'
+import { SpeechPlayback as ElevenLabsPlayback } from 'speech-playback-elevenlabs'
+import { SpeechPlayback as LocalPlayback } from 'speech-playback-local'
+import { SpeechPlayback as OpenAIPlayback } from 'speech-playback-openai'
+import { SpeechPlayback as RemotePlayback } from 'speech-playback-remote'
+import { SpeechPlayback as StackchanVoicePlayback } from 'speech-playback-stackchan-voice'
+import type { SpeakerSpeechPlayback } from 'speech-playback-types'
+import { SpeechPlayback as VoiceVoxPlayback } from 'speech-playback-voicevox'
+import { SpeechPlayback as VoiceVoxWebPlayback } from 'speech-playback-voicevox-web'
 import Touch, { type TouchOptions } from 'touch'
 import TouchPanel from 'touch-panel'
-import { TTS as ElevenLabsTTS } from 'tts-elevenlabs'
-import { TTS as LocalTTS } from 'tts-local'
-import { TTS as OpenAITTS } from 'tts-openai'
-import { TTS as RemoteTTS } from 'tts-remote'
-import { TTS as StackchanVoiceTTS } from 'tts-stackchan-voice'
-import { TTS as VoiceVoxTTS } from 'tts-voicevox'
-import { TTS as VoiceVoxWebTTS } from 'tts-voicevox-web'
+import { canonicalizeVolume } from 'volume-model'
+import type { CreateAudioRuntime, LeaseFactory, RuntimeOptions } from '../modules/voice/runtime-types.js'
 
 type DeviceButton = {
   read: () => number
@@ -53,8 +61,9 @@ type UIOptions = {
 }
 
 export type StackchanContextOptions = {
-  connectivity?: ConnectivityCapability
+  connectivity?: HostConnectivity
   remoteConversationSession?: RemoteConversationSession
+  realtimeQoS?: RealtimeQoSPort
   closeHandlers?: ReadonlyArray<() => void | Promise<void>>
 }
 
@@ -72,9 +81,10 @@ const globalEnv = globalThis as typeof globalThis & GlobalEnvironment
 
 export type HostDeviceEnvironment = GlobalEnvironment['device']
 
-type MediaPlayerConstructor = new () => MediaCapability
+type MediaPlayerConstructor = new (getSpeaker: () => StackchanContext['audio']['speaker']) => MediaCapability
 
-const DEFAULT_UI_DISPLAY_LIST_LENGTH = 4096
+// Leave room for a multiline balloon and the face in the same dirty region.
+const DEFAULT_UI_DISPLAY_LIST_LENGTH = 8192
 
 function asUIOptions(param: unknown): UIOptions {
   return (param ?? {}) as UIOptions
@@ -91,6 +101,7 @@ function loadBatteryLevelReader(): BatteryLevelReader | undefined {
 }
 
 function createStackchanUI(face: PiuContainer, options: UIOptions = {}): RobotUI {
+  // All startup paths share a configurable default. Capacity is exercised by Piu tests.
   return createAppControllerApplication(
     {
       face,
@@ -134,18 +145,30 @@ export function createStackchanContext(
     ['rs30x', (param) => new RS30XDriver(param as ConstructorParameters<typeof RS30XDriver>[0])],
     ['none', () => new NoneDriver()],
   ])
-  const ttsEngines = new Map<string, (param: unknown) => TTS>([
-    ['local', (param) => new LocalTTS(param as ConstructorParameters<typeof LocalTTS>[0])],
-    ['remote', (param) => new RemoteTTS(param as ConstructorParameters<typeof RemoteTTS>[0])],
-    ['voicevox', (param) => new VoiceVoxTTS(param as ConstructorParameters<typeof VoiceVoxTTS>[0])],
-    ['voicevox-web', (param) => new VoiceVoxWebTTS(param as ConstructorParameters<typeof VoiceVoxWebTTS>[0])],
-    ['elevenlabs', (param) => new ElevenLabsTTS(param as ConstructorParameters<typeof ElevenLabsTTS>[0])],
-    ['openai', (param) => new OpenAITTS(param as ConstructorParameters<typeof OpenAITTS>[0])],
-    ['stackchan-voice', (param) => new StackchanVoiceTTS(param as ConstructorParameters<typeof StackchanVoiceTTS>[0])],
+  const speechPlayers = new Map<string, (param: unknown) => SpeechPlayback | SpeakerSpeechPlayback>([
+    ['local', (param) => new LocalPlayback(param as ConstructorParameters<typeof LocalPlayback>[0])],
+    ['remote', (param) => new RemotePlayback(param as ConstructorParameters<typeof RemotePlayback>[0])],
+    ['voicevox', (param) => new VoiceVoxPlayback(param as ConstructorParameters<typeof VoiceVoxPlayback>[0])],
+    ['voicevox-web', (param) => new VoiceVoxWebPlayback(param as ConstructorParameters<typeof VoiceVoxWebPlayback>[0])],
+    ['elevenlabs', (param) => new ElevenLabsPlayback(param as ConstructorParameters<typeof ElevenLabsPlayback>[0])],
+    ['openai', (param) => new OpenAIPlayback(param as ConstructorParameters<typeof OpenAIPlayback>[0])],
+    [
+      'stackchan-voice',
+      (param) => new StackchanVoicePlayback(param as ConstructorParameters<typeof StackchanVoicePlayback>[0]),
+    ],
   ])
+  if (Modules.has('speech-playback-sanotts')) {
+    speechPlayers.set('sanotts', (param) => {
+      const { SpeechPlayback } = Modules.importNow('speech-playback-sanotts', true) as {
+        SpeechPlayback: new (options: unknown) => SpeakerSpeechPlayback
+      }
+      return new SpeechPlayback(param)
+    })
+  }
   const uiControllers = new Map<string, (param: unknown) => RobotUI>([
     ['dog', (param) => createStackchanUI(new DogFace(), asUIOptions(param))],
     ['jitome', (param) => createStackchanUI(createJitomeFace().content, asUIOptions(param))],
+    ['deal-with-it', (param) => createStackchanUI(new DealWithItFace(), asUIOptions(param))],
     ['simple', (param) => createStackchanUI(new SimpleFace(), asUIOptions(param))],
     [
       'image',
@@ -164,20 +187,20 @@ export function createStackchanContext(
   const driverKey = driverPrefs.type ?? 'scservo'
   const Driver = drivers.get(driverKey)
 
-  // TTS
+  // Standalone speech playback
   const ttsPrefs = preferences.tts
-  const ttsKey = ttsPrefs.type ?? 'local'
-  const TTS = ttsEngines.get(ttsKey)
+  const ttsKey =
+    ttsPrefs.type === 'sanotts' && !speechPlayers.has('sanotts') ? 'stackchan-voice' : (ttsPrefs.type ?? 'local')
+  const createSpeechPlayback = speechPlayers.get(ttsKey)
 
   // UI
   const uiPrefs = preferences.ui
   const uiKey = uiPrefs.type ?? 'simple'
   const UI = uiControllers.get(uiKey)
 
-  if (!Driver || !TTS || !UI) {
+  if (!Driver || !UI) {
     for (const [key, klass] of [
       [driverKey, Driver],
-      [ttsKey, TTS],
       [uiKey, UI],
     ]) {
       if (klass == null) {
@@ -187,28 +210,38 @@ export function createStackchanContext(
     throw new Error(errors.join('\n'))
   }
 
-  trace(`[main] TTS engine: ${ttsKey}\n`)
+  trace(`[main] speech playback: ${ttsKey}\n`)
 
   const driver = Driver(driverPrefs)
   const ui = UI(uiPrefs)
-  const tts = TTS(ttsPrefs)
+  const speechPlayback = lazySpeechPlayback(() => {
+    if (!createSpeechPlayback) throw new Error(`type "${ttsKey}" does not exist`)
+    return createSpeechPlayback(ttsPrefs)
+  })
 
   const touch = config.Touch ? new Touch(config.Touch, createTouchOptions()) : undefined
-  const touchPanelConstructor = (config.TouchPanel ?? globalEnv.device?.sensor?.TouchPanel) as
-    | ConstructorParameters<typeof TouchPanel>[0]
-    | undefined
-  if (touchPanelConstructor && !config.TouchPanel) {
+  const wasmSensors = Modules.has('wasm-button-bridge')
+    ? (Modules.importNow('wasm-button-bridge') as {
+        WasmTouchPanel: ConstructorParameters<typeof TouchPanel>[0]
+        WasmIMU: ConstructorParameters<typeof IMU>[0]
+      })
+    : undefined
+  const touchPanelConstructor = (config.TouchPanel ??
+    globalEnv.device?.sensor?.TouchPanel ??
+    wasmSensors?.WasmTouchPanel) as ConstructorParameters<typeof TouchPanel>[0] | undefined
+  if (globalEnv.device?.sensor?.TouchPanel && !config.TouchPanel) {
     trace('[main] using device.sensor.TouchPanel fallback\n')
   }
   const touchPanel = touchPanelConstructor ? new TouchPanel(touchPanelConstructor) : undefined
-  const imu = globalEnv.device?.sensor?.IMU
-    ? new IMU(globalEnv.device.sensor.IMU as ConstructorParameters<typeof IMU>[0])
-    : undefined
+  const imuConstructor = (globalEnv.device?.sensor?.IMU ?? wasmSensors?.WasmIMU) as
+    | ConstructorParameters<typeof IMU>[0]
+    | undefined
+  const imu = imuConstructor ? new IMU(imuConstructor) : undefined
   const microphone = Modules.has('audio-in') ? new Microphone() : undefined
   const camera = new Camera()
   const speaker = new Speaker({ volume: ttsPrefs.volume })
   const media = Modules.has('media-player')
-    ? new (Modules.importNow('media-player') as MediaPlayerConstructor)()
+    ? new (Modules.importNow('media-player') as MediaPlayerConstructor)(() => context.audio.speaker)
     : undefined
 
   const configLed = preferences.led
@@ -253,18 +286,40 @@ export function createStackchanContext(
   }
 
   const contextParams = {
+    createVoiceRuntime(acquireExclusive: RuntimeOptions['acquireExclusive']) {
+      const { createAudioRuntime } = Modules.importNow('stackchan/voice/device', true) as {
+        createAudioRuntime: CreateAudioRuntime
+      }
+      return createAudioRuntime({
+        acquireExclusive,
+        openNativeLease(options) {
+          if (
+            options.requirements.nativeBackend !== 'gpt-live-webrtc' ||
+            !Modules.has('realtimeConversation/audioLease')
+          )
+            throw Object.assign(new Error('Unsupported native audio backend'), { code: 'unsupported_capability' })
+          const backend = Modules.importNow('realtimeConversation/audioLease', true) as {
+            openRealtimeAudioLease: LeaseFactory
+          }
+          return backend.openRealtimeAudioLease(options)
+        },
+      })
+    },
     driver,
     ui,
-    tts,
+    speechPlayback,
     button: globalEnv.button,
     touch,
     touchPanel,
     imu,
     connectivity: options.connectivity,
     remoteConversationSession: options.remoteConversationSession,
+    realtimeQoS: options.realtimeQoS,
     closeHandlers: options.closeHandlers,
     speaker,
     media,
+    volume: canonicalizeVolume(ttsPrefs.volume),
+    onVolumeChanged: (volume: number) => Preference.set(DOMAIN.tts, 'volume', String(volume)),
     microphone,
     camera,
     led,

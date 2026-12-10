@@ -1,19 +1,23 @@
 import { AppController } from 'app-controller'
 import { FaceBehavior } from 'behaviors/face'
-import type { StackchanContext } from 'capabilities'
+import { Emoticon } from 'effects/emoticon'
+import { MusicNotes } from 'effects/music-notes'
 import { SpeechBalloon } from 'effects/speech-balloon'
 import { createFaceState, type FaceState, setColorRGB, toPiuColorNumber } from 'face-state'
 import { createJitomeFace, isJitomeFaceSupported } from 'jitome-face'
+import { DealWithItFace } from 'parts/image/deal-with-it-face'
 import {
   Application,
   Container,
   Content,
+  Label,
   type Container as PiuContainer,
   type Content as PiuContent,
   type Port as PiuPort,
 } from 'piu/MC'
 import { StackchanRuntimeUI } from 'runtime-ui'
 import { assert, equal } from 'testing/assert'
+import Timer from 'timer'
 
 trace('=== face-view state test ===\n')
 
@@ -72,7 +76,9 @@ function createDrawerTestUI(calls: DrawerControllerCalls) {
     removeEffect(_effect: unknown) {},
     setFace(_face: PiuContainer) {},
     setHandAnimation() {},
-    setMain(_content: PiuContainer) {},
+    setMain(_content: PiuContainer) {
+      return () => {}
+    },
     showFace() {},
     setDrawerButtons(buttons: unknown[]) {
       calls.buttons = buttons
@@ -289,7 +295,10 @@ controller.addDrawerButton({
 const initialDrawerBehavior = initialDrawer.behavior as {
   onDrawerChoiceSelected?: (container: PiuContainer, selection: { key: string; value: string }) => void
 }
-initialDrawerBehavior.onDrawerChoiceSelected?.(initialDrawer, { key: 'choiceTest', value: 'second' })
+initialDrawerBehavior.onDrawerChoiceSelected?.(initialDrawer, {
+  key: 'choiceTest',
+  value: 'second',
+})
 equal(selectedChoice, 'second', 'drawer choice selection should bubble to its bound application callback')
 controller.unbindDrawerAction('choiceTest')
 controller.removeDrawerButton('choiceTest')
@@ -302,7 +311,11 @@ assert(
   }),
   'drawer callback should accept a punctuated runtime key',
 )
-controller.addDrawerButton({ key: punctuatedActionKey, label: 'Codex', kind: 'toggle' })
+controller.addDrawerButton({
+  key: punctuatedActionKey,
+  label: 'Codex',
+  kind: 'toggle',
+})
 const punctuatedButton = findNamedNode(initialDrawer as unknown as PiuContent, punctuatedActionKey)
 assert(punctuatedButton, 'drawer should render a button with a punctuated runtime key')
 const punctuatedButtonBehavior = punctuatedButton.behavior as {
@@ -329,7 +342,11 @@ equal(
   initialDrawer,
   'consecutive addDrawerButton calls should not rebuild the drawer',
 )
-controller.addDrawerButton({ key: 'dynamicA', label: 'Dynamic A+', kind: 'toggle' })
+controller.addDrawerButton({
+  key: 'dynamicA',
+  label: 'Dynamic A+',
+  kind: 'toggle',
+})
 equal(
   findDrawer(application as unknown as PiuContainer),
   initialDrawer,
@@ -428,7 +445,9 @@ controller.removeEffectByKey('recorder')
 controller.removeEffectByKey('speech')
 controller.setDrawerButtonState('speech', false)
 
-const defaultReference = new SpeechBalloon({ text: 'default reference' }) as BalloonContent
+const defaultReference = new SpeechBalloon({
+  text: 'default reference',
+}) as BalloonContent
 defaultReference.behavior?.onDisplaying?.(defaultReference)
 defaultReference.behavior?.onFaceState?.(defaultReference, createFaceState())
 const defaultSkin = defaultReference.first?.skin
@@ -439,7 +458,6 @@ const zeroPose = Object.freeze({
   rotation: { r: 0, p: 0, y: 0 },
 })
 const runtimeUI = new StackchanRuntimeUI(controller, {
-  getContext: () => ({}) as StackchanContext,
   getPose: () => ({
     body: zeroPose,
     eyes: {
@@ -495,16 +513,36 @@ assert(
   (positionedBalloon.coordinates?.height ?? 0) > (initialBalloonHeight ?? 0),
   'showBalloon should recalculate a reused balloon height',
 )
+runtimeUI.showBalloonLines(['first', 'second'])
+const labelBalloon = appData.EFFECTS?.last as BalloonContent
+const firstLabel = labelBalloon.first?.next
+const secondLabel = firstLabel?.next
+assert(firstLabel instanceof Label && secondLabel instanceof Label, 'fixed rows should use two Labels')
+assert(!secondLabel?.next, 'fixed rows should not leave a Text child')
+const labelHeight = (labelBalloon as PositionedBalloon).coordinates?.height
+runtimeUI.showBalloonLines(['second', 'third'])
+equal(appData.EFFECTS?.last, labelBalloon, 'line scrolling should reuse the balloon')
+equal(labelBalloon.first?.next, firstLabel, 'line scrolling should reuse each Label')
+equal(firstLabel?.string, 'second', 'old second row becomes first')
+equal(secondLabel?.string, 'third', 'new content appears on second row')
+equal((labelBalloon as PositionedBalloon).coordinates?.height, labelHeight, 'line scrolling should keep height fixed')
 runtimeUI.showBalloon('top balloon', { top: 8 })
 assert(appData.EFFECTS?.last !== runtimeBalloon, 'showBalloon should replace a balloon when layout options change')
 runtimeUI.hideBalloon()
 
-const oldDrawerCalls: DrawerControllerCalls = { buttons: [], states: [], removed: [] }
-const newDrawerCalls: DrawerControllerCalls = { buttons: [], states: [], removed: [] }
+const oldDrawerCalls: DrawerControllerCalls = {
+  buttons: [],
+  states: [],
+  removed: [],
+}
+const newDrawerCalls: DrawerControllerCalls = {
+  buttons: [],
+  states: [],
+  removed: [],
+}
 const oldDrawerUI = createDrawerTestUI(oldDrawerCalls)
 const newDrawerUI = createDrawerTestUI(newDrawerCalls)
 const drawerRuntime = new StackchanRuntimeUI(oldDrawerUI, {
-  getContext: () => ({}) as StackchanContext,
   getPose: () => ({
     body: zeroPose,
     eyes: {
@@ -596,4 +634,87 @@ controller.setFace(jitome)
 equal(nodeCoordinate(faceRegion, 'left') + nodeCoordinate(jitome, 'left'), 0, 'Repeated swap origin x')
 equal(nodeCoordinate(faceRegion, 'top') + nodeCoordinate(jitome, 'top'), 0, 'Repeated swap origin y')
 controller.setFaceMotionEnabled(false)
-trace('@@STACKCHAN_TEST:PASS@@\n')
+const shades = new DealWithItFace({})
+for (let i = 0; i < 2; i++) {
+  controller.setFace(shades)
+  const visualLeft = nodeCoordinate(faceRegion, 'left') + nodeCoordinate(shades, 'left')
+  const visualTop = nodeCoordinate(faceRegion, 'top') + nodeCoordinate(shades, 'top')
+  equal(visualLeft, 34, 'extended shades should keep their centered origin on every swap')
+  equal(nodeCoordinate(faceRegion, 'width'), 264, 'clip should contain both temple tips and breathing margin')
+  const mouth = shades.first?.next
+  assert(mouth, 'shades should retain the simple face mouth')
+  equal(visualLeft + (mouth.coordinates.left ?? 0) + mouth.width / 2, 160, 'mouth screen center x')
+  equal(visualTop + (mouth.coordinates.top ?? 0) + mouth.height / 2, 148, 'mouth screen center y')
+  controller.setFace(nextFace)
+  equal(
+    nodeCoordinate(faceRegion, 'left') + nodeCoordinate(nextFace, 'left'),
+    initialVisualLeft,
+    'standard face origin after shades',
+  )
+}
+async function testEmoticonMotion() {
+  const displayed = () => new Promise<void>((resolve) => Timer.set(() => resolve(), 50))
+  controller.setFaceMotionEnabled(true)
+  const moving = new Emoticon({ key: 'heart' })
+  const stopped = new Emoticon({ key: 'tear' })
+  const addedQuiet = new Emoticon({ key: 'sleepy' })
+  const control = new Content(null, { width: 40, height: 20, active: true })
+  const balloon = new SpeechBalloon({ text: 'control stays visible' })
+  controller.addEffect(moving)
+  controller.addEffect(stopped)
+  controller.addEffect(control, 'motion-test-control')
+  controller.addEffect(balloon, 'motion-test-balloon')
+  await displayed()
+  assert(moving.first?.running, 'attached emoticon should start animating')
+  assert(stopped.first?.running, 'tear should start animating')
+  stopped.first.stop()
+  stopped.visible = false
+
+  controller.setFaceMotionEnabled(false)
+  equal(moving.visible, false, 'quiet presentation should hide decorative emoticons')
+  equal(moving.first.running, false, 'quiet presentation should stop emoticon timers')
+  equal(control.visible, true, 'quiet presentation should retain static controls')
+  equal(control.active, true, 'quiet presentation should retain control interaction')
+  equal(balloon.visible, true, 'quiet presentation should retain speech balloons')
+  controller.setFaceMotionEnabled(false)
+  controller.addEffect(addedQuiet)
+  equal(addedQuiet.visible, false, 'emoticons added while quiet should be hidden immediately')
+  controller.removeEffect(stopped)
+  controller.addEffect(stopped)
+  await displayed()
+  equal(addedQuiet.first?.running, false, 'initial display must not restart a quiet emoticon')
+  equal(stopped.first.running, false, 'reattachment must not restart a quiet emoticon')
+  equal(stopped.visible, false, 'reattachment must keep a quiet emoticon hidden')
+
+  controller.setFaceMotionEnabled(true)
+  equal(moving.visible, true, 'motion restore should restore an emoticon visibility')
+  equal(moving.first.running, true, 'motion restore should resume the previously running timer')
+  equal(stopped.visible, false, 'motion restore should preserve previously hidden visibility')
+  equal(stopped.first.running, false, 'motion restore should preserve a previously stopped timer')
+  equal(addedQuiet.visible, true, 'motion restore should reveal an emoticon first added while quiet')
+  equal(addedQuiet.first?.running, true, 'motion restore should start an emoticon first added while quiet')
+  for (const effect of [moving, stopped, addedQuiet, control, balloon]) controller.removeEffect(effect)
+
+  controller.setHandAnimation('clap')
+  controller.setFaceMotionEnabled(false)
+  const notes = new MusicNotes()
+  controller.addEffect(notes, 'radio-notes')
+  await displayed()
+  equal(notes.visible, true, 'music notes added while face motion is paused must stay visible')
+  equal(notes.first?.running, false, 'music notes added while face motion is paused must not tick')
+  equal(notes.first?.next?.running, false, 'both music note ports must pause while face motion is disabled')
+  controller.setFaceMotionEnabled(true)
+  equal(notes.visible, true, 'music notes remain visible when face motion resumes')
+  equal(notes.first?.running, true, 'music notes resume animating when face motion resumes')
+  equal(notes.first?.next?.running, true, 'both music note ports resume animating when face motion resumes')
+  controller.removeEffect(notes)
+  controller.setHandAnimation('none')
+}
+
+void testEmoticonMotion().then(
+  () => trace('@@STACKCHAN_TEST:PASS@@\n'),
+  (error) => {
+    trace(`${error}\n`)
+    trace('@@STACKCHAN_TEST:FAIL@@\n')
+  },
+)

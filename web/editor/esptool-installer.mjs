@@ -1,3 +1,4 @@
+import { checkModHostApi } from './mod-host-api.mjs'
 /**
  * Install a MOD onto a real device by flashing the archive (.xsa) straight into
  * the `xs` flash partition with esptool-js — the same proven WebSerial path the
@@ -170,6 +171,10 @@ export async function installModToDevice(
     const firmware = parseEspAppDescriptor(appHeader)
     if (!firmware?.version) throw new Error('ファームウェアのバージョン情報を読み取れません')
     onLog(`[flash] ファームウェア: ${firmware.projectName || '名称不明'} ${firmware.version}`)
+
+    if (!checkModHostApi(archive, firmware.hostApiVersion).compatible) {
+      throw new Error(`MODとホストのAPI世代が一致しません。API ${firmware.hostApiVersion} 用にMODを再ビルドしてください`)
+    }
 
     const approved = await onPreflight({
       chip,

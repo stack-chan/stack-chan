@@ -9,4 +9,4 @@ GPIO35のLCD DC/SD MISO切替だけをボード固有処理として残します
 Nativeコンストラクターをモジュール直下で定義し、遅延SD root作成時の継承例外を修正しました。
 
 音声保存UIやカードのhot swap保証は追加していません。詳細と非破壊の検証手順は
-`firmware/docs/sd-files.md` を参照してください。実機SD/LCDの検証は別途必要です。
+`firmware/docs/host/sd-files.md` を参照してください。実機SD/LCDの検証は別途必要です。

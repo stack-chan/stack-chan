@@ -6,7 +6,6 @@
   "modules": {
     "py32-io-expander": "./py32-io-expander"
   },
-  "preload": ["py32-io-expander"],
   "typescript": {
     "tsconfig": {
       "compilerOptions": {
@@ -19,7 +18,7 @@
   },
   "platforms": {
     "esp32": {
-      "include": ["$(MODDABLE)/modules/io/i2c/manifest.json"]
+      "include": ["$(MODDABLE)/modules/embedded/io/i2c/manifest.json"]
     }
   }
 }

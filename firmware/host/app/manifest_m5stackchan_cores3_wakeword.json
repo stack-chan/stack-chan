@@ -1,0 +1,11 @@
+{
+  "include": [
+    "./manifest_m5stackchan_cores3.json",
+    "../modules/wakeword-wakenet/manifest.json"
+  ],
+  "modules": {
+    "stackchan/voice/wake-audio": "../modules/voice/wake-audio",
+    "stackchan/voice/wake-provider": "../modules/voice/wake-provider",
+    "stackchan/voice/wake-conversation": "../modules/voice/wake-conversation"
+  }
+}

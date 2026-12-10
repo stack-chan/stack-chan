@@ -1,0 +1,20 @@
+{
+  "include": [
+    "$(MODDABLE)/examples/manifest_mod.json",
+    "../../../typings/mod/manifest-host-api.json"
+  ],
+  "modules": {
+    "mod": "./mod",
+    "hand-prop-timeline": "./timeline",
+    "hand-prop-sprites": "./sprites"
+  },
+  "resources": {
+    "*-mask": [
+      "./assets/hand-props-outer-mask",
+      "./assets/hand-props-inner-mask",
+      "./assets/hand-props-color-outline",
+      "./assets/hand-props-color-fill",
+      "./assets/hand-props-color-accent"
+    ]
+  }
+}

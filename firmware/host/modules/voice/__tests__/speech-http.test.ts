@@ -304,7 +304,7 @@ class FakeWebSocket {
   options: FakeWsOptions
   sent: string[] = []
   closed = 0
-  private incoming = new Uint8Array(0)
+  private incoming: Uint8Array = new Uint8Array(0)
   constructor(options: FakeWsOptions) {
     this.options = options
     FakeWebSocket.sockets.push(this)
@@ -318,10 +318,12 @@ class FakeWebSocket {
     this.sent.push(new TextDecoder().decode(new Uint8Array(data)))
     return 4096
   }
+  deliverRaw(bytes: Uint8Array, more = false) {
+    this.incoming = bytes
+    this.options.onReadable(bytes.byteLength, { binary: false, more })
+  }
   deliverText(text: string, more = false) {
-    const encoded = new TextEncoder().encode(text)
-    this.incoming = encoded
-    this.options.onReadable(encoded.byteLength, { binary: false, more })
+    this.deliverRaw(new TextEncoder().encode(text), more)
   }
   deliverJson(event: Record<string, unknown>) {
     this.deliverText(JSON.stringify(event), false)
@@ -482,6 +484,39 @@ test('default OpenAISpeechTTS rejects incomplete Realtime response after partial
     delta: Buffer.from([1, 0, 2, 0]).toString('base64'),
   })
   ws.deliverJson({ type: 'response.done', response: { status: 'incomplete' } })
+  Timer.advance(0)
+  await failing
+  assert.equal(ws.closed, 1)
+  await synthesis.close()
+})
+
+test('default OpenAISpeechTTS reassembles split UTF-8 frames and enforces drain deadline on stalled consumer', async () => {
+  const synthesis = await OpenAISpeechTTS.create({ apiKey: 'test-key' }).open({
+    ...createVoiceScope(),
+    format: mono(24000),
+    voice: 'alloy',
+  })
+  readSource(synthesis.output, () => new Promise<void>(() => {}))
+  await synthesis.write('明日の予定')
+  const failing = assert.rejects(synthesis.flush(), { code: 'deadline_exceeded' })
+  const ws = FakeWebSocket.sockets[0]
+  ws.options.onWritable(4096)
+
+  // Split a 3-byte Japanese UTF-8 character across two WebSocket reads
+  const createdBytes = new TextEncoder().encode(JSON.stringify({ type: 'session.created', note: '明日' }))
+  const splitAt = createdBytes.indexOf(0xe6) + 1
+  assert.ok(splitAt > 0 && splitAt < createdBytes.length)
+  ws.deliverRaw(createdBytes.subarray(0, splitAt), true)
+  ws.deliverRaw(createdBytes.subarray(splitAt), false)
+  assert.equal(ws.sent.length, 1)
+
+  ws.deliverJson({
+    type: 'response.output_audio.delta',
+    delta: Buffer.from([1, 0, 2, 0]).toString('base64'),
+  })
+  ws.deliverJson({ type: 'response.done', response: { status: 'completed' } })
+  // Drain deadline fires when consumer never settles
+  Timer.advance(45000)
   Timer.advance(0)
   await failing
   assert.equal(ws.closed, 1)

@@ -79,7 +79,26 @@ function decodeBase64(encoded: string): Uint8Array {
 function decodeUtf8(buffer: ArrayBuffer): string {
   const fromArrayBuffer = (String as unknown as { fromArrayBuffer?: (value: ArrayBuffer) => string }).fromArrayBuffer
   if (typeof fromArrayBuffer === 'function') return fromArrayBuffer(buffer)
-  return new TextDecoder().decode(new Uint8Array(buffer))
+  const Decoder = (
+    globalThis as unknown as { TextDecoder?: new () => { decode(value: Uint8Array): string } }
+  ).TextDecoder
+  if (Decoder) return new Decoder().decode(new Uint8Array(buffer))
+  throw new Error('UTF-8 decoder unavailable')
+}
+
+function concatBuffers(chunks: Uint8Array[]): ArrayBuffer {
+  if (chunks.length === 1 && chunks[0].byteOffset === 0 && chunks[0].byteLength === chunks[0].buffer.byteLength) {
+    return chunks[0].buffer as ArrayBuffer
+  }
+  let total = 0
+  for (const chunk of chunks) total += chunk.byteLength
+  const merged = new Uint8Array(total)
+  let offset = 0
+  for (const chunk of chunks) {
+    merged.set(chunk, offset)
+    offset += chunk.byteLength
+  }
+  return merged.buffer
 }
 
 function buildRealtimeInstructions(instructions: string): string {
@@ -163,9 +182,10 @@ export class SpeechPlayback {
       let writable = 0
       let nextChunkId = 1
       let queuedBytes = 0
-      let textBuffer = ''
+      let responseRequested = false
+      let textChunks: Uint8Array[] = []
       let pendingByte: Uint8Array | undefined
-      let pendingSend: ArrayBuffer | undefined
+      const pendingSends: ArrayBuffer[] = []
       let sendOffset = 0
       const pendingChunks: SharedArrayBuffer[] = []
       const inFlightBuffers = new Map<number, SharedArrayBuffer>()
@@ -182,6 +202,7 @@ export class SpeechPlayback {
         if (closed) return
         closed = true
         clearTimer()
+        pendingSends.length = 0
         pendingChunks.length = 0
         inFlightBuffers.clear()
         queuedBytes = 0
@@ -199,22 +220,57 @@ export class SpeechPlayback {
       }
 
       const flushSend = () => {
-        if (closed || !ws || !pendingSend || writable <= 0) return
-        const remaining = pendingSend.byteLength - sendOffset
-        const size = Math.min(writable, remaining)
-        if (size <= 0) return
-        const slice = pendingSend.slice(sendOffset, sendOffset + size)
-        sendOffset += size
-        const more = sendOffset < pendingSend.byteLength
-        if (!more) {
-          pendingSend = undefined
-          sendOffset = 0
+        if (closed || !ws || pendingSends.length === 0 || writable <= 0) return
+        while (!closed && ws && pendingSends.length > 0 && writable > 0) {
+          const current = pendingSends[0]
+          const remaining = current.byteLength - sendOffset
+          const size = Math.min(writable, remaining)
+          if (size <= 0) return
+          const slice = current.slice(sendOffset, sendOffset + size)
+          sendOffset += size
+          const more = sendOffset < current.byteLength
+          if (!more) {
+            pendingSends.shift()
+            sendOffset = 0
+          }
+          try {
+            writable = ws.write(slice, { binary: false, more })
+          } catch (error) {
+            lifecycle.onError(error)
+            return
+          }
         }
-        try {
-          writable = ws.write(slice, { binary: false, more })
-        } catch (error) {
-          lifecycle.onError(error)
-        }
+      }
+
+      const sendEvent = (event: Record<string, unknown>) => {
+        pendingSends.push(ArrayBuffer.fromString(JSON.stringify(event)))
+        flushSend()
+      }
+
+      const sendResponseCreate = () => {
+        if (responseRequested) return
+        responseRequested = true
+        sendEvent({
+          type: 'response.create',
+          response: {
+            conversation: 'none',
+            output_modalities: ['audio'],
+            instructions: buildRealtimeInstructions(this.instructions),
+            input: [
+              {
+                type: 'message',
+                role: 'user',
+                content: [{ type: 'input_text', text }],
+              },
+            ],
+            audio: {
+              output: {
+                format: { type: 'audio/pcm', rate: 24000 },
+                voice: normalizeRealtimeVoice(this.voice),
+              },
+            },
+          },
+        })
       }
 
       const drainAudioQueue = () => {
@@ -270,12 +326,13 @@ export class SpeechPlayback {
           if (closed || !ws) return
           const frame = ws.read(count)
           if (options?.binary) return
-          textBuffer += decodeUtf8(frame)
+          if (frame.byteLength > 0) textChunks.push(new Uint8Array(frame))
           if (options?.more) return
-          const raw = textBuffer
-          textBuffer = ''
+          const chunks = textChunks
+          textChunks = []
           let event: Record<string, unknown>
           try {
+            const raw = decodeUtf8(concatBuffers(chunks))
             event = JSON.parse(raw) as Record<string, unknown>
           } catch {
             lifecycle.onError(new Error('invalid realtime speech JSON'))
@@ -290,32 +347,27 @@ export class SpeechPlayback {
             return
           }
           if (event.type === 'session.created') {
-            pendingSend = ArrayBuffer.fromString(
-              JSON.stringify({
-                type: 'response.create',
-                response: {
-                  conversation: 'none',
-                  output_modalities: ['audio'],
-                  instructions: buildRealtimeInstructions(this.instructions),
-                  input: [
-                    {
-                      type: 'message',
-                      role: 'user',
-                      content: [{ type: 'input_text', text }],
-                    },
-                  ],
+            if (this.speed !== 1) {
+              sendEvent({
+                type: 'session.update',
+                session: {
+                  type: 'realtime',
                   audio: {
                     output: {
                       format: { type: 'audio/pcm', rate: 24000 },
                       voice: normalizeRealtimeVoice(this.voice),
-                      ...(this.speed !== 1 ? { speed: this.speed } : {}),
+                      speed: this.speed,
                     },
                   },
                 },
-              }),
-            )
-            sendOffset = 0
-            flushSend()
+              })
+            } else {
+              sendResponseCreate()
+            }
+            return
+          }
+          if (event.type === 'session.updated') {
+            sendResponseCreate()
             return
           }
           if (

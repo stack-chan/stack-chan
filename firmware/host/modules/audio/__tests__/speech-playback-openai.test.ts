@@ -24,8 +24,9 @@ class FakeWebSocket {
   static sockets: FakeWebSocket[] = []
   options: FakeWsOptions
   sent: string[] = []
+  sentFrames: Array<{ text: string; more?: boolean }> = []
   closed = 0
-  private incoming = new Uint8Array(0)
+  private incoming: Uint8Array = new Uint8Array(0)
   constructor(options: FakeWsOptions) {
     this.options = options
     FakeWebSocket.sockets.push(this)
@@ -35,14 +36,18 @@ class FakeWebSocket {
     this.incoming = this.incoming.subarray(count)
     return chunk.slice().buffer
   }
-  write(data: ArrayBuffer) {
-    this.sent.push(new TextDecoder().decode(new Uint8Array(data)))
+  write(data: ArrayBuffer, options?: { binary?: boolean; more?: boolean }) {
+    const text = new TextDecoder().decode(new Uint8Array(data))
+    this.sent.push(text)
+    this.sentFrames.push({ text, more: options?.more })
     return 0
   }
+  deliverRaw(bytes: Uint8Array, more = false) {
+    this.incoming = bytes
+    this.options.onReadable(bytes.byteLength, { binary: false, more })
+  }
   deliverJson(event: Record<string, unknown>) {
-    const encoded = new TextEncoder().encode(JSON.stringify(event))
-    this.incoming = encoded
-    this.options.onReadable(encoded.byteLength, { binary: false, more: false })
+    this.deliverRaw(new TextEncoder().encode(JSON.stringify(event)), false)
   }
   close() {
     this.closed++
@@ -124,17 +129,50 @@ test('SpeechPlayback defaults to gpt-realtime-2.1-mini over Realtime WebSocket, 
   const ws = FakeWebSocket.sockets[0]
   assert.equal(ws.options.path, '/v1/realtime?model=gpt-realtime-2.1-mini')
 
-  // Simulate small write window forcing WebSocket continuation fragments
-  ws.options.onWritable(64)
+  const drainMessage = (): Record<string, unknown> => {
+    const startCount = ws.sentFrames.length
+    let assembled = ''
+    for (let step = 0; step < 32; step++) {
+      ws.options.onWritable(64)
+      const frame = ws.sentFrames[startCount + step]
+      assert.ok(frame, `expected writable event ${step} to advance send progress`)
+      assembled += frame.text
+      if (!frame.more) return JSON.parse(assembled) as Record<string, unknown>
+    }
+    assert.fail('message did not finish within 32 writable fragments')
+  }
+
+  // Non-default speed must be configured via session.update before response.create
   ws.deliverJson({ type: 'session.created' })
-  while (ws.sent.join('').slice(-1) !== '}') ws.options.onWritable(64)
-  const req = JSON.parse(ws.sent.join(''))
+  const sessionUpdate = drainMessage()
+  assert.equal(sessionUpdate.type, 'session.update')
+  const session = sessionUpdate.session as {
+    type: string
+    audio: { output: { voice: string; speed: number; format: { type: string; rate: number } } }
+  }
+  assert.equal(session.type, 'realtime')
+  assert.equal(session.audio.output.voice, 'coral')
+  assert.equal(session.audio.output.speed, 1.25)
+
+  // Deliver session.updated split mid-UTF-8 Japanese character across two reads
+  const updatedBytes = new TextEncoder().encode(JSON.stringify({ type: 'session.updated', note: '明日の天気' }))
+  const splitAt = updatedBytes.indexOf(0xe6) + 1
+  assert.ok(splitAt > 0 && splitAt < updatedBytes.length)
+  ws.deliverRaw(updatedBytes.subarray(0, splitAt), true)
+  ws.deliverRaw(updatedBytes.subarray(splitAt), false)
+
+  const req = drainMessage()
   assert.equal(req.type, 'response.create')
-  assert.equal(req.response.conversation, 'none')
-  assert.equal(req.response.audio.output.voice, 'coral')
-  assert.equal(req.response.audio.output.speed, 1.25)
-  assert.match(req.response.instructions, /verbatim/)
-  assert.match(req.response.instructions, /明るく/)
+  const response = req.response as {
+    conversation: string
+    instructions: string
+    audio: { output: Record<string, unknown> }
+  }
+  assert.equal(response.conversation, 'none')
+  assert.equal(response.audio.output.voice, 'coral')
+  assert.equal('speed' in response.audio.output, false)
+  assert.match(response.instructions, /verbatim/)
+  assert.match(response.instructions, /明るく/)
 
   const audio = audioOut.getAudioOutInstances()[0]
   // Simulate a 2-slot AudioOut queue: only 1 delta fits at a time until callback drains it
@@ -173,9 +211,13 @@ test('SpeechPlayback defaults to gpt-realtime-2.1-mini over Realtime WebSocket, 
   // Drain chunk 2 -> frees 2 slots -> enqueues completion sentinel 0
   freeSlots += 2
   callback?.(2)
+  const completionEntry = audio.enqueued.find(
+    (entry) => entry.kind === audioOut.default.Callback && entry.value === 0,
+  )
+  assert.ok(completionEntry, 'completion callback sentinel 0 must be enqueued after final PCM chunk')
   // Completion sentinel 0 fires -> completes playback
   freeSlots += 1
-  callback?.(0)
+  callback?.(completionEntry.value as number)
   Timer.advance(0)
 
   assert.equal(completionError, undefined)

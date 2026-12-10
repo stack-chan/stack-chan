@@ -81,7 +81,26 @@ function decodeBase64(encoded: string): Uint8Array {
 function decodeUtf8(buffer: ArrayBuffer): string {
   const fromArrayBuffer = (String as unknown as { fromArrayBuffer?: (value: ArrayBuffer) => string }).fromArrayBuffer
   if (typeof fromArrayBuffer === 'function') return fromArrayBuffer(buffer)
-  return new TextDecoder().decode(new Uint8Array(buffer))
+  const Decoder = (
+    globalThis as unknown as { TextDecoder?: new () => { decode(value: Uint8Array): string } }
+  ).TextDecoder
+  if (Decoder) return new Decoder().decode(new Uint8Array(buffer))
+  throw voiceError('provider_failed', 'UTF-8 decoder unavailable')
+}
+
+function concatBuffers(chunks: Uint8Array[]): ArrayBuffer {
+  if (chunks.length === 1 && chunks[0].byteOffset === 0 && chunks[0].byteLength === chunks[0].buffer.byteLength) {
+    return chunks[0].buffer as ArrayBuffer
+  }
+  let total = 0
+  for (const chunk of chunks) total += chunk.byteLength
+  const merged = new Uint8Array(total)
+  let offset = 0
+  for (const chunk of chunks) {
+    merged.set(chunk, offset)
+    offset += chunk.byteLength
+  }
+  return merged.buffer
 }
 
 function waveHeader(bytes: Uint8Array, format: PcmFormat, length: number) {
@@ -252,7 +271,7 @@ function streamRealtimeSpeech(
     let receivedAudio = false
     let doneReceived = false
     let writable = 0
-    let textBuffer = ''
+    let textChunks: Uint8Array[] = []
     let pendingByte: Uint8Array | undefined
     let pendingSend: ArrayBuffer | undefined
     let sendOffset = 0
@@ -331,12 +350,13 @@ function streamRealtimeSpeech(
           if (closed || !ws) return
           const frame = ws.read(count)
           if (options?.binary) return
-          textBuffer += decodeUtf8(frame)
+          if (frame.byteLength > 0) textChunks.push(new Uint8Array(frame))
           if (options?.more) return
-          const raw = textBuffer
-          textBuffer = ''
+          const chunks = textChunks
+          textChunks = []
           let event: Record<string, unknown>
           try {
+            const raw = decodeUtf8(concatBuffers(chunks))
             event = JSON.parse(raw) as Record<string, unknown>
           } catch {
             finish(voiceError('provider_failed', 'invalid realtime speech JSON'))
@@ -434,6 +454,7 @@ function streamRealtimeSpeech(
             }
             doneReceived = true
             clearTimer()
+            timer = Timer.set(() => finish(voiceError('deadline_exceeded')), 45000)
             consumeChain.then(
               () => finish(),
               (error) => finish(error),

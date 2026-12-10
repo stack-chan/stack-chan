@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises'
 import { createMuseNotePlayer } from '../note-tts-player.js'
 
 const source = (await readFile(new URL('../stopwatch-audio/output.js', import.meta.url), 'utf8'))
-  .replace("import { pcmLevel } from 'stackchan/voice/levels'", 'const pcmLevel = () => 0')
+  .replace("import { pcmLevel } from 'muse-stopwatch-levels'", 'const pcmLevel = () => 0')
 const { openOutput } = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`)
 
 // A conservative one-block credit clock exercises the actual player and adapter.

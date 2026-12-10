@@ -78,12 +78,12 @@ class PacketHandler extends Serial {
   #queue: (() => void)[] = []
   #busy = false
   #recovering = false
-  #readAvailable: (count: number) => void
+  #readAvailable: (count: number, buffered?: Uint8Array) => void
   constructor(option) {
-    const onReadable = function (this: PacketHandler, byte: number) {
+    const onReadable = function (this: PacketHandler, byte: number, buffered?: Uint8Array) {
       const rxBuf = this.#rxBuffer
       for (let b = 0; b < byte; b++) {
-        const value = this.read() as number | undefined
+        const value = buffered ? buffered[b] : (this.read() as number | undefined)
         if (value === undefined) break
         if (this.#recovering) continue
         // NOTE: We can safely read a number
@@ -160,9 +160,16 @@ class PacketHandler extends Serial {
     this.#state = RX_STATE.SEEK
   }
   poll(): void {
-    // Drain a bounded UART FIFO before timing out. The XS timer can run before
+    // Drain the UART FIFO before timing out. The XS timer can run before
     // an already posted Serial.onReadable callback under UI/audio load.
-    this.#readAvailable(128)
+    this.format = 'buffer'
+    let bytes: ArrayBuffer | undefined
+    try {
+      bytes = this.read() as ArrayBuffer | undefined
+    } finally {
+      this.format = 'number'
+    }
+    if (bytes && !this.#recovering) this.#readAvailable(bytes.byteLength, new Uint8Array(bytes))
   }
 
   hasCallbackOf(id: number): boolean {

@@ -16,6 +16,10 @@ export default class FakeSerial {
     this.writes.push(Uint8Array.from(bytes))
   }
   read() {
+    if (this.format === 'buffer') {
+      if (this.incoming.length === 0) return undefined
+      return Uint8Array.from(this.incoming.splice(0)).buffer
+    }
     return this.incoming.shift()
   }
   inject(bytes) {

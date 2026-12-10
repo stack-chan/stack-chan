@@ -12,6 +12,8 @@
     "m5stackchan-servo": "../../m5stackchan-servo",
     "m5stackchan-servo-driver": "../../m5stackchan-servo-driver",
     "scservo-driver": "../../scservo-driver",
+    "domain-values": "../../../util/domain-values",
+    "gaze-tracking-state": "../../internal/gaze-tracking-state",
     "motion-controller": "../../motion-controller",
     "stackchan-util": "../../../util/stackchan-util",
     "mac-address": "../../../util/sim/mac-address",

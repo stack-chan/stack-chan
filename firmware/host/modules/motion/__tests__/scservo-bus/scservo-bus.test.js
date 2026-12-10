@@ -17,6 +17,8 @@ for (const name of [
   'm5stackchan-servo',
   'm5stackchan-servo-driver',
   'scservo-driver',
+  'domain-values',
+  'gaze-tracking-state',
   'motion-controller',
   'stackchan-util',
   'mac-address',
@@ -48,10 +50,11 @@ function runTest() {
   // Noise received while idle can leave a syntactically valid partial frame.
   // Neither it nor an unread old ACK may settle or corrupt the next command.
   serial.inject([255, 255, 1, 8, 0])
-  serial.incoming.push(...response(1))
+  serial.incoming.push(...Array(160).fill(0), ...response(1))
   pan.setTorque(true, () => tilt.setTorque(true, () => completed++))
   pan.readRawPosition(() => completed++)
   equal(serial.writes.length, 1, 'only the first command is on the bus')
+  serial.options.onReadable.call(serial, serial.incoming.length)
   equal(completed, 0, 'buffered stale ACK cannot settle the new command')
   ack(1)
   equal(serial.writes.length, 2, 'one queued command starts after ACK')
@@ -94,7 +97,7 @@ function runTest() {
     assert(error == null, 'buffered ACK settles the write before timeout')
     bufferedCompleted++
   })
-  serial.incoming.push(...response(1))
+  serial.incoming.push(...Array(160).fill(0), ...response(1))
   Timer.advance(120)
   equal(bufferedCompleted, 1, 'already received ACK is accepted')
   serial.inject([])

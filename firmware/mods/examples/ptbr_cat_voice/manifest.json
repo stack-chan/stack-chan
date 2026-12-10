@@ -1,0 +1,23 @@
+{
+  "include": [
+    "$(MODDABLE)/examples/manifest_mod.json",
+    "../../../typings/mod/manifest-host-api.json"
+  ],
+  "modules": {
+    "*": ["./mod"],
+    "ptbr-voice-cascaded": "./cascaded",
+    "ptbr-voice-live": "./live",
+    "ptbr-voice-modes": "./modes",
+    "ptbr-voice-decisions-reactions": "./decisions-reactions",
+    "ptbr-voice-session": "./session"
+  },
+  "config": {
+    "openaiLive": {
+      "model": "gpt-live-1",
+      "backendModel": "gpt-6-luna",
+      "voice": "marin",
+      "instructions": "Você é o Stack-chan, um robô de estimação do tamanho da palma da mão. Responda sempre em português do Brasil, com frases curtas e naturais. Não use emojis nem símbolos difíceis de falar. Demonstre suas emoções no rosto.",
+      "volume": 0.1
+    }
+  }
+}

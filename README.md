@@ -3,7 +3,7 @@
 [![Build Stack-chan Firmware](https://github.com/stack-chan/stack-chan/actions/workflows/build.yml/badge.svg)](https://github.com/stack-chan/stack-chan/actions/workflows/build.yml)
 [![Discord server invitation](https://img.shields.io/badge/Discord-Join%20server-5865F2?logo=discord&logoColor=white)](https://discord.gg/eGhd9adnBm)
 
-[日本語](./README_ja.md)
+[日本語](./README_ja.md) | [Português (Brasil)](./README.pt-BR.md)
 
 ![stackchan](./docs/images/stackchan.gif)
 

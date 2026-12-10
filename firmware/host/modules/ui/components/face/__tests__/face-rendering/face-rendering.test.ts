@@ -1,5 +1,5 @@
 import { AppController } from 'app-controller'
-import { DogFace, FaceBase, ImageFace, SimpleFace } from 'behaviors/face'
+import { CatFace, DogFace, FaceBase, ImageFace, SimpleFace } from 'behaviors/face'
 import { createFaceSkinPalette } from 'face-skin'
 import { createFaceState, Emotion, type FaceState, setColorRGB } from 'face-state'
 import { Eye } from 'parts/eye'
@@ -142,6 +142,34 @@ applyFaceState(dogFace, dogOpen)
 assertChanged(dogEyebrowSad, dogLeftEyebrow.fillOutline, 'DogFace eyebrow should change with expression and eye open')
 assertChanged(dogMouthClosed, dogMouth.strokeOutline, 'DogFace mouth should change with mouth open')
 assertChanged(dogNoseClosed, dogNose.fillOutline, 'DogFace nose should change with mouth open')
+
+const catFace = new CatFace({ motions: [] }) as PiuNode
+const catLeftEar = childAt(catFace, 0)
+const catLeftEye = childAt(catFace, 2)
+const catLeftEyelid = childAt(catLeftEye, 1)
+const catNose = childAt(catFace, 4)
+const catMouth = childAt(catFace, 5)
+const catLeftWhisker = childAt(catFace, 6)
+const catClosed = createFaceState()
+catClosed.emotion = Emotion.SAD
+catClosed.eyes.left.open = 0.7
+catClosed.mouth.open = 0
+applyFaceState(catFace, catClosed)
+assert(catLeftEar.fillOutline, 'CatFace ear should render through a curved fill outline')
+assert(catLeftEyelid.fillOutline, 'CatFace eyelid should render through a Shape fill outline')
+assert(catNose.fillOutline, 'CatFace nose should render through a curved fill outline')
+assert(catMouth.strokeOutline, 'CatFace mouth should render through a curved stroke outline')
+assert(catLeftWhisker.strokeOutline, 'CatFace whiskers should render through a stroke outline')
+
+const catEarSad = catLeftEar.fillOutline
+const catMouthClosed = catMouth.strokeOutline
+const catOpen = createFaceState()
+catOpen.emotion = Emotion.ANGRY
+catOpen.eyes.left.open = 0.2
+catOpen.mouth.open = 1
+applyFaceState(catFace, catOpen)
+assertChanged(catEarSad, catLeftEar.fillOutline, 'CatFace ear should change with expression')
+assertChanged(catMouthClosed, catMouth.strokeOutline, 'CatFace mouth should change with mouth open')
 
 const imageFace = new ImageFace({ motions: [] }) as PiuNode
 const imageLeftEye = childAt(imageFace, 0)

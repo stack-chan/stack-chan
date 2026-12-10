@@ -1,0 +1,9 @@
+{
+  "include": ["./manifest.json"],
+  "config": {
+    "openaiLive": {
+      "apiKey": "",
+      "decisionsReactions": false
+    }
+  }
+}

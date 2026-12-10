@@ -1,6 +1,6 @@
 import type { PreferenceConfig } from 'loadPreference'
 import { createAppControllerApplication } from 'app-controller'
-import { DogFace, SimpleFace, SmallFace } from 'behaviors/face'
+import { CatFace, DogFace, SimpleFace, SmallFace } from 'behaviors/face'
 import Camera from 'camera'
 import type {
   HostConnectivity,
@@ -167,6 +167,7 @@ export function createStackchanContext(
   }
   const uiControllers = new Map<string, (param: unknown) => RobotUI>([
     ['dog', (param) => createStackchanUI(new DogFace(), asUIOptions(param))],
+    ['cat', (param) => createStackchanUI(new CatFace(), asUIOptions(param))],
     ['jitome', (param) => createStackchanUI(createJitomeFace().content, asUIOptions(param))],
     ['deal-with-it', (param) => createStackchanUI(new DealWithItFace(), asUIOptions(param))],
     ['simple', (param) => createStackchanUI(new SimpleFace(), asUIOptions(param))],

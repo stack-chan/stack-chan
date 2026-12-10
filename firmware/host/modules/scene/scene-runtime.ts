@@ -1,5 +1,6 @@
 import { Emoticon, type EmoticonKey } from 'effects/emoticon'
-import { type Emotion, toPiuColorString } from 'face-state'
+import type { FaceSkinPalette } from 'face-skin'
+import { DEFAULT_FACE_PRIMARY_COLOR, DEFAULT_FACE_SECONDARY_COLOR, type Emotion, toPiuColorString } from 'face-state'
 import { type HandPairState, Hands } from 'hands'
 import { MotionBusy, type MotionController, MotionTorqueCanceled } from 'motion-controller'
 import { type Container as PiuContainer, type Content as PiuContent, type Port as PiuPort, Port, Texture } from 'piu/MC'
@@ -33,33 +34,57 @@ const SCENE_LAYER_KEYS = [SCENE_EFFECT_KEY, SCENE_HANDS_KEY, SCENE_OBJECT_KEY]
 const EMPTY_HANDS: HandPairState = {}
 const MIN_NECK_TRANSITION_SECONDS = 0.15
 
+type ObjectLayer = { texture: InstanceType<typeof Texture>; x: number; y: number; tint: string }
+
 class ObjectBehavior extends Behavior {
   #object?: SceneObject
-  #texture?: InstanceType<typeof Texture>
-  #color = '#000000'
+  #textures = new Map<string, InstanceType<typeof Texture>>()
+  #layers: ObjectLayer[] = []
+  #fill = '#000000'
+  #primary = toPiuColorString(DEFAULT_FACE_PRIMARY_COLOR)
+  #secondary = toPiuColorString(DEFAULT_FACE_SECONDARY_COLOR)
+
+  onFaceSkin(port: PiuPort, palette: FaceSkinPalette) {
+    this.#primary = toPiuColorString(palette.primaryColor)
+    this.#secondary = toPiuColorString(palette.secondaryColor)
+    const object = this.#object
+    if (object?.layers) port.invalidate(object.x, object.y, object.width, object.height)
+  }
 
   onSceneObject(port: PiuPort, object: SceneObject | undefined) {
     if (object === this.#object) return
     const previous = this.#object
-    const texture =
-      object?.texture === previous?.texture ? this.#texture : object?.texture ? new Texture(object.texture) : undefined
-    if (texture && object && (object.width > texture.width || object.height > texture.height))
-      throw new RangeError('Scene object is larger than its texture')
-    this.#texture = texture
+    const textures = new Map<string, InstanceType<typeof Texture>>()
+    const layers: ObjectLayer[] = []
+    if (object) {
+      const load = (name: string, sx: number, sy: number, color: number | 'primary' | 'secondary') => {
+        const texture = textures.get(name) ?? this.#textures.get(name) ?? new Texture(name)
+        if (sx + object.width > texture.width || sy + object.height > texture.height)
+          throw new RangeError('Scene object is larger than its texture region')
+        textures.set(name, texture)
+        layers.push({ texture, x: sx, y: sy, tint: typeof color === 'number' ? toPiuColorString(color) : color })
+      }
+      if (object.layers) {
+        for (const layer of object.layers) load(layer.texture, layer.sourceX, layer.sourceY, layer.color)
+      } else if (object.texture) load(object.texture, 0, 0, object.color)
+      else this.#fill = toPiuColorString(object.color)
+    }
+    this.#layers = layers
+    this.#textures = textures
     this.#object = object
     if (previous) port.invalidate(previous.x, previous.y, previous.width, previous.height)
-    if (object) {
-      this.#color = toPiuColorString(object.color)
-      port.invalidate(object.x, object.y, object.width, object.height)
-    }
+    if (object) port.invalidate(object.x, object.y, object.width, object.height)
   }
 
   onDraw(port: PiuPort) {
     const object = this.#object
     if (!object) return
     const { x, y, width, height } = object
-    if (this.#texture) port.drawTexture(this.#texture, this.#color, x, y, 0, 0, width, height)
-    else port.fillColor(this.#color, x, y, width, height)
+    if (!this.#layers.length) port.fillColor(this.#fill, x, y, width, height)
+    for (const layer of this.#layers) {
+      const tint = layer.tint === 'primary' ? this.#primary : layer.tint === 'secondary' ? this.#secondary : layer.tint
+      port.drawTexture(layer.texture, tint, x, y, layer.x, layer.y, width, height)
+    }
   }
 }
 

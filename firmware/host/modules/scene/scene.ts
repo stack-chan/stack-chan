@@ -5,14 +5,23 @@ import type { HandPairState } from '../ui/components/hands/hand-sprites.js'
 
 export type NeckPose = Readonly<{ yaw: number; pitch: number }>
 
+export type SceneObjectLayer = Readonly<{
+  texture: string
+  sourceX: number
+  sourceY: number
+  color: number | 'primary' | 'secondary'
+}>
+
 export type SceneObject = Readonly<{
   x: number
   y: number
   width: number
   height: number
-  color: number
-  texture?: string
-}>
+}> &
+  (
+    | Readonly<{ color: number; texture?: string; layers?: never }>
+    | Readonly<{ layers: readonly SceneObjectLayer[]; texture?: never; color?: never }>
+  )
 
 /** 値は次の指定まで保持され、nullで対応する表示を元に戻す */
 export type Frame = Readonly<{
@@ -103,6 +112,40 @@ function isRecord(value: unknown): boolean {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
 
+function validColor(value: number): boolean {
+  return Number.isInteger(value) && validNumber(value, 0, 0xffffff)
+}
+
+function validAppearance(object: SceneObject): boolean {
+  if (object.layers === undefined)
+    return (
+      validColor(object.color) &&
+      (object.texture === undefined || (typeof object.texture === 'string' && object.texture.length > 0))
+    )
+  if (
+    !Array.isArray(object.layers) ||
+    object.layers.length === 0 ||
+    object.layers.length > 8 ||
+    object.color !== undefined ||
+    object.texture !== undefined
+  )
+    return false
+  for (const layer of object.layers) {
+    if (
+      !isRecord(layer) ||
+      typeof layer.texture !== 'string' ||
+      !layer.texture.length ||
+      !Number.isSafeInteger(layer.sourceX) ||
+      layer.sourceX < 0 ||
+      !Number.isSafeInteger(layer.sourceY) ||
+      layer.sourceY < 0 ||
+      !(layer.color === 'primary' || layer.color === 'secondary' || validColor(layer.color))
+    )
+      return false
+  }
+  return true
+}
+
 function compile(source: Timeline | Frame): CompiledTimeline | undefined {
   const timeline = 'cues' in source ? source : { durationMs: 0, cues: [{ atMs: 0, frame: source }] }
   if (
@@ -154,9 +197,7 @@ function compile(source: Timeline | Frame): CompiledTimeline | undefined {
         !validNumber(object.width, 1, 320) ||
         !Number.isInteger(object.height) ||
         !validNumber(object.height, 1, 240) ||
-        !Number.isInteger(object.color) ||
-        !validNumber(object.color, 0, 0xffffff) ||
-        (object.texture !== undefined && (typeof object.texture !== 'string' || !object.texture.length)))
+        !validAppearance(object))
     )
       return
 
@@ -178,7 +219,11 @@ function compile(source: Timeline | Frame): CompiledTimeline | undefined {
     const next = {
       neck: validatedNeck,
       hands,
-      object: object ? { ...object } : object,
+      object: object?.layers
+        ? { ...object, layers: object.layers.map((layer) => ({ ...layer })) }
+        : object
+          ? { ...object }
+          : object,
       expression: frame.expression,
       effect: frame.effect,
     }

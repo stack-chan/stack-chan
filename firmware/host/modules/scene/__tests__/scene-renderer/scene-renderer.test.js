@@ -160,6 +160,7 @@ async function verify() {
   assert(external.container != null, 'play leaves independent overlays mounted')
   await verifyOverlayOrder()
   await verifyNeckContentionAndShutdown()
+  await verifyLayeredObject()
   await verifySceneExample()
   trace('PASS: scene renderer drives neck, expression, effect, hands, prop and cleanup\n')
   trace('@@STACKCHAN_TEST:PASS@@\n')
@@ -319,6 +320,36 @@ async function verifyNeckContentionAndShutdown() {
   equal(torqueOff, 7, 'failed release is not attempted twice')
   equal(moveCount, 4, 'teardown failure still prevented any new rotation')
   equal(layerCount, 0, 'teardown failure still did not publish an effect')
+}
+
+async function verifyLayeredObject() {
+  const object = {
+    x: 12,
+    y: 8,
+    width: 16,
+    height: 16,
+    layers: [
+      { texture: 'hands-outer-mask.png', sourceX: 76, sourceY: 0, color: 0x789abc },
+      { texture: 'hands-inner-mask.png', sourceX: 152, sourceY: 76, color: 'secondary' },
+    ],
+  }
+  const result = runtime.create({ object })
+  assert(result.ok && (await result.value.start()).ok, 'loads both atlas regions')
+  const [port] = active
+  port.delegate('onFaceSkin', { primaryColor: 0x102030, secondaryColor: 0x123456 })
+  const draws = []
+  port.behavior.onDraw({ drawTexture: (_texture, ...args) => draws.push(args.join(',')) })
+  equal(
+    draws.join('|'),
+    '#789abc,12,8,76,0,16,16|#123456,12,8,152,76,16,16',
+    'draws ordered regions with fixed and face palette colors',
+  )
+  await result.value.stop()
+  equal(active.size, 0, 'stop removes layered object')
+  object.layers[1].sourceY = 9999
+  const invalid = runtime.create({ object }).value
+  equal((await invalid.start()).error?.code, 'output-failed', 'rejects regions beyond a loaded texture')
+  equal(active.size, 0, 'a failed texture region leaves no overlay')
 }
 
 async function verifySceneExample() {

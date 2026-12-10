@@ -24,7 +24,7 @@ export type SpeechPlaybackLifecycle = {
   openAudio(options: AudioOutOptions, volume: number): AudioOut
   attach<T extends Closable>(streamer: T): T
   addCleanup(cleanup: () => void): void
-  onPlayed(buffer: ArrayBuffer): void
+  onPlayed(buffer: ArrayBufferLike): void
   onPower(power: number): void
   onReady(state: boolean): void
   onError(error: unknown): void
@@ -78,7 +78,7 @@ export function createSpeechPlaybackLifecycle(
     addCleanup(cleanup: () => void): void {
       cleanupTasks.push(cleanup)
     },
-    onPlayed(buffer: ArrayBuffer): void {
+    onPlayed(buffer: ArrayBufferLike): void {
       if (completed) return
       owner.onPlayed?.(calculatePower(buffer))
     },

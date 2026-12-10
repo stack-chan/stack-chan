@@ -89,7 +89,7 @@ class HTTP {
 }
 
 test('speech flush is reusable, seals only at endInput and preserves bounded segment order', async () => {
-  const provider = OpenAISpeechTTS.create({ apiKey: 'test' })
+  const provider = OpenAISpeechTTS.create({ apiKey: 'test', model: 'legacy-http-tts' })
   assert.deepEqual(provider.capabilities, { input: 'segmented', output: 'streaming' })
   const synthesis = await provider.open({ ...createVoiceScope(), format: mono(24000), voice: 'alloy' })
   const heard: number[] = []
@@ -135,7 +135,7 @@ test('speech flush is reusable, seals only at endInput and preserves bounded seg
 })
 
 test('speech endInput waits for the active flush before synthesizing its tail', async () => {
-  const synthesis = await OpenAISpeechTTS.create({ apiKey: 'test' }).open({
+  const synthesis = await OpenAISpeechTTS.create({ apiKey: 'test', model: 'legacy-http-tts' }).open({
     ...createVoiceScope(),
     format: mono(24000),
     voice: 'alloy',
@@ -157,7 +157,7 @@ test('speech endInput waits for the active flush before synthesizing its tail', 
 })
 
 test('speech flush waits for consumer release; close aborts the pending operation and rejects later input', async () => {
-  const synthesis = await OpenAISpeechTTS.create({ apiKey: 'test' }).open({
+  const synthesis = await OpenAISpeechTTS.create({ apiKey: 'test', model: 'legacy-http-tts' }).open({
     ...createVoiceScope(),
     format: mono(24000),
     voice: 'alloy',
@@ -189,7 +189,7 @@ test('speech flush waits for consumer release; close aborts the pending operatio
 })
 
 test('empty speech closes without issuing HTTP, and failed flush cannot silently drop its segment', async () => {
-  const provider = OpenAISpeechTTS.create({ apiKey: 'test' })
+  const provider = OpenAISpeechTTS.create({ apiKey: 'test', model: 'legacy-http-tts' })
   const empty = await provider.open({ ...createVoiceScope(), format: mono(24000), voice: 'alloy' })
   await empty.flush()
   await empty.endInput()
@@ -206,7 +206,7 @@ test('empty speech closes without issuing HTTP, and failed flush cannot silently
 })
 
 test('speech defers socket closure until after its HTTP callback returns', async () => {
-  const synthesis = await OpenAISpeechTTS.create({ apiKey: 'test' }).open({
+  const synthesis = await OpenAISpeechTTS.create({ apiKey: 'test', model: 'legacy-http-tts' }).open({
     ...createVoiceScope(),
     format: mono(24000),
     voice: 'alloy',
@@ -223,7 +223,7 @@ test('speech defers socket closure until after its HTTP callback returns', async
 })
 
 test('speech rejects a request that ends before receiving HTTP headers', async () => {
-  const synthesis = await OpenAISpeechTTS.create({ apiKey: 'test' }).open({
+  const synthesis = await OpenAISpeechTTS.create({ apiKey: 'test', model: 'legacy-http-tts' }).open({
     ...createVoiceScope(),
     format: mono(24000),
     voice: 'alloy',
@@ -239,7 +239,7 @@ test('speech rejects a request that ends before receiving HTTP headers', async (
 })
 
 test('speech settles an exception thrown by the HTTP write callback', async () => {
-  const synthesis = await OpenAISpeechTTS.create({ apiKey: 'test' }).open({
+  const synthesis = await OpenAISpeechTTS.create({ apiKey: 'test', model: 'legacy-http-tts' }).open({
     ...createVoiceScope(),
     format: mono(24000),
     voice: 'alloy',
@@ -259,7 +259,7 @@ test('speech settles an exception thrown by the HTTP write callback', async () =
 
 test('aborting an idle synthesis ends its source, and closing endInput cannot start a queued request', async () => {
   const scope = createVoiceScope()
-  const provider = OpenAISpeechTTS.create({ apiKey: 'test' })
+  const provider = OpenAISpeechTTS.create({ apiKey: 'test', model: 'legacy-http-tts' })
   const idle = await provider.open({ ...scope, format: mono(24000), voice: 'alloy' })
   let reason: unknown
   subscribePcmSource(idle.output, {
@@ -287,19 +287,79 @@ test('aborting an idle synthesis ends its source, and closing endInput cannot st
   assert.equal(HTTP.activeSockets, 0)
 })
 
+type FakeWsOptions = {
+  dns: { io: typeof DNS }
+  host: string
+  port: number
+  path: string
+  headers?: Array<[string, string]>
+  onReadable(count: number, options?: { binary?: boolean; more?: boolean }): void
+  onWritable(count: number): void
+  onControl?(opcode: number, data: ArrayBuffer): void
+  onError(error?: unknown): void
+  onClose?(): void
+}
+class FakeWebSocket {
+  static readonly close = 8
+  static sockets: FakeWebSocket[] = []
+  options: FakeWsOptions
+  sent: string[] = []
+  closed = 0
+  connected = false
+  private incoming: Uint8Array = new Uint8Array(0)
+  constructor(options: FakeWsOptions) {
+    this.options = options
+    FakeWebSocket.sockets.push(this)
+    new options.dns.io().resolve({
+      onResolved: () => {
+        this.connected = true
+      },
+      onError: (error) => options.onError(error),
+    })
+  }
+  read(count: number) {
+    const chunk = this.incoming.subarray(0, count)
+    this.incoming = this.incoming.subarray(count)
+    return chunk.slice().buffer
+  }
+  write(data: ArrayBuffer) {
+    this.sent.push(new TextDecoder().decode(new Uint8Array(data)))
+    return 4096
+  }
+  deliverRaw(bytes: Uint8Array, more = false) {
+    this.incoming = bytes
+    this.options.onReadable(bytes.byteLength, { binary: false, more })
+  }
+  deliverText(text: string, more = false) {
+    this.deliverRaw(new TextEncoder().encode(text), more)
+  }
+  deliverJson(event: Record<string, unknown>) {
+    this.deliverText(JSON.stringify(event), false)
+  }
+  close() {
+    this.closed++
+  }
+}
+
 beforeEach(() => {
   Timer.reset()
   DNS.pending = []
   HTTP.clients = []
   HTTP.activeSockets = 0
+  FakeWebSocket.sockets = []
   Object.assign(globalThis, {
-    device: { network: { https: { client: { io: HTTP, dns: { io: DNS }, socket: {} } } } },
+    device: {
+      network: {
+        https: { client: { io: HTTP, dns: { io: DNS }, socket: {} } },
+        wss: { io: FakeWebSocket, dns: { io: DNS } },
+      },
+    },
   })
 })
 
 for (const termination of ['abort', 'deadline'] as const) {
   test(`remote speech ignores late DNS after ${termination} and permits the next synthesis`, async () => {
-    const provider = OpenAISpeechTTS.create({ apiKey: 'test' })
+    const provider = OpenAISpeechTTS.create({ apiKey: 'test', model: 'legacy-http-tts' })
     const scope = createVoiceScope()
     const synthesis = await provider.open({ ...scope, format: mono(24000), voice: 'alloy' })
     await synthesis.write('first')
@@ -338,5 +398,238 @@ for (const termination of ['abort', 'deadline'] as const) {
     Timer.advance(45000)
     assert.equal(HTTP.clients[0].closed, 1)
     assert.equal(HTTP.clients[1].closed, 1)
+  })
+}
+
+test('default OpenAISpeechTTS uses gpt-realtime-2.1-mini over Realtime WebSocket without hitting /v1/audio/speech', async () => {
+  const provider = OpenAISpeechTTS.create({ apiKey: 'test-key' })
+  assert.deepEqual(provider.capabilities, { input: 'segmented', output: 'streaming' })
+  const synthesis = await provider.open({ ...createVoiceScope(), format: mono(24000), voice: 'nova' })
+  const heard: number[] = []
+  let ended = false
+  subscribePcmSource(synthesis.output, {
+    write(bytes) {
+      heard.push(...bytes)
+    },
+    end(error) {
+      assert.equal(error, undefined)
+      ended = true
+    },
+  })
+
+  await synthesis.write('おはようございます')
+  const finished = synthesis.endInput()
+
+  assert.equal(HTTP.clients.length, 0)
+  assert.equal(FakeWebSocket.sockets.length, 1)
+  const ws = FakeWebSocket.sockets[0]
+  assert.equal(ws.options.host, 'api.openai.com')
+  assert.equal(ws.options.path, '/v1/realtime?model=gpt-realtime-2.1-mini')
+  assert.deepEqual(ws.options.headers, [['Authorization', 'Bearer test-key']])
+
+  ws.options.onWritable(4096)
+  ws.deliverJson({ type: 'session.created' })
+  assert.equal(ws.sent.length, 1)
+  const request = JSON.parse(ws.sent[0])
+  assert.equal(request.type, 'response.create')
+  assert.equal(request.response.conversation, 'none')
+  assert.deepEqual(request.response.output_modalities, ['audio'])
+  assert.equal(request.response.audio.output.voice, 'coral')
+  assert.equal(request.response.input[0].content[0].text, 'おはようございます')
+
+  // Split 4 PCM bytes across odd-byte delta boundary (1 byte + 3 bytes)
+  ws.deliverJson({
+    type: 'response.output_audio.delta',
+    delta: Buffer.from([1]).toString('base64'),
+  })
+  ws.deliverJson({
+    type: 'response.output_audio.delta',
+    delta: Buffer.from([2, 3, 4]).toString('base64'),
+  })
+  ws.deliverJson({ type: 'response.done', response: { status: 'completed' } })
+  await new Promise<void>((resolve) => setImmediate(resolve))
+  Timer.advance(0)
+  await finished
+
+  assert.equal(ended, true)
+  assert.deepEqual(heard, [1, 2, 3, 4])
+  assert.equal(ws.closed, 1)
+  await synthesis.close()
+})
+
+test('default OpenAISpeechTTS rejects failed Realtime response and defers socket closure', async () => {
+  const synthesis = await OpenAISpeechTTS.create({ apiKey: 'test-key' }).open({
+    ...createVoiceScope(),
+    format: mono(24000),
+    voice: 'alloy',
+  })
+  await synthesis.write('失敗テスト')
+  const failing = assert.rejects(synthesis.flush(), { code: 'provider_failed' })
+  const ws = FakeWebSocket.sockets[0]
+  ws.options.onWritable(4096)
+  ws.deliverJson({ type: 'session.created' })
+  ws.deliverJson({ type: 'response.done', response: { status: 'failed' } })
+  assert.equal(ws.closed, 0)
+  Timer.advance(0)
+  await failing
+  assert.equal(ws.closed, 1)
+  await synthesis.close()
+})
+
+test('Realtime consumer failure aborts synthesis before another network event', async () => {
+  const session = await OpenAISpeechTTS.create({ apiKey: 'test' }).open({
+    ...createVoiceScope(),
+    format: mono(24000),
+    voice: 'alloy',
+  })
+  const failure = new Error('consumer failed')
+  readSource(session.output, async () => {
+    throw failure
+  })
+  await session.write('consumer')
+  const failed = assert.rejects(session.endInput(), failure)
+  const ws = FakeWebSocket.sockets[0]
+  ws.deliverJson({ type: 'response.output_audio.delta', delta: 'AQI=' })
+  await new Promise<void>((resolve) => setImmediate(resolve))
+  Timer.advance(0)
+  await failed
+  assert.equal(ws.closed, 1)
+  await session.close()
+})
+
+test('default OpenAISpeechTTS rejects incomplete Realtime response after partial audio', async () => {
+  const synthesis = await OpenAISpeechTTS.create({ apiKey: 'test-key' }).open({
+    ...createVoiceScope(),
+    format: mono(24000),
+    voice: 'alloy',
+  })
+  await synthesis.write('途中終了')
+  const failing = assert.rejects(synthesis.flush(), { code: 'provider_failed' })
+  const ws = FakeWebSocket.sockets[0]
+  ws.options.onWritable(4096)
+  ws.deliverJson({ type: 'session.created' })
+  ws.deliverJson({
+    type: 'response.output_audio.delta',
+    delta: Buffer.from([1, 0, 2, 0]).toString('base64'),
+  })
+  ws.deliverJson({ type: 'response.done', response: { status: 'incomplete' } })
+  Timer.advance(0)
+  await failing
+  assert.equal(ws.closed, 1)
+  await synthesis.close()
+})
+
+test('default OpenAISpeechTTS reassembles split UTF-8 frames and enforces drain deadline on stalled consumer', async () => {
+  const synthesis = await OpenAISpeechTTS.create({ apiKey: 'test-key' }).open({
+    ...createVoiceScope(),
+    format: mono(24000),
+    voice: 'alloy',
+  })
+  readSource(synthesis.output, () => new Promise<void>(() => {}))
+  await synthesis.write('明日の予定')
+  const failing = assert.rejects(synthesis.flush(), { code: 'deadline_exceeded' })
+  const ws = FakeWebSocket.sockets[0]
+  ws.options.onWritable(4096)
+
+  // Split a 3-byte Japanese UTF-8 character across two WebSocket reads
+  const createdBytes = new TextEncoder().encode(JSON.stringify({ type: 'session.created', note: '明日' }))
+  const splitAt = createdBytes.indexOf(0xe6) + 1
+  assert.ok(splitAt > 0 && splitAt < createdBytes.length)
+  ws.deliverRaw(createdBytes.subarray(0, splitAt), true)
+  ws.deliverRaw(createdBytes.subarray(splitAt), false)
+  assert.equal(ws.sent.length, 1)
+
+  ws.deliverJson({
+    type: 'response.output_audio.delta',
+    delta: Buffer.from([1, 0, 2, 0]).toString('base64'),
+  })
+  ws.deliverJson({ type: 'response.done', response: { status: 'completed' } })
+  // Drain deadline fires when consumer never settles
+  Timer.advance(45000)
+  Timer.advance(0)
+  await failing
+  assert.equal(ws.closed, 1)
+  await synthesis.close()
+})
+
+test('Realtime synthesis rejects a completed response ending in half a sample', async () => {
+  const session = await OpenAISpeechTTS.create({ apiKey: 'test' }).open({
+    ...createVoiceScope(),
+    format: mono(24000),
+    voice: 'alloy',
+  })
+  await session.write('tail')
+  const failed = assert.rejects(session.endInput(), { code: 'provider_failed' })
+  const ws = FakeWebSocket.sockets[0]
+  ws.deliverJson({ type: 'response.output_audio.delta', delta: 'AQID' })
+  ws.deliverJson({ type: 'response.done', response: { status: 'completed' } })
+  Timer.advance(0)
+  await failed
+  assert.equal(ws.closed, 1)
+  await session.close()
+})
+
+for (const termination of ['close', 'error'] as const) {
+  test(`Realtime synthesis drains after transport ${termination} without closing the socket twice`, async () => {
+    const session = await OpenAISpeechTTS.create({ apiKey: 'test' }).open({
+      ...createVoiceScope(),
+      format: mono(24000),
+      voice: 'alloy',
+    })
+    let release!: () => void
+    readSource(
+      session.output,
+      () =>
+        new Promise<void>((resolve) => {
+          release = resolve
+        }),
+    )
+    await session.write('drain')
+    const finished = session.endInput()
+    const ws = FakeWebSocket.sockets[0]
+    ws.deliverJson({ type: 'response.output_audio.delta', delta: 'AQI=' })
+    ws.deliverJson({ type: 'response.done', response: { status: 'completed' } })
+    ws.close()
+    if (termination === 'close') ws.options.onClose?.()
+    else ws.options.onError(new Error('peer reset'))
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    release()
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    Timer.advance(0)
+    await finished
+    assert.equal(ws.closed, 1)
+    await session.close()
+  })
+}
+
+for (const termination of ['cancel', 'deadline'] as const) {
+  test(`Realtime synthesis ignores stale DNS after ${termination} during a retry`, async () => {
+    const provider = OpenAISpeechTTS.create({ apiKey: 'test' })
+    const open = () => provider.open({ ...createVoiceScope(), format: mono(24000), voice: 'alloy' })
+    const first = await open()
+    await first.write('first')
+    const failed = assert.rejects(first.endInput(), {
+      code: termination === 'cancel' ? 'cancelled' : 'deadline_exceeded',
+    })
+    const closing = termination === 'cancel' ? first.close() : undefined
+    if (!closing) Timer.advance(45000)
+    const next = await open()
+    await next.write('second')
+    const finished = next.endInput()
+    const [previous, current] = FakeWebSocket.sockets
+    DNS.pending[0].onResolved('api.openai.com', '127.0.0.1')
+    DNS.pending[0].onError(new Error('stale'))
+    DNS.pending[1].onResolved('api.openai.com', '127.0.0.1')
+    assert.equal(previous.connected, false)
+    assert.equal(current.connected, true)
+    current.deliverJson({ type: 'response.output_audio.delta', delta: 'AQI=' })
+    current.deliverJson({ type: 'response.done', response: { status: 'completed' } })
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    Timer.advance(0)
+    await Promise.all([failed, closing, finished])
+    assert.equal(previous.closed, 1)
+    assert.equal(current.closed, 1)
+    await first.close()
+    await next.close()
   })
 }

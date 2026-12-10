@@ -14,7 +14,7 @@ test('native speech build isolates its output and bounds retained main-VM slot g
   assert.ok(!native.include.includes('./manifest.json'))
   native.build.NAME = standard.build.NAME
   native.modules['muse-native-speech-enabled'] = './native-speech-disabled'
-  assert.deepEqual(native.esp32Config, { CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_CROSS_SIGNED_VERIFY: 'y', CONFIG_MBEDTLS_HAVE_TIME_DATE: 'y' })
+  assert.deepEqual(native.esp32Config, { CONFIG_MBEDTLS_DYNAMIC_BUFFER: 'y', CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_CROSS_SIGNED_VERIFY: 'y', CONFIG_MBEDTLS_HAVE_TIME_DATE: 'y' })
   assert.equal(native.creation.heap.incremental, 256)
   assert.equal(standard.creation.heap.incremental, 1024)
   native.creation.heap.incremental = standard.creation.heap.incremental

@@ -26,6 +26,7 @@ export type NetworkServiceOptions = {
   ssid?: string
   password?: string
   connectionTimeoutMs?: number
+  observeBootAuthentication?: boolean
   reconnectDelayMs?: number
   onStateChanged?: NetworkStateChanged
 }
@@ -59,7 +60,7 @@ export class NetworkService {
         this.#handleWiFiChanged(property)
       },
     })
-    if (Modules.has('wifi-auth-observer')) {
+    if (options.observeBootAuthentication && Modules.has('wifi-auth-observer')) {
       this.#authObserver = Modules.importNow('wifi-auth-observer') as WiFiAuthObserver
     }
     // Initialize the shared policy after the driver, preserving active leases.
@@ -156,7 +157,7 @@ export class NetworkService {
         if (found) return
         const state = this.#transition({ type: 'scan-finished' })
         if (state === NetworkConnectionState.FAILED) {
-          const message = `Access point "${this.#ssid}" not found`
+          const message = 'Access point not found'
           trace(`${message}\n`)
           this.#handleError(message)
           return
@@ -177,7 +178,7 @@ export class NetworkService {
       return
     }
     if (connection >= 400) {
-      trace(`Connected to: ${this.#wifi.SSID}\n`)
+      trace('Wi-Fi associated\n')
       return
     }
     if (connection <= 200) {

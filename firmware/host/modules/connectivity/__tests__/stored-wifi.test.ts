@@ -255,3 +255,19 @@ test('boot Wi-Fi keeps the short retry delay for a rejected password', async () 
   networkManager.completeLastConnection()
   assert.deepEqual(await connectivity.network.ready, { status: 'connected' })
 })
+
+test('offline selection during the authentication timeout completes boot without retrying', async () => {
+  const { networkManager } = await setup({ 'wifi.ssid': 'boot-ap', 'wifi.password': 'saved-secret' })
+  const { startHostBootServices } = await import('../../../app/boot-services.js')
+  const { connectivity } = startHostBootServices({
+    wifi: {
+      async promptRecoveryChoice(status) {
+        assert.equal(status.autoRetryMs, 60_000)
+        return 'offline'
+      },
+    },
+  })
+  networkManager.failLastConnection('authentication response timeout')
+  assert.equal((await connectivity.network.ready).status, 'skipped')
+  assert.equal(networkManager.getStartedConnections().length, 1)
+})

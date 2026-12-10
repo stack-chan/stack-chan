@@ -1,4 +1,5 @@
 export type StartNetworkConnectionOptions = {
+  observeBootAuthentication?: boolean
   ssid: string
   password: string
   scanBeforeConnect?: boolean

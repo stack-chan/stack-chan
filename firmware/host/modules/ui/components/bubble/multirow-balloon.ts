@@ -8,6 +8,7 @@ import {
   type Text as PiuText,
   Port,
 } from 'piu/MC'
+import { uiFont } from 'ui-theme'
 
 const defaultOptions = {
   left: 0,
@@ -18,7 +19,6 @@ const defaultOptions = {
   paddingY: 2,
   radius: 6,
   text: '',
-  font: 'k8x12-12',
   charWidth: 8,
   lineHeight: 12,
 }
@@ -58,6 +58,7 @@ function getTextStyle(font: string, color: number | string): PiuStyle {
 
 export const MultiRowBalloon = Container.template((opts: MultiRowBalloonOptions = {}) => {
   const o = { ...defaultOptions, ...opts }
+  const font = opts.font ?? uiFont()
   let background: PiuPort | null = null
   let bodyText: BodyText | null = null
   let currentPrimary: number | null = null
@@ -70,7 +71,7 @@ export const MultiRowBalloon = Container.template((opts: MultiRowBalloonOptions 
   const top = opts.top
   const bottom = opts.bottom ?? defaultOptions.bottom
   const width = opts.width
-  const style = getTextStyle(o.font, '#000')
+  const style = getTextStyle(font, '#000')
 
   const resolveWidth = (self: PiuContainer) => {
     const w = self.width
@@ -151,7 +152,7 @@ export const MultiRowBalloon = Container.template((opts: MultiRowBalloonOptions 
         if (primary === currentPrimary && secondary === currentSecondary) return
         currentPrimary = primary
         currentSecondary = secondary
-        bodyText.style = getTextStyle(o.font, primary)
+        bodyText.style = getTextStyle(font, primary)
         background.invalidate()
       }
 

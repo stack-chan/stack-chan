@@ -1,4 +1,4 @@
-export const SUPPORTED_LOCALES = Object.freeze(['ja', 'en', 'zh-CN'] as const)
+export const SUPPORTED_LOCALES = Object.freeze(['ja', 'en', 'zh-CN', 'pt-BR'] as const)
 export type SupportedLocale = (typeof SUPPORTED_LOCALES)[number]
 export const DEFAULT_LOCALE: SupportedLocale = 'ja'
 export type LocalizationValue = string | number
@@ -23,6 +23,24 @@ const japanese: Readonly<Record<string, string>> = Object.freeze({
   'status.ready': '準備完了',
   'status.off': 'オフ',
   'status.unknown': '不明',
+  'language.portugueseBrazil': 'Português (Brasil)',
+  'drawer.face.cat': 'ねこ',
+  'drawer.speak': '話す',
+  'balloon.hello': 'スタックちゃんからこんにちは',
+  'balloon.looking': '見ています',
+  'balloon.lookAway': 'よそ見',
+  'balloon.moving': '動いています...',
+  'balloon.servoError': 'サーボエラー',
+  'balloon.playingTone': '音を再生中...',
+  'balloon.toneComplete': '再生完了',
+  'balloon.toneError': '再生エラー',
+  'balloon.recording': '録音中...',
+  'balloon.recordFailed': '録音失敗',
+  'balloon.playing': '再生中...',
+  'balloon.playbackComplete': '再生完了',
+  'balloon.recordedBytes': '{bytes}バイト録音しました',
+  'balloon.audioError': 'オーディオエラー',
+  'speech.sample': 'こんにちわ。すたっくちゃんです。',
 })
 
 let currentLocale: SupportedLocale = DEFAULT_LOCALE
@@ -33,6 +51,7 @@ export function normalizeLocale(value: unknown): SupportedLocale | undefined {
   if (language === 'ja') return 'ja'
   if (language === 'en') return 'en'
   if (language === 'zh') return 'zh-CN'
+  if (language === 'pt') return 'pt-BR'
   return undefined
 }
 

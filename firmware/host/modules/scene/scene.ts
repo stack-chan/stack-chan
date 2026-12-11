@@ -220,7 +220,7 @@ function compile(source: Timeline | Frame): CompiledTimeline | undefined {
       neck: validatedNeck,
       hands,
       object: object?.layers
-        ? { ...object, layers: object.layers.map((layer) => ({ ...layer })) }
+        ? { ...object, layers: object.layers.map((layer: SceneObjectLayer) => ({ ...layer })) }
         : object
           ? { ...object }
           : object,

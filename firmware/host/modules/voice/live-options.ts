@@ -67,6 +67,7 @@ export type LiveOptions = (
     error?: string
   }): void
   onStateChanged?(state: 'idle' | 'connecting' | 'connected' | 'closing' | 'closed' | 'error'): void
+  onStandbyChanged?(standby: boolean): void
   onTranscript?(fragment: Transcript): void
   onDecisionEvent?(event: LiveDecisionEvent): void
   /** @deprecated Use the Conversation event stream or onDecisionEvent. */

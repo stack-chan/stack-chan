@@ -7,6 +7,7 @@ export class LiveSession {
     settings,
     reactions = undefined,
     onState,
+    onStandbyChanged,
   }) {
     this.createConversation = createConversation
     this.createPipeline = createPipeline
@@ -15,6 +16,7 @@ export class LiveSession {
     this.settings = settings
     this.reactions = reactions
     this.onState = onState
+    this.onStandbyChanged = onStandbyChanged
   }
 
   start(onEnded) {
@@ -65,6 +67,11 @@ export class LiveSession {
             if (this.active === entry && !entry.cancelled) this.reactions.receive(event)
           },
         }),
+        onStandbyChanged: (standby) => {
+          if (this.active !== entry || entry.cancelled) return
+          entry.standby = standby
+          if (entry.connected) this.onStandbyChanged?.(standby)
+        },
         onError: () => {
           if (this.active !== entry) return
           entry.failure = 'error'
@@ -84,7 +91,8 @@ export class LiveSession {
       } catch {
         trace('[openai-live] realtime UI scheduling failed\n')
       }
-      this.onState('connected')
+      entry.connected = true
+      this.onState('connected', entry.standby)
       return true
     } catch {
       if (!entry.cancelled) entry.failure = 'error'

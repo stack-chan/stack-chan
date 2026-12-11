@@ -49,6 +49,7 @@ import { BlocklyWorkspace } from '@/features/project-editor/blockly-workspace'
 import { ProjectAssetsPanel } from '@/features/project-editor/project-assets-panel'
 import { ProjectSimulatorDialog } from '@/features/project-editor/project-simulator-dialog'
 import { useProjectEditor } from '@/features/project-editor/use-project-editor'
+import { registerSamplePicker } from '@/editor/sample-picker-webmcp.mjs'
 import { DEVICE_PROFILES } from '@/editor/capabilities.mjs'
 
 function ProjectNameField({ value, onCommit }: { value: string; onCommit: (value: string) => void }) {
@@ -83,6 +84,14 @@ export function ProjectEditorPage() {
   const assetRef = useRef<HTMLInputElement>(null)
   const [samplesOpen, setSamplesOpen] = useState(false)
   const [clearOpen, setClearOpen] = useState(false)
+
+  const ready = Boolean(editor.project)
+  useEffect(() => {
+    if (!ready) return
+    const controller = new AbortController()
+    void registerSamplePicker(() => setSamplesOpen(true), controller.signal)
+    return () => controller.abort()
+  }, [ready])
 
   if (!editor.project) {
     return (
@@ -209,6 +218,7 @@ export function ProjectEditorPage() {
         <div className="grid min-w-0 min-h-[calc(100dvh-12rem)] gap-4 xl:grid-cols-[minmax(0,1fr)_24rem]">
           <BlocklyWorkspace
             initialWorkspace={project.workspace}
+            getProjectId={editor.getProjectId}
             target={project.target}
             locale={editor.locale}
             onChange={editor.onWorkspaceChange}

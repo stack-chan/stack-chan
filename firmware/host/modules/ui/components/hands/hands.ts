@@ -108,10 +108,10 @@ function pair(shape: HandSpriteState, y: number): HandPairState {
 }
 
 function clap(closed: boolean): HandPairState {
-  const centerOffset = closed ? 19 : 44
+  const centerOffset = closed ? 36 : 52
   return {
-    left: hand('side-open', HAND_SCREEN_WIDTH / 2 - centerOffset, 144, closed ? 0 : -Math.PI / 4),
-    right: hand('side-open', HAND_SCREEN_WIDTH / 2 + centerOffset, 144, closed ? 0 : Math.PI / 4),
+    left: hand('side-open', HAND_SCREEN_WIDTH / 2 - centerOffset, 193, closed ? 0 : -Math.PI / 4),
+    right: hand('side-open', HAND_SCREEN_WIDTH / 2 + centerOffset, 193, closed ? 0 : Math.PI / 4),
   }
 }
 

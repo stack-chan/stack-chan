@@ -21,6 +21,27 @@ milliseconds, romanizes each one-kana-mora lyric, and calls
 M5StackChan CoreS3 and WASM simulator profiles, which both run the same bundled
 engine.
 
+## Compose blocks through WebMCP
+
+On the Blockly editor page, call `stackchan_blockly_describe_blocks` with `{}` to list the block types for the current device profile. Pass a type, for example `{"type":"stackchan_on_button"}`, to discover its editable fields, dropdown values and connection names.
+
+Copy the returned `revision` into `expectedRevision` on the write. If the project, toolbox or workspace changes before the request arrives, read the catalog again and check your intended edit. Repeating a successful request with its old revision cannot add a duplicate stack.
+
+Pass up to 100 new blocks to `stackchan_blockly_append_blocks` together. The catalog includes the fixed block entries for the current target. Variable and procedure flyouts are available through the ordinary Blockly UI. Give each block an ID for use within the request. A named input points to a value or statement block, and `next` points to the following statement. For example, this adds a button B handler that shows a custom message.
+
+```json
+{
+  "expectedRevision": "<revision returned by describe_blocks>",
+  "blocks": [
+    {"id":"button","type":"stackchan_on_button","fields":{"BUTTON":"b"},"inputs":{"DO":"show"}},
+    {"id":"show","type":"stackchan_show_balloon","inputs":{"TEXT":"message"}},
+    {"id":"message","type":"text","fields":{"TEXT":"Tea is ready!"}}
+  ]
+}
+```
+
+The editor validates the batch before adding it to the current workspace. Existing stacks stay in place. You can inspect the generated source and undo the addition in Blockly. From `web/`, run `node editor/block-edit-browser-check.mjs` with Chrome installed to verify discovery, editing and persistence in a temporary browser profile.
+
 ## Files
 
 | File                                       | Role                                                                 |

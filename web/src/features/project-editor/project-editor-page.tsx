@@ -218,6 +218,7 @@ export function ProjectEditorPage() {
         <div className="grid min-w-0 min-h-[calc(100dvh-12rem)] gap-4 xl:grid-cols-[minmax(0,1fr)_24rem]">
           <BlocklyWorkspace
             initialWorkspace={project.workspace}
+            getProjectId={editor.getProjectId}
             target={project.target}
             locale={editor.locale}
             onChange={editor.onWorkspaceChange}

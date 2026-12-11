@@ -3,6 +3,7 @@ import 'blockly/blocks'
 import { javascriptGenerator, Order } from 'blockly/javascript'
 import { useEffect, useRef } from 'react'
 
+import { registerBlockEditTools } from './block-edit-tools'
 import { useI18n } from '@/app/i18n-provider'
 import { type Locale } from '@/lib/i18n/catalogs'
 import { setLocale as setLegacyLocale } from '../../../i18n.mjs'
@@ -31,12 +32,14 @@ export type BlocklyWorkspaceController = {
 
 export function BlocklyWorkspace({
   initialWorkspace,
+  getProjectId,
   target,
   locale,
   onChange,
   onReady,
 }: {
   initialWorkspace: Record<string, unknown>
+  getProjectId: () => string | undefined
   target: string
   locale: Locale
   onChange: (snapshot: BlocklyWorkspaceSnapshot) => void
@@ -58,13 +61,13 @@ export function BlocklyWorkspace({
   useEffect(() => {
     const host = hostRef.current
     if (!host) return
-    let active = true
+    const lifetime = new AbortController()
     let workspace: Blockly.WorkspaceSvg | undefined
     let resizeObserver: ResizeObserver | undefined
 
     const initialize = async () => {
       await setLegacyLocale(locale)
-      if (!active) return
+      if (lifetime.signal.aborted) return
       Blockly.setLocale(blocklyMessagesFor(locale))
       if (blocksRegisteredRef.current) {
         defineStackchanBlocks(Blockly)
@@ -72,7 +75,8 @@ export function BlocklyWorkspace({
         registerStackchanBlocks(Blockly, javascriptGenerator, Order)
         blocksRegisteredRef.current = true
       }
-      const toolbox = toolboxForTarget(localizedToolbox(), targetRef.current)
+      let currentTarget = targetRef.current
+      let toolbox = toolboxForTarget(localizedToolbox(), currentTarget)
       workspace = Blockly.inject(host, {
         toolbox,
         renderer: 'zelos',
@@ -118,7 +122,9 @@ export function BlocklyWorkspace({
         },
         snapshot,
         setTarget: (nextTarget) => {
-          workspace!.updateToolbox(toolboxForTarget(localizedToolbox(), nextTarget))
+          currentTarget = nextTarget
+          toolbox = toolboxForTarget(localizedToolbox(), nextTarget)
+          workspace!.updateToolbox(toolbox)
           emit()
         },
       }
@@ -132,17 +138,22 @@ export function BlocklyWorkspace({
       resizeObserver.observe(host)
       controllerRef.current = controller
       onReadyRef.current(controller)
+      void registerBlockEditTools(
+        workspace,
+        () => ({ projectId: getProjectId(), target: currentTarget, toolbox }),
+        lifetime.signal
+      )
     }
 
     void initialize()
     return () => {
-      active = false
+      lifetime.abort()
       resizeObserver?.disconnect()
       controllerRef.current = null
       onReadyRef.current(null)
       workspace?.dispose()
     }
-  }, [locale])
+  }, [getProjectId, locale])
 
   useEffect(() => {
     targetRef.current = target

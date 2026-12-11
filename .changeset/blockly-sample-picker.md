@@ -2,4 +2,4 @@
 "stackchan-web": minor
 ---
 
-Allow browser agents to open the Blockly sample picker. The user selects the sample in the editor.
+Browser agents can discover Blockly blocks for the selected device, add connected stacks to the open project, and open the sample picker.

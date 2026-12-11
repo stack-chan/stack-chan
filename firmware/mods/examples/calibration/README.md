@@ -3,13 +3,15 @@
 Saves the center offset of the pan (left/right) and tilt (up/down) servos to the servos on a Stack-chan that uses SCServo (for example SCS0009).
 
 > [!WARNING]
-> As noted in the source, this MOD is under construction. Setting the pan/tilt offset may not work properly.
+> **This MOD cannot start on the current host.** `mod.js` reads `context._driver._pan`, but the current host context has no `_driver`, so it throws a startup error before any button is registered, whatever the driver type. The workflow below is unavailable until the MOD reads the driver through a supported host property.
+>
+> As also noted in the source, this MOD is under construction.
 
-## Target
+## Target (once the MOD is fixed)
 
 It assumes `driver.type` is `scservo` (the MOD calls the SCServo offset methods on `_driver._pan` and `_driver._tilt`). M5StackChan CoreS3 firmware locks the driver to `m5stackchan` and Stack-chan RT firmware locks it to `dynamixel` (see [Build and flash firmware](../../../docs/setup/flashing-firmware.md)).
 
-## How to use
+## Intended workflow (currently unavailable)
 
 1. On start, the pan and tilt offsets are reset to 0. The current angles and offsets are logged every second
 2. **Button C**: moves both servos to 100 degrees, then turns torque off after 0.5 s so the head can be moved by hand

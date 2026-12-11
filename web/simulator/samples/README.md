@@ -21,7 +21,7 @@ export async function onContextCreated(robot) {
 }
 ```
 
-To rebuild it with Moddable SDK 10.1.1, use the release configuration so the
+To rebuild it with Moddable SDK 10.5.0, use the release configuration so the
 archive does not embed host-specific source paths:
 
 ```sh

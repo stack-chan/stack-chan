@@ -188,7 +188,7 @@ test('NetworkService scanAndConnect reports scan exhaustion when the target acce
     failureReason = reason ?? ''
   })
 
-  assert.equal(failureReason, 'Access point "stackchan-ap" not found')
+  assert.equal(failureReason, 'Access point not found')
   assert.equal(getFakeWiFiInstances()[0]?.connectOptions, undefined)
   service.close()
 })
@@ -217,5 +217,39 @@ for (const end of ['close', 'timeout', 'disconnect', 'error'] as const) {
       Date.now = now
       service.close()
     }
+  })
+}
+
+for (const [expired, boot] of [
+  [true, true],
+  [false, true],
+  [true, false],
+]) {
+  test(`NetworkService reports the initial authentication timeout only when observed (expired=${expired}, boot=${boot})`, async () => {
+    const { NetworkService } = await setup()
+    let started = false
+    resetModules({
+      'wifi-auth-observer': {
+        begin() {
+          started = true
+        },
+        timedOut() {
+          assert.equal(started, true)
+          return expired
+        },
+      },
+    })
+    const service = new NetworkService({
+      ssid: 'stackchan-ap',
+      password: 'saved-secret',
+      observeBootAuthentication: boot,
+    })
+    let reason: string | undefined
+    service.connect(undefined, (value) => {
+      reason = value
+    })
+    getFakeWiFiInstances()[0]?.emitDisconnected()
+    assert.equal(reason, expired && boot ? 'authentication response timeout' : 'connection failed')
+    service.close()
   })
 }

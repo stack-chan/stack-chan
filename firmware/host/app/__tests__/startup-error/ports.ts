@@ -13,7 +13,7 @@ export type StackchanDockRuntime = {
   remoteConversationSession?: unknown
 }
 export type BootWiFiStatus = { attempt: number; maxAttempts: number; message: string }
-export type BootWiFiRecoveryStatus = BootWiFiStatus & { reason: string; sntpHost?: string }
+export type BootWiFiRecoveryStatus = BootWiFiStatus & { reason: string; sntpHost?: string; autoRetryMs?: number }
 export type PreferenceConfig = Record<string, Record<string, unknown>>
 export type TestState = {
   phase: 'early' | 'launch' | 'network' | 'context' | 'behavior' | 'success'

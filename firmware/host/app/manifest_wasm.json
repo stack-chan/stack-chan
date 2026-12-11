@@ -22,6 +22,13 @@
         "blocks": [],
         "localization": true,
         "monochrome": true
+      },
+      {
+        "source": "../modules/ui/assets/fonts/StackchanLatin-Regular",
+        "name": "StackchanLatin",
+        "size": 12,
+        "characterFiles": "../modules/ui/assets/fonts/StackchanLatin-chars.txt",
+        "monochrome": true
       }
     ],
     "*-alpha": [

@@ -17,8 +17,11 @@ export function openLiveMode(context, settings) {
 
   let session = null
   let active = false
+  let starting = false
+  let stopRequested = false
   let muted = false
   let disposed = false
+  let releaseFailed = false
   let statusBalloon
   let releaseFacePause
   let lastMouthUpdate = -Infinity
@@ -62,94 +65,117 @@ export function openLiveMode(context, settings) {
     }
   }
 
-  async function start() {
-    if (disposed || active) return
-    if (typeof settings.apiKey !== 'string' || !settings.apiKey.trim()) {
-      showStatus(messages.configuration)
-      return
+  function onSessionEvent(event) {
+    if (!active) return
+    if (event.type === 'output.level') {
+      const now = Date.now()
+      if (event.value !== 0 && now - lastMouthUpdate < 100) return
+      lastMouthUpdate = event.value === 0 ? -Infinity : now
+      setMouth(Math.min(10, Math.round((event.value * 32768) / 200)) / 10)
+    } else if (event.type === 'error') {
+      resetMouth()
+      if (event.fatal) void stop()
+    } else if (event.type === 'turn.ended') {
+      resetMouth()
     }
+  }
+
+  async function start() {
+    if (disposed || active || starting) return
+    starting = true
+    stopRequested = false
     try {
-      const ready = await networkReady
-      if (disposed) return
-      if (ready && ready.status !== 'connected') {
-        showStatus('Sem rede')
+      if (typeof settings.apiKey !== 'string' || !settings.apiKey.trim()) {
+        showStatus(messages.configuration)
         return
       }
-    } catch {
-      // Proceed without a network-ready signal; the worker reports its own failures.
-    }
-    showStatus(messages.connecting)
-    drawer.setDrawerButtonState(SESSION, true)
-
-    const prepared = context.conversation.ChatConversation.create({
-      provider: {
-        type: 'googleGeminiLive',
-        apiKey: settings.apiKey,
-        modelID: settings.model,
-        voiceID: settings.voice,
-        instructions: settings.instructions,
-      },
-      microphoneMuted: false,
-      onEvent(event) {
-        if (disposed || !active) return
-        if (event.type === 'output.level') {
-          const now = Date.now()
-          if (event.value !== 0 && now - lastMouthUpdate < 100) return
-          lastMouthUpdate = event.value === 0 ? -Infinity : now
-          setMouth(Math.min(10, Math.round((event.value * 32768) / 200)) / 10)
-        } else if (event.type === 'turn.ended' || event.type === 'error') {
-          resetMouth()
+      try {
+        const ready = await networkReady
+        if (disposed || stopRequested) return
+        if (ready && ready.status !== 'connected') {
+          showStatus('Sem rede')
+          return
         }
-      },
-    })
-    if (prepared.ok === false) {
-      showStatus(messages.error)
-      drawer.setDrawerButtonState(SESSION, false)
-      return
+      } catch {
+        // Proceed without a network-ready signal; the worker reports its own failures.
+      }
+      if (disposed || stopRequested) return
+      showStatus(messages.connecting)
+      drawer.setDrawerButtonState(SESSION, true)
+
+      const prepared = context.conversation.ChatConversation.create({
+        provider: {
+          type: 'googleGeminiLive',
+          apiKey: settings.apiKey,
+          modelID: settings.model,
+          voiceID: settings.voice,
+          instructions: settings.instructions,
+        },
+        microphoneMuted: false,
+        onEvent: onSessionEvent,
+      })
+      if (prepared.ok === false) {
+        showStatus(messages.error)
+        drawer.setDrawerButtonState(SESSION, false)
+        return
+      }
+      let opened
+      try {
+        opened = await prepared.value.start()
+      } catch {
+        opened = undefined
+      }
+      if (disposed || stopRequested) {
+        if (opened?.ok) {
+          try {
+            await opened.value.close({ mode: 'abort' })
+          } catch {
+            // Ignore; the host already owns the lease on disposal.
+          }
+        }
+        return
+      }
+      if (!opened || opened.ok === false) {
+        showStatus(messages.error)
+        drawer.setDrawerButtonState(SESSION, false)
+        return
+      }
+      session = opened.value
+      active = true
+      muted = false
+      try {
+        session.setVolume(settings.volume ?? 0.1)
+      } catch {
+        // Volume is optional; keep the default.
+      }
+      pauseFace()
+      drawer.setDrawerButtonState(MUTE, muted)
+      showStatus(messages.connected)
+    } finally {
+      starting = false
     }
-    let opened
-    try {
-      opened = await prepared.value.start()
-    } catch {
-      opened = undefined
-    }
-    if (disposed) return
-    if (!opened || opened.ok === false) {
-      showStatus(messages.error)
-      drawer.setDrawerButtonState(SESSION, false)
-      return
-    }
-    session = opened.value
-    active = true
-    muted = false
-    try {
-      session.setVolume(settings.volume ?? 0.1)
-    } catch {
-      // Volume is optional; keep the default.
-    }
-    pauseFace()
-    drawer.setDrawerButtonState(MUTE, false)
-    showStatus(messages.connected)
   }
 
   async function stop() {
+    stopRequested = true
     const s = session
     session = null
     if (!active) return
     active = false
     resetMouth()
-    showStatus(messages.closing)
+    if (!disposed) showStatus(messages.closing)
     if (s) {
       try {
-        await s.close({ mode: 'abort' })
+        const result = await s.close({ mode: 'abort' })
+        if (result && result.ok === false) releaseFailed = true
       } catch {
-        // A failed close is reported by the host; release local state regardless.
+        releaseFailed = true
       }
     }
     resumeFace()
     drawer.setDrawerButtonState(SESSION, false)
     drawer.setDrawerButtonState(MUTE, false)
-    if (!disposed) showStatus(messages.idle)
+    if (!disposed) showStatus(releaseFailed ? messages.error : messages.idle)
   }
 
   addControl({
@@ -159,7 +185,8 @@ export function openLiveMode(context, settings) {
     initialState: false,
     callback: () => {
       if (disposed) return
-      void (active ? stop() : start())
+      if (active || starting) void stop()
+      else void start()
     },
   })
   addControl({
@@ -187,5 +214,6 @@ export function openLiveMode(context, settings) {
     statusBalloon?.[Symbol.dispose]?.()
     for (const control of controls) control?.[Symbol.dispose]?.()
     await stop()
+    if (releaseFailed) throw new Error('Conversation audio release unconfirmed')
   }
 }

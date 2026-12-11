@@ -1,6 +1,5 @@
 import Serial from 'embedded:io/serial'
 import config from 'mc/config'
-import { PayloadBuffer } from 'payload-buffer'
 
 import { CommandTimeoutError } from 'servo-command-error'
 import SingleWaitSlot from 'single-wait-slot'
@@ -37,9 +36,6 @@ const MAX_ID = 0xfc // 252
 const SCS_END = 0
 
 const COMMAND = {
-  RESPONSE: 0x00,
-  // NOTE: Some servo returns response with command 0x01. Dunno why.
-  RESPONSE_ALT: 0x01,
   WRITE: 0x03,
   READ: 0x02,
 } as const
@@ -68,19 +64,28 @@ function assertNeverRxState(state: never): never {
   throw new Error(`Unknown RX state: ${state}`)
 }
 
+type ReceiveFrame = (frame: Uint8Array) => void
+type ServoReply = { status: number; payload: Uint8Array }
+
 class PacketHandler extends Serial {
-  #callbacks: Map<number, (buffer: Uint8Array, length: number) => void>
+  #callbacks: Map<number, ReceiveFrame>
   #rxBuffer: Uint8Array
-  #payloadBuffer: PayloadBuffer
   #idx: number
   #state: RxState
   #count: number
+  #queue: (() => void)[] = []
+  #busy = false
+  #recovering = false
+  #readAvailable: (count: number, buffered?: Uint8Array) => void
   constructor(option) {
-    const onReadable = function (this: PacketHandler, byte: number) {
+    const onReadable = function (this: PacketHandler, byte: number, buffered?: Uint8Array) {
       const rxBuf = this.#rxBuffer
       for (let b = 0; b < byte; b++) {
+        const value = buffered ? buffered[b] : (this.read() as number | undefined)
+        if (value === undefined) break
+        if (this.#recovering) continue
         // NOTE: We can safely read a number
-        rxBuf[this.#idx++] = this.read() as number
+        rxBuf[this.#idx++] = value
         switch (this.#state) {
           case RX_STATE.SEEK:
             if (this.#idx >= 2) {
@@ -91,14 +96,23 @@ class PacketHandler extends Serial {
               } else {
                 // reset seek
                 // trace('seeking failed. reset\n')
-                this.#idx = 0
+                this.#idx = value === 0xff ? 1 : 0
+                rxBuf[0] = value
               }
             }
             break
           case RX_STATE.HEAD:
+            if (this.#idx === 3 && value === 0xff) {
+              this.#idx = 2
+              break
+            }
             if (this.#idx >= 4) {
               this.#count = rxBuf[3]
-              this.#state = RX_STATE.BODY
+              if (this.#count < 2 || this.#count > rxBuf.length - 4) {
+                this.resetReceiver()
+              } else {
+                this.#state = RX_STATE.BODY
+              }
             }
             break
           case RX_STATE.BODY:
@@ -107,21 +121,13 @@ class PacketHandler extends Serial {
               // trace('received packet!\n')
               const cs = checksum(rxBuf, this.#idx - 1) & 0xff
               const id = rxBuf[2]
-              const command = rxBuf[4] as Command
-              if (command === COMMAND.READ || command === COMMAND.WRITE) {
-                // trace(`got echo.  ... ${rxBuf.subarray(0, this.#idx)} ignoring\n`)
-              } else if (cs === rxBuf[this.#idx - 1] && this.#callbacks.has(id)) {
-                // trace(`got response for ${id}. triggering callback \n`)
-                const payloadLength = this.#idx - 6
-                const payloadView = this.#payloadBuffer.copyFrom(rxBuf, payloadLength, 5)
-                const payload = new Uint8Array(payloadLength)
-                payload.set(payloadView.subarray(0, payloadLength))
-                this.#callbacks.get(id)(payload, payloadLength)
+              const packetLength = this.#idx
+              this.resetReceiver()
+              if (cs === rxBuf[packetLength - 1] && this.#callbacks.has(id)) {
+                this.#callbacks.get(id)(rxBuf.subarray(0, packetLength))
               } else {
-                trace(`unknown packet for ${id} ... ${rxBuf.subarray(0, this.#idx)}. ignoring\n`)
+                trace(`unknown packet for ${id} ... ${rxBuf.subarray(0, packetLength)}. ignoring\n`)
               }
-              this.#idx = 0
-              this.#state = RX_STATE.SEEK
             }
             break
           default: {
@@ -136,20 +142,74 @@ class PacketHandler extends Serial {
       format: 'number',
       onReadable,
     })
-    this.#callbacks = new Map<number, (buffer: Uint8Array, length: number) => void>()
+    this.#readAvailable = onReadable.bind(this)
+    this.#callbacks = new Map<number, ReceiveFrame>()
     this.#rxBuffer = new Uint8Array(64)
-    this.#payloadBuffer = new PayloadBuffer(32)
     this.#idx = 0
     this.#state = RX_STATE.SEEK
   }
+  poll(): void {
+    // Drain the UART FIFO before timing out. The XS timer can run before
+    // an already posted Serial.onReadable callback under UI/audio load.
+    this.format = 'buffer'
+    let bytes: ArrayBuffer | undefined
+    try {
+      bytes = this.read() as ArrayBuffer | undefined
+    } finally {
+      this.format = 'number'
+    }
+    if (bytes && !this.#recovering) this.#readAvailable(bytes.byteLength, new Uint8Array(bytes))
+  }
+
   hasCallbackOf(id: number): boolean {
     return this.#callbacks.has(id)
   }
-  registerCallback(id: number, callback: (buffer: Uint8Array, length: number) => void) {
+  registerCallback(id: number, callback: ReceiveFrame) {
     this.#callbacks.set(id, callback)
   }
   removeCallback(id: number) {
     this.#callbacks.delete(id)
+  }
+
+  resetReceiver(): void {
+    this.#idx = 0
+    this.#state = RX_STATE.SEEK
+    this.#count = 0
+  }
+
+  enqueue(dispatch: () => void): void {
+    this.#queue.push(dispatch)
+    this.#drain()
+  }
+
+  // Keep the bus reserved before invoking user callbacks, including callbacks
+  // which synchronously enqueue a command for a different servo.
+  release(recover: boolean): void {
+    this.#recovering = recover
+    this.resetReceiver()
+    Timer.set(
+      () => {
+        this.resetReceiver()
+        this.#recovering = false
+        this.#busy = false
+        this.#drain()
+      },
+      recover ? COMMAND_RECOVERY_DELAY_MS : 0,
+    )
+  }
+
+  #drain(): void {
+    if (this.#busy) return
+    const dispatch = this.#queue.shift()
+    if (!dispatch) return
+    this.#busy = true
+    // Idle/startup noise and delayed replies belong to the previous transaction.
+    // Discard them before installing a new command's response waiter.
+    this.#recovering = true
+    this.poll()
+    this.resetReceiver()
+    this.#recovering = false
+    dispatch()
   }
 }
 
@@ -182,13 +242,6 @@ type CommandCallback = (values: Uint8Array | undefined) => void
 type ErrorCallback = (error: unknown) => void
 type CompletionCallback = (error?: unknown) => void
 type ResultCallback<T> = (result: Maybe<T>) => void
-type PendingCommand = {
-  command: Command
-  address: Address
-  onResult: CommandCallback
-  onError: ErrorCallback
-  values: number[]
-}
 const COMMAND_BUSY_ERROR = 'command is already waiting for response'
 const COMMAND_TIMEOUT_MS = 120
 const COMMAND_RECOVERY_DELAY_MS = 20
@@ -223,20 +276,35 @@ let packetHandler: PacketHandler = null
 let packetHandlerSerialKey: string | null = null
 class SCServo {
   #id: number
-  #onCommandRead: (buffer: Uint8Array, length: number) => void
+  #onCommandRead: ReceiveFrame
   #txBuf: Uint8Array
-  #waitSlot: SingleWaitSlot<Uint8Array>
-  #commandQueue: PendingCommand[] = []
+  #waitSlot: SingleWaitSlot<ServoReply>
+  #responseLength = 0
   #offset: number
   #awaitWriteResponse: boolean
   #isWriting = false
   constructor({ id, awaitWriteResponse = true, serial: serialOverride }: SCServoConstructorParam) {
     this.#id = id
-    this.#waitSlot = new SingleWaitSlot<Uint8Array>(Timer.set, Timer.clear)
+    this.#waitSlot = new SingleWaitSlot<ServoReply>(
+      (callback, timeout) =>
+        Timer.set(() => {
+          packetHandler.poll()
+          if (this.#waitSlot.isWaiting) callback()
+        }, timeout),
+      Timer.clear,
+    )
     this.#offset = 0
     this.#awaitWriteResponse = awaitWriteResponse
-    this.#onCommandRead = (values, _length) => {
-      this.#waitSlot.resolve(values)
+    this.#onCommandRead = (frame) => {
+      if (!this.#waitSlot.isWaiting) return
+      const tx = this.#txBuf
+      const writingId = tx[4] === COMMAND.WRITE && tx[5] === ADDRESS.ID
+      if (frame[2] !== tx[2] && !(writingId && frame[2] === tx[6])) return
+      if (frame.length === this.#txBuf[3] + 4 && frame.every((byte, index) => byte === this.#txBuf[index])) return
+      const status = frame[4]
+      const payloadLength = frame.length - 6
+      if (payloadLength !== this.#responseLength) return
+      this.#waitSlot.resolve({ status, payload: frame.slice(5, -1) })
     }
     this.#txBuf = new Uint8Array(64)
     const serial = serialOverride ?? config.serial ?? {}
@@ -272,6 +340,7 @@ class SCServo {
   }
 
   #dispatchCommand(
+    id: number,
     command: Command,
     address: Address,
     onResult: CommandCallback,
@@ -284,9 +353,10 @@ class SCServo {
       return false
     }
     this.#isWriting = true
+    this.#responseLength = command === COMMAND.READ ? values[0] : 0
     this.#txBuf[0] = 0xff
     this.#txBuf[1] = 0xff
-    this.#txBuf[2] = this.#id
+    this.#txBuf[2] = id
     this.#txBuf[3] = values.length + 3
     this.#txBuf[4] = command // write or read
     this.#txBuf[5] = address
@@ -306,20 +376,24 @@ class SCServo {
           deferNoResponseResult(onResult, onError)
           return
         }
-        const waiting = this.#waitSlot.wait(COMMAND_TIMEOUT_MS, onResult, () => {
-          trace(`[scservo] timeout id=${this.#id} command=${command} address=${address}\n`)
-          onError(new CommandTimeoutError('scservo', COMMAND_TIMEOUT_MS))
-        })
+        const waiting = this.#waitSlot.wait(
+          COMMAND_TIMEOUT_MS,
+          ({ status, payload }) => {
+            if (status === 0) onResult(payload)
+            else onError(new Error(`scservo status ${status} id=${id} command=${command} address=${address}`))
+          },
+          () => {
+            trace(`[scservo] timeout id=${id} command=${command} address=${address}\n`)
+            onError(new CommandTimeoutError('scservo', COMMAND_TIMEOUT_MS))
+          },
+        )
         if (!waiting) {
           onError(new Error(COMMAND_BUSY_ERROR))
-        } else {
-          Timer.set(this.#drainCommandQueue, 0)
         }
       },
       (error) => {
         this.#isWriting = false
         onError(error)
-        Timer.set(this.#drainCommandQueue, 0)
       },
     )
     return true
@@ -358,34 +432,31 @@ class SCServo {
     onError: ErrorCallback,
     ...values: number[]
   ): boolean {
-    this.#commandQueue.push({ command, address, onResult, onError, values })
-    this.#drainCommandQueue()
+    const id = this.#id
+    packetHandler.enqueue(() => {
+      let settled = false
+      const finish = (error?: unknown, result?: Uint8Array) => {
+        if (settled) return
+        settled = true
+        packetHandler.release(error instanceof CommandTimeoutError)
+        if (error !== undefined) onError(error)
+        else onResult(result)
+      }
+      try {
+        this.#dispatchCommand(
+          id,
+          command,
+          address,
+          (result) => finish(undefined, result),
+          (error) => finish(error),
+          ...values,
+        )
+      } catch (error) {
+        if (settled) throw error
+        finish(error)
+      }
+    })
     return true
-  }
-
-  #drainCommandQueue = (): void => {
-    if (this.#isWriting || this.#waitSlot.isWaiting) return
-    const pending = this.#commandQueue.shift()
-    if (pending == null) return
-    this.#dispatchCommand(
-      pending.command,
-      pending.address,
-      (values) => {
-        try {
-          pending.onResult(values)
-        } finally {
-          Timer.set(this.#drainCommandQueue, 0)
-        }
-      },
-      (error) => {
-        try {
-          pending.onError(error)
-        } finally {
-          Timer.set(this.#drainCommandQueue, error instanceof CommandTimeoutError ? COMMAND_RECOVERY_DELAY_MS : 0)
-        }
-      },
-      ...pending.values,
-    )
   }
 
   #lock(callback?: CompletionCallback): void {
@@ -491,29 +562,21 @@ class SCServo {
       }
       // trace('setting new id\n')
       const oldId = this.#id
-      if (
-        !this.#sendCommand(
-          COMMAND.WRITE,
-          ADDRESS.ID,
-          () => {
-            this.#lock((lockError) => {
-              if (lockError != null) {
-                callback?.(lockError)
-                return
-              }
-              packetHandler.removeCallback(oldId)
-              callback?.()
-            })
-          },
-          callback ?? (() => {}),
-          id,
-        )
-      ) {
-        return
-      }
-      this.#id = id
-      packetHandler.registerCallback(this.#id, this.#onCommandRead)
-      // trace(`now we use new id(${id}\n`)
+      packetHandler.registerCallback(id, this.#onCommandRead)
+      this.#sendCommand(
+        COMMAND.WRITE,
+        ADDRESS.ID,
+        () => {
+          packetHandler.removeCallback(oldId)
+          this.#id = id
+          this.#lock(callback)
+        },
+        (error) => {
+          packetHandler.removeCallback(id)
+          callback?.(error)
+        },
+        id,
+      )
     })
   }
 

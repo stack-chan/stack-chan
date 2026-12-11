@@ -57,26 +57,35 @@ try {
 
   const describe = 'stackchan_blockly_describe_blocks'
   const append = 'stackchan_blockly_append_blocks'
+  const readWorkspace = 'stackchan_blockly_read_workspace'
+  const editBlocks = 'stackchan_blockly_edit_blocks'
   const roots = page.locator('.blocklySvg > .blocklyWorkspace > .blocklyBlockCanvas > g[data-id]')
   const readRoots = () =>
     roots.evaluateAll((nodes) =>
       nodes
-        .map((node) => ({ id: node.getAttribute('data-id'), text: node.textContent.replaceAll('\u00a0', ' ') }))
+        .map((node) => ({
+          id: node.getAttribute('data-id'),
+          text: Array.from(node.querySelectorAll('text'), (label) => label.textContent.replaceAll('\u00a0', ' '))
+            .sort()
+            .join(' '),
+        }))
         .sort((a, b) => a.id.localeCompare(b.id))
     )
   const code = page.locator('[role="tabpanel"] pre code')
   const message = 'WebMCP button C at noon'
-  await waitUntil(
-    () =>
-      page.evaluate(
-        async (names) => {
-          const tools = await document.modelContext?.getTools()
-          return names.every((name) => tools?.some((tool) => tool.name === name))
-        },
-        [describe, append]
-      ),
-    'Native Blockly tools did not register'
-  )
+  const waitForTools = () =>
+    waitUntil(
+      () =>
+        page.evaluate(
+          async (names) => {
+            const tools = await document.modelContext?.getTools()
+            return names.every((name) => tools?.some((tool) => tool.name === name))
+          },
+          [describe, append, readWorkspace, editBlocks]
+        ),
+      'Native Blockly tools did not register'
+    )
+  await waitForTools()
   const { types, revision } = await call(describe, {})
   for (const type of ['stackchan_on_button', 'stackchan_set_emotion', 'stackchan_show_balloon', 'text']) {
     assert.ok(types.includes(type), `Missing toolbox type ${type}`)
@@ -125,21 +134,93 @@ try {
   assert.deepEqual(await readRoots(), after)
   assert.equal(await code.textContent(), source)
 
-  await waitUntil(
-    () =>
-      page.evaluate(async (text) => {
-        const { createProjectStorage } = await import('/editor/project-storage.mjs')
-        const state = await createProjectStorage().loadState()
-        return JSON.stringify(state?.currentProject?.workspace ?? {}).includes(text)
-      }, message),
-    'Blockly edit was not saved'
-  )
-  await page.reload()
-  await code.filter({ hasText: message }).waitFor()
+  async function reloadSaved(text) {
+    await waitUntil(
+      () =>
+        page.evaluate(async (marker) => {
+          const { createProjectStorage } = await import('/editor/project-storage.mjs')
+          const state = await createProjectStorage().loadState()
+          return JSON.stringify(state?.currentProject?.workspace ?? {}).includes(marker)
+        }, text),
+      'Blockly edit was not saved'
+    )
+    await page.reload()
+    await code.filter({ hasText: text }).waitFor()
+    await waitForTools()
+  }
+
+  await reloadSaved(message)
   assert.equal(await code.textContent(), source)
   assert.deepEqual(await readRoots(), after)
+
+  const original = await call(readWorkspace, {})
+  const blocksById = new Map(original.blocks.map((block) => [block.id, block]))
+  const event = original.blocks.find((block) => block.type === 'stackchan_on_button' && block.fields.BUTTON === 'c')
+  assert.ok(original.rootIds.includes(event.id))
+  const face = blocksById.get(event.inputs.DO)
+  const balloon = blocksById.get(face.next)
+  const caption = blocksById.get(balloon.inputs.TEXT)
+  assert.equal(caption.fields.TEXT, message)
+
+  const newMessage = 'WebMCP button B at dusk'
+  const operations = [
+    { op: 'disconnect', id: balloon.id },
+    { op: 'disconnect', id: face.id },
+    { op: 'connect', id: balloon.id, parentId: event.id, input: 'DO' },
+    { op: 'connect', id: face.id, parentId: balloon.id },
+    { op: 'set_field', id: event.id, field: 'BUTTON', value: 'b' },
+    { op: 'set_field', id: face.id, field: 'EMOTION', value: 'SLEEPY' },
+    { op: 'set_field', id: caption.id, field: 'TEXT', value: newMessage },
+  ]
+  const updated = await call(editBlocks, { expectedRevision: original.revision, operations })
+  assert.notEqual(updated.revision, original.revision)
+  await code.filter({ hasText: newMessage }).waitFor()
+  const editedSource = await code.textContent()
+  assert.ok(!editedSource.includes(message))
+  assert.match(
+    editedSource,
+    /onButton\(robot, 'b',[\s\S]*?showBalloon\(String\(['"]WebMCP button B at dusk['"]\)\)[\s\S]*?setEmotion\(Emotion\.SLEEPY\)/
+  )
+
+  const editedRoots = await readRoots()
+  assert.ok(editedRoots.find((root) => root.id === event.id).text.includes(newMessage))
+  assert.deepEqual(
+    editedRoots.filter((root) => root.id !== event.id),
+    before
+  )
+  const expected = structuredClone(blocksById)
+  expected.get(event.id).inputs.DO = balloon.id
+  expected.get(balloon.id).next = face.id
+  delete expected.get(face.id).next
+  expected.get(event.id).fields.BUTTON = 'b'
+  expected.get(face.id).fields.EMOTION = 'SLEEPY'
+  expected.get(caption.id).fields.TEXT = newMessage
+
+  const checkGraph = async () => {
+    const graph = await call(readWorkspace, {})
+    assert.deepEqual(new Map(graph.blocks.map((block) => [block.id, block])), expected)
+    assert.deepEqual(new Set(graph.rootIds), new Set(original.rootIds))
+    return graph.revision
+  }
+  assert.equal(await checkGraph(), updated.revision)
+  await assert.rejects(
+    call(editBlocks, {
+      expectedRevision: updated.revision,
+      operations: [
+        { op: 'set_field', id: caption.id, field: 'TEXT', value: 'uncommitted edit' },
+        { op: 'connect', id: event.id, parentId: balloon.id, input: 'TEXT' },
+      ],
+    })
+  )
+  assert.equal(await checkGraph(), updated.revision)
+  assert.deepEqual(await readRoots(), editedRoots)
+  assert.equal(await code.textContent(), editedSource)
+  await reloadSaved(newMessage)
+  await checkGraph()
+  assert.deepEqual(await readRoots(), editedRoots)
+  assert.equal(await code.textContent(), editedSource)
   console.log(
-    `Chrome ${browser.version()}: added a button C handler, emotion, balloon, and text; checked generated JavaScript, stale replay, invalid connection, and reload.`
+    `Chrome ${browser.version()}: appended a button C stack, then rewired it into a button B stack. Verified stable IDs, generated JavaScript, atomic rejection, and persistence.`
   )
 } finally {
   await browser?.close()

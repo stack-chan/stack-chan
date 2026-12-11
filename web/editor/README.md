@@ -42,6 +42,27 @@ Pass up to 100 new blocks to `stackchan_blockly_append_blocks` together. The cat
 
 The editor validates the batch before adding it to the current workspace. Existing stacks stay in place. You can inspect the generated source and undo the addition in Blockly. From `web/`, run `node editor/block-edit-browser-check.mjs` with Chrome installed to verify discovery, editing and persistence in a temporary browser profile.
 
+### Edit blocks already on the canvas
+
+Call `stackchan_blockly_read_workspace` with `{}` to read the current revision, the IDs of the top-level stacks and a flat list of blocks. Follow a block's `inputs` map to its children and `next` to the following statement. Use the returned workspace IDs for edits, including after reloading a project. The short names used in an append request are local to that request.
+
+Send the revision and an ordered list of operations to `stackchan_blockly_edit_blocks`. For example, given a button handler whose `DO` input holds an emotion block followed by a balloon, this request changes the balloon text and moves it ahead of the emotion. Substitute the IDs from the read response.
+
+```json
+{
+  "expectedRevision": "<revision>",
+  "operations": [
+    {"op":"set_field","id":"<text-id>","field":"TEXT","value":"Time for a break"},
+    {"op":"disconnect","id":"<balloon-id>"},
+    {"op":"disconnect","id":"<emotion-id>"},
+    {"op":"connect","id":"<balloon-id>","parentId":"<button-id>","input":"DO"},
+    {"op":"connect","id":"<emotion-id>","parentId":"<balloon-id>"}
+  ]
+}
+```
+
+A disconnect detaches a block and its descendants from their parent. A connect with an input name attaches the block at that input. Omitting the input attaches it as the next statement. After a stale revision error, read the workspace again before choosing which IDs to edit. Undo reverses the batch in one step.
+
 ## Files
 
 | File                                       | Role                                                                 |

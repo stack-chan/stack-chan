@@ -1,8 +1,8 @@
 import * as Blockly from 'blockly'
 
 const maxBlocks = 100
-const identifier = { type: 'string', minLength: 1, maxLength: 64 }
-const fieldValue = { anyOf: [{ type: 'string', maxLength: 4096 }, { type: 'number' }, { type: 'boolean' }] }
+export const identifier = { type: 'string', minLength: 1, maxLength: 64 }
+export const fieldValue = { anyOf: [{ type: 'string', maxLength: 4096 }, { type: 'number' }, { type: 'boolean' }] }
 
 export const appendBlocksSchema = {
   type: 'object',
@@ -40,13 +40,13 @@ function record(value: unknown): Record<string, unknown> {
   return value as Record<string, unknown>
 }
 
-function keys(value: unknown, allowed: string[]) {
+export function keys(value: unknown, allowed: string[]) {
   const obj = record(value)
   if (Object.keys(obj).some((key) => !allowed.includes(key))) throw new Error('Unexpected property')
   return obj
 }
 
-function name(value: unknown) {
+export function name(value: unknown) {
   if (typeof value !== 'string' || value.length < 1 || value.length > 64)
     throw new Error('Expected a 1–64 character name')
   return value
@@ -59,7 +59,7 @@ function entries(value: unknown) {
   return pairs
 }
 
-function setField(block: Blockly.Block, key: string, value: unknown) {
+export function setField(block: Blockly.Block, key: string, value: unknown) {
   const field = block.getField(key)
   if (!field?.EDITABLE) throw new Error(`Unknown editable field: ${block.type}.${key}`)
   if (!(typeof value === 'string' && value.length <= 4096) && !Number.isFinite(value) && typeof value !== 'boolean') {
@@ -71,14 +71,14 @@ function setField(block: Blockly.Block, key: string, value: unknown) {
   if (String(field.getValue()) !== expected) throw new Error(`Field rejected value: ${block.type}.${key}`)
 }
 
-function connect(parent: Blockly.Block, destination: Blockly.Connection | null | undefined, child?: Blockly.Block) {
+export function connect(parent: Blockly.Block, destination: Blockly.Connection | null | undefined, child?: Blockly.Block) {
   const source =
     destination?.type === Blockly.ConnectionType.INPUT_VALUE ? child?.outputConnection : child?.previousConnection
   if (
     !child ||
     !destination ||
     !source ||
-    destination.isConnected() ||
+    (destination.isConnected() && !destination.targetBlock()?.isShadow()) ||
     child.getParent() ||
     child.getDescendants(false).includes(parent) ||
     !parent.workspace.connectionChecker.canConnect(source, destination, false)

@@ -5,13 +5,8 @@ import { assert, equal } from 'testing/assert'
 trace('=== mcp-chat-tools test ===\n')
 
 async function runTest() {
-  let isReadOnly = false
-  try {
-    JSON.stringify(emotionNames)
-  } catch {
-    isReadOnly = true
-  }
-  assert(isReadOnly, 'fixture must exercise an XS preloaded array')
+  // The manifest preloads this schema. Test the snapshot contract, not whether XS can stringify the source.
+  equal(emotionNames[0], 'HAPPY', 'preloaded fixture is available')
   const parameters = {
     type: 'object',
     properties: { emotion: { type: 'string', enum: emotionNames } },

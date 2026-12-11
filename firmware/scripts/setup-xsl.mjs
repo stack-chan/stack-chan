@@ -4,7 +4,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { readModdableVersion } from './lib/moddable-version.mjs'
 
-const patch = fileURLToPath(new URL('../patches/moddable-10.1.1-xsl-key-budget.patch', import.meta.url))
+const patch = fileURLToPath(new URL('../patches/moddable-10.5.0-xsl-key-budget.patch', import.meta.url))
 const sdkPlatform = { darwin: 'mac', linux: 'lin', win32: 'win' }[process.platform]
 
 function run(command, args, cwd) {
@@ -15,7 +15,7 @@ function run(command, args, cwd) {
 
 try {
   const version = readModdableVersion()
-  if (version !== '10.1.1') throw new Error(`Moddable SDK 10.1.1 is required (found ${version})`)
+  if (version !== '10.5.0') throw new Error(`Moddable SDK 10.5.0 is required (found ${version})`)
   if (!sdkPlatform) throw new Error(`Unsupported build host: ${process.platform}`)
   const sdk = path.resolve(process.env.MODDABLE)
 

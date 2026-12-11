@@ -25,8 +25,8 @@ function build(input) {
   const compilerBin = path.join(bundled, 'build/bin/lin/release')
   const hasBundledCompiler = existsSync(path.join(compilerBin, 'mcrun'))
   const moddable = hasBundledCompiler ? bundled : process.env.MODDABLE
-  if (!moddable || readFileSync(path.join(moddable, 'tools/VERSION'), 'utf8').trim() !== '10.1.1') {
-    throw Error('Set MODDABLE to the Moddable SDK 10.1.1 used by your host.')
+  if (!moddable || readFileSync(path.join(moddable, 'tools/VERSION'), 'utf8').trim() !== '10.5.0') {
+    throw Error('Set MODDABLE to the Moddable SDK 10.5.0 used by your host.')
   }
   const env = { ...process.env, MODDABLE: moddable }
   if (hasBundledCompiler) env.PATH = `${compilerBin}${path.delimiter}${env.PATH ?? ''}`

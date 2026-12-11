@@ -8,7 +8,7 @@ inputs:
   target-branch:
     description: "Target branch or tag to setup environment"
     required: false
-    default: "10.1.1"
+    default: "10.5.0"
   install-emscripten:
     description: "Install Emscripten for WASM builds"
     required: false
@@ -60,7 +60,7 @@ runs:
         GITHUB_TOKEN: ${{ github.token }}
         INPUT_TARGET_BRANCH: ${{ inputs.target-branch }}
         RUNNER_OS_NAME: ${{ runner.os }}
-        XSL_PATCH_HASH: ${{ hashFiles('firmware/patches/moddable-10.1.1-xsl-key-budget.patch') }}
+        XSL_PATCH_HASH: ${{ hashFiles('firmware/patches/moddable-10.5.0-xsl-key-budget.patch') }}
       run: |
         set -euo pipefail
         github_api_get() {
@@ -96,7 +96,7 @@ runs:
         echo "MODDABLE_TARGET_REF=$REF" >> "$GITHUB_ENV"
         echo "moddable_cache_key=$MODDABLE_CACHE_KEY" >> "$GITHUB_ENV"
         BUILD_CACHE_KEY="$MODDABLE_CACHE_KEY"
-        if [[ "$MODDABLE_SHA" == "61c84af99c4f6b4ee191862fa1d07cb284caaf50" ]]; then
+        if [[ "$MODDABLE_SHA" == "5ecb509b60e88d3313044f8f2c725e4d14c06b88" ]]; then
           echo "apply-xsl-patch=true" >> "$GITHUB_OUTPUT"
           BUILD_CACHE_KEY="$BUILD_CACHE_KEY-xsl-$XSL_PATCH_HASH"
         fi

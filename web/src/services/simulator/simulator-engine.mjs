@@ -862,6 +862,11 @@ export class SimulatorEngine {
     this.onModStatus({ status: 'empty' })
   }
 
+  clearScreen() {
+    this.screen.getContext('2d').clearRect(0, 0, this.screen.width, this.screen.height)
+    this.scene.render(performance.now())
+  }
+
   async connectCamera() {
     this.onCameraStatus({ status: 'pending' })
     try {

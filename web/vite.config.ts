@@ -71,7 +71,15 @@ export default defineConfig({
     'import.meta.env.VITE_WASM_BUILD_ID': JSON.stringify(wasmBuildId()),
   },
   plugins: [react(), tailwindcss(), serveGallerySources(), copyRuntimeAssets()],
-  server: { fs: { allow: [page('.'), page('../firmware/host/app/mod-host-api.js')] } },
+  server: {
+    fs: {
+      allow: [
+        page('.'),
+        page('../firmware/host/app/mod-host-api.js'),
+        page('../firmware/host/modules/ui/state/face-state.ts'),
+      ],
+    },
+  },
   resolve: {
     alias: {
       '@/editor': fileURLToPath(new URL('./editor', import.meta.url)),
@@ -91,6 +99,7 @@ export default defineConfig({
         editor: page('./editor/index.html'),
         tutorial: page('./editor/tutorial.html'),
         faceEditor: page('./face-editor/index.html'),
+        sceneStudio: page('./scene-studio/index.html'),
         avatarDsl: page('./avatar-dsl/index.html'),
       },
     },

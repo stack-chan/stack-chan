@@ -32,6 +32,7 @@
 
 - [Android USB Audio Dock プロトコル](./host/android-usb-audio.md)
 - [M5StackChan CoreS3 スモークチェック (English)](./host/m5stackchan-cores3-smoke.md)
+- [実機テストをまとめて実行](./host/hardware-test_ja.md)
 - [Piu UI パフォーマンス方針 (English)](./host/piu-performance-policy.md)
 - [CoreS3 SD ファイルと GPIO35 共有ガード (English)](./host/sd-files.md)
 - [ImageFace と ImageAvatarFace 構成 (English)](./host/image-face.md)

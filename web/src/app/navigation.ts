@@ -2,6 +2,7 @@ import {
   Blocks,
   Box,
   CircleHelp,
+  Clapperboard,
   Cpu,
   Home,
   ScanFace,
@@ -20,6 +21,7 @@ export type NavigationId =
   | 'simulator'
   | 'editor'
   | 'face-editor'
+  | 'scene-studio'
   | 'avatar-dsl'
   | 'tutorial'
 
@@ -74,6 +76,13 @@ export const TOOL_NAVIGATION_ITEMS: readonly NavigationItem[] = [
     label: 'ブロックエディタ',
     description: 'BlocklyからMODを作成する',
     icon: Blocks,
+  },
+  {
+    id: 'scene-studio',
+    href: 'scene-studio/',
+    label: 'Scene Studio',
+    description: '表情や手のポーズをタイムラインで編集する',
+    icon: Clapperboard,
   },
   {
     id: 'face-editor',

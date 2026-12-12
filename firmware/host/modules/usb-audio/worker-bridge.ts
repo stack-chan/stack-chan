@@ -34,6 +34,7 @@ export type UsbAudioBridgeControl = {
   setStatusHandler(handler?: (status: StackChanStatus) => void): void
   setEventHandler(handler?: (event: string) => void): void
   setTransportStateHandler(handler?: (state: UsbEventTransportState) => void): void
+  ptt(action: 'start' | 'finish' | 'cancel', ticks?: number): void
   sendEvent(event: string): Promise<UsbEventSendResult>
   close(): void
 }
@@ -41,6 +42,7 @@ export type UsbAudioBridgeControl = {
 export type UsbAudioBridgeOptions = {
   speakerVolume?: number
   diagnostics?: boolean
+  headPtt?: boolean
 }
 
 type UsbAudioWorkerOptions = NonNullable<ConstructorParameters<typeof Worker>[1]> & {
@@ -179,6 +181,10 @@ class UsbAudioWorkerBridge implements UsbAudioBridgeControl {
   setTransportStateHandler(handler?: (state: UsbEventTransportState) => void): void {
     this.#transportStateHandler = handler
     if (handler) this.#notifyTransportState(handler, this.#transportState)
+  }
+
+  ptt(action: 'start' | 'finish' | 'cancel', ticks = Time.ticks): void {
+    this.#worker?.postMessage({ id: 'ptt', action, ticks })
   }
 
   sendEvent(event: string): Promise<UsbEventSendResult> {

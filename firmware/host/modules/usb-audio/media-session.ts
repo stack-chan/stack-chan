@@ -56,6 +56,7 @@ export const StackChanCapability = {
   STREAM_ID: 1 << 9,
   EVENT: 1 << 10,
   STATUS_EXTENDED: 1 << 11,
+  PTT: 1 << 12,
 } as const
 
 export const STACKCHAN_CAPABILITIES =

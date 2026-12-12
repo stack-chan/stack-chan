@@ -25,6 +25,7 @@ export type UsbAudioBridgeControl<Status> = {
   setSpeakerVolume(volume: number): void
   setEventHandler(handler?: (event: string) => void): void
   setTransportStateHandler(handler?: (state: 'disconnected' | 'unsupported' | 'ready') => void): void
+  ptt(action: 'start' | 'finish' | 'cancel', ticks?: number): void
   sendEvent(event: string): Promise<'queued' | 'overflow' | 'disconnected' | 'unsupported'>
   close(): void
   setPresentation(presentation?: UsbAudioPresentationControl): void
@@ -34,6 +35,7 @@ export type UsbAudioBridgeControl<Status> = {
 export type UsbAudioBridgeOptions = {
   speakerVolume?: number
   diagnostics?: boolean
+  headPtt?: boolean
 }
 
 export type UsbAudioConfig = UsbAudioBridgeOptions & {
@@ -98,6 +100,7 @@ export function createUsbAudioDockRuntime<Status>(
   const bridge = (startUsbAudioBridge as StartUsbAudioBridge<Status>)({
     speakerVolume: usbAudio.speakerVolume,
     diagnostics: usbAudio.diagnostics,
+    headPtt: usbAudio.headPtt,
   })
   let remoteRuntime: UsbAudioRemoteRuntime
   try {
@@ -124,6 +127,7 @@ export function createUsbAudioDockRuntime<Status>(
 
     const remoteActivation = remoteRuntime.activate(context, dependencies.createRealtimeToolProvider(context))
     let presentation: UsbAudioPresentationControl | undefined
+    let removePtt: (() => void) | undefined
     let removeTaskStateListener: (() => void) | undefined
     try {
       bridge.setStatusHandler((status) =>
@@ -133,6 +137,12 @@ export function createUsbAudioDockRuntime<Status>(
         presentation = dependencies.createPresentation(context)
         bridge.setPresentation(presentation)
         removeTaskStateListener = remoteRuntime.subscribeTaskState((state) => presentation?.onTaskStateChanged(state))
+      }
+      if (usbAudio.headPtt) {
+        removePtt = context.input?.touchPanel?.subscribe(({ gesture, ticks }) => {
+          const action = gesture === 'press' ? 'start' : gesture === 'release' ? 'finish' : 'cancel'
+          bridge.ptt(action, ticks)
+        })
       }
     } catch (error) {
       try {
@@ -151,7 +161,14 @@ export function createUsbAudioDockRuntime<Status>(
       close() {
         if (activeClosed) return
         activeClosed = true
-        closeActiveResources(bridge, activePresentation, removeActiveTaskStateListener, activeRemoteActivation)
+        try {
+          if (removePtt) {
+            removePtt()
+            bridge.ptt('cancel')
+          }
+        } finally {
+          closeActiveResources(bridge, activePresentation, removeActiveTaskStateListener, activeRemoteActivation)
+        }
       },
     }
   }

@@ -42,6 +42,20 @@ AndroidはLLM応答開始時のtool catalogをsnapshotし、function callへそ�
 
 生成物はリポジトリ内の`dist/bin/esp32/m5stackchan_cores3/release/stack-chan-host`へ出力される。
 
+## 頭上センサーで話す
+
+CoreS3 で頭上センサーを押している間だけ録音するには、`firmware/` で `npm run build:android-usb-audio-ptt` を実行する。
+この構成だけが `config.usbAudio.headPtt=true` を指定する。
+自動会話用のスワイプを割り当てる `dock_bridge` MOD とは併用しない。
+
+1. Android で USB マイクを選び、自動会話を停止する。
+2. 頭上センサーに触れて話し、指を離して確定する。
+3. 取り消す場合は、指を離す前に前後どちらかにスワイプする。
+
+両端が HELLO と HELLO_ACK で EVENT と PTT の両方を広告したときだけ、ファームウェアが操作を送る。
+EVENT は bit 10、PTT は bit 12 を使う。
+センサーの標準サンプリング間隔は 50 ms で、Android が解放通知を受信する時刻には検出と転送の遅延が含まれる。
+
 ## Dockの構成
 
 共通の`main.ts`は`stackchan-dock`が登録されている場合だけDockを開始する。
@@ -195,6 +209,7 @@ application eventは`schema: "stackchan.event.v1"`を持つJSON objectである�
 
 | type | 向き | 固有field |
 | --- | --- | --- |
+| `ptt.start`、`ptt.finish`、`ptt.cancel` | DockからAndroid | `turnId`、`source: "button"` |
 | `conversation.start` | DockからAndroid | `requestId`、`source: "headTouch"`、`gesture: "forwardSwipe"` |
 | `conversation.stop` | DockからAndroid | `requestId`、`source: "headTouch"`、`gesture: "backwardSwipe"` |
 | `conversation.result` | AndroidからDock | `requestId`、`success`、`state`、任意の`error` |
@@ -204,6 +219,11 @@ application eventは`schema: "stackchan.event.v1"`を持つJSON objectである�
 | `approval.presented` | DockからAndroid | `requestId` |
 | `approval.response` | DockからAndroid | `requestId`、`decision` |
 | `task.status` | AndroidからDock | `requestId`、`state`（`running`または`idle`） |
+
+PTT は押下時に `ptt-a1b2c3d4-1` のような `turnId` を発行し、解放または取消でも同じ ID を使う。
+中央の小文字 16 進 8 桁は HELLO ごとに生成し、末尾の十進連番は 1 から始まる。
+解放時は押下後に開いたマイクの端数をゼロで 640 バイトまで埋め、`ptt.finish` より先に送る。
+切断または新しい HELLO で処理中のターンを破棄する。PTT には `conversation.result` を使わない。
 
 `conversation.result.state`は`standby`、`connecting`、`listening`、`recognizing`、`speaking`、`blocked`のいずれかである。
 `approval.request.kind`は`command`または`fileChange`である。

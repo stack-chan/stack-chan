@@ -1,163 +1,157 @@
-import { Copy, Pause, Play, RotateCcw } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import { Copy, Minus, Plus, Trash2 } from 'lucide-react'
+import { useMemo, useRef, useState, type FocusEvent, type FormEvent } from 'react'
 
 import { useI18n } from '@/app/i18n-provider'
 import { Button } from '@/components/ui/button'
-import { durationMs, exportMod, expressions, frameAt, sample, timelineFor, type Keyframe } from './model'
+import {
+  deleteKey,
+  exportMod,
+  expressions,
+  frameAt,
+  moveCue,
+  resize,
+  sample,
+  setKey,
+  type Track,
+  type Values,
+} from './model'
 import { ScenePreview } from './scene-preview'
+import { SceneTimeline, trackLabels, type Selection } from './scene-timeline'
 
-const expressionLabels: Record<Keyframe['expression'], string> = {
-  NEUTRAL: 'ふつう',
-  ANGRY: 'おこった',
-  SAD: 'かなしい',
-  HAPPY: 'うれしい',
-  SLEEPY: 'ねむい',
-  DOUBTFUL: 'こまった',
-  COLD: 'さむい',
-  HOT: 'あつい',
-}
+const options = {
+  expression: expressions.map((name) => ({
+    value: name,
+    label: {
+      NEUTRAL: 'ふつう',
+      ANGRY: 'おこった',
+      SAD: 'かなしい',
+      HAPPY: 'うれしい',
+      SLEEPY: 'ねむい',
+      DOUBTFUL: 'こまった',
+      COLD: 'さむい',
+      HOT: 'あつい',
+    }[name],
+  })),
+  hands: [
+    { value: 'none', label: 'なし' },
+    { value: 'book', label: '本を持つ' },
+    { value: 'think', label: '考えるポーズ' },
+    { value: 'point', label: '指を立てる' },
+    { value: 'open', label: '両手を開く' },
+  ],
+  prop: [
+    { value: 'none', label: 'なし' },
+    { value: 'book', label: '本' },
+  ],
+  effect: [
+    { value: null, label: 'なし' },
+    { value: 'thinking', label: '思案' },
+    { value: 'idea', label: 'ひらめき' },
+  ],
+} as const satisfies Record<Track, readonly { value: Values[Track]; label: string }[]>
 
-const handChoices = ['book', 'think', 'point', 'open', 'none'] as const
-const handLabels: Record<Keyframe['hands'], string> = {
-  book: '本を持つ',
-  think: '考えるポーズ',
-  point: '指を立てる',
-  open: '両手を開く',
-  none: 'なし',
-}
-
-const propChoices = ['book', 'none'] as const
-const propLabels: Record<Keyframe['prop'], string> = { book: '本', none: 'なし' }
-
-const effectChoices = ['none', 'thinking', 'idea'] as const
-const effectLabels: Record<(typeof effectChoices)[number], string> = {
-  none: 'なし',
-  thinking: '思案',
-  idea: 'ひらめき',
-}
-
-const seconds = (ms: number) => (ms / 1000).toFixed(3)
-
-function ValueSelect<Value extends string>({
-  name,
-  choices,
-  labels,
-  value,
-  onChange,
-}: {
-  name: string
-  choices: readonly Value[]
-  labels: Record<Value, string>
-  value: Value
-  onChange: (value: Value) => void
-}) {
-  const { t } = useI18n()
-  return (
-    <label className="scene-studio-field">
-      <span>{t(name)}</span>
-      <select
-        value={value}
-        onChange={(event) => {
-          const choice = choices.find((candidate) => candidate === event.target.value)
-          if (choice !== undefined) onChange(choice)
-        }}
-      >
-        {choices.map((choice) => (
-          <option value={choice} key={choice}>
-            {t(labels[choice])}
-          </option>
-        ))}
-      </select>
-    </label>
-  )
-}
+const defaultValues = { expression: 'NEUTRAL', hands: 'none', prop: 'none', effect: null } as const satisfies Values
+const zoomLevels = [1, 1.5, 2, 3, 4] as const
+const seconds = (ms: number) => `${(ms / 1000).toFixed(3)} s`
+const integer = (value: string) => (/^\d+$/.test(value) ? Number(value) : Number.NaN)
 
 export function SceneStudioPage() {
   const { t } = useI18n()
-  const [keys, setKeys] = useState(sample)
-  const [selectedIndex, setSelectedIndex] = useState(0)
+  const [draft, setDraft] = useState(sample)
+  const [selection, setSelection] = useState<Selection>({ kind: 'key', track: 'expression', atMs: 0 })
+  const [cursor, setCursor] = useState(0)
   const [positionMs, setPositionMs] = useState(0)
-  const [playFromMs, setPlayFromMs] = useState<number | null>(null)
-  const [timeDraft, setTimeDraft] = useState(String(sample[0].atMs))
-  const [timeError, setTimeError] = useState(false)
+  const [playing, setPlaying] = useState(false)
+  const [zoomIndex, setZoomIndex] = useState(0)
+  const [timeDraft, setTimeDraft] = useState<string | null>(null)
+  const [durationDraft, setDurationDraft] = useState<string | null>(null)
+  const [keyError, setKeyError] = useState('')
+  const [durationError, setDurationError] = useState('')
   const [copyResult, setCopyResult] = useState<{ code: string; success: boolean } | null>(null)
   const codeOutput = useRef<HTMLTextAreaElement>(null)
+  const previewPanel = useRef<HTMLElement>(null)
+  const code = useMemo(() => exportMod(draft), [draft])
 
-  const selected = keys[selectedIndex]
-  const active = frameAt(keys, positionMs)
-  const activeIndex = keys.findIndex((key) => key.atMs === active?.atMs)
-  const hasTimeDraft = timeDraft !== String(selected.atMs)
-  const timeline = useMemo(() => timelineFor(keys), [keys])
-  const code = useMemo(() => exportMod(keys), [keys])
-  const activeFrame = timeline.cues.find((cue) => cue.atMs === active?.atMs)?.frame
-  const playing = playFromMs !== null
-  const finished = positionMs === durationMs
-  const minimumTime = selectedIndex > 0 ? keys[selectedIndex - 1].atMs + 1 : 0
-  const maximumTime = selectedIndex + 1 < keys.length ? keys[selectedIndex + 1].atMs - 1 : durationMs - 1
-  const poseDescription = active
-    ? [
-        t(expressionLabels[active.expression]),
-        t(handLabels[active.hands]),
-        ...(active.prop === 'none' ? [] : [t(propLabels[active.prop])]),
-        ...(active.effect ? [t(effectLabels[active.effect])] : []),
-      ].join(' · ')
-    : t('最初のキーフレームの前')
+  const selectedTime = selection.kind === 'track' ? null : selection.atMs
+  const selectedTrack = selection.kind === 'group' ? null : selection.track
+  const selectedCue = draft.cues.find((cue) => cue.atMs === selectedTime)
+  const selectedValue = selectedTrack ? selectedCue?.[selectedTrack] : undefined
+  const availableCues = draft.cues.filter((cue) => !selectedTrack || cue[selectedTrack] !== undefined)
+  const currentPosition = Math.min(positionMs, draft.durationMs)
+  const cursorValues = frameAt(draft, cursor)
+  const values = playing ? frameAt(draft, currentPosition) : cursorValues
+  const keyCount = draft.cues.reduce((sum, cue) => sum + Object.keys(cue).length - 1, 0)
+  const durationValue = durationDraft ?? String(draft.durationMs)
+  const timeValue = timeDraft ?? String(selectedTime ?? cursor)
+  const hasTimeDraft = selectedTime !== null && timeValue !== String(selectedTime)
+  const hasDurationDraft = durationValue !== String(draft.durationMs)
+  const hasUnappliedDraft = hasTimeDraft || hasDurationDraft
+  const zoom = zoomLevels[zoomIndex]
 
-  useEffect(() => {
-    const start = playFromMs
-    if (start === null) return
-    const startedAt = performance.now()
-    let requestId: number
-    const tick = (now: number) => {
-      const elapsed = Math.max(0, Math.floor(now - startedAt))
-      const next = Math.min(durationMs, start + elapsed)
-      setPositionMs(next)
-      if (next === durationMs) setPlayFromMs(null)
-      else requestId = requestAnimationFrame(tick)
+  function describeValue(track: Track, value: Values[Track] | undefined) {
+    const label = options[track].find((option) => option.value === value)?.label
+    return t(label ?? '未設定')
+  }
+
+  function select(next: Selection) {
+    setSelection(next)
+    setTimeDraft(null)
+    setKeyError('')
+    if (next.kind !== 'track') setCursor(next.atMs)
+  }
+
+  function applyDuration(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    try {
+      const duration = integer(durationValue)
+      const next = duration === draft.durationMs ? draft : resize(draft, duration)
+      setDraft(next)
+      setDurationDraft(null)
+      setDurationError('')
+      setCursor((position) => Math.min(position, next.durationMs))
+    } catch {
+      setDurationError(t('最後のキーより後の時刻を 1〜600000 ms の整数で指定してください。'))
     }
-    requestId = requestAnimationFrame(tick)
-    return () => cancelAnimationFrame(requestId)
-  }, [playFromMs])
-
-  function seek(position: number) {
-    setPlayFromMs(null)
-    setPositionMs(position)
-  }
-
-  function togglePlayback() {
-    if (playing) setPlayFromMs(null)
-    else {
-      const start = finished ? 0 : positionMs
-      setPositionMs(start)
-      setPlayFromMs(start)
-    }
-  }
-
-  function selectKey(index: number) {
-    const key = keys[index]
-    setSelectedIndex(index)
-    setTimeDraft(String(key.atMs))
-    setTimeError(false)
-    seek(key.atMs)
-  }
-
-  function updateKey(changes: Partial<Keyframe>) {
-    const updated = { ...selected, ...changes }
-    setKeys((previous) => previous.map((key, index) => (index === selectedIndex ? updated : key)))
-    setCopyResult(null)
-    seek(updated.atMs)
   }
 
   function applyTime(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    const atMs = Number(timeDraft)
-    if (!/^\d+$/.test(timeDraft) || atMs < minimumTime || atMs > maximumTime) {
-      setTimeError(true)
+    if (selection.kind === 'track' || (selection.kind === 'key' && selectedValue === undefined)) return
+    const atMs = integer(timeValue)
+    if (atMs === selection.atMs) {
+      select(selection)
       return
     }
-    setTimeDraft(String(atMs))
-    setTimeError(false)
-    updateKey({ atMs })
+    try {
+      const next =
+        selection.kind === 'group'
+          ? moveCue(draft, selection.atMs, atMs)
+          : setKey(draft, selection.track, selection.atMs, atMs, selectedValue ?? null)
+      setDraft(next)
+      select({ ...selection, atMs })
+    } catch {
+      setKeyError(t('重複しない時刻を 0〜{max} ms の整数で指定してください。', { max: draft.durationMs - 1 }))
+    }
+  }
+
+  function editValue(track: Track, atMs: number, value: Values[Track]) {
+    setDraft(setKey(draft, track, atMs, atMs, value))
+    setKeyError('')
+  }
+
+  function addKey(track: Track) {
+    const value = cursorValues[track] === undefined ? defaultValues[track] : cursorValues[track]
+    try {
+      setDraft(setKey(draft, track, null, cursor, value))
+      select({ kind: 'key', track, atMs: cursor })
+    } catch {
+      setKeyError(t('キーを追加できません。編集カーソルを空いている時刻に移動してください。'))
+    }
+  }
+
+  function removeKey(track: Track, atMs: number) {
+    setDraft(deleteKey(draft, track, atMs))
+    select({ kind: 'track', track })
   }
 
   async function copyCode() {
@@ -173,187 +167,242 @@ export function SceneStudioPage() {
     }
   }
 
-  return (
-    <div className="scene-studio">
-      <header className="scene-studio-intro">
-        <h1>Scene Studio</h1>
-        <p>{t('サンプル「本を読む → 考える → ひらめく」')}</p>
-      </header>
+  function revealFocusedControl(event: FocusEvent<HTMLDivElement>) {
+    const panel = previewPanel.current
+    if (!panel?.offsetHeight || panel.contains(event.target)) return
+    const obstruction = panel.getBoundingClientRect().bottom + 6
+    const bounds = event.target.getBoundingClientRect()
+    const viewportBottom = window.innerHeight - 6
+    if (bounds.top < obstruction) window.scrollBy({ top: bounds.top - obstruction })
+    else if (bounds.bottom > viewportBottom && bounds.height < viewportBottom - obstruction) {
+      window.scrollBy({ top: bounds.bottom - viewportBottom })
+    }
+  }
 
-      <div className="scene-studio-workspace">
-        <section className="scene-studio-panel" aria-labelledby="scene-preview-heading">
-          <div className="scene-studio-panel-title">
-            <h2 id="scene-preview-heading">{t('プレビューとタイムライン')}</h2>
-            <span className="scene-studio-clock" aria-hidden="true">
-              <b>{seconds(positionMs)}</b> / {seconds(durationMs)} s
+  return (
+    <div className="scene-studio" onFocusCapture={revealFocusedControl}>
+      <section ref={previewPanel} className="scene-studio-preview-panel" aria-labelledby="scene-preview-heading">
+        <div className="scene-studio-preview-title">
+          <div>
+            <h1>Scene Studio</h1>
+            <p>{t('サンプル「本を読む → 考える → ひらめく」')}</p>
+          </div>
+          <div className="scene-studio-readout">
+            <h2 id="scene-preview-heading">{t('WASM シミュレーター')}</h2>
+            <span data-playing={playing}>
+              {t('WASM 再生位置')} <b>{seconds(currentPosition)}</b>
             </span>
           </div>
-          <ScenePreview cue={active} frame={activeFrame} label={poseDescription} />
-          <p className="scene-studio-preview-caption">
-            {activeIndex >= 0 && <strong>{t('キーフレーム {index} を表示', { index: activeIndex + 1 })}</strong>}
-            {poseDescription}
-          </p>
+        </div>
+        <ScenePreview draft={draft} onPosition={setPositionMs} onPlaying={setPlaying} disabled={hasUnappliedDraft} />
+      </section>
 
-          <div className="scene-studio-transport">
-            <Button className="scene-studio-play" type="button" onClick={togglePlayback}>
-              {playing ? (
-                <Pause aria-hidden="true" />
-              ) : finished ? (
-                <RotateCcw aria-hidden="true" />
-              ) : (
-                <Play aria-hidden="true" />
-              )}
-              {playing ? t('一時停止') : finished ? t('もう一度再生') : t('再生')}
-            </Button>
-            <div className="scene-studio-ruler">
-              <input
-                type="range"
-                min={0}
-                max={durationMs}
-                step={1}
-                value={positionMs}
-                aria-label={t('再生位置')}
-                aria-valuetext={`${seconds(positionMs)} s`}
-                onChange={(event) => seek(Number(event.target.value))}
-              />
-              <div className="scene-studio-ticks" aria-hidden="true">
-                <span>0 s</span>
-                <span>2 s</span>
-                <span>4 s</span>
-                <span>6 s</span>
-              </div>
-            </div>
+      <section className="scene-studio-panel" aria-labelledby="scene-timeline-heading">
+        <div className="scene-studio-timeline-toolbar">
+          <div className="scene-studio-timeline-title">
+            <h2 id="scene-timeline-heading">{t('タイムライン')}</h2>
+            <span>
+              {t('編集カーソル')} <b>{seconds(cursor)}</b>
+            </span>
           </div>
-
-          <div className="scene-studio-key-list">
-            {keys.map((key, index) => (
-              <button
+          <div className="scene-studio-timeline-tools">
+            <div className="scene-studio-zoom" role="group" aria-label={t('タイムラインの表示倍率')}>
+              <Button
                 type="button"
-                key={index}
-                className="scene-studio-key"
-                aria-pressed={index === selectedIndex}
-                data-current={active?.atMs === key.atMs}
-                onClick={() => selectKey(index)}
+                size="icon-sm"
+                variant="outline"
+                aria-label={t('縮小')}
+                disabled={zoomIndex === 0}
+                onClick={() => setZoomIndex(zoomIndex - 1)}
               >
-                <span>{t('キーフレーム {index}', { index: index + 1 })}</span>
-                <strong>{seconds(key.atMs)} s</strong>
-              </button>
-            ))}
+                <Minus aria-hidden="true" />
+              </Button>
+              <span>{zoom * 100}%</span>
+              <Button
+                type="button"
+                size="icon-sm"
+                variant="outline"
+                aria-label={t('拡大')}
+                disabled={zoomIndex === zoomLevels.length - 1}
+                onClick={() => setZoomIndex(zoomIndex + 1)}
+              >
+                <Plus aria-hidden="true" />
+              </Button>
+            </div>
+            <form className="scene-studio-inline-form" noValidate onSubmit={applyDuration}>
+              <label>
+                <span>{t('長さ（ms）')}</span>
+                <input
+                  className="scene-studio-length"
+                  type="number"
+                  min={1}
+                  max={600000}
+                  step={1}
+                  inputMode="numeric"
+                  value={durationValue}
+                  aria-invalid={Boolean(durationError)}
+                  aria-describedby={durationError ? 'scene-duration-error' : undefined}
+                  onChange={(event) => {
+                    setDurationDraft(event.currentTarget.value)
+                    setDurationError('')
+                  }}
+                />
+              </label>
+              <Button type="submit" size="sm" variant="outline">
+                {t('長さを適用')}
+              </Button>
+            </form>
           </div>
-        </section>
-
-        <section className="scene-studio-panel scene-studio-inspector" aria-labelledby="scene-edit-heading">
-          <div className="scene-studio-panel-title">
-            <h2 id="scene-edit-heading">{t('キーフレーム {index} の編集', { index: selectedIndex + 1 })}</h2>
-          </div>
-          <div className="scene-studio-inspector-body">
-            <p className="scene-studio-help">
-              {t('キーフレームを選んで編集します。時刻は適用ボタンで確定し、ポーズなどの変更はすぐに反映します。')}
+          {durationError && (
+            <p role="alert" id="scene-duration-error" className="scene-studio-error">
+              {durationError}
             </p>
-            <form onSubmit={applyTime} noValidate>
-              <div className="scene-studio-time-field">
+          )}
+        </div>
+        <div className="scene-studio-timeline-workspace">
+          <SceneTimeline
+            draft={draft}
+            cursor={cursor}
+            playbackPosition={playing ? currentPosition : undefined}
+            zoom={zoom}
+            selection={selection}
+            values={values}
+            describeValue={describeValue}
+            onSeek={setCursor}
+            onSelect={select}
+          />
+          <aside className="scene-studio-inspector" aria-labelledby="scene-edit-heading">
+            <h3 id="scene-edit-heading">{selectedTrack ? t(trackLabels[selectedTrack]) : t('時刻グループ')}</h3>
+            <label className="scene-studio-field">
+              <span>{selectedTrack ? t('キーを選択') : t('グループを選択')}</span>
+              <select
+                value={selectedTime ?? ''}
+                onChange={(event) => {
+                  const atMs = Number(event.currentTarget.value)
+                  select(selectedTrack ? { kind: 'key', track: selectedTrack, atMs } : { kind: 'group', atMs })
+                }}
+              >
+                {selectedTime === null && (
+                  <option value="" disabled>
+                    {t('未選択')}
+                  </option>
+                )}
+                {availableCues.map((cue) => (
+                  <option key={cue.atMs} value={cue.atMs}>
+                    {cue.atMs} ms
+                  </option>
+                ))}
+              </select>
+            </label>
+            {selectedTime !== null && (
+              <form className="scene-studio-inline-form" onSubmit={applyTime} noValidate>
                 <label className="scene-studio-field">
                   <span>{t('時刻（ms）')}</span>
                   <input
                     type="number"
-                    min={minimumTime}
-                    max={maximumTime}
+                    min={0}
+                    max={draft.durationMs - 1}
                     step={1}
                     inputMode="numeric"
-                    value={timeDraft}
-                    aria-invalid={timeError}
-                    aria-describedby="scene-time-range"
+                    value={timeValue}
+                    aria-invalid={Boolean(keyError && hasTimeDraft)}
+                    aria-describedby={keyError ? 'scene-key-error' : undefined}
                     onChange={(event) => {
-                      setTimeDraft(event.target.value)
-                      setTimeError(false)
+                      setTimeDraft(event.currentTarget.value)
+                      setKeyError('')
                     }}
                   />
                 </label>
-                <Button type="submit" variant="outline">
+                <Button type="submit" size="sm" variant="outline">
                   {t('時刻を適用')}
                 </Button>
+              </form>
+            )}
+            {selection.kind === 'key' && (
+              <label className="scene-studio-field">
+                <span>{t(trackLabels[selection.track])}</span>
+                <select
+                  value={selectedValue ?? 'none'}
+                  onChange={(event) => {
+                    const option = options[selection.track].find(
+                      (choice) => (choice.value ?? 'none') === event.currentTarget.value
+                    )
+                    if (option) editValue(selection.track, selection.atMs, option.value)
+                  }}
+                >
+                  {options[selection.track].map((option) => (
+                    <option key={option.value ?? 'none'} value={option.value ?? 'none'}>
+                      {t(option.label)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            {selectedTrack ? (
+              <div className="scene-studio-key-actions">
+                <Button type="button" size="sm" variant="outline" onClick={() => addKey(selectedTrack)}>
+                  <Plus aria-hidden="true" />
+                  {t('キーを追加')}
+                </Button>
+                {selection.kind === 'key' && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    disabled={keyCount <= 1}
+                    onClick={() => removeKey(selection.track, selection.atMs)}
+                  >
+                    <Trash2 aria-hidden="true" />
+                    {t('キーを削除')}
+                  </Button>
+                )}
               </div>
-              <p
-                id="scene-time-range"
-                className={`scene-studio-help${timeError ? ' scene-studio-error' : ''}`}
-                role={timeError ? 'alert' : undefined}
-              >
-                {timeError
-                  ? t('{min}〜{max} ms の整数を入力してください。', { min: minimumTime, max: maximumTime })
-                  : t('入力範囲 {min}〜{max} ms', { min: minimumTime, max: maximumTime })}
+            ) : (
+              <p className="scene-studio-help">{t('この時刻の全トラックのキーをまとめて移動します。')}</p>
+            )}
+            {keyError && (
+              <p id="scene-key-error" role="alert" className="scene-studio-error">
+                {keyError}
               </p>
-            </form>
-
-            <div className="scene-studio-options">
-              <ValueSelect
-                name="表情"
-                choices={expressions}
-                labels={expressionLabels}
-                value={selected.expression}
-                onChange={(expression) => updateKey({ expression })}
-              />
-              <ValueSelect
-                name="手のポーズ"
-                choices={handChoices}
-                labels={handLabels}
-                value={selected.hands}
-                onChange={(hands) => updateKey({ hands })}
-              />
-              <ValueSelect
-                name="小道具"
-                choices={propChoices}
-                labels={propLabels}
-                value={selected.prop}
-                onChange={(prop) => updateKey({ prop })}
-              />
-              <ValueSelect
-                name="エフェクト"
-                choices={effectChoices}
-                labels={effectLabels}
-                value={selected.effect ?? 'none'}
-                onChange={(effect) => updateKey({ effect: effect === 'none' ? null : effect })}
-              />
-            </div>
-
-            <p className="scene-studio-help scene-studio-limits">
-              {t(
-                'プレビューは簡略化した 2D 表示です。実機ではテーマ、まばたき、エフェクトの動き、再生終了後の表示が異なります。'
-              )}{' '}
-              {t('本のページ線はプレビュー用です。MOD では本を単色の四角で表示します。')}
-            </p>
-          </div>
-        </section>
-      </div>
+            )}
+          </aside>
+        </div>
+        <p className="scene-studio-editor-hint">
+          {t('目盛りでカーソルを移動し、ひし形のキーを選んで編集します。キーはカーソル位置に追加されます。')}
+        </p>
+      </section>
 
       <section className="scene-studio-panel scene-studio-export" aria-labelledby="scene-export-heading">
         <div className="scene-studio-panel-title">
           <h2 id="scene-export-heading">{t('MOD コード')}</h2>
-          <Button type="button" variant="outline" onClick={copyCode} disabled={hasTimeDraft}>
-            <Copy aria-hidden="true" />
-            {t('コードをコピー')}
-          </Button>
         </div>
         <div className="scene-studio-export-body">
           <p className="scene-studio-help">
-            {hasTimeDraft
-              ? t('時刻の変更を適用するとコードに反映します。')
+            {hasUnappliedDraft
+              ? t('時刻と長さの変更を適用してからビルド・コピーしてください。')
               : t('コピーしたコードを Host API 9 の MOD の mod.ts に貼り付けます。')}
           </p>
           <textarea
             ref={codeOutput}
             className="scene-studio-code"
             aria-labelledby="scene-export-heading"
-            value={hasTimeDraft ? '' : code}
+            value={hasUnappliedDraft ? '' : code}
             readOnly
             spellCheck={false}
             wrap="off"
             rows={6}
           />
-          {!hasTimeDraft && copyResult?.code === code && (
-            <p role="status" className="scene-studio-help">
-              {copyResult.success ? t('コードをコピーしました。') : t('選択したコードを手動でコピーしてください。')}
-            </p>
-          )}
+          <div className="scene-studio-export-actions">
+            {!hasUnappliedDraft && copyResult?.code === code && (
+              <p role="status" className="scene-studio-help">
+                {copyResult.success ? t('コードをコピーしました。') : t('選択したコードを手動でコピーしてください。')}
+              </p>
+            )}
+            <Button type="button" variant="outline" size="sm" onClick={copyCode} disabled={hasUnappliedDraft}>
+              <Copy aria-hidden="true" />
+              {t('コードをコピー')}
+            </Button>
+          </div>
         </div>
       </section>
     </div>

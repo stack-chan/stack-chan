@@ -27,6 +27,7 @@ type SimulatorEngineOptions = {
     bytes: Uint8Array
   }
   persistence?: 'persistent' | 'session'
+  clearModFrame?: boolean
   runtimeBaseUrl?: string
   onTrace?: (message: string) => void
   onReady?: (ready: SimulatorReady) => void
@@ -44,6 +45,7 @@ const SIMULATOR_STATUS_MESSAGES: Record<SimulatorStatusCode, string> = {
 export function useSimulatorEngine({
   initialMod,
   persistence = 'persistent',
+  clearModFrame = false,
   runtimeBaseUrl = new URL('../simulator/', document.baseURI).href,
   onTrace,
   onReady,
@@ -53,31 +55,48 @@ export function useSimulatorEngine({
   const viewportRef = useRef<HTMLCanvasElement>(null)
   const screenRef = useRef<HTMLCanvasElement>(null)
   const engineRef = useRef<SimulatorEngine | null>(null)
-  const callbacksRef = useRef({ onTrace, onReady, onError, t })
+  const callbacksRef = useRef({ initialMod, onTrace, onReady, onError, t })
   const [operation, setOperation] = useState<OperationState>({ status: 'idle' })
   const [modState, setModState] = useState<ModState>({ result: { status: 'empty' } })
   const [cameraStatus, setCameraStatus] = useState<CameraStatus>({ status: 'idle' })
   const { entries, append, clear } = useLogBuffer(120)
 
   useLayoutEffect(() => {
-    callbacksRef.current = { onTrace, onReady, onError, t }
-  }, [onError, onReady, onTrace, t])
+    const previousMod = callbacksRef.current.initialMod
+    if (
+      clearModFrame &&
+      previousMod &&
+      (previousMod.name !== initialMod?.name || previousMod.bytes !== initialMod.bytes)
+    ) {
+      engineRef.current?.clearScreen()
+    }
+    callbacksRef.current = { initialMod, onTrace, onReady, onError, t }
+  }, [clearModFrame, initialMod, onError, onReady, onTrace, t])
 
   useEffect(() => {
     const viewport = viewportRef.current
     const screen = screenRef.current
     if (!viewport || !screen) return
     let active = true
+    const isActive = () => {
+      const currentMod = callbacksRef.current.initialMod
+      return active && currentMod?.name === initialMod?.name && currentMod?.bytes === initialMod?.bytes
+    }
+    const reportStartError = (error: unknown) => {
+      if (!isActive()) return
+      setOperation({ status: 'error', error: toAppError(error, 'simulator.start') })
+      callbacksRef.current.onError?.(error)
+    }
     const modStorage = (
       persistence === 'session' ? createMemoryModStorage() : createModStorage()
     ) as SimulatorModStorage
-    const engine = new SimulatorEngine({
+    const options: ConstructorParameters<typeof SimulatorEngine>[0] = {
       viewport,
       screen,
       modStorage,
       runtimeBaseUrl,
       onStatus: (status) => {
-        if (!active) return
+        if (!isActive()) return
         const message = callbacksRef.current.t(SIMULATOR_STATUS_MESSAGES[status.code])
         if (status.status === 'pending') {
           setOperation({ status: 'pending', message })
@@ -88,32 +107,35 @@ export function useSimulatorEngine({
         }
       },
       onTrace: (message) => {
-        if (!active) return
+        if (!isActive()) return
         append(message, message.startsWith('[err]') ? 'error' : 'trace', 'simulator')
         callbacksRef.current.onTrace?.(message)
       },
       onModStatus: (result, installedMod) => {
-        if (active) setModState({ result, installedMod })
+        if (isActive()) setModState({ result, installedMod })
       },
       onCameraStatus: (status) => {
-        if (active) setCameraStatus(status)
+        if (isActive()) setCameraStatus(status)
       },
       onReady: (ready) => {
-        if (active) callbacksRef.current.onReady?.(ready)
+        if (isActive()) callbacksRef.current.onReady?.(ready)
       },
       onError: (error) => {
-        if (active) callbacksRef.current.onError?.(error)
+        if (isActive()) callbacksRef.current.onError?.(error)
       },
-    })
+    }
+    let engine: SimulatorEngine
+    try {
+      engine = new SimulatorEngine(options)
+    } catch (error) {
+      reportStartError(error)
+      return
+    }
     engineRef.current = engine
     void (async () => {
       if (initialMod) await modStorage.saveInstalledMod(initialMod)
-      if (active) await engine.start()
-    })().catch((error) => {
-      if (!active) return
-      setOperation({ status: 'error', error: toAppError(error, 'simulator.start') })
-      callbacksRef.current.onError?.(error)
-    })
+      if (isActive()) await engine.start()
+    })().catch(reportStartError)
     return () => {
       active = false
       if (engineRef.current === engine) engineRef.current = null

@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { API } from 'typescript/unstable/sync'
 
 const firmware = new URL('../../firmware/', import.meta.url)
-const { source, positions } = JSON.parse(readFileSync(0, 'utf8'))
+const { source, preview, positions } = JSON.parse(readFileSync(0, 'utf8'))
 
 function checkTypes() {
   // Keep the temporary compiler project outside Vite's file watcher.
@@ -67,7 +67,7 @@ context.scene.create({ expression: 'NEUTRAL' })
   }
 }
 
-async function playMod() {
+async function playMod(code, failAt) {
   const aliases = new Map([
     ['mod-kit', 'host/app/mod-kit.ts'],
     ['context-scope', 'host/app/context-scope.ts'],
@@ -83,10 +83,12 @@ async function playMod() {
   })
   try {
     const { createSceneRuntime } = await import(new URL('host/modules/scene/scene.ts', firmware).href)
-    const { default: mod } = await import(`data:text/javascript,${encodeURIComponent(stripTypeScriptTypes(source))}`)
+    const { default: mod } = await import(`data:text/javascript,${encodeURIComponent(code)}`)
     const frames = []
     const closes = []
     const errors = []
+    const markers = []
+    globalThis.trace = (message) => markers.push({ message, presentations: frames.length, closes: closes.length })
     let now = 0
     let nextTick
     let timeline
@@ -95,6 +97,7 @@ async function playMod() {
         acquire() {
           return {
             present(frame, atMs) {
+              if (atMs === failAt) throw new Error('Scene output failed')
               frames.push({ atMs, frame })
             },
             close(reason) {
@@ -136,11 +139,19 @@ async function playMod() {
       await setImmediate()
     }
     await mod.onClose()
-    return { timeline, frames, closes, errors }
+    return { timeline, frames, closes, errors, markers }
   } finally {
+    delete globalThis.trace
     hooks.deregister()
   }
 }
 
 checkTypes()
-process.stdout.write(JSON.stringify(await playMod()))
+process.stdout.write(
+  JSON.stringify({
+    exported: await playMod(stripTypeScriptTypes(source)),
+    preview: await playMod(preview),
+    startFailure: await playMod(preview, 0),
+    playFailure: await playMod(preview, positions[0]),
+  })
+)

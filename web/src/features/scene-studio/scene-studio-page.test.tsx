@@ -1,127 +1,148 @@
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
 import { I18nProvider } from '@/app/i18n-provider'
-import { durationMs, exportMod, sample } from './model'
+import { exportMod, moveCue, sample, setKey } from './model'
 import { SceneStudioPage } from './scene-studio-page'
 
+vi.mock('./scene-preview', () => ({
+  ScenePreview: ({
+    onPosition,
+    onPlaying,
+    disabled,
+  }: {
+    onPosition: (position: number) => void
+    onPlaying: (playing: boolean) => void
+    disabled: boolean
+  }) => (
+    <button
+      type="button"
+      disabled={disabled}
+      onClick={() => {
+        onPlaying(true)
+        onPosition(4100)
+      }}
+    >
+      WASM テスト再生
+    </button>
+  ),
+}))
+
 function openStudio() {
-  render(
+  const result = render(
     <I18nProvider>
       <SceneStudioPage />
     </I18nProvider>
   )
   return {
-    preview: screen.getByRole('img'),
-    position: screen.getByRole('slider', { name: '再生位置' }),
+    ...result,
+    cursor: screen.getByRole('slider', { name: '編集カーソル' }),
     source: screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'MOD コード' }),
+    copy: screen.getByRole('button', { name: 'コードをコピー' }),
   }
 }
 
 describe('Scene Studio', () => {
-  it('edits a keyframe, scrubs across its updated boundary, and copies the resulting MOD', async () => {
+  it('moves an entire time group, then edits and moves a single track key', async () => {
     const user = userEvent.setup()
     const writeText = vi.spyOn(navigator.clipboard, 'writeText')
-    const { preview, position, source } = openStudio()
+    const { cursor, source, copy } = openStudio()
 
-    expect(preview).toHaveAttribute('data-prop', 'book')
-    await user.click(screen.getByRole('button', { name: /キーフレーム 2/ }))
+    await user.click(screen.getByRole('button', { name: '時刻グループ 2000 ms' }))
     const time = screen.getByRole('spinbutton', { name: '時刻（ms）' })
-    await user.clear(time)
-    await user.type(time, '2500')
-    expect(screen.getByRole('button', { name: 'コードをコピー' })).toBeDisabled()
+    fireEvent.change(time, { target: { value: '2500' } })
+    expect(copy).toBeDisabled()
     await user.click(screen.getByRole('button', { name: '時刻を適用' }))
-    expect(position).toHaveValue('2500')
+    expect(cursor).toHaveValue('2500')
+    for (const track of ['表情', '手のポーズ', '小道具', 'エフェクト']) {
+      expect(screen.getByRole('button', { name: `${track}・2500 ms` })).toBeVisible()
+    }
 
+    await user.click(screen.getByRole('button', { name: '表情・2500 ms' }))
     await user.selectOptions(screen.getByRole('combobox', { name: '表情' }), 'HAPPY')
-    await user.selectOptions(screen.getByRole('combobox', { name: '手のポーズ' }), 'open')
-    await user.selectOptions(screen.getByRole('combobox', { name: '小道具' }), 'book')
-    await user.selectOptions(screen.getByRole('combobox', { name: 'エフェクト' }), 'idea')
-    expect(preview).toHaveAttribute('data-expression', 'HAPPY')
-    expect(preview).toHaveAttribute('data-hands', 'open')
-    expect(preview).toHaveAttribute('data-prop', 'book')
-    expect(preview).toHaveAttribute('data-effect', 'idea')
+    fireEvent.change(time, { target: { value: '2800' } })
+    await user.click(screen.getByRole('button', { name: '時刻を適用' }))
+    expect(screen.getByRole('button', { name: '表情・2800 ms' })).toBeVisible()
+    expect(screen.queryByRole('button', { name: '表情・2500 ms' })).toBeNull()
+    expect(screen.getByRole('button', { name: '手のポーズ・2500 ms' })).toBeVisible()
 
-    fireEvent.change(position, { target: { value: '2499' } })
-    expect(preview).toHaveAttribute('data-hands', 'book')
-    expect(screen.getByRole('heading', { name: 'キーフレーム 2 の編集' })).toBeVisible()
-    fireEvent.change(position, { target: { value: '2500' } })
-    expect(preview).toHaveAttribute('data-hands', 'open')
-
-    const expectedCode = exportMod([
-      sample[0],
-      { atMs: 2500, expression: 'HAPPY', hands: 'open', prop: 'book', effect: 'idea' },
-      sample[2],
-    ])
-    expect(source).toHaveValue(expectedCode)
-    await user.click(screen.getByRole('button', { name: 'コードをコピー' }))
-    expect(writeText).toHaveBeenCalledWith(expectedCode)
-    expect(screen.getByRole('status')).toHaveTextContent('コードをコピーしました。')
+    const expected = exportMod(setKey(moveCue(sample, 2000, 2500), 'expression', 2500, 2800, 'HAPPY'))
+    expect(source).toHaveValue(expected)
+    await user.click(copy)
+    expect(writeText).toHaveBeenCalledWith(expected)
+    expect(screen.getByText('コードをコピーしました。')).toBeVisible()
   })
 
-  it('rejects empty, fractional, duplicate, and out-of-range times and shows a cue at 5999 ms', () => {
-    const { position, preview, source } = openStudio()
-    fireEvent.click(screen.getByRole('button', { name: /キーフレーム 3/ }))
+  it('adds a track key at the cursor and deletes it without changing other tracks', async () => {
+    const user = userEvent.setup()
+    const { cursor, source } = openStudio()
+    await user.click(screen.getByRole('button', { name: '小道具 トラック' }))
+    fireEvent.change(cursor, { target: { value: '1500' } })
+    await user.click(screen.getByRole('button', { name: 'キーを追加' }))
+    expect(screen.getByRole('button', { name: '小道具・1500 ms' })).toHaveAttribute('aria-pressed', 'true')
+    await user.selectOptions(screen.getByRole('combobox', { name: '小道具' }), 'none')
+    expect(source).toHaveValue(exportMod(setKey(sample, 'prop', null, 1500, 'none')))
+
+    await user.click(screen.getByRole('button', { name: 'キーを削除' }))
+    expect(screen.queryByRole('button', { name: '小道具・1500 ms' })).toBeNull()
+    expect(source).toHaveValue(exportMod(sample))
+  })
+
+  it('rejects invalid times and shrinking the timeline past a key', () => {
+    const { source, copy } = openStudio()
+    fireEvent.click(screen.getByRole('button', { name: '表情・2000 ms' }))
     const time = screen.getByRole('spinbutton', { name: '時刻（ms）' })
     const apply = screen.getByRole('button', { name: '時刻を適用' })
-    const copy = screen.getByRole('button', { name: 'コードをコピー' })
-
-    for (const invalid of ['', '3000.5', '2000', '6000']) {
+    for (const invalid of ['', '3000.5', '0', '6000']) {
       fireEvent.change(time, { target: { value: invalid } })
       fireEvent.click(apply)
-      expect(screen.getByRole('alert')).toHaveTextContent('2001〜5999')
-      expect(position).toHaveValue('4000')
+      expect(screen.getByRole('alert')).toHaveTextContent('0〜5999')
       expect(copy).toBeDisabled()
+      expect(screen.getByRole('button', { name: 'WASM テスト再生' })).toBeDisabled()
       expect(source).toHaveValue('')
     }
 
     fireEvent.change(time, { target: { value: '5999' } })
     fireEvent.click(apply)
+    expect(screen.getByRole('button', { name: '表情・5999 ms' })).toBeVisible()
+    const duration = screen.getByRole('spinbutton', { name: '長さ（ms）' })
+    fireEvent.change(duration, { target: { value: '5999' } })
+    fireEvent.click(screen.getByRole('button', { name: '長さを適用' }))
+    expect(screen.getByRole('alert')).toHaveTextContent('最後のキーより後')
+    expect(copy).toBeDisabled()
+    fireEvent.change(duration, { target: { value: '7000' } })
+    fireEvent.click(screen.getByRole('button', { name: '長さを適用' }))
     expect(screen.queryByRole('alert')).toBeNull()
     expect(copy).toBeEnabled()
-    expect(position).toHaveValue('5999')
-    expect(preview).toHaveAttribute('data-effect', 'idea')
+    expect(screen.getByRole('slider')).toHaveAttribute('max', '7000')
   })
 
-  it('pauses and replays the same timeline used for scrubbing', () => {
-    let tick: FrameRequestCallback | undefined
-    vi.spyOn(performance, 'now').mockReturnValue(0)
-    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {
-      tick = callback
-      return 1
-    })
-    vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {
-      tick = undefined
-    })
-    const { preview, position } = openStudio()
+  it('shows evaluated track values at the editing or real playback position with separate playheads', () => {
+    const { cursor, container } = openStudio()
+    fireEvent.change(cursor, { target: { value: '2000' } })
+    const hands = screen.getByRole('button', { name: '手のポーズ トラック' })
+    expect(hands).toHaveTextContent('考えるポーズ')
+    expect(container.querySelector('.scene-studio-playback-head')).toBeNull()
 
-    fireEvent.click(screen.getByRole('button', { name: '再生' }))
-    act(() => tick?.(2100))
-    expect(preview).toHaveAttribute('data-hands', 'think')
-    fireEvent.click(screen.getByRole('button', { name: '一時停止' }))
-    expect(position).toHaveValue('2100')
-    expect(tick).toBeUndefined()
-
-    fireEvent.change(position, { target: { value: '3900' } })
-    fireEvent.click(screen.getByRole('button', { name: '再生' }))
-    act(() => tick?.(150))
-    expect(preview).toHaveAttribute('data-hands', 'point')
-    act(() => tick?.(2200))
-    expect(position).toHaveValue(String(durationMs))
-    fireEvent.click(screen.getByRole('button', { name: 'もう一度再生' }))
-    expect(position).toHaveValue('0')
-    expect(preview).toHaveAttribute('data-hands', 'book')
+    fireEvent.click(screen.getByRole('button', { name: 'WASM テスト再生' }))
+    expect(hands).toHaveTextContent('指を立てる')
+    expect(screen.getByRole('button', { name: '表情 トラック' })).toHaveTextContent('うれしい')
+    expect(screen.getByRole('button', { name: '小道具 トラック' })).toHaveTextContent('なし')
+    expect(screen.getByRole('button', { name: 'エフェクト トラック' })).toHaveTextContent('ひらめき')
+    expect(cursor).toHaveValue('2000')
+    expect(container.querySelector('.scene-studio-playback-head')).toBeVisible()
+    expect(screen.getByText('4.100 s')).toBeVisible()
   })
 
-  it('selects the visible MOD source for manual copy when the clipboard is unavailable', async () => {
+  it('selects the visible MOD source for manual copy if clipboard access fails', async () => {
     const user = userEvent.setup()
     vi.spyOn(navigator.clipboard, 'writeText').mockRejectedValue(new Error('Clipboard unavailable'))
-    const { source } = openStudio()
+    const { source, copy } = openStudio()
 
-    await user.click(screen.getByRole('button', { name: 'コードをコピー' }))
+    await user.click(copy)
 
-    expect(screen.getByRole('status')).toHaveTextContent('選択したコードを手動でコピーしてください。')
+    expect(screen.getByText('選択したコードを手動でコピーしてください。')).toBeVisible()
     expect(source).toHaveFocus()
     expect(source.selectionStart).toBe(0)
     expect(source.selectionEnd).toBe(source.value.length)

@@ -64,6 +64,7 @@ export class SimulatorEngine {
   installMod(file: File): Promise<void>
   restart(): Promise<void>
   clearMod(): Promise<void>
+  clearScreen(): void
   connectCamera(): Promise<void>
   pushButton(name: 'a' | 'b' | 'c'): void
   pushGesture(name: SimulatorGesture): void

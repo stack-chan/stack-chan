@@ -1,4 +1,9 @@
-import { isXsArchive, manifestForProjectAssets, xsArchiveVersion } from '../../../editor/mod-builder.mjs'
+import {
+  DEFAULT_MOD_MANIFEST,
+  isXsArchive,
+  manifestForProjectAssets,
+  xsArchiveVersion,
+} from '../../../editor/mod-builder.mjs'
 import { assetBytes } from '../../../editor/project-format.mjs'
 import { flattenWorkspace } from '../../../editor/project-validator.mjs'
 
@@ -11,13 +16,21 @@ export type ModBuildResult = {
   elapsedMs: number
 }
 
-async function buildArchiveInWorker(request: ModBuildWorkerRequest, onLog: (message: string) => void) {
+async function buildArchiveInWorker(
+  request: ModBuildWorkerRequest,
+  onLog: (message: string) => void,
+  signal?: AbortSignal
+) {
+  signal?.throwIfAborted()
   const worker = new Worker(new URL('./mod-build.worker.ts', import.meta.url), {
     type: 'module',
     name: 'stackchan-mod-builder',
   })
+  let abort: (() => void) | undefined
   try {
     return await new Promise<Uint8Array>((resolve, reject) => {
+      abort = () => reject(signal?.reason)
+      signal?.addEventListener('abort', abort, { once: true })
       worker.addEventListener('message', (event: MessageEvent<ModBuildWorkerResponse>) => {
         if (event.data.type === 'log') {
           onLog(event.data.message)
@@ -39,7 +52,35 @@ async function buildArchiveInWorker(request: ModBuildWorkerRequest, onLog: (mess
       )
     })
   } finally {
+    if (abort) signal?.removeEventListener('abort', abort)
     worker.terminate()
+  }
+}
+
+export async function buildJavaScriptMod({
+  name,
+  source,
+  manifest = DEFAULT_MOD_MANIFEST,
+  files = [],
+  onLog = () => {},
+  signal,
+}: {
+  name: string
+  source: string
+  manifest?: ModBuildWorkerRequest['manifest']
+  files?: ModBuildWorkerRequest['files']
+  onLog?: (message: string) => void
+  signal?: AbortSignal
+}): Promise<ModBuildResult> {
+  const startedAt = performance.now()
+  const archive = await buildArchiveInWorker({ type: 'build', modJs: source, name, manifest, files }, onLog, signal)
+  if (!isXsArchive(archive)) {
+    throw new Error('生成されたファイルがXSアーカイブではありません')
+  }
+  return {
+    archive,
+    xsVersion: xsArchiveVersion(archive),
+    elapsedMs: performance.now() - startedAt,
   }
 }
 
@@ -62,22 +103,12 @@ export async function buildVisualProjectMod({
       bytes: bytes.buffer,
     }
   })
-  const archive = await buildArchiveInWorker(
-    {
-      type: 'build',
-      modJs: source,
-      name: project.name,
-      manifest: manifestForProjectAssets(embeddedAssets, { usbAudio }),
-      files,
-    },
-    onLog
-  )
-  if (!isXsArchive(archive)) {
-    throw new Error('生成されたファイルがXSアーカイブではありません')
-  }
-  return {
-    archive,
-    xsVersion: xsArchiveVersion(archive),
-    elapsedMs: performance.now() - startedAt,
-  }
+  const result = await buildJavaScriptMod({
+    name: project.name,
+    source,
+    manifest: manifestForProjectAssets(embeddedAssets, { usbAudio }),
+    files,
+    onLog,
+  })
+  return { ...result, elapsedMs: performance.now() - startedAt }
 }

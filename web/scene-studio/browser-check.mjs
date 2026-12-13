@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict'
-import { mkdir, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { stripTypeScriptTypes } from 'node:module'
 import { fileURLToPath } from 'node:url'
+import { runInNewContext } from 'node:vm'
+import { strFromU8, unzipSync } from 'fflate'
 import { chromium } from 'playwright-core'
 import { resolveChromium } from '../test-preview-server.mjs'
 
@@ -84,6 +87,12 @@ async function checkStudio(context, name) {
   }
   async function centerOf(marker) {
     await marker.scrollIntoViewIfNeeded()
+    await marker.evaluate((control) => {
+      const preview = document.querySelector('.scene-studio-preview-panel')
+      if (control.getBoundingClientRect().top < preview.getBoundingClientRect().bottom) {
+        control.scrollIntoView({ block: 'center', inline: 'nearest' })
+      }
+    })
     const bounds = await marker.boundingBox()
     assert.ok(bounds, 'key marker is visible')
     return { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 }
@@ -286,30 +295,191 @@ async function checkStudio(context, name) {
     assert.equal(await preview.getAttribute('data-preview-archive'), null)
   }
 
+  const readingSource = await sourceField.inputValue()
+  await choice('サンプル').selectOption('scene')
+  const originalScene = timelineFrom(await sourceField.inputValue())
+  assert.equal(originalScene.durationMs, 1600)
+  assert.deepEqual(
+    originalScene.cues.map(({ atMs }) => atMs),
+    [0, 500, 1300]
+  )
+  assert.equal(originalScene.cues[1].frame.effect, 'idea')
+  assert.ok(originalScene.cues.every(({ frame }) => !Object.hasOwn(frame, 'neck')))
+  await group(500).click()
+  await observeSampleFrame(page, 'scene')
+
+  await choice('サンプル').selectOption('heart')
+  const heartScene = timelineFrom(await sourceField.inputValue())
+  assert.equal(heartScene.durationMs, 1200)
+  assert.deepEqual(
+    heartScene.cues.map(({ atMs, frame }) => [atMs, frame.effect]),
+    [
+      [0, 'heart'],
+      [600, null],
+    ]
+  )
+  await observeSampleFrame(page, 'heart')
+  await choice('サンプル').selectOption('reading')
+  assert.equal(await sourceField.inputValue(), readingSource, 'switching samples preserves edits')
+
+  await diamond('小道具', 2500).click()
+  await choice('小道具').selectOption('none')
+  await applyTime(3000)
+  await diamond('表情', 2500).click()
+  await applyTime(1280)
+  const requestsBeforeGesture = toolsRequests.length
+  await diamond('小道具', 0).click()
+  await choice('小道具').selectOption('drink-mug')
+  const gestureSource = await sourceField.inputValue()
+  await button('コードをコピー').click()
+  await page.waitForFunction((source) => window.copiedSceneSource === source, gestureSource)
+  const gesture = timelineFrom(gestureSource)
+  const first = gesture.cues.find(({ atMs }) => atMs === 0).frame
+  const raised = gesture.cues.find(({ atMs }) => atMs === 1280).frame
+  const cleared = gesture.cues.find(({ atMs }) => atMs === 3000).frame
+  assert.equal(first.hands, null, 'the prop hides the authored hands')
+  assert.notEqual(first.object.layers[0].sourceX, raised.object.layers[0].sourceX)
+  assert.equal(cleared.object, null)
+  assert.equal(cleared.hands.left.shape, 'open', 'clearing the prop restores the held hand pose')
+  await checkPropDownload(page, main, first.object.layers)
+
+  const gestureGeometry = { object: first.object, hand: cleared.hands.left, durationMs: gesture.durationMs }
+  await pressCenter(group(0))
+  await observeGestureFrames(page, gestureGeometry, 'mug')
+  await pressCenter(group(1280))
+  await observeGestureFrames(page, gestureGeometry, 'raised')
+  await pressCenter(group(2500))
+  await observeGestureFrames(page, gestureGeometry, 'held')
+  await pressCenter(group(3000))
+  await observeGestureFrames(page, gestureGeometry, 'restored')
+  assert.equal(toolsRequests.length, requestsBeforeGesture, 'gesture scrubbing reuses the base Host')
+  await build.click()
+  await waitForPlayback()
+  const gestureArchive = await preview.getAttribute('data-preview-archive')
+  const gestureToken = /^scene-studio-(.+)\.xsa$/.exec(gestureArchive ?? '')?.[1]
+  assert.ok(gestureToken && gestureArchive !== archive, 'the gesture gets its own XSA')
+  const gestureFrames = await observeGestureFrames(page, gestureGeometry)
+  assert.ok(traces.some((line) => line.includes(`[scene-studio:${gestureToken}] started`)))
+  assert.ok(traces.some((line) => line.includes(`[scene-studio:${gestureToken}] finished`)))
+
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'no page overflow')
   assert.deepEqual(errors, [], 'no unhandled page errors')
   if (artifacts) {
     await page.screenshot({ path: fileURLToPath(new URL(`${name}.png`, artifacts)), fullPage: true })
     await writeFile(new URL(`${name}-scene.ts`, artifacts), source)
+    await writeFile(new URL(`${name}-gesture.ts`, artifacts), gestureSource)
     const screenshots = {
       ...frames,
       'scrub-book': bookFrame.book,
       'scrub-edited': editedFrame.edited,
       'scrub-point': pointFrame.point,
+      ...Object.fromEntries(Object.entries(gestureFrames).map(([stage, png]) => [`gesture-${stage}`, png])),
     }
     for (const [stage, frame] of Object.entries(screenshots)) {
       await writeFile(new URL(`${name}-host-${stage}.png`, artifacts), Buffer.from(frame.split(',')[1], 'base64'))
     }
   }
   console.log(
-    `${name} passed: timeline edits, copied TypeScript, idle Host scrubbing, WASM playback and output release (${archive})`
+    `${name} passed: timeline edits, TypeScript export, sample switching, asset ZIP, idle Host scrubbing, and WASM playback and release (${archive}, ${gestureArchive})`
   )
 }
 
 function timelineFrom(source) {
-  const json = /const timeline: Timeline = (\{[\s\S]*?\n\})/.exec(source)?.[1]
-  assert.ok(json, 'export contains a typed Scene timeline')
+  // The export can refer to shared sprite constants. Evaluate its data without running MOD setup.
+  const program = stripTypeScriptTypes(source)
+    .replace("import { defineMod } from 'mod-kit'", '')
+    .replace('export default defineMod', 'defineMod')
+  const json = runInNewContext(`${program}\nJSON.stringify(timeline)`, { defineMod() {} }, { timeout: 1_000 })
   return JSON.parse(json)
+}
+
+async function checkPropDownload(page, main, layers) {
+  const pending = page.waitForEvent('download')
+  await main.getByRole('link', { name: '小道具のマスク素材をダウンロード' }).click()
+  const download = await pending
+  assert.equal(download.suggestedFilename(), 'hand-props.zip')
+  const entries = unzipSync(await readFile(await download.path()))
+  const manifest = JSON.parse(strFromU8(entries['manifest.json']))
+  assert.equal(manifest.modules.mod, './mod')
+  const textures = layers.map(({ texture }) => `assets/${texture}`)
+  const resources = manifest.resources['*-mask'].map((name) => `${name.slice(2)}.png`)
+  assert.equal(new Set(resources).size, 5)
+  assert.deepEqual([...new Set(textures)].sort(), resources.sort())
+  assert.deepEqual(Object.keys(entries).sort(), [...resources, 'manifest.json'].sort())
+  for (const name of textures) {
+    const asset = new URL(`../../firmware/host/platforms/wasm/hand-props/${name.split('/').at(-1)}`, import.meta.url)
+    assert.deepEqual(Buffer.from(entries[name]), await readFile(asset))
+  }
+}
+
+async function observeSampleFrame(page, sample) {
+  await page.waitForFunction((sample) => {
+    const canvas = document.querySelector('[data-preview-status="idle"] canvas[aria-hidden="true"]')
+    if (!canvas || canvas.width !== 320 || canvas.height !== 240) return false
+    const rect = sample === 'scene' ? [237, 117, 18, 20] : [0, 0, 72, 64]
+    const pixels = canvas.getContext('2d').getImageData(...rect).data
+    let count = 0
+    for (let i = 0; i < pixels.length; i += 4) {
+      const [r, g, b] = pixels.subarray(i, i + 3)
+      const visible = sample === 'scene' ? r > 200 && g > 80 && g < 150 && b < 30 : r > 180 && b > g + 20 && b > 120
+      if (visible && pixels[i + 3] > 200) count += 1
+    }
+    return count > 180
+  }, sample)
+}
+
+async function observeGestureFrames(page, { object, hand, durationMs }, idleStage) {
+  const { x: handX, y: handY } = hand.pose.position
+  const rect = [object.x, object.y, object.width, object.height]
+  try {
+    const result = await page.waitForFunction(
+      ({ rect, handX, handY, durationMs, idleStage, keepPng }) => {
+        const host = document.querySelector('[data-scene-preview]')
+        const canvas = host?.querySelector('canvas[aria-hidden="true"]')
+        if (!canvas || canvas.width !== 320 || canvas.height !== 240) return false
+        const context = canvas.getContext('2d')
+        const mug = context.getImageData(...rect).data
+        let teal = 0
+        let sumY = 0
+        for (let i = 0; i < mug.length; i += 4) {
+          const [r, g, b] = mug.subarray(i, i + 3)
+          if (g > 95 && g - r > 45 && b - r > 35 && mug[i + 3] > 200) {
+            teal += 1
+            sumY += Math.floor(i / (4 * rect[2]))
+          }
+        }
+        const hand = context.getImageData(handX - 23, handY - 23, 46, 46).data
+        let white = 0
+        for (let i = 0; i < hand.length; i += 4) {
+          if (hand[i] > 175 && hand[i + 1] > 175 && hand[i + 2] > 175 && hand[i + 3] > 200) white += 1
+        }
+        // Track the tinted mug layers as the cup moves upward and then returns to the held frame.
+        const y = sumY / (teal * rect[3])
+        const playhead = document.querySelector('.scene-studio-playback-head')
+        const atMs = (parseFloat(playhead?.style.left) / 100) * durationMs
+        const appears = {
+          mug: teal > 1300 && y > 0.69 && white < 20,
+          raised: teal > 1300 && y < 0.42 && white < 20,
+          held: teal > 1300 && y > 0.55 && y < 0.68 && white < 20 && (idleStage || atMs > 2400),
+          restored: teal < 10 && white > 80,
+          released: teal < 10 && white < 20 && host.dataset.previewStatus === 'finished',
+        }
+        if (idleStage) return host.dataset.previewStatus === 'idle' && appears[idleStage]
+        const frames = (window.sceneStudioGestureFrames ??= {})
+        for (const [stage, visible] of Object.entries(appears)) {
+          if (visible && !(stage in frames)) frames[stage] = keepPng ? canvas.toDataURL() : ''
+        }
+        return Object.keys(frames).length === Object.keys(appears).length && frames
+      },
+      { rect, handX, handY, durationMs, idleStage, keepPng: Boolean(artifacts) },
+      { polling: 40, timeout: 15_000 }
+    )
+    return result.jsonValue()
+  } catch (error) {
+    if (idleStage) throw new Error(`Idle Host canvas did not show the gesture frame: ${idleStage}`, { cause: error })
+    const stages = await page.evaluate(() => Object.keys(window.sceneStudioGestureFrames ?? {}))
+    throw new Error(`Host gesture observations did not complete. Observed: ${stages.join(', ')}`, { cause: error })
+  }
 }
 
 function canvasRegions(cues) {

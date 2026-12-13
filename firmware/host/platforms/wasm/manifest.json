@@ -70,6 +70,15 @@
     "wasm-scene-studio": "./scene-studio-bridge",
     "wasm-scene-studio-scrub": "./scene-studio-scrub"
   },
+  "resources": {
+    "*-mask": [
+      "./hand-props/hand-props-outer-mask",
+      "./hand-props/hand-props-inner-mask",
+      "./hand-props/hand-props-color-outline",
+      "./hand-props/hand-props-color-fill",
+      "./hand-props/hand-props-color-accent"
+    ]
+  },
   "preload": [
     "wasm-audio-bridge",
     "wasm-camera-bridge",

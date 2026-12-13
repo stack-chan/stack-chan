@@ -7,11 +7,17 @@ import {
   type Cue,
   type Draft,
   exportMod,
+  handNames,
+  heartSample,
   indexTimeline,
+  isGesture,
   moveCue,
   previewMod,
+  propNames,
   resize,
   sample,
+  SceneCueLimitError,
+  sceneSample,
   setKey,
   timelineFor,
   type Track,
@@ -29,6 +35,15 @@ const sparse: Draft = {
 
 function frameAt(draft: Draft, positionMs: number) {
   return indexTimeline(draft).at(positionMs).values
+}
+
+function runExport(draft: Draft, token: string, positions: number[]) {
+  const script = resolve('scene-studio/check-export.mjs')
+  const output = execFileSync(process.execPath, ['--experimental-transform-types', script], {
+    encoding: 'utf8',
+    input: JSON.stringify({ source: exportMod(draft), preview: previewMod(draft, token), positions }),
+  })
+  return JSON.parse(output)
 }
 
 describe('Scene Studio model', () => {
@@ -151,6 +166,131 @@ describe('Scene Studio model', () => {
     })
   })
 
+  it('covers all host hand shapes and retains the legacy Scene and heart samples', () => {
+    const allHands = timelineFor({
+      durationMs: handNames.length,
+      cues: handNames.map((hands, atMs) => ({ atMs, hands })),
+    }).cues
+    const shapes = allHands.flatMap(({ frame }) =>
+      [frame.hands?.left?.shape, frame.hands?.right?.shape].filter((shape) => shape !== undefined)
+    )
+    expect(new Set(shapes)).toEqual(new Set(['fist', 'point', 'peace', 'open', 'side-open']))
+    expect(timelineFor(sceneSample)).toEqual({
+      durationMs: 1600,
+      cues: [
+        {
+          atMs: 0,
+          frame: {
+            expression: Emotion.DOUBTFUL,
+            hands: { right: { shape: 'point', pose: { position: { x: 236, y: 160 }, rotation: { r: -0.75 } } } },
+          },
+        },
+        {
+          atMs: 500,
+          frame: {
+            expression: Emotion.HAPPY,
+            hands: { right: { shape: 'open', pose: { position: { x: 246, y: 150 }, rotation: { r: 0 } } } },
+            object: { x: 237, y: 117, width: 18, height: 20, color: 0xff7600 },
+            effect: 'idea',
+          },
+        },
+        { atMs: 1300, frame: { hands: null, object: null, effect: null } },
+      ],
+    })
+    expect(timelineFor(heartSample)).toEqual({
+      durationMs: 1200,
+      cues: [
+        { atMs: 0, frame: { expression: Emotion.HAPPY, effect: 'heart' } },
+        { atMs: 600, frame: { expression: Emotion.NEUTRAL, effect: null } },
+      ],
+    })
+  })
+
+  it('plays one original mug animation cycle and holds the last layered frame', () => {
+    const draft: Draft = { durationMs: 600000, cues: [{ atMs: 50, prop: 'drink-mug' }] }
+    const timeline = timelineFor(draft)
+    expect(timeline.cues.map((cue) => cue.atMs)).toEqual([50, 610, 1010, 1170, 1330, 2050, 2210])
+    expect(timeline.cues[0].frame).toEqual({
+      hands: null,
+      object: {
+        x: 123,
+        y: 136,
+        width: 93,
+        height: 97,
+        layers: [
+          { texture: 'hand-props-color-outline.png', sourceX: 325, sourceY: 0, color: 0x227f82 },
+          { texture: 'hand-props-color-fill.png', sourceX: 325, sourceY: 0, color: 0x53c6ae },
+          { texture: 'hand-props-color-accent.png', sourceX: 325, sourceY: 0, color: 0xcff9e7 },
+          { texture: 'hand-props-outer-mask.png', sourceX: 325, sourceY: 0, color: 'primary' },
+          { texture: 'hand-props-inner-mask.png', sourceX: 325, sourceY: 0, color: 'secondary' },
+        ],
+      },
+    })
+    const indexed = indexTimeline(draft)
+    expect(indexed.at(49).values).toEqual({})
+    expect(indexed.at(609).frame.object).toEqual(timeline.cues[0].frame.object)
+    expect(indexed.at(610).frame.object).toEqual(timeline.cues[1].frame.object)
+    expect(indexed.at(600000).frame.object).toEqual(timeline.cues.at(-1)?.frame.object)
+    expect(indexed.at(600000).values).toEqual({ prop: 'drink-mug' })
+  })
+
+  it('merges simultaneous sprite steps and authored keys, hides poses, and restores the latest hand', () => {
+    const draft: Draft = {
+      durationMs: 3000,
+      cues: [
+        { atMs: 0, hands: 'point', prop: 'drink-mug' },
+        { atMs: 560, hands: 'peace', effect: 'heart' },
+        { atMs: 960, prop: 'read-book' },
+        { atMs: 1200, prop: 'book' },
+        { atMs: 2200, prop: 'read-book', hands: 'fist' },
+      ],
+    }
+    const cues = timelineFor(draft).cues
+    expect(cues.map((cue) => cue.atMs)).toEqual([0, 560, 960, 1200, 2200])
+    expect(cues[1].frame).toMatchObject({
+      hands: null,
+      effect: 'heart',
+      object: { layers: [{ sourceX: 418 }, {}, {}, {}, {}] },
+    })
+    expect(cues[2].frame.object).toMatchObject({ x: 80, y: 170, layers: [{ sourceX: 92 }, {}, {}, {}, {}] })
+    expect(cues[3].frame).toMatchObject({ hands: { right: { shape: 'peace' } }, object: { color: 0xc27b43 } })
+    expect(cues[4].frame.hands).toBeNull()
+    const indexed = indexTimeline(draft)
+    expect(indexed.at(1000)).toMatchObject({
+      values: { hands: 'peace', prop: 'read-book', effect: 'heart' },
+      frame: { hands: null, effectStartedMs: 560 },
+    })
+    const removed = deleteKey(draft, 'prop', 960)
+    expect(indexTimeline(removed).at(960).frame.object).toMatchObject({ x: 123, y: 136 })
+    expect(indexTimeline(removed).at(1200).frame.hands?.right?.shape).toBe('peace')
+  })
+
+  it('enforces the scene cue limit on generated frames and on edits that reveal them', () => {
+    const close: Cue = { atMs: 50, prop: 'none' }
+    const capped: Draft = {
+      durationMs: 4000,
+      cues: [
+        { atMs: 0, prop: 'drink-mug' },
+        close,
+        ...Array.from({ length: 254 }, (_, index) => ({ atMs: 3000 + index, effect: null })),
+      ],
+    }
+    expect(timelineFor(capped).cues).toHaveLength(256)
+    expect(timelineFor(moveCue(capped, close.atMs, 560)).cues).toHaveLength(256)
+    expect(() => moveCue(capped, close.atMs, 561)).toThrow(SceneCueLimitError)
+    expect(() => setKey(capped, 'prop', close.atMs, 561, 'none')).toThrow(SceneCueLimitError)
+    expect(() => deleteKey(capped, 'prop', close.atMs)).toThrow(SceneCueLimitError)
+    const clipped: Draft = {
+      durationMs: 560,
+      cues: [
+        { atMs: 0, prop: 'drink-mug' },
+        ...Array.from({ length: 255 }, (_, index) => ({ atMs: index + 1, effect: null })),
+      ],
+    }
+    expect(timelineFor(clipped).cues).toHaveLength(256)
+    expect(() => resize(clipped, 561)).toThrow(SceneCueLimitError)
+  })
+
   it('keeps the last authored effect time across other tracks and rescrubs the same value', () => {
     const repeated = setKey(sparse, 'effect', null, 3000, 'thinking')
     const timeline = indexTimeline(repeated)
@@ -168,16 +308,7 @@ describe('Scene Studio model', () => {
 
   it('runs the same sparse timeline through the public TypeScript MOD and preview JavaScript MOD', () => {
     const token = 'timeline-1'
-    const script = resolve('scene-studio/check-export.mjs')
-    const output = execFileSync(process.execPath, ['--experimental-transform-types', script], {
-      encoding: 'utf8',
-      input: JSON.stringify({
-        source: exportMod(sparse),
-        preview: previewMod(sparse, token),
-        positions: [125, 2000, 2500, 5999, 6000],
-      }),
-    })
-    const report = JSON.parse(output)
+    const report = runExport(sparse, token, [125, 2000, 2500, 5999, 6000])
     const timeline = timelineFor(sparse)
     expect(report.exported.timeline).toEqual(timeline)
     expect(report.exported.frames).toEqual([
@@ -217,5 +348,46 @@ describe('Scene Studio model', () => {
       { message: `[scene-studio:${token}] started\n`, presentations: 1, closes: 0 },
       { message: `[scene-studio:${token}] error output-failed\n`, presentations: 1, closes: 1 },
     ])
+  }, 15000)
+
+  it('plays every original gesture through the checked TypeScript export and untyped preview', () => {
+    const gestures = propNames.filter(isGesture)
+    expect(gestures).toEqual([
+      'sing',
+      'read-book',
+      'play-guitar',
+      'drink-mug',
+      'play-bongos',
+      'scratch-record',
+      'type-keyboard',
+      'pilot-joysticks',
+      'turn-wheel',
+      'take-photo',
+      'whisk-bowl',
+      'paint-brush',
+      'water-plant',
+      'use-magnifier',
+    ])
+    const draft: Draft = {
+      durationMs: gestures.length * 4000 + 1000,
+      cues: [
+        ...gestures.map((prop, index) => ({ atMs: index * 4000, prop })),
+        { atMs: gestures.length * 4000, prop: 'none', hands: 'peace' },
+      ],
+    }
+    const timeline = timelineFor(draft)
+    const positions = timeline.cues.slice(1).map((cue) => cue.atMs)
+    const report = runExport(draft, 'all-gestures', [...positions, draft.durationMs])
+    expect(report.exported.timeline).toEqual(timeline)
+    expect(report.exported.closes).toEqual(['finished'])
+    expect(report.exported.errors).toEqual([])
+    expect(report.preview.timeline).toEqual(timeline)
+    expect(report.preview.frames).toEqual(report.exported.frames)
+    expect(report.preview.closes).toEqual(['finished'])
+    const indexed = indexTimeline(draft)
+    expect(report.preview.frames.map(({ atMs }: { atMs: number }) => atMs)).toEqual([0, ...positions])
+    for (const { atMs, frame } of report.preview.frames) {
+      expect(indexed.at(atMs).frame).toEqual(frame)
+    }
   }, 15000)
 })

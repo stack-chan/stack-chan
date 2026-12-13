@@ -1,22 +1,78 @@
 import { Copy, Minus, Plus, Trash2 } from 'lucide-react'
-import { useCallback, useMemo, useRef, useState, type FocusEvent, type FormEvent } from 'react'
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type FormEvent } from 'react'
 
 import { useI18n } from '@/app/i18n-provider'
 import { Button } from '@/components/ui/button'
 import {
+  SceneCueLimitError,
   deleteKey,
+  effects,
   exportMod,
   expressions,
+  handNames,
+  heartSample,
   indexTimeline,
+  isGesture,
   moveCue,
+  propNames,
   resize,
   sample,
+  sceneSample,
   setKey,
+  type Draft,
   type Track,
   type Values,
 } from './model'
 import { ScenePreview } from './scene-preview'
 import { SceneTimeline, trackLabels, type KeySelection, type Selection } from './scene-timeline'
+
+const handLabels = {
+  none: 'なし',
+  book: '本を持つ',
+  think: '考えるポーズ',
+  point: '指を立てる',
+  open: '両手を開く',
+  fist: '右手を握る',
+  peace: '右手でピース',
+  'side-open': '右手を横向きに開く',
+  'scene-think': '考えるポーズ（Scene MOD）',
+  'scene-open': '右手を開く（Scene MOD）',
+} satisfies Record<Values['hands'], string>
+
+const propLabels = {
+  none: 'なし',
+  book: '本',
+  'scene-idea': 'オレンジの四角（Scene MOD）',
+  sing: 'マイクで歌う',
+  'read-book': '本を読んでページをめくる',
+  'play-guitar': 'ギターを弾く',
+  'drink-mug': 'マグカップで飲む',
+  'play-bongos': 'ボンゴを叩く',
+  'scratch-record': 'レコードをスクラッチする',
+  'type-keyboard': 'キーボードを打つ',
+  'pilot-joysticks': 'ジョイスティックで操縦する',
+  'turn-wheel': 'ハンドルを回す',
+  'take-photo': 'カメラで撮る',
+  'whisk-bowl': 'ボウルで泡立てる',
+  'paint-brush': '筆で絵を描く',
+  'water-plant': '植木に水をやる',
+  'use-magnifier': '虫眼鏡で見る',
+} satisfies Record<Values['prop'], string>
+
+const effectLabels = {
+  heart: 'ハート',
+  angry: '怒りマーク',
+  sweat: '汗',
+  tear: '涙',
+  sleepy: '眠気',
+  gloom: '落ち込み',
+  thinking: '思案',
+  idea: 'ひらめき',
+  listening: '耳をすます',
+  surprised: '驚き',
+  blush: '赤面',
+  shiver: '震え',
+} satisfies Record<NonNullable<Values['effect']>, string>
 
 const options = {
   expression: expressions.map((name) => ({
@@ -32,23 +88,33 @@ const options = {
       HOT: 'あつい',
     }[name],
   })),
-  hands: [
-    { value: 'none', label: 'なし' },
-    { value: 'book', label: '本を持つ' },
-    { value: 'think', label: '考えるポーズ' },
-    { value: 'point', label: '指を立てる' },
-    { value: 'open', label: '両手を開く' },
-  ],
-  prop: [
-    { value: 'none', label: 'なし' },
-    { value: 'book', label: '本' },
-  ],
-  effect: [
-    { value: null, label: 'なし' },
-    { value: 'thinking', label: '思案' },
-    { value: 'idea', label: 'ひらめき' },
-  ],
+  hands: handNames.map((value) => ({ value, label: handLabels[value] })),
+  prop: propNames.map((value) => ({ value, label: propLabels[value] })),
+  effect: [{ value: null, label: 'なし' }, ...effects.map((value) => ({ value, label: effectLabels[value] }))],
 } as const satisfies Record<Track, readonly { value: Values[Track]; label: string }[]>
+
+const samples = [
+  { id: 'reading', label: '本を読む → 考える → ひらめく', draft: sample },
+  { id: 'scene', label: 'Scene MOD：考える → ひらめく', draft: sceneSample },
+  { id: 'heart', label: '01-scene：ハート', draft: heartSample },
+] as const
+
+type SampleId = (typeof samples)[number]['id']
+
+type SampleEditor = {
+  draft: Draft
+  selection: Selection
+  cursor: number
+  timeDraft: string | null
+  durationDraft: string | null
+}
+
+function initialSelection(draft: Draft): Selection {
+  const cue = draft.cues[0]
+  return cue.expression === undefined
+    ? { kind: 'group', atMs: cue.atMs }
+    : { kind: 'key', track: 'expression', atMs: cue.atMs }
+}
 
 const defaultValues = { expression: 'NEUTRAL', hands: 'none', prop: 'none', effect: null } as const satisfies Values
 const zoomLevels = [1, 1.5, 2, 3, 4] as const
@@ -57,8 +123,9 @@ const integer = (value: string) => (/^\d+$/.test(value) ? Number(value) : Number
 
 export function SceneStudioPage() {
   const { t } = useI18n()
+  const [sampleId, setSampleId] = useState<SampleId>('reading')
   const [draft, setDraft] = useState(sample)
-  const [selection, setSelection] = useState<Selection>({ kind: 'key', track: 'expression', atMs: 0 })
+  const [selection, setSelection] = useState<Selection>(() => initialSelection(sample))
   const [cursorRequest, setCursorRequest] = useState({ atMs: 0 })
   const [positionMs, setPositionMs] = useState<number | null>(null)
   const [playing, setPlaying] = useState(false)
@@ -68,8 +135,29 @@ export function SceneStudioPage() {
   const [keyError, setKeyError] = useState('')
   const [durationError, setDurationError] = useState('')
   const [copyResult, setCopyResult] = useState<{ code: string; success: boolean } | null>(null)
+  const sampleEdits = useRef<Partial<Record<SampleId, SampleEditor>>>({})
   const codeOutput = useRef<HTMLTextAreaElement>(null)
   const previewPanel = useRef<HTMLElement>(null)
+  useLayoutEffect(() => {
+    const panel = previewPanel.current
+    if (!panel || typeof ResizeObserver === 'undefined') return
+
+    const root = document.documentElement
+    const updateScrollPadding = () => {
+      const height = panel.getBoundingClientRect().height
+      const top = Number.parseFloat(getComputedStyle(panel).top)
+      root.style.setProperty('--scene-studio-scroll-padding', `${Math.ceil(top + height) + 6}px`)
+    }
+
+    updateScrollPadding()
+    const observer = new ResizeObserver(updateScrollPadding)
+    observer.observe(panel)
+    return () => {
+      observer.disconnect()
+      root.style.removeProperty('--scene-studio-scroll-padding')
+    }
+  }, [])
+
   const code = useMemo(() => exportMod(draft), [draft])
   const timeline = useMemo(() => indexTimeline(draft), [draft])
 
@@ -97,6 +185,8 @@ export function SceneStudioPage() {
   }, [cursorRequest, draft.durationMs, timeline])
   const currentPosition = Math.min(positionMs ?? cursor, draft.durationMs)
   const values = playing ? timeline.at(currentPosition).values : cursorPose.values
+  const hasGestures = draft.cues.some((cue) => isGesture(cue.prop))
+  const gestureControlsHands = isGesture(values.prop)
   const keyCount = useMemo(() => draft.cues.reduce((sum, cue) => sum + Object.keys(cue).length - 1, 0), [draft])
   const durationValue = durationDraft ?? String(draft.durationMs)
   const timeValue = timeDraft ?? String(selectedTime ?? cursor)
@@ -104,13 +194,17 @@ export function SceneStudioPage() {
   const hasDurationDraft = durationValue !== String(draft.durationMs)
   const hasUnappliedDraft = hasTimeDraft || hasDurationDraft
   const zoom = zoomLevels[zoomIndex]
+  const cueLimitMessage = t(
+    'Host が扱えるキーはアニメーションのコマも含めて 256 個までです。小道具アニメーションの区間を短くするか、キーを減らしてください。'
+  )
 
   const describeValue = useCallback(
     (track: Track, value: Values[Track] | undefined) => {
+      if (track === 'hands' && gestureControlsHands) return t('小道具の手を表示中')
       const label = options[track].find((option) => option.value === value)?.label
       return t(label ?? '未設定')
     },
-    [t]
+    [gestureControlsHands, t]
   )
 
   const seek = useCallback((atMs: number) => setCursorRequest({ atMs }), [])
@@ -140,12 +234,35 @@ export function SceneStudioPage() {
           setDraft(moveCue(draft, source.atMs, atMs))
         }
         select({ ...source, atMs })
-      } catch {
-        setKeyError(t('重複しない時刻を 0〜{max} ms の整数で指定してください。', { max: draft.durationMs - 1 }))
+      } catch (error) {
+        setKeyError(
+          error instanceof SceneCueLimitError
+            ? cueLimitMessage
+            : t('重複しない時刻を 0〜{max} ms の整数で指定してください。', { max: draft.durationMs - 1 })
+        )
       }
     },
-    [draft, select, t]
+    [cueLimitMessage, draft, select, t]
   )
+
+  function changeSample(id: string) {
+    const next = samples.find((entry) => entry.id === id)
+    if (!next || next.id === sampleId) return
+
+    sampleEdits.current[sampleId] = { draft, selection, cursor, timeDraft, durationDraft }
+    const saved = sampleEdits.current[next.id]
+    setSampleId(next.id)
+    setDraft(saved?.draft ?? next.draft)
+    setSelection(saved?.selection ?? initialSelection(next.draft))
+    setTimeDraft(saved?.timeDraft ?? null)
+    setDurationDraft(saved?.durationDraft ?? null)
+    setKeyError('')
+    setDurationError('')
+    setCopyResult(null)
+    setPositionMs(null)
+    setPlaying(false)
+    seek(saved?.cursor ?? 0)
+  }
 
   function applyDuration(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -156,8 +273,12 @@ export function SceneStudioPage() {
       setDurationDraft(null)
       setDurationError('')
       if (cursorRequest.atMs > next.durationMs) seek(next.durationMs)
-    } catch {
-      setDurationError(t('最後のキーより後の時刻を 1〜600000 ms の整数で指定してください。'))
+    } catch (error) {
+      setDurationError(
+        error instanceof SceneCueLimitError
+          ? cueLimitMessage
+          : t('最後のキーより後の時刻を 1〜600000 ms の整数で指定してください。')
+      )
     }
   }
 
@@ -167,8 +288,12 @@ export function SceneStudioPage() {
   }
 
   function editValue(track: Track, atMs: number, value: Values[Track]) {
-    setDraft(setKey(draft, track, atMs, atMs, value))
-    setKeyError('')
+    try {
+      setDraft(setKey(draft, track, atMs, atMs, value))
+      setKeyError('')
+    } catch (error) {
+      setKeyError(error instanceof SceneCueLimitError ? cueLimitMessage : t('キーを変更できません。'))
+    }
   }
 
   function addKey(track: Track) {
@@ -177,14 +302,22 @@ export function SceneStudioPage() {
     try {
       setDraft(setKey(draft, track, null, cursor, value))
       select({ kind: 'key', track, atMs: cursor })
-    } catch {
-      setKeyError(t('キーを追加できません。編集カーソルを空いている時刻に移動してください。'))
+    } catch (error) {
+      setKeyError(
+        error instanceof SceneCueLimitError
+          ? cueLimitMessage
+          : t('キーを追加できません。編集カーソルを空いている時刻に移動してください。')
+      )
     }
   }
 
   function removeKey(track: Track, atMs: number) {
-    setDraft(deleteKey(draft, track, atMs))
-    select({ kind: 'track', track })
+    try {
+      setDraft(deleteKey(draft, track, atMs))
+      select({ kind: 'track', track })
+    } catch (error) {
+      setKeyError(error instanceof SceneCueLimitError ? cueLimitMessage : t('キーを削除できません。'))
+    }
   }
 
   async function copyCode() {
@@ -216,10 +349,17 @@ export function SceneStudioPage() {
     <div className="scene-studio" onFocusCapture={revealFocusedControl}>
       <section ref={previewPanel} className="scene-studio-preview-panel" aria-labelledby="scene-preview-heading">
         <div className="scene-studio-preview-title">
-          <div>
-            <h1>Scene Studio</h1>
-            <p>{t('サンプル「本を読む → 考える → ひらめく」')}</p>
-          </div>
+          <h1>Scene Studio</h1>
+          <label className="scene-studio-field scene-studio-samples">
+            <span>{t('サンプル')}</span>
+            <select value={sampleId} onChange={(event) => changeSample(event.currentTarget.value)}>
+              {samples.map(({ id, label }) => (
+                <option key={id} value={id}>
+                  {t(label)}
+                </option>
+              ))}
+            </select>
+          </label>
           <div className="scene-studio-readout">
             <h2 id="scene-preview-heading">{t('WASM シミュレーター')}</h2>
             <span data-playing={playing}>
@@ -374,6 +514,13 @@ export function SceneStudioPage() {
                 </select>
               </label>
             )}
+            {hasGestures && (selectedTrack === 'hands' || selectedTrack === 'prop') && (
+              <p className="scene-studio-help">
+                {t(
+                  '小道具アニメーションが有効な間は、小道具の手を表示します。「本」や「なし」などに切り替えると、手のポーズに戻ります。'
+                )}
+              </p>
+            )}
             {selectedTrack ? (
               <div className="scene-studio-key-actions">
                 <Button type="button" size="sm" variant="outline" onClick={() => addKey(selectedTrack)}>
@@ -418,8 +565,20 @@ export function SceneStudioPage() {
           <p className="scene-studio-help">
             {hasUnappliedDraft
               ? t('時刻と長さの変更を適用してからビルド・コピーしてください。')
-              : t('コピーしたコードを Host API 9 の MOD の mod.ts に貼り付けます。')}
+              : hasGestures
+                ? t('小道具アニメーションにはレイヤー描画に対応した Host と、MOD に同梱するマスク素材が必要です。')
+                : t('コピーしたコードを Host API 9 の MOD の mod.ts に貼り付けます。')}
           </p>
+          {hasGestures && (
+            <p className="scene-studio-help scene-studio-export-assets">
+              <a className="scene-studio-download" href="./hand-props.zip" download>
+                {t('小道具のマスク素材をダウンロード')}
+              </a>{' '}
+              {t(
+                'ZIP を firmware/mods/examples/my-scene/ に展開し、manifest.json と同じ場所にコードを mod.ts として保存します。'
+              )}
+            </p>
+          )}
           <textarea
             ref={codeOutput}
             className="scene-studio-code"

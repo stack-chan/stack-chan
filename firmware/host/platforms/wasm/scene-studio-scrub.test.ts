@@ -127,3 +127,30 @@ test('the scrubber leaves an owned MOD output intact and can seek after release'
   assert.deepEqual(closed, ['interrupted', 'interrupted'])
   await scrubber.close()
 })
+
+test('scrubbing passes a layered prop through the Host Scene validator', async () => {
+  const { frames, errors, scrubber } = harness()
+  const object = {
+    x: 80,
+    y: 170,
+    width: 160,
+    height: 66,
+    layers: [
+      { texture: 'hand-props-color-fill.png', sourceX: 92, sourceY: 335, color: 0xeb8a62 },
+      { texture: 'hand-props-inner-mask.png', sourceX: 92, sourceY: 335, color: 'secondary' },
+    ],
+  }
+  const scrub = () => scrubber.receive(JSON.stringify({ frame: { object, effectStartedMs: 0 }, positionMs: 2500 }))
+  scrub()
+  await setImmediate()
+  assert.equal(frames[0].positionMs, 2500)
+  assert.deepEqual(frames[0].frame.object, object)
+  assert.deepEqual(errors, [])
+
+  object.layers[0].sourceX = -1
+  scrub()
+  await setImmediate()
+  assert.equal(frames.length, 1)
+  assert.deepEqual(errors, ['invalid-timeline'])
+  await scrubber.close()
+})

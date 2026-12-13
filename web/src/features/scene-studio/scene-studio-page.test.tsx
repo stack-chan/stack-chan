@@ -3,7 +3,8 @@ import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
 import { I18nProvider } from '@/app/i18n-provider'
-import { exportMod, moveCue, sample, setKey } from './model'
+import * as sceneModel from './model'
+import { exportMod, heartSample, moveCue, sample, sceneSample, setKey } from './model'
 import { SceneStudioPage } from './scene-studio-page'
 
 vi.mock('./scene-preview', () => ({
@@ -133,6 +134,66 @@ describe('Scene Studio', () => {
     expect(cursor).toHaveValue('2000')
     expect(container.querySelector('.scene-studio-playback-head')).toBeVisible()
     expect(screen.getByText('4.100 s')).toBeVisible()
+  })
+
+  it('opens both Scene MOD samples and restores in-progress edits when switching back', async () => {
+    const user = userEvent.setup()
+    const { cursor, source, copy } = openStudio()
+    const picker = screen.getByRole('combobox', { name: 'サンプル' })
+    await user.selectOptions(screen.getByRole('combobox', { name: '表情' }), 'SAD')
+    fireEvent.change(screen.getByRole('spinbutton', { name: '時刻（ms）' }), { target: { value: '500' } })
+
+    await user.selectOptions(picker, 'scene')
+    expect(source).toHaveValue(exportMod(sceneSample))
+    expect(cursor).toHaveValue('0')
+    expect(screen.getByRole('button', { name: '手のポーズ・500 ms' })).toBeVisible()
+
+    await user.selectOptions(picker, 'heart')
+    expect(source).toHaveValue(exportMod(heartSample))
+    await user.click(screen.getByRole('button', { name: 'エフェクト・0 ms' }))
+    expect(screen.getByRole('combobox', { name: 'エフェクト' })).toHaveValue('heart')
+
+    await user.selectOptions(picker, 'reading')
+    expect(screen.getByRole('combobox', { name: '表情' })).toHaveValue('SAD')
+    expect(screen.getByRole('spinbutton', { name: '時刻（ms）' })).toHaveValue(500)
+    expect(copy).toBeDisabled()
+  })
+
+  it('shows when prop animation draws the hands and offers mask assets only for scenes that use them', async () => {
+    const user = userEvent.setup()
+    const { cursor } = openStudio()
+    const hands = screen.getByRole('button', { name: '手のポーズ トラック' })
+    const assets = () => screen.queryByRole('link', { name: '小道具のマスク素材をダウンロード' })
+
+    expect(assets()).toBeNull()
+    await user.click(screen.getByRole('button', { name: '小道具・0 ms' }))
+    const prop = screen.getByRole('combobox', { name: '小道具' })
+    await user.selectOptions(prop, 'read-book')
+    expect(hands).toHaveTextContent('小道具の手を表示中')
+    expect(assets()).toHaveAttribute('href', './hand-props.zip')
+    expect(assets()).toHaveAttribute('download')
+
+    fireEvent.change(cursor, { target: { value: '2000' } })
+    expect(hands).toHaveTextContent('考えるポーズ')
+    await user.selectOptions(prop, 'book')
+    expect(assets()).toBeNull()
+  })
+
+  it('rejects prop edits that exceed the expanded Host cue limit', async () => {
+    const user = userEvent.setup()
+    const { source } = openStudio()
+    const code = source.value
+    vi.spyOn(sceneModel, 'setKey').mockImplementationOnce(() => {
+      throw new sceneModel.SceneCueLimitError()
+    })
+    await user.click(screen.getByRole('button', { name: '小道具・4000 ms' }))
+    const prop = screen.getByRole('combobox', { name: '小道具' })
+
+    await user.selectOptions(prop, 'type-keyboard')
+
+    expect(screen.getByRole('alert')).toHaveTextContent('256 個まで')
+    expect(prop).toHaveValue('none')
+    expect(source).toHaveValue(code)
   })
 
   it('selects the visible MOD source for manual copy if clipboard access fails', async () => {

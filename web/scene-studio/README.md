@@ -16,7 +16,26 @@ Web ツールの一覧で **Scene Studio** を開きます。既定の URL は <
 4. 「ビルドして再生」を押すと、現在のシーンから XSA を生成し、シミュレーターへ読み込んで先頭から再生します。再生中はオレンジの再生ヘッドとトラック左端の値が動きます。再生が終わると Host が描画を解放し、次にカーソルを動かすと編集位置のフレームが表示されます。
 5. 「コードをコピー」で Host API 9 MOD の `mod.ts` に貼り付けられるコードを取得します。クリップボードが使えない場合は「MOD コード」欄から手動でコピーできます。
 
+## サンプルと小道具
+
+「サンプル」から、初期サンプルのほかに、旧 Scene MOD の考えるポーズとひらめき、現行 01-scene のハートを試せます。Scene Studio で再現するのは表情、手、小道具、エフェクトの描画です。首の動きや、ドロワーやタッチによる再生操作は元の MOD で確認できます。[旧 Scene MOD](https://github.com/stack-chan/stack-chan/blob/95a3d3cbe1263f7a9fee8a08af99f4a897fe66d7/firmware/mods/examples/scene/mod.js)・[現行 01-scene](../../firmware/tools/mod-cli/examples/01-scene/mod.ts)
+
+「小道具」のキーで「マグカップで飲む」などを選ぶと、アニメーションがキーの時刻から一度流れ、次の小道具キーかシーンの終了まで最後のコマを保持します。アニメーション素材には手も含まれるため、その間は手のトラックの描画を隠します。素材とコマの定義は手と小道具の Scene MOD（`7657000e`）に由来します。[コマの定義](../src/features/scene-studio/hand-prop-sprites.ts)
+
+小道具アニメーションを含む MOD を動かすには、`fd16ad0e` で導入された Scene のレイヤー描画に対応した Host が必要です。[Scene の公開型](../../firmware/typings/scene.d.ts)
+
+「小道具のマスク素材をダウンロード」で ZIP を取得し、リポジトリの `firmware/mods/examples/my-scene/` に展開します。コピーしたコードを `manifest.json` と同じ場所の `mod.ts` に保存し、通常の MOD ビルドを実行します。
+
+```sh
+cd firmware
+npm run mod:build -- mods/examples/my-scene/manifest.json --mode=release
+```
+
+## プレビュー環境
+
 WASM プレビューには、Scene Studio に対応したこのリビジョンの Host からビルドした `web/simulator/mc.js` と `web/simulator/mc.wasm`、およびブロックエディタと共通の MOD ビルド資産が必要です。資産がない場合や以前のビルドを使っている場合は、Moddable SDK と Emscripten を設定した環境で `firmware` から `npm run build:wasm` を実行します。タイムライン編集とコードのコピーはシミュレーター資産がない環境でも使えます。[WASM のビルド手順](../../docs/migrations/moddable-9.5_ja.md)
+
+プレビューはブラウザーの 320 × 240 の WASM Host で表示します。実機での表示は対象機種と Host の設定に依存します。
 
 デスクトップ幅とモバイル幅でのブラウザー確認は、Vite を起動したまま `web` で実行できます。Chromium を自動検出できない環境では `CHROMIUM_PATH` に実行ファイルのパスを指定します。
 

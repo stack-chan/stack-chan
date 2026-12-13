@@ -1,18 +1,28 @@
+import { EMOTICON_KEYS, type EmoticonKey } from '../../../../firmware/host/modules/ui/components/effects/emoticon-keys'
 import type { HandPairState, HandState } from '../../../../firmware/host/modules/ui/components/hands/hand-sprites'
 import { Emotion, EmotionNames, type EmotionName } from '../../../../firmware/host/modules/ui/state/face-state'
 
+import { framesForGesture, type Gesture, type GestureObject, gestures, isGesture } from './hand-prop-sprites'
+
+export { isGesture }
+
 export type Values = {
   expression: EmotionName
-  hands: 'book' | 'think' | 'point' | 'open' | 'none'
-  prop: 'book' | 'none'
-  effect: 'thinking' | 'idea' | null
+  hands: keyof typeof hands
+  prop: keyof typeof props | Gesture
+  effect: EmoticonKey | null
 }
 
 export type Track = keyof Values
 export type Cue = { atMs: number } & Partial<Values>
 export type Draft = { durationMs: number; cues: readonly Cue[] }
 
+const maxCues = 256
+
+export class SceneCueLimitError extends RangeError {}
+
 export const expressions = EmotionNames
+export const effects = EMOTICON_KEYS
 
 export const sample: Draft = {
   durationMs: 6000,
@@ -23,11 +33,29 @@ export const sample: Draft = {
   ],
 }
 
+// The visual tracks from the legacy Scene example, without the physical neck.
+export const sceneSample: Draft = {
+  durationMs: 1600,
+  cues: [
+    { atMs: 0, expression: 'DOUBTFUL', hands: 'scene-think' },
+    { atMs: 500, expression: 'HAPPY', hands: 'scene-open', prop: 'scene-idea', effect: 'idea' },
+    { atMs: 1300, hands: 'none', prop: 'none', effect: null },
+  ],
+}
+
+export const heartSample: Draft = {
+  durationMs: 1200,
+  cues: [
+    { atMs: 0, expression: 'HAPPY', effect: 'heart' },
+    { atMs: 600, expression: 'NEUTRAL', effect: null },
+  ],
+}
+
 function hand(shape: HandState['shape'], x: number, y: number, r: number): HandState {
   return { shape, pose: { position: { x, y }, rotation: { r } } }
 }
 
-const hands: Record<Values['hands'], HandPairState | null> = {
+const hands = {
   book: {
     left: hand('side-open', 96, 193, Math.PI / 4),
     right: hand('side-open', 224, 193, -Math.PI / 4),
@@ -39,10 +67,29 @@ const hands: Record<Values['hands'], HandPairState | null> = {
     right: hand('open', 250, 152, -Math.PI / 4),
   },
   none: null,
-}
+  fist: { right: hand('fist', 249, 152, 0) },
+  peace: { right: hand('peace', 249, 152, 0) },
+  'side-open': { right: hand('side-open', 249, 152, 0) },
+  'scene-think': { right: hand('point', 236, 160, -0.75) },
+  'scene-open': { right: hand('open', 246, 150, 0) },
+} satisfies Record<string, HandPairState | null>
 
-// A solid-color prop is available to any Host API 9 MOD without a texture resource.
-const props = { book: { x: 114, y: 168, width: 92, height: 48, color: 0xc27b43 }, none: null } as const
+// Solid-color props do not require a texture resource.
+const props = {
+  book: { x: 114, y: 168, width: 92, height: 48, color: 0xc27b43 },
+  none: null,
+  'scene-idea': { x: 237, y: 117, width: 18, height: 20, color: 0xff7600 },
+} as const
+
+export const handNames = Object.keys(hands) as Values['hands'][]
+export const propNames = [...(Object.keys(props) as (keyof typeof props)[]), ...gestures]
+
+type SceneFrame = {
+  expression?: Emotion
+  hands?: HandPairState | null
+  object?: (typeof props)[keyof typeof props] | GestureObject
+  effect?: Values['effect']
+}
 
 function validValue(track: string, value: unknown): boolean {
   switch (track) {
@@ -51,9 +98,9 @@ function validValue(track: string, value: unknown): boolean {
     case 'hands':
       return typeof value === 'string' && Object.hasOwn(hands, value)
     case 'prop':
-      return typeof value === 'string' && Object.hasOwn(props, value)
+      return typeof value === 'string' && (Object.hasOwn(props, value) || isGesture(value))
     case 'effect':
-      return value === null || value === 'thinking' || value === 'idea'
+      return value === null || effects.some((effect) => effect === value)
     default:
       return false
   }
@@ -63,7 +110,10 @@ function validateDraft({ durationMs, cues }: Draft): void {
   if (!Number.isInteger(durationMs) || durationMs < 1 || durationMs > 600000) {
     throw new RangeError('Duration must be a whole number from 1 to 600,000 ms.')
   }
-  if (!Array.isArray(cues) || cues.length === 0 || cues.length > 256) {
+  if (Array.isArray(cues) && cues.length > maxCues) {
+    throw new SceneCueLimitError('The scene exceeds the Host limit of 256 cues.')
+  }
+  if (!Array.isArray(cues) || cues.length === 0) {
     throw new RangeError('A scene must contain keys at 1–256 distinct times.')
   }
   let previousMs = -1
@@ -84,7 +134,7 @@ function validateDraft({ durationMs, cues }: Draft): void {
 
 function sortedDraft(durationMs: number, cues: Cue[]): Draft {
   const draft = { durationMs, cues: cues.sort((a, b) => a.atMs - b.atMs) }
-  validateDraft(draft)
+  timelineFor(draft)
   return draft
 }
 
@@ -119,7 +169,7 @@ export function deleteKey(draft: Draft, track: Track, atMs: number): Draft {
 
 export function resize(draft: Draft, durationMs: number): Draft {
   const resized = { ...draft, durationMs }
-  validateDraft(resized)
+  timelineFor(resized)
   return resized
 }
 
@@ -137,17 +187,47 @@ export function moveCue(draft: Draft, fromMs: number, toMs: number): Draft {
 
 export function timelineFor(draft: Draft) {
   validateDraft(draft)
+  const propKeys = draft.cues.filter((cue) => cue.prop !== undefined)
+  const frames = new Map<number, SceneFrame>()
+  let nextPropIndex = 0
+  let gestureActive = false
+  let underlyingHands: Values['hands'] | undefined
+
+  for (const { atMs, expression, hands: handName, prop, effect } of draft.cues) {
+    const frame = frames.get(atMs) ?? {}
+    if (expression !== undefined) frame.expression = Emotion[expression]
+    if (effect !== undefined) frame.effect = effect
+    if (handName !== undefined) underlyingHands = handName
+
+    const wasGesture: boolean = gestureActive
+    if (prop !== undefined) {
+      const nextPropMs = propKeys[++nextPropIndex]?.atMs ?? draft.durationMs
+      const isNewGesture = isGesture(prop)
+      gestureActive = isNewGesture
+      if (isNewGesture) {
+        // Emit one cycle. Its last frame holds until the next prop key or scene end.
+        for (const { offsetMs, object } of framesForGesture(prop)) {
+          const stepMs = atMs + offsetMs
+          if (stepMs >= nextPropMs) break
+          if (offsetMs === 0) frame.object = object
+          else frames.set(stepMs, { object })
+        }
+      } else {
+        frame.object = props[prop]
+      }
+    }
+    // Atlas frames include their own hands. Preserve the authored pose for when the gesture clears.
+    if (handName !== undefined || wasGesture !== gestureActive) {
+      frame.hands = gestureActive || underlyingHands === undefined ? null : hands[underlyingHands]
+    }
+    frames.set(atMs, frame)
+  }
+  if (frames.size > maxCues) {
+    throw new SceneCueLimitError('The scene exceeds the Host limit of 256 cues after expanding prop animations.')
+  }
   return {
     durationMs: draft.durationMs,
-    cues: draft.cues.map(({ atMs, expression, hands: handName, prop, effect }) => ({
-      atMs,
-      frame: {
-        ...(expression === undefined ? {} : { expression: Emotion[expression] }),
-        ...(handName === undefined ? {} : { hands: hands[handName] }),
-        ...(prop === undefined ? {} : { object: props[prop] }),
-        ...(effect === undefined ? {} : { effect }),
-      },
-    })),
+    cues: [...frames].sort(([a], [b]) => a - b).map(([atMs, frame]) => ({ atMs, frame })),
   }
 }
 
@@ -164,9 +244,14 @@ export function indexTimeline(draft: Draft) {
   const timeline = timelineFor(draft)
   let values: Partial<Values> = emptyFrame.values
   let frame: ScenePreviewFrame = emptyFrame.frame
-  const frames = timeline.cues.map(({ atMs, frame: cue }, index) => {
-    const { atMs: _time, ...patch } = draft.cues[index]
-    values = { ...values, ...patch }
+  let authoredIndex = 0
+  const frames = timeline.cues.map(({ atMs, frame: cue }) => {
+    const authoredCue = draft.cues[authoredIndex]
+    if (authoredCue?.atMs === atMs) {
+      const { atMs: _time, ...patch } = authoredCue
+      values = { ...values, ...patch }
+      authoredIndex++
+    }
     frame = { ...frame, ...cue, effectStartedMs: cue.effect === undefined ? frame.effectStartedMs : atMs }
     return { values, frame }
   })
@@ -186,9 +271,30 @@ export function indexTimeline(draft: Draft) {
 }
 
 function modSource(draft: Draft, token?: string): string {
-  const timeline = JSON.stringify(timelineFor(draft), null, 2)
+  const timeline = timelineFor(draft)
   const typed = token === undefined
-  const typeImport = typed ? "\nimport type { Timeline } from 'stackchan/scene'" : ''
+  // Keep reused atlas frames out of the cue literals to bound repeated bytecode and data.
+  const sprites = new Map<GestureObject, number>()
+  const cues = timeline.cues.map(({ atMs, frame }) => {
+    const fields = Object.entries(frame).map(([key, value]) => {
+      if (key === 'object' && frame.object && 'layers' in frame.object) {
+        const index = sprites.get(frame.object) ?? sprites.size
+        sprites.set(frame.object, index)
+        return `object: spriteFrames[${index}]`
+      }
+      return `${key}: ${JSON.stringify(value)}`
+    })
+    return `    { atMs: ${atMs}, frame: { ${fields.join(', ')} } }`
+  })
+  const typeImport = typed
+    ? `\nimport type { ${sprites.size ? 'SceneObject, ' : ''}Timeline } from 'stackchan/scene'`
+    : ''
+  const spriteSource = sprites.size
+    ? `// Prop animations require the five hand-props-*.png resources and a Host with Scene object layers.
+const spriteFrames${typed ? ': readonly SceneObject[]' : ''} = ${JSON.stringify([...sprites.keys()], null, 2)}
+
+`
+    : ''
   const typeAnnotation = typed ? ': Timeline' : ''
   const reportError = typed
     ? `const reportError = (code: string) => {
@@ -200,7 +306,12 @@ function modSource(draft: Draft, token?: string): string {
   const finish = typed ? '' : "\n      trace(prefix + 'finished\\n')"
   return `import { defineMod } from 'mod-kit'${typeImport}
 
-const timeline${typeAnnotation} = ${timeline}
+${spriteSource}const timeline${typeAnnotation} = {
+  durationMs: ${timeline.durationMs},
+  cues: [
+${cues.join(',\n')},
+  ],
+}
 
 export default defineMod({
   setup(context) {

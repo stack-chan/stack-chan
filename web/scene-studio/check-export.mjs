@@ -41,6 +41,10 @@ const badExpression: PublicFrame = { expression: 'NEUTRAL' }
 const badEffect: PublicFrame = { effect: 'guess' }
 // @ts-expect-error Hand shapes must exist in the host sprites.
 const badHands: PublicFrame = { hands: { right: { shape: 'wave', pose: { position: { x: 0, y: 0 }, rotation: { r: 0 } } } } }
+// @ts-expect-error A layered sprite cannot also specify a solid color.
+const mixedAppearance: PublicFrame = { object: { x: 0, y: 0, width: 1, height: 1, color: 0, layers: [] } }
+// @ts-expect-error A sprite layer needs a numeric color or one of the two face palette keys.
+const badLayer: PublicFrame = { object: { x: 0, y: 0, width: 1, height: 1, layers: [{ texture: 'atlas.png', sourceX: 0, sourceY: 0, color: 'outline' }] } }
 declare const context: Parameters<Parameters<typeof defineMod>[0]['setup']>[0]
 // @ts-expect-error The MOD context must use the same checked Scene API.
 context.scene.create({ expression: 'NEUTRAL' })

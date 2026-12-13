@@ -33,6 +33,14 @@ test('MOD config may opt into USB audio without overriding host startup policy',
     enabled: true,
     autoStart: false,
   })
+  const touchMod = { usbAudio: { enabled: true, headPtt: true, autoStart: true } }
+  assert.deepEqual(resolveUsbAudioConfig(defaultConfig, touchMod), { enabled: true, autoStart: false, headPtt: true })
+  assert.equal(resolveUsbAudioConfig({ ...defaultConfig, headPtt: false }, touchMod)?.headPtt, false)
+  assert.equal(resolveUsbAudioConfig(defaultConfig, { usbAudio: { headPtt: true } })?.headPtt, undefined)
+  assert.equal(
+    resolveUsbAudioConfig(defaultConfig, { usbAudio: { enabled: true, headPtt: 'true' } })?.headPtt,
+    undefined,
+  )
   assert.deepEqual(resolveUsbAudioConfig(dedicatedConfig, { usbAudio: { enabled: false } }), dedicatedConfig)
   assert.equal(resolveUsbAudioConfig(undefined, { usbAudio: 'invalid' }), undefined)
   assert.deepEqual(resolveUsbAudioConfig(defaultConfig, { usbAudio: { enabled: 1 } }), defaultConfig)

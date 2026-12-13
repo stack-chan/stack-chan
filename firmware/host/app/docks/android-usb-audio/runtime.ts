@@ -48,8 +48,13 @@ export function resolveUsbAudioConfig(
   hostConfig: UsbAudioConfig | undefined,
   modConfig: unknown,
 ): UsbAudioConfig | undefined {
-  const enabledByMod = (modConfig as { usbAudio?: { enabled?: unknown } } | null)?.usbAudio?.enabled === true
-  return enabledByMod ? { ...(hostConfig ?? {}), enabled: true } : hostConfig
+  const mod = (modConfig as { usbAudio?: { enabled?: unknown; headPtt?: unknown } } | null)?.usbAudio
+  if (mod?.enabled !== true) return hostConfig
+  return {
+    ...hostConfig,
+    enabled: true,
+    ...(mod.headPtt === true && hostConfig?.headPtt !== false ? { headPtt: true } : {}),
+  }
 }
 
 type StartUsbAudioBridge<Status> = (options?: UsbAudioBridgeOptions) => UsbAudioBridgeControl<Status>

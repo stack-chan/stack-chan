@@ -44,13 +44,15 @@ AndroidはLLM応答開始時のtool catalogをsnapshotし、function callへそ�
 
 ## 頭上センサーで話す
 
-CoreS3 で頭上センサーを押している間だけ録音するには、`firmware/` で `npm run build:android-usb-audio-ptt` を実行する。
-この構成だけが `config.usbAudio.headPtt=true` を指定する。
-自動会話用のスワイプを割り当てる `dock_bridge` MOD とは併用しない。
+通常の M5StackChan CoreS3 用 Host と `dock_bridge` MOD を両方更新する。
+MOD が USB 音声と頭部タッチを有効にする。Host が明示的に `headPtt: false` を指定している場合は無効のままとなる。
+MOD を使わない専用構成では、`firmware/` で `npm run build:android-usb-audio-ptt` を実行する。
 
-1. Android で USB マイクを選び、自動会話を停止する。
+1. Android の会話画面で「本体」と「押して話す」を選ぶ。
 2. 頭上センサーに触れて話し、指を離して確定する。
-3. 取り消す場合は、指を離す前に前後どちらかにスワイプする。
+3. 取り消す場合は、指を離す前に Android の「録音を取り消す」を押す。
+
+`dock_bridge` で頭を前後にスワイプすると、録音の取り消しに加えて自動会話の開始・停止操作も行われる。
 
 両端が HELLO と HELLO_ACK で EVENT と PTT の両方を広告したときだけ、ファームウェアが操作を送る。
 EVENT は bit 10、PTT は bit 12 を使う。

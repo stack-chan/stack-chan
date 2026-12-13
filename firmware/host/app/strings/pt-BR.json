@@ -8,7 +8,7 @@
   "status.notConnected": "Desconectado",
   "status.connected": "Conectado",
   "status.connecting": "Conectando",
-  "status.scanning": "Verificando",
+  "status.scanning": "Buscando",
   "status.syncingTime": "Sincronizando hora",
   "status.reconnecting": "Reconectando",
   "status.failed": "Falha na conexão",
@@ -25,7 +25,7 @@
   "mods.cardError": "Não foi possível ler o cartão SD",
   "mods.confirm": "Instalar {name}?\nO MOD atual será substituído",
   "mods.install": "Instalar",
-  "mods.installing": "Instalando...\nNão desligue a energia",
+  "mods.installing": "Instalando...\nNão desligue o aparelho",
   "mods.rejected": "Este XSA não pode ser usado",
   "mods.writeFailed": "Falha na verificação da gravação",
   "mods.restart": "Reiniciar",
@@ -109,7 +109,7 @@
   "balloon.recordFailed": "Falha na gravação",
   "balloon.playing": "Reproduzindo...",
   "balloon.playbackComplete": "Reprodução concluída",
-  "balloon.recordedBytes": "Gravado {bytes} bytes",
+  "balloon.recordedBytes": "Gravados {bytes} bytes",
   "balloon.audioError": "Erro de áudio",
   "speech.sample": "Olá, eu sou o Stack-chan!"
 }

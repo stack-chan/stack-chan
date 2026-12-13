@@ -1,9 +1,9 @@
 # Stack-chan — Firmware em português (voz, cara de gato e menu pt-BR)
 
-Este repositório é um clone do [stack-chan](https://github.com/stack-chan/stack-chan) com as seguintes
+Este repositório é um fork do [stack-chan](https://github.com/stack-chan/stack-chan) com as seguintes
 customizações para uso em **português do Brasil**:
 
-- **Interação por voz em português** (transcrição, modelo de linguagem e síntese de voz em pt-BR).
+- **Interação por voz em português** com o Google Gemini Live (voz-para-voz em pt-BR, numa conexão só).
 - **Cara de gato** como rosto padrão.
 - **Menu e interface do usuário em português**.
 
@@ -12,7 +12,7 @@ projeto. A personalização é composta por:
 
 | Componente | O que foi feito |
 | --- | --- |
-| MOD de voz | `firmware/mods/examples/ptbr_cat_voice/` — conversa por voz em português (modo Cascata e Live WebRTC). |
+| MOD de voz | `firmware/mods/examples/ptbr_cat_voice/` — conversa por voz em português com o Google Gemini Live. |
 | Rosto de gato | `CatFace` (orelhas, olhos, nariz e bigodes) em `firmware/host/modules/ui/components/face/`. |
 | Idioma pt-BR | Novo catálogo `firmware/host/app/strings/pt-BR.json` e suporte a `pt-BR` no sistema de localização. |
 | Fonte Latin | Fonte `StackchanLatin-12` (Noto Sans) para acentos e caracteres do português. |
@@ -65,17 +65,17 @@ O alvo padrão é o **M5StackChan CoreS3**. Para outros hardwares:
 > Gravar este firmware substitui o firmware de fábrica da M5Stack. Para restaurar, siga o procedimento
 > de restauração na [documentação da M5Stack](https://docs.m5stack.com/en/StackChan) usando o M5Burner.
 
-## 3. Configurar a chave da API da OpenAI
+## 3. Configurar a chave da API do Gemini
 
 A chave é lida a partir da preferência existente **`ai.token`** do host — **não** é embutida no código.
+Use uma **chave de API do Google AI Studio (Gemini)**, gratuita em <https://aistudio.google.com/apikey>.
 
 Use a ferramenta de navegador [Preferences](https://stack-chan.github.io/stack-chan/web/preference/) para
-gravar a preferência `ai.token` no dispositivo via BLE. Opcionalmente, defina também:
+gravar a preferência `ai.token` no dispositivo via BLE.
 
-- `ai.context` — texto extra anexado às instruções do assistente (por exemplo, nome e personalidade).
-
-O modo Cascata usa `ai.model` e `ai.voice` quando definidos; o padrão deste MOD é o modelo
-`gpt-4o-mini` e a voz `nova`, com o idioma `pt` no Whisper.
+O modelo e a voz ficam no `manifest.json` do MOD (`geminiLive.model` e `geminiLive.voice`); o padrão é
+o modelo `gemini-2.5-flash-native-audio-preview-12-2025` e a voz `aoede`, com instruções de gatinho em
+português do Brasil.
 
 ## 4. Instalar o MOD de voz em português
 
@@ -91,18 +91,16 @@ host instalado (usa `esptool` e descobre a partição `xs` automaticamente).
 
 ## 5. Usar
 
-O MOD adiciona um item **“Conversa com IA”** na gaveta (menu), com três modos:
+O MOD adiciona um item **“Conversa com IA”** na gaveta (menu), com dois modos:
 
 | Modo | Como usar |
 | --- | --- |
 | **Desligada** | Encerra a conversa e libera microfone e alto-falante. |
-| **Cascata** | Segure o botão A (ou o botão na tela) enquanto fala. Ao soltar, o Whisper transcreve em português, o modelo responde e a fala é sintetizada. |
-| **Live WebRTC** | Ative **Conversa OpenAI** na gaveta e fale normalmente após conectar. Há mudo do microfone e, em hosts compatíveis, ativação por palavra-chave. |
+| **Conversa Gemini** | Ative **Conversa com IA → Conversa Gemini** e depois o botão **Conversa Gemini**. Fale normalmente. Há também **Silenciar microfone**. |
 
-O modo **Live WebRTC** exige um host compilado com o provedor WebRTC nativo (padrão nos builds do
-CoreS3/M5StackChan CoreS3). Para trocar a chave do Live ou ativar as reações de decisão, copie
-`manifest.local.example.json` para `manifest.local.json` dentro da pasta do MOD e compile esse manifesto.
-**Nunca** publique uma chave dentro de um arquivo XSA distribuído.
+Para trocar a chave sem usar a preferência, copie `manifest.local.example.json` para
+`manifest.local.json` dentro da pasta do MOD e compile esse manifesto. **Nunca** publique uma chave
+dentro de um arquivo XSA distribuído.
 
 O rosto de **gato** e o idioma **português** já vêm como padrão do aplicativo; você também pode trocá-los
 na gaveta (Rosto e Idioma).
@@ -124,7 +122,7 @@ npx tsc --project tsconfig.architecture.json
 node --test "dist-architecture/host/**/*.architecture.js"
 ```
 
-## Limitações conhecidas deste clone
+## Limitações conhecidas deste fork
 
 - A **compilação e gravação em hardware não foram executadas** neste ambiente (Moddable SDK/ESP-IDF não
   estão instalados). Os testes unitários do host e os testes de arquitetura foram executados com sucesso;

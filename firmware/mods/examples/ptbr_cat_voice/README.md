@@ -7,7 +7,7 @@ são o padrão do aplicativo.
 | Modo | Como usar |
 | --- | --- |
 | **Desligada** | Encerra a conversa e libera o microfone e o alto-falante. |
-| **Conversa Gemini** | Na gaveta, ative **Conversa com IA → Conversa Gemini** e depois o botão **Conversa Gemini**. Fale normalmente. Há também **Microfone mudo**. |
+| **Conversa Gemini** | Na gaveta, ative **Conversa com IA → Conversa Gemini** e depois o botão **Conversa Gemini**. Fale normalmente. Há também **Silenciar microfone**. |
 
 ## Configuração
 

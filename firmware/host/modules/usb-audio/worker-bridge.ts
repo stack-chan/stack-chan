@@ -76,9 +76,11 @@ const SPEAKER_SILENCE = new Uint8Array(SPEAKER_DMA_BUFFER_BYTES)
 const SHARED_PCM_PUMP_MILLISECONDS = 10
 
 const USB_AUDIO_WORKER_OPTIONS: UsbAudioWorkerOptions = {
-  static: 192 * 1024,
+  // Reserve the slot heap separately from PCM, the USB read buffer and
+  // in-flight frames. The static worker cannot grow past this arena on ESP32.
+  static: 384 * 1024,
   chunk: {
-    initial: 128 * 1024,
+    initial: 256 * 1024,
     incremental: 32 * 1024,
   },
   heap: {

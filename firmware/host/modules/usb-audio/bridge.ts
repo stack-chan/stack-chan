@@ -302,7 +302,7 @@ class UsbAudioBridge implements UsbAudioBridgeControl {
       for (let reads = 0; reads < MAX_USB_RX_READS_PER_CALLBACK; reads += 1) {
         const count = serial.read(this.#readBuffer)
         if (count === undefined || count <= 0) break
-        for (const frame of this.#parser.push(this.#readBuffer.slice(0, count))) this.#handleFrame(frame)
+        for (const frame of this.#parser.push(this.#readBuffer.subarray(0, count))) this.#handleFrame(frame)
       }
       this.#flushPendingOutput()
     } catch (error) {

@@ -89,7 +89,7 @@ async function checkStudio(context, name) {
     await field('時刻（ms）').fill(String(at))
     await button('時刻を適用').click()
   }
-  async function centerOf(marker) {
+  async function centerOf(marker, fraction = 0.5) {
     await marker.scrollIntoViewIfNeeded()
     await marker.evaluate((control) => {
       const preview = document.querySelector('.scene-studio-preview-panel')
@@ -99,7 +99,7 @@ async function checkStudio(context, name) {
     })
     const bounds = await marker.boundingBox()
     assert.ok(bounds, 'key marker is visible')
-    return { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 }
+    return { x: bounds.x + bounds.width * fraction, y: bounds.y + bounds.height / 2 }
   }
   async function pressCenter(marker) {
     const { x, y } = await centerOf(marker)
@@ -126,6 +126,52 @@ async function checkStudio(context, name) {
     for (const track of tracks) {
       assert.equal(await diamond(track, at).count(), 1, `opening sample has ${track} at ${at} ms`)
     }
+  }
+  if (name === 'desktop') {
+    const atMs = 1234
+    const snappedTime = 1200
+    const opening = timelineFrom(await sourceField.inputValue())
+    async function doubleClickLane(track, offsetX = 0) {
+      const lane = main.locator(`[data-track="${track}"] .scene-studio-lane-inset`)
+      const { x, y } = await centerOf(lane, atMs / opening.durationMs)
+      await page.mouse.dblclick(x + offsetX, y)
+    }
+
+    await pressCenter(group(4000))
+    await doubleClickLane('effect')
+    assert.equal(await cursor.inputValue(), String(snappedTime), 'a double click snaps using the timeline grid')
+    assert.equal(await diamond('エフェクト', snappedTime).getAttribute('aria-pressed'), 'true')
+    assert.equal(await diamond('表情', snappedTime).count(), 0, 'only the clicked lane gets a key')
+    const added = timelineFrom(await sourceField.inputValue())
+    assert.deepEqual(added.cues.find((cue) => cue.atMs === snappedTime).frame, { effect: null })
+
+    // A nearby existing cue wins over the grid even when it was placed off-grid.
+    await applyTime(atMs)
+    await doubleClickLane('expression', 3)
+    assert.equal(await group(atMs).count(), 1)
+    assert.equal(await diamond('表情', atMs).getAttribute('aria-pressed'), 'true')
+    const combinedSource = await sourceField.inputValue()
+    const combined = timelineFrom(combinedSource)
+    assert.equal(combined.cues.length, added.cues.length, 'two tracks share one cue at the same time')
+    assert.deepEqual(combined.cues.find((cue) => cue.atMs === atMs).frame, {
+      expression: opening.cues[0].frame.expression,
+      effect: null,
+    })
+
+    for (const [track, label] of [
+      ['expression', '表情'],
+      ['effect', 'エフェクト'],
+    ]) {
+      await doubleClickLane(track)
+      assert.equal(await diamond(label, atMs).count(), 1, 'an occupied lane keeps its key')
+      assert.equal(await sourceField.inputValue(), combinedSource, 'a duplicate leaves the exported scene unchanged')
+      assert.equal(await main.locator('#scene-key-error').count(), 0, 'a duplicate does not surface an edit error')
+    }
+    for (const label of ['エフェクト', '表情']) {
+      await pressCenter(diamond(label, atMs))
+      await button('キーを削除').click()
+    }
+    assert.equal(await group(atMs).count(), 0)
   }
   await group(2000).click()
   const near = name === 'desktop' ? 3900 : 3600

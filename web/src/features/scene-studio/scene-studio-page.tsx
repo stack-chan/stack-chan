@@ -274,20 +274,22 @@ export function SceneStudioPage() {
     }
   }
 
-  function addKey(track: Track) {
-    const values = cursorPose.values
-    const value = values[track] === undefined ? defaultValues[track] : values[track]
-    try {
-      setDraft(setKey(draft, track, null, cursor, value))
-      select({ kind: 'key', track, atMs: cursor })
-    } catch (error) {
-      setKeyError(
-        error instanceof SceneCueLimitError
-          ? cueLimitMessage
-          : t('キーを追加できません。編集カーソルを空いている時刻に移動してください。')
-      )
-    }
-  }
+  const addKey = useCallback(
+    (track: Track, atMs: number) => {
+      const value = timeline.at(atMs).values[track]
+      try {
+        setDraft(setKey(draft, track, null, atMs, value === undefined ? defaultValues[track] : value))
+        select({ kind: 'key', track, atMs })
+      } catch (error) {
+        setKeyError(
+          error instanceof SceneCueLimitError
+            ? cueLimitMessage
+            : t('キーを追加できません。編集カーソルを空いている時刻に移動してください。')
+        )
+      }
+    },
+    [cueLimitMessage, draft, select, t, timeline]
+  )
 
   function removeKey(track: Track, atMs: number) {
     try {
@@ -426,6 +428,7 @@ export function SceneStudioPage() {
             values={values}
             describeValue={describeValue}
             onSeek={seek}
+            onAdd={addKey}
             onSelect={select}
             onMove={move}
           />
@@ -508,7 +511,7 @@ export function SceneStudioPage() {
             )}
             {selectedTrack ? (
               <div className="scene-studio-key-actions">
-                <Button type="button" size="sm" variant="outline" onClick={() => addKey(selectedTrack)}>
+                <Button type="button" size="sm" variant="outline" onClick={() => addKey(selectedTrack, cursor)}>
                   <Plus aria-hidden="true" />
                   {t('キーを追加')}
                 </Button>
@@ -537,7 +540,7 @@ export function SceneStudioPage() {
         </div>
         <p className="scene-studio-editor-hint">
           {t(
-            '目盛りでプレビューをスクラブできます。キーやグループはドラッグで移動し、正確な時刻は入力欄で指定できます。'
+            '目盛りでプレビューを確認できます。レーンをダブルクリックするとキーを追加できます。キーやグループの移動はドラッグか時刻欄で行います。'
           )}
         </p>
       </section>

@@ -90,6 +90,95 @@ describe('Scene Studio', () => {
     expect(source).toHaveValue(exportMod(sample))
   })
 
+  it('adds a key on a double-click at the held value and selects it', () => {
+    const { container, cursor, source } = openStudio()
+    const lane = container.querySelector('[data-track="expression"] .scene-studio-lane-inset')!
+    vi.spyOn(lane, 'getBoundingClientRect').mockReturnValue(new DOMRect(90, 0, 600, 40))
+    fireEvent.click(lane, { clientX: 342 })
+    expect(source).toHaveValue(exportMod(sample))
+
+    fireEvent.doubleClick(lane, { clientX: 342 })
+    expect(cursor).toHaveValue('2500')
+    expect(screen.getByRole('button', { name: '表情・2500 ms' })).toHaveAttribute('aria-pressed', 'true')
+    expect(source).toHaveValue(exportMod(setKey(sample, 'expression', null, 2500, 'DOUBTFUL')))
+  })
+
+  it('adds only the missing lane at an off-grid time even inside a neighboring marker hitbox', () => {
+    const { container, cursor, source } = openStudio()
+    const move = (name: string, time: number) => {
+      fireEvent.click(screen.getByRole('button', { name }))
+      fireEvent.change(screen.getByRole('spinbutton', { name: '時刻（ms）' }), { target: { value: String(time) } })
+      fireEvent.click(screen.getByRole('button', { name: '時刻を適用' }))
+    }
+    move('表情・2000 ms', 2503)
+    move('手と小道具・2000 ms', 2575)
+
+    const lane = container.querySelector<HTMLDivElement>('[data-track="hands"] .scene-studio-lane-inset')!
+    vi.spyOn(lane, 'getBoundingClientRect').mockReturnValue(new DOMRect(90, 0, 1000, 40))
+    lane.setPointerCapture = vi.fn()
+    lane.hasPointerCapture = () => true
+    lane.releasePointerCapture = vi.fn()
+    const doubleClickMarker = (marker: HTMLElement, atMs: number) => {
+      const pointer = { pointerId: 1, isPrimary: true, button: 0, clientX: 90 + atMs / 6 }
+      fireEvent.pointerDown(marker, pointer)
+      fireEvent.pointerUp(lane, pointer)
+      fireEvent.doubleClick(lane, { clientX: pointer.clientX })
+    }
+
+    doubleClickMarker(screen.getByRole('button', { name: '手と小道具・2575 ms' }), 2503)
+    expect(cursor).toHaveValue('2503')
+    const movedExpression = setKey(sample, 'expression', 2000, 2503, 'DOUBTFUL')
+    const movedHands = setKey(movedExpression, 'hands', 2000, 2575, 'think')
+    const merged = setKey(movedHands, 'hands', null, 2503, 'book')
+    expect(source).toHaveValue(exportMod(merged))
+    const marker = screen.getByRole('button', { name: '手と小道具・2503 ms' })
+    doubleClickMarker(marker, 2503)
+    expect(source).toHaveValue(exportMod(merged))
+
+    // The next grid point lies under the wide hitbox and is still insertable.
+    doubleClickMarker(marker, 2400)
+    expect(cursor).toHaveValue('2400')
+    expect(source).toHaveValue(exportMod(setKey(merged, 'hands', null, 2400, 'book')))
+  })
+
+  it('uses the first click time if revealing a marker scrolls the zoomed lane', () => {
+    const { container, source } = openStudio()
+    const lane = container.querySelector<HTMLDivElement>('[data-track="expression"] .scene-studio-lane-inset')!
+    let left = 90
+    vi.spyOn(lane, 'getBoundingClientRect').mockImplementation(() => new DOMRect(left, 0, 1000, 40))
+    lane.setPointerCapture = vi.fn()
+    lane.hasPointerCapture = () => true
+    lane.releasePointerCapture = vi.fn()
+
+    const marker = screen.getByRole('button', { name: '表情・2000 ms' })
+    const pointer = { pointerId: 1, isPrimary: true, button: 0, clientX: left + 2000 / 6 }
+    fireEvent.pointerDown(marker, pointer)
+    fireEvent.pointerUp(lane, pointer)
+    left -= 40
+    fireEvent.click(lane, { detail: 1, clientX: pointer.clientX })
+    fireEvent.pointerDown(lane, pointer)
+    fireEvent.pointerUp(lane, pointer)
+    fireEvent.click(lane, { detail: 2, clientX: pointer.clientX })
+    fireEvent.doubleClick(lane, { clientX: pointer.clientX })
+
+    expect(source).toHaveValue(exportMod(sample))
+  })
+
+  it('uses the default value on an empty track and leaves the time group lane unchanged', () => {
+    const { container, source } = openStudio()
+    const bounds = new DOMRect(90, 0, 600, 40)
+    const groupLane = container.querySelector('.scene-studio-groups .scene-studio-lane-inset')!
+    vi.spyOn(groupLane, 'getBoundingClientRect').mockReturnValue(bounds)
+    fireEvent.doubleClick(groupLane, { clientX: 290 })
+    expect(source).toHaveValue(exportMod(sample))
+
+    const neckLane = container.querySelector('[data-track="neck"] .scene-studio-lane-inset')!
+    vi.spyOn(neckLane, 'getBoundingClientRect').mockReturnValue(bounds)
+    fireEvent.doubleClick(neckLane, { clientX: 290 })
+    expect(screen.getByRole('button', { name: '首のポーズ・2000 ms' })).toHaveAttribute('aria-pressed', 'true')
+    expect(source).toHaveValue(exportMod(setKey(sample, 'neck', null, 2000, { yaw: 0, pitch: 0 })))
+  })
+
   it('rejects invalid times and shrinking the timeline past a key', () => {
     const { source, copy } = openStudio()
     fireEvent.click(screen.getByRole('button', { name: '表情・2000 ms' }))

@@ -773,7 +773,7 @@
   "キーを追加": "Add key",
   "キーを削除": "Delete key",
   "この時刻の全トラックのキーをまとめて移動します。": "Move all keys at this time together.",
-  "目盛りでプレビューをスクラブできます。キーやグループはドラッグで移動し、正確な時刻は入力欄で指定できます。": "Scrub the ruler to preview. Drag keys or groups to move them, or enter the exact time in the inspector.",
+  "目盛りでプレビューを確認できます。レーンをダブルクリックするとキーを追加できます。キーやグループの移動はドラッグか時刻欄で行います。": "Scrub the ruler to preview. Double-click a lane to add a key. Drag a key or group or enter its exact time to move it.",
   "使用中": "Occupied",
   "時刻と長さの変更を適用してからビルド・コピーしてください。": "Apply the time and duration changes before building or copying."
 }

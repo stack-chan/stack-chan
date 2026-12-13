@@ -19,6 +19,7 @@ function mountTimeline() {
           values={{}}
           describeValue={() => ''}
           onSeek={noop}
+          onAdd={noop}
           onSelect={noop}
           onMove={noop}
         />

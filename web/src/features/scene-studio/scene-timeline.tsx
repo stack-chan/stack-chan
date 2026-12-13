@@ -13,7 +13,7 @@ import {
 
 import { useI18n } from '@/app/i18n-provider'
 import { type Draft, type Track, type Values } from './model'
-import { nearestKeyTime, snapKeyTime } from './timeline-geometry'
+import { keyTimeAtPointer, nearestKeyTime, snapKeyTime } from './timeline-geometry'
 
 export const tracks = ['expression', 'hands', 'neck', 'effect'] as const satisfies readonly Track[]
 export const trackLabels: Record<Track, string> = {
@@ -35,6 +35,7 @@ type TimelineProps = {
   values: Partial<Values>
   describeValue: (track: Track, values: Partial<Values>) => string
   onSeek: (atMs: number) => void
+  onAdd: (track: Track, atMs: number) => void
   onSelect: (selection: Selection) => void
   onMove: (selection: KeySelection, atMs: number) => void
 }
@@ -42,9 +43,11 @@ type TimelineProps = {
 type MarkerLaneProps = {
   track?: Track
   times: readonly number[]
+  cueTimes?: readonly number[]
   selectedTime?: number
   durationMs: number
   snapStep: number
+  onAdd?: TimelineProps['onAdd']
   onSelect: TimelineProps['onSelect']
   onMove: TimelineProps['onMove']
   onBlocked: (atMs: number) => void
@@ -53,6 +56,7 @@ type MarkerLaneProps = {
 
 type Drag = { pointerId: number; sourceTime: number; startX: number; grabOffset: number; moved: boolean }
 type DragTarget = { atMs: number; occupied: boolean }
+type LaneClick = { x: number; time: number; width: number }
 
 const position = (time: number, durationMs: number) => `${(time / durationMs) * 100}%`
 
@@ -68,9 +72,11 @@ function rulerMarks(durationMs: number, zoom: number) {
 const MarkerLane = memo(function MarkerLane({
   track,
   times,
+  cueTimes,
   selectedTime,
   durationMs,
   snapStep,
+  onAdd,
   onSelect,
   onMove,
   onBlocked,
@@ -79,6 +85,8 @@ const MarkerLane = memo(function MarkerLane({
   const { t } = useI18n()
   const lane = useRef<HTMLDivElement>(null)
   const drag = useRef<Drag | null>(null)
+  const markerClick = useRef<LaneClick | null>(null)
+  const firstClick = useRef<LaneClick | null>(null)
   const [target, setTarget] = useState<DragTarget | null>(null)
   const dragging = target !== null
   const buttons = useMemo(
@@ -132,6 +140,7 @@ const MarkerLane = memo(function MarkerLane({
   }, [dragging, cancelDrag])
 
   function startDrag(event: PointerEvent<HTMLDivElement>) {
+    markerClick.current = null
     const inset = event.currentTarget
     if (
       drag.current ||
@@ -187,6 +196,12 @@ const MarkerLane = memo(function MarkerLane({
     } else if (next && next.atMs !== active.sourceTime) {
       onMove(selectionAt(active.sourceTime), next.atMs)
     } else {
+      const { left, width } = event.currentTarget.getBoundingClientRect()
+      if (!active.moved && width > 0) {
+        // Pointer capture can make the inset the double-click target. Keep the original lane coordinates
+        // in case focusing the clicked marker also scrolls the timeline.
+        markerClick.current = { x: event.clientX, time: ((event.clientX - left) / width) * durationMs, width }
+      }
       const marker = event.currentTarget.querySelector<HTMLButtonElement>(`[data-at-ms="${active.sourceTime}"]`)
       marker?.focus({ preventScroll: true })
       onSelect(selectionAt(active.sourceTime))
@@ -208,12 +223,40 @@ const MarkerLane = memo(function MarkerLane({
     }
   }
 
+  function projectClick(x: number): LaneClick | null {
+    const captured = markerClick.current
+    if (captured && Math.abs(captured.x - x) <= 1) return captured
+    const bounds = lane.current?.getBoundingClientRect()
+    if (!bounds?.width) return null
+    return { x, time: ((x - bounds.left) / bounds.width) * durationMs, width: bounds.width }
+  }
+
+  function rememberFirstClick(event: MouseEvent<HTMLDivElement>) {
+    if (track && event.detail === 1 && event.button === 0) firstClick.current = projectClick(event.clientX)
+  }
+
+  function insertKey(event: MouseEvent<HTMLDivElement>) {
+    if (!track || !cueTimes || !onAdd || event.button !== 0) return
+    // A single click can reveal a marker near a viewport edge before the second click.
+    const first = firstClick.current
+    const point = first && Math.abs(first.x - event.clientX) <= 4 ? first : projectClick(event.clientX)
+    firstClick.current = null
+    markerClick.current = null
+    if (!point) return
+    const atMs = keyTimeAtPointer(point.time, point.width, durationMs, snapStep, cueTimes)
+    if (nearestKeyTime(times, atMs) !== atMs) onAdd(track, atMs)
+  }
+
   function cancelPointer(event: PointerEvent<HTMLDivElement>) {
     if (event.pointerId === drag.current?.pointerId) cancelDrag()
   }
 
   return (
-    <div className={`scene-studio-lane${track ? '' : ' scene-studio-groups'}`}>
+    <div
+      className={`scene-studio-lane${track ? '' : ' scene-studio-groups'}`}
+      onClick={rememberFirstClick}
+      onDoubleClick={insertKey}
+    >
       <div
         ref={lane}
         className="scene-studio-lane-inset"
@@ -255,6 +298,7 @@ export function SceneTimeline({
   values,
   describeValue,
   onSeek,
+  onAdd,
   onSelect,
   onMove,
 }: TimelineProps) {
@@ -405,6 +449,8 @@ export function SceneTimeline({
               <MarkerLane
                 track={track}
                 times={cueTimes.keys[track]}
+                cueTimes={cueTimes.group}
+                onAdd={onAdd}
                 selectedTime={selection.kind === 'key' && selection.track === track ? selection.atMs : undefined}
                 durationMs={draft.durationMs}
                 snapStep={snapStep}

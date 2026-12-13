@@ -1,4 +1,4 @@
-import { UsbConnectionDebouncer } from 'stackchan-usb-connection-state'
+import { PttClock, UsbConnectionDebouncer } from 'stackchan-usb-connection-state'
 import { encodeSpeakerDiagnostics, StackChanDiagnosticEvent, StackChanDiagnosticFlag } from 'stackchan-usb-diagnostics'
 import { BoundedEventFrameQueue, STACKCHAN_FRAME_OVERHEAD_BYTES } from 'stackchan-usb-event-frame-queue'
 import {
@@ -143,7 +143,7 @@ class UsbAudioBridge implements UsbAudioBridgeControl {
   #ptt?: {
     nonce: string
     sequence: number
-    ticks: number
+    clock: PttClock
     turn?: { id: string; streamId?: number }
     pendingEnd?: string
   }
@@ -270,8 +270,7 @@ class UsbAudioBridge implements UsbAudioBridgeControl {
 
   ptt(action: 'start' | 'finish' | 'cancel', ticks: number): void {
     const session = this.#ptt
-    if (!session || session.pendingEnd || ((ticks - session.ticks) | 0) <= 0) return
-    session.ticks = ticks
+    if (!session || session.pendingEnd || !session.clock.accept(ticks)) return
     if (action === 'start') {
       if (session.turn || session.sequence === 0xffff_ffff) return
       const turnId = `ptt-${session.nonce}-${++session.sequence}`
@@ -281,13 +280,13 @@ class UsbAudioBridge implements UsbAudioBridgeControl {
     const turn = session.turn
     if (!turn) return
     session.turn = undefined
-    if (
-      action === 'finish' &&
-      turn.streamId === this.#microphoneSession.streamId &&
-      this.#microphonePending.byteLength
-    ) {
-      this.#acceptMicrophoneBytes(new Uint8Array(MICROPHONE_FRAME_BYTES - this.#microphonePending.byteLength))
-      if (!this.#microphoneStarted) action = 'cancel'
+    const ownsMic = turn.streamId !== undefined && turn.streamId === this.#microphoneSession.streamId
+    if (ownsMic && !this.#microphoneStarted) this.#stopMicrophone(false)
+    if (action === 'finish') {
+      if (ownsMic && this.#microphonePending.byteLength) {
+        this.#acceptMicrophoneBytes(new Uint8Array(MICROPHONE_FRAME_BYTES - this.#microphonePending.byteLength))
+      }
+      if (!ownsMic || !this.#microphoneStarted) action = 'cancel'
     }
     const end = pttEvent(action, turn.id)
     if (this.sendEvent(end) === 'overflow') session.pendingEnd = end
@@ -378,7 +377,9 @@ class UsbAudioBridge implements UsbAudioBridgeControl {
   }
 
   #refreshConnection(): void {
-    const update = this.#connection.update(this.#serial?.connected ?? false, Time.ticks)
+    const now = Time.ticks
+    this.#ptt?.clock.maintain(now)
+    const update = this.#connection.update(this.#serial?.connected ?? false, now)
     if (!update.changed) return
     this.#connected = update.connected
     this.#resetConnectionSession()
@@ -573,7 +574,7 @@ class UsbAudioBridge implements UsbAudioBridgeControl {
               .toString(16)
               .padStart(8, '0'),
             sequence: 0,
-            ticks: Time.ticks,
+            clock: new PttClock(Time.ticks),
           }
         : undefined
     response.setUint32(4, capabilities, true)

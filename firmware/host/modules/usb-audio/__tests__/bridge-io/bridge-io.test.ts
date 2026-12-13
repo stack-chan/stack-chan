@@ -276,11 +276,54 @@ function testHeadPtt(): void {
   bridge.ptt('start', ++ticks)
   bridge.ptt('cancel', release)
   bridge.ptt('finish', ++ticks)
-  equal(event(13).type, 'ptt.finish', 'late cancel is ignored and an existing mic is not padded')
+  equal(event(13).type, 'ptt.cancel', 'a turn without its own mic cannot commit unrelated audio')
   bridge.ptt('start', ++ticks)
   serial.notifyError()
   bridge.ptt('finish', ++ticks)
   equal(serial.writes.length, 15, 'disconnect invalidates a held turn')
+  bridge.close()
+}
+
+function testReleaseBeforeMicStarted(): void {
+  let lateStart: () => void
+  let closed = false
+  const { bridge, serial } = startWithFakeSerial({
+    headPtt: true,
+    createMicrophoneInput: (options) => ({
+      start() {
+        lateStart = () => {
+          options.onStarted.call(this)
+          options.onReadable.call(this, new Uint8Array(640))
+        }
+      },
+      close() {
+        closed = true
+      },
+    }),
+  })
+  serial.enqueue(hello(STACKCHAN_CAPABILITIES | StackChanCapability.PTT))
+  serial.notifyReadable()
+  let ticks = Time.ticks + 1
+  bridge.ptt('start', ++ticks)
+  serial.enqueue(
+    encodeStackChanFrame({
+      type: StackChanFrameType.CONTROL,
+      flags: StackChanControl.MIC_START,
+      streamId: 5,
+      sequence: 1,
+      sampleRate: 16000,
+      payload: new Uint8Array(0),
+    }),
+  )
+  serial.notifyReadable()
+  bridge.ptt('finish', ++ticks)
+  assert(closed, 'release closes the starting mic')
+  lateStart()
+  equal(serial.writes.length, 3, 'late callbacks cannot send MIC_STARTED or audio')
+  const event = (index: number) =>
+    JSON.parse(new TextDecoder().decode(decodeStackChanFrame(serial.writes[index]).payload))
+  equal(event(2).type, 'ptt.cancel', 'release before startup cancels')
+  equal(event(2).turnId, event(1).turnId, 'cancel matches the pending turn')
   bridge.close()
 }
 
@@ -377,4 +420,5 @@ testFatalSerialError()
 testExtendedStatusWithoutPresentation()
 testDynamicSpeakerVolume()
 testHeadPtt()
+testReleaseBeforeMicStarted()
 trace('@@STACKCHAN_TEST:PASS@@\n')

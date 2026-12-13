@@ -46,7 +46,12 @@ AndroidはLLM応答開始時のtool catalogをsnapshotし、function callへそ�
 
 通常の M5StackChan CoreS3 用 Host と `dock_bridge` MOD を両方更新する。
 MOD が USB 音声と頭部タッチを有効にする。Host が明示的に `headPtt: false` を指定している場合は無効のままとなる。
-MOD を使わない専用構成では、`firmware/` で `npm run build:android-usb-audio-ptt` を実行する。
+MOD を使わない専用構成では、`firmware/` で次のコマンドを実行する。ビルド後に CoreS3 を USB 接続し、2 行目で頭部タッチ対応版を書き込む。
+
+```sh
+npm run build:android-usb-audio-ptt
+npm run deploy -- m5stackchan_cores3 --mode=release --manifest host/app/manifest_android_usb_audio_ptt.json
+```
 
 1. Android の会話画面で「本体」と「押して話す」を選ぶ。
 2. 頭上センサーに触れて話し、指を離して確定する。

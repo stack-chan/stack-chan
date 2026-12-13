@@ -145,6 +145,7 @@ class UsbAudioBridge implements UsbAudioBridgeControl {
     sequence: number
     clock: PttClock
     turn?: { id: string; streamId?: number }
+    detachedMic?: { streamId: number; started: boolean }
     pendingEnd?: string
   }
   readonly #createMicrophoneInput: UsbAudioMicrophoneInputFactory
@@ -290,6 +291,7 @@ class UsbAudioBridge implements UsbAudioBridgeControl {
     if (ownsMic) {
       // Detach capture immediately. A later MIC_STOP still gets its idempotent ACK.
       const streamId = this.#microphoneSession.forceStop()
+      if (streamId) session.detachedMic = { streamId, started: this.#microphoneStarted }
       this.#finishMicrophoneStop(streamId, false, action === 'finish')
     }
     const end = pttEvent(action, turn.id)
@@ -591,6 +593,15 @@ class UsbAudioBridge implements UsbAudioBridgeControl {
     const payloadBytes = frame.payload?.byteLength ?? 0
     if (!isValidMicrophoneControl(streamId, frame.sampleRate ?? 0, payloadBytes)) {
       this.#sendError(StackChanErrorCode.INVALID_STREAM_DATA, streamId)
+      return
+    }
+    // The peer may retry a delayed MIC_START after the touch has ended.
+    // Replay only an ACK that was actually issued, never reopen the input.
+    const detached = this.#ptt?.detachedMic
+    if (detached?.streamId === streamId) {
+      if (detached.started) {
+        this.#sendControl(StackChanControl.MIC_STARTED, STACKCHAN_MICROPHONE_SAMPLE_RATE, undefined, streamId)
+      }
       return
     }
     if (this.#speakerSession.active) {

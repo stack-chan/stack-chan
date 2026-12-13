@@ -304,6 +304,58 @@ function testHeadPtt(): void {
   bridge.close()
 }
 
+function testDetachedMicRetry(): void {
+  let starts = 0
+  const { bridge, serial } = startWithFakeSerial({
+    headPtt: true,
+    createMicrophoneInput: (options) => ({
+      start() {
+        starts++
+        options.onStarted.call(this)
+      },
+      close() {},
+    }),
+  })
+  const request = (streamId: number) => {
+    serial.enqueue(
+      encodeStackChanFrame({
+        type: StackChanFrameType.CONTROL,
+        flags: StackChanControl.MIC_START,
+        streamId,
+        sequence: 1,
+        sampleRate: 16000,
+        payload: new Uint8Array(0),
+      }),
+    )
+    serial.notifyReadable()
+  }
+  const capabilities = STACKCHAN_CAPABILITIES | StackChanCapability.PTT
+  serial.enqueue(hello(capabilities))
+  serial.notifyReadable()
+  let ticks = Time.ticks + 1
+  bridge.ptt('start', ++ticks)
+  serial.outputFull = true
+  request(3)
+  bridge.ptt('finish', ++ticks)
+  request(3)
+  serial.outputFull = false
+  serial.notifyWritable()
+  equal(starts, 1, 'replayed start must not reopen a detached microphone')
+  for (const index of [2, 4]) {
+    const ack = decodeStackChanFrame(serial.writes[index])
+    equal(ack.flags, StackChanControl.MIC_STARTED, 'both requests receive a start ACK')
+    equal(ack.streamId, 3, 'ACK identifies the released stream')
+  }
+  bridge.ptt('start', ++ticks)
+  request(4)
+  equal(starts, 2, 'a new stream can capture')
+  serial.enqueue(hello(capabilities))
+  serial.notifyReadable()
+  request(3)
+  equal(starts, 3, 'HELLO clears detached stream history')
+  bridge.close()
+}
+
 function testReleaseBeforeMicStarted(): void {
   let lateStart: () => void
   let closed = false
@@ -441,4 +493,5 @@ testExtendedStatusWithoutPresentation()
 testDynamicSpeakerVolume()
 testHeadPtt()
 testReleaseBeforeMicStarted()
+testDetachedMicRetry()
 trace('@@STACKCHAN_TEST:PASS@@\n')

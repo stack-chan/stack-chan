@@ -1,7 +1,7 @@
 import { BLOCK_CAPABILITIES, CAPABILITIES, DEFAULT_IMU_MOTION, profileFor, requirementsForBlockTypes } from './capabilities.mjs'
 import { t } from '../i18n.mjs'
 
-const EVENT_BLOCKS = new Set([
+export const EVENT_BLOCKS = new Set([
   'stackchan_on_start',
   'stackchan_on_button',
   'stackchan_on_imu',

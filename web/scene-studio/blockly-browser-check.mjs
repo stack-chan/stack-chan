@@ -22,10 +22,12 @@ try {
   const home = await page.goto(baseUrl)
   assert.ok(home?.ok(), 'web home is available')
   const studioLink = page.getByRole('main').getByRole('link', { name: /Scene Studio/ })
-  const studioUrl = new URL(await studioLink.getAttribute('href'), page.url()).href
   await studioLink.click()
   await sendScene(page, originalName)
   await sceneRow(page, originalName).waitFor()
+  await sceneRow(page, originalName)
+    .getByText(/イベントに接続:/)
+    .waitFor()
   const originalFile = await exportProject(page)
   const original = JSON.parse(originalFile)
   const topLevelBlocks = original.workspace.blocks.blocks
@@ -70,7 +72,12 @@ try {
   await buildAndWatch(page, 'heart')
 
   const editorUrl = page.url()
-  await page.goto(studioUrl)
+  await button(page, '新しいシーン').click()
+  await page.waitForURL(/\/scene-studio\/\?scene=new$/)
+  assert.equal(await page.getByRole('textbox', { name: 'シーン名', exact: true }).inputValue(), '')
+  assert.equal(await page.getByRole('spinbutton', { name: '長さ（ms）', exact: true }).inputValue(), '1000')
+  await button(page, '表情・0 ms').waitFor()
+  assert.equal(await button(page, 'エフェクト・0 ms').count(), 0, 'the new scene starts without sample effects')
   await sendScene(page, secondName)
   await sceneRow(page, secondName).waitFor()
   const withSecondScene = JSON.parse(await exportProject(page))
@@ -81,7 +88,20 @@ try {
     withSecondScene.scenes.find(({ id }) => id === sceneId),
     edited.scenes[0]
   )
-  assert.ok(withSecondScene.scenes.some(({ id, name }) => id !== sceneId && name === secondName))
+  const second = withSecondScene.scenes.find(({ name }) => name === secondName)
+  assert.ok(second && second.id !== sceneId)
+  await sceneRow(page, secondName).getByText('未接続', { exact: true }).waitFor()
+  await button(page, `${secondName}の再生ブロックを追加`).click()
+  await button(page, `${secondName}の再生ブロックを表示`).click()
+  const withSecondBlock = JSON.parse(await exportProject(page))
+  const loose = withSecondBlock.workspace.blocks.blocks.find((block) => block.type === 'stackchan_play_named_scene')
+  assert.equal(loose?.fields.SCENE_ID, second.id, 'insertion points to the second scene and leaves the block unplugged')
+  assert.deepEqual(
+    withSecondBlock.workspace.blocks.blocks.find(({ id }) => id === start.id),
+    start
+  )
+
+  await checkStaleProject(context, page, editorUrl, withSecondBlock, editedName)
   assert.deepEqual(errors, [], 'no browser errors during the round trip')
   await context.close()
 
@@ -113,7 +133,10 @@ function button(page, name) {
 }
 
 function sceneRow(page, name) {
-  return page.getByRole('listitem').filter({ has: page.getByText(name, { exact: true }) })
+  return page
+    .getByTestId('scene-library')
+    .getByRole('listitem')
+    .filter({ has: page.getByText(name, { exact: true }) })
 }
 
 async function sendScene(page, name) {
@@ -121,6 +144,62 @@ async function sendScene(page, name) {
   await button(page, 'ブロックエディターに送る').click()
   await page.waitForURL(/\/editor\/(?:[?#]|$)/)
   await page.getByRole('application', { name: 'Blocklyワークスペース', exact: true }).waitFor()
+}
+
+async function checkStaleProject(context, tabA, editorUrl, before, sceneName) {
+  const tabB = await context.newPage()
+  tabB.setDefaultTimeout(15_000)
+  const conflictMessage = '別のタブで変更が保存されました。このタブの変更はまだ保存されていません。'
+  const conflict = tabB.getByRole('alert').filter({ hasText: conflictMessage })
+  const newerScene = `${sceneName}（最新版）`
+  const newestScene = `${sceneName}（再更新）`
+  const localProjectName = '別のタブの編集'
+  async function updateScene(from, to) {
+    await button(tabA, `${from}をシーンスタジオで編集`).click()
+    await tabA.getByRole('textbox', { name: 'シーン名', exact: true }).fill(to)
+    await button(tabA, 'シーンを更新').click()
+    await sceneRow(tabA, to).waitFor()
+  }
+  async function makeStaleEdit() {
+    const projectName = tabB.getByRole('textbox', { name: 'プロジェクト名', exact: true })
+    await projectName.fill(localProjectName)
+    await projectName.press('Enter')
+    await conflict.waitFor()
+  }
+
+  await tabB.goto(editorUrl)
+  await sceneRow(tabB, sceneName).waitFor()
+  await updateScene(sceneName, newerScene)
+  await makeStaleEdit()
+  assert.equal(await sceneRow(tabB, newerScene).count(), 0, 'the conflicting tab keeps its own changes until recovery')
+  await button(tabB, '変更を破棄して最新を読み込む').click()
+  await conflict.waitFor({ state: 'hidden' })
+  await sceneRow(tabB, newerScene).waitFor()
+  const latest = JSON.parse(await exportProject(tabB))
+  assert.equal(latest.id, before.id)
+  assert.equal(latest.name, before.name)
+  assert.deepEqual(latest.workspace, before.workspace)
+  assert.equal(latest.scenes[0].name, newerScene)
+
+  await updateScene(newerScene, newestScene)
+  await makeStaleEdit()
+  await button(tabB, 'このタブの変更をコピーとして保存').click()
+  await conflict.waitFor({ state: 'hidden' })
+  const copy = JSON.parse(await exportProject(tabB))
+  assert.notEqual(copy.id, before.id)
+  assert.match(copy.name, new RegExp(localProjectName))
+  assert.deepEqual(copy.workspace, latest.workspace)
+  assert.deepEqual(copy.scenes, latest.scenes)
+
+  await button(tabB, 'プロジェクト操作').click()
+  await tabB.getByRole('menuitem', { name: '最近開いたプロジェクト', exact: true }).hover()
+  await tabB.getByText(before.name, { exact: true }).click()
+  await sceneRow(tabB, newestScene).waitFor()
+  const original = JSON.parse(await exportProject(tabB))
+  assert.equal(original.id, before.id, 'the latest project remains available next to the conflict copy')
+  assert.deepEqual(original.scenes, [{ ...latest.scenes[0], name: newestScene }, ...latest.scenes.slice(1)])
+  await tabB.close()
+  console.log('Blockly: conflicting tab writes preserve the newer project and support reload or save-as-copy')
 }
 
 async function projectMenuItem(page, name) {

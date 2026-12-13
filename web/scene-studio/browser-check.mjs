@@ -31,6 +31,12 @@ try {
       await context.close()
     }
   }
+  const context = await browser.newContext({ viewport: { width: 1366, height: 900 }, locale: 'ja-JP' })
+  try {
+    await checkDocument(context)
+  } finally {
+    await context.close()
+  }
 } finally {
   await browser.close()
 }
@@ -73,7 +79,6 @@ async function checkStudio(context, name) {
   }
   const build = main.getByRole('button', { name: /Build & play|ビルドして再生/ })
   const stop = main.getByRole('button', { name: /^(Stop|停止)$/ })
-  const sourceField = main.getByRole('textbox', { name: 'MOD コード', exact: true })
   const cursor = main.getByRole('slider', { name: '編集カーソル', exact: true })
   const button = (label) => main.getByRole('button', { name: label, exact: true })
   const group = (at) => button(`時刻グループ ${at} ms`)
@@ -117,8 +122,24 @@ async function checkStudio(context, name) {
   }
 
   await status('idle').waitFor()
+  if (name === 'mobile') {
+    const inspector = button('キーの編集')
+    assert.equal(await inspector.getAttribute('aria-expanded'), 'false')
+    await pressCenter(diamond('表情', 2000))
+    assert.equal(await inspector.getAttribute('aria-expanded'), 'true', 'a touch selection opens the inspector')
+    await field('時刻（ms）').waitFor()
+    await inspector.click()
+    await field('時刻（ms）').waitFor({ state: 'hidden' })
+    await pressCenter(group(0))
+    await field('時刻（ms）').scrollIntoViewIfNeeded()
+    const bounds = await preview.boundingBox()
+    assert.ok(
+      bounds && bounds.y >= 0 && bounds.y + bounds.height <= page.viewportSize().height,
+      'the simulator remains in the viewport while editing a key'
+    )
+  }
   assert.equal(await cursor.inputValue(), '0')
-  assert.equal(timelineFrom(await sourceField.inputValue()).durationMs, 6000)
+  assert.equal(timelineFrom(await readExport(page)).durationMs, 6000)
   assert.equal(await button(`${handsTrack} トラック`).count(), 1)
   assert.equal(await button('小道具 トラック').count(), 0)
   assert.equal(await button(`${neckTrack} トラック`).count(), 1)
@@ -130,7 +151,7 @@ async function checkStudio(context, name) {
   if (name === 'desktop') {
     const atMs = 1234
     const snappedTime = 1200
-    const opening = timelineFrom(await sourceField.inputValue())
+    const opening = timelineFrom(await readExport(page))
     async function doubleClickLane(track, offsetX = 0) {
       const lane = main.locator(`[data-track="${track}"] .scene-studio-lane-inset`)
       const { x, y } = await centerOf(lane, atMs / opening.durationMs)
@@ -142,7 +163,7 @@ async function checkStudio(context, name) {
     assert.equal(await cursor.inputValue(), String(snappedTime), 'a double click snaps using the timeline grid')
     assert.equal(await diamond('エフェクト', snappedTime).getAttribute('aria-pressed'), 'true')
     assert.equal(await diamond('表情', snappedTime).count(), 0, 'only the clicked lane gets a key')
-    const added = timelineFrom(await sourceField.inputValue())
+    const added = timelineFrom(await readExport(page))
     assert.deepEqual(added.cues.find((cue) => cue.atMs === snappedTime).frame, { effect: null })
 
     // A nearby existing cue wins over the grid even when it was placed off-grid.
@@ -150,7 +171,7 @@ async function checkStudio(context, name) {
     await doubleClickLane('expression', 3)
     assert.equal(await group(atMs).count(), 1)
     assert.equal(await diamond('表情', atMs).getAttribute('aria-pressed'), 'true')
-    const combinedSource = await sourceField.inputValue()
+    const combinedSource = await readExport(page)
     const combined = timelineFrom(combinedSource)
     assert.equal(combined.cues.length, added.cues.length, 'two tracks share one cue at the same time')
     assert.deepEqual(combined.cues.find((cue) => cue.atMs === atMs).frame, {
@@ -164,7 +185,7 @@ async function checkStudio(context, name) {
     ]) {
       await doubleClickLane(track)
       assert.equal(await diamond(label, atMs).count(), 1, 'an occupied lane keeps its key')
-      assert.equal(await sourceField.inputValue(), combinedSource, 'a duplicate leaves the exported scene unchanged')
+      assert.equal(await readExport(page), combinedSource, 'a duplicate leaves the exported scene unchanged')
       assert.equal(await main.locator('#scene-key-error').count(), 0, 'a duplicate does not surface an edit error')
     }
     for (const label of ['エフェクト', '表情']) {
@@ -185,11 +206,11 @@ async function checkStudio(context, name) {
   assert.equal(await cursor.inputValue(), '4000')
 
   const cueExpression = (source, atMs) => timelineFrom(source).cues.find((cue) => cue.atMs === atMs).frame.expression
-  const before = await sourceField.inputValue()
+  const before = await readExport(page)
   const expression = choice('表情')
   const previous = await expression.inputValue()
   await expression.selectOption('ANGRY')
-  const after = await sourceField.inputValue()
+  const after = await readExport(page)
   assert.notEqual(cueExpression(after, 4000), cueExpression(before, 4000), 'the clicked key edits the export')
   assert.equal(cueExpression(after, near), cueExpression(before, near), 'the neighboring key is untouched')
   await expression.selectOption(previous)
@@ -273,10 +294,7 @@ async function checkStudio(context, name) {
   await group(2500).click()
   assert.equal(await cursor.inputValue(), '2500')
 
-  const source = await sourceField.inputValue()
-  await button('コードをコピー').click()
-  await page.waitForFunction(() => typeof window.copiedSceneSource === 'string')
-  assert.equal(await page.evaluate(() => window.copiedSceneSource), source)
+  const source = await readExport(page, { copy: true })
   const { durationMs, cues } = timelineFrom(source)
   assert.equal(durationMs, 6500)
   assert.deepEqual(
@@ -365,9 +383,9 @@ async function checkStudio(context, name) {
     assert.equal(await preview.getAttribute('data-preview-archive'), null)
   }
 
-  const readingSource = await sourceField.inputValue()
+  const readingSource = await readExport(page)
   await choice('サンプル').selectOption('scene')
-  const originalScene = timelineFrom(await sourceField.inputValue())
+  const originalScene = timelineFrom(await readExport(page))
   assert.equal(originalScene.durationMs, 1600)
   assert.deepEqual(
     originalScene.cues.map(({ atMs }) => atMs),
@@ -379,7 +397,7 @@ async function checkStudio(context, name) {
   await observeSampleFrame(page, 'scene')
 
   await choice('サンプル').selectOption('heart')
-  const heartScene = timelineFrom(await sourceField.inputValue())
+  const heartScene = timelineFrom(await readExport(page))
   assert.equal(heartScene.durationMs, 1200)
   assert.deepEqual(
     heartScene.cues.map(({ atMs, frame }) => [atMs, frame.effect]),
@@ -390,7 +408,7 @@ async function checkStudio(context, name) {
   )
   await observeSampleFrame(page, 'heart')
   await choice('サンプル').selectOption('reading')
-  assert.equal(await sourceField.inputValue(), readingSource, 'switching samples preserves edits')
+  assert.equal(await readExport(page), readingSource, 'switching samples preserves edits')
 
   await diamond(handsTrack, 2500).click()
   await applyTime(3000)
@@ -399,9 +417,7 @@ async function checkStudio(context, name) {
   const requestsBeforeGesture = toolsRequests.length
   await diamond(handsTrack, 0).click()
   await choice(handsTrack).selectOption('drink-mug')
-  const gestureSource = await sourceField.inputValue()
-  await button('コードをコピー').click()
-  await page.waitForFunction((source) => window.copiedSceneSource === source, gestureSource)
+  const gestureSource = await readExport(page, { copy: true })
   const gesture = timelineFrom(gestureSource)
   const first = gesture.cues.find(({ atMs }) => atMs === 0).frame
   const raised = gesture.cues.find(({ atMs }) => atMs === 1280).frame
@@ -410,7 +426,7 @@ async function checkStudio(context, name) {
   assert.notEqual(first.object.layers[0].sourceX, raised.object.layers[0].sourceX)
   assert.equal(cleared.object, null)
   assert.deepEqual(cleared.hands.left, placedHand, 'the next hand key replaces the prop with the custom hand')
-  await checkPropDownload(page, main, first.object.layers)
+  await checkPropDownload(page, first.object.layers)
 
   const gestureGeometry = { object: first.object, hand: cleared.hands.left, durationMs: gesture.durationMs }
   await pressCenter(group(0))
@@ -453,6 +469,82 @@ async function checkStudio(context, name) {
   )
 }
 
+async function withExport(page, action) {
+  await page.getByRole('button', { name: 'MOD 出力', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'MOD コード', exact: true })
+  try {
+    return await action(dialog)
+  } finally {
+    await page.keyboard.press('Escape')
+    await dialog.waitFor({ state: 'hidden' })
+  }
+}
+
+async function checkDocument(context) {
+  const page = await context.newPage()
+  await page.goto(baseUrl)
+  await page
+    .getByRole('main')
+    .getByRole('link', { name: /Scene Studio/ })
+    .click()
+  const button = (name) => page.getByRole('button', { name, exact: true })
+  const group = (atMs) => button(`時刻グループ ${atMs} ms`)
+  const time = page.getByRole('spinbutton', { name: '時刻（ms）', exact: true })
+  const name = page.getByRole('textbox', { name: 'シーン名', exact: true })
+  const dialog = page.getByRole('dialog', { name: '下書き', exact: true })
+  const openDrafts = () => button('下書き').click()
+  const draftName = 'タイムライン復元テスト'
+
+  await group(2000).click()
+  await time.fill('2500')
+  await group(4000).click()
+  assert.equal(await group(2000).count(), 0)
+  assert.equal(await group(2500).count(), 1, 'selecting another key commits the valid pending time')
+  assert.equal(await group(4000).getAttribute('aria-pressed'), 'true')
+
+  await button('元に戻す').click()
+  assert.equal(await group(2000).getAttribute('aria-pressed'), 'true', 'undo restores the old key and selection')
+  assert.equal(await group(2500).count(), 0)
+  await button('やり直す').click()
+  assert.equal(await group(2500).count(), 1, 'redo reapplies the key move')
+
+  await group(2500).click()
+  await time.fill('4000')
+  await group(0).click()
+  assert.equal(await group(2500).getAttribute('aria-pressed'), 'true', 'a collision keeps the key selected')
+  assert.ok(await button('MOD 出力').isDisabled(), 'invalid pending edits cannot be exported')
+  await button('入力を取り消す').click()
+  assert.equal(await time.inputValue(), '2500')
+
+  await name.fill(draftName)
+  await openDrafts()
+  await dialog.getByRole('button', { name: '下書きを保存', exact: true }).click()
+  await dialog.getByText('下書き保存済み', { exact: true }).waitFor()
+  await page.reload()
+  await group(2000).waitFor()
+  assert.notEqual(await name.inputValue(), draftName, 'reload waits for an explicit restore')
+  await openDrafts()
+  await dialog.getByRole('button', { name: '下書きを復元', exact: true }).click()
+  await dialog.waitFor({ state: 'hidden' })
+  assert.equal(await name.inputValue(), draftName)
+  assert.equal(await group(2500).getAttribute('aria-pressed'), 'true', 'restoration restores the key and selection')
+  assert.equal(await time.inputValue(), '2500')
+  console.log('Timeline document: pending selection, undo/redo, collision and explicit draft restoration verified')
+}
+
+function readExport(page, { copy = false } = {}) {
+  return withExport(page, async (dialog) => {
+    const source = await dialog.getByRole('textbox', { name: 'MOD コード', exact: true }).inputValue()
+    if (copy) {
+      await page.evaluate(() => delete window.copiedSceneSource)
+      await dialog.getByRole('button', { name: 'コードをコピー', exact: true }).click()
+      await page.waitForFunction(() => typeof window.copiedSceneSource === 'string')
+      assert.equal(await page.evaluate(() => window.copiedSceneSource), source)
+    }
+    return source
+  })
+}
+
 function timelineFrom(source) {
   // The export can refer to shared sprite constants. Evaluate its data without running MOD setup.
   const program = stripTypeScriptTypes(source)
@@ -476,10 +568,12 @@ function waitForNeckDriver(page, pose) {
   })
 }
 
-async function checkPropDownload(page, main, layers) {
-  const pending = page.waitForEvent('download')
-  await main.getByRole('link', { name: '小道具のマスク素材をダウンロード' }).click()
-  const download = await pending
+async function checkPropDownload(page, layers) {
+  const download = await withExport(page, async (dialog) => {
+    const pending = page.waitForEvent('download')
+    await dialog.getByRole('link', { name: '小道具のマスク素材をダウンロード' }).click()
+    return pending
+  })
   assert.equal(download.suggestedFilename(), 'hand-props.zip')
   const entries = unzipSync(await readFile(await download.path()))
   const manifest = JSON.parse(strFromU8(entries['manifest.json']))

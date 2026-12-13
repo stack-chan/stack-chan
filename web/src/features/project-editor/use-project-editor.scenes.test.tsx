@@ -4,7 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { I18nProvider } from '@/app/i18n-provider'
 import { moveCue, sample } from '@/features/scene-studio/model'
-import { readEdit, readSend, stageEdit, stageSend } from '@/features/scene-studio/scene-transfer'
+import { readEdit, readNew, readSend, stageEdit, stageSend } from '@/features/scene-studio/scene-transfer'
+import { readSceneDraft, saveSceneDraft } from '@/services/scene-draft-storage'
 import { createVisualProject, serializeVisualProject } from '../../../editor/project-format.mjs'
 import { type NamedScene, type VisualProject } from './project-types'
 import { useProjectEditor } from './use-project-editor'
@@ -12,9 +13,9 @@ import { useProjectEditor } from './use-project-editor'
 type State = { currentProject: VisualProject; projects: VisualProject[] }
 const storage = vi.hoisted(() => ({
   kind: 'indexedDB',
-  loadState: vi.fn<() => Promise<State | null>>(),
+  loadState: vi.fn<() => Promise<(State & { revision?: number }) | null>>(),
   loadRecovery: vi.fn(async () => null),
-  saveState: vi.fn<(state: State) => Promise<void>>(),
+  saveState: vi.fn<(state: State, revision: number | null) => Promise<number>>(),
   saveRecovery: vi.fn(async () => {}),
 }))
 vi.mock('../../../editor/project-storage.mjs', () => ({ createProjectStorage: () => storage }))
@@ -51,7 +52,7 @@ beforeEach(() => {
   history.replaceState(null, '', '/editor/')
   storage.kind = 'indexedDB'
   storage.loadState.mockReset().mockResolvedValue(null)
-  storage.saveState.mockReset().mockResolvedValue(undefined)
+  storage.saveState.mockReset().mockImplementation(async (_state, revision) => (revision ?? 0) + 1)
   storage.saveRecovery.mockClear()
 })
 
@@ -66,8 +67,8 @@ describe('project Scene round trip', () => {
     let complete!: () => void
     storage.saveState.mockImplementationOnce(
       () =>
-        new Promise<void>((resolve) => {
-          complete = resolve
+        new Promise<number>((resolve) => {
+          complete = () => resolve(1)
         })
     )
 
@@ -164,7 +165,10 @@ describe('project Scene round trip', () => {
   it('keeps the saved Scene project when reopening its original Gallery preset', async () => {
     restore(project)
     const preset = { ...project, scenes: undefined }
-    vi.stubGlobal('fetch', vi.fn(async () => new Response(serializeVisualProject(preset))))
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(serializeVisualProject(preset)))
+    )
     history.replaceState(null, '', '/editor/?project=%2Fgallery%2Fpreset.stackchan-blocks.json')
     const { result } = openEditor()
 
@@ -186,21 +190,78 @@ describe('project Scene round trip', () => {
     expect(location.href).toBe('../scene-studio/?scene=edit')
   })
 
-  it('requires a readable local mirror before leaving a memory-backed project', async () => {
-    storage.kind = 'memory'
+  it.each(['memory', 'sessionStorage'])('keeps a scene in a project using temporary %s', async (kind) => {
+    storage.kind = kind
     restore(project)
     const { result } = openEditor()
     await waitFor(() => expect(result.current.project?.id).toBe(project.id))
     vi.stubGlobal('location', { href: 'http://localhost/editor/' })
 
     await act(async () => result.current.editScene(original.id))
-    expect(result.current.sceneNotice?.status).toBe('edit-error')
+    expect(result.current.sceneNotice).toMatchObject({ status: 'edit-error', storageUnavailable: true })
     expect(readEdit()).toBeNull()
     expect(location.href).toBe('http://localhost/editor/')
 
     localStorage.setItem('stackchan-visual-project-v1', serializeVisualProject(project))
     await act(async () => result.current.editScene(original.id))
-    expect(readEdit()).toEqual({ projectId: project.id, scene: original })
-    expect(location.href).toBe('../scene-studio/?scene=edit')
+    expect(readEdit()).toBeNull()
+    expect(location.href).toBe('http://localhost/editor/')
+  })
+
+  it.each(['memory', 'sessionStorage'])(
+    'keeps the persistent Studio draft and staged send when only temporary %s is available',
+    async (kind) => {
+      storage.kind = kind
+      restore(project)
+      const source = saveSceneDraft(
+        { kind: 'project', projectId: project.id, sceneId: original.id },
+        { name: original.name, draft: original.draft },
+        {
+          name: 'Revised',
+          draft: revised,
+          selection: { kind: 'track', track: 'expression' },
+          cursorMs: 0,
+          timeDraft: null,
+          durationDraft: null,
+        },
+        null
+      )
+      stageSend('Revised', revised, { projectId: project.id, scene: original }, { source })
+      history.replaceState(null, '', '/editor/?scene=send')
+      const { result } = openEditor()
+
+      await waitFor(() =>
+        expect(result.current.sceneNotice).toMatchObject({ status: 'save-error', storageUnavailable: true })
+      )
+      expect(storage.saveState).not.toHaveBeenCalled()
+      expect(result.current.project?.scenes).toEqual([original])
+      expect(readSceneDraft(source)).toEqual(source)
+      expect(readSend()?.draft).toEqual(revised)
+      expect(location.search).toBe('?scene=send')
+    }
+  )
+
+  it('stages scene creation for the project that opened Scene Studio', async () => {
+    restore(project)
+    const { result } = openEditor()
+    await waitFor(() => expect(result.current.project?.id).toBe(project.id))
+    vi.stubGlobal('location', { href: 'http://localhost/editor/' })
+
+    await act(async () => result.current.createScene())
+    expect(readNew()).toBe(project.id)
+    expect(location.href).toBe('../scene-studio/?scene=new')
+  })
+
+  it('returns a new scene to its saved destination when another tab selected another project', async () => {
+    const other = createProject({ id: 'other-project', workspace })
+    storage.loadState.mockResolvedValue({ currentProject: other, projects: [other, project], revision: 7 })
+    stageSend('New scene', sample, null, { projectId: project.id })
+    history.replaceState(null, '', '/editor/?scene=send')
+    const { result } = openEditor()
+
+    await waitFor(() => expect(result.current.sceneNotice?.status).toBe('received'))
+    expect(result.current.project?.id).toBe(project.id)
+    expect(result.current.project?.scenes?.map(({ name }) => name)).toEqual(['Reading', 'New scene'])
+    expect(result.current.projects.find(({ id }) => id === other.id)).toEqual(other)
   })
 })

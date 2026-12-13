@@ -1,12 +1,18 @@
-export function createProjectAutosave<T>(save: (state: T) => Promise<void>, onError: (error: unknown) => void) {
+export function createProjectAutosave<T>(
+  save: (state: T) => Promise<void>,
+  onError: (error: unknown) => void,
+  shouldPause: (error: unknown) => boolean = () => false
+) {
   let latest: { state: T } | undefined
   let running: Promise<void> | undefined
   let timer: ReturnType<typeof setTimeout> | undefined
+  let paused = false
 
   const flush = (): Promise<void> => {
     clearTimeout(timer)
     timer = undefined
     if (running) return running
+    if (paused) return Promise.resolve()
     let failed: typeof latest
     running = (async () => {
       while (latest) {
@@ -15,6 +21,10 @@ export function createProjectAutosave<T>(save: (state: T) => Promise<void>, onEr
           await save(saving.state)
         } catch (error) {
           onError(error)
+          if (shouldPause(error)) {
+            paused = true
+            return
+          }
           if (latest !== saving) continue
           failed = saving
           return
@@ -29,7 +39,7 @@ export function createProjectAutosave<T>(save: (state: T) => Promise<void>, onEr
   }
 
   const schedule = () => {
-    if (!running && timer === undefined)
+    if (!paused && !running && timer === undefined)
       timer = setTimeout(() => {
         void flush()
       }, 200)
@@ -42,6 +52,12 @@ export function createProjectAutosave<T>(save: (state: T) => Promise<void>, onEr
       schedule()
     },
     flush,
+    discardPending() {
+      clearTimeout(timer)
+      timer = undefined
+      latest = undefined
+      paused = false
+    },
     get pending() {
       return latest !== undefined
     },

@@ -1,23 +1,28 @@
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { I18nProvider } from '@/app/i18n-provider'
-import { sample } from './model'
+import { indexTimeline, sample, type Track, type Values } from './model'
 import { SceneTimeline } from './scene-timeline'
+import { createScenePlayback } from './use-scene-playback'
 
 function mountTimeline() {
   const selection = { kind: 'key', track: 'expression', atMs: 0 } as const
   const noop = () => {}
-  function timeline(playbackPosition?: number) {
+  const playback = createScenePlayback()
+  const indexed = indexTimeline(sample)
+  const describeValue = vi.fn((track: Track, values: Partial<Values>) => String(values[track] ?? ''))
+  function timeline() {
     return (
       <I18nProvider>
         <SceneTimeline
           draft={sample}
           cursor={0}
-          playbackPosition={playbackPosition}
+          playback={playback}
+          timeline={indexed}
           zoom={4}
           selection={selection}
-          values={{}}
-          describeValue={() => ''}
+          values={indexed.at(0).values}
+          describeValue={describeValue}
           onSeek={noop}
           onAdd={noop}
           onSelect={noop}
@@ -27,7 +32,7 @@ function mountTimeline() {
     )
   }
 
-  const { container, rerender } = render(timeline())
+  const { container } = render(timeline())
   const viewport = screen.getByRole('region')
   const label = container.querySelector<HTMLElement>('.scene-studio-ruler-label')!
   const ruler = container.querySelector<HTMLElement>('.scene-studio-ruler .scene-studio-lane-inset')!
@@ -41,10 +46,31 @@ function mountTimeline() {
     set: (px: number) => (offset = Math.min(760, Math.max(0, px))),
   })
 
-  return { container, viewport, updatePlayback: (position?: number) => rerender(timeline(position)) }
+  return {
+    container,
+    viewport,
+    describeValue,
+    updatePlayback: (position?: number) => act(() => playback.report(position ?? null, position !== undefined)),
+  }
 }
 
 describe('timeline scrolling during playback', () => {
+  it('advances the playhead without rerendering values between their keys', () => {
+    const { container, describeValue, updatePlayback } = mountTimeline()
+    const caption = container.querySelector('.scene-studio-marker-caption')
+    expect(caption).toHaveTextContent('0 ms · NEUTRAL')
+    updatePlayback(1)
+    describeValue.mockClear()
+    updatePlayback(100)
+    updatePlayback(200)
+    expect(describeValue).not.toHaveBeenCalled()
+    const head = container.querySelector<HTMLElement>('.scene-studio-playback-head')!
+    expect(Number.parseFloat(head.style.left)).toBeCloseTo((200 / sample.durationMs) * 100)
+    expect(caption).toHaveTextContent('0 ms · NEUTRAL')
+    updatePlayback(2000)
+    expect(describeValue.mock.calls).toEqual(expect.arrayContaining([['expression', { expression: 'DOUBTFUL' }]]))
+  })
+
   it('reveals the edit cursor when the playback head disappears', () => {
     const { viewport, updatePlayback } = mountTimeline()
     updatePlayback(5000)

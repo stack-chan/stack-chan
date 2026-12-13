@@ -27,7 +27,7 @@ function Wrapper({ children }: { children: ReactNode }) {
 beforeEach(() => {
   localStorage.clear()
   storage.loadState.mockResolvedValue(null)
-  storage.saveState.mockResolvedValue(undefined)
+  storage.saveState.mockImplementation(async (_state, revision) => (revision ?? 0) + 1)
   storage.saveState.mockClear()
   vi.mocked(saveFaceEditContext).mockClear()
 })
@@ -60,8 +60,8 @@ describe('project editor persistence', () => {
       let finish!: () => void
       storage.saveState.mockImplementationOnce(
         () =>
-          new Promise<void>((resolve) => {
-            finish = resolve
+          new Promise<number>((resolve) => {
+            finish = () => resolve(1)
           })
       )
       let editing!: Promise<void>
@@ -129,8 +129,8 @@ describe('project editor persistence', () => {
     let finish!: () => void
     storage.saveState.mockImplementationOnce(
       () =>
-        new Promise<void>((resolve) => {
-          finish = resolve
+        new Promise<number>((resolve) => {
+          finish = () => resolve(1)
         })
     )
     act(() => result.current.setName('pending'))
@@ -147,7 +147,8 @@ describe('project editor persistence', () => {
       await Promise.resolve()
     })
     expect(storage.saveState).toHaveBeenLastCalledWith(
-      expect.objectContaining({ currentProject: expect.objectContaining({ name: 'latest' }) })
+      expect.objectContaining({ currentProject: expect.objectContaining({ name: 'latest' }) }),
+      1
     )
     const savedLeaving = new Event('beforeunload', { cancelable: true })
     window.dispatchEvent(savedLeaving)
@@ -158,7 +159,8 @@ describe('project editor persistence', () => {
       document.dispatchEvent(new Event('visibilitychange'))
     })
     expect(storage.saveState).toHaveBeenLastCalledWith(
-      expect.objectContaining({ currentProject: expect.objectContaining({ name: 'hidden' }) })
+      expect.objectContaining({ currentProject: expect.objectContaining({ name: 'hidden' }) }),
+      2
     )
   })
 })

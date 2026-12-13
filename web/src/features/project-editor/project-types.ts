@@ -1,4 +1,4 @@
-import type { Draft } from '../scene-studio/model'
+import type { Draft } from '@/domain/scene/model'
 
 export type NamedScene = {
   id: string

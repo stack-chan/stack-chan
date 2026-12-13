@@ -6,18 +6,23 @@ import {
   type BlocklyWorkspaceController,
   type BlocklyWorkspaceSnapshot,
 } from '@/features/project-editor/blockly-workspace'
-import {
-  type ProjectAnalysis,
-  type ProjectAsset,
-  type VisualProject,
-} from '@/features/project-editor/project-types'
+import { type ProjectAnalysis, type ProjectAsset, type VisualProject } from '@/features/project-editor/project-types'
 import { createProjectAutosave } from '@/features/project-editor/project-autosave'
+import {
+  createProjectRepository,
+  isProjectSaveConflict,
+  makeConflictCopies,
+  type ProjectRevision,
+  type ProjectState,
+  validateProjectScenes,
+} from '@/features/project-editor/project-repository'
 import {
   applySend,
   clearTransfer,
+  readSend,
   SceneTransferError,
   stageEdit,
-  validateScenes,
+  stageNew,
 } from '@/features/scene-studio/scene-transfer'
 import { useLogBuffer } from '@/hooks/use-log-buffer'
 import { toAppError } from '@/lib/errors/app-error'
@@ -43,7 +48,6 @@ import {
 } from '../../../editor/project-format.mjs'
 import { fetchExternalProject, projectUrlFromSearch } from '../../../editor/external-project.mjs'
 import { duplicateVisualProject, updateProjectLibrary } from '../../../editor/project-library.mjs'
-import { createProjectStorage } from '../../../editor/project-storage.mjs'
 import { analyzeWorkspace } from '../../../editor/project-validator.mjs'
 import { sampleById, VISUAL_SAMPLES } from '../../../editor/samples.mjs'
 import { inspectDeploymentCompatibility, profileFor } from '../../../editor/capabilities.mjs'
@@ -54,8 +58,6 @@ import {
   saveFaceEditContext,
 } from '../../../face-editor/face-editor-storage.mjs'
 import { formatByteSize } from '../../../simulator/mod-storage.mjs'
-
-const PROJECT_STORAGE_KEY = 'stackchan-visual-project-v1'
 
 const makeVisualProject = createVisualProject as unknown as (
   options: Partial<VisualProject> & { workspace: Record<string, unknown> }
@@ -75,11 +77,10 @@ type RecoveryRecord = {
   raw: string
 }
 
-type ProjectState = { currentProject: VisualProject; projects: VisualProject[] }
 type SceneNotice =
   | { status: 'received' }
   | { status: 'receive-error'; detail?: string; code?: SceneTransferError['code'] }
-  | { status: 'save-error' | 'edit-error'; detail?: string }
+  | { status: 'save-error' | 'edit-error'; detail?: string; storageUnavailable?: boolean }
 
 type AssetEditSession = {
   pendingWrites: Map<string, symbol>
@@ -147,10 +148,6 @@ function sceneStarterWorkspace(sceneId: string) {
   }
 }
 
-function validateProjectScenes(project: VisualProject) {
-  if (project.scenes !== undefined) validateScenes(project.scenes)
-}
-
 function keepSavedSceneProject(imported: VisualProject, library: VisualProject[]) {
   const existing = library.find(({ id }) => id === imported.id)
   if (existing && (existing.scenes?.length || imported.scenes?.length) && projectFieldChanged(existing, imported)) {
@@ -159,11 +156,19 @@ function keepSavedSceneProject(imported: VisualProject, library: VisualProject[]
   return imported
 }
 
+function projectsForRecovery(current: VisualProject, edited: Map<string, VisualProject>) {
+  return new Map(edited).set(current.id, current)
+}
+
 export function useProjectEditor() {
   const { locale, t } = useI18n()
-  const storageRef = useRef(createProjectStorage())
+  const [repository] = useState(createProjectRepository)
+  const revisionRef = useRef<ProjectRevision>(null)
   const projectRef = useRef<VisualProject | null>(null)
   const projectsRef = useRef<VisualProject[]>([])
+  const editedProjectsRef = useRef(new Map<string, VisualProject>())
+  const projectChangeRef = useRef(0)
+  const recoveryPendingRef = useRef(false)
   const workspaceRef = useRef<BlocklyWorkspaceController | null>(null)
   const confirmationRef = useRef<Confirmation | null>(null)
   const buildGenerationRef = useRef(0)
@@ -185,21 +190,31 @@ export function useProjectEditor() {
   })
   const [archive, setArchive] = useState<Uint8Array | null>(null)
   const [recovery, setRecovery] = useState<RecoveryRecord | null>(null)
+  const [saveConflict, setSaveConflict] = useState(false)
+  const [conflictRecoveryPending, setConflictRecoveryPending] = useState(false)
+  const [conflictRecoveryError, setConflictRecoveryError] = useState<string | null>(null)
+  const [conflictLibraryFull, setConflictLibraryFull] = useState(false)
   const [sceneNotice, setSceneNotice] = useState<SceneNotice | null>(null)
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null)
   const [simulatorOpen, setSimulatorOpen] = useState(false)
   const { entries: logs, append: appendLog, clear: clearLogs } = useLogBuffer()
-  const saveProjectState = useCallback(async (state: ProjectState) => {
-    validateProjectScenes(state.currentProject)
-    await storageRef.current.saveState(state)
-    if (storageRef.current.kind === 'memory') {
-      localStorage.setItem(PROJECT_STORAGE_KEY, serializeVisualProject(state.currentProject))
-    }
-  }, [])
+  const saveProjectState = useCallback(
+    async (state: ProjectState) => {
+      revisionRef.current = await repository.save(state, revisionRef.current)
+      for (const saved of state.projects) {
+        if (editedProjectsRef.current.get(saved.id) === saved) editedProjectsRef.current.delete(saved.id)
+      }
+    },
+    [repository]
+  )
   const [autosave] = useState(() =>
     createProjectAutosave(
       saveProjectState,
-      (error) => appendLog(`プロジェクトを自動保存できませんでした: ${String(error)}`, 'error', 'system')
+      (error) => {
+        if (isProjectSaveConflict(error)) setSaveConflict(true)
+        else appendLog(`プロジェクトを自動保存できませんでした: ${String(error)}`, 'error', 'system')
+      },
+      isProjectSaveConflict
     )
   )
 
@@ -208,7 +223,8 @@ export function useProjectEditor() {
       void autosave.flush()
     }
     const beforeUnload = (event: BeforeUnloadEvent) => {
-      if (!autosave.pending) return
+      const temporarySave = !repository.durable && revisionRef.current !== null
+      if (!autosave.pending && !temporarySave) return
       flush()
       event.preventDefault()
       event.returnValue = ''
@@ -225,7 +241,7 @@ export function useProjectEditor() {
       document.removeEventListener('visibilitychange', visibilityChange)
       flush()
     }
-  }, [autosave])
+  }, [autosave, repository])
 
   const invalidateBuild = useCallback(() => {
     buildGenerationRef.current += 1
@@ -235,6 +251,10 @@ export function useProjectEditor() {
 
   const persistProject = useCallback(
     (next: VisualProject) => {
+      projectChangeRef.current += 1
+      if (projectsRef.current.find(({ id }) => id === next.id) !== next) {
+        editedProjectsRef.current.set(next.id, next)
+      }
       projectRef.current = next
       const library = updateProjectLibrary(projectsRef.current, next) as VisualProject[]
       projectsRef.current = library
@@ -288,39 +308,37 @@ export function useProjectEditor() {
       const receivingScene = url.searchParams.get('scene') === 'send'
       let current: VisualProject | null = null
       let library: VisualProject[] = []
+      let revision: ProjectRevision = null
       let recoveryRecord: RecoveryRecord | null = null
       let restoreError: unknown
       let persistLoadedProject = false
       try {
-        const stored = await storageRef.current.loadState()
-        const saved = (stored?.currentProject as VisualProject | undefined) ?? null
-        if (saved) validateProjectScenes(saved)
-        current = saved
-        library = (stored?.projects as VisualProject[] | undefined) ?? []
+        const stored = await repository.load()
+        if (stored) {
+          current = stored.currentProject
+          library = stored.projects
+          revision = stored.revision
+        }
       } catch (error) {
         restoreError = error
         appendLog(`保存したプロジェクトを復元できませんでした: ${String(error)}`, 'error', 'system')
       }
       try {
-        recoveryRecord = (await storageRef.current.loadRecovery()) as RecoveryRecord | null
+        recoveryRecord = await repository.loadRecovery()
       } catch (error) {
         appendLog(`復旧データを読み込めませんでした: ${String(error)}`, 'error', 'system')
       }
       if (!current) {
         try {
-          const legacy = localStorage.getItem(PROJECT_STORAGE_KEY)
-          if (legacy) {
-            const saved = parseVisualProject(legacy) as VisualProject
-            validateProjectScenes(saved)
-            current = saved
-          }
+          current = repository.loadLegacyProject()
         } catch (error) {
           restoreError ??= error
           appendLog(`旧形式の保存データを復元できませんでした: ${String(error)}`, 'warning', 'system')
         }
       }
       if (!active) return
-      if (receivingScene && restoreError) {
+      revisionRef.current = revision
+      if (receivingScene && repository.durable && restoreError) {
         setSceneNotice({ status: 'receive-error', detail: String(restoreError) })
         return
       }
@@ -344,14 +362,19 @@ export function useProjectEditor() {
       const fresh = !current
       current ??= makeVisualProject({ workspace: sampleById('hello').workspace })
 
-      if (receivingScene) {
+      if (receivingScene && !repository.durable) {
+        setSceneNotice({ status: 'save-error', storageUnavailable: true })
+      } else if (receivingScene) {
         let saving = false
         try {
-          const applied = applySend(current)
+          const transfer = readSend()
+          const destination = transfer?.edit?.projectId ?? transfer?.projectId
+          const target = library.find(({ id }) => id === destination) ?? current
+          const applied = applySend(target)
           const next = makeVisualProject({
-            ...current,
+            ...target,
             scenes: applied.scenes,
-            workspace: fresh && applied.isNew ? sceneStarterWorkspace(applied.scene.id) : current.workspace,
+            workspace: fresh && applied.isNew ? sceneStarterWorkspace(applied.scene.id) : target.workspace,
             updatedAt: new Date().toISOString(),
           })
           const nextLibrary = updateProjectLibrary(library, next) as VisualProject[]
@@ -380,18 +403,24 @@ export function useProjectEditor() {
       }
 
       try {
-        if (!receivingScene && new URLSearchParams(location.search).get('face-asset') === 'staging') {
+        if (active && !receivingScene && new URLSearchParams(location.search).get('face-asset') === 'staging') {
           const transfer = loadStagedFaceTransfer()
           if (!transfer) throw new Error('顔エディタからの受け渡しデータがありません')
           if (transfer.edit && transfer.edit.projectId !== current.id) {
             throw new Error('編集元と現在のMODプロジェクトが一致しません')
           }
-          current = addFaceAssetToProject(
+          const next = addFaceAssetToProject(
             current,
             transfer.asset,
             transfer.edit ? { replacePath: transfer.edit.assetPath } : undefined
           )
-          persistLoadedProject = true
+          if (!repository.durable) throw new Error('Project storage is unavailable')
+          const nextLibrary = updateProjectLibrary(library, next) as VisualProject[]
+          await saveProjectState({ currentProject: next, projects: nextLibrary })
+          if (!active) return
+          current = next
+          library = nextLibrary
+          persistLoadedProject = false
           clearStagedFaceTransfer()
           clearFaceEditContext()
           history.replaceState(null, '', location.pathname)
@@ -406,13 +435,16 @@ export function useProjectEditor() {
       setProject(current)
       setProjects(library)
       setRecovery(recoveryRecord)
-      if (persistLoadedProject) autosave.submit({ currentProject: current, projects: library })
+      if (persistLoadedProject) {
+        editedProjectsRef.current.set(current.id, current)
+        autosave.submit({ currentProject: current, projects: library })
+      }
     }
     void load()
     return () => {
       active = false
     }
-  }, [appendLog, autosave, saveProjectState])
+  }, [appendLog, autosave, repository, saveProjectState])
 
   useEffect(
     () => () => {
@@ -453,7 +485,7 @@ export function useProjectEditor() {
     (nextSnapshot: BlocklyWorkspaceSnapshot, { initial = false } = {}) => {
       const current = projectRef.current
       if (!current) return
-      if (initial) {
+      if (initial || !projectFieldChanged(current.workspace, nextSnapshot.workspace)) {
         recalculate(current, nextSnapshot)
         return
       }
@@ -502,6 +534,7 @@ export function useProjectEditor() {
 
   const loadProject = useCallback(
     (next: VisualProject) => {
+      if (saveConflict || recoveryPendingRef.current) return
       try {
         validateProjectScenes(next)
       } catch (error) {
@@ -513,9 +546,72 @@ export function useProjectEditor() {
       assetEditSessionRef.current = createAssetEditSession()
       projectRef.current = next
       persistProject(next)
-      workspaceRef.current?.load(next.workspace, next.scenes ?? [])
+      workspaceRef.current?.load(next.workspace, next.scenes ?? [], true)
     },
-    [appendLog, invalidateBuild, persistProject]
+    [appendLog, invalidateBuild, persistProject, saveConflict]
+  )
+
+  const resolveSaveConflict = useCallback(
+    async (action: 'reload' | 'copy') => {
+      const current = projectRef.current
+      if (!saveConflict || !current || recoveryPendingRef.current) return
+      const changes = projectChangeRef.current
+      const copy = action === 'copy'
+      const recoveryError = t(copy ? 'コピーを保存できませんでした' : '最新のプロジェクトを読み込めませんでした')
+      recoveryPendingRef.current = true
+      setConflictRecoveryPending(true)
+      setConflictRecoveryError(null)
+      setConflictLibraryFull(false)
+      try {
+        await autosave.flush()
+        const latest = await repository.load()
+        if (!latest) throw new Error('Saved project state is unavailable')
+        if (projectChangeRef.current !== changes) {
+          setConflictRecoveryError(recoveryError)
+          return
+        }
+        const library = latest.projects.some(({ id }) => id === latest.currentProject.id)
+          ? latest.projects
+          : [latest.currentProject, ...latest.projects]
+        let resolved: ProjectState = {
+          currentProject: library.find(({ id }) => id === current.id) ?? latest.currentProject,
+          projects: library,
+        }
+        let revision = latest.revision
+        if (copy) {
+          const copies = makeConflictCopies(current, editedProjectsRef.current.values(), library)
+          if (!copies) {
+            setConflictLibraryFull(true)
+            return
+          }
+          resolved = copies
+          revision = await repository.save(copies, latest.revision)
+          if (projectChangeRef.current !== changes) {
+            setConflictRecoveryError(recoveryError)
+            return
+          }
+        }
+        validateProjectScenes(resolved.currentProject)
+        autosave.discardPending()
+        editedProjectsRef.current.clear()
+        revisionRef.current = revision
+        assetEditSessionRef.current = createAssetEditSession()
+        projectRef.current = resolved.currentProject
+        projectsRef.current = resolved.projects
+        setProject(resolved.currentProject)
+        setProjects(resolved.projects)
+        setSaveConflict(false)
+        invalidateBuild()
+        workspaceRef.current?.load(resolved.currentProject.workspace, resolved.currentProject.scenes ?? [], true)
+      } catch (error) {
+        setConflictRecoveryError(recoveryError)
+        appendLog(String(error), 'error', 'system')
+      } finally {
+        recoveryPendingRef.current = false
+        setConflictRecoveryPending(false)
+      }
+    },
+    [appendLog, autosave, invalidateBuild, repository, saveConflict, t]
   )
 
   const newProject = useCallback(() => {
@@ -547,13 +643,13 @@ export function useProjectEditor() {
           raw,
         }
         setRecovery(recoveryRecord)
-        void storageRef.current.saveRecovery(recoveryRecord).catch((storageError) => {
+        void repository.saveRecovery(recoveryRecord).catch((storageError) => {
           appendLog(`復旧データを保存できませんでした: ${String(storageError)}`, 'error', 'system')
         })
         appendLog(String(error instanceof Error ? error.message : error), 'error', 'system')
       }
     },
-    [appendLog, loadProject]
+    [appendLog, loadProject, repository]
   )
 
   const exportProject = useCallback(() => {
@@ -567,6 +663,22 @@ export function useProjectEditor() {
     }
   }, [appendLog])
 
+  const exportConflictProject = useCallback(
+    (id: string) => {
+      const current = projectRef.current
+      const unsaved = current?.id === id ? current : editedProjectsRef.current.get(id)
+      if (!unsaved) return
+      try {
+        validateProjectScenes(unsaved)
+        const copy = duplicateVisualProject(unsaved) as VisualProject
+        downloadBlob(new Blob([serializeVisualProject(copy)], { type: 'application/json' }), projectFileName(copy))
+      } catch (error) {
+        appendLog(String(error), 'error', 'system')
+      }
+    },
+    [appendLog]
+  )
+
   const exportRecovery = useCallback(() => {
     if (!recovery) return
     downloadBlob(
@@ -575,12 +687,19 @@ export function useProjectEditor() {
     )
   }, [recovery])
 
-  const editScene = useCallback(
-    async (sceneId: string) => {
+  const openSceneStudio = useCallback(
+    async (sceneId?: string) => {
       const current = projectRef.current
       const scene = current?.scenes?.find(({ id }) => id === sceneId)
-      if (!current || !scene) return
+      if (!current || (sceneId !== undefined && !scene)) return
       try {
+        if (!repository.durable) {
+          setSceneNotice({ status: 'edit-error', storageUnavailable: true })
+          return
+        }
+        if (!autosave.pending && revisionRef.current === null) {
+          autosave.submit({ currentProject: current, projects: projectsRef.current })
+        }
         await autosave.flush()
         if (autosave.pending) {
           setSceneNotice({ status: 'edit-error' })
@@ -588,23 +707,35 @@ export function useProjectEditor() {
         }
         const latest = projectRef.current
         const latestScene = latest?.scenes?.find(({ id }) => id === sceneId)
-        if (latest?.id !== current.id || !latestScene || projectFieldChanged(scene, latestScene)) return
-        if (storageRef.current.kind === 'memory') {
-          const raw = localStorage.getItem(PROJECT_STORAGE_KEY)
-          const saved = raw ? (parseVisualProject(raw) as VisualProject) : null
-          const savedScene = saved?.scenes?.find(({ id }) => id === sceneId)
-          if (saved?.id !== latest.id || projectFieldChanged(latestScene, savedScene)) {
-            setSceneNotice({ status: 'edit-error' })
-            return
-          }
+        if (latest?.id !== current.id || projectFieldChanged(scene, latestScene)) return
+        const stored = await repository.load()
+        const saved =
+          stored?.currentProject.id === latest.id
+            ? stored.currentProject
+            : stored?.projects.find(({ id }) => id === latest.id)
+        if (
+          !saved ||
+          projectFieldChanged(
+            scene,
+            saved.scenes?.find(({ id }) => id === sceneId)
+          )
+        ) {
+          setSceneNotice({ status: 'edit-error' })
+          return
         }
-        stageEdit(latest.id, latestScene)
-        location.href = '../scene-studio/?scene=edit'
+        if (autosave.pending || projectRef.current?.id !== latest.id) return
+        if (latestScene) {
+          stageEdit(latest.id, latestScene)
+          location.href = '../scene-studio/?scene=edit'
+        } else {
+          stageNew(latest.id)
+          location.href = '../scene-studio/?scene=new'
+        }
       } catch (error) {
         setSceneNotice({ status: 'edit-error', detail: String(error) })
       }
     },
-    [autosave]
+    [autosave, repository]
   )
 
   const addAssets = useCallback(
@@ -911,8 +1042,23 @@ export function useProjectEditor() {
     deviceOperation,
     archive,
     recovery,
+    saveConflict,
+    conflictRecoveryPending,
+    conflictRecoveryError,
+    conflictExportProjects:
+      conflictLibraryFull && project
+        ? Array.from(projectsForRecovery(project, editedProjectsRef.current).values(), ({ id, name }) => ({ id, name }))
+        : [],
+    reloadLatestProject: () => resolveSaveConflict('reload'),
+    saveProjectCopy: () => resolveSaveConflict('copy'),
+    exportConflictProject,
     sceneNotice,
-    editScene,
+    createScene: () => openSceneStudio(),
+    editScene: (sceneId: string) => openSceneStudio(sceneId),
+    insertSceneBlock: (sceneId: string) => {
+      if (projectRef.current?.scenes?.some(({ id }) => id === sceneId)) workspaceRef.current?.insertSceneBlock(sceneId)
+    },
+    focusSceneBlock: (blockId: string) => workspaceRef.current?.focusBlock(blockId),
     logs,
     clearLogs,
     confirmation,
@@ -962,7 +1108,7 @@ export function useProjectEditor() {
     editSelectedFace: async () => {
       const current = projectRef.current
       const asset = current?.assets.find((candidate) => candidate.path === current.settings.faceAsset)
-      if (!current || !asset || asset.mediaType !== FACE_ASSET_MEDIA_TYPE) return
+      if (!current || !asset || asset.mediaType !== FACE_ASSET_MEDIA_TYPE || !repository.durable) return
       await autosave.flush()
       if (autosave.pending) return
       const latest = projectRef.current

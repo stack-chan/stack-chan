@@ -1,29 +1,30 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { I18nProvider } from '@/app/i18n-provider'
-import * as sceneModel from './model'
-import { exportMod, heartSample, moveCue, sample, sceneSample, setKey } from './model'
+import { maxCues } from '@/domain/scene/model'
+import { draftStoragePrefix } from '@/services/scene-draft-storage'
+import { exportMod, heartSample, moveCue, sample, sceneSample, setKey, type Draft } from './model'
 import { SceneStudioPage } from './scene-studio-page'
 import { clearTransfer, readSend, stageEdit, stageSend } from './scene-transfer'
+import type { ScenePlayback } from './use-scene-playback'
 
 vi.mock('./scene-preview', () => ({
   ScenePreview: ({
-    onPosition,
-    onPlaying,
+    playback,
+    onPreparePlay,
     disabled,
   }: {
-    onPosition: (position: number) => void
-    onPlaying: (playing: boolean) => void
+    playback: ScenePlayback
+    onPreparePlay: () => Draft | null
     disabled: boolean
   }) => (
     <button
       type="button"
       disabled={disabled}
       onClick={() => {
-        onPlaying(true)
-        onPosition(4100)
+        if (onPreparePlay()) playback.report(4100, true)
       }}
     >
       WASM テスト再生
@@ -44,44 +45,73 @@ function openStudio() {
   return {
     ...result,
     cursor: screen.getByRole('slider', { name: '編集カーソル' }),
-    source: screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'MOD コード' }),
-    copy: screen.getByRole('button', { name: 'コードをコピー' }),
   }
+}
+
+function exportButton() {
+  return screen.getByRole('button', { name: 'MOD 出力' })
+}
+
+function openExport() {
+  fireEvent.click(exportButton())
+  const dialog = within(screen.getByRole('dialog', { name: 'MOD コード' }))
+  return {
+    source: dialog.getByRole<HTMLTextAreaElement>('textbox', { name: 'MOD コード' }),
+    copy: dialog.getByRole('button', { name: 'コードをコピー' }),
+    assets: dialog.queryByRole('link', { name: '小道具のマスク素材をダウンロード' }),
+    close: () => fireEvent.click(dialog.getByRole('button', { name: '閉じる' })),
+  }
+}
+
+function expectCode(code: string) {
+  const { source, close } = openExport()
+  expect(source).toHaveValue(code)
+  close()
 }
 
 beforeEach(() => {
   window.history.replaceState(null, '', '/scene-studio/')
   clearTransfer()
+  for (const key of Object.keys(localStorage)) {
+    if (key.startsWith(draftStoragePrefix)) localStorage.removeItem(key)
+  }
 })
 
 describe('Scene Studio', () => {
-  it('sends the named, edited draft with the Blockly handoff query when changes are applied', () => {
+  it('blocks an invalid time and sends the named draft with the Blockly handoff query after applying a valid time', () => {
     openStudio()
     fireEvent.change(screen.getByRole('textbox', { name: 'シーン名' }), { target: { value: ' 読書 ' } })
     fireEvent.click(screen.getByRole('button', { name: '時刻グループ 2000 ms' }))
-    fireEvent.change(screen.getByRole('spinbutton', { name: '時刻（ms）' }), { target: { value: '2500' } })
+    const time = screen.getByRole('spinbutton', { name: '時刻（ms）' })
+    fireEvent.change(time, { target: { value: '0' } })
     const send = screen.getByRole('button', { name: 'ブロックエディターに送る' })
     const form = send.closest('form')!
     expect(send).toBeDisabled()
     expect(fireEvent.submit(form)).toBe(false)
     expect(readSend()).toBeNull()
 
+    fireEvent.change(time, { target: { value: '2500' } })
     fireEvent.click(screen.getByRole('button', { name: '時刻を適用' }))
     expect(send).toBeEnabled()
     expect(fireEvent.submit(form)).toBe(true)
     expect(new URL(form.action).pathname).toBe('/editor/')
     expect(Array.from(new FormData(form))).toEqual([['scene', 'send']])
-    expect(readSend()).toEqual({ name: '読書', draft: moveCue(sample, 2000, 2500), edit: null })
+    expect(readSend()).toMatchObject({
+      name: '読書',
+      draft: moveCue(sample, 2000, 2500),
+      edit: null,
+      source: { scope: { kind: 'sample', sampleId: 'reading' } },
+    })
   })
 
   it('preserves the original scene ID and project when updating a received draft', () => {
     const original = { id: 'scene-reading', name: '元のシーン', draft: moveCue(sample, 2000, 2500) }
     stageEdit('project-reading', original)
     window.history.replaceState(null, '', '?scene=edit')
-    const { source } = openStudio()
+    openStudio()
     const name = screen.getByRole('textbox', { name: 'シーン名' })
     expect(name).toHaveValue(original.name)
-    expect(source).toHaveValue(exportMod(original.draft))
+    expectCode(exportMod(original.draft))
     expect(screen.queryByRole('combobox', { name: 'サンプル' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '新しいシーンとして送る' })).not.toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'ブロックエディターに戻る' })).toHaveAttribute('href', '../editor/')
@@ -91,10 +121,12 @@ describe('Scene Studio', () => {
     fireEvent.change(screen.getByRole('combobox', { name: '表情' }), { target: { value: 'HAPPY' } })
     const form = screen.getByRole('button', { name: 'シーンを更新' }).closest('form')!
     expect(fireEvent.submit(form)).toBe(true)
-    expect(readSend()).toEqual({
+    expect(readSend()).toMatchObject({
       name: '更新したシーン',
       draft: setKey(original.draft, 'expression', 2500, 2500, 'HAPPY'),
       edit: { projectId: 'project-reading', scene: original },
+      projectId: 'project-reading',
+      source: { scope: { kind: 'project', projectId: 'project-reading', sceneId: original.id } },
     })
   })
 
@@ -102,11 +134,11 @@ describe('Scene Studio', () => {
     const pending = { name: '試し読み', draft: moveCue(sample, 2000, 2500), edit: null }
     stageSend(pending.name, pending.draft, pending.edit)
     window.history.replaceState(null, '', '?scene=retry')
-    const { source } = openStudio()
+    openStudio()
     const name = screen.getByRole('textbox', { name: 'シーン名' })
     const form = screen.getByRole('button', { name: 'ブロックエディターに送る' }).closest('form')!
     expect(name).toHaveValue(pending.name)
-    expect(source).toHaveValue(exportMod(pending.draft))
+    expectCode(exportMod(pending.draft))
 
     fireEvent.change(name, { target: { value: ' '.repeat(65) } })
     expect(fireEvent.submit(form)).toBe(false)
@@ -115,15 +147,18 @@ describe('Scene Studio', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('シーン名は 1〜64 文字で入力してください。')
     fireEvent.change(name, { target: { value: '下読み' } })
 
-    vi.spyOn(Storage.prototype, 'setItem').mockImplementationOnce(() => {
-      throw new Error('Session storage unavailable')
+    const setItem = Storage.prototype.setItem
+    const storage = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, key, value) {
+      if (this === window.sessionStorage) throw new Error('Session storage unavailable')
+      setItem.call(this, key, value)
     })
     expect(fireEvent.submit(form)).toBe(false)
+    storage.mockRestore()
     expect(readSend()).toEqual(pending)
     expect(name).toHaveValue('下読み')
     expect(screen.getByRole('alert')).toHaveTextContent('シーンを送信できませんでした。')
     expect(fireEvent.submit(form)).toBe(true)
-    expect(readSend()).toEqual({ ...pending, name: '下読み' })
+    expect(readSend()).toMatchObject({ ...pending, name: '下読み' })
   })
 
   it('offers a back link when the edit request has no scene to load', () => {
@@ -140,29 +175,30 @@ describe('Scene Studio', () => {
     const draft = moveCue(sample, 2000, 2500)
     stageSend(original.name, draft, edit)
     window.history.replaceState(null, '', '?scene=retry')
-    const { source } = openStudio()
-    expect(source).toHaveValue(exportMod(draft))
+    openStudio()
+    expectCode(exportMod(draft))
 
     fireEvent.change(screen.getByRole('textbox', { name: 'シーン名' }), { target: { value: '読書の別テイク' } })
     const sendAsNew = screen.getByRole('button', { name: '新しいシーンとして送る' })
     const form = sendAsNew.closest('form')!
     expect(fireEvent.submit(form)).toBe(true)
-    expect(readSend()).toEqual({ name: '読書の別テイク', draft, edit })
+    expect(readSend()).toMatchObject({ name: '読書の別テイク', draft, edit, projectId: 'project-reading' })
     expect(fireEvent(form, new SubmitEvent('submit', { bubbles: true, cancelable: true, submitter: sendAsNew }))).toBe(
       true
     )
-    expect(readSend()).toEqual({ name: '読書の別テイク', draft, edit: null })
+    expect(readSend()).toMatchObject({ name: '読書の別テイク', draft, edit: null, projectId: 'project-reading' })
   })
 
   it('moves an entire time group, then edits and moves a single track key', async () => {
     const user = userEvent.setup()
     const writeText = vi.spyOn(navigator.clipboard, 'writeText')
-    const { cursor, source, copy } = openStudio()
+    const { cursor } = openStudio()
 
     await user.click(screen.getByRole('button', { name: '時刻グループ 2000 ms' }))
     const time = screen.getByRole('spinbutton', { name: '時刻（ms）' })
     fireEvent.change(time, { target: { value: '2500' } })
-    expect(copy).toBeDisabled()
+    expect(exportButton()).toBeEnabled()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: '時刻を適用' }))
     expect(cursor).toHaveValue('2500')
     for (const track of ['表情', '手と小道具', 'エフェクト']) {
@@ -178,6 +214,7 @@ describe('Scene Studio', () => {
     expect(screen.getByRole('button', { name: '手と小道具・2500 ms' })).toBeVisible()
 
     const expected = exportMod(setKey(moveCue(sample, 2000, 2500), 'expression', 2500, 2800, 'HAPPY'))
+    const { source, copy } = openExport()
     expect(source).toHaveValue(expected)
     await user.click(copy)
     expect(writeText).toHaveBeenCalledWith(expected)
@@ -186,34 +223,34 @@ describe('Scene Studio', () => {
 
   it('adds a track key at the cursor and deletes it without changing other tracks', async () => {
     const user = userEvent.setup()
-    const { cursor, source } = openStudio()
+    const { cursor } = openStudio()
     await user.click(screen.getByRole('button', { name: '手と小道具 トラック' }))
     fireEvent.change(cursor, { target: { value: '1500' } })
     await user.click(screen.getByRole('button', { name: 'キーを追加' }))
     expect(screen.getByRole('button', { name: '手と小道具・1500 ms' })).toHaveAttribute('aria-pressed', 'true')
     await user.selectOptions(screen.getByRole('combobox', { name: '手と小道具' }), 'none')
-    expect(source).toHaveValue(exportMod(setKey(sample, 'hands', null, 1500, 'none')))
+    expectCode(exportMod(setKey(sample, 'hands', null, 1500, 'none')))
 
     await user.click(screen.getByRole('button', { name: 'キーを削除' }))
     expect(screen.queryByRole('button', { name: '手と小道具・1500 ms' })).toBeNull()
-    expect(source).toHaveValue(exportMod(sample))
+    expectCode(exportMod(sample))
   })
 
   it('adds a key on a double-click at the held value and selects it', () => {
-    const { container, cursor, source } = openStudio()
+    const { container, cursor } = openStudio()
     const lane = container.querySelector('[data-track="expression"] .scene-studio-lane-inset')!
     vi.spyOn(lane, 'getBoundingClientRect').mockReturnValue(new DOMRect(90, 0, 600, 40))
     fireEvent.click(lane, { clientX: 342 })
-    expect(source).toHaveValue(exportMod(sample))
+    expectCode(exportMod(sample))
 
     fireEvent.doubleClick(lane, { clientX: 342 })
     expect(cursor).toHaveValue('2500')
     expect(screen.getByRole('button', { name: '表情・2500 ms' })).toHaveAttribute('aria-pressed', 'true')
-    expect(source).toHaveValue(exportMod(setKey(sample, 'expression', null, 2500, 'DOUBTFUL')))
+    expectCode(exportMod(setKey(sample, 'expression', null, 2500, 'DOUBTFUL')))
   })
 
   it('adds only the missing lane at an off-grid time even inside a neighboring marker hitbox', () => {
-    const { container, cursor, source } = openStudio()
+    const { container, cursor } = openStudio()
     const move = (name: string, time: number) => {
       fireEvent.click(screen.getByRole('button', { name }))
       fireEvent.change(screen.getByRole('spinbutton', { name: '時刻（ms）' }), { target: { value: String(time) } })
@@ -239,19 +276,19 @@ describe('Scene Studio', () => {
     const movedExpression = setKey(sample, 'expression', 2000, 2503, 'DOUBTFUL')
     const movedHands = setKey(movedExpression, 'hands', 2000, 2575, 'think')
     const merged = setKey(movedHands, 'hands', null, 2503, 'book')
-    expect(source).toHaveValue(exportMod(merged))
+    expectCode(exportMod(merged))
     const marker = screen.getByRole('button', { name: '手と小道具・2503 ms' })
     doubleClickMarker(marker, 2503)
-    expect(source).toHaveValue(exportMod(merged))
+    expectCode(exportMod(merged))
 
     // The next grid point lies under the wide hitbox and is still insertable.
     doubleClickMarker(marker, 2400)
     expect(cursor).toHaveValue('2400')
-    expect(source).toHaveValue(exportMod(setKey(merged, 'hands', null, 2400, 'book')))
+    expectCode(exportMod(setKey(merged, 'hands', null, 2400, 'book')))
   })
 
   it('uses the first click time if revealing a marker scrolls the zoomed lane', () => {
-    const { container, source } = openStudio()
+    const { container } = openStudio()
     const lane = container.querySelector<HTMLDivElement>('[data-track="expression"] .scene-studio-lane-inset')!
     let left = 90
     vi.spyOn(lane, 'getBoundingClientRect').mockImplementation(() => new DOMRect(left, 0, 1000, 40))
@@ -270,26 +307,26 @@ describe('Scene Studio', () => {
     fireEvent.click(lane, { detail: 2, clientX: pointer.clientX })
     fireEvent.doubleClick(lane, { clientX: pointer.clientX })
 
-    expect(source).toHaveValue(exportMod(sample))
+    expectCode(exportMod(sample))
   })
 
   it('uses the default value on an empty track and leaves the time group lane unchanged', () => {
-    const { container, source } = openStudio()
+    const { container } = openStudio()
     const bounds = new DOMRect(90, 0, 600, 40)
     const groupLane = container.querySelector('.scene-studio-groups .scene-studio-lane-inset')!
     vi.spyOn(groupLane, 'getBoundingClientRect').mockReturnValue(bounds)
     fireEvent.doubleClick(groupLane, { clientX: 290 })
-    expect(source).toHaveValue(exportMod(sample))
+    expectCode(exportMod(sample))
 
     const neckLane = container.querySelector('[data-track="neck"] .scene-studio-lane-inset')!
     vi.spyOn(neckLane, 'getBoundingClientRect').mockReturnValue(bounds)
     fireEvent.doubleClick(neckLane, { clientX: 290 })
     expect(screen.getByRole('button', { name: '首のポーズ・2000 ms' })).toHaveAttribute('aria-pressed', 'true')
-    expect(source).toHaveValue(exportMod(setKey(sample, 'neck', null, 2000, { yaw: 0, pitch: 0 })))
+    expectCode(exportMod(setKey(sample, 'neck', null, 2000, { yaw: 0, pitch: 0 })))
   })
 
   it('rejects invalid times and shrinking the timeline past a key', () => {
-    const { source, copy } = openStudio()
+    openStudio()
     fireEvent.click(screen.getByRole('button', { name: '表情・2000 ms' }))
     const time = screen.getByRole('spinbutton', { name: '時刻（ms）' })
     const apply = screen.getByRole('button', { name: '時刻を適用' })
@@ -297,9 +334,10 @@ describe('Scene Studio', () => {
       fireEvent.change(time, { target: { value: invalid } })
       fireEvent.click(apply)
       expect(screen.getByRole('alert')).toHaveTextContent('0〜5999')
-      expect(copy).toBeDisabled()
+      expect(exportButton()).toBeDisabled()
       expect(screen.getByRole('button', { name: 'WASM テスト再生' })).toBeDisabled()
-      expect(source).toHaveValue('')
+      fireEvent.click(exportButton())
+      expect(screen.queryByRole('dialog', { name: 'MOD コード' })).not.toBeInTheDocument()
     }
 
     fireEvent.change(time, { target: { value: '5999' } })
@@ -309,11 +347,11 @@ describe('Scene Studio', () => {
     fireEvent.change(duration, { target: { value: '5999' } })
     fireEvent.click(screen.getByRole('button', { name: '長さを適用' }))
     expect(screen.getByRole('alert')).toHaveTextContent('最後のキーより後')
-    expect(copy).toBeDisabled()
+    expect(exportButton()).toBeDisabled()
     fireEvent.change(duration, { target: { value: '7000' } })
     fireEvent.click(screen.getByRole('button', { name: '長さを適用' }))
     expect(screen.queryByRole('alert')).toBeNull()
-    expect(copy).toBeEnabled()
+    expect(exportButton()).toBeEnabled()
     expect(screen.getByRole('slider')).toHaveAttribute('max', '7000')
   })
 
@@ -334,69 +372,78 @@ describe('Scene Studio', () => {
     expect(screen.getByText('4.100 s')).toBeVisible()
   })
 
-  it('opens both Scene MOD samples and restores in-progress edits when switching back', async () => {
+  it('opens both Scene MOD samples and retains committed edits when switching back', async () => {
     const user = userEvent.setup()
-    const { cursor, source, copy } = openStudio()
+    const { cursor } = openStudio()
     const picker = screen.getByRole('combobox', { name: 'サンプル' })
     await user.selectOptions(screen.getByRole('combobox', { name: '表情' }), 'SAD')
     fireEvent.change(screen.getByRole('spinbutton', { name: '時刻（ms）' }), { target: { value: '500' } })
 
     await user.selectOptions(picker, 'scene')
-    expect(source).toHaveValue(exportMod(sceneSample))
+    expectCode(exportMod(sceneSample))
     expect(cursor).toHaveValue('0')
     expect(screen.getByRole('button', { name: '手と小道具・500 ms' })).toBeVisible()
 
     await user.selectOptions(picker, 'heart')
-    expect(source).toHaveValue(exportMod(heartSample))
+    expectCode(exportMod(heartSample))
     await user.click(screen.getByRole('button', { name: 'エフェクト・0 ms' }))
     expect(screen.getByRole('combobox', { name: 'エフェクト' })).toHaveValue('heart')
 
     await user.selectOptions(picker, 'reading')
     expect(screen.getByRole('combobox', { name: '表情' })).toHaveValue('SAD')
     expect(screen.getByRole('spinbutton', { name: '時刻（ms）' })).toHaveValue(500)
-    expect(copy).toBeDisabled()
+    expect(cursor).toHaveValue('500')
+    expectCode(exportMod(setKey(sample, 'expression', 0, 500, 'SAD')))
   })
 
   it('shows the active preset and offers mask assets only for scenes that use them', async () => {
     const user = userEvent.setup()
     const { cursor } = openStudio()
     const hands = screen.getByRole('button', { name: '手と小道具 トラック' })
-    const assets = () => screen.queryByRole('link', { name: '小道具のマスク素材をダウンロード' })
-
-    expect(assets()).toBeNull()
+    const initial = openExport()
+    expect(initial.assets).toBeNull()
+    initial.close()
     await user.click(screen.getByRole('button', { name: '手と小道具・0 ms' }))
     const prop = screen.getByRole('combobox', { name: '手と小道具' })
     await user.selectOptions(prop, 'read-book')
     expect(hands).toHaveTextContent('本を読んでページをめくる')
-    expect(assets()).toHaveAttribute('href', './hand-props.zip')
-    expect(assets()).toHaveAttribute('download')
+    const withAssets = openExport()
+    expect(withAssets.assets).toHaveAttribute('href', './hand-props.zip')
+    expect(withAssets.assets).toHaveAttribute('download')
+    withAssets.close()
 
     fireEvent.change(cursor, { target: { value: '2000' } })
     expect(hands).toHaveTextContent('考えるポーズ')
     await user.selectOptions(prop, 'book')
-    expect(assets()).toBeNull()
+    const withoutAssets = openExport()
+    expect(withoutAssets.assets).toBeNull()
+    withoutAssets.close()
   })
 
-  it('rejects prop edits that exceed the expanded Host cue limit', async () => {
-    const user = userEvent.setup()
-    const { source } = openStudio()
-    const code = source.value
-    vi.spyOn(sceneModel, 'setKey').mockImplementationOnce(() => {
-      throw new sceneModel.SceneCueLimitError()
-    })
-    await user.click(screen.getByRole('button', { name: '手と小道具・4000 ms' }))
+  it('rejects prop edits that exceed the expanded Host cue limit', () => {
+    const draft: Draft = {
+      durationMs: 6000,
+      cues: [
+        { atMs: 0, hands: 'point' },
+        ...Array.from({ length: maxCues - 1 }, (_, index) => ({ atMs: 1000 + index, effect: null })),
+      ],
+    }
+    stageEdit('project-reading', { id: 'scene-reading', name: '元のシーン', draft })
+    window.history.replaceState(null, '', '?scene=edit')
+    openStudio()
+    fireEvent.click(screen.getByRole('button', { name: '手と小道具・0 ms' }))
     const prop = screen.getByRole('combobox', { name: '手と小道具' })
 
-    await user.selectOptions(prop, 'type-keyboard')
+    fireEvent.change(prop, { target: { value: 'type-keyboard' } })
 
-    expect(screen.getByRole('alert')).toHaveTextContent('256 個まで')
+    expect(screen.getByRole('alert')).toHaveTextContent(`${maxCues} 個まで`)
     expect(prop).toHaveValue('point')
-    expect(source).toHaveValue(code)
+    expectCode(exportMod(draft))
   })
 
   it('edits each hand independently, and replacing a prop with free placement clears the prop', async () => {
     const user = userEvent.setup()
-    const { source } = openStudio()
+    openStudio()
     await user.click(screen.getByRole('button', { name: '手と小道具・0 ms' }))
     await user.selectOptions(screen.getByRole('combobox', { name: '手と小道具' }), 'custom')
 
@@ -408,46 +455,51 @@ describe('Scene Studio', () => {
     await user.selectOptions(screen.getByRole('combobox', { name: '左手の向き' }), '90')
     const left = { shape: 'peace', pose: { position: { x: 120, y: 193 }, rotation: { r: Math.PI / 2 } } } as const
     const right = { shape: 'side-open', pose: { position: { x: 224, y: 193 }, rotation: { r: -Math.PI / 4 } } } as const
-    expect(source).toHaveValue(exportMod(setKey(sample, 'hands', 0, 0, { left, right })))
+    expectCode(exportMod(setKey(sample, 'hands', 0, 0, { left, right })))
 
     const rightVisible = screen.getByRole('checkbox', { name: '右手を表示' })
     await user.click(rightVisible)
     expect(screen.queryByRole('spinbutton', { name: '右手の X 座標' })).toBeNull()
-    expect(source).toHaveValue(exportMod(setKey(sample, 'hands', 0, 0, { left })))
+    expectCode(exportMod(setKey(sample, 'hands', 0, 0, { left })))
     await user.click(rightVisible)
-    expect(source).toHaveValue(exportMod(setKey(sample, 'hands', 0, 0, { left, right })))
+    expectCode(exportMod(setKey(sample, 'hands', 0, 0, { left, right })))
   })
 
   it('converts neck degrees for export and resets the selected key with the keyboard', async () => {
     const user = userEvent.setup()
-    const { source } = openStudio()
+    openStudio()
     await user.click(screen.getByRole('button', { name: '首のポーズ トラック' }))
     await user.click(screen.getByRole('button', { name: 'キーを追加' }))
 
     fireEvent.change(screen.getByRole('spinbutton', { name: '首のヨー（度）' }), { target: { value: '45' } })
     fireEvent.change(screen.getByRole('slider', { name: '首のピッチ（度） スライダー' }), { target: { value: '-30' } })
-    expect(source).toHaveValue(exportMod(setKey(sample, 'neck', null, 0, { yaw: Math.PI / 4, pitch: -Math.PI / 6 })))
+    const neckExport = openExport()
+    expect(neckExport.source).toHaveValue(
+      exportMod(setKey(sample, 'neck', null, 0, { yaw: Math.PI / 4, pitch: -Math.PI / 6 }))
+    )
     expect(screen.getByText(/機種の可動範囲/)).toBeVisible()
+    neckExport.close()
 
     screen.getByRole('button', { name: '首を正面に戻す' }).focus()
     await user.keyboard('{Enter}')
-    expect(source).toHaveValue(exportMod(setKey(sample, 'neck', null, 0, { yaw: 0, pitch: 0 })))
+    expectCode(exportMod(setKey(sample, 'neck', null, 0, { yaw: 0, pitch: 0 })))
   })
 
   it('restores the exact original neck pose after a sequentially typed number or partial sign is invalid', async () => {
     const user = userEvent.setup()
-    const { source } = openStudio()
+    openStudio()
     await user.selectOptions(screen.getByRole('combobox', { name: 'サンプル' }), 'scene')
     await user.click(screen.getByRole('button', { name: '首のポーズ・500 ms' }))
     const yaw = screen.getByRole('spinbutton', { name: '首のヨー（度）' })
-    const original = source.value
+    const original = exportMod(sceneSample)
+    expectCode(original)
 
     await user.clear(yaw)
     await user.type(yaw, '200')
     expect(yaw).toHaveAttribute('aria-invalid', 'true')
     await user.tab()
     expect(yaw).toHaveValue(8.594)
-    expect(source).toHaveValue(original)
+    expectCode(original)
 
     await user.clear(yaw)
     await user.type(yaw, '2')
@@ -455,13 +507,67 @@ describe('Scene Studio', () => {
     await user.type(yaw, '-')
     await user.tab()
     expect(yaw).toHaveValue(8.594)
-    expect(source).toHaveValue(original)
+    expectCode(original)
+  })
+
+  it('commits a pending key time without interrupting a numeric pose edit', async () => {
+    const user = userEvent.setup()
+    openStudio()
+    await user.click(screen.getByRole('button', { name: '首のポーズ トラック' }))
+    await user.click(screen.getByRole('button', { name: 'キーを追加' }))
+    fireEvent.change(screen.getByRole('spinbutton', { name: '時刻（ms）' }), { target: { value: '1500' } })
+    const yaw = screen.getByRole('spinbutton', { name: '首のヨー（度）' })
+
+    await user.clear(yaw)
+    await user.type(yaw, '20', { skipClick: true })
+
+    expect(yaw).toHaveFocus()
+    expect(yaw).toHaveValue(20)
+    expect(screen.getByRole('button', { name: '首のポーズ・1500 ms' })).toHaveAttribute('aria-pressed', 'true')
+    expectCode(exportMod(setKey(sample, 'neck', null, 1500, { yaw: (20 * Math.PI) / 180, pitch: 0 })))
+
+    fireEvent.click(screen.getByRole('button', { name: '元に戻す' }))
+    expectCode(exportMod(setKey(sample, 'neck', null, 1500, { yaw: 0, pitch: 0 })))
+    fireEvent.click(screen.getByRole('button', { name: 'やり直す' }))
+    expectCode(exportMod(setKey(sample, 'neck', null, 1500, { yaw: (20 * Math.PI) / 180, pitch: 0 })))
+  })
+
+  it('rolls back an invalid numeric pose before dragging its key and preserves it through undo', async () => {
+    const user = userEvent.setup()
+    const { container } = openStudio()
+    await user.selectOptions(screen.getByRole('combobox', { name: 'サンプル' }), 'scene')
+    const marker = screen.getByRole('button', { name: '首のポーズ・500 ms' })
+    await user.click(marker)
+    const yaw = screen.getByRole('spinbutton', { name: '首のヨー（度）' })
+    await user.clear(yaw)
+    await user.type(yaw, '200')
+    expect(yaw).toHaveAttribute('aria-invalid', 'true')
+    expect(yaw).toHaveFocus()
+
+    const lane = container.querySelector<HTMLDivElement>('[data-track="neck"] .scene-studio-lane-inset')!
+    vi.spyOn(lane, 'getBoundingClientRect').mockReturnValue(new DOMRect(90, 0, 1600, 40))
+    lane.setPointerCapture = vi.fn()
+    lane.hasPointerCapture = () => true
+    lane.releasePointerCapture = vi.fn()
+    const pointer = { pointerId: 1, isPrimary: true, button: 0, clientX: 590 }
+    fireEvent.pointerDown(marker, pointer)
+    fireEvent.pointerMove(lane, { ...pointer, clientX: 1090 })
+    fireEvent.pointerUp(lane, { ...pointer, clientX: 1090 })
+
+    expect(screen.getByRole('button', { name: '首のポーズ・1000 ms' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.queryByRole('button', { name: '首のポーズ・500 ms' })).not.toBeInTheDocument()
+    expectCode(exportMod(setKey(sceneSample, 'neck', 500, 1000, { yaw: 0.15, pitch: -0.35 })))
+
+    fireEvent.click(screen.getByRole('button', { name: '元に戻す' }))
+    expectCode(exportMod(sceneSample))
+    expect(screen.getByRole('button', { name: '元に戻す' })).toBeDisabled()
   })
 
   it('selects the visible MOD source for manual copy if clipboard access fails', async () => {
     const user = userEvent.setup()
     vi.spyOn(navigator.clipboard, 'writeText').mockRejectedValue(new Error('Clipboard unavailable'))
-    const { source, copy } = openStudio()
+    openStudio()
+    const { source, copy } = openExport()
 
     await user.click(copy)
 

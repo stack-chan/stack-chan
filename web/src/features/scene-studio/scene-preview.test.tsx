@@ -6,8 +6,9 @@ import { I18nProvider } from '@/app/i18n-provider'
 import { useSimulatorEngine } from '@/features/simulator/use-simulator-engine'
 import { buildJavaScriptMod, type ModBuildResult } from '@/services/mod-builder/mod-build-service'
 
-import { type Draft, indexTimeline, sample } from './model'
+import { type Draft, indexTimeline, previewMod, sample } from './model'
 import { ScenePreview } from './scene-preview'
+import { createScenePlayback } from './use-scene-playback'
 
 vi.mock('@/features/simulator/use-simulator-engine', () => ({ useSimulatorEngine: vi.fn() }))
 vi.mock('@/services/mod-builder/mod-build-service', () => ({ buildJavaScriptMod: vi.fn() }))
@@ -18,7 +19,7 @@ type SimulatorOptions = NonNullable<Parameters<typeof useSimulatorEngine>[0]>
 const archive = new Uint8Array([0, 0, 0, 8, 0x58, 0x53, 0x5f, 0x41])
 const buildResult: ModBuildResult = { archive, xsVersion: [1, 0], elapsedMs: 100 }
 
-function openPreview() {
+function openPreview(preparedDraft?: Draft | null) {
   let options: SimulatorOptions = {}
   let modState: Simulator['modState'] = { result: { status: 'empty' } }
   const listeners = new Set<() => void>()
@@ -45,17 +46,29 @@ function openPreview() {
       pushGesture: vi.fn(),
     }
   })
-  const onPosition = vi.fn()
-  const onPlaying = vi.fn()
+  const playback = createScenePlayback()
   let draft: Draft = sample
   function cursorAt(positionMs: number) {
     return { positionMs, frame: indexTimeline(draft).at(positionMs).frame }
   }
   let cursor = cursorAt(0)
+  function commitForPlay() {
+    if (!preparedDraft) return null
+    draft = preparedDraft
+    cursor = cursorAt(draft.cues[0].atMs)
+    rerender(view())
+    return draft
+  }
   function view() {
     return (
       <I18nProvider>
-        <ScenePreview draft={draft} cursor={cursor} onPosition={onPosition} onPlaying={onPlaying} disabled={false} />
+        <ScenePreview
+          draft={draft}
+          cursor={cursor}
+          playback={playback}
+          disabled={false}
+          onPreparePlay={preparedDraft !== undefined ? commitForPlay : undefined}
+        />
       </I18nProvider>
     )
   }
@@ -65,8 +78,7 @@ function openPreview() {
     get options() {
       return options
     },
-    onPosition,
-    onPlaying,
+    playback,
     edit: () => {
       draft = { ...draft }
       cursor = cursorAt(cursor.positionMs)
@@ -125,25 +137,25 @@ describe('Scene Studio WASM preview', () => {
     preview.install(name)
     expect(preview.element).toHaveAttribute('data-preview-status', 'playing')
     expect(preview.element).toHaveAttribute('data-preview-archive', name)
-    expect(preview.onPlaying).toHaveBeenLastCalledWith(true)
+    expect(preview.playback.getSnapshot()).toMatchObject({ playing: true })
     act(() => preview.options.onTrace?.('[scene-studio:older] finished'))
     expect(preview.element).toHaveAttribute('data-preview-status', 'playing')
 
     act(() => preview.options.onTrace?.(marker + ' started' + marker + ' finished'))
     expect(preview.element).toHaveAttribute('data-preview-status', 'finished')
-    expect(preview.onPosition).toHaveBeenLastCalledWith(sample.durationMs)
-    expect(preview.onPlaying).toHaveBeenLastCalledWith(false)
+    expect(preview.playback.getSnapshot()).toMatchObject({ positionMs: sample.durationMs })
+    expect(preview.playback.getSnapshot()).toMatchObject({ playing: false })
     expect(preview.options.sceneStudio?.frame).toBeUndefined()
 
     preview.seek(2000)
     expect(preview.element).toHaveAttribute('data-preview-status', 'idle')
     expect(preview.options.initialMod).toBe(installed)
     expect(preview.options.sceneStudio?.frame).toMatchObject({ effect: 'thinking', effectStartedMs: 2000 })
-    expect(preview.onPosition).toHaveBeenLastCalledWith(null)
+    expect(preview.playback.getSnapshot()).toMatchObject({ positionMs: null })
     preview.edit()
     expect(preview.element).toHaveAttribute('data-preview-status', 'idle')
     expect(preview.element).not.toHaveAttribute('data-preview-archive')
-    expect(preview.onPosition).toHaveBeenLastCalledWith(null)
+    expect(preview.playback.getSnapshot()).toMatchObject({ positionMs: null })
     expect(buildJavaScriptMod).toHaveBeenCalledTimes(1)
   })
 
@@ -161,7 +173,7 @@ describe('Scene Studio WASM preview', () => {
       positionMs: 2250,
       frame: { effect: 'thinking', effectStartedMs: 2000 },
     })
-    expect(preview.onPlaying).toHaveBeenLastCalledWith(false)
+    expect(preview.playback.getSnapshot()).toEqual({ positionMs: null, playing: false })
     act(() => preview.options.onTrace?.(runMarker(name) + ' finished'))
     expect(preview.element).toHaveAttribute('data-preview-status', 'idle')
     expect(buildJavaScriptMod).toHaveBeenCalledTimes(1)
@@ -208,6 +220,58 @@ describe('Scene Studio WASM preview', () => {
     expect(buildJavaScriptMod).toHaveBeenCalledTimes(1)
   })
 
+  it('builds the committed pending draft and keeps that run through the edit commit', async () => {
+    const edited: Draft = { ...sample, durationMs: 7000, cues: sample.cues.slice(1) }
+    const preview = openPreview(edited)
+    await play()
+    const build = vi.mocked(buildJavaScriptMod).mock.calls[0][0]
+    const name = preview.options.initialMod?.name ?? ''
+    const token = name.replace(/^scene-studio-|\.xsa$/g, '')
+    expect(build.source).toBe(previewMod(edited, token))
+    expect(build.signal?.aborted).toBe(false)
+    preview.install(name)
+    act(() => preview.options.onTrace?.(runMarker(name) + ' started'))
+    expect(preview.element).toHaveAttribute('data-preview-status', 'playing')
+    preview.seek(2000)
+    expect(build.signal?.aborted).toBe(true)
+  })
+
+  it('keeps a prepared run when the editor only normalizes the time at the same key', async () => {
+    const preview = openPreview(sample)
+    await play()
+    const build = vi.mocked(buildJavaScriptMod).mock.calls[0][0]
+    expect(build.signal?.aborted).toBe(false)
+    expect(preview.element).toHaveAttribute('data-preview-status', 'loading')
+    preview.seek(2000)
+    expect(build.signal?.aborted).toBe(true)
+  })
+
+  it('publishes the clock only after Host playback starts and stops ticking on release', async () => {
+    vi.useFakeTimers()
+    try {
+      const preview = openPreview()
+      await play()
+      expect(preview.playback.getSnapshot()).toEqual({ positionMs: null, playing: false })
+      const name = preview.options.initialMod?.name ?? ''
+      preview.install(name)
+      act(() => preview.options.onTrace?.(runMarker(name) + ' started'))
+      act(() => vi.advanceTimersToNextFrame())
+      expect(preview.playback.getSnapshot().positionMs).toBeGreaterThan(0)
+      act(() => preview.options.onTrace?.(runMarker(name) + ' finished'))
+      act(() => vi.advanceTimersToNextFrame())
+      expect(preview.playback.getSnapshot()).toEqual({ positionMs: sample.durationMs, playing: false })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('keeps an invalid pending edit from starting a build', async () => {
+    const preview = openPreview(null)
+    await play()
+    expect(buildJavaScriptMod).not.toHaveBeenCalled()
+    expect(preview.element).toHaveAttribute('data-preview-status', 'idle')
+  })
+
   it('offers a retry when the current MOD never starts', async () => {
     vi.useFakeTimers()
     try {
@@ -226,7 +290,7 @@ describe('Scene Studio WASM preview', () => {
       fireEvent.click(screen.getByRole('button', { name: '停止' }))
       expect(preview.options.initialMod).toBeUndefined()
       expect(preview.element).toHaveAttribute('data-preview-status', 'idle')
-      expect(preview.onPosition).toHaveBeenLastCalledWith(null)
+      expect(preview.playback.getSnapshot()).toMatchObject({ positionMs: null })
       act(() => preview.options.onTrace?.(runMarker(name) + ' finished'))
       expect(preview.element).toHaveAttribute('data-preview-status', 'idle')
     } finally {

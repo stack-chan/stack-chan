@@ -77,26 +77,39 @@ function defaultHand(side: Side): HandState {
 
 function PoseNumber({
   value,
+  rawValue = value,
   min,
   max,
   label,
   onChange,
   onRollback,
+  onFinish,
 }: {
   value: number
+  rawValue?: number
   min: number
   max: number
   label: string
-  onChange: (value: number) => void
-  onRollback: () => void
+  onChange: (value: number, continuation: boolean) => void
+  onRollback: (raw: number) => void
+  onFinish: () => void
 }) {
   const { t } = useI18n()
   const errorId = useId()
   const [text, setText] = useState<string | null>(null)
-  const rollback = useRef<(() => void) | null>(null)
-  const changed = useRef(false)
+  const initial = useRef<number | null>(null)
+  const edited = useRef(false)
   const isValid = (number: number) => Number.isFinite(number) && number >= min && number <= max
   const invalid = text !== null && (text === '' || !isValid(Number(text)))
+  function finish(cancel = false) {
+    if (edited.current) {
+      if ((cancel || invalid) && initial.current !== null) onRollback(initial.current)
+      onFinish()
+    }
+    edited.current = false
+    initial.current = null
+    setText(null)
+  }
   return (
     <div className="scene-studio-field">
       <label htmlFor={errorId + '-input'}>{label}</label>
@@ -111,21 +124,25 @@ function PoseNumber({
         aria-invalid={invalid}
         aria-describedby={invalid ? errorId : undefined}
         onFocus={() => {
-          rollback.current = onRollback
-          changed.current = false
+          initial.current = rawValue
         }}
         onChange={(event) => {
-          const { value: valueText, valueAsNumber } = event.currentTarget
-          setText(valueText)
-          if (isValid(valueAsNumber)) {
-            changed.current = true
-            onChange(valueAsNumber)
-          }
+          const { value: nextText, valueAsNumber } = event.currentTarget
+          setText(nextText)
+          if (!isValid(valueAsNumber) || valueAsNumber === value) return
+          initial.current ??= rawValue
+          onChange(valueAsNumber, edited.current)
+          edited.current = true
         }}
-        onBlur={(event) => {
-          if (changed.current && !isValid(event.currentTarget.valueAsNumber)) rollback.current?.()
-          rollback.current = null
-          setText(null)
+        onBlur={() => finish()}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter' && text !== null) {
+            event.preventDefault()
+            if (!invalid) finish()
+          } else if (event.key === 'Escape' && text !== null) {
+            event.preventDefault()
+            finish(true)
+          }
         }}
       />
       {invalid && (
@@ -141,14 +158,26 @@ function HandFields({
   side,
   value,
   onChange,
+  onFinish,
 }: {
   side: Side
   value: HandState | undefined
-  onChange: (hand: HandState | undefined) => void
+  onChange: (hand: HandState | undefined, continuation?: boolean) => void
+  onFinish: () => void
 }) {
   const { t } = useI18n()
   const hand = t(side === 'left' ? '左手' : '右手')
   const lastVisible = useRef<HandState | undefined>(undefined)
+  function changeCoordinate(axis: 'x' | 'y', coordinate: number, continuation: boolean) {
+    if (!value) return
+    onChange(
+      {
+        ...value,
+        pose: { ...value.pose, position: { ...value.pose.position, [axis]: coordinate } },
+      },
+      continuation
+    )
+  }
   return (
     <fieldset className="scene-studio-pose-card">
       <legend>{hand}</legend>
@@ -187,16 +216,18 @@ function HandFields({
               value={value.pose.position.x}
               min={poseLimits.x[0]}
               max={poseLimits.x[1]}
-              onRollback={() => onChange(value)}
-              onChange={(x) => onChange({ ...value, pose: { ...value.pose, position: { ...value.pose.position, x } } })}
+              onChange={(x, continuation) => changeCoordinate('x', x, continuation)}
+              onRollback={(x) => changeCoordinate('x', x, true)}
+              onFinish={onFinish}
             />
             <PoseNumber
               label={t('{hand}の Y 座標', { hand })}
               value={value.pose.position.y}
               min={poseLimits.y[0]}
               max={poseLimits.y[1]}
-              onRollback={() => onChange(value)}
-              onChange={(y) => onChange({ ...value, pose: { ...value.pose, position: { ...value.pose.position, y } } })}
+              onChange={(y, continuation) => changeCoordinate('y', y, continuation)}
+              onRollback={(y) => changeCoordinate('y', y, true)}
+              onFinish={onFinish}
             />
           </div>
           <label className="scene-studio-field">
@@ -226,9 +257,11 @@ function HandFields({
 export function HandsField({
   value,
   onChange,
+  onFinish,
 }: {
   value: Values['hands']
-  onChange: (value: Values['hands']) => void
+  onChange: (value: Values['hands'], continuation?: boolean) => void
+  onFinish: () => void
 }) {
   const { t } = useI18n()
   function renderPreset(preset: HandPreset) {
@@ -240,7 +273,7 @@ export function HandsField({
   }
   return (
     <>
-      <label className="scene-studio-field">
+      <label className="scene-studio-field" data-inspector-value>
         <span>{t('手と小道具')}</span>
         <select
           value={typeof value === 'string' ? value : 'custom'}
@@ -268,12 +301,13 @@ export function HandsField({
               key={side}
               side={side}
               value={value[side]}
-              onChange={(hand) => {
+              onChange={(hand, continuation) => {
                 const next = { ...value }
                 if (hand) next[side] = hand
                 else delete next[side]
-                onChange(next)
+                onChange(next, continuation)
               }}
+              onFinish={onFinish}
             />
           ))}
         </>
@@ -287,7 +321,15 @@ const neckLabels = {
   pitch: '首のピッチ（度）',
 } satisfies Record<keyof NeckPose, string>
 
-export function NeckField({ value, onChange }: { value: NeckPose; onChange: (value: NeckPose) => void }) {
+export function NeckField({
+  value,
+  onChange,
+  onFinish,
+}: {
+  value: NeckPose
+  onChange: (value: NeckPose, continuation?: boolean) => void
+  onFinish: () => void
+}) {
   const { t } = useI18n()
   return (
     <div className="scene-studio-pose-card">
@@ -296,16 +338,19 @@ export function NeckField({ value, onChange }: { value: NeckPose; onChange: (val
         const label = t(neckLabels[axis])
         const [min, max] = poseLimits[axis].map(degrees)
         const valueInDegrees = degrees(value[axis])
-        const edit = (next: number) => onChange({ ...value, [axis]: radians(next) })
+        const edit = (next: number, continuation?: boolean) =>
+          onChange({ ...value, [axis]: radians(next) }, continuation)
         return (
-          <div className="scene-studio-neck-axis" key={axis}>
+          <div className="scene-studio-neck-axis" data-inspector-value key={axis}>
             <PoseNumber
               label={label}
               value={valueInDegrees}
+              rawValue={value[axis]}
               min={min}
               max={max}
               onChange={edit}
-              onRollback={() => onChange(value)}
+              onRollback={(raw) => onChange({ ...value, [axis]: raw }, true)}
+              onFinish={onFinish}
             />
             <input
               type="range"

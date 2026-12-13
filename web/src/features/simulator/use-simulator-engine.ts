@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 
 import { useI18n } from '@/app/i18n-provider'
 import { type OperationState } from '@/features/operations/operation-state'
-import type { ScenePreviewFrame } from '@/features/scene-studio/model'
+import type { ScenePreviewFrame } from '@/domain/scene/timeline'
 import { useLogBuffer } from '@/hooks/use-log-buffer'
 import { toAppError } from '@/lib/errors/app-error'
 import {

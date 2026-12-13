@@ -6,14 +6,19 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
+  type CSSProperties,
   type FocusEvent,
   type MouseEvent,
   type PointerEvent,
 } from 'react'
 
 import { useI18n } from '@/app/i18n-provider'
-import { type Draft, type Track, type Values } from './model'
+import type { Draft, Track, Values } from '@/domain/scene/model'
+import type { KeySelection, Selection } from '@/domain/scene/scene-commands'
+import type { IndexedTimeline } from '@/domain/scene/timeline'
 import { keyTimeAtPointer, nearestKeyTime, snapKeyTime } from './timeline-geometry'
+import type { ScenePlayback } from './use-scene-playback'
 
 export const tracks = ['expression', 'hands', 'neck', 'effect'] as const satisfies readonly Track[]
 export const trackLabels: Record<Track, string> = {
@@ -23,13 +28,13 @@ export const trackLabels: Record<Track, string> = {
   effect: 'エフェクト',
 }
 
-export type KeySelection = { kind: 'key'; track: Track; atMs: number } | { kind: 'group'; atMs: number }
-export type Selection = KeySelection | { kind: 'track'; track: Track }
+export type { KeySelection, Selection } from '@/domain/scene/scene-commands'
 
 type TimelineProps = {
   draft: Draft
   cursor: number
-  playbackPosition?: number
+  playback: ScenePlayback
+  timeline: IndexedTimeline
   zoom: number
   selection: Selection
   values: Partial<Values>
@@ -44,6 +49,7 @@ type MarkerLaneProps = {
   track?: Track
   times: readonly number[]
   cueTimes?: readonly number[]
+  valueLabels?: ReadonlyMap<number, string>
   selectedTime?: number
   durationMs: number
   snapStep: number
@@ -73,6 +79,7 @@ const MarkerLane = memo(function MarkerLane({
   track,
   times,
   cueTimes,
+  valueLabels,
   selectedTime,
   durationMs,
   snapStep,
@@ -101,6 +108,7 @@ const MarkerLane = memo(function MarkerLane({
             className={`scene-studio-marker ${track ? 'scene-studio-key-marker' : 'scene-studio-group-marker'}`}
             type="button"
             aria-label={label}
+            title={valueLabels ? [label, valueLabels.get(time)].join(' · ') : label}
             aria-pressed={selectedTime === time}
             data-track={track}
             data-at-ms={time}
@@ -108,7 +116,7 @@ const MarkerLane = memo(function MarkerLane({
           />
         )
       }),
-    [times, track, selectedTime, durationMs, t]
+    [times, track, selectedTime, durationMs, t, valueLabels]
   )
 
   function selectionAt(atMs: number): KeySelection {
@@ -273,6 +281,15 @@ const MarkerLane = memo(function MarkerLane({
         }}
       >
         {buttons}
+        {track && selectedTime !== undefined && !target && (
+          <span
+            className="scene-studio-marker-caption"
+            style={{ '--scene-key-position': position(selectedTime, durationMs) } as CSSProperties}
+            aria-hidden="true"
+          >
+            {selectedTime} ms · {valueLabels?.get(selectedTime)}
+          </span>
+        )}
         {target && (
           <span className="scene-studio-drag-target" data-occupied={target.occupied} aria-hidden="true">
             <span className="scene-studio-drag-line" style={{ left: position(target.atMs, durationMs) }} />
@@ -289,10 +306,50 @@ const MarkerLane = memo(function MarkerLane({
   )
 })
 
+function PlaybackHead({
+  playback,
+  durationMs,
+  onPosition,
+}: {
+  playback: ScenePlayback
+  durationMs: number
+  onPosition: (positionMs: number) => void
+}) {
+  const current = useSyncExternalStore(playback.subscribe, () => {
+    const { positionMs, playing } = playback.getSnapshot()
+    return playing ? positionMs : null
+  })
+  useEffect(() => {
+    if (current !== null) onPosition(current)
+  }, [current, onPosition])
+  if (current === null) return null
+  return (
+    <span
+      className="scene-studio-playhead scene-studio-playback-head"
+      style={{ left: position(current, durationMs) }}
+    />
+  )
+}
+
+function TrackValue({
+  playback,
+  timeline,
+  track,
+  values,
+  describeValue,
+}: Pick<TimelineProps, 'playback' | 'timeline' | 'values' | 'describeValue'> & { track: Track }) {
+  const value = useSyncExternalStore(playback.subscribe, () => {
+    const { positionMs, playing } = playback.getSnapshot()
+    return playing && positionMs !== null ? timeline.at(positionMs).values[track] : values[track]
+  })
+  return <small>{describeValue(track, { [track]: value })}</small>
+}
+
 export function SceneTimeline({
   draft,
   cursor,
-  playbackPosition,
+  playback,
+  timeline,
   zoom,
   selection,
   values,
@@ -308,7 +365,7 @@ export function SceneTimeline({
   const rulerInset = useRef<HTMLDivElement>(null)
   const capturedPointers = useRef(new Set<number>())
   const restoreCursor = useRef(false)
-  const playing = playbackPosition !== undefined
+  const playing = useSyncExternalStore(playback.subscribe, () => playback.getSnapshot().playing)
   const previous = useRef({ cursor, zoom, selection, durationMs: draft.durationMs, playing })
   const [capturing, setCapturing] = useState(false)
   const [blocked, setBlocked] = useState<{ atMs: number; draft: Draft; selection: Selection } | null>(null)
@@ -322,6 +379,20 @@ export function SceneTimeline({
     }
     return { group, keys }
   }, [draft.cues])
+  const valueLabels = useMemo(() => {
+    const labels = {
+      expression: new Map<number, string>(),
+      hands: new Map<number, string>(),
+      neck: new Map<number, string>(),
+      effect: new Map<number, string>(),
+    }
+    for (const cue of draft.cues) {
+      for (const track of tracks) {
+        if (cue[track] !== undefined) labels[track].set(cue.atMs, describeValue(track, cue))
+      }
+    }
+    return labels
+  }, [draft.cues, describeValue])
   const gridLines = useMemo(
     () =>
       ticks.map((time) => (
@@ -371,12 +442,13 @@ export function SceneTimeline({
     if (!hasCapture || playing) restoreCursor.current = false
   }, [capturing, cursor, draft.durationMs, playing, reveal, selection, zoom])
 
-  useEffect(() => {
-    const panel = scroll.current?.closest('.scene-studio-panel')
-    if (playbackPosition !== undefined && !capturedPointers.current.size && !panel?.contains(document.activeElement)) {
-      reveal(playbackPosition)
-    }
-  }, [playbackPosition, reveal])
+  const revealPlayback = useCallback(
+    (positionMs: number) => {
+      const panel = scroll.current?.closest('.scene-studio-panel')
+      if (!capturedPointers.current.size && !panel?.contains(document.activeElement)) reveal(positionMs)
+    },
+    [reveal]
+  )
 
   function revealFocusedMarker(event: FocusEvent<HTMLDivElement>) {
     const time = event.target.dataset.atMs
@@ -444,12 +516,19 @@ export function SceneTimeline({
                 onClick={() => onSelect({ kind: 'track', track })}
               >
                 <span>{t(trackLabels[track])}</span>
-                <small>{describeValue(track, values)}</small>
+                <TrackValue
+                  playback={playback}
+                  timeline={timeline}
+                  track={track}
+                  values={values}
+                  describeValue={describeValue}
+                />
               </button>
               <MarkerLane
                 track={track}
                 times={cueTimes.keys[track]}
                 cueTimes={cueTimes.group}
+                valueLabels={valueLabels[track]}
                 onAdd={onAdd}
                 selectedTime={selection.kind === 'key' && selection.track === track ? selection.atMs : undefined}
                 durationMs={draft.durationMs}
@@ -466,12 +545,7 @@ export function SceneTimeline({
             <div className="scene-studio-lane-inset">
               {gridLines}
               <span className="scene-studio-playhead" style={{ left: position(cursor, draft.durationMs) }} />
-              {playbackPosition !== undefined && (
-                <span
-                  className="scene-studio-playhead scene-studio-playback-head"
-                  style={{ left: position(playbackPosition, draft.durationMs) }}
-                />
-              )}
+              <PlaybackHead playback={playback} durationMs={draft.durationMs} onPosition={revealPlayback} />
             </div>
           </div>
         </div>

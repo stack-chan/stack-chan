@@ -4,10 +4,13 @@ import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useI18n } from '@/app/i18n-provider'
 import { SimulatorViewport } from '@/components/stackchan/simulator-surface'
 import { Button } from '@/components/ui/button'
+import { previewMod } from '@/domain/scene/compiler'
+import type { Draft } from '@/domain/scene/model'
+import type { ScenePreviewFrame } from '@/domain/scene/timeline'
 import { useSimulatorEngine } from '@/features/simulator/use-simulator-engine'
 import { buildJavaScriptMod } from '@/services/mod-builder/mod-build-service'
 
-import { previewMod, type Draft, type ScenePreviewFrame } from './model'
+import type { ScenePlayback } from './use-scene-playback'
 
 type Archive = { name: string; bytes: Uint8Array }
 type PreviewPhase = 'idle' | 'building' | 'loading' | 'playing' | 'finished' | 'error'
@@ -23,6 +26,7 @@ type PreviewRun = {
   finished: boolean
   installed: boolean
   playing: boolean
+  awaitingPrepareCommit: boolean
 }
 
 const startTimeoutMs = 30_000
@@ -37,14 +41,14 @@ function stopRun(run: PreviewRun) {
 export const ScenePreview = memo(function ScenePreview({
   draft,
   cursor,
-  onPosition,
-  onPlaying,
+  playback,
+  onPreparePlay,
   disabled,
 }: {
   draft: Draft
   cursor: { frame: ScenePreviewFrame; positionMs: number }
-  onPosition: (ms: number | null) => void
-  onPlaying: (active: boolean) => void
+  playback: ScenePlayback
+  onPreparePlay?: () => Draft | null
   disabled: boolean
 }) {
   const { t } = useI18n()
@@ -70,8 +74,7 @@ export const ScenePreview = memo(function ScenePreview({
     setLoadedArchive(undefined)
     setPhase('idle')
     setError('')
-    onPosition(null)
-    onPlaying(false)
+    playback.report(null, false)
   }
 
   const fail = (run: PreviewRun, cause: unknown) => {
@@ -86,8 +89,7 @@ export const ScenePreview = memo(function ScenePreview({
     if (run.finished) {
       clearTimeout(run.timer)
       setPhase('finished')
-      onPosition(run.draft.durationMs)
-      onPlaying(false)
+      playback.report(run.draft.durationMs, false)
       return
     }
     if (run.playing) return
@@ -98,7 +100,7 @@ export const ScenePreview = memo(function ScenePreview({
       run.draft.durationMs + finishGraceMs
     )
     setPhase('playing')
-    onPlaying(true)
+    playback.report(0, true)
   }
 
   const simulator = useSimulatorEngine({
@@ -155,17 +157,23 @@ export const ScenePreview = memo(function ScenePreview({
       setScrubError('')
     }
     const run = active.current
+    // The play button may apply pending edits before starting. Accept that one commit
+    // even when it only normalizes a time field and leaves the draft unchanged.
+    if (run?.awaitingPrepareCommit && run.draft === draft) {
+      run.awaitingPrepareCommit = false
+      return
+    }
     if (previous.draft !== draft && (run || phase === 'error')) {
       reset(run?.finished && run.installed)
     } else if (previous.cursor !== cursor && run) {
       if (run.finished && run.installed) {
         setPhase('idle')
-        onPosition(null)
+        playback.report(null, false)
       } else {
         reset()
       }
     }
-  }, [cursor, draft])
+  }, [cursor, draft, phase])
 
   useLayoutEffect(() => {
     const run = active.current
@@ -188,12 +196,12 @@ export const ScenePreview = memo(function ScenePreview({
     let frame = 0
     const tick = (now: number) => {
       if (active.current !== run || run.finished) return
-      onPosition(Math.floor(Math.min(run.draft.durationMs, Math.max(0, now - startedAt))))
+      playback.report(Math.floor(Math.min(run.draft.durationMs, Math.max(0, now - startedAt))), true)
       frame = requestAnimationFrame(tick)
     }
     frame = requestAnimationFrame(tick)
     return () => cancelAnimationFrame(frame)
-  }, [phase, onPosition])
+  }, [phase, playback])
 
   useEffect(() => {
     return () => {
@@ -203,21 +211,24 @@ export const ScenePreview = memo(function ScenePreview({
   }, [])
 
   async function play() {
+    const preparedDraft = onPreparePlay ? onPreparePlay() : draft
+    if (!preparedDraft) return
     if (active.current) stopRun(active.current)
     setLoadedArchive(undefined)
     setError('')
     setScrubError('')
-    onPosition(0)
+    playback.report(null, false)
     const token = `run-${++nextPreviewToken}`
     const name = `scene-studio-${token}`
     const run: PreviewRun = {
-      draft,
+      draft: preparedDraft,
       token,
       archiveName: `${name}.xsa`,
       abort: new AbortController(),
       finished: false,
       installed: false,
       playing: false,
+      awaitingPrepareCommit: onPreparePlay !== undefined,
     }
     active.current = run
     setPhase('building')
@@ -225,7 +236,7 @@ export const ScenePreview = memo(function ScenePreview({
     try {
       const result = await buildJavaScriptMod({
         name,
-        source: previewMod(draft, token),
+        source: previewMod(run.draft, token),
         signal: run.abort.signal,
       })
       if (active.current !== run) return

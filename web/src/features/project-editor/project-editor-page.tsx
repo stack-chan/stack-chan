@@ -6,7 +6,6 @@ import {
   FolderOpen,
   ImagePlus,
   MoreHorizontal,
-  Pencil,
   ShieldAlert,
   Trash2,
 } from 'lucide-react'
@@ -29,7 +28,6 @@ import {
 } from '@/components/ui/alert-dialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import {
   DropdownMenu,
@@ -50,9 +48,9 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { BlocklyWorkspace } from '@/features/project-editor/blockly-workspace'
 import { ProjectAssetsPanel } from '@/features/project-editor/project-assets-panel'
 import { ProjectSimulatorDialog } from '@/features/project-editor/project-simulator-dialog'
+import { SceneLibrary } from '@/features/project-editor/scene-library'
 import { useProjectEditor } from '@/features/project-editor/use-project-editor'
 import { DEVICE_PROFILES } from '@/editor/capabilities.mjs'
-import { flattenWorkspace } from '@/editor/project-validator.mjs'
 
 function ProjectNameField({ value, onCommit }: { value: string; onCommit: (value: string) => void }) {
   const { t } = useI18n()
@@ -82,12 +80,16 @@ function ProjectNameField({ value, onCommit }: { value: string; onCommit: (value
 function SceneTransferNotice({ notice }: { notice: ReturnType<typeof useProjectEditor>['sceneNotice'] }) {
   const { t } = useI18n()
   if (!notice || notice.status === 'received') return null
-  const message =
-    notice.status === 'receive-error'
-      ? 'シーンを受け取れませんでした'
-      : notice.status === 'save-error'
-        ? 'シーンを保存できませんでした。ページを再読み込みすると再試行できます。'
-        : 'シーンを開けませんでした'
+  const storageUnavailable = 'storageUnavailable' in notice && notice.storageUnavailable
+  const messages = {
+    'receive-error': 'シーンを受け取れませんでした',
+    'save-error': storageUnavailable
+      ? 'ブラウザーの永続ストレージを使えないため、シーンを保存できません。シーンスタジオに戻って書き出してください。'
+      : 'シーンを保存できませんでした。ページを再読み込みすると再試行できます。',
+    'edit-error': storageUnavailable
+      ? 'ブラウザーの永続ストレージを使えないため、シーンスタジオにプロジェクトを渡せません。'
+      : 'シーンを開けませんでした',
+  } as const
   const conflictMessages = {
     'duplicate-name': '同じ名前のシーンがあります。名前を変更してください。',
     'project-mismatch': '編集元のプロジェクトを開いてから再試行してください。',
@@ -99,7 +101,7 @@ function SceneTransferNotice({ notice }: { notice: ReturnType<typeof useProjectE
   const detail = notice.status === 'receive-error' && notice.code ? t(conflictMessages[notice.code]) : notice.detail
   return (
     <div className="grid gap-1 rounded-lg border border-destructive p-3 text-sm" role="alert">
-      <p>{t(message)}</p>
+      <p>{t(messages[notice.status])}</p>
       {detail && <p className="break-words text-muted-foreground">{detail}</p>}
       {notice.status !== 'edit-error' && (
         <a className="w-fit underline underline-offset-4" href="../scene-studio/?scene=retry">
@@ -107,6 +109,55 @@ function SceneTransferNotice({ notice }: { notice: ReturnType<typeof useProjectE
         </a>
       )}
     </div>
+  )
+}
+
+function ProjectSaveConflict({ editor }: { editor: ReturnType<typeof useProjectEditor> }) {
+  const { t } = useI18n()
+  if (!editor.saveConflict) return null
+  const pending = editor.conflictRecoveryPending
+  return (
+    <section
+      className="grid min-w-0 gap-2 rounded-lg border border-destructive bg-card p-3 text-sm"
+      aria-busy={pending}
+    >
+      <p className="font-medium" role="alert">
+        {t('別のタブで変更が保存されました。このタブの変更はまだ保存されていません。')}
+      </p>
+      <div className="flex flex-wrap items-center gap-2">
+        <Button disabled={pending} onClick={() => void editor.saveProjectCopy()}>
+          {t('このタブの変更をコピーとして保存')}
+        </Button>
+        <Button disabled={pending} variant="destructive" onClick={() => void editor.reloadLatestProject()}>
+          {t('変更を破棄して最新を読み込む')}
+        </Button>
+      </div>
+      {editor.conflictRecoveryError && <p role="alert">{editor.conflictRecoveryError}</p>}
+      {editor.conflictExportProjects.length > 0 && (
+        <>
+          <p>
+            {t(
+              'プロジェクトの保存枠に空きがありません。このタブの変更をファイルに書き出してから、最新を読み込めます。'
+            )}
+          </p>
+          <ul className="flex min-w-0 flex-wrap gap-2">
+            {editor.conflictExportProjects.map(({ id, name }) => (
+              <li key={id} className="min-w-0 max-w-full">
+                <Button
+                  className="h-auto min-h-8 max-w-full whitespace-normal [overflow-wrap:anywhere]"
+                  disabled={pending}
+                  variant="outline"
+                  onClick={() => editor.exportConflictProject(id)}
+                >
+                  <Download aria-hidden="true" />
+                  {t('「{name}」の変更を書き出す', { name })}
+                </Button>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </section>
   )
 }
 
@@ -133,12 +184,6 @@ export function ProjectEditorPage() {
   }
 
   const project = editor.project
-  const connectedSceneIds = new Set(
-    flattenWorkspace(editor.snapshot?.workspace)
-      .filter((block) => block.type === 'stackchan_play_named_scene' && block.parentId)
-      .map((block) => block.fields.SCENE_ID)
-  )
-  const allScenesConnected = project.scenes?.every((scene) => connectedSceneIds.has(scene.id))
   return (
     <>
       <div className="page-container grid max-w-none! min-w-0 gap-4">
@@ -251,43 +296,16 @@ export function ProjectEditorPage() {
         </section>
 
         <SceneTransferNotice notice={editor.sceneNotice} />
-        {!!project.scenes?.length && (
-          <Card size="sm">
-            <CardHeader>
-              <CardTitle className="flex flex-wrap items-baseline gap-x-3">
-                <h2>{t('シーン')}</h2>
-                {editor.sceneNotice?.status === 'received' && (
-                  <span className="text-xs font-normal text-muted-foreground" role="status">
-                    {t('シーンを受け取りました')}
-                  </span>
-                )}
-              </CardTitle>
-              <CardDescription>
-                {allScenesConnected
-                  ? t('「ビルド」のあと「シミュレーターで実行」で再生を確認できます。')
-                  : t('「シーン」から再生ブロックを追加し、イベントにつないでください。')}
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
-              <ul className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-                {project.scenes.map((scene) => (
-                  <li key={scene.id} className="flex min-w-0 items-center justify-between gap-3 rounded-lg border p-2">
-                    <span className="min-w-0 [overflow-wrap:anywhere] font-medium">{scene.name}</span>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      aria-label={t('{name}をシーンスタジオで編集', { name: scene.name })}
-                      onClick={() => void editor.editScene(scene.id)}
-                    >
-                      <Pencil />
-                      {t('シーンを編集')}
-                    </Button>
-                  </li>
-                ))}
-              </ul>
-            </CardContent>
-          </Card>
-        )}
+        <ProjectSaveConflict editor={editor} />
+        <SceneLibrary
+          scenes={project.scenes ?? []}
+          sceneUses={editor.snapshot?.sceneUses}
+          received={editor.sceneNotice?.status === 'received'}
+          onCreate={() => void editor.createScene()}
+          onEdit={(sceneId) => void editor.editScene(sceneId)}
+          onAddBlock={editor.insertSceneBlock}
+          onFocusBlock={editor.focusSceneBlock}
+        />
         <div className="grid min-w-0 min-h-[calc(100dvh-12rem)] gap-4 xl:grid-cols-[minmax(0,1fr)_24rem]">
           <BlocklyWorkspace
             initialWorkspace={project.workspace}

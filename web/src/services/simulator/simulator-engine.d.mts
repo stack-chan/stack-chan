@@ -1,4 +1,4 @@
-import type { ScenePreviewFrame } from '../../features/scene-studio/model.js'
+import type { ScenePreviewFrame } from '../../domain/scene/timeline.js'
 
 export type SimulatorGesture = 'shake' | 'head-tap' | 'head-pet'
 

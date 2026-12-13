@@ -281,12 +281,16 @@ class UsbAudioBridge implements UsbAudioBridgeControl {
     if (!turn) return
     session.turn = undefined
     const ownsMic = turn.streamId !== undefined && turn.streamId === this.#microphoneSession.streamId
-    if (ownsMic && !this.#microphoneStarted) this.#stopMicrophone(false)
     if (action === 'finish') {
       if (ownsMic && this.#microphonePending.byteLength) {
         this.#acceptMicrophoneBytes(new Uint8Array(MICROPHONE_FRAME_BYTES - this.#microphonePending.byteLength))
       }
       if (!ownsMic || !this.#microphoneStarted) action = 'cancel'
+    }
+    if (ownsMic) {
+      // Detach capture immediately. A later MIC_STOP still gets its idempotent ACK.
+      const streamId = this.#microphoneSession.forceStop()
+      this.#finishMicrophoneStop(streamId, false, action === 'finish')
     }
     const end = pttEvent(action, turn.id)
     if (this.sendEvent(end) === 'overflow') session.pendingEnd = end
@@ -726,7 +730,7 @@ class UsbAudioBridge implements UsbAudioBridgeControl {
     this.#finishMicrophoneStop(streamId, notify)
   }
 
-  #finishMicrophoneStop(streamId: number, notify: boolean): void {
+  #finishMicrophoneStop(streamId: number, notify: boolean, preserveQueuedAudio = false): void {
     const microphone = this.#microphone
     this.#microphone = undefined
     this.#microphoneStarted = false
@@ -734,7 +738,7 @@ class UsbAudioBridge implements UsbAudioBridgeControl {
       microphone?.close()
     } catch {}
     this.#microphonePending = new Uint8Array(0)
-    if (streamId) this.#txQueue.dropMicrophoneFrames(streamId)
+    if (streamId && !preserveQueuedAudio) this.#txQueue.dropMicrophoneFrames(streamId)
     if (notify && streamId) {
       this.#sendControl(StackChanControl.MIC_STOPPED, STACKCHAN_MICROPHONE_SAMPLE_RATE, undefined, streamId)
     }

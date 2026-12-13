@@ -201,14 +201,20 @@ function testHeadPtt(): void {
   equal(legacy.serial.writes.length, 1, 'PTT must be opt-in')
   legacy.bridge.close()
 
+  let afterRelease: () => void
+  let closed = false
+
   const { bridge, serial } = startWithFakeSerial({
     headPtt: true,
     createMicrophoneInput: (options) => ({
       start() {
         options.onStarted.call(this)
         options.onReadable.call(this, Uint8Array.of(17, 23))
+        afterRelease = () => options.onReadable.call(this, new Uint8Array(640))
       },
-      close() {},
+      close() {
+        closed = true
+      },
     }),
   })
   let ticks = Time.ticks + 1
@@ -248,6 +254,19 @@ function testHeadPtt(): void {
   const release = ++ticks
   bridge.ptt('finish', release)
   bridge.ptt('finish', release)
+  assert(closed, 'release stops capture while USB is full')
+  for (let i = 0; i < 32; i++) afterRelease()
+  serial.enqueue(
+    encodeStackChanFrame({
+      type: StackChanFrameType.CONTROL,
+      flags: StackChanControl.MIC_STOP,
+      streamId: 3,
+      sequence: 2,
+      sampleRate: 16000,
+      payload: new Uint8Array(0),
+    }),
+  )
+  serial.notifyReadable()
   serial.outputFull = false
   serial.notifyWritable()
   const tail = decodeStackChanFrame(serial.writes[5])
@@ -257,30 +276,31 @@ function testHeadPtt(): void {
   equal(tail.payload[2], 0, 'padding is silent')
   equal(event(6).type, 'ptt.finish', 'release commits')
   equal(event(6).turnId, first.turnId, 'finish matches start')
+  equal(decodeStackChanFrame(serial.writes[7]).flags, StackChanControl.MIC_STOPPED, 'late stop is acknowledged')
   bridge.ptt('start', ++ticks)
   bridge.ptt('finish', release)
   bridge.ptt('cancel', ++ticks)
   bridge.ptt('finish', ++ticks)
-  equal(event(7).turnId, `${first.turnId.slice(0, -1)}2`, 'rapid press has a new id')
-  equal(event(8).type, 'ptt.cancel', 'slide cancels')
-  equal(event(8).turnId, event(7).turnId, 'cancel matches second turn')
-  equal(serial.writes.length, 9, 'duplicates and stale releases have no effect')
+  equal(event(8).turnId, `${first.turnId.slice(0, -1)}2`, 'rapid press has a new id')
+  equal(event(9).type, 'ptt.cancel', 'slide cancels')
+  equal(event(9).turnId, event(8).turnId, 'cancel matches second turn')
+  equal(serial.writes.length, 10, 'duplicates and stale releases have no effect')
   bridge.ptt('start', ++ticks)
   serial.enqueue(hello(capabilities))
   serial.notifyReadable()
   bridge.ptt('finish', ++ticks)
-  equal(serial.writes.length, 11, 'a new HELLO invalidates a held turn')
+  equal(serial.writes.length, 12, 'a new HELLO invalidates a held turn')
   serial.enqueue(micStart)
   serial.notifyReadable()
   ticks = Time.ticks + 20
   bridge.ptt('start', ++ticks)
   bridge.ptt('cancel', release)
   bridge.ptt('finish', ++ticks)
-  equal(event(13).type, 'ptt.cancel', 'a turn without its own mic cannot commit unrelated audio')
+  equal(event(14).type, 'ptt.cancel', 'a turn without its own mic cannot commit unrelated audio')
   bridge.ptt('start', ++ticks)
   serial.notifyError()
   bridge.ptt('finish', ++ticks)
-  equal(serial.writes.length, 15, 'disconnect invalidates a held turn')
+  equal(serial.writes.length, 16, 'disconnect invalidates a held turn')
   bridge.close()
 }
 

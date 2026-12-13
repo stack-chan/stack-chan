@@ -37,8 +37,7 @@ AndroidはLLM応答開始時のtool catalogをsnapshotし、function callへそ�
 このfieldを送らない旧Androidとはfunction tool非互換である。
 承認session、tool provider、会話状態ハンドラ、状態表示はactivationごとに作成し、`deactivate()`で破棄する。
 `flash:android-usb-audio`は書き込み後にserial monitorを起動せず、CDCポートをAndroid向けに解放する。
-ビルドコマンドは、通常版と診断版のmanifestを切り替えた場合に同じtargetの生成物を自動消去してから再構築する。
-これにより、直前に使ったmanifestの音量や診断capabilityが残らない。
+通常版・診断版・頭部タッチ専用版を切り替えるときは、以前の設定が残らないように、ビルド前に `npm run clean` を実行するか、構成ごとに別の作業ツリーを使う。
 
 生成物はリポジトリ内の`dist/bin/esp32/m5stackchan_cores3/release/stack-chan-host`へ出力される。
 
@@ -46,9 +45,10 @@ AndroidはLLM応答開始時のtool catalogをsnapshotし、function callへそ�
 
 通常の M5StackChan CoreS3 用 Host と `dock_bridge` MOD を両方更新する。
 MOD が USB 音声と頭部タッチを有効にする。Host が明示的に `headPtt: false` を指定している場合は無効のままとなる。
-MOD を使わない専用構成では、`firmware/` で次のコマンドを実行する。ビルド後に CoreS3 を USB 接続し、2 行目で頭部タッチ対応版を書き込む。
+MOD を使わない専用構成では、`firmware/` で次のコマンドを実行する。ビルド後に CoreS3 を USB 接続し、最後のコマンドで頭部タッチ対応版を書き込む。
 
 ```sh
+npm run clean
 npm run build:android-usb-audio-ptt
 npm run deploy -- m5stackchan_cores3 --mode=release --manifest host/app/manifest_android_usb_audio_ptt.json
 ```

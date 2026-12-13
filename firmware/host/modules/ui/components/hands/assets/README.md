@@ -63,3 +63,5 @@ python host/modules/ui/components/hands/tools/build-static-atlas.py \
 ```
 
 The source generation prompt is recorded in `generation-prompt.md`.
+
+After building the static atlas, run `node host/modules/ui/components/hands/tools/build-side-open-atlas.mjs` from `firmware/`. This creates the foreshortened palms used for clapping from the open-hand cells.

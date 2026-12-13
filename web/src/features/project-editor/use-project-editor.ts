@@ -6,8 +6,19 @@ import {
   type BlocklyWorkspaceController,
   type BlocklyWorkspaceSnapshot,
 } from '@/features/project-editor/blockly-workspace'
-import { type ProjectAnalysis, type ProjectAsset, type VisualProject } from '@/features/project-editor/project-types'
+import {
+  type ProjectAnalysis,
+  type ProjectAsset,
+  type VisualProject,
+} from '@/features/project-editor/project-types'
 import { createProjectAutosave } from '@/features/project-editor/project-autosave'
+import {
+  applySend,
+  clearTransfer,
+  SceneTransferError,
+  stageEdit,
+  validateScenes,
+} from '@/features/scene-studio/scene-transfer'
 import { useLogBuffer } from '@/hooks/use-log-buffer'
 import { toAppError } from '@/lib/errors/app-error'
 import { buildVisualProjectMod, type ModBuildResult } from '@/services/mod-builder/mod-build-service'
@@ -64,6 +75,12 @@ type RecoveryRecord = {
   raw: string
 }
 
+type ProjectState = { currentProject: VisualProject; projects: VisualProject[] }
+type SceneNotice =
+  | { status: 'received' }
+  | { status: 'receive-error'; detail?: string; code?: SceneTransferError['code'] }
+  | { status: 'save-error' | 'edit-error'; detail?: string }
+
 type AssetEditSession = {
   pendingWrites: Map<string, symbol>
   faceSelectionRevision: number
@@ -105,6 +122,43 @@ function projectFieldChanged(current: unknown, next: unknown) {
   return JSON.stringify(current) !== JSON.stringify(next)
 }
 
+function sceneStarterWorkspace(sceneId: string) {
+  return {
+    blocks: {
+      languageVersion: 0,
+      blocks: [
+        {
+          type: 'stackchan_on_start',
+          id: 'scene-starter-on-start',
+          x: 24,
+          y: 24,
+          inputs: {
+            DO: {
+              block: {
+                type: 'stackchan_play_named_scene',
+                id: 'scene-starter-play',
+                fields: { SCENE_ID: sceneId },
+              },
+            },
+          },
+        },
+      ],
+    },
+  }
+}
+
+function validateProjectScenes(project: VisualProject) {
+  if (project.scenes !== undefined) validateScenes(project.scenes)
+}
+
+function keepSavedSceneProject(imported: VisualProject, library: VisualProject[]) {
+  const existing = library.find(({ id }) => id === imported.id)
+  if (existing && (existing.scenes?.length || imported.scenes?.length) && projectFieldChanged(existing, imported)) {
+    return makeVisualProject({ ...imported, id: undefined })
+  }
+  return imported
+}
+
 export function useProjectEditor() {
   const { locale, t } = useI18n()
   const storageRef = useRef(createProjectStorage())
@@ -131,17 +185,20 @@ export function useProjectEditor() {
   })
   const [archive, setArchive] = useState<Uint8Array | null>(null)
   const [recovery, setRecovery] = useState<RecoveryRecord | null>(null)
+  const [sceneNotice, setSceneNotice] = useState<SceneNotice | null>(null)
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null)
   const [simulatorOpen, setSimulatorOpen] = useState(false)
   const { entries: logs, append: appendLog, clear: clearLogs } = useLogBuffer()
+  const saveProjectState = useCallback(async (state: ProjectState) => {
+    validateProjectScenes(state.currentProject)
+    await storageRef.current.saveState(state)
+    if (storageRef.current.kind === 'memory') {
+      localStorage.setItem(PROJECT_STORAGE_KEY, serializeVisualProject(state.currentProject))
+    }
+  }, [])
   const [autosave] = useState(() =>
     createProjectAutosave(
-      async (state: { currentProject: VisualProject; projects: VisualProject[] }) => {
-        if (storageRef.current.kind === 'memory') {
-          localStorage.setItem(PROJECT_STORAGE_KEY, serializeVisualProject(state.currentProject))
-        }
-        await storageRef.current.saveState(state)
-      },
+      saveProjectState,
       (error) => appendLog(`プロジェクトを自動保存できませんでした: ${String(error)}`, 'error', 'system')
     )
   )
@@ -227,14 +284,21 @@ export function useProjectEditor() {
   useEffect(() => {
     let active = true
     const load = async () => {
+      const url = new URL(location.href)
+      const receivingScene = url.searchParams.get('scene') === 'send'
       let current: VisualProject | null = null
       let library: VisualProject[] = []
       let recoveryRecord: RecoveryRecord | null = null
+      let restoreError: unknown
+      let persistLoadedProject = false
       try {
         const stored = await storageRef.current.loadState()
-        current = (stored?.currentProject as VisualProject | undefined) ?? null
+        const saved = (stored?.currentProject as VisualProject | undefined) ?? null
+        if (saved) validateProjectScenes(saved)
+        current = saved
         library = (stored?.projects as VisualProject[] | undefined) ?? []
       } catch (error) {
+        restoreError = error
         appendLog(`保存したプロジェクトを復元できませんでした: ${String(error)}`, 'error', 'system')
       }
       try {
@@ -245,17 +309,31 @@ export function useProjectEditor() {
       if (!current) {
         try {
           const legacy = localStorage.getItem(PROJECT_STORAGE_KEY)
-          if (legacy) current = parseVisualProject(legacy) as VisualProject
+          if (legacy) {
+            const saved = parseVisualProject(legacy) as VisualProject
+            validateProjectScenes(saved)
+            current = saved
+          }
         } catch (error) {
+          restoreError ??= error
           appendLog(`旧形式の保存データを復元できませんでした: ${String(error)}`, 'warning', 'system')
         }
       }
-      current ??= makeVisualProject({ workspace: sampleById('hello').workspace })
+      if (!active) return
+      if (receivingScene && restoreError) {
+        setSceneNotice({ status: 'receive-error', detail: String(restoreError) })
+        return
+      }
 
+      if (current) library = updateProjectLibrary(library, current) as VisualProject[]
       try {
-        const linkedProjectUrl = projectUrlFromSearch(location.search, location.href)
+        const linkedProjectUrl = receivingScene ? null : projectUrlFromSearch(location.search, location.href)
         if (linkedProjectUrl) {
-          current = (await fetchExternalProject(linkedProjectUrl)) as VisualProject
+          const linked = (await fetchExternalProject(linkedProjectUrl)) as VisualProject
+          validateProjectScenes(linked)
+          if (!active) return
+          current = keepSavedSceneProject(linked, library)
+          persistLoadedProject = true
           history.replaceState(null, '', location.pathname)
           appendLog(`Galleryから「${current.name}」を読み込みました`, 'info', 'system')
         }
@@ -263,8 +341,46 @@ export function useProjectEditor() {
         appendLog(`Galleryのプロジェクトを読み込めませんでした: ${String(error)}`, 'error', 'system')
       }
 
+      const fresh = !current
+      current ??= makeVisualProject({ workspace: sampleById('hello').workspace })
+
+      if (receivingScene) {
+        let saving = false
+        try {
+          const applied = applySend(current)
+          const next = makeVisualProject({
+            ...current,
+            scenes: applied.scenes,
+            workspace: fresh && applied.isNew ? sceneStarterWorkspace(applied.scene.id) : current.workspace,
+            updatedAt: new Date().toISOString(),
+          })
+          const nextLibrary = updateProjectLibrary(library, next) as VisualProject[]
+          saving = true
+          await saveProjectState({ currentProject: next, projects: nextLibrary })
+          if (!active) return
+          current = next
+          library = nextLibrary
+          try {
+            clearTransfer(applied.scene)
+            url.searchParams.delete('scene')
+            history.replaceState(history.state, '', url)
+          } catch (error) {
+            appendLog(String(error), 'warning', 'system')
+          }
+          setSceneNotice({ status: 'received' })
+        } catch (error) {
+          if (active) {
+            if (error instanceof SceneTransferError) {
+              setSceneNotice({ status: 'receive-error', code: error.code })
+            } else {
+              setSceneNotice({ status: saving ? 'save-error' : 'receive-error', detail: String(error) })
+            }
+          }
+        }
+      }
+
       try {
-        if (new URLSearchParams(location.search).get('face-asset') === 'staging') {
+        if (!receivingScene && new URLSearchParams(location.search).get('face-asset') === 'staging') {
           const transfer = loadStagedFaceTransfer()
           if (!transfer) throw new Error('顔エディタからの受け渡しデータがありません')
           if (transfer.edit && transfer.edit.projectId !== current.id) {
@@ -275,6 +391,7 @@ export function useProjectEditor() {
             transfer.asset,
             transfer.edit ? { replacePath: transfer.edit.assetPath } : undefined
           )
+          persistLoadedProject = true
           clearStagedFaceTransfer()
           clearFaceEditContext()
           history.replaceState(null, '', location.pathname)
@@ -289,12 +406,13 @@ export function useProjectEditor() {
       setProject(current)
       setProjects(library)
       setRecovery(recoveryRecord)
+      if (persistLoadedProject) autosave.submit({ currentProject: current, projects: library })
     }
     void load()
     return () => {
       active = false
     }
-  }, [appendLog])
+  }, [appendLog, autosave, saveProjectState])
 
   useEffect(
     () => () => {
@@ -332,9 +450,13 @@ export function useProjectEditor() {
   )
 
   const onWorkspaceChange = useCallback(
-    (nextSnapshot: BlocklyWorkspaceSnapshot) => {
+    (nextSnapshot: BlocklyWorkspaceSnapshot, { initial = false } = {}) => {
       const current = projectRef.current
       if (!current) return
+      if (initial) {
+        recalculate(current, nextSnapshot)
+        return
+      }
       const next = {
         ...current,
         workspace: nextSnapshot.workspace,
@@ -380,13 +502,20 @@ export function useProjectEditor() {
 
   const loadProject = useCallback(
     (next: VisualProject) => {
+      try {
+        validateProjectScenes(next)
+      } catch (error) {
+        appendLog(String(error), 'error', 'system')
+        return
+      }
       invalidateBuild()
+      setSceneNotice((notice) => (notice?.status === 'received' ? null : notice))
       assetEditSessionRef.current = createAssetEditSession()
       projectRef.current = next
       persistProject(next)
-      workspaceRef.current?.load(next.workspace)
+      workspaceRef.current?.load(next.workspace, next.scenes ?? [])
     },
-    [invalidateBuild, persistProject]
+    [appendLog, invalidateBuild, persistProject]
   )
 
   const newProject = useCallback(() => {
@@ -407,7 +536,9 @@ export function useProjectEditor() {
           throw new Error(`プロジェクトは${formatByteSize(MAX_PROJECT_JSON_BYTES)}以下にしてください`)
         }
         raw = await file.text()
-        loadProject(parseVisualProject(raw) as VisualProject)
+        const imported = parseVisualProject(raw) as VisualProject
+        validateProjectScenes(imported)
+        loadProject(keepSavedSceneProject(imported, projectsRef.current))
       } catch (error) {
         const recoveryRecord: RecoveryRecord = {
           version: 1,
@@ -428,8 +559,13 @@ export function useProjectEditor() {
   const exportProject = useCallback(() => {
     const current = projectRef.current
     if (!current) return
-    downloadBlob(new Blob([serializeVisualProject(current)], { type: 'application/json' }), projectFileName(current))
-  }, [])
+    try {
+      validateProjectScenes(current)
+      downloadBlob(new Blob([serializeVisualProject(current)], { type: 'application/json' }), projectFileName(current))
+    } catch (error) {
+      appendLog(String(error), 'error', 'system')
+    }
+  }, [appendLog])
 
   const exportRecovery = useCallback(() => {
     if (!recovery) return
@@ -438,6 +574,38 @@ export function useProjectEditor() {
       `stackchan-project-recovery-${recovery.capturedAt.replace(/[:.]/g, '-')}.json`
     )
   }, [recovery])
+
+  const editScene = useCallback(
+    async (sceneId: string) => {
+      const current = projectRef.current
+      const scene = current?.scenes?.find(({ id }) => id === sceneId)
+      if (!current || !scene) return
+      try {
+        await autosave.flush()
+        if (autosave.pending) {
+          setSceneNotice({ status: 'edit-error' })
+          return
+        }
+        const latest = projectRef.current
+        const latestScene = latest?.scenes?.find(({ id }) => id === sceneId)
+        if (latest?.id !== current.id || !latestScene || projectFieldChanged(scene, latestScene)) return
+        if (storageRef.current.kind === 'memory') {
+          const raw = localStorage.getItem(PROJECT_STORAGE_KEY)
+          const saved = raw ? (parseVisualProject(raw) as VisualProject) : null
+          const savedScene = saved?.scenes?.find(({ id }) => id === sceneId)
+          if (saved?.id !== latest.id || projectFieldChanged(latestScene, savedScene)) {
+            setSceneNotice({ status: 'edit-error' })
+            return
+          }
+        }
+        stageEdit(latest.id, latestScene)
+        location.href = '../scene-studio/?scene=edit'
+      } catch (error) {
+        setSceneNotice({ status: 'edit-error', detail: String(error) })
+      }
+    },
+    [autosave]
+  )
 
   const addAssets = useCallback(
     async (files: File[]) => {
@@ -743,6 +911,8 @@ export function useProjectEditor() {
     deviceOperation,
     archive,
     recovery,
+    sceneNotice,
+    editScene,
     logs,
     clearLogs,
     confirmation,
@@ -823,7 +993,7 @@ export function useProjectEditor() {
     loadSample: (sampleId: string) => {
       const sample = sampleById(sampleId)
       if (!sample) return
-      workspaceRef.current?.load(sample.workspace)
+      workspaceRef.current?.load(sample.workspace, projectRef.current?.scenes ?? [])
     },
     clearWorkspace: () => workspaceRef.current?.clear(),
     focusDiagnostic: (blockId?: string | null) => {

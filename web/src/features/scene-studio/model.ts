@@ -325,30 +325,57 @@ export function indexTimeline(draft: Draft) {
   }
 }
 
-function modSource(draft: Draft, token?: string): string {
-  const timeline = timelineFor(draft)
-  const typed = token === undefined
-  // Keep reused atlas frames out of the cue literals to bound repeated bytecode and data.
-  const sprites = new Map<GestureObject, number>()
+type SceneTimeline = ReturnType<typeof timelineFor>
+
+function timelineSource(timeline: SceneTimeline, sprites: Map<GestureObject, number>, spriteName: string): string {
   const cues = timeline.cues.map(({ atMs, frame }) => {
     const fields = Object.entries(frame).map(([key, value]) => {
       if (key === 'object' && frame.object && 'layers' in frame.object) {
         const index = sprites.get(frame.object) ?? sprites.size
         sprites.set(frame.object, index)
-        return `object: spriteFrames[${index}]`
+        return `object: ${spriteName}[${index}]`
       }
       return `${key}: ${JSON.stringify(value)}`
     })
     return `    { atMs: ${atMs}, frame: { ${fields.join(', ')} } }`
   })
-  const typeImport = typed
-    ? `\nimport type { ${sprites.size ? 'SceneObject, ' : ''}Timeline } from 'stackchan/scene'`
-    : ''
-  const spriteSource = sprites.size
-    ? `// Prop animations require the five hand-props-*.png resources and a Host with Scene object layers.
-const spriteFrames${typed ? ': readonly SceneObject[]' : ''} = ${JSON.stringify([...sprites.keys()], null, 2)}
+  return `{
+  durationMs: ${timeline.durationMs},
+  cues: [
+${cues.join(',\n')},
+  ],
+}`
+}
+
+function spriteSource(sprites: Map<GestureObject, number>, name: string, typed = false): string {
+  if (!sprites.size) return ''
+  return `// Prop animations require the five hand-props-*.png resources and a Host with Scene object layers.
+const ${name}${typed ? ': readonly SceneObject[]' : ''} = ${JSON.stringify([...sprites.keys()], null, 2)}
 
 `
+}
+
+export function emitNamedSceneTimelines(timelines: readonly SceneTimeline[]): string {
+  // Share each atlas frame across all referenced scenes in the generated MOD.
+  const sprites = new Map<GestureObject, number>()
+  const name = 'visualSceneSpriteFrames'
+  const entries = timelines.map((timeline) =>
+    timelineSource(timeline, sprites, name)
+      .split('\n')
+      .map((line) => `  ${line}`)
+      .join('\n')
+  )
+  return `${spriteSource(sprites, name)}const visualSceneTimelines = [
+${entries.join(',\n')},
+]`
+}
+
+function modSource(draft: Draft, token?: string): string {
+  const typed = token === undefined
+  const sprites = new Map<GestureObject, number>()
+  const source = timelineSource(timelineFor(draft), sprites, 'spriteFrames')
+  const typeImport = typed
+    ? `\nimport type { ${sprites.size ? 'SceneObject, ' : ''}Timeline } from 'stackchan/scene'`
     : ''
   const typeAnnotation = typed ? ': Timeline' : ''
   const reportError = typed
@@ -361,12 +388,7 @@ const spriteFrames${typed ? ': readonly SceneObject[]' : ''} = ${JSON.stringify(
   const finish = typed ? '' : "\n      trace(prefix + 'finished\\n')"
   return `import { defineMod } from 'mod-kit'${typeImport}
 
-${spriteSource}const timeline${typeAnnotation} = {
-  durationMs: ${timeline.durationMs},
-  cues: [
-${cues.join(',\n')},
-  ],
-}
+${spriteSource(sprites, 'spriteFrames', typed)}const timeline${typeAnnotation} = ${source}
 
 export default defineMod({
   setup(context) {

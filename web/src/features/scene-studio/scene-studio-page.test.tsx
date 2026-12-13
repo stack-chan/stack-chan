@@ -1,11 +1,12 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { I18nProvider } from '@/app/i18n-provider'
 import * as sceneModel from './model'
 import { exportMod, heartSample, moveCue, sample, sceneSample, setKey } from './model'
 import { SceneStudioPage } from './scene-studio-page'
+import { clearTransfer, readSend, stageEdit, stageSend } from './scene-transfer'
 
 vi.mock('./scene-preview', () => ({
   ScenePreview: ({
@@ -30,12 +31,16 @@ vi.mock('./scene-preview', () => ({
   ),
 }))
 
-function openStudio() {
-  const result = render(
+function renderStudio() {
+  return render(
     <I18nProvider>
       <SceneStudioPage />
     </I18nProvider>
   )
+}
+
+function openStudio() {
+  const result = renderStudio()
   return {
     ...result,
     cursor: screen.getByRole('slider', { name: '編集カーソル' }),
@@ -44,7 +49,111 @@ function openStudio() {
   }
 }
 
+beforeEach(() => {
+  window.history.replaceState(null, '', '/scene-studio/')
+  clearTransfer()
+})
+
 describe('Scene Studio', () => {
+  it('sends the named, edited draft with the Blockly handoff query when changes are applied', () => {
+    openStudio()
+    fireEvent.change(screen.getByRole('textbox', { name: 'シーン名' }), { target: { value: ' 読書 ' } })
+    fireEvent.click(screen.getByRole('button', { name: '時刻グループ 2000 ms' }))
+    fireEvent.change(screen.getByRole('spinbutton', { name: '時刻（ms）' }), { target: { value: '2500' } })
+    const send = screen.getByRole('button', { name: 'ブロックエディターに送る' })
+    const form = send.closest('form')!
+    expect(send).toBeDisabled()
+    expect(fireEvent.submit(form)).toBe(false)
+    expect(readSend()).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: '時刻を適用' }))
+    expect(send).toBeEnabled()
+    expect(fireEvent.submit(form)).toBe(true)
+    expect(new URL(form.action).pathname).toBe('/editor/')
+    expect(Array.from(new FormData(form))).toEqual([['scene', 'send']])
+    expect(readSend()).toEqual({ name: '読書', draft: moveCue(sample, 2000, 2500), edit: null })
+  })
+
+  it('preserves the original scene ID and project when updating a received draft', () => {
+    const original = { id: 'scene-reading', name: '元のシーン', draft: moveCue(sample, 2000, 2500) }
+    stageEdit('project-reading', original)
+    window.history.replaceState(null, '', '?scene=edit')
+    const { source } = openStudio()
+    const name = screen.getByRole('textbox', { name: 'シーン名' })
+    expect(name).toHaveValue(original.name)
+    expect(source).toHaveValue(exportMod(original.draft))
+    expect(screen.queryByRole('combobox', { name: 'サンプル' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '新しいシーンとして送る' })).not.toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'ブロックエディターに戻る' })).toHaveAttribute('href', '../editor/')
+
+    fireEvent.change(name, { target: { value: '更新したシーン' } })
+    fireEvent.click(screen.getByRole('button', { name: '表情・2500 ms' }))
+    fireEvent.change(screen.getByRole('combobox', { name: '表情' }), { target: { value: 'HAPPY' } })
+    const form = screen.getByRole('button', { name: 'シーンを更新' }).closest('form')!
+    expect(fireEvent.submit(form)).toBe(true)
+    expect(readSend()).toEqual({
+      name: '更新したシーン',
+      draft: setKey(original.draft, 'expression', 2500, 2500, 'HAPPY'),
+      edit: { projectId: 'project-reading', scene: original },
+    })
+  })
+
+  it('reopens a pending draft and keeps it after a validation or staging failure', () => {
+    const pending = { name: '試し読み', draft: moveCue(sample, 2000, 2500), edit: null }
+    stageSend(pending.name, pending.draft, pending.edit)
+    window.history.replaceState(null, '', '?scene=retry')
+    const { source } = openStudio()
+    const name = screen.getByRole('textbox', { name: 'シーン名' })
+    const form = screen.getByRole('button', { name: 'ブロックエディターに送る' }).closest('form')!
+    expect(name).toHaveValue(pending.name)
+    expect(source).toHaveValue(exportMod(pending.draft))
+
+    fireEvent.change(name, { target: { value: ' '.repeat(65) } })
+    expect(fireEvent.submit(form)).toBe(false)
+    expect(name).toBeInvalid()
+    expect(name).toHaveFocus()
+    expect(screen.getByRole('alert')).toHaveTextContent('シーン名は 1〜64 文字で入力してください。')
+    fireEvent.change(name, { target: { value: '下読み' } })
+
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementationOnce(() => {
+      throw new Error('Session storage unavailable')
+    })
+    expect(fireEvent.submit(form)).toBe(false)
+    expect(readSend()).toEqual(pending)
+    expect(name).toHaveValue('下読み')
+    expect(screen.getByRole('alert')).toHaveTextContent('シーンを送信できませんでした。')
+    expect(fireEvent.submit(form)).toBe(true)
+    expect(readSend()).toEqual({ ...pending, name: '下読み' })
+  })
+
+  it('offers a back link when the edit request has no scene to load', () => {
+    window.history.replaceState(null, '', '?scene=edit')
+    renderStudio()
+    expect(screen.getByRole('alert')).toHaveTextContent('シーンを開けませんでした。')
+    expect(screen.getByRole('link', { name: 'ブロックエディターに戻る' })).toHaveAttribute('href', '../editor/')
+    expect(screen.queryByRole('textbox', { name: 'シーン名' })).not.toBeInTheDocument()
+  })
+
+  it('can send a retried edit as a new scene while preserving the edited timeline', () => {
+    const original = { id: 'scene-reading', name: '元のシーン', draft: sample }
+    const edit = { projectId: 'project-reading', scene: original }
+    const draft = moveCue(sample, 2000, 2500)
+    stageSend(original.name, draft, edit)
+    window.history.replaceState(null, '', '?scene=retry')
+    const { source } = openStudio()
+    expect(source).toHaveValue(exportMod(draft))
+
+    fireEvent.change(screen.getByRole('textbox', { name: 'シーン名' }), { target: { value: '読書の別テイク' } })
+    const sendAsNew = screen.getByRole('button', { name: '新しいシーンとして送る' })
+    const form = sendAsNew.closest('form')!
+    expect(fireEvent.submit(form)).toBe(true)
+    expect(readSend()).toEqual({ name: '読書の別テイク', draft, edit })
+    expect(fireEvent(form, new SubmitEvent('submit', { bubbles: true, cancelable: true, submitter: sendAsNew }))).toBe(
+      true
+    )
+    expect(readSend()).toEqual({ name: '読書の別テイク', draft, edit: null })
+  })
+
   it('moves an entire time group, then edits and moves a single track key', async () => {
     const user = userEvent.setup()
     const writeText = vi.spyOn(navigator.clipboard, 'writeText')

@@ -4,16 +4,19 @@ import { javascriptGenerator, Order } from 'blockly/javascript'
 import { useEffect, useRef } from 'react'
 
 import { useI18n } from '@/app/i18n-provider'
+import { emitNamedSceneTimelines, timelineFor } from '@/features/scene-studio/model'
 import { type Locale } from '@/lib/i18n/catalogs'
-import { setLocale as setLegacyLocale } from '../../../i18n.mjs'
+import { setLocale as setLegacyLocale, t as legacyT } from '../../../i18n.mjs'
 import { blocklyMessagesFor } from '../../../editor/blockly-locale.mjs'
 import {
   defineStackchanBlocks,
   generateModSource,
   localizedToolbox,
   registerStackchanBlocks,
+  setWorkspaceScenes,
 } from '../../../editor/blocks.mjs'
 import { toolboxForTarget } from '../../../editor/capabilities.mjs'
+import type { NamedScene } from './project-types'
 
 export type BlocklyWorkspaceSnapshot = {
   workspace: Record<string, unknown>
@@ -22,24 +25,45 @@ export type BlocklyWorkspaceSnapshot = {
 }
 
 export type BlocklyWorkspaceController = {
-  load: (workspace: Record<string, unknown>) => void
+  load: (workspace: Record<string, unknown>, scenes?: NamedScene[]) => void
   clear: () => void
   focusBlock: (blockId: string) => void
   snapshot: () => BlocklyWorkspaceSnapshot
   setTarget: (target: string) => void
+  setScenes: (scenes: NamedScene[]) => void
+}
+
+const noScenes: NamedScene[] = []
+
+export function compileWorkspaceScenes(scenes: readonly NamedScene[]): string {
+  const timelines = scenes.map(({ name, draft }) => {
+    try {
+      return timelineFor(draft)
+    } catch (error) {
+      throw new Error(
+        legacyT('シーン「{name}」を生成できません。{error}', {
+          name,
+          error: error instanceof Error ? error.message : String(error),
+        })
+      )
+    }
+  })
+  return emitNamedSceneTimelines(timelines)
 }
 
 export function BlocklyWorkspace({
   initialWorkspace,
+  scenes = noScenes,
   target,
   locale,
   onChange,
   onReady,
 }: {
   initialWorkspace: Record<string, unknown>
+  scenes?: NamedScene[]
   target: string
   locale: Locale
-  onChange: (snapshot: BlocklyWorkspaceSnapshot) => void
+  onChange: (snapshot: BlocklyWorkspaceSnapshot, options?: { initial: boolean }) => void
   onReady: (controller: BlocklyWorkspaceController | null) => void
 }) {
   const { t } = useI18n()
@@ -47,12 +71,14 @@ export function BlocklyWorkspace({
   const onChangeRef = useRef(onChange)
   const onReadyRef = useRef(onReady)
   const targetRef = useRef(target)
+  const scenesRef = useRef(scenes)
   const initialWorkspaceRef = useRef(initialWorkspace)
   const controllerRef = useRef<BlocklyWorkspaceController | null>(null)
   const blocksRegisteredRef = useRef(false)
   onChangeRef.current = onChange
   onReadyRef.current = onReady
   targetRef.current = target
+  scenesRef.current = scenes
   initialWorkspaceRef.current = initialWorkspace
 
   useEffect(() => {
@@ -72,7 +98,9 @@ export function BlocklyWorkspace({
         registerStackchanBlocks(Blockly, javascriptGenerator, Order)
         blocksRegisteredRef.current = true
       }
-      const toolbox = toolboxForTarget(localizedToolbox(), targetRef.current)
+      let activeTarget = targetRef.current
+      let activeScenes = scenesRef.current
+      const toolbox = toolboxForTarget(localizedToolbox(), activeTarget)
       workspace = Blockly.inject(host, {
         toolbox,
         renderer: 'zelos',
@@ -84,7 +112,7 @@ export function BlocklyWorkspace({
       const snapshot = (): BlocklyWorkspaceSnapshot => {
         const state = Blockly.serialization.workspaces.save(workspace!) as Record<string, unknown>
         try {
-          return { workspace: state, source: generateModSource(javascriptGenerator, workspace) }
+          return { workspace: state, source: generateModSource(javascriptGenerator, workspace, compileWorkspaceScenes) }
         } catch (error) {
           return {
             workspace: state,
@@ -93,16 +121,23 @@ export function BlocklyWorkspace({
           }
         }
       }
-      const emit = () => onChangeRef.current(snapshot())
-      const load = (state: Record<string, unknown>) => {
+      const emit = (initial = false) => onChangeRef.current(snapshot(), initial ? { initial } : undefined)
+      const applyScenes = (nextScenes: NamedScene[]) => {
+        if (nextScenes === activeScenes) return false
+        activeScenes = nextScenes
+        setWorkspaceScenes(workspace, activeScenes)
+        return true
+      }
+      const load = (state: Record<string, unknown>, nextScenes?: NamedScene[], initial = false) => {
         Blockly.Events.disable()
         try {
           workspace!.clear()
+          if (nextScenes) applyScenes(nextScenes)
           Blockly.serialization.workspaces.load(state, workspace!)
         } finally {
           Blockly.Events.enable()
         }
-        emit()
+        emit(initial)
       }
       const controller: BlocklyWorkspaceController = {
         load,
@@ -118,12 +153,18 @@ export function BlocklyWorkspace({
         },
         snapshot,
         setTarget: (nextTarget) => {
+          if (nextTarget === activeTarget) return
+          activeTarget = nextTarget
           workspace!.updateToolbox(toolboxForTarget(localizedToolbox(), nextTarget))
           emit()
         },
+        setScenes: (nextScenes) => {
+          if (applyScenes(nextScenes)) emit()
+        },
       }
 
-      load(initialWorkspaceRef.current)
+      setWorkspaceScenes(workspace, activeScenes)
+      load(initialWorkspaceRef.current, undefined, true)
       workspace.addChangeListener((event) => {
         if (event.isUiEvent) return
         emit()
@@ -145,9 +186,12 @@ export function BlocklyWorkspace({
   }, [locale])
 
   useEffect(() => {
-    targetRef.current = target
     controllerRef.current?.setTarget(target)
   }, [target])
+
+  useEffect(() => {
+    controllerRef.current?.setScenes(scenes)
+  }, [scenes])
 
   return (
     <div

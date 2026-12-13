@@ -472,6 +472,15 @@
   white-space: nowrap;
 }
 
+.scene-studio-received-name {
+  max-width: min(100%, 28rem);
+  overflow: hidden;
+  color: var(--muted-foreground);
+  font-size: 0.8rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .scene-studio-pose-card {
   display: grid;
   gap: 0.5rem;
@@ -540,10 +549,31 @@
   padding: 0.55rem 0.7rem;
 }
 
+.scene-studio-transfer-body,
 .scene-studio-export-body {
   display: grid;
   gap: 0.45rem;
   padding: 0.2rem 0.7rem 0.7rem;
+}
+
+.scene-studio-transfer-fields,
+.scene-studio-transfer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem 0.65rem;
+}
+
+.scene-studio-transfer-fields {
+  align-items: end;
+}
+
+.scene-studio-transfer-fields .scene-studio-field {
+  flex: 1 1 15rem;
+}
+
+.scene-studio-transfer-fields .scene-studio-field input {
+  height: 2.25rem;
+  font-size: 1rem;
 }
 
 .scene-studio-export-assets {
@@ -609,6 +639,10 @@
   .scene-studio-samples {
     grid-column: 1 / -1;
     width: 100%;
+  }
+
+  .scene-studio-received-name {
+    grid-column: 1 / -1;
   }
 }
 

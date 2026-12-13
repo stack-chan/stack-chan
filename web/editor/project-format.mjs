@@ -10,6 +10,41 @@ function isRecord(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
 
+function hasSceneFields(value, fields) {
+  return (
+    isRecord(value) && Object.keys(value).length === fields.length && fields.every((key) => Object.hasOwn(value, key))
+  )
+}
+
+export function normalizeSceneName(value) {
+  const name = typeof value === 'string' ? value.trim() : ''
+  if (!name || [...name].length > 64 || /\p{Cc}/u.test(name)) {
+    throw new TypeError('Enter a scene name of 1–64 characters without control characters.')
+  }
+  return name
+}
+
+// The web editor verifies the authored cues with Scene Studio's timeline model.
+export function validateSceneRecords(scenes) {
+  if (!Array.isArray(scenes)) throw new TypeError('Scenes must be an array.')
+  const ids = new Set()
+  const names = new Set()
+  for (const scene of scenes) {
+    if (!hasSceneFields(scene, ['id', 'name', 'draft'])) throw new TypeError('A scene record is invalid.')
+    if (typeof scene.id !== 'string' || !/^[A-Za-z0-9._-]{1,128}$/.test(scene.id)) {
+      throw new TypeError('A scene ID is invalid.')
+    }
+    if (ids.has(scene.id)) throw new TypeError('Scene IDs must be unique.')
+    if (normalizeSceneName(scene.name) !== scene.name) throw new TypeError('Scene names must be trimmed.')
+    if (names.has(scene.name)) throw new TypeError(`A scene named “${scene.name}” already exists in this project.`)
+    if (!hasSceneFields(scene.draft, ['durationMs', 'cues']) || !Array.isArray(scene.draft.cues)) {
+      throw new TypeError(`Scene “${scene.name}” has an invalid draft.`)
+    }
+    ids.add(scene.id)
+    names.add(scene.name)
+  }
+}
+
 export function normalizeProjectName(value) {
   const normalized = String(value ?? '')
     .normalize('NFKC')
@@ -40,6 +75,7 @@ export function createVisualProject({
   target = DEFAULT_TARGET,
   workspace,
   assets = [],
+  scenes,
   settings = {},
   createdAt,
   updatedAt,
@@ -58,6 +94,7 @@ export function createVisualProject({
   if (faceAsset && !normalizedAssets.some((asset) => asset.path === faceAsset)) {
     throw new TypeError('起動時の顔アセットがassetsにありません')
   }
+  if (scenes !== undefined) validateSceneRecords(scenes)
   return {
     format: VISUAL_PROJECT_FORMAT,
     version: VISUAL_PROJECT_VERSION,
@@ -66,6 +103,7 @@ export function createVisualProject({
     target: String(target || DEFAULT_TARGET),
     workspace: structuredClone(workspace),
     assets: normalizedAssets,
+    ...(scenes !== undefined && { scenes: structuredClone(scenes) }),
     settings: {
       educationalProfile: settings.educationalProfile !== false,
       embedAssets: settings.embedAssets !== false,
@@ -121,6 +159,13 @@ export function validateVisualProject(project) {
   }
   if (!isRecord(project.settings)) errors.push('settingsがありません')
   if (!String(project.target ?? '').trim()) errors.push('対象機種がありません')
+  if (project.scenes !== undefined) {
+    try {
+      validateSceneRecords(project.scenes)
+    } catch (error) {
+      errors.push(error.message)
+    }
+  }
   return errors
 }
 

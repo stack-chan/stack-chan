@@ -2,7 +2,7 @@ import { Copy, Minus, Plus, Trash2 } from 'lucide-react'
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type FormEvent } from 'react'
 
 import { useI18n } from '@/app/i18n-provider'
-import { Button } from '@/components/ui/button'
+import { Button, buttonVariants } from '@/components/ui/button'
 import {
   SceneCueLimitError,
   deleteKey,
@@ -24,6 +24,7 @@ import {
 import { HandsField, NeckField, degrees, handLabels, neutralNeck } from './scene-pose-fields'
 import { ScenePreview } from './scene-preview'
 import { SceneTimeline, trackLabels, type KeySelection, type Selection } from './scene-timeline'
+import { normalizeSceneName, readEdit, readSend, stageSend } from './scene-transfer'
 
 const effectLabels = {
   heart: 'ハート',
@@ -66,11 +67,36 @@ const samples = [
 type SampleId = (typeof samples)[number]['id']
 
 type SampleEditor = {
+  name: string
   draft: Draft
   selection: Selection
   cursor: number
   timeDraft: string | null
   durationDraft: string | null
+}
+
+type ReceivedScene = {
+  mode: 'edit' | 'retry'
+  name: string
+  draft: Draft
+  edit: ReturnType<typeof readEdit>
+}
+
+function readStudioScene(): ReceivedScene | 'missing' | null {
+  const mode = new URLSearchParams(window.location.search).get('scene')
+  try {
+    if (mode === 'retry') {
+      const pending = readSend()
+      return pending ? { ...pending, mode } : 'missing'
+    }
+    if (mode === 'edit') {
+      const edit = readEdit()
+      return edit ? { mode, name: edit.scene.name, draft: edit.scene.draft, edit } : 'missing'
+    }
+    return null
+  } catch {
+    return 'missing'
+  }
 }
 
 function initialSelection(draft: Draft): Selection {
@@ -92,9 +118,38 @@ const integer = (value: string) => (/^\d+$/.test(value) ? Number(value) : Number
 
 export function SceneStudioPage() {
   const { t } = useI18n()
+  const [received] = useState(readStudioScene)
+
+  if (received === 'missing') {
+    return (
+      <div className="scene-studio">
+        <section className="scene-studio-panel" aria-labelledby="scene-studio-heading">
+          <div className="scene-studio-panel-title">
+            <h1 id="scene-studio-heading">Scene Studio</h1>
+          </div>
+          <div className="scene-studio-transfer-body">
+            <p role="alert" className="scene-studio-error">
+              {t('シーンを開けませんでした。ブロックエディターから開き直してください。')}
+            </p>
+            <div className="scene-studio-transfer-actions">
+              <a className={buttonVariants({ variant: 'outline', size: 'lg' })} href="../editor/">
+                {t('ブロックエディターに戻る')}
+              </a>
+            </div>
+          </div>
+        </section>
+      </div>
+    )
+  }
+  return <SceneStudioEditor received={received} />
+}
+
+function SceneStudioEditor({ received }: { received: ReceivedScene | null }) {
+  const { t } = useI18n()
   const [sampleId, setSampleId] = useState<SampleId>('reading')
-  const [draft, setDraft] = useState(sample)
-  const [selection, setSelection] = useState<Selection>(() => initialSelection(sample))
+  const [name, setName] = useState(received?.name ?? '')
+  const [draft, setDraft] = useState(received?.draft ?? sample)
+  const [selection, setSelection] = useState<Selection>(() => initialSelection(draft))
   const [cursorRequest, setCursorRequest] = useState({ atMs: 0 })
   const [positionMs, setPositionMs] = useState<number | null>(null)
   const [playing, setPlaying] = useState(false)
@@ -103,9 +158,11 @@ export function SceneStudioPage() {
   const [durationDraft, setDurationDraft] = useState<string | null>(null)
   const [keyError, setKeyError] = useState('')
   const [durationError, setDurationError] = useState('')
+  const [sendError, setSendError] = useState<'name' | 'storage' | null>(null)
   const [copyResult, setCopyResult] = useState<{ code: string; success: boolean } | null>(null)
   const sampleEdits = useRef<Partial<Record<SampleId, SampleEditor>>>({})
   const codeOutput = useRef<HTMLTextAreaElement>(null)
+  const nameInput = useRef<HTMLInputElement>(null)
   const previewPanel = useRef<HTMLElement>(null)
   useLayoutEffect(() => {
     const panel = previewPanel.current
@@ -226,15 +283,17 @@ export function SceneStudioPage() {
     const next = samples.find((entry) => entry.id === id)
     if (!next || next.id === sampleId) return
 
-    sampleEdits.current[sampleId] = { draft, selection, cursor, timeDraft, durationDraft }
+    sampleEdits.current[sampleId] = { name, draft, selection, cursor, timeDraft, durationDraft }
     const saved = sampleEdits.current[next.id]
     setSampleId(next.id)
+    setName(saved?.name ?? '')
     setDraft(saved?.draft ?? next.draft)
     setSelection(saved?.selection ?? initialSelection(next.draft))
     setTimeDraft(saved?.timeDraft ?? null)
     setDurationDraft(saved?.durationDraft ?? null)
     setKeyError('')
     setDurationError('')
+    setSendError(null)
     setCopyResult(null)
     setPositionMs(null)
     setPlaying(false)
@@ -262,6 +321,33 @@ export function SceneStudioPage() {
   function applyTime(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (selection.kind !== 'track') move(selection, integer(timeValue))
+  }
+
+  function sendScene(event: FormEvent<HTMLFormElement>) {
+    if (hasUnappliedDraft) {
+      event.preventDefault()
+      return
+    }
+
+    let sceneName: string
+    try {
+      sceneName = normalizeSceneName(name)
+    } catch {
+      event.preventDefault()
+      setSendError('name')
+      nameInput.current?.focus()
+      return
+    }
+
+    const submitter = (event.nativeEvent as SubmitEvent).submitter
+    const sendAsNew = submitter instanceof HTMLButtonElement && submitter.value === 'new'
+    try {
+      stageSend(sceneName, draft, sendAsNew ? null : (received?.edit ?? null))
+      setSendError(null)
+    } catch {
+      event.preventDefault()
+      setSendError('storage')
+    }
   }
 
   function editValue(track: Track, atMs: number, value: Values[Track]) {
@@ -330,16 +416,22 @@ export function SceneStudioPage() {
       <section ref={previewPanel} className="scene-studio-preview-panel" aria-labelledby="scene-preview-heading">
         <div className="scene-studio-preview-title">
           <h1>Scene Studio</h1>
-          <label className="scene-studio-field scene-studio-samples">
-            <span>{t('サンプル')}</span>
-            <select value={sampleId} onChange={(event) => changeSample(event.currentTarget.value)}>
-              {samples.map(({ id, label }) => (
-                <option key={id} value={id}>
-                  {t(label)}
-                </option>
-              ))}
-            </select>
-          </label>
+          {received ? (
+            <span className="scene-studio-received-name" title={received.name}>
+              {t('「{name}」を編集中', { name: received.name })}
+            </span>
+          ) : (
+            <label className="scene-studio-field scene-studio-samples">
+              <span>{t('サンプル')}</span>
+              <select value={sampleId} onChange={(event) => changeSample(event.currentTarget.value)}>
+                {samples.map(({ id, label }) => (
+                  <option key={id} value={id}>
+                    {t(label)}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           <div className="scene-studio-readout">
             <h2 id="scene-preview-heading">{t('WASM シミュレーター')}</h2>
             <span data-playing={playing}>
@@ -543,6 +635,57 @@ export function SceneStudioPage() {
             '目盛りでプレビューを確認できます。レーンをダブルクリックするとキーを追加できます。キーやグループの移動はドラッグか時刻欄で行います。'
           )}
         </p>
+      </section>
+
+      <section className="scene-studio-panel" aria-labelledby="scene-transfer-heading">
+        <div className="scene-studio-panel-title">
+          <h2 id="scene-transfer-heading">{t('ブロックエディターで使う')}</h2>
+        </div>
+        <form className="scene-studio-transfer-body" action="../editor/" method="get" onSubmit={sendScene}>
+          <input type="hidden" name="scene" value="send" />
+          <div className="scene-studio-transfer-fields">
+            <label className="scene-studio-field">
+              <span>{t('シーン名')}</span>
+              <input
+                ref={nameInput}
+                value={name}
+                aria-invalid={sendError === 'name'}
+                aria-describedby={sendError === 'name' ? 'scene-studio-transfer-error' : undefined}
+                onChange={(event) => {
+                  setName(event.currentTarget.value)
+                  setSendError(null)
+                }}
+              />
+            </label>
+            <div className="scene-studio-transfer-actions">
+              {received && (
+                <a className={buttonVariants({ variant: 'outline', size: 'lg' })} href="../editor/">
+                  {t('ブロックエディターに戻る')}
+                </a>
+              )}
+              <Button type="submit" size="lg" disabled={hasUnappliedDraft}>
+                {t(received?.edit ? 'シーンを更新' : 'ブロックエディターに送る')}
+              </Button>
+              {received?.mode === 'retry' && received.edit && (
+                <Button type="submit" value="new" variant="outline" size="lg" disabled={hasUnappliedDraft}>
+                  {t('新しいシーンとして送る')}
+                </Button>
+              )}
+            </div>
+          </div>
+          {hasUnappliedDraft && (
+            <p className="scene-studio-help">{t('時刻と長さの変更を適用してから送信してください。')}</p>
+          )}
+          {sendError && (
+            <p id="scene-studio-transfer-error" role="alert" className="scene-studio-error">
+              {t(
+                sendError === 'name'
+                  ? 'シーン名は 1〜64 文字で入力してください。'
+                  : 'シーンを送信できませんでした。もう一度試してください。'
+              )}
+            </p>
+          )}
+        </form>
       </section>
 
       <section className="scene-studio-panel scene-studio-export" aria-labelledby="scene-export-heading">

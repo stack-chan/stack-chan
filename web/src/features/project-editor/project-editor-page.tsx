@@ -6,6 +6,7 @@ import {
   FolderOpen,
   ImagePlus,
   MoreHorizontal,
+  Pencil,
   ShieldAlert,
   Trash2,
 } from 'lucide-react'
@@ -28,6 +29,7 @@ import {
 } from '@/components/ui/alert-dialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import {
   DropdownMenu,
@@ -50,6 +52,7 @@ import { ProjectAssetsPanel } from '@/features/project-editor/project-assets-pan
 import { ProjectSimulatorDialog } from '@/features/project-editor/project-simulator-dialog'
 import { useProjectEditor } from '@/features/project-editor/use-project-editor'
 import { DEVICE_PROFILES } from '@/editor/capabilities.mjs'
+import { flattenWorkspace } from '@/editor/project-validator.mjs'
 
 function ProjectNameField({ value, onCommit }: { value: string; onCommit: (value: string) => void }) {
   const { t } = useI18n()
@@ -76,6 +79,37 @@ function ProjectNameField({ value, onCommit }: { value: string; onCommit: (value
   )
 }
 
+function SceneTransferNotice({ notice }: { notice: ReturnType<typeof useProjectEditor>['sceneNotice'] }) {
+  const { t } = useI18n()
+  if (!notice || notice.status === 'received') return null
+  const message =
+    notice.status === 'receive-error'
+      ? 'シーンを受け取れませんでした'
+      : notice.status === 'save-error'
+        ? 'シーンを保存できませんでした。ページを再読み込みすると再試行できます。'
+        : 'シーンを開けませんでした'
+  const conflictMessages = {
+    'duplicate-name': '同じ名前のシーンがあります。名前を変更してください。',
+    'project-mismatch': '編集元のプロジェクトを開いてから再試行してください。',
+    'scene-changed': '元のシーンが変更または削除されました。最新版を開くか、新しいシーンとして送ってください。',
+    'missing-transfer': '受け取り待ちのシーンがありません。',
+    'invalid-data': 'シーンの受け渡しデータが壊れています。シーンスタジオからもう一度送ってください。',
+    'id-conflict': '同じIDのシーンがあります。シーンスタジオからもう一度送ってください。',
+  } as const
+  const detail = notice.status === 'receive-error' && notice.code ? t(conflictMessages[notice.code]) : notice.detail
+  return (
+    <div className="grid gap-1 rounded-lg border border-destructive p-3 text-sm" role="alert">
+      <p>{t(message)}</p>
+      {detail && <p className="break-words text-muted-foreground">{detail}</p>}
+      {notice.status !== 'edit-error' && (
+        <a className="w-fit underline underline-offset-4" href="../scene-studio/?scene=retry">
+          {t('シーンスタジオに戻る')}
+        </a>
+      )}
+    </div>
+  )
+}
+
 export function ProjectEditorPage() {
   const editor = useProjectEditor()
   const { t } = useI18n()
@@ -87,14 +121,24 @@ export function ProjectEditorPage() {
   if (!editor.project) {
     return (
       <div className="page-container">
-        <p className="text-sm text-muted-foreground" role="status">
-          {t('プロジェクトを読み込んでいます')}
-        </p>
+        {editor.sceneNotice ? (
+          <SceneTransferNotice notice={editor.sceneNotice} />
+        ) : (
+          <p className="text-sm text-muted-foreground" role="status">
+            {t('プロジェクトを読み込んでいます')}
+          </p>
+        )}
       </div>
     )
   }
 
   const project = editor.project
+  const connectedSceneIds = new Set(
+    flattenWorkspace(editor.snapshot?.workspace)
+      .filter((block) => block.type === 'stackchan_play_named_scene' && block.parentId)
+      .map((block) => block.fields.SCENE_ID)
+  )
+  const allScenesConnected = project.scenes?.every((scene) => connectedSceneIds.has(scene.id))
   return (
     <>
       <div className="page-container grid max-w-none! min-w-0 gap-4">
@@ -206,11 +250,50 @@ export function ProjectEditorPage() {
           />
         </section>
 
+        <SceneTransferNotice notice={editor.sceneNotice} />
+        {!!project.scenes?.length && (
+          <Card size="sm">
+            <CardHeader>
+              <CardTitle className="flex flex-wrap items-baseline gap-x-3">
+                <h2>{t('シーン')}</h2>
+                {editor.sceneNotice?.status === 'received' && (
+                  <span className="text-xs font-normal text-muted-foreground" role="status">
+                    {t('シーンを受け取りました')}
+                  </span>
+                )}
+              </CardTitle>
+              <CardDescription>
+                {allScenesConnected
+                  ? t('「ビルド」のあと「シミュレーターで実行」で再生を確認できます。')
+                  : t('「シーン」から再生ブロックを追加し、イベントにつないでください。')}
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              <ul className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                {project.scenes.map((scene) => (
+                  <li key={scene.id} className="flex min-w-0 items-center justify-between gap-3 rounded-lg border p-2">
+                    <span className="min-w-0 [overflow-wrap:anywhere] font-medium">{scene.name}</span>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      aria-label={t('{name}をシーンスタジオで編集', { name: scene.name })}
+                      onClick={() => void editor.editScene(scene.id)}
+                    >
+                      <Pencil />
+                      {t('シーンを編集')}
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            </CardContent>
+          </Card>
+        )}
         <div className="grid min-w-0 min-h-[calc(100dvh-12rem)] gap-4 xl:grid-cols-[minmax(0,1fr)_24rem]">
           <BlocklyWorkspace
             initialWorkspace={project.workspace}
             target={project.target}
             locale={editor.locale}
+            scenes={project.scenes}
             onChange={editor.onWorkspaceChange}
             onReady={editor.onWorkspaceReady}
           />

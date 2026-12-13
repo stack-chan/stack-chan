@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { Names, Workspace } from 'blockly'
+import { FieldDropdown, Names, Workspace } from 'blockly'
 import { build } from 'vite'
 
 import {
@@ -17,6 +17,10 @@ import {
   singingScoreToKoe,
   TOOLBOX,
 } from './blocks.mjs'
+
+function blocklyRegistry(defineBlocksWithJsonArray = () => {}) {
+  return { Blocks: {}, FieldDropdown, defineBlocksWithJsonArray }
+}
 
 function evaluateModule(source, parameters = {}) {
   const names = Object.keys(parameters)
@@ -82,7 +86,7 @@ test('list-based singing blocks generate one score helper call from note triples
     forBlock: {},
     valueToCode: (_block, name) => (name === 'SCORE' ? "[['C4', 1, 'き'], ['R', 0.5, '']]" : ''),
   }
-  registerStackchanBlocks({ defineBlocksWithJsonArray() {} }, generator, {
+  registerStackchanBlocks(blocklyRegistry(), generator, {
     NONE: 99,
     ATOMIC: 0,
     FUNCTION_CALL: 1,
@@ -123,7 +127,7 @@ test('generated singScore helper calls robot.audio.sing and surfaces provider fa
 
 test('generated torque command surfaces a MOD-visible error result', async () => {
   const generator = { forBlock: {} }
-  registerStackchanBlocks({ defineBlocksWithJsonArray() {} }, generator, { NONE: 0 })
+  registerStackchanBlocks(blocklyRegistry(), generator, { NONE: 0 })
   const body = generator.forBlock.stackchan_set_torque({ getFieldValue: () => 'true' })
   const behavior = evaluateModule(assembleModSource(body))
   const motion = { setTorque: async () => ({ ok: false, error: { message: 'servo unavailable' } }) }
@@ -158,7 +162,7 @@ test('production-minified generator exports a working command helper', async () 
 
 test('singing blocks compile a typed score into tempo-exact koe notation', () => {
   const generator = { forBlock: {} }
-  registerStackchanBlocks({ defineBlocksWithJsonArray() {} }, generator, {
+  registerStackchanBlocks(blocklyRegistry(), generator, {
     NONE: 0,
     FUNCTION_CALL: 1,
     AWAIT: 2,
@@ -193,7 +197,7 @@ test('singing blocks compile a typed score into tempo-exact koe notation', () =>
 
 test('singing block generator rejects an empty or out-of-range score', () => {
   const generator = { forBlock: {} }
-  registerStackchanBlocks({ defineBlocksWithJsonArray() {} }, generator, {
+  registerStackchanBlocks(blocklyRegistry(), generator, {
     NONE: 0,
     FUNCTION_CALL: 1,
     AWAIT: 2,
@@ -219,11 +223,7 @@ test('singing block generator rejects an empty or out-of-range score', () => {
 test('education blocks do not expose arbitrary JavaScript input', () => {
   let definitions = []
   registerStackchanBlocks(
-    {
-      defineBlocksWithJsonArray(value) {
-        definitions = value
-      },
-    },
+    blocklyRegistry((value) => { definitions = value }),
     { forBlock: {} },
     { NONE: 0, FUNCTION_CALL: 1, AWAIT: 2 }
   )
@@ -252,11 +252,7 @@ test('head touch block exposes head sensor gestures and generates a petting hand
   let definitions = []
   const generator = { forBlock: {}, statementToCode: () => '' }
   registerStackchanBlocks(
-    {
-      defineBlocksWithJsonArray(value) {
-        definitions = value
-      },
-    },
+    blocklyRegistry((value) => { definitions = value }),
     generator,
     { NONE: 0, FUNCTION_CALL: 1, AWAIT: 2 }
   )
@@ -289,7 +285,7 @@ test('generator reserves every identifier injected into the visual runtime scope
     },
   }
 
-  registerStackchanBlocks({ defineBlocksWithJsonArray() {} }, generator, { NONE: 0, FUNCTION_CALL: 1, AWAIT: 2 })
+  registerStackchanBlocks(blocklyRegistry(), generator, { NONE: 0, FUNCTION_CALL: 1, AWAIT: 2 })
 
   assert.equal(generator.INFINITE_LOOP_TRAP, 'visualLoopGuard(%1);\n')
   const reserved = new Set(reservedWords.split(','))
@@ -419,7 +415,7 @@ test('overlapping event handlers keep independent loop budgets', async () => {
         ? "for (let index = 0; index < 9999; index += 1) visualLoopGuard('first-loop')\nawait robot.firstGate\nvisualLoopGuard('first-loop')\n"
         : '',
   }
-  registerStackchanBlocks({ defineBlocksWithJsonArray() {} }, generator, { NONE: 0, FUNCTION_CALL: 1, AWAIT: 2 })
+  registerStackchanBlocks(blocklyRegistry(), generator, { NONE: 0, FUNCTION_CALL: 1, AWAIT: 2 })
   const eventBlock = (id, button) => ({
     id,
     getFieldValue(name) {
@@ -448,7 +444,7 @@ test('an event handler reports the exact loop block that exhausted its budget', 
     forBlock: {},
     statementToCode: () => "for (let index = 0; index < 10001; index += 1) visualLoopGuard('loop-id')\n",
   }
-  registerStackchanBlocks({ defineBlocksWithJsonArray() {} }, generator, { NONE: 0, FUNCTION_CALL: 1, AWAIT: 2 })
+  registerStackchanBlocks(blocklyRegistry(), generator, { NONE: 0, FUNCTION_CALL: 1, AWAIT: 2 })
   const eventBlock = {
     id: 'event-id',
     getFieldValue(name) {
@@ -495,7 +491,7 @@ test('procedures inherit a fresh loop budget from each event invocation', async 
     valueToCode: () => '',
     scrub_: (_block, code) => code,
   }
-  registerStackchanBlocks({ defineBlocksWithJsonArray() {} }, generator, { NONE: 0, FUNCTION_CALL: 1, AWAIT: 2 })
+  registerStackchanBlocks(blocklyRegistry(), generator, { NONE: 0, FUNCTION_CALL: 1, AWAIT: 2 })
 
   const definition = {
     id: 'procedure-definition',

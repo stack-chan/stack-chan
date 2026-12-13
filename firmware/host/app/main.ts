@@ -12,6 +12,7 @@ import { DOMAIN } from 'consts'
 import { type StackchanDockRuntime, startStackchanDock } from 'dock'
 import { prepareExperimentalMiniApps, registerExperimentalMiniApps } from 'experimental-mini-app-loader'
 import { initializeLocalization } from 'localization'
+import hostConfig from 'mc/config'
 import {
   decodeModHostApiVersion,
   isModHostApiCompatible,
@@ -48,6 +49,12 @@ function installPlatformInputBridge(): void {
   const bridge = Modules.importNow('wasm-button-bridge') as { installWasmButtons?: () => void }
   bridge.installWasmButtons?.()
   trace('[main] installed WASM button bridge\n')
+}
+
+function installPlatformSceneStudioBridge(context: StackchanContext): void {
+  if (hostConfig.wasm !== true) return
+  const bridge = Modules.importNow<{ installSceneStudio(context: StackchanContext): void }>('wasm-scene-studio', true)
+  bridge.installSceneStudio(context)
 }
 
 function loadAppBehaviors(): StackchanAppBehavior[] {
@@ -206,6 +213,7 @@ async function main() {
       device: getHostDeviceEnvironment(),
       config: preferences,
     })
+    installPlatformSceneStudioBridge(context)
     trace('[main] app behaviors ready\n')
     unsubscribeShortcut = installModManagerShortcut(context.input.button?.power)
   } catch (error) {

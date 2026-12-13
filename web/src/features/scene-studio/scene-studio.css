@@ -162,8 +162,12 @@
   border-block: 1px solid var(--border);
 }
 
+.scene-studio-timeline-view,
 .scene-studio-timeline-scroll {
   min-width: 0;
+}
+
+.scene-studio-timeline-scroll {
   overflow-x: auto;
   scroll-padding-inline-start: var(--scene-track-label);
   scrollbar-color: var(--input) var(--muted);
@@ -355,6 +359,8 @@
   width: 2.25rem;
   height: 100%;
   place-items: center;
+  cursor: grab;
+  touch-action: pan-y;
   transform: translate(-50%, -50%);
 }
 
@@ -388,6 +394,51 @@
 
 .scene-studio-marker[aria-pressed='true'] {
   z-index: 4;
+}
+
+.scene-studio-lane-inset[data-dragging='true'],
+.scene-studio-lane-inset[data-dragging='true'] .scene-studio-marker {
+  cursor: grabbing;
+  user-select: none;
+}
+
+.scene-studio-drag-target {
+  --scene-drag-color: var(--primary);
+  position: absolute;
+  z-index: 4;
+  inset: 0;
+  pointer-events: none;
+}
+
+.scene-studio-drag-target[data-occupied='true'] {
+  --scene-drag-color: var(--destructive);
+}
+
+.scene-studio-drag-line {
+  position: absolute;
+  inset-block: 0;
+  border-left: 2px dashed var(--scene-drag-color);
+  transform: translateX(-50%);
+}
+
+.scene-studio-drag-time {
+  position: absolute;
+  bottom: 0.1rem;
+  max-width: 7rem;
+  padding: 0.08rem 0.25rem;
+  border: 1px solid var(--scene-drag-color);
+  border-radius: 0.2rem;
+  background: var(--card);
+  color: var(--card-foreground);
+  font:
+    0.65rem / 1.2 ui-monospace,
+    monospace;
+  white-space: nowrap;
+  transform: translateX(-50%);
+}
+
+.scene-studio-drag-notice {
+  padding: 0.25rem 0.6rem;
 }
 
 .scene-studio-inspector {

@@ -82,16 +82,6 @@ function validateDraft({ durationMs, cues }: Draft): void {
   }
 }
 
-export function frameAt(draft: Draft, positionMs: number): Partial<Values> {
-  const frame: Partial<Values> = {}
-  if (!Number.isFinite(positionMs) || positionMs < 0 || positionMs > draft.durationMs) return frame
-  for (const { atMs, ...values } of draft.cues) {
-    if (atMs > positionMs) break
-    Object.assign(frame, values)
-  }
-  return frame
-}
-
 function sortedDraft(durationMs: number, cues: Cue[]): Draft {
   const draft = { durationMs, cues: cues.sort((a, b) => a.atMs - b.atMs) }
   validateDraft(draft)
@@ -158,6 +148,40 @@ export function timelineFor(draft: Draft) {
         ...(effect === undefined ? {} : { effect }),
       },
     })),
+  }
+}
+
+export type ScenePreviewFrame = ReturnType<typeof timelineFor>['cues'][number]['frame'] & {
+  effectStartedMs: number
+}
+
+const emptyFrame = { values: {}, frame: { effectStartedMs: 0 } } satisfies {
+  values: Partial<Values>
+  frame: ScenePreviewFrame
+}
+
+export function indexTimeline(draft: Draft) {
+  const timeline = timelineFor(draft)
+  let values: Partial<Values> = emptyFrame.values
+  let frame: ScenePreviewFrame = emptyFrame.frame
+  const frames = timeline.cues.map(({ atMs, frame: cue }, index) => {
+    const { atMs: _time, ...patch } = draft.cues[index]
+    values = { ...values, ...patch }
+    frame = { ...frame, ...cue, effectStartedMs: cue.effect === undefined ? frame.effectStartedMs : atMs }
+    return { values, frame }
+  })
+  return {
+    at(positionMs: number): { values: Partial<Values>; frame: ScenePreviewFrame } {
+      if (!Number.isFinite(positionMs) || positionMs < 0 || positionMs > draft.durationMs) return emptyFrame
+      let start = 0
+      let end = timeline.cues.length
+      while (start < end) {
+        const middle = Math.floor((start + end) / 2)
+        if (timeline.cues[middle].atMs <= positionMs) start = middle + 1
+        else end = middle
+      }
+      return frames[start - 1] ?? emptyFrame
+    },
   }
 }
 

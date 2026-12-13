@@ -1,11 +1,9 @@
+import type { ScenePreviewFrame } from '../../features/scene-studio/model.js'
+
 export type SimulatorGesture = 'shake' | 'head-tap' | 'head-pet'
 
 export type SimulatorStatusCode =
-  | 'wasm-loading'
-  | 'wasm-load-failed'
-  | 'firmware-startup-failed'
-  | 'firmware-ready-timeout'
-  | 'firmware-ready'
+  'wasm-loading' | 'wasm-load-failed' | 'firmware-startup-failed' | 'firmware-ready-timeout' | 'firmware-ready'
 
 export type SimulatorStatus = {
   status: 'pending' | 'success' | 'error'
@@ -52,6 +50,7 @@ export class SimulatorEngine {
     screen: HTMLCanvasElement
     runtimeBaseUrl?: string
     modStorage?: SimulatorModStorage
+    sceneStudio?: boolean
     onStatus?: (status: SimulatorStatus) => void
     onTrace?: (message: string) => void
     onModStatus?: (result: SimulatorModResult, installedMod?: InstalledMod | null) => void
@@ -65,6 +64,7 @@ export class SimulatorEngine {
   restart(): Promise<void>
   clearMod(): Promise<void>
   clearScreen(): void
+  setSceneStudioFrame(frame: ScenePreviewFrame | undefined, positionMs: number): void
   connectCamera(): Promise<void>
   pushButton(name: 'a' | 'b' | 'c'): void
   pushGesture(name: SimulatorGesture): void

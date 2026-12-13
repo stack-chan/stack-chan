@@ -1,23 +1,31 @@
 import { render, screen } from '@testing-library/react'
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { I18nProvider } from '@/app/i18n-provider'
 
 import { useSimulatorEngine } from './use-simulator-engine'
 
-const engine = vi.hoisted(() => ({ construct: vi.fn(), start: vi.fn(async () => {}), dispose: vi.fn() }))
+const engine = vi.hoisted(() => ({
+  construct: vi.fn(),
+  start: vi.fn(async () => {}),
+  dispose: vi.fn(),
+  setSceneStudioFrame: vi.fn(),
+}))
 
 vi.mock('@/services/simulator/simulator-engine.mjs', () => ({
   SimulatorEngine: class {
-    constructor() {
-      engine.construct()
+    constructor(options: unknown) {
+      engine.construct(options)
     }
     start = engine.start
     dispose = engine.dispose
+    setSceneStudioFrame = engine.setSceneStudioFrame
   },
 }))
 
 describe('useSimulatorEngine', () => {
+  beforeEach(() => vi.clearAllMocks())
+
   it('reports WebGL construction failure and allows the next archive to bootstrap a fresh engine', async () => {
     const error = new Error('Error creating WebGL context.')
     engine.construct.mockImplementationOnce(() => {
@@ -48,5 +56,47 @@ describe('useSimulatorEngine', () => {
 
     rerender(view({ name: 'scene.xsa', bytes: new Uint8Array([0, 0, 0, 8, 0x58, 0x53, 0x5f, 0x41]) }))
     await vi.waitFor(() => expect(engine.start).toHaveBeenCalledOnce())
+  })
+
+  it('updates the cursor on the existing Studio engine and starts the replacement archive without a scrub frame', async () => {
+    type Options = NonNullable<Parameters<typeof useSimulatorEngine>[0]>
+    const frame = { effect: null, effectStartedMs: 0 }
+
+    function Harness(options: Options) {
+      const simulator = useSimulatorEngine(options)
+      return (
+        <>
+          <canvas ref={simulator.viewportRef} />
+          <canvas ref={simulator.screenRef} />
+        </>
+      )
+    }
+    function view(options: Options) {
+      return (
+        <I18nProvider>
+          <Harness {...options} />
+        </I18nProvider>
+      )
+    }
+
+    const { rerender } = render(view({ persistence: 'session', sceneStudio: { frame, positionMs: 2500 } }))
+    expect(engine.construct).toHaveBeenCalledWith(expect.objectContaining({ sceneStudio: true }))
+    expect(engine.setSceneStudioFrame).toHaveBeenLastCalledWith(frame, 2500)
+
+    rerender(view({ persistence: 'session', sceneStudio: { frame, positionMs: 3200 } }))
+    expect(engine.setSceneStudioFrame).toHaveBeenLastCalledWith(frame, 3200)
+    expect(engine.construct).toHaveBeenCalledOnce()
+    expect(engine.dispose).not.toHaveBeenCalled()
+
+    const archive = { name: 'scene.xsa', bytes: new Uint8Array([0, 0, 0, 8, 0x58, 0x53, 0x5f, 0x41]) }
+    engine.setSceneStudioFrame.mockClear()
+    rerender(view({ persistence: 'session', initialMod: archive, sceneStudio: { frame: undefined, positionMs: 0 } }))
+    await vi.waitFor(() => expect(engine.start).toHaveBeenCalledTimes(2))
+    expect(engine.dispose).toHaveBeenCalledOnce()
+    expect(engine.setSceneStudioFrame).toHaveBeenCalledExactlyOnceWith(undefined, 0)
+
+    rerender(view({ persistence: 'persistent', sceneStudio: { frame, positionMs: 3200 } }))
+    expect(engine.construct).toHaveBeenLastCalledWith(expect.objectContaining({ sceneStudio: false }))
+    expect(engine.setSceneStudioFrame).toHaveBeenCalledOnce()
   })
 })

@@ -674,7 +674,10 @@
   "プレビューに失敗しました。": "Preview failed.",
   "MOD の実行開始を確認できませんでした。": "The MOD did not report that playback started.",
   "シーンの再生終了を確認できませんでした。": "The scene did not report that playback finished.",
-  "先頭から再生します。スクラブではタイムライン上の位置だけが変わります。": "Playback starts at the beginning. Scrubbing moves the timeline playhead.",
+  "目盛りを動かすとプレビューが更新されます。再生は先頭から始まります。": "Move the ruler to update the preview. Playback starts at the beginning.",
+  "プレビュー位置": "Preview position",
+  "目盛りを動かしてもう一度試してください。": "Move the ruler to try again.",
+  "Scene Studio に対応したシミュレーターが必要です。WASM のビルド成果物を更新してください。": "Update the simulator WASM build artifacts to a version that supports Scene Studio.",
   "MOD のビルドがタイムアウトしました。": "Building the MOD timed out.",
   "シミュレーターを再起動中…": "Restarting simulator…",
   "タイムライン": "Timeline",
@@ -701,6 +704,7 @@
   "キーを追加": "Add key",
   "キーを削除": "Delete key",
   "この時刻の全トラックのキーをまとめて移動します。": "Move all keys at this time together.",
-  "目盛りでカーソルを移動し、ひし形のキーを選んで編集します。キーはカーソル位置に追加されます。": "Scrub the ruler to move the edit cursor. Select a diamond to edit a key. New keys go at the cursor.",
+  "目盛りでプレビューをスクラブできます。キーやグループはドラッグで移動し、正確な時刻は入力欄で指定できます。": "Scrub the ruler to preview. Drag keys or groups to move them, or enter the exact time in the inspector.",
+  "使用中": "Occupied",
   "時刻と長さの変更を適用してからビルド・コピーしてください。": "Apply the time and duration changes before building or copying."
 }

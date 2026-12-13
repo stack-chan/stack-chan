@@ -1,5 +1,5 @@
 import { Play, Square } from 'lucide-react'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
 
 import { useI18n } from '@/app/i18n-provider'
 import { SimulatorViewport } from '@/components/stackchan/simulator-surface'
@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button'
 import { useSimulatorEngine } from '@/features/simulator/use-simulator-engine'
 import { buildJavaScriptMod } from '@/services/mod-builder/mod-build-service'
 
-import { previewMod, type Draft } from './model'
+import { previewMod, type Draft, type ScenePreviewFrame } from './model'
 
 type Archive = { name: string; bytes: Uint8Array }
 type PreviewPhase = 'idle' | 'building' | 'loading' | 'playing' | 'finished' | 'error'
@@ -19,7 +19,7 @@ type PreviewRun = {
   abort: AbortController
   timer?: ReturnType<typeof setTimeout>
   startedAt?: number
-  bootingArchive?: boolean
+  archiveAssigned?: boolean
   finished: boolean
   installed: boolean
   playing: boolean
@@ -34,36 +34,43 @@ function stopRun(run: PreviewRun) {
   run.abort.abort()
 }
 
-export function ScenePreview({
+export const ScenePreview = memo(function ScenePreview({
   draft,
+  cursor,
   onPosition,
   onPlaying,
   disabled,
 }: {
   draft: Draft
-  onPosition: (ms: number) => void
+  cursor: { frame: ScenePreviewFrame; positionMs: number }
+  onPosition: (ms: number | null) => void
   onPlaying: (active: boolean) => void
   disabled: boolean
 }) {
   const { t } = useI18n()
   const active = useRef<PreviewRun | null>(null)
+  const lastInteraction = useRef({ draft, cursor })
   const [archive, setArchive] = useState<Archive>()
   const [loadedArchive, setLoadedArchive] = useState<string>()
   const [resettingSimulator, setResettingSimulator] = useState(false)
   const [phase, setPhase] = useState<PreviewPhase>('idle')
   const [error, setError] = useState('')
+  const [startupError, setStartupError] = useState('')
+  const [scrubError, setScrubError] = useState('')
+  const busy = phase === 'building' || phase === 'loading' || phase === 'playing'
 
-  const reset = () => {
-    if (active.current) {
-      if (active.current.bootingArchive) setResettingSimulator(true)
-      stopRun(active.current)
-    }
+  const reset = (keepArchive = false) => {
+    const run = active.current
+    if (run) stopRun(run)
     active.current = null
-    setArchive(undefined)
+    if (!keepArchive) {
+      if (archive || run?.archiveAssigned) setResettingSimulator(true)
+      setArchive(undefined)
+    }
     setLoadedArchive(undefined)
     setPhase('idle')
     setError('')
-    onPosition(0)
+    onPosition(null)
     onPlaying(false)
   }
 
@@ -98,8 +105,19 @@ export function ScenePreview({
     persistence: 'session',
     initialMod: archive,
     clearModFrame: true,
-    onReady: () => setResettingSimulator(false),
+    sceneStudio: {
+      frame: busy || phase === 'finished' ? undefined : cursor.frame,
+      positionMs: cursor.positionMs,
+    },
+    onReady: () => {
+      setResettingSimulator(false)
+      setStartupError('')
+    },
     onTrace: (message) => {
+      if (!busy) {
+        const scrubFailure = message.match(/\[scene-studio\] scrub failed:\s*([a-z0-9-]+)/i)
+        if (scrubFailure) setScrubError(scrubFailure[1])
+      }
       const run = active.current
       if (!run || run.finished || archive?.name !== run.archiveName) return
 
@@ -122,14 +140,31 @@ export function ScenePreview({
     onError: (cause) => {
       const run = active.current
       if (run && archive?.name === run.archiveName) fail(run, cause)
-      else if (!archive) setResettingSimulator(false)
+      else {
+        setResettingSimulator(false)
+        setStartupError(cause instanceof Error ? cause.message : String(cause))
+      }
     },
   })
 
   useLayoutEffect(() => {
+    const previous = lastInteraction.current
+    lastInteraction.current = { draft, cursor }
+    if (previous.cursor.positionMs !== cursor.positionMs || previous.cursor.frame !== cursor.frame) {
+      setScrubError('')
+    }
     const run = active.current
-    if (run && run.draft !== draft) reset()
-  }, [draft])
+    if (previous.draft !== draft && (run || phase === 'error')) {
+      reset(run?.finished && run.installed)
+    } else if (previous.cursor !== cursor && run) {
+      if (run.finished && run.installed) {
+        setPhase('idle')
+        onPosition(null)
+      } else {
+        reset()
+      }
+    }
+  }, [cursor, draft])
 
   useLayoutEffect(() => {
     const run = active.current
@@ -167,7 +202,11 @@ export function ScenePreview({
   }, [])
 
   async function play() {
-    reset()
+    if (active.current) stopRun(active.current)
+    setLoadedArchive(undefined)
+    setError('')
+    setScrubError('')
+    onPosition(0)
     const token = `run-${++nextPreviewToken}`
     const name = `scene-studio-${token}`
     const run: PreviewRun = {
@@ -191,7 +230,7 @@ export function ScenePreview({
       if (active.current !== run) return
       clearTimeout(run.timer)
       run.timer = setTimeout(() => fail(run, 'MOD の実行開始を確認できませんでした。'), startTimeoutMs)
-      run.bootingArchive = true
+      run.archiveAssigned = true
       setArchive({ name: run.archiveName, bytes: result.archive })
       setPhase('loading')
     } catch (cause) {
@@ -199,11 +238,15 @@ export function ScenePreview({
     }
   }
 
-  const busy = phase === 'building' || phase === 'loading' || phase === 'playing'
-  const hostError = phase === 'idle' && simulator.operation.status === 'error' ? simulator.operation.error.message : ''
-  const hasError = phase === 'error' || Boolean(hostError)
+  const hostError =
+    phase === 'idle'
+      ? startupError || (simulator.operation.status === 'error' ? simulator.operation.error.message : '')
+      : ''
+  const hasError = phase === 'error' || Boolean(hostError || scrubError)
+  const errorDetail =
+    error || hostError || (scrubError ? `${t('目盛りを動かしてもう一度試してください。')} (${scrubError})` : '')
   const messages: Record<PreviewPhase, string> = {
-    idle: '先頭から再生します。スクラブではタイムライン上の位置だけが変わります。',
+    idle: '目盛りを動かすとプレビューが更新されます。再生は先頭から始まります。',
     building: 'MOD をビルド中…',
     loading: 'MOD を読み込み中…',
     playing: 'シーンを再生中',
@@ -228,7 +271,7 @@ export function ScenePreview({
           <Play data-icon="inline-start" />
           {t('ビルドして再生')}
         </Button>
-        <Button type="button" variant="outline" disabled={!busy} onClick={reset}>
+        <Button type="button" variant="outline" disabled={!busy} onClick={() => reset()}>
           <Square data-icon="inline-start" />
           {t('停止')}
         </Button>
@@ -237,10 +280,10 @@ export function ScenePreview({
           role={hasError ? 'alert' : 'status'}
         >
           {hasError
-            ? `${t(messages.error)} ${t(error || hostError)}`
+            ? `${t(messages.error)} ${t(errorDetail)}`
             : t(phase === 'idle' && resettingSimulator ? 'シミュレーターを再起動中…' : messages[phase])}
         </p>
       </div>
     </div>
   )
-}
+})

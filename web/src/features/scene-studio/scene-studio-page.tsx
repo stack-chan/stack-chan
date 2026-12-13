@@ -1,5 +1,5 @@
 import { Copy, Minus, Plus, Trash2 } from 'lucide-react'
-import { useMemo, useRef, useState, type FocusEvent, type FormEvent } from 'react'
+import { useCallback, useMemo, useRef, useState, type FocusEvent, type FormEvent } from 'react'
 
 import { useI18n } from '@/app/i18n-provider'
 import { Button } from '@/components/ui/button'
@@ -7,7 +7,7 @@ import {
   deleteKey,
   exportMod,
   expressions,
-  frameAt,
+  indexTimeline,
   moveCue,
   resize,
   sample,
@@ -16,7 +16,7 @@ import {
   type Values,
 } from './model'
 import { ScenePreview } from './scene-preview'
-import { SceneTimeline, trackLabels, type Selection } from './scene-timeline'
+import { SceneTimeline, trackLabels, type KeySelection, type Selection } from './scene-timeline'
 
 const options = {
   expression: expressions.map((name) => ({
@@ -59,8 +59,8 @@ export function SceneStudioPage() {
   const { t } = useI18n()
   const [draft, setDraft] = useState(sample)
   const [selection, setSelection] = useState<Selection>({ kind: 'key', track: 'expression', atMs: 0 })
-  const [cursor, setCursor] = useState(0)
-  const [positionMs, setPositionMs] = useState(0)
+  const [cursorRequest, setCursorRequest] = useState({ atMs: 0 })
+  const [positionMs, setPositionMs] = useState<number | null>(null)
   const [playing, setPlaying] = useState(false)
   const [zoomIndex, setZoomIndex] = useState(0)
   const [timeDraft, setTimeDraft] = useState<string | null>(null)
@@ -71,16 +71,33 @@ export function SceneStudioPage() {
   const codeOutput = useRef<HTMLTextAreaElement>(null)
   const previewPanel = useRef<HTMLElement>(null)
   const code = useMemo(() => exportMod(draft), [draft])
+  const timeline = useMemo(() => indexTimeline(draft), [draft])
 
   const selectedTime = selection.kind === 'track' ? null : selection.atMs
   const selectedTrack = selection.kind === 'group' ? null : selection.track
-  const selectedCue = draft.cues.find((cue) => cue.atMs === selectedTime)
+  const selectedCue = useMemo(() => draft.cues.find((cue) => cue.atMs === selectedTime), [draft, selectedTime])
   const selectedValue = selectedTrack ? selectedCue?.[selectedTrack] : undefined
-  const availableCues = draft.cues.filter((cue) => !selectedTrack || cue[selectedTrack] !== undefined)
-  const currentPosition = Math.min(positionMs, draft.durationMs)
-  const cursorValues = frameAt(draft, cursor)
-  const values = playing ? frameAt(draft, currentPosition) : cursorValues
-  const keyCount = draft.cues.reduce((sum, cue) => sum + Object.keys(cue).length - 1, 0)
+  const timeOptions = useMemo(
+    () =>
+      draft.cues
+        .filter((cue) => !selectedTrack || cue[selectedTrack] !== undefined)
+        .map((cue) => (
+          <option key={cue.atMs} value={cue.atMs}>
+            {cue.atMs} ms
+          </option>
+        )),
+    [draft, selectedTrack]
+  )
+  const cursor = Math.min(cursorRequest.atMs, draft.durationMs)
+  const cursorPose = timeline.at(cursor)
+  // An explicit seek back to the same cursor also restores the frame after a completed run.
+  const previewCursor = useMemo(() => {
+    const positionMs = Math.min(cursorRequest.atMs, draft.durationMs)
+    return { positionMs, frame: timeline.at(positionMs).frame }
+  }, [cursorRequest, draft.durationMs, timeline])
+  const currentPosition = Math.min(positionMs ?? cursor, draft.durationMs)
+  const values = playing ? timeline.at(currentPosition).values : cursorPose.values
+  const keyCount = useMemo(() => draft.cues.reduce((sum, cue) => sum + Object.keys(cue).length - 1, 0), [draft])
   const durationValue = durationDraft ?? String(draft.durationMs)
   const timeValue = timeDraft ?? String(selectedTime ?? cursor)
   const hasTimeDraft = selectedTime !== null && timeValue !== String(selectedTime)
@@ -88,17 +105,47 @@ export function SceneStudioPage() {
   const hasUnappliedDraft = hasTimeDraft || hasDurationDraft
   const zoom = zoomLevels[zoomIndex]
 
-  function describeValue(track: Track, value: Values[Track] | undefined) {
-    const label = options[track].find((option) => option.value === value)?.label
-    return t(label ?? '未設定')
-  }
+  const describeValue = useCallback(
+    (track: Track, value: Values[Track] | undefined) => {
+      const label = options[track].find((option) => option.value === value)?.label
+      return t(label ?? '未設定')
+    },
+    [t]
+  )
 
-  function select(next: Selection) {
-    setSelection(next)
-    setTimeDraft(null)
-    setKeyError('')
-    if (next.kind !== 'track') setCursor(next.atMs)
-  }
+  const seek = useCallback((atMs: number) => setCursorRequest({ atMs }), [])
+
+  const select = useCallback(
+    (next: Selection) => {
+      setSelection(next)
+      setTimeDraft(null)
+      setKeyError('')
+      if (next.kind !== 'track') seek(next.atMs)
+    },
+    [seek]
+  )
+
+  const move = useCallback(
+    (source: KeySelection, atMs: number) => {
+      if (atMs === source.atMs) {
+        select(source)
+        return
+      }
+      try {
+        if (source.kind === 'key') {
+          const value = draft.cues.find((cue) => cue.atMs === source.atMs)?.[source.track]
+          if (value === undefined) return
+          setDraft(setKey(draft, source.track, source.atMs, atMs, value))
+        } else {
+          setDraft(moveCue(draft, source.atMs, atMs))
+        }
+        select({ ...source, atMs })
+      } catch {
+        setKeyError(t('重複しない時刻を 0〜{max} ms の整数で指定してください。', { max: draft.durationMs - 1 }))
+      }
+    },
+    [draft, select, t]
+  )
 
   function applyDuration(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -108,7 +155,7 @@ export function SceneStudioPage() {
       setDraft(next)
       setDurationDraft(null)
       setDurationError('')
-      setCursor((position) => Math.min(position, next.durationMs))
+      if (cursorRequest.atMs > next.durationMs) seek(next.durationMs)
     } catch {
       setDurationError(t('最後のキーより後の時刻を 1〜600000 ms の整数で指定してください。'))
     }
@@ -116,22 +163,7 @@ export function SceneStudioPage() {
 
   function applyTime(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (selection.kind === 'track' || (selection.kind === 'key' && selectedValue === undefined)) return
-    const atMs = integer(timeValue)
-    if (atMs === selection.atMs) {
-      select(selection)
-      return
-    }
-    try {
-      const next =
-        selection.kind === 'group'
-          ? moveCue(draft, selection.atMs, atMs)
-          : setKey(draft, selection.track, selection.atMs, atMs, selectedValue ?? null)
-      setDraft(next)
-      select({ ...selection, atMs })
-    } catch {
-      setKeyError(t('重複しない時刻を 0〜{max} ms の整数で指定してください。', { max: draft.durationMs - 1 }))
-    }
+    if (selection.kind !== 'track') move(selection, integer(timeValue))
   }
 
   function editValue(track: Track, atMs: number, value: Values[Track]) {
@@ -140,7 +172,8 @@ export function SceneStudioPage() {
   }
 
   function addKey(track: Track) {
-    const value = cursorValues[track] === undefined ? defaultValues[track] : cursorValues[track]
+    const values = cursorPose.values
+    const value = values[track] === undefined ? defaultValues[track] : values[track]
     try {
       setDraft(setKey(draft, track, null, cursor, value))
       select({ kind: 'key', track, atMs: cursor })
@@ -190,11 +223,17 @@ export function SceneStudioPage() {
           <div className="scene-studio-readout">
             <h2 id="scene-preview-heading">{t('WASM シミュレーター')}</h2>
             <span data-playing={playing}>
-              {t('WASM 再生位置')} <b>{seconds(currentPosition)}</b>
+              {t(positionMs === null ? 'プレビュー位置' : 'WASM 再生位置')} <b>{seconds(currentPosition)}</b>
             </span>
           </div>
         </div>
-        <ScenePreview draft={draft} onPosition={setPositionMs} onPlaying={setPlaying} disabled={hasUnappliedDraft} />
+        <ScenePreview
+          draft={draft}
+          cursor={previewCursor}
+          onPosition={setPositionMs}
+          onPlaying={setPlaying}
+          disabled={hasUnappliedDraft}
+        />
       </section>
 
       <section className="scene-studio-panel" aria-labelledby="scene-timeline-heading">
@@ -268,8 +307,9 @@ export function SceneStudioPage() {
             selection={selection}
             values={values}
             describeValue={describeValue}
-            onSeek={setCursor}
+            onSeek={seek}
             onSelect={select}
+            onMove={move}
           />
           <aside className="scene-studio-inspector" aria-labelledby="scene-edit-heading">
             <h3 id="scene-edit-heading">{selectedTrack ? t(trackLabels[selectedTrack]) : t('時刻グループ')}</h3>
@@ -287,11 +327,7 @@ export function SceneStudioPage() {
                     {t('未選択')}
                   </option>
                 )}
-                {availableCues.map((cue) => (
-                  <option key={cue.atMs} value={cue.atMs}>
-                    {cue.atMs} ms
-                  </option>
-                ))}
+                {timeOptions}
               </select>
             </label>
             {selectedTime !== null && (
@@ -368,7 +404,9 @@ export function SceneStudioPage() {
           </aside>
         </div>
         <p className="scene-studio-editor-hint">
-          {t('目盛りでカーソルを移動し、ひし形のキーを選んで編集します。キーはカーソル位置に追加されます。')}
+          {t(
+            '目盛りでプレビューをスクラブできます。キーやグループはドラッグで移動し、正確な時刻は入力欄で指定できます。'
+          )}
         </p>
       </section>
 

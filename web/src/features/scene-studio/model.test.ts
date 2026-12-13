@@ -7,7 +7,7 @@ import {
   type Cue,
   type Draft,
   exportMod,
-  frameAt,
+  indexTimeline,
   moveCue,
   previewMod,
   resize,
@@ -25,6 +25,10 @@ const sparse: Draft = {
     { atMs: 2500, expression: 'SAD', hands: 'open' },
     { atMs: 5999, expression: 'HAPPY', hands: 'none', prop: 'none', effect: null },
   ],
+}
+
+function frameAt(draft: Draft, positionMs: number) {
+  return indexTimeline(draft).at(positionMs).values
 }
 
 describe('Scene Studio model', () => {
@@ -147,6 +151,17 @@ describe('Scene Studio model', () => {
     })
   })
 
+  it('keeps the last authored effect time across other tracks and rescrubs the same value', () => {
+    const repeated = setKey(sparse, 'effect', null, 3000, 'thinking')
+    const timeline = indexTimeline(repeated)
+    const earlier = timeline.at(2500)
+    expect(timeline.at(2999)).toBe(earlier)
+    expect(earlier.frame).toMatchObject({ effect: 'thinking', effectStartedMs: 2000 })
+    expect(timeline.at(3000).frame).toMatchObject({ effect: 'thinking', effectStartedMs: 3000 })
+    expect(timeline.at(6000).frame).toMatchObject({ effect: null, effectStartedMs: 5999 })
+    expect(timeline.at(0).frame).toEqual({ effectStartedMs: 0 })
+  })
+
   it.each(['', 'tag!bad', 'test\n', '日本語'])('rejects unsafe preview tokens %j', (token) => {
     expect(() => previewMod(sample, token)).toThrow(TypeError)
   })
@@ -184,6 +199,10 @@ describe('Scene Studio model', () => {
     expect(report.exported.closes).toEqual(['finished'])
     expect(report.exported.errors).toEqual([])
     expect(report.exported.markers).toEqual([])
+    const indexed = indexTimeline(sparse)
+    for (const { atMs, frame } of report.exported.frames) {
+      expect(indexed.at(atMs).frame).toEqual(frame)
+    }
     expect(report.preview).toEqual({
       ...report.exported,
       markers: [

@@ -18,7 +18,7 @@ const toolsWasmPath = /\/tools(?:-[^/]+)?\.wasm$/
 const browser = await chromium.launch({ executablePath: resolveChromium(), headless: true })
 try {
   for (const [name, options] of [
-    ['desktop', { viewport: { width: 1280, height: 900 } }],
+    ['desktop', { viewport: { width: 1366, height: 900 } }],
     ['mobile', { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true }],
   ]) {
     const context = await browser.newContext({ ...options, locale: 'ja-JP' })
@@ -82,6 +82,26 @@ async function checkStudio(context, name) {
     await field('時刻（ms）').fill(String(at))
     await button('時刻を適用').click()
   }
+  async function centerOf(marker) {
+    await marker.scrollIntoViewIfNeeded()
+    const bounds = await marker.boundingBox()
+    assert.ok(bounds, 'key marker is visible')
+    return { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 }
+  }
+  async function pressCenter(marker) {
+    const { x, y } = await centerOf(marker)
+    if (name === 'mobile') await page.touchscreen.tap(x, y)
+    else await page.mouse.click(x, y)
+    assert.equal(await marker.getAttribute('aria-pressed'), 'true', 'the key under the pointer is selected')
+  }
+  async function waitForVisibleCursor() {
+    await page.waitForFunction(() => {
+      const viewport = document.querySelector('.scene-studio-timeline-scroll')
+      const label = viewport.querySelector('.scene-studio-ruler-label').getBoundingClientRect()
+      const head = viewport.querySelector('.scene-studio-playhead').getBoundingClientRect()
+      return head.left >= label.right && head.right <= viewport.getBoundingClientRect().right
+    })
+  }
 
   await status('idle').waitFor()
   assert.equal(await cursor.inputValue(), '0')
@@ -92,8 +112,39 @@ async function checkStudio(context, name) {
     }
   }
   await group(2000).click()
+  const near = name === 'desktop' ? 3900 : 3600
+  await applyTime(near)
+  const earlier = diamond('表情', near)
+  const later = diamond('表情', 4000)
+  // A selected key and its neighbor have overlapping visual hit areas at these widths.
+  await earlier.press('Enter')
+  assert.equal(await earlier.getAttribute('aria-pressed'), 'true')
+  await pressCenter(later)
+  assert.equal(await cursor.inputValue(), '4000')
+
+  const cueExpression = (source, atMs) => timelineFrom(source).cues.find((cue) => cue.atMs === atMs).frame.expression
+  const before = await sourceField.inputValue()
+  const expression = choice('表情')
+  const previous = await expression.inputValue()
+  await expression.selectOption('ANGRY')
+  const after = await sourceField.inputValue()
+  assert.notEqual(cueExpression(after, 4000), cueExpression(before, 4000), 'the clicked key edits the export')
+  assert.equal(cueExpression(after, near), cueExpression(before, near), 'the neighboring key is untouched')
+  await expression.selectOption(previous)
+  await pressCenter(earlier)
+  assert.equal(await cursor.inputValue(), String(near))
+  await pressCenter(later)
+
+  for (let i = 0; i < 3; i += 1) await button('拡大').click()
+  await main.getByText('300%', { exact: true }).waitFor()
+  await waitForVisibleCursor()
+  assert.equal(await cursor.inputValue(), '4000', 'zoom keeps the editing cursor at the selected key')
+  for (let i = 0; i < 3; i += 1) await button('縮小').click()
+
+  await pressCenter(group(near))
   await applyTime(2500)
   assert.equal(await group(2000).count(), 0)
+  assert.equal(await group(near).count(), 0)
   for (const track of tracks) {
     assert.equal(await diamond(track, 2500).count(), 1, `group move preserved ${track}`)
   }
@@ -122,8 +173,22 @@ async function checkStudio(context, name) {
   assert.equal(await diamond('エフェクト', 1).count(), 0)
   assert.equal(await diamond('エフェクト', 3200).count(), 1)
   assert.equal(await diamond('表情', 3200).count(), 0, 'a track key moves independently')
+  if (name === 'desktop') {
+    const marker = diamond('エフェクト', 3200)
+    const { x, y } = await centerOf(marker)
+    const lane = await marker.locator('..').boundingBox()
+    assert.ok(lane)
+    await page.mouse.move(x, y)
+    await page.mouse.down()
+    await page.mouse.move(x + (lane.width * 330) / 6000, y, { steps: 6 })
+    await page.mouse.up()
+    assert.equal(await diamond('エフェクト', 3200).count(), 0)
+    assert.equal(await diamond('エフェクト', 3500).getAttribute('aria-pressed'), 'true', 'the drag snaps to 3500 ms')
+    assert.equal(await cursor.inputValue(), '3500')
+  }
   await button('キーを削除').click()
   assert.equal(await diamond('エフェクト', 3200).count(), 0)
+  assert.equal(await diamond('エフェクト', 3500).count(), 0)
 
   await field('長さ（ms）').fill('6500')
   await button('長さを適用').click()
@@ -149,6 +214,18 @@ async function checkStudio(context, name) {
   assert.deepEqual(edited.object, cues[0].frame.object)
   assert.equal(edited.effect, 'idea')
 
+  const regions = canvasRegions(cues)
+  await cursor.press('Home')
+  const bookFrame = await observeHostFrames(page, regions, 'book')
+  await group(4000).click()
+  await cursor.press('ArrowLeft')
+  assert.equal(await cursor.inputValue(), '3999')
+  const editedFrame = await observeHostFrames(page, regions, 'edited')
+  await cursor.press('ArrowRight')
+  assert.equal(await cursor.inputValue(), '4000')
+  const pointFrame = await observeHostFrames(page, regions, 'point')
+  assert.equal(await preview.getAttribute('data-preview-archive'), null, 'idle scrubbing keeps the base Host')
+  await group(2500).click()
   await status('idle').waitFor()
   assert.equal(toolsRequests.length, 0, 'scrubbing and editing do not load the compiler')
   if (name === 'desktop') {
@@ -168,6 +245,7 @@ async function checkStudio(context, name) {
     }
   }
 
+  for (let i = 0; i < 3; i += 1) await button('拡大').click()
   const tools = page.waitForResponse(
     (response) => response.ok() && toolsWasmPath.test(new URL(response.url()).pathname)
   )
@@ -179,9 +257,11 @@ async function checkStudio(context, name) {
   const token = /^scene-studio-(.+)\.xsa$/.exec(archive ?? '')?.[1]
   assert.ok(token, 'a Scene Studio XSA was installed')
   assert.ok(traces.some((line) => /\[bridge\] launch/.test(line) && /hasArchive:\s*true/.test(line)))
-  const frames = await observePlayback(page, canvasRegions(cues))
+  const frames = await observeHostFrames(page, regions)
   await status('finished').waitFor()
   assert.equal(await cursor.inputValue(), '2500', 'WASM playback leaves editing cursor alone')
+  await waitForVisibleCursor()
+  for (let i = 0; i < 3; i += 1) await button('縮小').click()
   assert.ok(
     traces.some((line) => line.includes(`[scene-studio:${token}] started`)),
     'Host emitted Scene start trace'
@@ -211,12 +291,18 @@ async function checkStudio(context, name) {
   if (artifacts) {
     await page.screenshot({ path: fileURLToPath(new URL(`${name}.png`, artifacts)), fullPage: true })
     await writeFile(new URL(`${name}-scene.ts`, artifacts), source)
-    for (const [stage, frame] of Object.entries(frames)) {
+    const screenshots = {
+      ...frames,
+      'scrub-book': bookFrame.book,
+      'scrub-edited': editedFrame.edited,
+      'scrub-point': pointFrame.point,
+    }
+    for (const [stage, frame] of Object.entries(screenshots)) {
       await writeFile(new URL(`${name}-host-${stage}.png`, artifacts), Buffer.from(frame.split(',')[1], 'base64'))
     }
   }
   console.log(
-    `${name} passed: timeline edits, copied TypeScript, real Host WASM playback and output release (${archive})`
+    `${name} passed: timeline edits, copied TypeScript, idle Host scrubbing, WASM playback and output release (${archive})`
   )
 }
 
@@ -248,10 +334,10 @@ function canvasRegions(cues) {
   }
 }
 
-async function observePlayback(page, regions) {
+async function observeHostFrames(page, regions, idleStage) {
   try {
     const result = await page.waitForFunction(
-      ({ regions, keepPng }) => {
+      ({ regions, keepPng, idleStage }) => {
         const host = document.querySelector('[data-scene-preview]')
         const canvas = host?.querySelector('canvas[aria-hidden="true"]')
         if (!canvas || canvas.width !== 320 || canvas.height !== 240) return false
@@ -289,11 +375,11 @@ async function observePlayback(page, regions) {
         // SAD clips the outer upper parts, shifting the bright pixels inward.
         const slantedEyes = brightEyes && leftEye.skew - rightEye.skew > 0.4
         const openBook = book > 700 && openLeft > 80 && openRight > 80
+        const pointing = book < 10 && openLeft < 20 && point > 80
         const appears = {
           book: book > 700 && holdingLeft > 80 && holdingRight > 80 && effect < 10 && brightEyes,
           edited: openBook && slantedEyes,
-
-          idea: book < 10 && openLeft < 20 && point > 80 && effect > 30,
+          idea: pointing && effect > 30,
           released:
             host.dataset.previewStatus === 'finished' &&
             book < 10 &&
@@ -305,6 +391,12 @@ async function observePlayback(page, regions) {
             holdingRight < 20 &&
             brightEyes,
         }
+        if (idleStage) {
+          const visible = idleStage === 'point' ? pointing : appears[idleStage]
+          return host.dataset.previewStatus === 'idle' && visible
+            ? { [idleStage]: keepPng ? canvas.toDataURL() : '' }
+            : false
+        }
         // Sample continuously so that animated frames cannot pass between browser commands.
         const frames = (window.sceneStudioBrowserFrames ??= {})
         for (const [stage, visible] of Object.entries(appears)) {
@@ -312,11 +404,12 @@ async function observePlayback(page, regions) {
         }
         return Object.keys(frames).length === Object.keys(appears).length && frames
       },
-      { regions, keepPng: Boolean(artifacts) },
+      { regions, keepPng: Boolean(artifacts), idleStage },
       { polling: 40, timeout: 15_000 }
     )
     return result.jsonValue()
   } catch (error) {
+    if (idleStage) throw new Error(`Idle Host canvas did not show the ${idleStage} frame`, { cause: error })
     const stages = await page.evaluate(() => Object.keys(window.sceneStudioBrowserFrames ?? {}))
     throw new Error(`Host canvas observations did not complete. Observed: ${stages.join(', ')}`, { cause: error })
   }

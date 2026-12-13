@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 
 import { useI18n } from '@/app/i18n-provider'
 import { type OperationState } from '@/features/operations/operation-state'
+import type { ScenePreviewFrame } from '@/features/scene-studio/model'
 import { useLogBuffer } from '@/hooks/use-log-buffer'
 import { toAppError } from '@/lib/errors/app-error'
 import {
@@ -28,6 +29,7 @@ type SimulatorEngineOptions = {
   }
   persistence?: 'persistent' | 'session'
   clearModFrame?: boolean
+  sceneStudio?: { frame: ScenePreviewFrame | undefined; positionMs: number }
   runtimeBaseUrl?: string
   onTrace?: (message: string) => void
   onReady?: (ready: SimulatorReady) => void
@@ -46,6 +48,7 @@ export function useSimulatorEngine({
   initialMod,
   persistence = 'persistent',
   clearModFrame = false,
+  sceneStudio,
   runtimeBaseUrl = new URL('../simulator/', document.baseURI).href,
   onTrace,
   onReady,
@@ -55,7 +58,11 @@ export function useSimulatorEngine({
   const viewportRef = useRef<HTMLCanvasElement>(null)
   const screenRef = useRef<HTMLCanvasElement>(null)
   const engineRef = useRef<SimulatorEngine | null>(null)
+  const studioSession = persistence === 'session' && sceneStudio !== undefined
+  const studioFrame = sceneStudio?.frame
+  const studioPositionMs = sceneStudio?.positionMs ?? 0
   const callbacksRef = useRef({ initialMod, onTrace, onReady, onError, t })
+  const studioCursorRef = useRef({ frame: studioFrame, positionMs: studioPositionMs })
   const [operation, setOperation] = useState<OperationState>({ status: 'idle' })
   const [modState, setModState] = useState<ModState>({ result: { status: 'empty' } })
   const [cameraStatus, setCameraStatus] = useState<CameraStatus>({ status: 'idle' })
@@ -63,15 +70,16 @@ export function useSimulatorEngine({
 
   useLayoutEffect(() => {
     const previousMod = callbacksRef.current.initialMod
-    if (
-      clearModFrame &&
-      previousMod &&
-      (previousMod.name !== initialMod?.name || previousMod.bytes !== initialMod.bytes)
-    ) {
-      engineRef.current?.clearScreen()
+    const modChanged = previousMod?.name !== initialMod?.name || previousMod?.bytes !== initialMod?.bytes
+    if (clearModFrame && previousMod && modChanged) engineRef.current?.clearScreen()
+
+    const previousCursor = studioCursorRef.current
+    if (previousCursor.frame !== studioFrame || previousCursor.positionMs !== studioPositionMs) {
+      studioCursorRef.current = { frame: studioFrame, positionMs: studioPositionMs }
+      if (studioSession && !modChanged) engineRef.current?.setSceneStudioFrame(studioFrame, studioPositionMs)
     }
     callbacksRef.current = { initialMod, onTrace, onReady, onError, t }
-  }, [clearModFrame, initialMod, onError, onReady, onTrace, t])
+  }, [clearModFrame, initialMod, onError, onReady, onTrace, studioFrame, studioPositionMs, studioSession, t])
 
   useEffect(() => {
     const viewport = viewportRef.current
@@ -95,6 +103,7 @@ export function useSimulatorEngine({
       screen,
       modStorage,
       runtimeBaseUrl,
+      sceneStudio: studioSession,
       onStatus: (status) => {
         if (!isActive()) return
         const message = callbacksRef.current.t(SIMULATOR_STATUS_MESSAGES[status.code])
@@ -132,6 +141,10 @@ export function useSimulatorEngine({
       return
     }
     engineRef.current = engine
+    if (studioSession) {
+      const { frame, positionMs } = studioCursorRef.current
+      engine.setSceneStudioFrame(frame, positionMs)
+    }
     void (async () => {
       if (initialMod) await modStorage.saveInstalledMod(initialMod)
       if (isActive()) await engine.start()
@@ -141,7 +154,7 @@ export function useSimulatorEngine({
       if (engineRef.current === engine) engineRef.current = null
       engine.dispose()
     }
-  }, [append, initialMod?.bytes, initialMod?.name, persistence, runtimeBaseUrl])
+  }, [append, initialMod?.bytes, initialMod?.name, persistence, runtimeBaseUrl, studioSession])
 
   const run = useCallback(async (action: (engine: SimulatorEngine) => Promise<void>) => {
     const engine = engineRef.current

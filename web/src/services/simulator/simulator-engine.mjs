@@ -41,7 +41,7 @@ import { FirmwareReadiness } from './firmware-readiness.mjs'
 const DRIVER_MAX_ANGULAR_SPEED = 2.4
 
 class StackchanScene {
-  constructor({ viewport, screen, runtimeBaseUrl }) {
+  constructor({ viewport, screen, runtimeBaseUrl, sceneStudio }) {
     this.viewport = viewport
     this.screen = screen
     this.runtimeBaseUrl = runtimeBaseUrl
@@ -71,6 +71,15 @@ class StackchanScene {
     this.controls.target.set(0, -6, 0)
     this.controls.minDistance = 80
     this.controls.maxDistance = 260
+    if (sceneStudio) {
+      const { x, y, z, outer } = computeScreenFrame()
+      this.studioScreenAspect = outer.width / outer.height
+      const halfFov = THREE.MathUtils.degToRad(this.camera.fov / 2)
+      const distance = (outer.height * 1.25) / (2 * Math.tan(halfFov))
+      this.controls.target.set(x, y, z)
+      this.controls.minDistance = distance
+      this.camera.position.set(x + distance * 0.06, y + distance * 0.03, z + distance)
+    }
     this.controls.update()
 
     this.root = new THREE.Group()
@@ -286,6 +295,9 @@ class StackchanScene {
     if (width <= 0 || height <= 0) return
     this.renderer.setSize(width, height, false)
     this.camera.aspect = width / height
+    if (this.studioScreenAspect !== undefined) {
+      this.camera.zoom = Math.min(1, this.camera.aspect / this.studioScreenAspect)
+    }
     this.camera.updateProjectionMatrix()
   }
 
@@ -363,6 +375,7 @@ export class WasmView {
     hostBridge,
     clearGestures,
     runtimeBaseUrl,
+    sceneStudio = false,
     onStatus = () => {},
     onTrace = () => {},
     onModInstallStatus = () => {},
@@ -382,7 +395,7 @@ export class WasmView {
     this.runtime = {
       host: hostBridge,
       view: this,
-      state: {},
+      state: sceneStudio ? { sceneStudio: true } : {},
     }
     this.runCount = 0
     this.interval = 0
@@ -479,13 +492,15 @@ export class WasmView {
       this.fxMainQuit = this.mc._fxMainQuit
       this.fxMainTouch = this.mc._fxMainTouch
       const installation = await this.installSavedModArchive()
+      if (this.disposed) return
       this.readiness.start(installation.result)
       this.launch(installation.pointer)
     } catch (error) {
       this.readiness.clear()
+      if (this.disposed) return
       console.error('[bridge] WASM load failed', error)
       this.onStatus({ status: 'error', code: 'wasm-load-failed' })
-      this.#drawFallbackFace()
+      if (!this.runtime.state.sceneStudio) this.#drawFallbackFace()
       this.onError(error)
     }
   }
@@ -515,8 +530,21 @@ export class WasmView {
   }
 
   #reportReady(installation) {
+    this.sceneStudioReady = this.runtime.state.sceneStudio === true
+    if (this.sceneStudioReady && this.sceneStudioFrame !== undefined) {
+      this.runtime.state.sceneStudioFrame = this.sceneStudioFrame
+    }
     this.runCount += 1
     this.onReady({ runCount: this.runCount, installation })
+  }
+
+  setSceneStudioFrame(frame, positionMs) {
+    if (!this.runtime.state.sceneStudio) return
+    if (frame === undefined && this.sceneStudioFrame === undefined) return
+    const update = JSON.stringify({ frame: frame ?? null, positionMs: frame === undefined ? 0 : positionMs })
+    if (update === this.sceneStudioFrame) return
+    this.sceneStudioFrame = update
+    if (this.sceneStudioReady) this.runtime.state.sceneStudioFrame = update
   }
 
   #handleFirmwarePrint(text) {
@@ -577,6 +605,10 @@ export class WasmView {
   }
 
   launch(archive) {
+    if (this.runtime.state.sceneStudio && typeof this.mc._stackchanSceneStudioUpdate !== 'function') {
+      this.fxMainIdle = undefined
+      throw new Error('Scene Studio に対応したシミュレーターが必要です。WASM のビルド成果物を更新してください。')
+    }
     this.clearGestures()
     console.log('[bridge] launch', {
       width: this.screen.width,
@@ -594,6 +626,8 @@ export class WasmView {
       throw new Error('WASM is not ready')
     }
     console.log('[bridge] restart simulator')
+    this.sceneStudioReady = false
+    delete this.runtime.state.sceneStudioFrame
     this.clearGestures()
     this.fxMainQuit?.()
     this.interval = 0
@@ -603,6 +637,7 @@ export class WasmView {
     this.screen.getContext('2d').clearRect(0, 0, this.screen.width, this.screen.height)
     this.scene.markScreenDirty()
     const installation = await this.installSavedModArchive()
+    if (this.disposed) return
     this.readiness.start(installation.result)
     try {
       this.launch(installation.pointer)
@@ -615,6 +650,8 @@ export class WasmView {
   idle(timeStamp) {
     if (this.fxMainIdle && this.when <= timeStamp) {
       this.when = timeStamp + this.interval
+      // The Host consumes the latest scrub outside of any active firmware callback.
+      if (this.runtime.state.sceneStudioFrame !== undefined) this.mc._stackchanSceneStudioUpdate()
       this.fxMainIdle()
     }
   }
@@ -762,6 +799,7 @@ export class SimulatorEngine {
     onError = () => {},
     modStorage = createModStorage(),
     runtimeBaseUrl = new URL('../simulator/', document.baseURI).href,
+    sceneStudio = false,
   }) {
     this.viewport = viewport
     this.screen = screen
@@ -777,7 +815,7 @@ export class SimulatorEngine {
     this.audioOutBridge = createHostAudioOutBridge()
     this.audioInBridge = createHostAudioInBridge()
     this.cameraBridge = createHostCameraBridge()
-    this.scene = new StackchanScene({ viewport, screen, runtimeBaseUrl })
+    this.scene = new StackchanScene({ viewport, screen, runtimeBaseUrl, sceneStudio })
     this.driverBridge = createHostDriverBridge({
       onRotation: (rotation) => this.scene.applyDriverRotation(rotation),
       onTorque: (torque) => this.scene.setTorqueEnabled(torque),
@@ -797,6 +835,7 @@ export class SimulatorEngine {
       hostBridge: this.hostBridge,
       clearGestures: this.gestureBridge.clear,
       runtimeBaseUrl,
+      sceneStudio,
       onStatus,
       onTrace,
       onModInstallStatus: onModStatus,
@@ -865,6 +904,10 @@ export class SimulatorEngine {
   clearScreen() {
     this.screen.getContext('2d').clearRect(0, 0, this.screen.width, this.screen.height)
     this.scene.render(performance.now())
+  }
+
+  setSceneStudioFrame(frame, positionMs) {
+    this.wasmView.setSceneStudioFrame(frame, positionMs)
   }
 
   async connectCamera() {

@@ -1,6 +1,19 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { UsbConnectionDebouncer } from './connection-state.js'
+import { PttClock, UsbConnectionDebouncer } from './connection-state.js'
+
+test('PTT accepts a fresh touch after weeks of idle maintenance across tick wrap', () => {
+  const clock = new PttClock(0xffff_ffff - 50)
+  for (let days = 1; days <= 55; days++) {
+    const now = (0xffff_ffff - 50 + days * 86_400_000) >>> 0
+    clock.maintain(now)
+    if (days === 25 || days === 55) {
+      assert.equal(clock.accept(now), true)
+      assert.equal(clock.accept(now), false)
+      assert.equal(clock.accept(now - 1), false)
+    }
+  }
+})
 
 test('brief missing-SOF observations preserve the negotiated connection', () => {
   const connection = new UsbConnectionDebouncer(100)

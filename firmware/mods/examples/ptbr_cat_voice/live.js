@@ -191,7 +191,7 @@ export function openLiveMode(context, settings) {
   })
   addControl({
     key: MUTE,
-    label: 'Microfone mudo',
+    label: 'Silenciar microfone',
     kind: 'toggle',
     initialState: false,
     callback: () => {

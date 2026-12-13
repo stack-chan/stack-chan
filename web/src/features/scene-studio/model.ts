@@ -5,11 +5,15 @@ import { Emotion, EmotionNames, type EmotionName } from '../../../../firmware/ho
 import { framesForGesture, type Gesture, type GestureObject, gestures, isGesture } from './hand-prop-sprites'
 
 export { isGesture }
+export type { HandPairState, HandState }
+
+export type NeckPose = Readonly<{ yaw: number; pitch: number }>
+export type HandPreset = keyof typeof hands | Gesture
 
 export type Values = {
   expression: EmotionName
-  hands: keyof typeof hands
-  prop: keyof typeof props | Gesture
+  hands: HandPreset | HandPairState
+  neck: NeckPose
   effect: EmoticonKey | null
 }
 
@@ -23,23 +27,39 @@ export class SceneCueLimitError extends RangeError {}
 
 export const expressions = EmotionNames
 export const effects = EMOTICON_KEYS
+export const handShapes = [
+  'fist',
+  'point',
+  'peace',
+  'open',
+  'side-open',
+] as const satisfies readonly HandState['shape'][]
+
+// Match the Host Scene runtime's coordinate and rotation bounds.
+export const poseLimits = {
+  x: [-320, 640],
+  y: [-240, 480],
+  r: [-2 * Math.PI, 2 * Math.PI],
+  yaw: [-Math.PI, Math.PI],
+  pitch: [-Math.PI / 2, Math.PI / 2],
+} as const
 
 export const sample: Draft = {
   durationMs: 6000,
   cues: [
-    { atMs: 0, expression: 'NEUTRAL', hands: 'book', prop: 'book', effect: null },
-    { atMs: 2000, expression: 'DOUBTFUL', hands: 'think', prop: 'none', effect: 'thinking' },
-    { atMs: 4000, expression: 'HAPPY', hands: 'point', prop: 'none', effect: 'idea' },
+    { atMs: 0, expression: 'NEUTRAL', hands: 'book', effect: null },
+    { atMs: 2000, expression: 'DOUBTFUL', hands: 'think', effect: 'thinking' },
+    { atMs: 4000, expression: 'HAPPY', hands: 'point', effect: 'idea' },
   ],
 }
 
-// The visual tracks from the legacy Scene example, without the physical neck.
+// The authored tracks from the legacy Scene example.
 export const sceneSample: Draft = {
   durationMs: 1600,
   cues: [
     { atMs: 0, expression: 'DOUBTFUL', hands: 'scene-think' },
-    { atMs: 500, expression: 'HAPPY', hands: 'scene-open', prop: 'scene-idea', effect: 'idea' },
-    { atMs: 1300, hands: 'none', prop: 'none', effect: null },
+    { atMs: 500, expression: 'HAPPY', hands: 'scene-open', neck: { yaw: 0.15, pitch: -0.35 }, effect: 'idea' },
+    { atMs: 1300, hands: 'none', effect: null },
   ],
 }
 
@@ -75,20 +95,56 @@ const hands = {
 } satisfies Record<string, HandPairState | null>
 
 // Solid-color props do not require a texture resource.
-const props = {
-  book: { x: 114, y: 168, width: 92, height: 48, color: 0xc27b43 },
-  none: null,
-  'scene-idea': { x: 237, y: 117, width: 18, height: 20, color: 0xff7600 },
-} as const
+const book = { x: 114, y: 168, width: 92, height: 48, color: 0xc27b43 } as const
+const idea = { x: 237, y: 117, width: 18, height: 20, color: 0xff7600 } as const
 
-export const handNames = Object.keys(hands) as Values['hands'][]
-export const propNames = [...(Object.keys(props) as (keyof typeof props)[]), ...gestures]
+export const handNames: readonly HandPreset[] = [...(Object.keys(hands) as (keyof typeof hands)[]), ...gestures]
+
+export function handsForPreset(name: HandPreset): HandPairState | null {
+  return isGesture(name) ? null : hands[name]
+}
 
 type SceneFrame = {
   expression?: Emotion
   hands?: HandPairState | null
-  object?: (typeof props)[keyof typeof props] | GestureObject
+  object?: typeof book | typeof idea | GestureObject | null
+  neck?: NeckPose
   effect?: Values['effect']
+}
+
+function hasFields(value: unknown, keys: readonly string[]): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object') return false
+  const prototype = Object.getPrototypeOf(value)
+  return (prototype === Object.prototype || prototype === null) && Object.keys(value).every((key) => keys.includes(key))
+}
+
+function inRange(value: unknown, [min, max]: readonly [number, number]): boolean {
+  return typeof value === 'number' && value >= min && value <= max
+}
+
+function validHand(value: unknown): boolean {
+  if (value === undefined) return true
+  if (!hasFields(value, ['shape', 'pose']) || !handShapes.some((shape) => shape === value.shape)) return false
+  const { pose } = value
+  if (!hasFields(pose, ['position', 'rotation'])) return false
+  const { position, rotation } = pose
+  return (
+    hasFields(position, ['x', 'y']) &&
+    inRange(position.x, poseLimits.x) &&
+    inRange(position.y, poseLimits.y) &&
+    hasFields(rotation, ['r']) &&
+    inRange(rotation.r, poseLimits.r)
+  )
+}
+
+function copyHands(value: HandPairState): HandPairState | null {
+  const { left, right } = value
+  return left || right
+    ? {
+        ...(left && { left: hand(left.shape, left.pose.position.x, left.pose.position.y, left.pose.rotation.r) }),
+        ...(right && { right: hand(right.shape, right.pose.position.x, right.pose.position.y, right.pose.rotation.r) }),
+      }
+    : null
 }
 
 function validValue(track: string, value: unknown): boolean {
@@ -96,9 +152,15 @@ function validValue(track: string, value: unknown): boolean {
     case 'expression':
       return expressions.some((expression) => expression === value)
     case 'hands':
-      return typeof value === 'string' && Object.hasOwn(hands, value)
-    case 'prop':
-      return typeof value === 'string' && (Object.hasOwn(props, value) || isGesture(value))
+      return typeof value === 'string'
+        ? Object.hasOwn(hands, value) || isGesture(value)
+        : hasFields(value, ['left', 'right']) && validHand(value.left) && validHand(value.right)
+    case 'neck':
+      return (
+        hasFields(value, ['yaw', 'pitch']) &&
+        inRange(value.yaw, poseLimits.yaw) &&
+        inRange(value.pitch, poseLimits.pitch)
+      )
     case 'effect':
       return value === null || effects.some((effect) => effect === value)
     default:
@@ -187,43 +249,36 @@ export function moveCue(draft: Draft, fromMs: number, toMs: number): Draft {
 
 export function timelineFor(draft: Draft) {
   validateDraft(draft)
-  const propKeys = draft.cues.filter((cue) => cue.prop !== undefined)
+  const handKeys = draft.cues.filter((cue) => cue.hands !== undefined)
   const frames = new Map<number, SceneFrame>()
-  let nextPropIndex = 0
-  let gestureActive = false
-  let underlyingHands: Values['hands'] | undefined
+  let nextHandIndex = 0
 
-  for (const { atMs, expression, hands: handName, prop, effect } of draft.cues) {
+  for (const { atMs, expression, hands: handValue, neck, effect } of draft.cues) {
     const frame = frames.get(atMs) ?? {}
     if (expression !== undefined) frame.expression = Emotion[expression]
+    if (neck !== undefined) frame.neck = { yaw: neck.yaw, pitch: neck.pitch }
     if (effect !== undefined) frame.effect = effect
-    if (handName !== undefined) underlyingHands = handName
 
-    const wasGesture: boolean = gestureActive
-    if (prop !== undefined) {
-      const nextPropMs = propKeys[++nextPropIndex]?.atMs ?? draft.durationMs
-      const isNewGesture = isGesture(prop)
-      gestureActive = isNewGesture
-      if (isNewGesture) {
-        // Emit one cycle. Its last frame holds until the next prop key or scene end.
-        for (const { offsetMs, object } of framesForGesture(prop)) {
+    if (handValue !== undefined) {
+      const nextHandMs = handKeys[++nextHandIndex]?.atMs ?? draft.durationMs
+      if (isGesture(handValue)) {
+        // Atlas frames include their own hands. The last frame holds until the next hand key.
+        frame.hands = null
+        for (const { offsetMs, object } of framesForGesture(handValue)) {
           const stepMs = atMs + offsetMs
-          if (stepMs >= nextPropMs) break
+          if (stepMs >= nextHandMs) break
           if (offsetMs === 0) frame.object = object
           else frames.set(stepMs, { object })
         }
       } else {
-        frame.object = props[prop]
+        frame.hands = typeof handValue === 'string' ? handsForPreset(handValue) : copyHands(handValue)
+        frame.object = handValue === 'book' ? book : handValue === 'scene-open' ? idea : null
       }
-    }
-    // Atlas frames include their own hands. Preserve the authored pose for when the gesture clears.
-    if (handName !== undefined || wasGesture !== gestureActive) {
-      frame.hands = gestureActive || underlyingHands === undefined ? null : hands[underlyingHands]
     }
     frames.set(atMs, frame)
   }
   if (frames.size > maxCues) {
-    throw new SceneCueLimitError('The scene exceeds the Host limit of 256 cues after expanding prop animations.')
+    throw new SceneCueLimitError('The scene exceeds the Host limit of 256 cues after expanding gestures.')
   }
   return {
     durationMs: draft.durationMs,

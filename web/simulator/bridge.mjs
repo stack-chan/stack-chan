@@ -52,6 +52,25 @@ export function createHostDriverBridge({ onRotation = () => {}, onTorque = () =>
   }
 }
 
+export function applyWasmDriverTrace(text, { applyRotation, setTorque }) {
+  if (typeof text !== 'string') return
+  // Multiple firmware writes can reach the browser together, including a
+  // torque release followed by the next pose in the same Studio scrub.
+  const commands = /\[WasmDriver\] (?:applyRotation y=(\S+) p=(\S+) r=(\S+) time=|setTorque torque=([01])(?=\s|\[|$))/g
+  for (const [, yaw, pitch, roll, torque] of text.matchAll(commands)) {
+    if (torque !== undefined) {
+      setTorque(torque === '1')
+      continue
+    }
+    const y = Number(yaw)
+    const p = Number(pitch)
+    const r = Number(roll)
+    if (Number.isFinite(y) && Number.isFinite(p) && Number.isFinite(r)) {
+      applyRotation({ y, p, r })
+    }
+  }
+}
+
 export function createHostButtonBridge({
   logger = console.log,
   setTimeoutFn = globalThis.setTimeout,

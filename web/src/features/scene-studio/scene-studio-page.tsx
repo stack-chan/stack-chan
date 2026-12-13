@@ -9,12 +9,10 @@ import {
   effects,
   exportMod,
   expressions,
-  handNames,
   heartSample,
   indexTimeline,
   isGesture,
   moveCue,
-  propNames,
   resize,
   sample,
   sceneSample,
@@ -23,41 +21,9 @@ import {
   type Track,
   type Values,
 } from './model'
+import { HandsField, NeckField, degrees, handLabels, neutralNeck } from './scene-pose-fields'
 import { ScenePreview } from './scene-preview'
 import { SceneTimeline, trackLabels, type KeySelection, type Selection } from './scene-timeline'
-
-const handLabels = {
-  none: 'なし',
-  book: '本を持つ',
-  think: '考えるポーズ',
-  point: '指を立てる',
-  open: '両手を開く',
-  fist: '右手を握る',
-  peace: '右手でピース',
-  'side-open': '右手を横向きに開く',
-  'scene-think': '考えるポーズ（Scene MOD）',
-  'scene-open': '右手を開く（Scene MOD）',
-} satisfies Record<Values['hands'], string>
-
-const propLabels = {
-  none: 'なし',
-  book: '本',
-  'scene-idea': 'オレンジの四角（Scene MOD）',
-  sing: 'マイクで歌う',
-  'read-book': '本を読んでページをめくる',
-  'play-guitar': 'ギターを弾く',
-  'drink-mug': 'マグカップで飲む',
-  'play-bongos': 'ボンゴを叩く',
-  'scratch-record': 'レコードをスクラッチする',
-  'type-keyboard': 'キーボードを打つ',
-  'pilot-joysticks': 'ジョイスティックで操縦する',
-  'turn-wheel': 'ハンドルを回す',
-  'take-photo': 'カメラで撮る',
-  'whisk-bowl': 'ボウルで泡立てる',
-  'paint-brush': '筆で絵を描く',
-  'water-plant': '植木に水をやる',
-  'use-magnifier': '虫眼鏡で見る',
-} satisfies Record<Values['prop'], string>
 
 const effectLabels = {
   heart: 'ハート',
@@ -88,10 +54,8 @@ const options = {
       HOT: 'あつい',
     }[name],
   })),
-  hands: handNames.map((value) => ({ value, label: handLabels[value] })),
-  prop: propNames.map((value) => ({ value, label: propLabels[value] })),
   effect: [{ value: null, label: 'なし' }, ...effects.map((value) => ({ value, label: effectLabels[value] }))],
-} as const satisfies Record<Track, readonly { value: Values[Track]; label: string }[]>
+} as const
 
 const samples = [
   { id: 'reading', label: '本を読む → 考える → ひらめく', draft: sample },
@@ -116,7 +80,12 @@ function initialSelection(draft: Draft): Selection {
     : { kind: 'key', track: 'expression', atMs: cue.atMs }
 }
 
-const defaultValues = { expression: 'NEUTRAL', hands: 'none', prop: 'none', effect: null } as const satisfies Values
+const defaultValues = {
+  expression: 'NEUTRAL',
+  hands: 'none',
+  neck: neutralNeck,
+  effect: null,
+} as const satisfies Values
 const zoomLevels = [1, 1.5, 2, 3, 4] as const
 const seconds = (ms: number) => `${(ms / 1000).toFixed(3)} s`
 const integer = (value: string) => (/^\d+$/.test(value) ? Number(value) : Number.NaN)
@@ -164,7 +133,7 @@ export function SceneStudioPage() {
   const selectedTime = selection.kind === 'track' ? null : selection.atMs
   const selectedTrack = selection.kind === 'group' ? null : selection.track
   const selectedCue = useMemo(() => draft.cues.find((cue) => cue.atMs === selectedTime), [draft, selectedTime])
-  const selectedValue = selectedTrack ? selectedCue?.[selectedTrack] : undefined
+  const optionTrack = selectedTrack === 'expression' || selectedTrack === 'effect' ? selectedTrack : null
   const timeOptions = useMemo(
     () =>
       draft.cues
@@ -185,8 +154,8 @@ export function SceneStudioPage() {
   }, [cursorRequest, draft.durationMs, timeline])
   const currentPosition = Math.min(positionMs ?? cursor, draft.durationMs)
   const values = playing ? timeline.at(currentPosition).values : cursorPose.values
-  const hasGestures = draft.cues.some((cue) => isGesture(cue.prop))
-  const gestureControlsHands = isGesture(values.prop)
+  const hasGestures = draft.cues.some((cue) => isGesture(cue.hands))
+  const hasNeck = draft.cues.some((cue) => cue.neck !== undefined)
   const keyCount = useMemo(() => draft.cues.reduce((sum, cue) => sum + Object.keys(cue).length - 1, 0), [draft])
   const durationValue = durationDraft ?? String(draft.durationMs)
   const timeValue = timeDraft ?? String(selectedTime ?? cursor)
@@ -199,12 +168,20 @@ export function SceneStudioPage() {
   )
 
   const describeValue = useCallback(
-    (track: Track, value: Values[Track] | undefined) => {
-      if (track === 'hands' && gestureControlsHands) return t('小道具の手を表示中')
-      const label = options[track].find((option) => option.value === value)?.label
+    (track: Track, values: Partial<Values>) => {
+      if (track === 'hands') {
+        const hands = values.hands
+        return t(hands === undefined ? '未設定' : typeof hands === 'string' ? handLabels[hands] : '自由に手を配置')
+      }
+      if (track === 'neck') {
+        return values.neck
+          ? t('左右 {yaw}° / 上下 {pitch}°', { yaw: degrees(values.neck.yaw), pitch: degrees(values.neck.pitch) })
+          : t('未設定')
+      }
+      const label = options[track].find((option) => option.value === values[track])?.label
       return t(label ?? '未設定')
     },
-    [gestureControlsHands, t]
+    [t]
   )
 
   const seek = useCallback((atMs: number) => setCursorRequest({ atMs }), [])
@@ -291,6 +268,7 @@ export function SceneStudioPage() {
     try {
       setDraft(setKey(draft, track, atMs, atMs, value))
       setKeyError('')
+      if (cursor !== atMs) seek(atMs)
     } catch (error) {
       setKeyError(error instanceof SceneCueLimitError ? cueLimitMessage : t('キーを変更できません。'))
     }
@@ -494,19 +472,19 @@ export function SceneStudioPage() {
                 </Button>
               </form>
             )}
-            {selection.kind === 'key' && (
+            {selection.kind === 'key' && optionTrack && (
               <label className="scene-studio-field">
-                <span>{t(trackLabels[selection.track])}</span>
+                <span>{t(trackLabels[optionTrack])}</span>
                 <select
-                  value={selectedValue ?? 'none'}
+                  value={selectedCue?.[optionTrack] ?? 'none'}
                   onChange={(event) => {
-                    const option = options[selection.track].find(
+                    const option = options[optionTrack].find(
                       (choice) => (choice.value ?? 'none') === event.currentTarget.value
                     )
-                    if (option) editValue(selection.track, selection.atMs, option.value)
+                    if (option) editValue(optionTrack, selection.atMs, option.value)
                   }}
                 >
-                  {options[selection.track].map((option) => (
+                  {options[optionTrack].map((option) => (
                     <option key={option.value ?? 'none'} value={option.value ?? 'none'}>
                       {t(option.label)}
                     </option>
@@ -514,12 +492,19 @@ export function SceneStudioPage() {
                 </select>
               </label>
             )}
-            {hasGestures && (selectedTrack === 'hands' || selectedTrack === 'prop') && (
-              <p className="scene-studio-help">
-                {t(
-                  '小道具アニメーションが有効な間は、小道具の手を表示します。「本」や「なし」などに切り替えると、手のポーズに戻ります。'
-                )}
-              </p>
+            {selection.kind === 'key' && selection.track === 'hands' && selectedCue?.hands !== undefined && (
+              <HandsField
+                key={`${sampleId}:${selection.atMs}`}
+                value={selectedCue.hands}
+                onChange={(value) => editValue('hands', selection.atMs, value)}
+              />
+            )}
+            {selection.kind === 'key' && selection.track === 'neck' && selectedCue?.neck !== undefined && (
+              <NeckField
+                key={`${sampleId}:${selection.atMs}`}
+                value={selectedCue.neck}
+                onChange={(value) => editValue('neck', selection.atMs, value)}
+              />
             )}
             {selectedTrack ? (
               <div className="scene-studio-key-actions">
@@ -576,6 +561,13 @@ export function SceneStudioPage() {
               </a>{' '}
               {t(
                 'ZIP を firmware/mods/examples/my-scene/ に展開し、manifest.json と同じ場所にコードを mod.ts として保存します。'
+              )}
+            </p>
+          )}
+          {hasNeck && (
+            <p className="scene-studio-help">
+              {t(
+                '首のキーを含む MOD を実機で実行すると、機種の可動範囲内で首が動きます。Scene Studio はシミュレーター内で動作します。'
               )}
             </p>
           )}

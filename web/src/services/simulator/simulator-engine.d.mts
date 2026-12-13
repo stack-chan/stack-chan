@@ -65,6 +65,7 @@ export class SimulatorEngine {
   clearMod(): Promise<void>
   clearScreen(): void
   setSceneStudioFrame(frame: ScenePreviewFrame | undefined, positionMs: number): void
+  setSceneStudioFraming(neckMotion: boolean): void
   connectCamera(): Promise<void>
   pushButton(name: 'a' | 'b' | 'c'): void
   pushGesture(name: SimulatorGesture): void

@@ -10,6 +10,7 @@ const engine = vi.hoisted(() => ({
   start: vi.fn(async () => {}),
   dispose: vi.fn(),
   setSceneStudioFrame: vi.fn(),
+  setSceneStudioFraming: vi.fn(),
 }))
 
 vi.mock('@/services/simulator/simulator-engine.mjs', () => ({
@@ -20,6 +21,7 @@ vi.mock('@/services/simulator/simulator-engine.mjs', () => ({
     start = engine.start
     dispose = engine.dispose
     setSceneStudioFrame = engine.setSceneStudioFrame
+    setSceneStudioFraming = engine.setSceneStudioFraming
   },
 }))
 
@@ -82,21 +84,36 @@ describe('useSimulatorEngine', () => {
     const { rerender } = render(view({ persistence: 'session', sceneStudio: { frame, positionMs: 2500 } }))
     expect(engine.construct).toHaveBeenCalledWith(expect.objectContaining({ sceneStudio: true }))
     expect(engine.setSceneStudioFrame).toHaveBeenLastCalledWith(frame, 2500)
+    expect(engine.setSceneStudioFraming).toHaveBeenLastCalledWith(false)
 
-    rerender(view({ persistence: 'session', sceneStudio: { frame, positionMs: 3200 } }))
+    rerender(view({ persistence: 'session', sceneStudio: { frame, positionMs: 3200, neckMotion: true } }))
     expect(engine.setSceneStudioFrame).toHaveBeenLastCalledWith(frame, 3200)
+    expect(engine.setSceneStudioFraming).toHaveBeenLastCalledWith(true)
     expect(engine.construct).toHaveBeenCalledOnce()
     expect(engine.dispose).not.toHaveBeenCalled()
 
     const archive = { name: 'scene.xsa', bytes: new Uint8Array([0, 0, 0, 8, 0x58, 0x53, 0x5f, 0x41]) }
     engine.setSceneStudioFrame.mockClear()
-    rerender(view({ persistence: 'session', initialMod: archive, sceneStudio: { frame: undefined, positionMs: 0 } }))
+    rerender(
+      view({
+        persistence: 'session',
+        initialMod: archive,
+        sceneStudio: { frame: undefined, positionMs: 0, neckMotion: true },
+      })
+    )
     await vi.waitFor(() => expect(engine.start).toHaveBeenCalledTimes(2))
     expect(engine.dispose).toHaveBeenCalledOnce()
     expect(engine.setSceneStudioFrame).toHaveBeenCalledExactlyOnceWith(undefined, 0)
+    expect(engine.setSceneStudioFraming).toHaveBeenLastCalledWith(true)
 
+    rerender(view({ persistence: 'session', initialMod: archive, sceneStudio: { frame: undefined, positionMs: 0 } }))
+    expect(engine.setSceneStudioFraming).toHaveBeenLastCalledWith(false)
+    expect(engine.construct).toHaveBeenCalledTimes(2)
+
+    engine.setSceneStudioFraming.mockClear()
     rerender(view({ persistence: 'persistent', sceneStudio: { frame, positionMs: 3200 } }))
     expect(engine.construct).toHaveBeenLastCalledWith(expect.objectContaining({ sceneStudio: false }))
     expect(engine.setSceneStudioFrame).toHaveBeenCalledOnce()
+    expect(engine.setSceneStudioFraming).not.toHaveBeenCalled()
   })
 })

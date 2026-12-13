@@ -80,7 +80,11 @@ async function checkStudio(context, name) {
   const diamond = (track, at) => button(`${track}・${at} ms`)
   const field = (label) => main.getByRole('spinbutton', { name: label, exact: true })
   const choice = (label) => main.getByRole('combobox', { name: label, exact: true })
-  const tracks = ['表情', '手のポーズ', '小道具', 'エフェクト']
+  const handsTrack = '手と小道具'
+  const neckTrack = '首のポーズ'
+  const tracks = ['表情', handsTrack, 'エフェクト']
+  const placedHand = { shape: 'point', pose: { position: { x: 50, y: 191 }, rotation: { r: Math.PI / 2 } } }
+  const editedNeck = { yaw: Math.PI / 6, pitch: -Math.PI / 9 }
   async function applyTime(at) {
     await field('時刻（ms）').fill(String(at))
     await button('時刻を適用').click()
@@ -115,6 +119,9 @@ async function checkStudio(context, name) {
   await status('idle').waitFor()
   assert.equal(await cursor.inputValue(), '0')
   assert.equal(timelineFrom(await sourceField.inputValue()).durationMs, 6000)
+  assert.equal(await button(`${handsTrack} トラック`).count(), 1)
+  assert.equal(await button('小道具 トラック').count(), 0)
+  assert.equal(await button(`${neckTrack} トラック`).count(), 1)
   for (const at of [0, 2000, 4000]) {
     for (const track of tracks) {
       assert.equal(await diamond(track, at).count(), 1, `opening sample has ${track} at ${at} ms`)
@@ -160,13 +167,28 @@ async function checkStudio(context, name) {
 
   for (const [track, value] of [
     ['表情', 'SAD'],
-    ['手のポーズ', 'open'],
-    ['小道具', 'book'],
+    [handsTrack, 'open'],
     ['エフェクト', 'idea'],
   ]) {
     await diamond(track, 2500).click()
     await choice(track).selectOption(value)
   }
+  await diamond(handsTrack, 2500).click()
+  await choice(handsTrack).selectOption('custom')
+  await main.getByRole('checkbox', { name: '左手を表示', exact: true }).check()
+  await main.getByRole('checkbox', { name: '右手を表示', exact: true }).check()
+  await choice('左手の開き方').selectOption(placedHand.shape)
+  await field('左手の X 座標').fill(String(placedHand.pose.position.x))
+  await field('左手の Y 座標').fill(String(placedHand.pose.position.y))
+  await choice('左手の向き').selectOption('90')
+  await choice('右手の開き方').selectOption('open')
+
+  await button(`${neckTrack} トラック`).click()
+  await button('キーを追加').click()
+  assert.equal(await diamond(neckTrack, 2500).count(), 1)
+  await field('首のヨー（度）').fill('30')
+  await field('首のピッチ（度）').fill('-20')
+  await diamond('エフェクト', 2500).click()
   assert.equal(await cursor.inputValue(), '2500')
   await cursor.press('ArrowLeft')
   assert.equal(await cursor.inputValue(), '2499')
@@ -217,15 +239,16 @@ async function checkStudio(context, name) {
   )
   const edited = cues[1].frame
   assert.equal(edited.expression, 2)
-  assert.equal(edited.hands.left.shape, 'open')
+  assert.deepEqual(edited.hands.left, placedHand)
   assert.equal(edited.hands.right.shape, 'open')
-  assert.ok(edited.object)
-  assert.deepEqual(edited.object, cues[0].frame.object)
+  assert.equal(edited.object, null, 'placing hands replaces the previous book')
   assert.equal(edited.effect, 'idea')
+  assert.ok(posesMatch(edited.neck, editedNeck), 'degrees are exported in Host radians')
 
   const regions = canvasRegions(cues)
   await cursor.press('Home')
   const bookFrame = await observeHostFrames(page, regions, 'book')
+  await Promise.all([waitForNeckDriver(page, editedNeck), pressCenter(group(2500))])
   await group(4000).click()
   await cursor.press('ArrowLeft')
   assert.equal(await cursor.inputValue(), '3999')
@@ -258,6 +281,7 @@ async function checkStudio(context, name) {
   const tools = page.waitForResponse(
     (response) => response.ok() && toolsWasmPath.test(new URL(response.url()).pathname)
   )
+  const playbackNeck = waitForNeckDriver(page, editedNeck)
   await build.click()
   const wasm = await (await tools).body()
   assert.deepEqual(Array.from(wasm.subarray(0, 4)), [0, 97, 115, 109], 'compiler response is real WebAssembly')
@@ -266,7 +290,7 @@ async function checkStudio(context, name) {
   const token = /^scene-studio-(.+)\.xsa$/.exec(archive ?? '')?.[1]
   assert.ok(token, 'a Scene Studio XSA was installed')
   assert.ok(traces.some((line) => /\[bridge\] launch/.test(line) && /hasArchive:\s*true/.test(line)))
-  const frames = await observeHostFrames(page, regions)
+  const [frames] = await Promise.all([observeHostFrames(page, regions), playbackNeck])
   await status('finished').waitFor()
   assert.equal(await cursor.inputValue(), '2500', 'WASM playback leaves editing cursor alone')
   await waitForVisibleCursor()
@@ -304,8 +328,8 @@ async function checkStudio(context, name) {
     [0, 500, 1300]
   )
   assert.equal(originalScene.cues[1].frame.effect, 'idea')
-  assert.ok(originalScene.cues.every(({ frame }) => !Object.hasOwn(frame, 'neck')))
-  await group(500).click()
+  assert.deepEqual(originalScene.cues[1].frame.neck, { yaw: 0.15, pitch: -0.35 })
+  await Promise.all([waitForNeckDriver(page, originalScene.cues[1].frame.neck), group(500).click()])
   await observeSampleFrame(page, 'scene')
 
   await choice('サンプル').selectOption('heart')
@@ -322,14 +346,13 @@ async function checkStudio(context, name) {
   await choice('サンプル').selectOption('reading')
   assert.equal(await sourceField.inputValue(), readingSource, 'switching samples preserves edits')
 
-  await diamond('小道具', 2500).click()
-  await choice('小道具').selectOption('none')
+  await diamond(handsTrack, 2500).click()
   await applyTime(3000)
   await diamond('表情', 2500).click()
   await applyTime(1280)
   const requestsBeforeGesture = toolsRequests.length
-  await diamond('小道具', 0).click()
-  await choice('小道具').selectOption('drink-mug')
+  await diamond(handsTrack, 0).click()
+  await choice(handsTrack).selectOption('drink-mug')
   const gestureSource = await sourceField.inputValue()
   await button('コードをコピー').click()
   await page.waitForFunction((source) => window.copiedSceneSource === source, gestureSource)
@@ -337,10 +360,10 @@ async function checkStudio(context, name) {
   const first = gesture.cues.find(({ atMs }) => atMs === 0).frame
   const raised = gesture.cues.find(({ atMs }) => atMs === 1280).frame
   const cleared = gesture.cues.find(({ atMs }) => atMs === 3000).frame
-  assert.equal(first.hands, null, 'the prop hides the authored hands')
+  assert.equal(first.hands, null, 'the prop replaces the previous hand layout')
   assert.notEqual(first.object.layers[0].sourceX, raised.object.layers[0].sourceX)
   assert.equal(cleared.object, null)
-  assert.equal(cleared.hands.left.shape, 'open', 'clearing the prop restores the held hand pose')
+  assert.deepEqual(cleared.hands.left, placedHand, 'the next hand key replaces the prop with the custom hand')
   await checkPropDownload(page, main, first.object.layers)
 
   const gestureGeometry = { object: first.object, hand: cleared.hands.left, durationMs: gesture.durationMs }
@@ -380,7 +403,7 @@ async function checkStudio(context, name) {
     }
   }
   console.log(
-    `${name} passed: timeline edits, TypeScript export, sample switching, asset ZIP, idle Host scrubbing, and WASM playback and release (${archive}, ${gestureArchive})`
+    `${name} passed: custom hands, neck keys, TypeScript export, sample switching, asset ZIP, idle Host scrubbing, and WASM playback and release (${archive}, ${gestureArchive})`
   )
 }
 
@@ -391,6 +414,20 @@ function timelineFrom(source) {
     .replace('export default defineMod', 'defineMod')
   const json = runInNewContext(`${program}\nJSON.stringify(timeline)`, { defineMod() {} }, { timeout: 1_000 })
   return JSON.parse(json)
+}
+
+function posesMatch(actual, expected) {
+  return Math.abs(actual?.yaw - expected.yaw) < 0.00001 && Math.abs(actual?.pitch - expected.pitch) < 0.00001
+}
+
+function waitForNeckDriver(page, pose) {
+  return page.waitForEvent('console', {
+    predicate(message) {
+      const driver = /\[WasmDriver\] applyRotation y=(\S+) p=(\S+)/.exec(message.text())
+      return driver && posesMatch({ yaw: Number(driver[1]), pitch: Number(driver[2]) }, pose)
+    },
+    timeout: 35_000,
+  })
 }
 
 async function checkPropDownload(page, main, layers) {
@@ -498,7 +535,7 @@ function canvasRegions(cues) {
     rightEye: [217, 76, 26, 37],
     holdingLeft: around(cues[0].frame.hands.left, 42),
     holdingRight: around(cues[0].frame.hands.right, 42),
-    openLeft: around(cues[1].frame.hands.left, 46),
+    placedLeft: around(cues[1].frame.hands.left, 76),
     openRight: around(cues[1].frame.hands.right, 46),
     point: around(cues[2].frame.hands.right, 40),
   }
@@ -518,6 +555,8 @@ async function observeHostFrames(page, regions, idleStage) {
           let sumX = 0
           let minX = Infinity
           let maxX = -Infinity
+          let minY = Infinity
+          let maxY = -Infinity
           for (let row = y; row < y + height; row += 1) {
             for (let col = x; col < x + width; col += 1) {
               const i = (row * canvas.width + col) * 4
@@ -526,17 +565,24 @@ async function observeHostFrames(page, regions, idleStage) {
                 sumX += col
                 minX = Math.min(minX, col)
                 maxX = Math.max(maxX, col)
+                minY = Math.min(minY, row)
+                maxY = Math.max(maxY, row)
               }
             }
           }
-          return { count, skew: count ? sumX / count - (minX + maxX) / 2 : 0 }
+          return {
+            count,
+            skew: count ? sumX / count - (minX + maxX) / 2 : 0,
+            width: maxX - minX + 1,
+            height: maxY - minY + 1,
+          }
         }
         const light = (r, g, b) => r > 175 && g > 175 && b > 175
         const book = measure('book', (r, g, b) => r > 145 && r - g > 42 && g - b > 25).count
         const effect = measure('effect', (r, g, b) => r > 45 && g > 28 && g - b > 12 && r - b > 20).count
         const leftEye = measure('leftEye', light)
         const rightEye = measure('rightEye', light)
-        const openLeft = measure('openLeft', light).count
+        const placedLeft = measure('placedLeft', light)
         const openRight = measure('openRight', light).count
         const point = measure('point', light).count
         const holdingLeft = measure('holdingLeft', light).count
@@ -544,17 +590,18 @@ async function observeHostFrames(page, regions, idleStage) {
         const brightEyes = leftEye.count > 90 && rightEye.count > 90
         // SAD clips the outer upper parts, shifting the bright pixels inward.
         const slantedEyes = brightEyes && leftEye.skew - rightEye.skew > 0.4
-        const openBook = book > 700 && openLeft > 80 && openRight > 80
-        const pointing = book < 10 && openLeft < 20 && point > 80
+        // The right-facing atlas frame is wider than it is tall.
+        const customHands = book < 10 && placedLeft.count > 80 && placedLeft.width > placedLeft.height && openRight > 80
+        const pointing = book < 10 && placedLeft.count < 20 && point > 80
         const appears = {
           book: book > 700 && holdingLeft > 80 && holdingRight > 80 && effect < 10 && brightEyes,
-          edited: openBook && slantedEyes,
+          edited: customHands && slantedEyes,
           idea: pointing && effect > 30,
           released:
             host.dataset.previewStatus === 'finished' &&
             book < 10 &&
             effect < 10 &&
-            openLeft < 20 &&
+            placedLeft.count < 20 &&
             openRight < 20 &&
             point < 20 &&
             holdingLeft < 20 &&

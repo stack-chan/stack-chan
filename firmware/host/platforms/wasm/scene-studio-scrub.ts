@@ -49,14 +49,14 @@ export function createSceneStudioScrubber(sceneFactory: SceneFactory, reportErro
         reportError('invalid-position')
         continue
       }
-      const { expression, hands, object, effect } = frame
-      const visualFrame: Frame = { expression, hands, object, effect }
-      if (Object.values(visualFrame).every((value) => value === undefined)) continue
+      const { expression, hands, object, effect, neck } = frame
+      const scrubFrame: Frame = { expression, hands, object, effect, neck }
+      if (Object.values(scrubFrame).every((value) => value === undefined)) continue
       // A single cue preserves the current effect's age when the Host seeks
       // to the playhead. The normal Scene renderer owns the paused output.
       const scene = sceneFactory.create({
         durationMs: positionMs,
-        cues: [{ atMs: frame.effectStartedMs, frame: visualFrame }],
+        cues: [{ atMs: frame.effectStartedMs, frame: scrubFrame }],
       })
       if (scene.ok === false) {
         reportError(scene.error.code)

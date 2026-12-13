@@ -6,6 +6,7 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import { STLLoader } from 'three/addons/loaders/STLLoader.js'
 
 import {
+  applyWasmDriverTrace,
   clientPointFromTouch,
   createHostAudioInBridge,
   createHostAudioOutBridge,
@@ -39,16 +40,15 @@ import { createModStorage } from '../../../simulator/mod-storage.mjs'
 import { FirmwareReadiness } from './firmware-readiness.mjs'
 
 const DRIVER_MAX_ANGULAR_SPEED = 2.4
+const NEUTRAL_DRIVER_ROTATION = Object.freeze({ y: 0, p: 0, r: 0 })
 
 class StackchanScene {
   constructor({ viewport, screen, runtimeBaseUrl, sceneStudio }) {
     this.viewport = viewport
     this.screen = screen
     this.runtimeBaseUrl = runtimeBaseUrl
-    this.driverRotation = { y: 0, p: 0, r: 0 }
-    this.targetDriverRotation = { y: 0, p: 0, r: 0 }
-    this.lastDriverUpdateMs = undefined
-    this.torqueEnabled = true
+    this.sceneStudio = sceneStudio
+    this.resetDriverRotation()
     this.geometryTuning = computeGeometryTuning()
     this.raycaster = new THREE.Raycaster()
     this.pointerNdc = new THREE.Vector2()
@@ -71,15 +71,6 @@ class StackchanScene {
     this.controls.target.set(0, -6, 0)
     this.controls.minDistance = 80
     this.controls.maxDistance = 260
-    if (sceneStudio) {
-      const { x, y, z, outer } = computeScreenFrame()
-      this.studioScreenAspect = outer.width / outer.height
-      const halfFov = THREE.MathUtils.degToRad(this.camera.fov / 2)
-      const distance = (outer.height * 1.25) / (2 * Math.tan(halfFov))
-      this.controls.target.set(x, y, z)
-      this.controls.minDistance = distance
-      this.camera.position.set(x + distance * 0.06, y + distance * 0.03, z + distance)
-    }
     this.controls.update()
 
     this.root = new THREE.Group()
@@ -97,8 +88,9 @@ class StackchanScene {
     this.#createBody()
     this.#createFeet()
     this.#createScreen()
-    this.#resize()
     this.resizeTarget = this.viewport.parentElement ?? this.viewport
+    if (sceneStudio) this.setSceneStudioFraming(false)
+    else this.#resize()
     this.resizeObserver = new ResizeObserver(() => this.#resize())
     this.resizeObserver.observe(this.resizeTarget)
   }
@@ -295,18 +287,54 @@ class StackchanScene {
     if (width <= 0 || height <= 0) return
     this.renderer.setSize(width, height, false)
     this.camera.aspect = width / height
-    if (this.studioScreenAspect !== undefined) {
-      this.camera.zoom = Math.min(1, this.camera.aspect / this.studioScreenAspect)
+    if (this.studioFrameAspect !== undefined) {
+      this.camera.zoom = Math.min(1, this.camera.aspect / this.studioFrameAspect)
     }
     this.camera.updateProjectionMatrix()
   }
 
+  setSceneStudioFraming(neckMotion) {
+    if (!this.sceneStudio || this.studioNeckMotion === neckMotion) return
+    this.studioNeckMotion = neckMotion
+    const { x, y, z, outer } = computeScreenFrame()
+    const halfFov = THREE.MathUtils.degToRad(this.camera.fov / 2)
+    const faceDistance = (outer.height * 1.25) / (2 * Math.tan(halfFov))
+    this.controls.minDistance = faceDistance
+    if (neckMotion) {
+      // Fit the rotating head and the stationary feet for the entire timeline.
+      const headRadius = Math.hypot(STACKCHAN_FACE_MM.width / 2, STACKCHAN_FACE_MM.height / 2, z)
+      const distance = (headRadius * 1.06) / Math.sin(halfFov)
+      this.studioFrameAspect = 1
+      this.controls.target.set(0, -4, 0)
+      this.camera.position.set(distance * 0.08, distance * 0.06 - 4, distance)
+    } else {
+      this.studioFrameAspect = outer.width / outer.height
+      this.controls.target.set(x, y, z)
+      this.camera.position.set(x + faceDistance * 0.06, y + faceDistance * 0.03, z + faceDistance)
+    }
+    this.controls.update()
+    this.#resize()
+  }
+
+  resetDriverRotation() {
+    this.driverRotation = NEUTRAL_DRIVER_ROTATION
+    this.targetDriverRotation = NEUTRAL_DRIVER_ROTATION
+    this.lastDriverUpdateMs = undefined
+    this.torqueEnabled = true
+  }
+
   applyDriverRotation(rotation) {
+    if (this.sceneStudio && !this.torqueEnabled) return
     this.targetDriverRotation = { ...this.targetDriverRotation, ...rotation }
   }
 
   setTorqueEnabled(enabled) {
     this.torqueEnabled = enabled
+    if (this.sceneStudio && !enabled) {
+      // The next scrub may reacquire torque before rendering. Keep the current
+      // angle so the new target can take over without a snap to neutral.
+      this.targetDriverRotation = NEUTRAL_DRIVER_ROTATION
+    }
   }
 
   setViewportControlsEnabled(enabled) {
@@ -548,12 +576,18 @@ export class WasmView {
   }
 
   #handleFirmwarePrint(text) {
+    if (this.disposed) return
     if (String(text).trim() === '[system] restart') {
       queueMicrotask(() => {
         if (!this.disposed) this.restart().catch(this.onError)
       })
     }
-    this.#applyFirmwareDriverTrace(text)
+    if (typeof text === 'string' && text.includes('[WasmDriver] ')) {
+      applyWasmDriverTrace(text, {
+        applyRotation: (rotation) => this.scene.applyDriverRotation(rotation),
+        setTorque: (enabled) => this.scene.setTorqueEnabled(enabled),
+      })
+    }
     this.#appendTrace(text)
     console.log(`[firmware] ${text}`)
     this.readiness.onTrace(text)
@@ -566,24 +600,6 @@ export class WasmView {
 
   #appendTrace(text) {
     this.onTrace(String(text))
-  }
-
-  #applyFirmwareDriverTrace(text) {
-    if (typeof text !== 'string' || !text.startsWith('[WasmDriver] ')) return
-    const rotation = text.match(/^\[WasmDriver\] applyRotation y=([^ ]+) p=([^ ]+) r=([^ ]+) time=([^ ]*)/)
-    if (rotation) {
-      const [, y, p, r] = rotation
-      this.scene.applyDriverRotation({
-        y: Number(y),
-        p: Number(p),
-        r: Number(r),
-      })
-      return
-    }
-    const torque = text.match(/^\[WasmDriver\] setTorque torque=([01])/)
-    if (torque) {
-      this.scene.setTorqueEnabled(torque[1] === '1')
-    }
   }
 
   #drawFallbackFace() {
@@ -630,6 +646,7 @@ export class WasmView {
     delete this.runtime.state.sceneStudioFrame
     this.clearGestures()
     this.fxMainQuit?.()
+    if (this.runtime.state.sceneStudio) this.scene.resetDriverRotation()
     this.interval = 0
     this.when = 0
     this.image = null
@@ -903,11 +920,16 @@ export class SimulatorEngine {
 
   clearScreen() {
     this.screen.getContext('2d').clearRect(0, 0, this.screen.width, this.screen.height)
+    if (this.scene.sceneStudio) this.scene.resetDriverRotation()
     this.scene.render(performance.now())
   }
 
   setSceneStudioFrame(frame, positionMs) {
     this.wasmView.setSceneStudioFrame(frame, positionMs)
+  }
+
+  setSceneStudioFraming(neckMotion) {
+    this.scene.setSceneStudioFraming(neckMotion)
   }
 
   async connectCamera() {

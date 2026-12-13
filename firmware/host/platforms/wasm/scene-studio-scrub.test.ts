@@ -48,16 +48,17 @@ test('scrubbing presents a paused visual frame at the exact effect phase and cle
     right: { shape: 'point', pose: { position: { x: 250, y: 180 }, rotation: { r: 0 } } },
   }
   const object = { x: 5, y: 180, width: 20, height: 10, color: 0xf15f44 }
+  const neck = { yaw: 1, pitch: -0.25 }
   scrubber.receive(
     JSON.stringify({
-      frame: { expression: 3, effect: 'thinking', effectStartedMs: 2500, hands, object, neck: { yaw: 1, pitch: 0 } },
+      frame: { expression: 3, effect: 'thinking', effectStartedMs: 2500, hands, object, neck },
       positionMs: 2700,
     }),
   )
   await setImmediate()
   assert.deepEqual(frames, [
     {
-      frame: { expression: 3, effect: 'thinking', effectStartedMs: 2500, hands, object, neck: undefined },
+      frame: { expression: 3, effect: 'thinking', effectStartedMs: 2500, hands, object, neck },
       positionMs: 2700,
     },
   ])
@@ -68,6 +69,32 @@ test('scrubbing presents a paused visual frame at the exact effect phase and cle
   assert.equal(frames.length, 1)
   assert.deepEqual(closed, ['interrupted'])
   assert.deepEqual(errors, [])
+  await scrubber.close()
+})
+
+test('neck-only scrubs own the pose until seeking before the first key', async () => {
+  const { frames, closed, errors, scrubber } = harness()
+  const seek = (positionMs: number, neck?: ScenePresentation['neck']) =>
+    scrubber.receive(JSON.stringify({ frame: { neck, effectStartedMs: 0 }, positionMs }))
+
+  const neck = { yaw: 0.5, pitch: 0.2 }
+  seek(500, neck)
+  await setImmediate()
+  assert.deepEqual(
+    frames.map(({ frame, positionMs }) => ({ neck: frame.neck, positionMs })),
+    [{ neck, positionMs: 500 }],
+  )
+  assert.deepEqual(closed, [])
+
+  seek(499)
+  await setImmediate()
+  assert.deepEqual(closed, ['interrupted'])
+  assert.equal(frames.length, 1)
+
+  seek(500, { yaw: 0, pitch: Math.PI })
+  await setImmediate()
+  assert.deepEqual(errors, ['invalid-timeline'])
+  assert.equal(frames.length, 1)
   await scrubber.close()
 })
 

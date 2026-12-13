@@ -108,6 +108,7 @@ export const ScenePreview = memo(function ScenePreview({
     sceneStudio: {
       frame: busy || phase === 'finished' ? undefined : cursor.frame,
       positionMs: cursor.positionMs,
+      neckMotion: draft.cues.some((cue) => cue.neck !== undefined),
     },
     onReady: () => {
       setResettingSimulator(false)

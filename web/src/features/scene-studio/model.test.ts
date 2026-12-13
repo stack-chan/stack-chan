@@ -8,12 +8,13 @@ import {
   type Draft,
   exportMod,
   handNames,
+  type HandPairState,
   heartSample,
   indexTimeline,
   isGesture,
   moveCue,
   previewMod,
-  propNames,
+  poseLimits,
   resize,
   sample,
   SceneCueLimitError,
@@ -23,13 +24,18 @@ import {
   type Track,
 } from './model'
 
+const freeHands: HandPairState = {
+  left: { shape: 'fist', pose: { position: { x: -320, y: 480 }, rotation: { r: -2 * Math.PI } } },
+  right: { shape: 'point', pose: { position: { x: 640, y: -240 }, rotation: { r: 2 * Math.PI } } },
+}
+
 const sparse: Draft = {
   durationMs: 6000,
   cues: [
-    { atMs: 125, expression: 'NEUTRAL', hands: 'book', prop: 'book' },
+    { atMs: 125, expression: 'NEUTRAL', hands: 'book' },
     { atMs: 2000, effect: 'thinking' },
     { atMs: 2500, expression: 'SAD', hands: 'open' },
-    { atMs: 5999, expression: 'HAPPY', hands: 'none', prop: 'none', effect: null },
+    { atMs: 5999, expression: 'HAPPY', hands: 'none', effect: null },
   ],
 }
 
@@ -50,15 +56,14 @@ describe('Scene Studio model', () => {
   it('holds each track independently across its own inclusive key boundaries', () => {
     expect(frameAt(sparse, 0)).toEqual({})
     expect(frameAt(sparse, 124.999)).toEqual({})
-    expect(frameAt(sparse, 125)).toEqual({ expression: 'NEUTRAL', hands: 'book', prop: 'book' })
+    expect(frameAt(sparse, 125)).toEqual({ expression: 'NEUTRAL', hands: 'book' })
     expect(frameAt(sparse, 2499.999)).toEqual({
       expression: 'NEUTRAL',
       hands: 'book',
-      prop: 'book',
       effect: 'thinking',
     })
-    expect(frameAt(sparse, 2500)).toEqual({ expression: 'SAD', hands: 'open', prop: 'book', effect: 'thinking' })
-    expect(frameAt(sparse, 6000)).toEqual({ expression: 'HAPPY', hands: 'none', prop: 'none', effect: null })
+    expect(frameAt(sparse, 2500)).toEqual({ expression: 'SAD', hands: 'open', effect: 'thinking' })
+    expect(frameAt(sparse, 6000)).toEqual({ expression: 'HAPPY', hands: 'none', effect: null })
     expect(frameAt(sparse, 6001)).toEqual({})
     expect(frameAt(sparse, Number.NaN)).toEqual({})
   })
@@ -66,24 +71,24 @@ describe('Scene Studio model', () => {
   it('moves, adds, updates, and deletes only the selected track', () => {
     const moved = setKey(sparse, 'expression', 125, 2000, 'SLEEPY')
     expect(moved.cues.slice(0, 2)).toEqual([
-      { atMs: 125, hands: 'book', prop: 'book' },
+      { atMs: 125, hands: 'book' },
       { atMs: 2000, expression: 'SLEEPY', effect: 'thinking' },
     ])
     const updated = setKey(moved, 'effect', 2000, 2000, 'idea')
-    expect(frameAt(updated, 2000)).toEqual({ expression: 'SLEEPY', hands: 'book', prop: 'book', effect: 'idea' })
+    expect(frameAt(updated, 2000)).toEqual({ expression: 'SLEEPY', hands: 'book', effect: 'idea' })
     const added = setKey(updated, 'hands', null, 1500, 'none')
-    expect(frameAt(added, 1500)).toEqual({ hands: 'none', prop: 'book' })
+    expect(frameAt(added, 1500)).toEqual({ hands: 'none' })
     const removed = deleteKey(added, 'hands', 1500)
     expect(removed).toEqual(updated)
-    expect(frameAt(removed, 1500)).toEqual({ hands: 'book', prop: 'book' })
-    expect(frameAt(sparse, 1500)).toEqual({ expression: 'NEUTRAL', hands: 'book', prop: 'book' })
+    expect(frameAt(removed, 1500)).toEqual({ hands: 'book' })
+    expect(frameAt(sparse, 1500)).toEqual({ expression: 'NEUTRAL', hands: 'book' })
   })
 
   it('moves all keys together when a cue is moved', () => {
     const moved = moveCue(sparse, 125, 2400)
     expect(moved.cues.slice(0, 2)).toEqual([
       { atMs: 2000, effect: 'thinking' },
-      { atMs: 2400, expression: 'NEUTRAL', hands: 'book', prop: 'book' },
+      { atMs: 2400, expression: 'NEUTRAL', hands: 'book' },
     ])
     expect(frameAt(moved, 2300)).toEqual({ effect: 'thinking' })
   })
@@ -142,7 +147,20 @@ describe('Scene Studio model', () => {
     { hands: '__proto__' },
     { hands: ['book'] },
     { prop: 'uploaded-texture' },
-    { prop: ['book'] },
+    { hands: null },
+    { hands: { right: { shape: 'wave', pose: { position: { x: 0, y: 0 }, rotation: { r: 0 } } } } },
+    { hands: { right: { shape: 'open', pose: { position: { x: 641, y: 0 }, rotation: { r: 0 } } } } },
+    { hands: { left: { shape: 'open', pose: { position: { x: 100, y: -241 }, rotation: { r: 0 } } } } },
+    { hands: { left: { shape: 'open', pose: { position: { x: 100, y: 0 }, rotation: { r: 7 } } } } },
+    { hands: { left: { shape: 'open', pose: { position: { x: 100, y: 0 }, rotation: { r: Infinity } } } } },
+    { hands: { right: { shape: 'open', pose: { position: { x: 100, y: 0 } } } } },
+    { hands: { left: null } },
+    { neck: null },
+    { neck: { yaw: 0 } },
+    { neck: { yaw: 181, pitch: 0 } },
+    { neck: { yaw: 0, pitch: -2 } },
+    { neck: { yaw: NaN, pitch: 0 } },
+    { neck: { yaw: 0, pitch: Infinity } },
     { effect: 'sparkle' },
     { effect: undefined },
   ])('rejects unsupported runtime values %j', (patch) => {
@@ -183,6 +201,7 @@ describe('Scene Studio model', () => {
           frame: {
             expression: Emotion.DOUBTFUL,
             hands: { right: { shape: 'point', pose: { position: { x: 236, y: 160 }, rotation: { r: -0.75 } } } },
+            object: null,
           },
         },
         {
@@ -191,6 +210,7 @@ describe('Scene Studio model', () => {
             expression: Emotion.HAPPY,
             hands: { right: { shape: 'open', pose: { position: { x: 246, y: 150 }, rotation: { r: 0 } } } },
             object: { x: 237, y: 117, width: 18, height: 20, color: 0xff7600 },
+            neck: { yaw: 0.15, pitch: -0.35 },
             effect: 'idea',
           },
         },
@@ -207,7 +227,7 @@ describe('Scene Studio model', () => {
   })
 
   it('plays one original mug animation cycle and holds the last layered frame', () => {
-    const draft: Draft = { durationMs: 600000, cues: [{ atMs: 50, prop: 'drink-mug' }] }
+    const draft: Draft = { durationMs: 600000, cues: [{ atMs: 50, hands: 'drink-mug' }] }
     const timeline = timelineFor(draft)
     expect(timeline.cues.map((cue) => cue.atMs)).toEqual([50, 610, 1010, 1170, 1330, 2050, 2210])
     expect(timeline.cues[0].frame).toEqual({
@@ -231,46 +251,71 @@ describe('Scene Studio model', () => {
     expect(indexed.at(609).frame.object).toEqual(timeline.cues[0].frame.object)
     expect(indexed.at(610).frame.object).toEqual(timeline.cues[1].frame.object)
     expect(indexed.at(600000).frame.object).toEqual(timeline.cues.at(-1)?.frame.object)
-    expect(indexed.at(600000).values).toEqual({ prop: 'drink-mug' })
+    expect(indexed.at(600000).values).toEqual({ hands: 'drink-mug' })
   })
 
-  it('merges simultaneous sprite steps and authored keys, hides poses, and restores the latest hand', () => {
+  it('replaces the hands and prop together, merges other tracks, and trims superseded gesture steps', () => {
     const draft: Draft = {
       durationMs: 3000,
       cues: [
-        { atMs: 0, hands: 'point', prop: 'drink-mug' },
-        { atMs: 560, hands: 'peace', effect: 'heart' },
-        { atMs: 960, prop: 'read-book' },
-        { atMs: 1200, prop: 'book' },
-        { atMs: 2200, prop: 'read-book', hands: 'fist' },
+        { atMs: 0, hands: 'drink-mug' },
+        { atMs: 560, effect: 'heart', neck: { yaw: 0.15, pitch: -0.35 } },
+        { atMs: 960, hands: 'read-book' },
+        { atMs: 1200, hands: 'peace' },
+        { atMs: 2200, hands: 'book' },
       ],
     }
     const cues = timelineFor(draft).cues
     expect(cues.map((cue) => cue.atMs)).toEqual([0, 560, 960, 1200, 2200])
     expect(cues[1].frame).toMatchObject({
-      hands: null,
       effect: 'heart',
+      neck: { yaw: 0.15, pitch: -0.35 },
       object: { layers: [{ sourceX: 418 }, {}, {}, {}, {}] },
     })
     expect(cues[2].frame.object).toMatchObject({ x: 80, y: 170, layers: [{ sourceX: 92 }, {}, {}, {}, {}] })
-    expect(cues[3].frame).toMatchObject({ hands: { right: { shape: 'peace' } }, object: { color: 0xc27b43 } })
-    expect(cues[4].frame.hands).toBeNull()
+    expect(cues[3].frame).toMatchObject({ hands: { right: { shape: 'peace' } }, object: null })
+    expect(cues[4].frame).toMatchObject({
+      hands: { left: { shape: 'side-open' }, right: { shape: 'side-open' } },
+      object: { color: 0xc27b43 },
+    })
     const indexed = indexTimeline(draft)
     expect(indexed.at(1000)).toMatchObject({
-      values: { hands: 'peace', prop: 'read-book', effect: 'heart' },
-      frame: { hands: null, effectStartedMs: 560 },
+      values: { hands: 'read-book', effect: 'heart', neck: { yaw: 0.15, pitch: -0.35 } },
+      frame: { hands: null, effectStartedMs: 560, neck: { yaw: 0.15, pitch: -0.35 } },
     })
-    const removed = deleteKey(draft, 'prop', 960)
+    const removed = deleteKey(draft, 'hands', 960)
     expect(indexTimeline(removed).at(960).frame.object).toMatchObject({ x: 123, y: 136 })
     expect(indexTimeline(removed).at(1200).frame.hands?.right?.shape).toBe('peace')
   })
 
+  it('keeps a free pose until the next hands key and clears both channels when neither hand is visible', () => {
+    const draft = setKey(sample, 'hands', null, 600, freeHands)
+    const cleared = setKey(draft, 'hands', null, 1500, {})
+    const indexed = indexTimeline(cleared)
+    expect(indexed.at(600).frame).toMatchObject({ hands: freeHands, object: null })
+    expect(indexed.at(1499).frame.hands).toEqual(freeHands)
+    expect(indexed.at(1500).frame).toMatchObject({ hands: null, object: null })
+    expect(indexed.at(2000).frame.hands?.right?.shape).toBe('point')
+  })
+
+  it('uses radians for neck keys and preserves authored bounds when scrubbing', () => {
+    const pose = { yaw: poseLimits.yaw[1], pitch: poseLimits.pitch[0] }
+    const draft = setKey(sample, 'neck', null, 700, pose)
+    const next = setKey(draft, 'neck', null, 3500, { yaw: 0, pitch: 0 })
+    const indexed = indexTimeline(next)
+    expect(indexed.at(699).frame.neck).toBeUndefined()
+    expect(indexed.at(700).frame.neck).toEqual(pose)
+    expect(indexed.at(3499).frame.neck).toEqual(pose)
+    expect(indexed.at(3500).frame.neck).toEqual({ yaw: 0, pitch: 0 })
+    expect(indexed.at(0).frame.neck).toBeUndefined()
+  })
+
   it('enforces the scene cue limit on generated frames and on edits that reveal them', () => {
-    const close: Cue = { atMs: 50, prop: 'none' }
+    const close: Cue = { atMs: 50, hands: 'none' }
     const capped: Draft = {
       durationMs: 4000,
       cues: [
-        { atMs: 0, prop: 'drink-mug' },
+        { atMs: 0, hands: 'drink-mug' },
         close,
         ...Array.from({ length: 254 }, (_, index) => ({ atMs: 3000 + index, effect: null })),
       ],
@@ -278,12 +323,12 @@ describe('Scene Studio model', () => {
     expect(timelineFor(capped).cues).toHaveLength(256)
     expect(timelineFor(moveCue(capped, close.atMs, 560)).cues).toHaveLength(256)
     expect(() => moveCue(capped, close.atMs, 561)).toThrow(SceneCueLimitError)
-    expect(() => setKey(capped, 'prop', close.atMs, 561, 'none')).toThrow(SceneCueLimitError)
-    expect(() => deleteKey(capped, 'prop', close.atMs)).toThrow(SceneCueLimitError)
+    expect(() => setKey(capped, 'hands', close.atMs, 561, 'none')).toThrow(SceneCueLimitError)
+    expect(() => deleteKey(capped, 'hands', close.atMs)).toThrow(SceneCueLimitError)
     const clipped: Draft = {
       durationMs: 560,
       cues: [
-        { atMs: 0, prop: 'drink-mug' },
+        { atMs: 0, hands: 'drink-mug' },
         ...Array.from({ length: 255 }, (_, index) => ({ atMs: index + 1, effect: null })),
       ],
     }
@@ -320,7 +365,7 @@ describe('Scene Studio model', () => {
         frame: {
           expression: Emotion.SAD,
           hands: timeline.cues[2].frame.hands,
-          object: timeline.cues[0].frame.object,
+          object: null,
           effect: 'thinking',
           effectStartedMs: 2000,
         },
@@ -351,7 +396,7 @@ describe('Scene Studio model', () => {
   }, 15000)
 
   it('plays every original gesture through the checked TypeScript export and untyped preview', () => {
-    const gestures = propNames.filter(isGesture)
+    const gestures = handNames.filter(isGesture)
     expect(gestures).toEqual([
       'sing',
       'read-book',
@@ -371,8 +416,8 @@ describe('Scene Studio model', () => {
     const draft: Draft = {
       durationMs: gestures.length * 4000 + 1000,
       cues: [
-        ...gestures.map((prop, index) => ({ atMs: index * 4000, prop })),
-        { atMs: gestures.length * 4000, prop: 'none', hands: 'peace' },
+        ...gestures.map((hands, index) => ({ atMs: index * 4000, hands })),
+        { atMs: gestures.length * 4000, hands: freeHands, neck: { yaw: -Math.PI, pitch: Math.PI / 2 } },
       ],
     }
     const timeline = timelineFor(draft)

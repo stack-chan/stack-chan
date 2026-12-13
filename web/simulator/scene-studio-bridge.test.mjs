@@ -63,3 +63,20 @@ test('Studio rejects an older simulator build before launching its Host', (t) =>
   view.idle(1)
   assert.deepEqual(calls, [])
 })
+
+test('restarting Studio resets the renderer after quitting the old firmware', async (t) => {
+  t.mock.method(console, 'log', () => {})
+  const events = []
+  const { view } = createView(true)
+  t.after(() => view.dispose())
+  view.clearGestures = () => {}
+  view.fxMainQuit = () => events.push('quit')
+  view.screen.getContext = () => ({ clearRect() {} })
+  view.scene = { resetDriverRotation: () => events.push('neutral'), markScreenDirty() {} }
+  view.installSavedModArchive = async () => ({ result: { status: 'empty' } })
+  view.fxMainLaunch = () => {}
+  view.launch = () => events.push('launch')
+
+  await view.restart()
+  assert.deepEqual(events, ['quit', 'neutral', 'launch'])
+})

@@ -56,7 +56,7 @@ describe('Scene Studio', () => {
     expect(copy).toBeDisabled()
     await user.click(screen.getByRole('button', { name: '時刻を適用' }))
     expect(cursor).toHaveValue('2500')
-    for (const track of ['表情', '手のポーズ', '小道具', 'エフェクト']) {
+    for (const track of ['表情', '手と小道具', 'エフェクト']) {
       expect(screen.getByRole('button', { name: `${track}・2500 ms` })).toBeVisible()
     }
 
@@ -66,7 +66,7 @@ describe('Scene Studio', () => {
     await user.click(screen.getByRole('button', { name: '時刻を適用' }))
     expect(screen.getByRole('button', { name: '表情・2800 ms' })).toBeVisible()
     expect(screen.queryByRole('button', { name: '表情・2500 ms' })).toBeNull()
-    expect(screen.getByRole('button', { name: '手のポーズ・2500 ms' })).toBeVisible()
+    expect(screen.getByRole('button', { name: '手と小道具・2500 ms' })).toBeVisible()
 
     const expected = exportMod(setKey(moveCue(sample, 2000, 2500), 'expression', 2500, 2800, 'HAPPY'))
     expect(source).toHaveValue(expected)
@@ -78,15 +78,15 @@ describe('Scene Studio', () => {
   it('adds a track key at the cursor and deletes it without changing other tracks', async () => {
     const user = userEvent.setup()
     const { cursor, source } = openStudio()
-    await user.click(screen.getByRole('button', { name: '小道具 トラック' }))
+    await user.click(screen.getByRole('button', { name: '手と小道具 トラック' }))
     fireEvent.change(cursor, { target: { value: '1500' } })
     await user.click(screen.getByRole('button', { name: 'キーを追加' }))
-    expect(screen.getByRole('button', { name: '小道具・1500 ms' })).toHaveAttribute('aria-pressed', 'true')
-    await user.selectOptions(screen.getByRole('combobox', { name: '小道具' }), 'none')
-    expect(source).toHaveValue(exportMod(setKey(sample, 'prop', null, 1500, 'none')))
+    expect(screen.getByRole('button', { name: '手と小道具・1500 ms' })).toHaveAttribute('aria-pressed', 'true')
+    await user.selectOptions(screen.getByRole('combobox', { name: '手と小道具' }), 'none')
+    expect(source).toHaveValue(exportMod(setKey(sample, 'hands', null, 1500, 'none')))
 
     await user.click(screen.getByRole('button', { name: 'キーを削除' }))
-    expect(screen.queryByRole('button', { name: '小道具・1500 ms' })).toBeNull()
+    expect(screen.queryByRole('button', { name: '手と小道具・1500 ms' })).toBeNull()
     expect(source).toHaveValue(exportMod(sample))
   })
 
@@ -122,14 +122,14 @@ describe('Scene Studio', () => {
   it('shows evaluated track values at the editing or real playback position with separate playheads', () => {
     const { cursor, container } = openStudio()
     fireEvent.change(cursor, { target: { value: '2000' } })
-    const hands = screen.getByRole('button', { name: '手のポーズ トラック' })
+    const hands = screen.getByRole('button', { name: '手と小道具 トラック' })
     expect(hands).toHaveTextContent('考えるポーズ')
     expect(container.querySelector('.scene-studio-playback-head')).toBeNull()
 
     fireEvent.click(screen.getByRole('button', { name: 'WASM テスト再生' }))
     expect(hands).toHaveTextContent('指を立てる')
     expect(screen.getByRole('button', { name: '表情 トラック' })).toHaveTextContent('うれしい')
-    expect(screen.getByRole('button', { name: '小道具 トラック' })).toHaveTextContent('なし')
+    expect(screen.getByRole('button', { name: '首のポーズ トラック' })).toHaveTextContent('未設定')
     expect(screen.getByRole('button', { name: 'エフェクト トラック' })).toHaveTextContent('ひらめき')
     expect(cursor).toHaveValue('2000')
     expect(container.querySelector('.scene-studio-playback-head')).toBeVisible()
@@ -146,7 +146,7 @@ describe('Scene Studio', () => {
     await user.selectOptions(picker, 'scene')
     expect(source).toHaveValue(exportMod(sceneSample))
     expect(cursor).toHaveValue('0')
-    expect(screen.getByRole('button', { name: '手のポーズ・500 ms' })).toBeVisible()
+    expect(screen.getByRole('button', { name: '手と小道具・500 ms' })).toBeVisible()
 
     await user.selectOptions(picker, 'heart')
     expect(source).toHaveValue(exportMod(heartSample))
@@ -159,17 +159,17 @@ describe('Scene Studio', () => {
     expect(copy).toBeDisabled()
   })
 
-  it('shows when prop animation draws the hands and offers mask assets only for scenes that use them', async () => {
+  it('shows the active preset and offers mask assets only for scenes that use them', async () => {
     const user = userEvent.setup()
     const { cursor } = openStudio()
-    const hands = screen.getByRole('button', { name: '手のポーズ トラック' })
+    const hands = screen.getByRole('button', { name: '手と小道具 トラック' })
     const assets = () => screen.queryByRole('link', { name: '小道具のマスク素材をダウンロード' })
 
     expect(assets()).toBeNull()
-    await user.click(screen.getByRole('button', { name: '小道具・0 ms' }))
-    const prop = screen.getByRole('combobox', { name: '小道具' })
+    await user.click(screen.getByRole('button', { name: '手と小道具・0 ms' }))
+    const prop = screen.getByRole('combobox', { name: '手と小道具' })
     await user.selectOptions(prop, 'read-book')
-    expect(hands).toHaveTextContent('小道具の手を表示中')
+    expect(hands).toHaveTextContent('本を読んでページをめくる')
     expect(assets()).toHaveAttribute('href', './hand-props.zip')
     expect(assets()).toHaveAttribute('download')
 
@@ -186,14 +186,78 @@ describe('Scene Studio', () => {
     vi.spyOn(sceneModel, 'setKey').mockImplementationOnce(() => {
       throw new sceneModel.SceneCueLimitError()
     })
-    await user.click(screen.getByRole('button', { name: '小道具・4000 ms' }))
-    const prop = screen.getByRole('combobox', { name: '小道具' })
+    await user.click(screen.getByRole('button', { name: '手と小道具・4000 ms' }))
+    const prop = screen.getByRole('combobox', { name: '手と小道具' })
 
     await user.selectOptions(prop, 'type-keyboard')
 
     expect(screen.getByRole('alert')).toHaveTextContent('256 個まで')
-    expect(prop).toHaveValue('none')
+    expect(prop).toHaveValue('point')
     expect(source).toHaveValue(code)
+  })
+
+  it('edits each hand independently, and replacing a prop with free placement clears the prop', async () => {
+    const user = userEvent.setup()
+    const { source } = openStudio()
+    await user.click(screen.getByRole('button', { name: '手と小道具・0 ms' }))
+    await user.selectOptions(screen.getByRole('combobox', { name: '手と小道具' }), 'custom')
+
+    const x = screen.getByRole('spinbutton', { name: '左手の X 座標' })
+    expect(x).toHaveValue(96)
+    expect(screen.getByRole('combobox', { name: '左手の向き' })).toHaveValue('45')
+    fireEvent.change(x, { target: { value: '120' } })
+    await user.selectOptions(screen.getByRole('combobox', { name: '左手の開き方' }), 'peace')
+    await user.selectOptions(screen.getByRole('combobox', { name: '左手の向き' }), '90')
+    const left = { shape: 'peace', pose: { position: { x: 120, y: 193 }, rotation: { r: Math.PI / 2 } } } as const
+    const right = { shape: 'side-open', pose: { position: { x: 224, y: 193 }, rotation: { r: -Math.PI / 4 } } } as const
+    expect(source).toHaveValue(exportMod(setKey(sample, 'hands', 0, 0, { left, right })))
+
+    const rightVisible = screen.getByRole('checkbox', { name: '右手を表示' })
+    await user.click(rightVisible)
+    expect(screen.queryByRole('spinbutton', { name: '右手の X 座標' })).toBeNull()
+    expect(source).toHaveValue(exportMod(setKey(sample, 'hands', 0, 0, { left })))
+    await user.click(rightVisible)
+    expect(source).toHaveValue(exportMod(setKey(sample, 'hands', 0, 0, { left, right })))
+  })
+
+  it('converts neck degrees for export and resets the selected key with the keyboard', async () => {
+    const user = userEvent.setup()
+    const { source } = openStudio()
+    await user.click(screen.getByRole('button', { name: '首のポーズ トラック' }))
+    await user.click(screen.getByRole('button', { name: 'キーを追加' }))
+
+    fireEvent.change(screen.getByRole('spinbutton', { name: '首のヨー（度）' }), { target: { value: '45' } })
+    fireEvent.change(screen.getByRole('slider', { name: '首のピッチ（度） スライダー' }), { target: { value: '-30' } })
+    expect(source).toHaveValue(exportMod(setKey(sample, 'neck', null, 0, { yaw: Math.PI / 4, pitch: -Math.PI / 6 })))
+    expect(screen.getByText(/機種の可動範囲/)).toBeVisible()
+
+    screen.getByRole('button', { name: '首を正面に戻す' }).focus()
+    await user.keyboard('{Enter}')
+    expect(source).toHaveValue(exportMod(setKey(sample, 'neck', null, 0, { yaw: 0, pitch: 0 })))
+  })
+
+  it('restores the exact original neck pose after a sequentially typed number or partial sign is invalid', async () => {
+    const user = userEvent.setup()
+    const { source } = openStudio()
+    await user.selectOptions(screen.getByRole('combobox', { name: 'サンプル' }), 'scene')
+    await user.click(screen.getByRole('button', { name: '首のポーズ・500 ms' }))
+    const yaw = screen.getByRole('spinbutton', { name: '首のヨー（度）' })
+    const original = source.value
+
+    await user.clear(yaw)
+    await user.type(yaw, '200')
+    expect(yaw).toHaveAttribute('aria-invalid', 'true')
+    await user.tab()
+    expect(yaw).toHaveValue(8.594)
+    expect(source).toHaveValue(original)
+
+    await user.clear(yaw)
+    await user.type(yaw, '2')
+    await user.clear(yaw)
+    await user.type(yaw, '-')
+    await user.tab()
+    expect(yaw).toHaveValue(8.594)
+    expect(source).toHaveValue(original)
   })
 
   it('selects the visible MOD source for manual copy if clipboard access fails', async () => {

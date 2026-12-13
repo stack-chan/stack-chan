@@ -15,11 +15,11 @@ import { useI18n } from '@/app/i18n-provider'
 import { type Draft, type Track, type Values } from './model'
 import { nearestKeyTime, snapKeyTime } from './timeline-geometry'
 
-export const tracks = ['expression', 'hands', 'prop', 'effect'] as const satisfies readonly Track[]
+export const tracks = ['expression', 'hands', 'neck', 'effect'] as const satisfies readonly Track[]
 export const trackLabels: Record<Track, string> = {
   expression: '表情',
-  hands: '手のポーズ',
-  prop: '小道具',
+  hands: '手と小道具',
+  neck: '首のポーズ',
   effect: 'エフェクト',
 }
 
@@ -33,7 +33,7 @@ type TimelineProps = {
   zoom: number
   selection: Selection
   values: Partial<Values>
-  describeValue: (track: Track, value: Values[Track] | undefined) => string
+  describeValue: (track: Track, values: Partial<Values>) => string
   onSeek: (atMs: number) => void
   onSelect: (selection: Selection) => void
   onMove: (selection: KeySelection, atMs: number) => void
@@ -271,7 +271,7 @@ export function SceneTimeline({
   const { ticks, snapStep } = useMemo(() => rulerMarks(draft.durationMs, zoom), [draft.durationMs, zoom])
   const cueTimes = useMemo(() => {
     const group: number[] = []
-    const keys: Record<Track, number[]> = { expression: [], hands: [], prop: [], effect: [] }
+    const keys: Record<Track, number[]> = { expression: [], hands: [], neck: [], effect: [] }
     for (const cue of draft.cues) {
       group.push(cue.atMs)
       for (const track of tracks) if (cue[track] !== undefined) keys[track].push(cue.atMs)
@@ -400,7 +400,7 @@ export function SceneTimeline({
                 onClick={() => onSelect({ kind: 'track', track })}
               >
                 <span>{t(trackLabels[track])}</span>
-                <small>{describeValue(track, values[track])}</small>
+                <small>{describeValue(track, values)}</small>
               </button>
               <MarkerLane
                 track={track}

@@ -29,7 +29,7 @@ type SimulatorEngineOptions = {
   }
   persistence?: 'persistent' | 'session'
   clearModFrame?: boolean
-  sceneStudio?: { frame: ScenePreviewFrame | undefined; positionMs: number }
+  sceneStudio?: { frame: ScenePreviewFrame | undefined; positionMs: number; neckMotion?: boolean }
   runtimeBaseUrl?: string
   onTrace?: (message: string) => void
   onReady?: (ready: SimulatorReady) => void
@@ -61,8 +61,9 @@ export function useSimulatorEngine({
   const studioSession = persistence === 'session' && sceneStudio !== undefined
   const studioFrame = sceneStudio?.frame
   const studioPositionMs = sceneStudio?.positionMs ?? 0
+  const studioNeckMotion = sceneStudio?.neckMotion ?? false
   const callbacksRef = useRef({ initialMod, onTrace, onReady, onError, t })
-  const studioCursorRef = useRef({ frame: studioFrame, positionMs: studioPositionMs })
+  const studioCursorRef = useRef({ frame: studioFrame, positionMs: studioPositionMs, neckMotion: studioNeckMotion })
   const [operation, setOperation] = useState<OperationState>({ status: 'idle' })
   const [modState, setModState] = useState<ModState>({ result: { status: 'empty' } })
   const [cameraStatus, setCameraStatus] = useState<CameraStatus>({ status: 'idle' })
@@ -74,12 +75,26 @@ export function useSimulatorEngine({
     if (clearModFrame && previousMod && modChanged) engineRef.current?.clearScreen()
 
     const previousCursor = studioCursorRef.current
+    studioCursorRef.current = { frame: studioFrame, positionMs: studioPositionMs, neckMotion: studioNeckMotion }
     if (previousCursor.frame !== studioFrame || previousCursor.positionMs !== studioPositionMs) {
-      studioCursorRef.current = { frame: studioFrame, positionMs: studioPositionMs }
       if (studioSession && !modChanged) engineRef.current?.setSceneStudioFrame(studioFrame, studioPositionMs)
     }
+    if (studioSession && !modChanged && previousCursor.neckMotion !== studioNeckMotion) {
+      engineRef.current?.setSceneStudioFraming(studioNeckMotion)
+    }
     callbacksRef.current = { initialMod, onTrace, onReady, onError, t }
-  }, [clearModFrame, initialMod, onError, onReady, onTrace, studioFrame, studioPositionMs, studioSession, t])
+  }, [
+    clearModFrame,
+    initialMod,
+    onError,
+    onReady,
+    onTrace,
+    studioFrame,
+    studioNeckMotion,
+    studioPositionMs,
+    studioSession,
+    t,
+  ])
 
   useEffect(() => {
     const viewport = viewportRef.current
@@ -142,7 +157,8 @@ export function useSimulatorEngine({
     }
     engineRef.current = engine
     if (studioSession) {
-      const { frame, positionMs } = studioCursorRef.current
+      const { frame, positionMs, neckMotion } = studioCursorRef.current
+      engine.setSceneStudioFraming(neckMotion)
       engine.setSceneStudioFrame(frame, positionMs)
     }
     void (async () => {

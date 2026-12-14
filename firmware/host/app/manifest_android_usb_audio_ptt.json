@@ -1,0 +1,10 @@
+{
+  "include": ["./manifest_android_usb_audio.json"],
+  "config": {
+    "usbAudio": {
+      "enabled": true,
+      "autoStart": true,
+      "headPtt": true
+    }
+  }
+}

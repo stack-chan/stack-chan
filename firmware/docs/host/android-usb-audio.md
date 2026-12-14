@@ -37,10 +37,31 @@ AndroidはLLM応答開始時のtool catalogをsnapshotし、function callへそ�
 このfieldを送らない旧Androidとはfunction tool非互換である。
 承認session、tool provider、会話状態ハンドラ、状態表示はactivationごとに作成し、`deactivate()`で破棄する。
 `flash:android-usb-audio`は書き込み後にserial monitorを起動せず、CDCポートをAndroid向けに解放する。
-ビルドコマンドは、通常版と診断版のmanifestを切り替えた場合に同じtargetの生成物を自動消去してから再構築する。
-これにより、直前に使ったmanifestの音量や診断capabilityが残らない。
+通常版・診断版・頭部タッチ専用版を切り替えるときは、以前の設定が残らないように、ビルド前に `npm run clean` を実行するか、構成ごとに別の作業ツリーを使う。
 
 生成物はリポジトリ内の`dist/bin/esp32/m5stackchan_cores3/release/stack-chan-host`へ出力される。
+
+## 頭上センサーで話す
+
+通常の M5StackChan CoreS3 用 Host と `dock_bridge` MOD を両方更新する。
+MOD が USB 音声と頭部タッチを有効にする。Host が明示的に `headPtt: false` を指定している場合は無効のままとなる。
+MOD を使わない専用構成では、`firmware/` で次のコマンドを実行する。ビルド後に CoreS3 を USB 接続し、最後のコマンドで頭部タッチ対応版を書き込む。
+
+```sh
+npm run clean
+npm run build:android-usb-audio-ptt
+npm run deploy -- m5stackchan_cores3 --mode=release --manifest host/app/manifest_android_usb_audio_ptt.json
+```
+
+1. Android の会話画面で「本体」と「押して話す」を選ぶ。
+2. 頭上センサーに触れて話し、指を離して確定する。
+3. 取り消す場合は、指を離す前に Android の「録音を取り消す」を押す。
+
+`dock_bridge` で頭を前後にスワイプすると、録音の取り消しに加えて自動会話の開始・停止操作も行われる。
+
+両端が HELLO と HELLO_ACK で EVENT と PTT の両方を広告したときだけ、ファームウェアが操作を送る。
+EVENT は bit 10、PTT は bit 12 を使う。
+センサーの標準サンプリング間隔は 50 ms で、Android が解放通知を受信する時刻には検出と転送の遅延が含まれる。
 
 ## Dockの構成
 
@@ -195,6 +216,7 @@ application eventは`schema: "stackchan.event.v1"`を持つJSON objectである�
 
 | type | 向き | 固有field |
 | --- | --- | --- |
+| `ptt.start`、`ptt.finish`、`ptt.cancel` | DockからAndroid | `turnId`、`source: "button"` |
 | `conversation.start` | DockからAndroid | `requestId`、`source: "headTouch"`、`gesture: "forwardSwipe"` |
 | `conversation.stop` | DockからAndroid | `requestId`、`source: "headTouch"`、`gesture: "backwardSwipe"` |
 | `conversation.result` | AndroidからDock | `requestId`、`success`、`state`、任意の`error` |
@@ -204,6 +226,11 @@ application eventは`schema: "stackchan.event.v1"`を持つJSON objectである�
 | `approval.presented` | DockからAndroid | `requestId` |
 | `approval.response` | DockからAndroid | `requestId`、`decision` |
 | `task.status` | AndroidからDock | `requestId`、`state`（`running`または`idle`） |
+
+PTT は押下時に `ptt-a1b2c3d4-1` のような `turnId` を発行し、解放または取消でも同じ ID を使う。
+中央の小文字 16 進 8 桁は HELLO ごとに生成し、末尾の十進連番は 1 から始まる。
+解放時は押下後に開いたマイクの端数をゼロで 640 バイトまで埋め、`ptt.finish` より先に送る。
+切断または新しい HELLO で処理中のターンを破棄する。PTT には `conversation.result` を使わない。
 
 `conversation.result.state`は`standby`、`connecting`、`listening`、`recognizing`、`speaking`、`blocked`のいずれかである。
 `approval.request.kind`は`command`または`fileChange`である。

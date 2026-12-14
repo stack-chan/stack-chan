@@ -17,7 +17,7 @@
 // baked into the binary, so this must match vendor/tools.wasm.
 import { MOD_HOST_API_RESOURCE, STACKCHAN_HOST_API_VERSION } from '../../firmware/host/app/mod-host-api.js'
 
-export const DEFAULT_TOOLS_VERSION = '10.1.1'
+export const DEFAULT_TOOLS_VERSION = '10.5.0'
 
 export const DEFAULT_MOD_MANIFEST = {
   modules: {

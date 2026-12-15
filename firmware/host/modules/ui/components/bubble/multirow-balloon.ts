@@ -10,6 +10,13 @@ import {
 } from 'piu/MC'
 import { uiFont } from 'ui-theme'
 
+// The pt-BR Latin font has no CJK/kana glyphs; MOD text in those scripts
+// (for example a Japanese warning balloon) falls back to the k8x12 font.
+function balloonFont(text: string | undefined): string {
+  if (text && /[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff]/.test(text)) return 'k8x12-12'
+  return uiFont()
+}
+
 const defaultOptions = {
   left: 0,
   right: 0,
@@ -58,7 +65,7 @@ function getTextStyle(font: string, color: number | string): PiuStyle {
 
 export const MultiRowBalloon = Container.template((opts: MultiRowBalloonOptions = {}) => {
   const o = { ...defaultOptions, ...opts }
-  const font = opts.font ?? uiFont()
+  const font = opts.font ?? balloonFont(opts.text ?? o.text)
   let background: PiuPort | null = null
   let bodyText: BodyText | null = null
   let currentPrimary: number | null = null

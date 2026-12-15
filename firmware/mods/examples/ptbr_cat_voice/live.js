@@ -13,7 +13,6 @@ export function openLiveMode(context, settings) {
   const drawer = context.ui.drawer
   const controls = []
   const addControl = (spec) => controls.push(drawer.addDrawerButton(spec))
-  const networkReady = context.connectivity.network?.ready
 
   let session = null
   let active = false
@@ -22,11 +21,14 @@ export function openLiveMode(context, settings) {
   let muted = false
   let disposed = false
   let releaseFailed = false
+  let closing = null
+  let fatalDuringStart = false
   let statusBalloon
   let releaseFacePause
   let lastMouthUpdate = -Infinity
 
   function showStatus(text) {
+    statusBalloon?.[Symbol.dispose]?.()
     statusBalloon = context.ui.showBalloon(text)
   }
 
@@ -66,7 +68,10 @@ export function openLiveMode(context, settings) {
   }
 
   function onSessionEvent(event) {
-    if (!active) return
+    if (!active) {
+      if (event.type === 'error' && event.fatal) fatalDuringStart = true
+      return
+    }
     if (event.type === 'output.level') {
       const now = Date.now()
       if (event.value !== 0 && now - lastMouthUpdate < 100) return
@@ -82,24 +87,36 @@ export function openLiveMode(context, settings) {
 
   async function start() {
     if (disposed || active || starting) return
+    if (closing) await closing
+    if (disposed || active || starting) return
     starting = true
     stopRequested = false
+    releaseFailed = false
+    fatalDuringStart = false
     try {
       if (typeof settings.apiKey !== 'string' || !settings.apiKey.trim()) {
         showStatus(messages.configuration)
+        drawer.setDrawerButtonState(SESSION, false)
         return
       }
       try {
-        const ready = await networkReady
-        if (disposed || stopRequested) return
+        const ready = await context.connectivity.network?.ready
+        if (disposed || stopRequested) {
+          drawer.setDrawerButtonState(SESSION, false)
+          return
+        }
         if (ready && ready.status !== 'connected') {
           showStatus('Sem rede')
+          drawer.setDrawerButtonState(SESSION, false)
           return
         }
       } catch {
         // Proceed without a network-ready signal; the worker reports its own failures.
       }
-      if (disposed || stopRequested) return
+      if (disposed || stopRequested) {
+        drawer.setDrawerButtonState(SESSION, false)
+        return
+      }
       showStatus(messages.connecting)
       drawer.setDrawerButtonState(SESSION, true)
 
@@ -133,9 +150,17 @@ export function openLiveMode(context, settings) {
             // Ignore; the host already owns the lease on disposal.
           }
         }
+        drawer.setDrawerButtonState(SESSION, false)
         return
       }
-      if (!opened || opened.ok === false) {
+      if (!opened || opened.ok === false || fatalDuringStart) {
+        if (opened?.ok) {
+          try {
+            await opened.value.close({ mode: 'abort' })
+          } catch {
+            // The session already failed; nothing else to release.
+          }
+        }
         showStatus(messages.error)
         drawer.setDrawerButtonState(SESSION, false)
         return
@@ -158,10 +183,16 @@ export function openLiveMode(context, settings) {
 
   async function stop() {
     stopRequested = true
+    if (closing) return closing
     const s = session
     session = null
-    if (!active) return
+    if (!active) {
+      drawer.setDrawerButtonState(SESSION, false)
+      drawer.setDrawerButtonState(MUTE, false)
+      return
+    }
     active = false
+    closing = (async () => {
     resetMouth()
     if (!disposed) showStatus(messages.closing)
     if (s) {
@@ -176,6 +207,12 @@ export function openLiveMode(context, settings) {
     drawer.setDrawerButtonState(SESSION, false)
     drawer.setDrawerButtonState(MUTE, false)
     if (!disposed) showStatus(releaseFailed ? messages.error : messages.idle)
+    })()
+    try {
+      await closing
+    } finally {
+      closing = null
+    }
   }
 
   addControl({
@@ -201,11 +238,16 @@ export function openLiveMode(context, settings) {
         return
       }
       const next = !muted
-      void session.setMicrophoneMuted(next).then((result) => {
-        if (disposed) return
-        muted = result.ok ? next : muted
-        drawer.setDrawerButtonState(MUTE, muted)
-      })
+      void session
+        .setMicrophoneMuted(next)
+        .then((result) => {
+          if (disposed) return
+          muted = result.ok ? next : muted
+          drawer.setDrawerButtonState(MUTE, muted)
+        })
+        .catch(() => {
+          if (!disposed) drawer.setDrawerButtonState(MUTE, muted)
+        })
     },
   })
 

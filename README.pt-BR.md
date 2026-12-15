@@ -65,7 +65,13 @@ O alvo padrão é o **M5StackChan CoreS3**. Para outros hardwares:
 > Gravar este firmware substitui o firmware de fábrica da M5Stack. Para restaurar, siga o procedimento
 > de restauração na [documentação da M5Stack](https://docs.m5stack.com/en/StackChan) usando o M5Burner.
 
-## 3. Configurar a chave da API do Gemini
+## 3. Conectar no Wi-Fi e abrir as configurações
+
+No primeiro uso, ligue o aparelho e siga a tela de configurações (Settings) para conectar na sua rede
+Wi-Fi. A conversa por voz precisa de rede, e é também nas configurações que o idioma e o rosto podem
+ser trocados depois.
+
+## 4. Configurar a chave da API do Gemini
 
 A chave é lida a partir da preferência existente **`ai.token`** do host — **não** é embutida no código.
 Use uma **chave de API do Google AI Studio (Gemini)**, gratuita em <https://aistudio.google.com/apikey>.
@@ -77,7 +83,7 @@ O modelo e a voz ficam no `manifest.json` do MOD (`geminiLive.model` e `geminiLi
 o modelo `gemini-2.5-flash-native-audio-preview-12-2025` e a voz `aoede`, com instruções de gatinho em
 português do Brasil.
 
-## 4. Instalar o MOD de voz em português
+## 5. Instalar o MOD de voz em português
 
 A partir de `firmware/`:
 
@@ -89,7 +95,7 @@ npm run mod -- mods/examples/ptbr_cat_voice/manifest.json
 O primeiro comando gera o pacote XSA. O segundo envia o MOD para o dispositivo que já tem o firmware do
 host instalado (usa `esptool` e descobre a partição `xs` automaticamente).
 
-## 5. Usar
+## 6. Usar
 
 O MOD adiciona um item **“Conversa com IA”** na gaveta (menu), com dois modos:
 
@@ -99,8 +105,14 @@ O MOD adiciona um item **“Conversa com IA”** na gaveta (menu), com dois modo
 | **Conversa Gemini** | Ative **Conversa com IA → Conversa Gemini** e depois o botão **Conversa Gemini**. Fale normalmente. Há também **Silenciar microfone**. |
 
 Para trocar a chave sem usar a preferência, copie `manifest.local.example.json` para
-`manifest.local.json` dentro da pasta do MOD e compile esse manifesto. **Nunca** publique uma chave
-dentro de um arquivo XSA distribuído.
+`manifest.local.json` dentro da pasta do MOD, edite a chave nele e instale esse manifesto:
+
+```console
+npm run mod:build -- mods/examples/ptbr_cat_voice/manifest.local.json
+npm run mod -- mods/examples/ptbr_cat_voice/manifest.local.json
+```
+
+**Nunca** publique uma chave dentro de um arquivo XSA distribuído.
 
 O rosto de **gato** e o idioma **português** já vêm como padrão do aplicativo; você também pode trocá-los
 na gaveta (Rosto e Idioma).
@@ -126,7 +138,7 @@ node --test "dist-architecture/host/**/*.architecture.js"
 
 - A **compilação e gravação em hardware não foram executadas** neste ambiente (Moddable SDK/ESP-IDF não
   estão instalados). Os testes unitários do host e os testes de arquitetura foram executados com sucesso;
-  a validação final no dispositivo deve ser feita seguindo os passos 1–4 acima.
+  a validação final no dispositivo deve ser feita seguindo os passos 1–6 acima.
 - A fonte CJK (`StackchanCJK-Regular.ttf`) foi regenerada para incluir os novos textos localizados em
   japonês e chinês; a fonte Latin (`StackchanLatin-Regular.ttf`) é um subconjunto do Noto Sans.
 

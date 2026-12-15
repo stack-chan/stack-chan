@@ -12,9 +12,6 @@ on:
         required: false
         default: "release"
   push:
-    branches:
-      - develop
-      - main
     paths:
       - "firmware/mods/examples/ptbr_cat_voice/**"
       - ".github/workflows/mod.yml"

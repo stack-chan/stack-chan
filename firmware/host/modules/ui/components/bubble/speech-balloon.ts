@@ -18,6 +18,13 @@ import {
 } from 'piu/MC'
 import { uiFont } from 'ui-theme'
 
+// The pt-BR Latin font has no CJK/kana glyphs; MOD text in those scripts
+// (for example a Japanese warning balloon) falls back to the k8x12 font.
+function balloonFont(text: string | undefined): string {
+  if (text && /[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff]/.test(text)) return 'k8x12-12'
+  return uiFont()
+}
+
 let bubbleTexture: PiuTexture | null = null
 let bubbleSkinCache: Map<string, PiuSkin> | null = null
 let textStyleCache: Map<string, PiuStyle> | null = null
@@ -141,7 +148,7 @@ function getBubbleSkin(color: number, tail: SpeechBalloonTail): PiuSkin {
 
 export const SpeechBalloon = Container.template((opts: BalloonOptions = {}) => {
   const o = { ...defaultOptions, ...opts }
-  const font = opts.font ?? uiFont()
+  const font = opts.font ?? balloonFont(opts.text ?? o.text)
   const paddingX = resolveDimension(opts.paddingX ?? opts.padding, defaultOptions.paddingX)
   const paddingY = resolveDimension(opts.paddingY ?? opts.padding, defaultOptions.paddingY)
   const minHeight = resolveDimension(opts.minHeight, defaultOptions.minHeight)

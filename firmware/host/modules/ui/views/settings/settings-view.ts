@@ -637,7 +637,9 @@ function useRowLocalKeyboardTouches(keyboard: { first?: KeyboardRow }) {
   for (let row = keyboard.first; row; row = row.next) {
     const behavior = row.behavior
     for (const event of ['onTouchBegan', 'onTouchEnded'] as const) {
-      const handle = behavior[event]
+      const handle = behavior?.[event]
+      if (typeof handle !== 'function' || Object.getOwnPropertyDescriptor(behavior, event)?.configurable === false)
+        continue
       Object.defineProperty(behavior, event, {
         value(this: KeyboardRow['behavior'], port: KeyboardRow, id: number, x: number, y: number, ticks: number) {
           handle.call(this, port, id, x - port.x, y, ticks)

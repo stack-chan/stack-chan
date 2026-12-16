@@ -62,6 +62,7 @@
     "build:release:m5stack_core2": "node scripts/bundle-target.mjs m5stack_core2",
     "build:release:m5stack_cores3": "node scripts/bundle-target.mjs m5stack_cores3",
     "build:release:m5stackchan_cores3": "node scripts/bundle-target.mjs m5stackchan_cores3",
+    "build:release:m5stack_stopwatch": "node scripts/bundle-target.mjs m5stack_stopwatch",
     "build:release:stackchan_rt": "node scripts/firmware.mjs build stackchan_rt --mode=release",
     "build:release:takao_core2_sg90": "node scripts/firmware.mjs build takao_core2_sg90 --mode=release",
     "build:lin": "node scripts/run-mcconfig.mjs -m -p lin -t build \"$PWD/host/app/manifest_local.json\"",

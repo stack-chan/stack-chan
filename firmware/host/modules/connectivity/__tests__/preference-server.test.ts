@@ -511,3 +511,21 @@ for (const failure of ['throw', 'NaN', 'negative'] as const) {
     server.close()
   })
 }
+
+test('write-only credentials survive blank updates and are never notified or logged', async () => {
+  const { PreferenceServer, preference, traces } = await setup()
+  preference.resetPreference({ 'ai.geminiToken': 'original-secret' })
+  const server = new PreferenceServer({
+    keys: [['ai', 'geminiToken', String]],
+    writeOnlyKeys: ['ai.geminiToken'],
+  }) as TestPreferenceServer
+  server.enableWrites(BLE_PREFERENCE_WRITE_WINDOW_MS)
+  server.onCharacteristicNotifyEnabled({ name: 'tx' })
+  assert.deepEqual(notificationPayload(server), { prop: 'ai.geminiToken', value: '' })
+  for (const blank of ['', '  ']) server.receiveAndSetPreference('ai', 'geminiToken', blank)
+  assert.equal(preference.default.get('ai', 'geminiToken'), 'original-secret')
+  server.receiveAndSetPreference('ai', 'geminiToken', 'new-secret')
+  assert.equal(preference.default.get('ai', 'geminiToken'), 'new-secret')
+  assert.equal(server.notifications.length, 1)
+  assert.doesNotMatch(traces.join(''), /secret/)
+})

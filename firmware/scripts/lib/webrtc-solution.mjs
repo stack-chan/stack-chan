@@ -1,7 +1,7 @@
-import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, readFileSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { buildOutputDirectory } from './build-output.mjs'
+import { prepareGitDependency } from './git-dependency.mjs'
 
 export const webRtcSolutionRevision = 'c8650846b512e6e1375e5f78c1c41619b8d645eb'
 export const webRtcComponents = ['esp_webrtc', 'esp_peer', 'media_lib_utils', 'webrtc_utils', 'av_render']
@@ -39,13 +39,7 @@ export function prepareWebRtcSolution({
 } = {}) {
   if (solutionDirectory) return validateSolution(path.resolve(solutionDirectory))
   const directory = path.join(outputDirectory, 'dependencies', 'esp-webrtc-solution')
-  const head = git(directory, ['rev-parse', 'HEAD'], false)
-  if (head !== webRtcSolutionRevision) {
-    mkdirSync(directory, { recursive: true })
-    git(directory, ['init', '--quiet'])
-    git(directory, ['fetch', '--depth=1', repository, webRtcSolutionRevision])
-    git(directory, ['checkout', '--detach', '--quiet', 'FETCH_HEAD'])
-  }
+  prepareGitDependency(directory, repository, webRtcSolutionRevision)
   return validateSolution(directory)
 }
 
@@ -54,13 +48,4 @@ function validateSolution(directory) {
     if (!existsSync(path.join(directory, 'components', name, 'CMakeLists.txt')))
       throw new Error(`Missing WebRTC component: ${name} (${directory})`)
   return directory
-}
-
-function git(directory, args, required = true) {
-  const result = spawnSync('git', ['-C', directory, ...args], { encoding: 'utf8' })
-  if (result.error || result.status !== 0) {
-    if (!required) return undefined
-    throw new Error(`WebRTC dependency git ${args[0]} failed: ${result.error?.message ?? result.stderr.trim()}`)
-  }
-  return result.stdout.trim()
 }

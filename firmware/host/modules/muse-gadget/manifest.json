@@ -1,0 +1,8 @@
+{
+  "modules": {
+    "muse-chat-agent": "./chat-agent",
+    "muse-chat-session": "./chat-session",
+    "chat-turn": "./chat-turn",
+    "muse-session-id": "./session-id"
+  }
+}

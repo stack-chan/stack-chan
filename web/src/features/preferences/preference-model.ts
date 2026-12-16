@@ -12,6 +12,8 @@ export const PREFERENCE_KEYS = [
   'tts.token',
   'tts.voice',
   'tts.volume',
+  'ai.geminiToken',
+  'muse_sdk.sdk_token',
   'ai.token',
   'ai.context',
   'mcp.token',
@@ -34,6 +36,8 @@ export const DEFAULT_PREFERENCES: PreferenceValues = {
   'tts.token': '',
   'tts.voice': '',
   'tts.volume': '1',
+  'ai.geminiToken': '',
+  'muse_sdk.sdk_token': '',
   'ai.token': '',
   'ai.context': '',
   'mcp.token': '',
@@ -41,3 +45,5 @@ export const DEFAULT_PREFERENCES: PreferenceValues = {
 
 export const isPreferenceKey = (value: string): value is PreferenceKey =>
   (PREFERENCE_KEYS as readonly string[]).includes(value)
+
+export const isMuseCredential = (key: string) => key === 'ai.geminiToken' || key === 'muse_sdk.sdk_token'

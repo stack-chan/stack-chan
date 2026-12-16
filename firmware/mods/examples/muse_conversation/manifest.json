@@ -1,0 +1,17 @@
+{
+  "include": ["../../../typings/mod/manifest.json"],
+  "modules": {
+    "stackchan/muse-conversation": "../../../host/modules/muse-gadget/host-control.d.ts",
+    "*": ["./mod"],
+    "muse-mod/ui": "./muse-ui",
+    "muse-mod/pairing-screen": "./pairing-screen",
+    "app-default-behavior/on-context-created": "./typings/default-behavior.d.ts",
+    "chat-status-bar": "./typings/chat-status-bar.d.ts",
+    "rolling-text-lines": "./typings/rolling-text-lines.d.ts"
+  },
+  "typescript": {
+    "tsconfig": {
+      "compilerOptions": { "skipLibCheck": true }
+    }
+  }
+}

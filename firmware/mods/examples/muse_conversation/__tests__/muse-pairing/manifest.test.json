@@ -1,0 +1,41 @@
+{
+  "include": [
+    "../../../../../host/modules/ui/manifest.json",
+    "../../../../../host/modules/testing/manifest.json"
+  ],
+  "resources": {
+    "*": ["../../../../../host/app/strings/*"],
+    "*-mask": [
+      "$(MODDABLE)/examples/assets/fonts/OpenSans-Regular-24",
+      {
+        "source": "../../../../../host/modules/ui/assets/fonts/k8x12",
+        "size": 12,
+        "characterFiles": "../../../../../host/modules/ui/assets/fonts/k8x12-chars.txt",
+        "localization": true,
+        "monochrome": true
+      }
+    ],
+    "*-alpha": [
+      {
+        "source": "../../../../../host/modules/ui/assets/fonts/k8x12",
+        "size": 24,
+        "characters": "Stack-chan[・ω・]",
+        "monochrome": true
+      }
+    ]
+  },
+  "modules": {
+    "stackchan/muse-conversation": "../../../../../host/modules/muse-gadget/host-control.d.ts",
+    "muse-mod/ui": "../../muse-ui",
+    "muse-mod/pairing-screen": "../../pairing-screen",
+    "main": "./muse-pairing.test"
+  },
+  "creation": { "stack": 1024 },
+  "typescript": {
+    "tsconfig": {
+      "compilerOptions": {
+        "skipLibCheck": true
+      }
+    }
+  }
+}

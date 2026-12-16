@@ -37,6 +37,13 @@ function dryRunCommand(command, ...args) {
   return result.stdout + result.stderr
 }
 
+test('StopWatch selects its own board and standard host without WebRTC', () => {
+  const output = dryRunCommand('build', 'stopwatch')
+  assert.match(output, /platform=esp32:\.\/host\/platforms\/m5stack_stopwatch\b/)
+  assert.match(output, /manifest=\.\/host\/app\/manifest_m5stack_stopwatch\.json/)
+  assert.doesNotMatch(output, /ESP_WEBRTC_SOLUTION/)
+})
+
 test('host build, flash, and deploy commands default to release mode', () => {
   for (const command of ['build', 'flash', 'deploy']) {
     const output = dryRunCommand(command)

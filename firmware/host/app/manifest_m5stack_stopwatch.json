@@ -1,0 +1,9 @@
+{
+  "include": [
+    "../platforms/m5stack_stopwatch/manifest.audio.json",
+    "./manifest.json"
+  ],
+  "config": {
+    "enablePowerButton": false
+  }
+}

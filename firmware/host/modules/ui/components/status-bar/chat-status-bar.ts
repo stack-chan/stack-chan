@@ -446,9 +446,9 @@ export const ChatStatusBar = Container.template((options: ChatStatusBarOptions =
   return {
     name: 'ChatStatusBar',
     anchor: 'APP_BAR',
-    left: 0,
-    right: 0,
-    top: 0,
+    left: UI.safeInset,
+    right: UI.safeInset,
+    top: UI.safeInset,
     height: barHeight,
     skin: skins.bar,
     contents: [

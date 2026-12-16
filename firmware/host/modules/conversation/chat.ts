@@ -293,11 +293,18 @@ function createChatConversation(options: {
           },
           onStateChanged(value: number) {
             const state = mapState(value, constants)
+            if (state === ChatState.FAILED || state === ChatState.DISCONNECTED)
+              trace(`[chat] state=${state} error=${io?.error ?? ''}\n`)
             if (state === ChatState.CONNECTED) ready.resolve()
             if (state === ChatState.DISCONNECTED || state === ChatState.FAILED) {
               ended.resolve(state === ChatState.DISCONNECTED)
               if (!settled) ready.reject(voiceError('provider_failed', io?.error || 'Worker disconnected'))
-              else if (!stopping) onEvent({ type: 'error', code: 'provider_closed', fatal: true })
+              else if (!stopping)
+                onEvent({
+                  type: 'error',
+                  code: io?.error ? `provider_closed:${io.error}` : 'provider_closed',
+                  fatal: true,
+                })
             }
             callbacks.onStateChanged?.(state, io?.error)
           },

@@ -26,3 +26,30 @@ private data or device controls with this sample.
 
 These MODs require host API 9. The firmware is a separate artifact.
 ESP-IDF uses a different MOD format and does not load XSA.
+
+## GuruguruFace on M5StopWatch
+
+The nine head poses follow gaze with hysteresis. The artwork uses a shared
+blink sprite when either eye is below half open. Mouth openness of 0.5 or
+more shows the open sprite. For visible speech on this face, alternate between
+0 and 1. Continuous mouth shapes and independent winks require another face.
+
+## Gemini speech in a cascaded conversation
+
+Use the host's speech provider with your existing STT, agent, and turn detector.
+The host selects the speaker format and buffering. Supply the API key at runtime.
+
+```ts
+const { GeminiSpeechTTS, CascadedConversation } = context.conversation
+const speech = GeminiSpeechTTS?.create({ apiKey })
+if (!speech?.ok) return
+const prepared = CascadedConversation.create({
+  provider: { stt, agent, turnDetector, tts: speech.value, voice: 'Leda' },
+})
+if (prepared.ok) await prepared.value.start()
+```
+
+The factory is optional because earlier API 9 hosts lack it. A speech provider
+belongs to the MOD context that created it. Closing that context cancels active
+synthesis and prevents new calls to `open()`. Hosts without Gemini speech return an
+`unsupported` result. Leave `mediaBudget` unset to use the host's playback budget.

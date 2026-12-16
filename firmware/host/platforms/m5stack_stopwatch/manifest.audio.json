@@ -1,6 +1,15 @@
 {
   "modules": {
     "pins/audioout-original": "$(MODDABLE)/modules/pins/i2s/audioout.js",
-    "pins/audioout": "./audioout.js"
+    "pins/audioout": "./audioout.js",
+    "stackchan/voice/buffered-pcm-output": "./cascaded-output",
+    "voice-buffered-playback": "../../modules/voice/buffered-playback",
+    "voice-buffered-pcm-page": [
+      "./buffered-pcm-page.js",
+      "./buffered-pcm-page.c"
+    ],
+    "stopwatch-output": "./stopwatch-output",
+    "stopwatch-resampled-output": "./resampled-output",
+    "pcm-resampler": "../../modules/audio/platforms/m5stackchan-cores3/pcm-resampler"
   }
 }

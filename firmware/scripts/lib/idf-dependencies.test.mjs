@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
@@ -186,6 +186,29 @@ test('rejects missing WebRTC sources before invoking the SDK', () => {
           solutionDirectory: path.join(outputDirectory, 'missing'),
         }),
       /Missing WebRTC component/,
+    )
+  } finally {
+    rmSync(outputDirectory, { recursive: true, force: true })
+  }
+})
+
+test('StopWatch links the Gemini transport even without Muse', () => {
+  const outputDirectory = mkdtempSync(path.join(tmpdir(), 'voice-idf-'))
+  try {
+    const manifest = prepareCoreS3IdfDependencies({
+      outputDirectory,
+      platformName: 'm5stack_stopwatch',
+      applicationName: 'stack-chan-host',
+      mode: 'release',
+    })
+    const components = path.resolve(path.dirname(manifest), '..', 'components')
+    const gemini = JSON.parse(
+      readFileSync(new URL('../../host/modules/voice/gemini-worker-manifest.json', import.meta.url)),
+    )
+    const [transport] = gemini.platforms.esp32.dependency
+    assert.equal(
+      realpathSync(path.join(components, transport.idf)),
+      realpathSync(new URL('../../host/modules/voice/gemini-native', import.meta.url)),
     )
   } finally {
     rmSync(outputDirectory, { recursive: true, force: true })

@@ -171,6 +171,7 @@ function openPcmLease({ requirements, budget, signal, onLevel }: LeaseOptions): 
     directLimit,
     capture.setSuspended,
     onLevel && ((value) => onLevel({ direction: 'output', value })),
+    requirements.playback === 'buffered',
   )
   capture.setSuspended(false)
   return {
@@ -205,12 +206,14 @@ function createPlayback(
   directLimit: number,
   suspendCapture?: (value: boolean) => void,
   onLevel?: (value: number) => void,
+  buffered = false,
 ): PlaybackLease {
   const AudioOut = Modules.importNow('pins/audioout') as typeof AudioOutput
-  const deviceOutput = Modules.has('stackchan/voice/cores3-pcm-output')
-    ? (Modules.importNow('stackchan/voice/cores3-pcm-output', true) as PcmOutputModule)
-    : undefined
+  const moduleName = buffered ? 'stackchan/voice/buffered-pcm-output' : 'stackchan/voice/cores3-pcm-output'
+  const deviceOutput = Modules.has(moduleName) ? (Modules.importNow(moduleName, true) as PcmOutputModule) : undefined
   const directOutput = deviceOutput && directLimit >= deviceOutput.minimumOutputBytes ? deviceOutput : undefined
+  if (buffered && !deviceOutput) throw voiceError('unsupported_capability', 'buffered playback unavailable')
+  if (buffered && !directOutput) throw voiceError('resource_exhausted', 'buffered playback exceeds media budget')
   let out: (InstanceType<typeof AudioOutput> & { callback?: (value: number) => void }) | undefined
   let failedClose: unknown
   let closed = false,
@@ -298,6 +301,7 @@ function createPlayback(
           if (active === item) retire('failed')
           throw error
         }
+        let acceptedFrames = 0
         const write = (bytes: Uint8Array, onAccepted?: (size: number) => void) => {
           if (active !== item || item.sealed) throw voiceError('cancelled')
           if (item.writing || bytes.length % 2 || (!onAccepted && bytes.length > directLimit))
@@ -305,6 +309,7 @@ function createPlayback(
           item.writing = true
           try {
             const pending = direct.write(bytes, onAccepted)
+            acceptedFrames += bytes.length / 2
             if (pending)
               return pending.catch(onFailure).finally(() => {
                 item.writing = false
@@ -316,7 +321,11 @@ function createPlayback(
             onFailure(error)
           }
         }
-        return Object.assign(createPcmSink(outputFormat, write), { writeBorrowed: write })
+        return Object.assign(createPcmSink(outputFormat, write), {
+          writeBorrowed: write,
+          acceptedFrames: () => acceptedFrames,
+          allowStreaming: direct.allowStreaming,
+        })
       }
       out = new AudioOut({ streams: 1, sampleRate: outputFormat.sampleRate, bitsPerSample: 16, numChannels: 1 })
       const driver = out

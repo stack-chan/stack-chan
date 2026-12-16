@@ -7,7 +7,7 @@ export function createBorrowedChatIO(io, options, states, level) {
     inputRate = media.input.format.sampleRate,
     outputRate = media.output.format.sampleRate
   const slotBytes = 2048,
-    slots = 4
+    slots = 16
   const nativeInputBytes = 9 * 1920 + 2
   const inputBytes = nativeInput ? nativeInputBytes + 2 : slotBytes * slots
   // Reserve room for the device pre-roll and one pending speaker block. The
@@ -51,7 +51,11 @@ export function createBorrowedChatIO(io, options, states, level) {
           if (!io.microphone || io.state !== states.SPEAKING || io.voiceClosed) return
           options.onInputLevelChanged?.(level(bytes))
           if (nativeInput) return io.writeNativeInput(bytes)
-          if (bytes.length > slotBytes || !available.size) throw new Error('Chat input overrun')
+          if (bytes.length > slotBytes) throw new Error('Chat input overrun')
+          if (!available.size) {
+            trace(`[chat] input slot exhausted; dropping ${bytes.length} bytes\n`)
+            return
+          }
           const slot = available.values().next().value
           available.delete(slot)
           new Uint8Array(io.inputBuffer, slot * slotBytes, bytes.length).set(bytes)

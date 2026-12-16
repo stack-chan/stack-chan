@@ -7,7 +7,7 @@ import { useSimulatorEngine } from '@/features/simulator/use-simulator-engine'
 import { buildJavaScriptMod, type ModBuildResult } from '@/services/mod-builder/mod-build-service'
 
 import { type Draft, indexTimeline, previewMod, sample } from './model'
-import { ScenePreview } from './scene-preview'
+import { ScenePreview, type ScenePreviewController } from './scene-preview'
 import { createScenePlayback } from './use-scene-playback'
 
 vi.mock('@/features/simulator/use-simulator-engine', () => ({ useSimulatorEngine: vi.fn() }))
@@ -47,6 +47,7 @@ function openPreview(preparedDraft?: Draft | null) {
     }
   })
   const playback = createScenePlayback()
+  const controllerRef = createRef<ScenePreviewController>()
   let draft: Draft = sample
   function cursorAt(positionMs: number) {
     return { positionMs, frame: indexTimeline(draft).at(positionMs).frame }
@@ -68,6 +69,7 @@ function openPreview(preparedDraft?: Draft | null) {
           playback={playback}
           disabled={false}
           onPreparePlay={preparedDraft !== undefined ? commitForPlay : undefined}
+          controllerRef={controllerRef}
         />
       </I18nProvider>
     )
@@ -75,6 +77,11 @@ function openPreview(preparedDraft?: Draft | null) {
   const { container, rerender } = render(view())
   return {
     element: container.querySelector('[data-scene-preview]'),
+    get controller() {
+      const controller = controllerRef.current
+      if (!controller) throw new Error('Scene preview is not mounted')
+      return controller
+    },
     get options() {
       return options
     },
@@ -125,6 +132,7 @@ describe('Scene Studio WASM preview', () => {
     expect(preview.options.persistence).toBe('session')
     expect(preview.options.sceneStudio?.frame).toBeUndefined()
     expect(preview.element).toHaveAttribute('data-preview-status', 'loading')
+    expect(preview.controller.getStatus()).toMatchObject({ phase: 'loading', canPlay: false, canStop: true })
 
     const name = installed?.name ?? ''
     const marker = runMarker(name)
@@ -137,18 +145,21 @@ describe('Scene Studio WASM preview', () => {
     preview.install(name)
     expect(preview.element).toHaveAttribute('data-preview-status', 'playing')
     expect(preview.element).toHaveAttribute('data-preview-archive', name)
+    expect(preview.controller.getStatus()).toMatchObject({ phase: 'playing', archiveName: name })
     expect(preview.playback.getSnapshot()).toMatchObject({ playing: true })
     act(() => preview.options.onTrace?.('[scene-studio:older] finished'))
     expect(preview.element).toHaveAttribute('data-preview-status', 'playing')
 
     act(() => preview.options.onTrace?.(marker + ' started' + marker + ' finished'))
     expect(preview.element).toHaveAttribute('data-preview-status', 'finished')
+    expect(preview.controller.getStatus()).toMatchObject({ phase: 'finished', canPlay: true, canStop: false })
     expect(preview.playback.getSnapshot()).toMatchObject({ positionMs: sample.durationMs })
     expect(preview.playback.getSnapshot()).toMatchObject({ playing: false })
     expect(preview.options.sceneStudio?.frame).toBeUndefined()
 
     preview.seek(2000)
     expect(preview.element).toHaveAttribute('data-preview-status', 'idle')
+    expect(preview.element).not.toHaveAttribute('data-preview-archive')
     expect(preview.options.initialMod).toBe(installed)
     expect(preview.options.sceneStudio?.frame).toMatchObject({ effect: 'thinking', effectStartedMs: 2000 })
     expect(preview.playback.getSnapshot()).toMatchObject({ positionMs: null })
@@ -220,6 +231,53 @@ describe('Scene Studio WASM preview', () => {
     expect(buildJavaScriptMod).toHaveBeenCalledTimes(1)
   })
 
+  it('shares transport guards with the controls and cancels a build before React renders', async () => {
+    let completeBuild!: (result: ModBuildResult) => void
+    vi.mocked(buildJavaScriptMod).mockReturnValueOnce(new Promise((resolve) => (completeBuild = resolve)))
+    const preview = openPreview()
+
+    act(() => {
+      const controller = preview.controller
+      expect(controller.stop()).toBe(false)
+      expect(controller.play()).toBe(true)
+      expect(controller.getStatus()).toMatchObject({ phase: 'building', canPlay: false, canStop: true })
+      expect(controller.play()).toBe(false)
+      expect(controller.stop()).toBe(true)
+      expect(controller.getStatus()).toMatchObject({ phase: 'idle', canPlay: true, canStop: false })
+    })
+
+    expect(vi.mocked(buildJavaScriptMod).mock.calls[0][0].signal?.aborted).toBe(true)
+    await act(async () => completeBuild(buildResult))
+    expect(preview.element).toHaveAttribute('data-preview-status', 'idle')
+    expect(preview.options.initialMod).toBeUndefined()
+    expect(buildJavaScriptMod).toHaveBeenCalledTimes(1)
+  })
+
+  it.each(['draft', 'cursor'] as const)(
+    'invalidates completed playback on a %s update before React renders',
+    async (kind) => {
+      const preview = openPreview()
+      await play()
+      const installed = preview.options.initialMod
+      const name = installed?.name ?? ''
+      const marker = runMarker(name)
+      preview.install(name)
+      act(() => preview.options.onTrace?.(marker + ' started' + marker + ' finished'))
+      expect(preview.controller.getStatus()).toMatchObject({ phase: 'finished', archiveName: name })
+
+      act(() => {
+        preview.controller.invalidate(kind)
+        expect(preview.controller.getStatus()).toMatchObject({ phase: 'idle', archiveName: undefined })
+        expect(preview.playback.getSnapshot()).toEqual({ positionMs: null, playing: false })
+      })
+
+      expect(preview.element).not.toHaveAttribute('data-preview-archive')
+      expect(preview.options.initialMod).toBe(installed)
+      expect(preview.options.sceneStudio?.frame).toBeDefined()
+      expect(buildJavaScriptMod).toHaveBeenCalledTimes(1)
+    }
+  )
+
   it('builds the committed pending draft and keeps that run through the edit commit', async () => {
     const edited: Draft = { ...sample, durationMs: 7000, cues: sample.cues.slice(1) }
     const preview = openPreview(edited)
@@ -280,8 +338,18 @@ describe('Scene Studio WASM preview', () => {
       preview.install(preview.options.initialMod?.name ?? '')
       act(() => vi.advanceTimersByTime(30_001))
       expect(screen.getByRole('alert')).toHaveTextContent('MOD の実行開始を確認できませんでした。')
+      expect(preview.controller.getStatus()).toMatchObject({
+        phase: 'error',
+        error: 'MOD の実行開始を確認できませんでした。',
+        canPlay: true,
+        canStop: false,
+      })
       expect(preview.options.initialMod).toBeUndefined()
 
+      act(() => {
+        preview.controller.invalidate('draft')
+        expect(preview.controller.getStatus()).toMatchObject({ phase: 'idle', error: undefined })
+      })
       await play()
       const name = preview.options.initialMod?.name ?? ''
       preview.install(name)

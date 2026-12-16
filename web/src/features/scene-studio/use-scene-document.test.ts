@@ -386,6 +386,27 @@ describe('Scene Studio document', () => {
     expect(listSceneDrafts(reading)[0].contents.name).toBe('Needs save')
   })
 
+  it('keeps unsaved tool changes separate from the saved draft until the user saves', () => {
+    const { result } = renderHook(() => useSceneDocument(null))
+    act(() => {
+      result.current.setName('Saved scene')
+      result.current.finishNameEdit()
+    })
+    const saved = listSceneDrafts(reading)
+    act(() => {
+      const { revision } = result.current.readForTools()
+      result.current.editForTools(revision, [{ kind: 'rename', name: 'Edited with a tool' }])
+    })
+    expect(result.current.name).toBe('Edited with a tool')
+    expect(result.current.isDirty).toBe(true)
+    expect(listSceneDrafts(reading)).toEqual(saved)
+    act(() => {
+      expect(result.current.saveDraft()).toBe(true)
+    })
+    expect(result.current.isDirty).toBe(false)
+    expect(listSceneDrafts(reading).map(({ contents }) => contents.name)).toEqual(['Edited with a tool'])
+  })
+
   it('starts a neutral scene and retains its intended project through staging', () => {
     stageNew(projectId)
     window.history.replaceState(null, '', '?scene=new')

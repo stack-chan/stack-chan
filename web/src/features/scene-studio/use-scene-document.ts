@@ -26,6 +26,7 @@ import {
 } from '@/services/scene-draft-storage'
 
 import { heartSample, sample, sceneSample } from './model'
+import { applySceneEdits, type SceneEditOperation } from './scene-tool-input'
 import { normalizeSceneName, readEdit, readNew, readSend, stageSend } from './scene-transfer'
 
 export const samples = [
@@ -72,6 +73,7 @@ export function readStudioScene(): ReceivedScene | 'missing' | null {
 type Snapshot = SceneDraftOrigin & { selection: Selection; cursorRequest: { atMs: number } }
 type ValueEdit = { track: Track; atMs: number; before: Snapshot; past: Snapshot[]; future: Snapshot[] }
 type Entry = {
+  identity: object
   original: SceneDraftOrigin
   scope: SceneDraftScope | null
   value: Snapshot
@@ -90,6 +92,7 @@ type Entry = {
 
 function startEntry(original: SceneDraftOrigin, scope: SceneDraftScope | null, value = original): Entry {
   return {
+    identity: {},
     original,
     scope,
     value: {
@@ -154,11 +157,12 @@ function recordContents(entry: Entry): SceneDraftContents {
   }
 }
 
+function sameDraft(left: Draft, right: Draft): boolean {
+  return left === right || contentSignature(left) === contentSignature(right)
+}
+
 function sameOrigin(left: SceneDraftOrigin, right: SceneDraftOrigin): boolean {
-  return (
-    left.name === right.name &&
-    (left.draft === right.draft || contentSignature(left.draft) === contentSignature(right.draft))
-  )
+  return left.name === right.name && sameDraft(left.draft, right.draft)
 }
 
 function hasChanges(entry: Entry): boolean {
@@ -166,7 +170,15 @@ function hasChanges(entry: Entry): boolean {
 }
 
 function hasUnsavedChanges(entry: Entry): boolean {
-  return hasChanges(entry) && (entry.storageFailed || !entry.record)
+  return hasChanges(entry) && (entry.storageFailed || !matchesSavedContent(entry))
+}
+
+function matchesSavedContent(entry: Entry): boolean {
+  return !!entry.record && sameOrigin(entry.record.contents, entry.value)
+}
+
+function hasPendingToolEdits(entry: Entry): boolean {
+  return entry.timeDraft !== null || entry.durationDraft !== null || entry.nameEditing || entry.valueEditing !== null
 }
 
 function hasUnsavedSamples(cached: Partial<Record<SampleId, Entry>>, activeId: SampleId): boolean {
@@ -282,6 +294,7 @@ export function useSceneDocument(received: ReceivedScene | null) {
   const [sampleId, setSampleId] = useState<SampleId>('reading')
   const [entry, setEntry] = useState(() => startDocument(received))
   const current = useRef(entry)
+  const toolRevision = useRef<string | undefined>(undefined)
   const sampleEdits = useRef<Partial<Record<SampleId, Entry>>>({})
   const handedOff = useRef<Snapshot | null>(null)
   const [recovery, setRecovery] = useState<{ records: SceneDraftRecord[]; unavailable: boolean }>({
@@ -339,6 +352,14 @@ export function useSceneDocument(received: ReceivedScene | null) {
         ...previous,
         records: previous.records.filter((record) => record.id !== next.record?.id),
       }))
+    }
+    const before = current.current
+    if (
+      before.identity !== saved.identity ||
+      before.value.name !== saved.value.name ||
+      before.value.draft !== saved.value.draft
+    ) {
+      toolRevision.current = undefined
     }
     current.current = saved
     setEntry(saved)
@@ -635,6 +656,40 @@ export function useSceneDocument(received: ReceivedScene | null) {
     }
   }
 
+  function readForTools() {
+    const live = current.current
+    const { value, past, future } = live
+    return {
+      revision: (toolRevision.current ??= crypto.randomUUID()),
+      name: value.name,
+      draft: value.draft,
+      selection: value.selection,
+      cursorMs: value.cursorRequest.atMs,
+      pending: hasPendingToolEdits(live),
+      canUndo: past.length > 0,
+      canRedo: future.length > 0,
+    }
+  }
+
+  function editForTools(expectedRevision: string, operations: SceneEditOperation[]): boolean {
+    const before = current.current
+    const live = readForTools()
+    if (expectedRevision !== live.revision) throw new Error('Stale revision. Read the current Scene Studio draft.')
+    if (live.pending) throw new Error('Finish or cancel the pending Scene Studio input before editing.')
+    const { name, draft, selection } = applySceneEdits(before.value, operations)
+    const draftChanged = !sameDraft(before.value.draft, draft)
+    if (!draftChanged && name === before.value.name) return false
+    let next = { ...before.value, name, draft: draftChanged ? draft : before.value.draft }
+    if (next.cursorRequest.atMs > draft.durationMs) next.cursorRequest = { atMs: draft.durationMs }
+    if (draftChanged && selection) next = withSelection(next, selection)
+    else if (!hasSelection(draft, next.selection)) next = withSelection(next, initialSelection(draft))
+    const selectionIdentity = sameSelection(before.value.selection, next.selection)
+      ? before.selectionIdentity
+      : ++nextSelectionIdentity
+    publish(withHistory({ ...before, selectionIdentity, keyError: null, durationError: null }, next))
+    return draftChanged
+  }
+
   const { name, draft, selection, cursorRequest } = entry.value
   const selectedTime = selection.kind === 'track' ? null : selection.atMs
   const selectedTrack = selection.kind === 'group' ? null : selection.track
@@ -671,7 +726,7 @@ export function useSceneDocument(received: ReceivedScene | null) {
     draftStatus:
       entry.storageFailed || recovery.unavailable
         ? ('unavailable' as const)
-        : entry.record
+        : matchesSavedContent(entry)
           ? ('saved' as const)
           : ('idle' as const),
     availableDrafts: recovery.records
@@ -690,6 +745,8 @@ export function useSceneDocument(received: ReceivedScene | null) {
     applyTime: () => prepare('time') !== null,
     applyDuration: () => prepare('duration') !== null,
     commitPending: () => prepare()?.value ?? null,
+    readForTools,
+    editForTools,
     select,
     seek,
     move,

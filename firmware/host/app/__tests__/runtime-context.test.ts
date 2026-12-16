@@ -51,6 +51,7 @@ const testModules = {
   'piu/Timeline': {},
   'piu/MC': { Container: TestContainer, Application: TestContainer },
   'face-view': { FaceView: TestContainer, FaceMainTemplate: TestContainer },
+  'ui-theme': { UI: { safeArea: { left: 0, right: 0, top: 0, bottom: 0 }, faceViewport: { width: 320, height: 240 } } },
   'mini-app-launcher': { MiniAppLauncher: TestContainer, createMiniAppViewport: (content: unknown) => content },
 }
 Object.assign(globalThis, { Behavior: TestBehavior, scopedContextTestModules: testModules })

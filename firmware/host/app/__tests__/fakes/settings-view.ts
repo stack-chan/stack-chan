@@ -5,6 +5,8 @@ import type { SettingsStatus } from '../../../modules/ui/views/settings/settings
 
 export { SettingsStatusValue } from '../../../modules/ui/views/settings/settings-status-model.js'
 
+export const UI = { safeInset: 0, safeArea: { left: 0, right: 0, top: 0, bottom: 0 } }
+
 export const SettingsViewId = {
   MENU: 0,
   WIFI: 1,

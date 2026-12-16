@@ -1,0 +1,4 @@
+{
+  "include": ["../mini-app/manifest.test.json"],
+  "config": { "screenSafeInset": 20 }
+}

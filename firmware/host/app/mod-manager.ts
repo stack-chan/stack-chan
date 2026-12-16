@@ -22,10 +22,7 @@ export function startModManager(
       application.empty()
       application.add(
         new Container(null, {
-          left: 0,
-          right: 0,
-          top: 0,
-          bottom: 0,
+          ...UI.safeArea,
           skin: styles.screen,
           contents,
         }),

@@ -5,13 +5,16 @@
 
 ## 画面の所有範囲
 
-ホストは AppBar を所有し続け、ミニアプリには高さ 44 px を除いた `320 x 196` の領域を渡します。
+ホストは画面の安全領域から AppBar の高さを引き、残りの幅と高さを `MiniAppContext` の `width` と `height` で渡します。
+320 × 240 の画面では 320 × 196、M5StopWatch では 320 × 276 です。ルートは `left: 0, top: 0` に配置します。
+タッチイベントの座標は Piu の画面座標です。部品内の位置が必要な場合は `x - content.x`、`y - content.y` で求めます。
 ミニアプリのルートは `clip: true` の viewport に入るため、通常の描画は AppBar へはみ出しません。
 
 ```text
 Application
-├── ミニアプリ viewport（top: 44、clip: true）
-│   └── ミニアプリが返した Piu Container
+├── 安全領域
+│   └── ミニアプリ viewport（AppBar の下、clip: true）
+│       └── ミニアプリが返した Piu Container
 ├── AppBar（ホスト所有）
 ├── Overlay（ホスト所有）
 └── Drawer（ホスト所有）

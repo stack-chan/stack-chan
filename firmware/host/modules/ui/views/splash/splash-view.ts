@@ -58,10 +58,7 @@ export function showStartupError(options: {
   let restarting = false
   const root = new Container(null, {
     name: 'startup:error',
-    top: UI.safeInset,
-    bottom: UI.safeInset,
-    left: UI.safeInset,
-    right: UI.safeInset,
+    ...UI.safeArea,
     skin: styles.screen,
     contents: [
       new Column(null, {
@@ -218,16 +215,13 @@ export function showStartupSplash(options: StartupSplashOptions = {}): PiuApplic
     }),
     actionArea,
   ]
-  const inset = UI.safeInset
   const application = new Application(options, {
     commandListLength: 4096,
     // This Application is reused by the main face and multiline balloons.
     displayListLength: 8192,
     touchCount: 1,
     skin: styles.screen,
-    contents: inset
-      ? [new Container(null, { left: inset, right: inset, top: inset, bottom: inset, contents })]
-      : contents,
+    contents: UI.safeInset ? [new Container(null, { ...UI.safeArea, contents })] : contents,
   })
 
   showActions([

@@ -237,6 +237,33 @@ passwordRoot.behavior.onKeyboardOK(passwordRoot, 'new-secret')
 passwordRoot.behavior.onKeyboardTransitionFinished(passwordRoot, true)
 equal(password, 'new-secret', 'password view should submit expanding keyboard input')
 
+const insetPassword = settingsViews[SettingsViewId.PASSWORD].create(context)
+const insetRoot = insetPassword.content as PiuContainer
+insetRoot.coordinates = { left: 74, top: 0, width: 320, height: 320 }
+mount(insetPassword)
+const insetKeyboard = (insetRoot.last as PiuContainer).first as PiuContainer
+const keyboardBehavior = insetKeyboard.behavior as unknown as { expanded: boolean; expandState: number }
+keyboardBehavior.expanded = true
+keyboardBehavior.expandState = 0
+const insetField = insetRoot.content(1)
+const topKeys = insetKeyboard.first
+const functionKeys = insetKeyboard.last
+if (!insetField || !topKeys || !functionKeys) throw new Error('Missing password field or keyboard rows')
+const fieldBehavior = insetField.behavior as unknown as { string: string }
+function tapKeyboardRow(row: PiuContent, offset: number) {
+  const x = row.x + offset
+  row.delegate('onTouchBegan', 0, x, row.y + 16, 1)
+  row.delegate('onTouchEnded', 0, x, row.y + 16, 2)
+}
+equal(topKeys.x, 74, 'keyboard row should inherit the setup screen inset')
+insetKeyboard.stop()
+tapKeyboardRow(topKeys, 20)
+equal(fieldBehavior.string, 'q', 'inset keyboard should type the visible key, not a different column')
+tapKeyboardRow(functionKeys, 150)
+equal(fieldBehavior.string, 'q ', 'inset keyboard function row should type the visible space key')
+tapKeyboardRow(functionKeys, 240)
+equal(fieldBehavior.string, 'q', 'inset keyboard backspace should affect the password field')
+
 const languageView = settingsViews[SettingsViewId.LANGUAGE].create(context)
 mount(languageView)
 const languageRoot = languageView.content as unknown as {

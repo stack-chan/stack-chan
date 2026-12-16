@@ -4,9 +4,10 @@ import { assert, equal } from 'testing/assert'
 equal(definitions.length, 1, 'the archive should register one CATCH game')
 equal(definitions[0].id, 'sample.stackchan-catch', 'CATCH should have a stable id')
 
-{
+for (const x of [0, 74]) {
   const events = []
   const port = {
+    x,
     width: 320,
     interval: 0,
     invalidate() {
@@ -23,12 +24,12 @@ equal(definitions[0].id, 'sample.stackchan-catch', 'CATCH should have a stable i
   behavior.onCreate(port)
   behavior.onDisplaying(port)
   equal(events.join(','), 'invalidate', 'displaying the title should not start the timer')
-  behavior.onTouchBegan(port, 0, 160)
+  behavior.onTouchBegan(port, 0, port.x + port.width / 2)
   equal(behavior.state.phase, 'playing', 'a center tap should start the game')
   equal(events.slice(-2).join(','), 'start,invalidate', 'starting should run and redraw the port')
-  behavior.onTouchBegan(port, 0, 0)
+  behavior.onTouchBegan(port, 0, port.x + port.width / 6)
   equal(behavior.state.player, 0, 'the left touch zone should move the player')
-  behavior.onTouchBegan(port, 0, 319)
+  behavior.onTouchBegan(port, 0, port.x + (5 * port.width) / 6)
   equal(behavior.state.player, 1, 'the right touch zone should move the player')
   behavior.onUndisplaying(port)
   equal(events.at(-1), 'stop', 'undisplaying should always stop the timer')

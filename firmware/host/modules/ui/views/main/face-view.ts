@@ -154,7 +154,9 @@ function resizeFaceRegion(region: DieRegion, visualLeft: number, visualTop: numb
 class FaceViewBehavior extends CommonViewBehavior {
   face: FaceViewCustomFace | null = null
   /** The face main component (FaceMainTemplate). Preserved across setMain swaps so the face can be restored. */
-  faceMain: PiuContainer | null = null
+  get faceMain(): PiuContainer | null {
+    return this.initialMain
+  }
   faceRegion: DieRegion | null = null
   faceDefaultCoordinates = new WeakMap<FaceViewCustomFace, FaceViewBaseCoordinates>()
   hands: PiuContent | null = null
@@ -173,7 +175,6 @@ class FaceViewBehavior extends CommonViewBehavior {
     if (!main) {
       throw new Error('[FaceView] missing MAIN container')
     }
-    this.faceMain = main
     if (!data.FACE || !data.EFFECTS || !data.FACE_REGION) {
       const missing: string[] = []
       if (!data.FACE) missing.push('FACE')
@@ -463,10 +464,7 @@ export const FaceMainTemplate: TemplateFunction<FaceViewParams, PiuContainer> = 
     const effects =
       $.effects ??
       new Container($, {
-        left: UI.safeInset,
-        right: UI.safeInset,
-        top: UI.safeInset,
-        bottom: UI.safeInset,
+        ...UI.safeArea,
         active: false,
         clip: false,
         anchor: 'EFFECTS',

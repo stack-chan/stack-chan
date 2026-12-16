@@ -26,6 +26,7 @@ import type {
 } from 'piu/MC'
 import { Application, Container } from 'piu/MC'
 import { type ScreenChangeListener, ScreenCoordinator, ScreenKind } from 'screen-coordinator'
+import { UI } from 'ui-theme'
 
 export type AppControllerParams = FaceViewParams
 
@@ -240,9 +241,10 @@ export class AppController extends Behavior {
     try {
       const createContext = this.#miniAppRegistry.getContextFactory(id)
       scopedContext = (createContext === undefined ? this.createMiniAppContext : createContext)?.()
+      const { left, right, top, bottom } = UI.safeArea
       const context: MiniAppContext = Object.freeze({
-        width: app.width || 320,
-        height: Math.max(0, (app.height || 240) - MINI_APP_BAR_HEIGHT),
+        width: Math.max(0, (app.width || UI.faceViewport.width) - left - right),
+        height: Math.max(0, (app.height || UI.faceViewport.height) - top - bottom - MINI_APP_BAR_HEIGHT),
         context: scopedContext,
         scope: Object.freeze({ own: scopedContext?.lifecycle.onClose ?? trackResource }),
         close: () => {

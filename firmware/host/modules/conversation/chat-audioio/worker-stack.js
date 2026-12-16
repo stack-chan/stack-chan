@@ -17,8 +17,10 @@ export default class ChatAudioIO {
   static LISTENING = ChatAudioIOBase.LISTENING
   static WAITING = ChatAudioIOBase.WAITING
   constructor(options) {
+    trace('[chat] worker-stack ctor\n')
     if (!options.media) throw new Error('Chat worker requires an audio lease')
     createBorrowedChatIO(this, options, ChatAudioIOBase, level)
+    trace('[chat] borrowed io ready\n')
     try {
       startWorker(this, options)
     } catch (error) {
@@ -31,6 +33,7 @@ export default class ChatAudioIO {
 function startWorker(io, { specifier, configuration, instructions, functions, voiceID, providerID, modelID, apiKey }) {
   const usesNativePcmRing = specifier === 'xiaozhiV1'
 
+  trace('[chat] creating worker thread\n')
   const worker = new Worker('stackchanVoiceChatWorker', {
     static: 512 * 1024,
     chunk: {
@@ -45,6 +48,7 @@ function startWorker(io, { specifier, configuration, instructions, functions, vo
     nativeStack: 40 * 1024,
     priority: 4,
   })
+  trace('[chat] worker thread created\n')
   io.worker = {
     terminate: () => worker.terminate(),
     postMessage: (message) => worker.postMessage(message),
@@ -89,7 +93,9 @@ function startWorker(io, { specifier, configuration, instructions, functions, vo
     modelID,
     apiKey,
   })
+  trace('[chat] worker configured\n')
   io.ensureInput()
+  trace('[chat] ensureInput done\n')
 }
 
 const workerEvents = new Set([

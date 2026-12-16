@@ -277,6 +277,7 @@ function createChatConversation(options: {
         if (!scope.signal.aborted) io.sendFunctionResult(call, name, result.output)
       }
       try {
+        trace('[chat] creating ChatAudioIO\n')
         io = new Ctor({
           ...connection,
           functions,
@@ -336,7 +337,9 @@ function createChatConversation(options: {
             })
           },
         })
+        trace('[chat] ChatAudioIO created\n')
         io.connect()
+        trace('[chat] connect requested\n')
         await ready.promise
         requireActive(signal)
         settled = true

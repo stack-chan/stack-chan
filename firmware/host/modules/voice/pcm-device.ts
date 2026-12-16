@@ -81,6 +81,7 @@ function createCapture(
   }
   function capture() {
     if (suspended || !enabled || mic) return
+    trace(`[pcm] starting AudioIn rate=${inputFormat.sampleRate}\n`)
     mic = new AudioIn({
       channels: inputFormat.channels,
       sampleRate: inputFormat.sampleRate,
@@ -120,6 +121,7 @@ function createCapture(
       if (mic.sampleRate !== inputFormat.sampleRate || mic.channels !== inputFormat.channels)
         throw voiceError('unsupported_capability', 'microphone format negotiation failed')
       mic.start()
+      trace('[pcm] AudioIn started\n')
     } catch (error) {
       stopMic()
       throw error
@@ -147,6 +149,7 @@ function createCapture(
 
 function openPcmLease({ requirements, budget, signal, onLevel }: LeaseOptions): DuplexLease {
   requireActive(signal)
+  trace('[pcm] openPcmLease\n')
   if (requirements.duplex === 'full') throw voiceError('unsupported_capability', 'generic device supports half duplex')
   const inputFormat = monoFormat(requirements.input)
   const outputFormat = monoFormat(requirements.output)
@@ -163,6 +166,7 @@ function openPcmLease({ requirements, budget, signal, onLevel }: LeaseOptions): 
   if (preRoll < 0 || chunkSize < 2 || outputLimit < 2)
     throw voiceError('resource_exhausted', 'PCM lease exceeds budget')
   const capture = createCapture(inputFormat, chunkSize, preRoll, onLevel)
+  trace(`[pcm] capture ready rate=${inputFormat.sampleRate} chunk=${chunkSize}\n`)
   const directLimit = Math.min(capacity(budget, outputFormat), budget.maxBufferedBytes - preRoll - 2 * chunkSize)
   const playback = createPlayback(
     outputFormat,

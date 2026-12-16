@@ -69,7 +69,10 @@ export function openLiveMode(context, settings) {
 
   function onSessionEvent(event) {
     if (!active) {
-      if (event.type === 'error' && event.fatal) fatalDuringStart = true
+      if (event.type === 'error') {
+        trace(`[ptbr-voice] error during start code=${event.code} fatal=${event.fatal}\n`)
+        if (event.fatal) fatalDuringStart = true
+      }
       return
     }
     if (event.type === 'output.level') {
@@ -78,9 +81,11 @@ export function openLiveMode(context, settings) {
       lastMouthUpdate = event.value === 0 ? -Infinity : now
       setMouth(Math.min(10, Math.round((event.value * 32768) / 200)) / 10)
     } else if (event.type === 'error') {
+      trace(`[ptbr-voice] error code=${event.code} fatal=${event.fatal}\n`)
       resetMouth()
       if (event.fatal) void stop()
     } else if (event.type === 'turn.ended') {
+      trace(`[ptbr-voice] turn.ended status=${event.status}\n`)
       resetMouth()
     }
   }
@@ -95,10 +100,14 @@ export function openLiveMode(context, settings) {
     fatalDuringStart = false
     try {
       if (typeof settings.apiKey !== 'string' || !settings.apiKey.trim()) {
+        trace('[ptbr-voice] missing api key\n')
         showStatus(messages.configuration)
         drawer.setDrawerButtonState(SESSION, false)
         return
       }
+      trace(
+        `[ptbr-voice] start keyLen=${settings.apiKey.trim().length} model=${settings.model} voice=${settings.voice}\n`,
+      )
       try {
         const ready = await context.connectivity.network?.ready
         if (disposed || stopRequested) {
@@ -132,6 +141,7 @@ export function openLiveMode(context, settings) {
         onEvent: onSessionEvent,
       })
       if (prepared.ok === false) {
+        trace(`[ptbr-voice] create failed code=${prepared.error?.code} message=${prepared.error?.message}\n`)
         showStatus(messages.error)
         drawer.setDrawerButtonState(SESSION, false)
         return
@@ -139,7 +149,8 @@ export function openLiveMode(context, settings) {
       let opened
       try {
         opened = await prepared.value.start()
-      } catch {
+      } catch (error) {
+        trace(`[ptbr-voice] start threw ${String(error)}\n`)
         opened = undefined
       }
       if (disposed || stopRequested) {
@@ -154,6 +165,9 @@ export function openLiveMode(context, settings) {
         return
       }
       if (!opened || opened.ok === false || fatalDuringStart) {
+        trace(
+          `[ptbr-voice] open failed openedOk=${opened?.ok} code=${opened?.error?.code} message=${opened?.error?.message} fatalDuringStart=${fatalDuringStart}\n`,
+        )
         if (opened?.ok) {
           try {
             await opened.value.close({ mode: 'abort' })
@@ -165,6 +179,7 @@ export function openLiveMode(context, settings) {
         drawer.setDrawerButtonState(SESSION, false)
         return
       }
+      trace('[ptbr-voice] connected\n')
       session = opened.value
       active = true
       muted = false
@@ -182,6 +197,7 @@ export function openLiveMode(context, settings) {
   }
 
   async function stop() {
+    trace(`[ptbr-voice] stop active=${active} starting=${starting}\n`)
     stopRequested = true
     if (closing) return closing
     const s = session
@@ -193,20 +209,20 @@ export function openLiveMode(context, settings) {
     }
     active = false
     closing = (async () => {
-    resetMouth()
-    if (!disposed) showStatus(messages.closing)
-    if (s) {
-      try {
-        const result = await s.close({ mode: 'abort' })
-        if (result && result.ok === false) releaseFailed = true
-      } catch {
-        releaseFailed = true
+      resetMouth()
+      if (!disposed) showStatus(messages.closing)
+      if (s) {
+        try {
+          const result = await s.close({ mode: 'abort' })
+          if (result && result.ok === false) releaseFailed = true
+        } catch {
+          releaseFailed = true
+        }
       }
-    }
-    resumeFace()
-    drawer.setDrawerButtonState(SESSION, false)
-    drawer.setDrawerButtonState(MUTE, false)
-    if (!disposed) showStatus(releaseFailed ? messages.error : messages.idle)
+      resumeFace()
+      drawer.setDrawerButtonState(SESSION, false)
+      drawer.setDrawerButtonState(MUTE, false)
+      if (!disposed) showStatus(releaseFailed ? messages.error : messages.idle)
     })()
     try {
       await closing

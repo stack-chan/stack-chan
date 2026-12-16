@@ -15,6 +15,7 @@ import { createJitomeFace, isJitomeFaceSupported } from 'jitome-face'
 import { localize } from 'localization'
 import config from 'mc/config'
 import { composeFeatures, defineMod, type ModFeature } from 'mod-kit'
+import Modules from 'modules'
 import { DealWithItFace } from 'parts/image/deal-with-it-face'
 import type { Container as PiuContainer, Content as PiuContent } from 'piu/MC'
 import type { Result } from 'stackchan-result'
@@ -56,7 +57,7 @@ const CAMERA_PREVIEW_CAPTURE_IMAGE_TYPE: CameraPreviewImageType =
   (config as { format?: string }).format === 'RGB565BE' ? 'rgb565be' : 'rgb565le'
 const SPEECH_SYNTHESIS_TEXT = 'こんにちわ。すたっくちゃんです。'
 
-type FaceMode = 'simple' | 'dog' | 'image' | 'jitome' | 'deal-with-it'
+type FaceMode = 'simple' | 'dog' | 'image' | 'jitome' | 'deal-with-it' | 'guruguru'
 
 type DefaultBehaviorFeatureError =
   | EmotionControlError
@@ -81,6 +82,7 @@ const faceModeFeature: ModFeature<DefaultBehaviorDeps, DefaultBehaviorFeatureErr
   const faceModes: FaceMode[] = isJitomeFaceSupported()
     ? ['simple', 'dog', 'image', 'jitome', 'deal-with-it']
     : ['simple', 'dog', 'image', 'deal-with-it']
+  if (Modules.has('guruguru-face')) faceModes.push('guruguru')
   const configuredFace = options.config.ui.type
   let faceMode: FaceMode = faceModes.includes(configuredFace as FaceMode) ? (configuredFace as FaceMode) : 'simple'
 
@@ -90,6 +92,10 @@ const faceModeFeature: ModFeature<DefaultBehaviorDeps, DefaultBehaviorFeatureErr
     app?.distribute?.('onFaceMode', faceMode)
   }
   const createCurrentFace = () => {
+    if (faceMode === 'guruguru') {
+      const { createGuruguruFace } = Modules.importNow('guruguru-face', true) as { createGuruguruFace(): PiuContainer }
+      return createGuruguruFace()
+    }
     if (faceMode === 'deal-with-it') return new DealWithItFace({})
     if (faceMode === 'dog') return new DogFace({})
     if (faceMode === 'image') return new ImageFace({})

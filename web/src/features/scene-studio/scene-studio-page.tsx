@@ -1,14 +1,15 @@
 import { Minus, Plus } from 'lucide-react'
-import { useCallback, useLayoutEffect, useMemo, useRef, useState, type FocusEvent } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FocusEvent } from 'react'
 
 import { useI18n } from '@/app/i18n-provider'
 import { Button, buttonVariants } from '@/components/ui/button'
 
 import { indexTimeline } from './model'
 import { SceneInspector, cueLimitMessage, useDescribeSceneValue } from './scene-inspector'
-import { ScenePreview } from './scene-preview'
+import { ScenePreview, type ScenePreviewController } from './scene-preview'
 import { SceneStudioToolbar } from './scene-studio-toolbar'
 import { SceneTimeline, type KeySelection, type Selection } from './scene-timeline'
+import { registerSceneTools } from './scene-tools'
 import { readStudioScene, useSceneDocument, type ReceivedScene } from './use-scene-document'
 import { ScenePlaybackPosition, useScenePlayback } from './use-scene-playback'
 
@@ -41,6 +42,9 @@ function SceneStudioEditor({ received }: { received: ReceivedScene | null }) {
   const scene = useSceneDocument(received)
   const { addKey, commitPending, cursor, cursorRequest, draft, move, pendingValid, seek, select, selection } = scene
   const playback = useScenePlayback()
+  const sceneRef = useRef(scene)
+  const previewRef = useRef<ScenePreviewController>(null)
+  const studioRef = useRef<HTMLDivElement>(null)
   const describeValue = useDescribeSceneValue()
   const [zoomIndex, setZoomIndex] = useState(0)
   const [inspectorExpanded, setInspectorExpanded] = useState(false)
@@ -53,6 +57,24 @@ function SceneStudioEditor({ received }: { received: ReceivedScene | null }) {
     const positionMs = Math.min(cursorRequest.atMs, draft.durationMs)
     return { positionMs, frame: timeline.at(positionMs).frame }
   }, [cursorRequest, draft.durationMs, timeline])
+
+  useLayoutEffect(() => {
+    sceneRef.current = scene
+  }, [scene])
+
+  useEffect(() => {
+    const lifetime = new AbortController()
+    void registerSceneTools(
+      {
+        scene: () => sceneRef.current,
+        preview: () => previewRef.current,
+        playback,
+        hasPendingPoseInput: () => Boolean(studioRef.current?.querySelector('[data-scene-pose-editing]')),
+      },
+      lifetime.signal
+    )
+    return () => lifetime.abort()
+  }, [playback])
 
   useLayoutEffect(() => {
     const panel = pinned.current
@@ -132,7 +154,7 @@ function SceneStudioEditor({ received }: { received: ReceivedScene | null }) {
 
   const zoom = zoomLevels[zoomIndex]
   return (
-    <div className="scene-studio" onFocusCapture={revealFocusedControl}>
+    <div className="scene-studio" ref={studioRef} onFocusCapture={revealFocusedControl}>
       <div className="scene-studio-pinned" ref={pinned}>
         <SceneStudioToolbar scene={scene} received={received} />
         <section className="scene-studio-preview-panel scene-studio-panel" aria-labelledby="scene-preview-heading">
@@ -143,6 +165,7 @@ function SceneStudioEditor({ received }: { received: ReceivedScene | null }) {
             </div>
           </div>
           <ScenePreview
+            controllerRef={previewRef}
             draft={draft}
             cursor={previewCursor}
             playback={playback}

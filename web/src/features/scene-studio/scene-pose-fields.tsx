@@ -121,16 +121,14 @@ function PoseNumber({
         max={max}
         step="any"
         value={text ?? value}
+        data-scene-pose-editing={text !== null ? '' : undefined}
         aria-invalid={invalid}
         aria-describedby={invalid ? errorId : undefined}
-        onFocus={() => {
-          initial.current = rawValue
-        }}
         onChange={(event) => {
           const { value: nextText, valueAsNumber } = event.currentTarget
           setText(nextText)
           if (!isValid(valueAsNumber) || valueAsNumber === value) return
-          initial.current ??= rawValue
+          if (!edited.current) initial.current = rawValue
           onChange(valueAsNumber, edited.current)
           edited.current = true
         }}

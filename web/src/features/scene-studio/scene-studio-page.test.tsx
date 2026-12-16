@@ -1,6 +1,6 @@
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import { I18nProvider } from '@/app/i18n-provider'
 import { maxCues } from '@/domain/scene/model'
@@ -69,6 +69,24 @@ function expectCode(code: string) {
   close()
 }
 
+function captureSceneTools() {
+  type Tool = { name: string; execute: (input?: unknown, options?: { signal: AbortSignal }) => Promise<unknown> }
+  const tools = new Map<string, Tool>()
+  const registered = vi.fn((tool: Tool, { signal }: { signal: AbortSignal }) => {
+    tools.set(tool.name, tool)
+    signal.addEventListener('abort', () => tools.delete(tool.name), { once: true })
+  })
+  Object.defineProperty(document, 'modelContext', { configurable: true, value: { registerTool: registered } })
+  onTestFinished(() => {
+    Reflect.deleteProperty(document, 'modelContext')
+  })
+  const invoke = <T = unknown,>(name: string, input?: unknown, options?: { signal: AbortSignal }) =>
+    tools.get('stackchan_scene_' + name)!.execute(input, options) as Promise<T>
+  const read = () =>
+    invoke<{ revision: string; name: string; draft: Draft; cursorMs: number; pending: boolean }>('read')
+  return { tools, registered, invoke, read }
+}
+
 beforeEach(() => {
   window.history.replaceState(null, '', '/scene-studio/')
   clearTransfer()
@@ -78,6 +96,122 @@ beforeEach(() => {
 })
 
 describe('Scene Studio', () => {
+  it('exposes the open draft and groups tool edits into one in-memory Undo step', async () => {
+    const { tools, registered, invoke, read } = captureSceneTools()
+    const { container, unmount } = openStudio()
+    await waitFor(() => expect(tools.size).toBe(7))
+    const before = await read()
+    expect(before).toMatchObject({ name: '', draft: sample, cursorMs: 0, pending: false })
+    expect(await invoke('describe')).toMatchObject({
+      revision: before.revision,
+      catalogue: { tracks: { expression: {}, hands: {}, neck: {}, effect: {} } },
+    })
+    const operations = [
+      { kind: 'rename', name: 'Tool scene' },
+      { kind: 'move', track: 'expression', fromMs: 2000, toMs: 2500 },
+      { kind: 'set', track: 'effect', atMs: 3000, value: 'heart' },
+    ]
+    const expected = setKey(setKey(sample, 'expression', 2000, 2500, 'DOUBTFUL'), 'effect', null, 3000, 'heart')
+    await expect(
+      invoke('edit', {
+        expectedRevision: before.revision,
+        operations: [...operations, { kind: 'resize', durationMs: 200 }],
+      })
+    ).rejects.toThrow(/operations\[3\]/)
+    expect(await read()).toEqual(before)
+    await act(async () => {
+      const first = invoke('edit', { expectedRevision: before.revision, operations })
+      const competing = invoke('edit', {
+        expectedRevision: before.revision,
+        operations: [{ kind: 'resize', durationMs: 9000 }],
+      })
+      await expect(competing).rejects.toThrow('Stale revision')
+      expect(await first).toMatchObject({ name: 'Tool scene', draft: expected, canUndo: true })
+    })
+    const changed = await read()
+    expect(changed.revision).not.toBe(before.revision)
+    expect(await invoke('export')).toEqual({ revision: changed.revision, source: exportMod(expected) })
+    expect(Object.keys(localStorage).some((key) => key.startsWith(draftStoragePrefix))).toBe(false)
+    expect(readSend()).toBeNull()
+
+    const undo = container.querySelector<HTMLButtonElement>('[aria-keyshortcuts="Control+Z Meta+Z"]')!
+    fireEvent.click(undo)
+    expect(await read()).toMatchObject({ name: '', draft: sample, canUndo: false, canRedo: true })
+    expect((await read()).revision).not.toBe(before.revision)
+    expect(registered).toHaveBeenCalledTimes(7)
+
+    const closedRead = tools.get('stackchan_scene_read')!
+    unmount()
+    expect(tools.size).toBe(0)
+    await expect(closedRead.execute()).rejects.toThrow('Scene Studio closed')
+  })
+
+  it('keeps pending inputs and cancelled calls out of the tool transaction', async () => {
+    const { tools, invoke, read } = captureSceneTools()
+    const { container, cursor } = openStudio()
+    await waitFor(() => expect(tools.size).toBe(7))
+    const before = await read()
+    const length = container.querySelector<HTMLInputElement>('.scene-studio-length')!
+    fireEvent.change(length, { target: { value: '9000' } })
+    const edit = { expectedRevision: before.revision, operations: [{ kind: 'rename', name: 'Pending' }] }
+    await expect(invoke('edit', edit)).rejects.toThrow('pending Scene Studio input')
+    await expect(invoke('seek', { atMs: 3000 })).rejects.toThrow('pending Scene Studio input')
+    await expect(invoke('export')).rejects.toThrow('pending Scene Studio input')
+    await expect(invoke('play')).rejects.toThrow('pending Scene Studio input')
+    expect(await read()).toMatchObject({ draft: sample, pending: true, cursorMs: 0 })
+    expect(length).toHaveValue(9000)
+    expect(cursor).toHaveValue('0')
+
+    fireEvent.change(length, { target: { value: String(sample.durationMs) } })
+    await expect(invoke('edit', edit, { signal: AbortSignal.abort() })).rejects.toThrow('Request cancelled')
+    await expect(invoke('seek', { atMs: sample.durationMs + 1 })).rejects.toThrow('whole millisecond')
+    await act(async () => {
+      expect(await invoke('seek', { atMs: sample.durationMs })).toEqual({ atMs: sample.durationMs })
+    })
+    expect(cursor).toHaveValue(String(sample.durationMs))
+    expect(await read()).toMatchObject({ revision: before.revision, draft: sample, pending: false })
+  })
+
+  it('omits tool registration when the requested scene cannot be opened', () => {
+    const { registered } = captureSceneTools()
+    window.history.replaceState(null, '', '?scene=edit')
+    renderStudio()
+    expect(screen.getByRole('alert')).toBeVisible()
+    expect(registered).not.toHaveBeenCalled()
+  })
+
+  it('guards a pose number with raw input even before that input changes a key', async () => {
+    const { tools, read, invoke } = captureSceneTools()
+    const { container } = openStudio()
+    await waitFor(() => expect(tools.size).toBe(7))
+    const picker = container.querySelector<HTMLSelectElement>('.scene-studio-samples select')!
+    fireEvent.change(picker, { target: { value: 'scene' } })
+    fireEvent.click(container.querySelector('[data-track="neck"][data-at-ms="500"]')!)
+    const yaw = container.querySelector<HTMLInputElement>('.scene-studio-neck-axis input[type="number"]')!
+    const before = await read()
+    fireEvent.focus(yaw)
+    fireEvent.change(yaw, { target: { value: '200' } })
+    expect(yaw).toBeInvalid()
+    expect(await read()).toMatchObject({ draft: sceneSample, revision: before.revision, pending: true })
+    await expect(invoke('seek', { atMs: 0 })).rejects.toThrow('pending Scene Studio input')
+    fireEvent.blur(yaw)
+    expect(await read()).toMatchObject({ draft: sceneSample, revision: before.revision, pending: false })
+
+    // Merely focusing a field does not open an edit. If a tool changes the key,
+    // Escape must restore that new value after the user starts typing.
+    fireEvent.focus(yaw)
+    const next = { ...sceneSample.cues[1].neck!, yaw: 0.5 }
+    await act(async () => {
+      await invoke('edit', {
+        expectedRevision: before.revision,
+        operations: [{ kind: 'set', track: 'neck', atMs: 500, value: next }],
+      })
+    })
+    fireEvent.change(yaw, { target: { value: '20' } })
+    fireEvent.keyDown(yaw, { key: 'Escape' })
+    expect((await read()).draft.cues[1].neck).toEqual(next)
+  })
+
   it('blocks an invalid time and sends the named draft with the Blockly handoff query after applying a valid time', () => {
     openStudio()
     fireEvent.change(screen.getByRole('textbox', { name: 'シーン名' }), { target: { value: ' 読書 ' } })

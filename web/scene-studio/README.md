@@ -26,6 +26,27 @@ Web ツールの一覧で **Scene Studio** を開きます。既定の URL は <
 
 シミュレーターには手と小道具のアニメーション用マスクが含まれます。実機向けにこれらのマスクを同梱するには、Scene Studio の MOD コードと「小道具のマスク素材をダウンロード」で取得できる素材を使い、下記の手順でビルドします。
 
+## WebMCP でタイムラインを操作する
+
+Chrome の `chrome://flags/#enable-webmcp-testing` を有効にして再起動し、HTTPS または localhost の Scene Studio を開きます。WebMCP クライアントで開いているページのツールを検出し、次の順に呼び出します。手動でも同じタイムラインを編集できます。
+
+1. `stackchan_scene_describe` でトラックと指定できる値を調べ、`stackchan_scene_read` で現在のシーンと `revision` を取得します。
+2. `stackchan_scene_edit` に `revision` を `expectedRevision` として渡し、編集を `operations` に並べます。初期サンプルの表情キーを 2,000 ms から 2,500 ms に移し、表情を `SAD` に変える入力例です。
+
+   ```json
+   {
+     "expectedRevision": "<read が返した revision>",
+     "operations": [
+       { "kind": "move", "track": "expression", "fromMs": 2000, "toMs": 2500 },
+       { "kind": "set", "track": "expression", "atMs": 2500, "value": "SAD" }
+     ]
+   }
+   ```
+
+   一度に最大 100 件の操作を適用でき、画面の「元に戻す」でまとめて戻せます。キーの追加と値の変更には `set`、削除には `remove`、シーンの長さと名前の変更には `resize` と `rename` を使います。途中の操作が無効な場合やリビジョンが古い場合は、どの変更も適用されません。エラーが出たら `stackchan_scene_read` で現在の編集内容を確認してください。
+3. `stackchan_scene_seek` に `{"atMs":2500}` を渡すと、シミュレーターがその時点のフレームを表示します。`stackchan_scene_play` は WASM で MOD をビルドし、シミュレーターで先頭から再生します。`stackchan_scene_read` の `preview` で進行を確認でき、`stackchan_scene_stop` で中断できます。
+4. `stackchan_scene_export` は「MOD 出力」と同じ TypeScript を返します。Blockly から再生するには画面の「ブロックエディターに送る」または「シーンを更新」を使います。送り先では `stackchan_blockly_read_workspace` で対象シーンの ID を調べ、`stackchan_play_named_scene` ブロックの `SCENE_ID` に指定できます。[Blockly の WebMCP 手順](../editor/README.md#compose-blocks-through-webmcp)
+
 ## 手と小道具、首のポーズ
 
 「手と小道具」トラックでは、一つのキーに一つのポーズやアニメーションを割り当てます。「自由に手を配置」を選ぶと、左右それぞれの表示、開き方、画面内の X・Y 座標、向きを指定できます。「マグカップで飲む」などのアニメーションはキーの時刻から一度流れ、次の「手と小道具」のキーかシーンの終了まで最後のコマを保持します。素材とコマの定義は手と小道具の Scene MOD（`7657000e`）に由来します。[コマの定義](../src/domain/scene/hand-prop-sprites.ts)
@@ -54,9 +75,10 @@ WASM プレビューには、Scene Studio に対応したこのリビジョン�
 ```sh
 STACKCHAN_SCENE_TEST_URL=http://localhost:4173/ node scene-studio/browser-check.mjs
 STACKCHAN_SCENE_TEST_URL=http://localhost:4173/ node scene-studio/blockly-browser-check.mjs
+STACKCHAN_SCENE_TEST_URL=http://localhost:4173/ node scene-studio/webmcp-browser-check.mjs
 ```
 
-PowerShell の場合は先に `$env:STACKCHAN_SCENE_TEST_URL = 'http://localhost:4173/'` を実行し、続けて各 `node` コマンドを実行します。Studio のタイムライン編集と下書き復元、XSA の生成・読み込みと Host の実描画を確認できます。`blockly-browser-check.mjs` は、シーンの送信・再編集、再生ブロックの追加、ブロックエディターのシミュレーターでの再生、プロジェクトファイルの書き出し・読み込み、別タブとの保存競合の復旧を確認します。
+PowerShell の場合は先に `$env:STACKCHAN_SCENE_TEST_URL = 'http://localhost:4173/'` を実行し、続けて各 `node` コマンドを実行します。Studio のタイムライン編集と下書き復元、XSA の生成・読み込みと Host の実描画を確認できます。`blockly-browser-check.mjs` は、シーンの送信・再編集、再生ブロックの追加、ブロックエディターのシミュレーターでの再生、プロジェクトファイルの書き出し・読み込み、別タブとの保存競合の復旧を確認します。 `webmcp-browser-check.mjs` は WebMCP を有効にした一時プロファイルの Chrome で、タイムライン編集、取り消し、スクラブ、MOD の実行と停止、コード出力を確認します。
 
 2 つのビルド済みプレビューで再生を比較するには、同じ環境で次を実行します。各版を交互に 5 回ずつ開き、初期サンプルを 6,500 ms に延長します。「ビルドして再生」を押してから XSA が読み込まれ、Host が最初の小道具の本を描画するまでの時間を計ります。その後 1 秒間のブラウザーの描画間隔と、50 ms を超えた間隔の回数を記録します。
 

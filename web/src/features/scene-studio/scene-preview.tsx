@@ -1,5 +1,5 @@
 import { Play, Square } from 'lucide-react'
-import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { memo, type Ref, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react'
 
 import { useI18n } from '@/app/i18n-provider'
 import { SimulatorViewport } from '@/components/stackchan/simulator-surface'
@@ -14,6 +14,29 @@ import type { ScenePlayback } from './use-scene-playback'
 
 type Archive = { name: string; bytes: Uint8Array }
 type PreviewPhase = 'idle' | 'building' | 'loading' | 'playing' | 'finished' | 'error'
+
+export type ScenePreviewStatus = {
+  phase: PreviewPhase
+  archiveName?: string
+  error?: string
+  canPlay: boolean
+  canStop: boolean
+}
+
+export type ScenePreviewController = {
+  play(): boolean
+  stop(): boolean
+  invalidate(kind: 'draft' | 'cursor'): void
+  getStatus(): ScenePreviewStatus
+}
+
+type PreviewState = {
+  phase: PreviewPhase
+  archiveName?: string
+  runError?: string
+  startupError?: string
+  scrubError?: string
+}
 
 type PreviewRun = {
   draft: Draft
@@ -33,6 +56,10 @@ const startTimeoutMs = 30_000
 const finishGraceMs = 10_000
 let nextPreviewToken = 0
 
+function isBusy(phase: PreviewPhase) {
+  return phase === 'building' || phase === 'loading' || phase === 'playing'
+}
+
 function stopRun(run: PreviewRun) {
   clearTimeout(run.timer)
   run.abort.abort()
@@ -44,24 +71,31 @@ export const ScenePreview = memo(function ScenePreview({
   playback,
   onPreparePlay,
   disabled,
+  controllerRef,
 }: {
   draft: Draft
   cursor: { frame: ScenePreviewFrame; positionMs: number }
   playback: ScenePlayback
   onPreparePlay?: () => Draft | null
   disabled: boolean
+  controllerRef?: Ref<ScenePreviewController>
 }) {
   const { t } = useI18n()
   const active = useRef<PreviewRun | null>(null)
   const lastInteraction = useRef({ draft, cursor })
   const [archive, setArchive] = useState<Archive>()
-  const [loadedArchive, setLoadedArchive] = useState<string>()
   const [resettingSimulator, setResettingSimulator] = useState(false)
-  const [phase, setPhase] = useState<PreviewPhase>('idle')
-  const [error, setError] = useState('')
-  const [startupError, setStartupError] = useState('')
-  const [scrubError, setScrubError] = useState('')
-  const busy = phase === 'building' || phase === 'loading' || phase === 'playing'
+  const [state, setState] = useState<PreviewState>({ phase: 'idle' })
+  const current = useRef(state)
+  const phase = state.phase
+  const busy = isBusy(phase)
+
+  function updateStatus(update: Partial<PreviewState>) {
+    // Browser tool calls can query the transport again before React commits its render.
+    const next = { ...current.current, ...update }
+    current.current = next
+    setState(next)
+  }
 
   const reset = (keepArchive = false) => {
     const run = active.current
@@ -71,24 +105,34 @@ export const ScenePreview = memo(function ScenePreview({
       if (archive || run?.archiveAssigned) setResettingSimulator(true)
       setArchive(undefined)
     }
-    setLoadedArchive(undefined)
-    setPhase('idle')
-    setError('')
+    updateStatus({ phase: 'idle', archiveName: undefined, runError: undefined })
     playback.report(null, false)
+  }
+
+  function invalidate(kind: 'draft' | 'cursor') {
+    if (current.current.scrubError) updateStatus({ scrubError: undefined })
+    const run = active.current
+    if (kind === 'cursor' && run?.finished && run.installed) {
+      if (current.current.phase === 'finished') {
+        updateStatus({ phase: 'idle', archiveName: undefined })
+        playback.report(null, false)
+      }
+    } else if (run || current.current.phase === 'error') {
+      reset(run?.finished && run.installed)
+    }
   }
 
   const fail = (run: PreviewRun, cause: unknown) => {
     if (active.current !== run) return
     reset()
-    setError(cause instanceof Error ? cause.message : String(cause))
-    setPhase('error')
+    updateStatus({ phase: 'error', runError: cause instanceof Error ? cause.message : String(cause) })
   }
 
   const updatePlayback = (run: PreviewRun) => {
     if (!run.installed || run.startedAt === undefined) return
     if (run.finished) {
       clearTimeout(run.timer)
-      setPhase('finished')
+      updateStatus({ phase: 'finished' })
       playback.report(run.draft.durationMs, false)
       return
     }
@@ -99,7 +143,7 @@ export const ScenePreview = memo(function ScenePreview({
       () => fail(run, 'シーンの再生終了を確認できませんでした。'),
       run.draft.durationMs + finishGraceMs
     )
-    setPhase('playing')
+    updateStatus({ phase: 'playing' })
     playback.report(0, true)
   }
 
@@ -114,12 +158,12 @@ export const ScenePreview = memo(function ScenePreview({
     },
     onReady: () => {
       setResettingSimulator(false)
-      setStartupError('')
+      if (current.current.startupError) updateStatus({ startupError: undefined })
     },
     onTrace: (message) => {
-      if (!busy) {
+      if (!isBusy(current.current.phase)) {
         const scrubFailure = message.match(/\[scene-studio\] scrub failed:\s*([a-z0-9-]+)/i)
-        if (scrubFailure) setScrubError(scrubFailure[1])
+        if (scrubFailure) updateStatus({ scrubError: scrubFailure[1] })
       }
       const run = active.current
       if (!run || run.finished || archive?.name !== run.archiveName) return
@@ -145,7 +189,7 @@ export const ScenePreview = memo(function ScenePreview({
       if (run && archive?.name === run.archiveName) fail(run, cause)
       else {
         setResettingSimulator(false)
-        setStartupError(cause instanceof Error ? cause.message : String(cause))
+        updateStatus({ startupError: cause instanceof Error ? cause.message : String(cause) })
       }
     },
   })
@@ -153,9 +197,6 @@ export const ScenePreview = memo(function ScenePreview({
   useLayoutEffect(() => {
     const previous = lastInteraction.current
     lastInteraction.current = { draft, cursor }
-    if (previous.cursor.positionMs !== cursor.positionMs || previous.cursor.frame !== cursor.frame) {
-      setScrubError('')
-    }
     const run = active.current
     // The play button may apply pending edits before starting. Accept that one commit
     // even when it only normalizes a time field and leaves the draft unchanged.
@@ -163,16 +204,8 @@ export const ScenePreview = memo(function ScenePreview({
       run.awaitingPrepareCommit = false
       return
     }
-    if (previous.draft !== draft && (run || phase === 'error')) {
-      reset(run?.finished && run.installed)
-    } else if (previous.cursor !== cursor && run) {
-      if (run.finished && run.installed) {
-        setPhase('idle')
-        playback.report(null, false)
-      } else {
-        reset()
-      }
-    }
+    if (previous.draft !== draft) invalidate('draft')
+    else if (previous.cursor !== cursor) invalidate('cursor')
   }, [cursor, draft, phase])
 
   useLayoutEffect(() => {
@@ -183,7 +216,7 @@ export const ScenePreview = memo(function ScenePreview({
       fail(run, result.error ?? 'MOD archive installation failed')
     } else if (result.status === 'installed' && result.name === run.archiveName && !run.installed) {
       run.installed = true
-      setLoadedArchive(result.name)
+      updateStatus({ archiveName: result.name })
       updatePlayback(run)
     }
   }, [archive, simulator.modState])
@@ -210,14 +243,11 @@ export const ScenePreview = memo(function ScenePreview({
     }
   }, [])
 
-  async function play() {
+  function play(): boolean {
+    if (disabled || isBusy(current.current.phase)) return false
     const preparedDraft = onPreparePlay ? onPreparePlay() : draft
-    if (!preparedDraft) return
+    if (!preparedDraft) return false
     if (active.current) stopRun(active.current)
-    setLoadedArchive(undefined)
-    setError('')
-    setScrubError('')
-    playback.report(null, false)
     const token = `run-${++nextPreviewToken}`
     const name = `scene-studio-${token}`
     const run: PreviewRun = {
@@ -231,12 +261,18 @@ export const ScenePreview = memo(function ScenePreview({
       awaitingPrepareCommit: onPreparePlay !== undefined,
     }
     active.current = run
-    setPhase('building')
+    updateStatus({ phase: 'building', archiveName: undefined, runError: undefined, scrubError: undefined })
+    playback.report(null, false)
+    void build(run, name)
+    return true
+  }
+
+  async function build(run: PreviewRun, name: string) {
     run.timer = setTimeout(() => fail(run, 'MOD のビルドがタイムアウトしました。'), startTimeoutMs)
     try {
       const result = await buildJavaScriptMod({
         name,
-        source: previewMod(run.draft, token),
+        source: previewMod(run.draft, run.token),
         signal: run.abort.signal,
       })
       if (active.current !== run) return
@@ -244,19 +280,36 @@ export const ScenePreview = memo(function ScenePreview({
       run.timer = setTimeout(() => fail(run, 'MOD の実行開始を確認できませんでした。'), startTimeoutMs)
       run.archiveAssigned = true
       setArchive({ name: run.archiveName, bytes: result.archive })
-      setPhase('loading')
+      updateStatus({ phase: 'loading' })
     } catch (cause) {
       fail(run, cause)
     }
   }
 
-  const hostError =
-    phase === 'idle'
-      ? startupError || (simulator.operation.status === 'error' ? simulator.operation.error.message : '')
-      : ''
-  const hasError = phase === 'error' || Boolean(hostError || scrubError)
-  const errorDetail =
-    error || hostError || (scrubError ? `${t('目盛りを動かしてもう一度試してください。')} (${scrubError})` : '')
+  function stop(): boolean {
+    if (!isBusy(current.current.phase)) return false
+    reset()
+    return true
+  }
+
+  function statusFor(value: PreviewState): ScenePreviewStatus {
+    const { phase, archiveName, runError, startupError, scrubError } = value
+    const hostError =
+      phase === 'idle'
+        ? startupError || (simulator.operation.status === 'error' ? simulator.operation.error.message : undefined)
+        : undefined
+    const error =
+      runError ||
+      hostError ||
+      (scrubError ? `${t('目盛りを動かしてもう一度試してください。')} (${scrubError})` : undefined)
+    const canStop = isBusy(phase)
+    return { phase: error ? 'error' : phase, archiveName, error, canPlay: !disabled && !canStop, canStop }
+  }
+
+  useImperativeHandle(controllerRef, () => ({ play, stop, invalidate, getStatus: () => statusFor(current.current) }))
+
+  const status = statusFor(state)
+  const hasError = status.phase === 'error'
   const messages: Record<PreviewPhase, string> = {
     idle: '目盛りを動かすとプレビューが更新されます。再生は先頭から始まります。',
     building: 'MOD をビルド中…',
@@ -270,8 +323,8 @@ export const ScenePreview = memo(function ScenePreview({
     <div
       className="scene-studio-wasm"
       data-scene-preview=""
-      data-preview-status={hasError ? 'error' : phase}
-      data-preview-archive={loadedArchive}
+      data-preview-status={status.phase}
+      data-preview-archive={status.archiveName}
     >
       <SimulatorViewport
         viewportRef={simulator.viewportRef}
@@ -279,11 +332,11 @@ export const ScenePreview = memo(function ScenePreview({
         className="min-h-[clamp(12rem,32dvh,20rem)] rounded-none border-x-0 shadow-none"
       />
       <div className="scene-studio-wasm-transport flex flex-wrap items-center gap-2 p-3">
-        <Button type="button" onClick={() => void play()} disabled={disabled || busy}>
+        <Button type="button" onClick={play} disabled={!status.canPlay}>
           <Play data-icon="inline-start" />
           {t('ビルドして再生')}
         </Button>
-        <Button type="button" variant="outline" disabled={!busy} onClick={() => reset()}>
+        <Button type="button" variant="outline" disabled={!status.canStop} onClick={stop}>
           <Square data-icon="inline-start" />
           {t('停止')}
         </Button>
@@ -292,7 +345,7 @@ export const ScenePreview = memo(function ScenePreview({
           role={hasError ? 'alert' : 'status'}
         >
           {hasError
-            ? `${t(messages.error)} ${t(errorDetail)}`
+            ? `${t(messages.error)} ${t(status.error ?? '')}`
             : t(phase === 'idle' && resettingSimulator ? 'シミュレーターを再起動中…' : messages[phase])}
         </p>
       </div>

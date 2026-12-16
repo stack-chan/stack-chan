@@ -3,6 +3,7 @@ import 'blockly/blocks'
 import { javascriptGenerator, Order } from 'blockly/javascript'
 import { useEffect, useRef } from 'react'
 
+import { registerBlockEditTools } from './block-edit-tools'
 import { useI18n } from '@/app/i18n-provider'
 import { emitNamedSceneTimelines } from '@/domain/scene/compiler'
 import { timelineFor } from '@/domain/scene/timeline'
@@ -27,8 +28,14 @@ export type BlocklyWorkspaceSnapshot = {
   generationError?: string
 }
 
+type LoadOptions = {
+  scenes?: NamedScene[]
+  initial?: boolean
+  target?: string
+}
+
 export type BlocklyWorkspaceController = {
-  load: (workspace: Record<string, unknown>, scenes?: NamedScene[], initial?: boolean) => void
+  load: (workspace: Record<string, unknown>, options?: LoadOptions) => void
   clear: () => void
   focusBlock: (blockId: string) => void
   insertSceneBlock: (sceneId: string) => void
@@ -72,6 +79,7 @@ export function compileWorkspaceScenes(scenes: readonly NamedScene[]): string {
 export function BlocklyWorkspace({
   initialWorkspace,
   scenes = noScenes,
+  getProjectId,
   target,
   locale,
   onChange,
@@ -79,6 +87,7 @@ export function BlocklyWorkspace({
 }: {
   initialWorkspace: Record<string, unknown>
   scenes?: NamedScene[]
+  getProjectId: () => string | undefined
   target: string
   locale: Locale
   onChange: (snapshot: BlocklyWorkspaceSnapshot, options?: { initial: boolean }) => void
@@ -102,13 +111,13 @@ export function BlocklyWorkspace({
   useEffect(() => {
     const host = hostRef.current
     if (!host) return
-    let active = true
+    const lifetime = new AbortController()
     let workspace: Blockly.WorkspaceSvg | undefined
     let resizeObserver: ResizeObserver | undefined
 
     const initialize = async () => {
       await setLegacyLocale(locale)
-      if (!active) return
+      if (lifetime.signal.aborted) return
       Blockly.setLocale(blocklyMessagesFor(locale))
       if (blocksRegisteredRef.current) {
         defineStackchanBlocks(Blockly)
@@ -118,7 +127,8 @@ export function BlocklyWorkspace({
       }
       let activeTarget = targetRef.current
       let activeScenes = scenesRef.current
-      const toolbox = toolboxForTarget(localizedToolbox(), activeTarget)
+      let workspaceVersion = 0
+      let toolbox = toolboxForTarget(localizedToolbox(), activeTarget)
       workspace = Blockly.inject(host, {
         toolbox,
         renderer: 'zelos',
@@ -148,16 +158,32 @@ export function BlocklyWorkspace({
       const emit = (initial = false) => onChangeRef.current(snapshot(), initial ? { initial } : undefined)
       const applyScenes = (nextScenes: NamedScene[]) => {
         if (nextScenes === activeScenes) return false
+        workspaceVersion += 1
         activeScenes = nextScenes
         setWorkspaceScenes(workspace, activeScenes)
         return true
       }
-      const load = (state: Record<string, unknown>, nextScenes?: NamedScene[], initial = false) => {
+      const applyTarget = (nextTarget: string) => {
+        if (nextTarget === activeTarget) return false
+        workspaceVersion += 1
+        activeTarget = nextTarget
+        toolbox = toolboxForTarget(localizedToolbox(), nextTarget)
+        workspace!.updateToolbox(toolbox)
+        return true
+      }
+      const load = (
+        state: Record<string, unknown>,
+        { scenes: nextScenes, initial = false, target: nextTarget }: LoadOptions = {}
+      ) => {
+        workspaceVersion += 1
+        if (nextTarget !== undefined) applyTarget(nextTarget)
         Blockly.Events.disable()
         try {
           workspace!.clear()
           if (nextScenes) applyScenes(nextScenes)
           Blockly.serialization.workspaces.load(state, workspace!)
+          // A replacement project can reuse block IDs. Discard history tied to the previous graph.
+          if (initial) workspace!.clearUndo()
         } finally {
           Blockly.Events.enable()
         }
@@ -195,10 +221,7 @@ export function BlocklyWorkspace({
         },
         snapshot,
         setTarget: (nextTarget) => {
-          if (nextTarget === activeTarget) return
-          activeTarget = nextTarget
-          workspace!.updateToolbox(toolboxForTarget(localizedToolbox(), nextTarget))
-          emit(true)
+          if (applyTarget(nextTarget)) emit(true)
         },
         setScenes: (nextScenes) => {
           if (applyScenes(nextScenes)) emit(true)
@@ -206,7 +229,7 @@ export function BlocklyWorkspace({
       }
 
       setWorkspaceScenes(workspace, activeScenes)
-      load(initialWorkspaceRef.current, undefined, true)
+      load(initialWorkspaceRef.current, { initial: true })
       workspace.addChangeListener((event) => {
         if (event.isUiEvent) return
         emit()
@@ -215,17 +238,28 @@ export function BlocklyWorkspace({
       resizeObserver.observe(host)
       controllerRef.current = controller
       onReadyRef.current(controller)
+      void registerBlockEditTools(
+        workspace,
+        () => ({
+          projectId: getProjectId(),
+          target: activeTarget,
+          toolbox,
+          scenes: activeScenes,
+          workspaceVersion,
+        }),
+        lifetime.signal
+      )
     }
 
     void initialize()
     return () => {
-      active = false
+      lifetime.abort()
       resizeObserver?.disconnect()
       controllerRef.current = null
       onReadyRef.current(null)
       workspace?.dispose()
     }
-  }, [locale])
+  }, [getProjectId, locale])
 
   useEffect(() => {
     controllerRef.current?.setTarget(target)

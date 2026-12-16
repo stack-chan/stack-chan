@@ -31,6 +31,7 @@ export type FaceBaseParams = {
   motions?: FaceMotion[]
   intervalMs?: number
   breathPixels?: number
+  preservePositionOnSwap?: boolean
   left?: number
   top?: number
   right?: number
@@ -252,6 +253,8 @@ export const FaceBase: FaceTemplateCtor = Container.template(($: FaceBaseParams,
     active: true,
     contents,
     Behavior: class extends FaceBehavior {
+      readonly preservePositionOnSwap = params.preservePositionOnSwap
+
       constructor() {
         super({
           motions: params.motions,

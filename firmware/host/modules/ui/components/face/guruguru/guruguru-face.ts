@@ -10,9 +10,10 @@ const OPEN_THRESHOLD = 0.5
 type PatchGeometry = { left: number; top: number; width: number; height: number }
 type Pose = { container: PiuContainer; eyes: PiuContent; mouth: PiuContent }
 
-function directionIndex(gaze: number): number {
-  if (gaze < -1 / 3) return 0
-  if (gaze > 1 / 3) return 2
+function directionIndex(gaze: number, previous: number): number {
+  // Keep a pose through small gaze fluctuations at the switching boundary.
+  if (gaze < (previous === 0 ? -0.28 : -0.38)) return 0
+  if (gaze > (previous === 2 ? 0.28 : 0.38)) return 2
   return 1
 }
 
@@ -56,8 +57,8 @@ class GuruguruArtworkBehavior extends Behavior {
 
   onFaceState(_container: PiuContainer, face: FaceState): void {
     const { left, right } = face.eyes
-    const column = directionIndex((left.gazeX + right.gazeX) / 2)
-    const row = directionIndex((left.gazeY + right.gazeY) / 2)
+    const column = directionIndex((left.gazeX + right.gazeX) / 2, this.direction % 3)
+    const row = directionIndex((left.gazeY + right.gazeY) / 2, Math.floor(this.direction / 3))
     const direction = row * 3 + column
     const pose = this.poses[direction]
 
@@ -81,7 +82,8 @@ export function createGuruguruFace(): PiuContainer {
     Behavior: GuruguruArtworkBehavior,
     contents: poses.map((pose) => pose.container),
   })
-  const face = new FaceBase({
+  return new FaceBase({
+    preservePositionOnSwap: false,
     left: (UI.screenWidth - GURUGURU_SIZE) / 2,
     top: (UI.screenHeight - GURUGURU_SIZE) / 2,
     width: GURUGURU_SIZE,
@@ -89,6 +91,4 @@ export function createGuruguruFace(): PiuContainer {
     breathPixels: 0,
     contents: [artwork],
   })
-  if (face.behavior) Object.assign(face.behavior, { preservePositionOnSwap: false })
-  return face
 }

@@ -188,7 +188,7 @@ buttons[0]?.callback?.('guruguru')
 equal(faces.length, 3, 'bundled GuruguruFace should replace the rendered face')
 equal(events[events.length - 1]?.[1], 'guruguru', 'GuruguruFace should distribute its mode')
 
-// Exercise the shared face channel rather than a renderer-only update API.
+// Exercise the shared face channel.
 const guruguru = faces[2] as PiuContainer
 const artwork = guruguru.first as PiuContainer
 const state = createFaceState()
@@ -209,6 +209,28 @@ for (let direction = 0; direction < 9; direction++) {
       equal(pose.content(2).visible, !!open, 'open mouth should follow speech')
     }
   }
+}
+
+state.eyes.left.open = 0
+state.eyes.right.open = 1
+state.eyes.left.gazeY = state.eyes.right.gazeY = 0
+for (const [gaze, direction] of [
+  [0, 4],
+  [0.4, 5],
+  [0.32, 5],
+  [0.25, 4],
+  [0.36, 4],
+]) {
+  state.eyes.left.gazeX = state.eyes.right.gazeX = gaze
+  state.mouth.open = 0.49
+  guruguru.distribute('onFaceState', state)
+  const pose = artwork.content(direction) as PiuContainer
+  equal(pose.visible, true, 'gaze jitter should not switch poses')
+  equal(pose.content(1).visible, true, 'one closed eye selects the shared blink sprite')
+  equal(pose.content(2).visible, false, 'small openings use the closed sprite')
+  state.mouth.open = 0.5
+  guruguru.distribute('onFaceState', state)
+  equal(pose.content(2).visible, true, 'the half-open threshold selects the open sprite')
 }
 
 buttons.find((button) => button.key === 'cycleEmotion')?.callback?.(String(Emotion.ANGRY))

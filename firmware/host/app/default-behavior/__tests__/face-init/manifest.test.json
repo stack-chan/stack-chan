@@ -1,11 +1,12 @@
 {
   "include": [
-    "$(MODULES)/base/modules/manifest.json",
     "../../../../modules/ui/components/face/guruguru/manifest.face.json",
     "../../../../modules/ui/manifest.json",
+    "$(MODULES)/base/modules/manifest.json",
     "../../../../modules/camera/manifest.json",
     "../../../../modules/testing/manifest.json"
   ],
+  "creation": { "stack": 1024 },
   "resources": {
     "*": ["../../../strings/*"]
   },

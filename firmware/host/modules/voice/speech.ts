@@ -1,4 +1,9 @@
-import { createClosingClient, guardRealtimeNetwork, guardSocketCallbacks } from 'realtimeConversation/http-core'
+import {
+  createClosingClient,
+  createRealtimeReader,
+  guardRealtimeNetwork,
+  guardSocketCallbacks,
+} from 'realtimeConversation/http-core'
 import type HTTPClient from 'embedded:network/http/client'
 import type { HTTPClientProvider } from 'embedded:network/http/client'
 import Headers from 'headers'
@@ -59,6 +64,8 @@ function normalizeRealtimeVoice(voice: string): string {
 }
 
 function decodeBase64(encoded: string): Uint8Array {
+  const native = Uint8Array as typeof Uint8Array & { fromBase64?: (text: string) => Uint8Array }
+  if (native.fromBase64) return native.fromBase64(encoded)
   const cleaned = encoded.replace(/\s+/g, '')
   if (cleaned.length % 4 !== 0) throw voiceError('provider_failed', 'invalid base64 audio delta')
   const padding = cleaned.endsWith('==') ? 2 : cleaned.endsWith('=') ? 1 : 0
@@ -253,7 +260,7 @@ function streamSpeech(
   })
 }
 
-const MAX_REALTIME_PCM_BACKLOG_BYTES = 65536
+const MAX_REALTIME_PCM_BACKLOG_BYTES = 32768 + 65536
 
 function streamRealtimeSpeech(
   apiKey: string,
@@ -276,6 +283,7 @@ function streamRealtimeSpeech(
     let pendingSend: ArrayBuffer | undefined
     let sendOffset = 0
     let bufferedBytes = 0
+    let bufferedChunks = 0
     let consumeChain: Promise<void> = Promise.resolve()
 
     function clearTimer() {
@@ -336,21 +344,19 @@ function streamRealtimeSpeech(
       }
       signal.addEventListener('abort', abort)
       timer = Timer.set(() => finish(voiceError('deadline_exceeded')), 45000)
-      ws = new WebSocketClient({
-        ...guardRealtimeNetwork(network, () => closed || socketClosed),
-        host: 'api.openai.com',
-        port: 443,
-        path: `/v1/realtime?model=${encodeURIComponent(model)}`,
-        headers: [['Authorization', `Bearer ${apiKey}`]],
-        onWritable(count) {
-          writable = count
-          flushSend()
-        },
-        onReadable(count, options) {
+      const reader = createRealtimeReader(
+        () => bufferedBytes >= 32768 || bufferedChunks >= 32,
+        (count, options) => {
           if (closed || !ws) return
-          const frame = ws.read(count)
-          if (options?.binary || doneReceived) return
-          if (frame.byteLength > 0) textChunks.push(new Uint8Array(frame))
+          try {
+            const frame = ws.read(count)
+            if (!frame) throw voiceError('provider_failed', 'missing Realtime frame')
+            if (options?.binary || doneReceived) return
+            if (frame.byteLength > 0) textChunks.push(new Uint8Array(frame))
+          } catch (error) {
+            finish(error)
+            return
+          }
           if (options?.more) return
           const chunks = textChunks
           textChunks = []
@@ -419,6 +425,7 @@ function streamRealtimeSpeech(
                 }
                 receivedAudio = true
                 bufferedBytes += evenLength
+                bufferedChunks++
                 const chunk = combined.subarray(0, evenLength)
                 consumeChain = consumeChain.then(async () => {
                   if (closed) return
@@ -428,6 +435,11 @@ function streamRealtimeSpeech(
                     finish(error)
                   } finally {
                     bufferedBytes -= evenLength
+                    bufferedChunks--
+                    if (!closed && !doneReceived) {
+                      if (timer !== undefined) Timer.schedule(timer, 45000)
+                      reader.resume()
+                    }
                   }
                 })
               }
@@ -462,6 +474,18 @@ function streamRealtimeSpeech(
             )
           }
         },
+      )
+      ws = new WebSocketClient({
+        ...guardRealtimeNetwork(network, () => closed || socketClosed),
+        host: 'api.openai.com',
+        port: 443,
+        path: `/v1/realtime?model=${encodeURIComponent(model)}`,
+        headers: [['Authorization', `Bearer ${apiKey}`]],
+        onWritable(count) {
+          writable = count
+          flushSend()
+        },
+        onReadable: reader.onReadable,
         onControl(opcode) {
           if (WebSocketClient.close !== undefined && opcode === WebSocketClient.close && !closed && !doneReceived) {
             finish(voiceError('provider_failed', 'realtime speech closed early'))

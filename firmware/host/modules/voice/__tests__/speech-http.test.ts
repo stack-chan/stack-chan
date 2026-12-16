@@ -306,6 +306,7 @@ class FakeWebSocket {
   sent: string[] = []
   closed = 0
   connected = false
+  reads = 0
   private incoming: Uint8Array = new Uint8Array(0)
   constructor(options: FakeWsOptions) {
     this.options = options
@@ -318,6 +319,7 @@ class FakeWebSocket {
     })
   }
   read(count: number) {
+    this.reads++
     const chunk = this.incoming.subarray(0, count)
     this.incoming = this.incoming.subarray(count)
     return chunk.slice().buffer
@@ -633,3 +635,58 @@ for (const termination of ['cancel', 'deadline'] as const) {
     await next.close()
   })
 }
+
+test('Realtime synthesis resumes deferred reads after a slow PCM consumer catches up', async () => {
+  const session = await OpenAISpeechTTS.create({ apiKey: 'test' }).open({
+    ...createVoiceScope(),
+    format: mono(24000),
+    voice: 'alloy',
+  })
+  let bytes = 0
+  const gate = Promise.withResolvers<void>()
+  readSource(session.output, async (chunk) => {
+    await gate.promise
+    bytes += chunk.byteLength
+  })
+  await session.write('burst')
+  const done = session.endInput()
+  const socket = FakeWebSocket.sockets[0]
+  const burst = { type: 'response.output_audio.delta', delta: Buffer.alloc(32768).toString('base64') }
+  socket.deliverJson(burst)
+  socket.deliverJson(burst)
+  await new Promise<void>((resolve) => setImmediate(resolve))
+  assert.equal(bytes, 0)
+  assert.equal(socket.reads, 1)
+  gate.resolve()
+  await new Promise<void>((resolve) => setImmediate(resolve))
+  assert.equal(socket.reads, 2)
+  assert.equal(bytes, 65536)
+  socket.deliverJson({ type: 'response.done', response: { status: 'completed' } })
+  await new Promise<void>((resolve) => setImmediate(resolve))
+  Timer.advance(0)
+  await done
+  await session.close()
+})
+
+test('Realtime synthesis rejects a failed deferred socket read without waiting for timeout', async () => {
+  const session = await OpenAISpeechTTS.create({ apiKey: 'test' }).open({
+    ...createVoiceScope(),
+    format: mono(24000),
+    voice: 'alloy',
+  })
+  readSource(session.output, async () => {})
+  await session.write('read failure')
+  const failure = new Error('deferred read failed')
+  const rejected = assert.rejects(session.endInput(), failure)
+  const socket = FakeWebSocket.sockets[0]
+  socket.deliverJson({ type: 'response.output_audio.delta', delta: Buffer.alloc(32768).toString('base64') })
+  socket.read = () => {
+    throw failure
+  }
+  socket.deliverJson({ type: 'response.done', response: { status: 'completed' } })
+  await new Promise<void>((resolve) => setImmediate(resolve))
+  Timer.advance(0)
+  await rejected
+  assert.equal(socket.closed, 1)
+  await session.close()
+})

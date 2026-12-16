@@ -1,6 +1,6 @@
 /* eslint-disable prefer-const */
 
-import { guardRealtimeNetwork } from 'realtimeConversation/http-core'
+import { createRealtimeReader, guardRealtimeNetwork } from 'realtimeConversation/http-core'
 import OpenAIStreamer from 'openaistreamer'
 import AudioOut from 'pins/audioout'
 import { runSpeechPlayback } from 'speech-playback-lifecycle'
@@ -58,6 +58,8 @@ function normalizeRealtimeVoice(voice: string): string {
 }
 
 function decodeBase64(encoded: string): Uint8Array {
+  const native = Uint8Array as typeof Uint8Array & { fromBase64?: (text: string) => Uint8Array }
+  if (native.fromBase64) return native.fromBase64(encoded)
   const cleaned = encoded.replace(/\s+/g, '')
   if (cleaned.length % 4 !== 0) throw new Error('invalid base64 audio delta')
   const padding = cleaned.endsWith('==') ? 2 : cleaned.endsWith('=') ? 1 : 0
@@ -143,10 +145,6 @@ export class SpeechPlayback {
   }
   stream(text: string, volume?: number, callback?: SpeechCompletion): void {
     runSpeechPlayback(this, callback, (lifecycle) => {
-      this.cancel = () => lifecycle.fail(new Error('speech playback cancelled'))
-      lifecycle.addCleanup(() => {
-        this.cancel = undefined
-      })
       const audio = lifecycle.openAudio({ streams: 1, bitsPerSample: 16, sampleRate: 24000 }, volume ?? this.volume)
       if (!isRealtimeSpeechModel(this.model)) {
         lifecycle.attach(
@@ -171,22 +169,27 @@ export class SpeechPlayback {
         return
       }
 
+      this.cancel = () => lifecycle.fail(new Error('speech playback cancelled'))
+      lifecycle.addCleanup(() => {
+        this.cancel = undefined
+      })
       const network = device.network?.wss
       const WebSocketClient = network?.io
       if (!network || !WebSocketClient) {
         throw new Error('OpenAI Realtime TTS requires device.network.wss')
       }
 
+      const TAIL_SILENCE_BYTES = 4096
       const MAX_QUEUED_PCM_BYTES = 192 * 1024
       let ws: WebSocketInstance | undefined
       let closed = false
       let started = false
       let receivedAudio = false
       let doneReceived = false
-      let doneEnqueued = false
+      let tailQueued = false
       let drainError: Error | undefined
       let writable = 0
-      let nextChunkId = 1
+      const capacity = audio.length(0)
       let queuedBytes = 0
       let responseRequested = false
       let textChunks: Uint8Array[] = []
@@ -194,7 +197,9 @@ export class SpeechPlayback {
       const pendingSends: ArrayBuffer[] = []
       let sendOffset = 0
       const pendingChunks: SharedArrayBuffer[] = []
-      const inFlightBuffers = new Map<number, SharedArrayBuffer>()
+      const inFlight: SharedArrayBuffer[] = []
+      let poll: ReturnType<typeof Timer.repeat> | undefined
+      let playing: SharedArrayBuffer | undefined
       let timer: ReturnType<typeof Timer.set> | undefined
 
       const clearTimer = () => {
@@ -210,7 +215,7 @@ export class SpeechPlayback {
         clearTimer()
         pendingSends.length = 0
         pendingChunks.length = 0
-        inFlightBuffers.clear()
+        if (poll !== undefined) Timer.clear(poll)
         queuedBytes = 0
         if (ws) {
           Timer.set(() => {
@@ -281,43 +286,41 @@ export class SpeechPlayback {
       const drainAudioQueue = () => {
         if (closed) return
         try {
-          while (pendingChunks.length > 0 && audio.length(0) >= 2) {
-            const shared = pendingChunks.shift()
-            if (!shared) break
-            queuedBytes = Math.max(0, queuedBytes - shared.byteLength)
-            const chunkId = nextChunkId++
-            const playsNext = inFlightBuffers.size === 0
-            inFlightBuffers.set(chunkId, shared)
-            audio.enqueue(0, AudioOut.RawSamples, shared as unknown as HostBuffer)
-            audio.enqueue(0, AudioOut.Callback, chunkId)
-            if (!started) {
-              started = true
-              lifecycle.onReady(true)
-            }
-            if (playsNext) lifecycle.onPlayed(shared)
+          const free = audio.length(0)
+          const consumed = inFlight.length - (capacity - free)
+          for (const completed of inFlight.splice(0, consumed)) queuedBytes -= completed.byteLength
+          while (pendingChunks.length && inFlight.length < capacity) {
+            const pcm = pendingChunks.shift()
+            if (!pcm) break
+            audio.enqueue(0, AudioOut.RawSamples, pcm as unknown as HostBuffer)
+            inFlight.push(pcm)
           }
-          if (doneReceived && !doneEnqueued && pendingChunks.length === 0 && audio.length(0) >= 1) {
-            doneEnqueued = true
-            audio.enqueue(0, AudioOut.Callback, 0)
+          if (doneReceived && !tailQueued && inFlight.length < capacity) {
+            const silence = new SharedArrayBuffer(TAIL_SILENCE_BYTES)
+            audio.enqueue(0, AudioOut.RawSamples, silence as unknown as HostBuffer)
+            inFlight.push(silence)
+            queuedBytes += silence.byteLength
+            tailQueued = true
           }
-        } catch (error) {
-          lifecycle.onError(error)
-        }
-      }
-
-      audio.callback = (id: number) => {
-        if (closed) return
-        if (id === 0) {
-          if (drainError) lifecycle.onError(drainError)
-          else lifecycle.onDone()
-          return
-        }
-        if (!inFlightBuffers.delete(id)) return
-        try {
-          const playing = inFlightBuffers.get(id + 1)
-          if (playing) lifecycle.onPlayed(playing)
-          else if (!doneReceived && pendingChunks.length === 0) lifecycle.onPower(0)
-          drainAudioQueue()
+          if (!started && inFlight.length) {
+            started = true
+            lifecycle.onReady(true)
+          }
+          if (tailQueued && !inFlight.length) {
+            if (drainError) lifecycle.onError(drainError)
+            else lifecycle.onDone()
+            return
+          }
+          if (playing !== inFlight[0]) {
+            playing = inFlight[0]
+            if (playing && !(tailQueued && inFlight.length === 1)) lifecycle.onPlayed(playing)
+            else lifecycle.onPower(0)
+          }
+          if (!closed && consumed > 0) {
+            if (!doneReceived && timer !== undefined) Timer.schedule(timer, 45000)
+            reader.resume()
+          }
+          if (!closed && poll === undefined && inFlight.length) poll = Timer.repeat(drainAudioQueue, 10)
         } catch (error) {
           lifecycle.onError(error)
         }
@@ -326,17 +329,9 @@ export class SpeechPlayback {
       lifecycle.addCleanup(closeSocket)
       timer = Timer.set(() => lifecycle.onError(new Error('OpenAI Realtime TTS timeout')), 45000)
 
-      ws = new WebSocketClient({
-        ...guardRealtimeNetwork(network, () => closed),
-        host: 'api.openai.com',
-        port: 443,
-        path: `/v1/realtime?model=${encodeURIComponent(this.model)}`,
-        headers: [['Authorization', `Bearer ${this.token}`]],
-        onWritable(count) {
-          writable = count
-          flushSend()
-        },
-        onReadable: (count, options) => {
+      const reader = createRealtimeReader(
+        () => queuedBytes >= 32768 || pendingChunks.length >= 32,
+        (count, options) => {
           if (closed || !ws) return
           const frame = ws.read(count)
           if (options?.binary || doneReceived) return
@@ -407,11 +402,13 @@ export class SpeechPlayback {
                   return
                 }
                 receivedAudio = true
-                const pcm = combined.subarray(0, evenLength)
-                // AudioOut.RawSamples requires a non-relocatable buffer retained until its callback fires.
-                const shared = new SharedArrayBuffer(evenLength)
-                new Uint8Array(shared).set(pcm)
-                pendingChunks.push(shared)
+                const blockBytes = 4096
+                for (let offset = 0; offset < evenLength; offset += blockBytes) {
+                  const pcm = combined.subarray(offset, Math.min(offset + blockBytes, evenLength))
+                  const shared = new SharedArrayBuffer(pcm.byteLength)
+                  new Uint8Array(shared).set(pcm)
+                  pendingChunks.push(shared)
+                }
                 queuedBytes += evenLength
                 drainAudioQueue()
               }
@@ -438,9 +435,22 @@ export class SpeechPlayback {
             }
             doneReceived = true
             clearTimer()
+            timer = Timer.set(() => lifecycle.onError(new Error('Realtime audio drain timeout')), 15000)
             drainAudioQueue()
           }
         },
+      )
+      ws = new WebSocketClient({
+        ...guardRealtimeNetwork(network, () => closed),
+        host: 'api.openai.com',
+        port: 443,
+        path: `/v1/realtime?model=${encodeURIComponent(this.model)}`,
+        headers: [['Authorization', `Bearer ${this.token}`]],
+        onWritable(count) {
+          writable = count
+          flushSend()
+        },
+        onReadable: reader.onReadable,
         onControl(opcode) {
           if (WebSocketClient.close !== undefined && opcode === WebSocketClient.close && !closed && !doneReceived) {
             lifecycle.onError(new Error('realtime speech closed early'))

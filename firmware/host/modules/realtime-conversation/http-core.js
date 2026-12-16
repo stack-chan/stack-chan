@@ -143,3 +143,19 @@ export function guardSocketCallbacks(Socket) {
     }
   }
 }
+
+export function createRealtimeReader(isFull, read) {
+  let pending
+  return {
+    onReadable(count, options) {
+      if (isFull()) pending = { count, options }
+      else read(count, options)
+    },
+    resume() {
+      if (!pending || isFull()) return
+      const { count, options } = pending
+      pending = undefined
+      read(count, options)
+    },
+  }
+}

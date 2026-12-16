@@ -26,12 +26,14 @@ class FakeWebSocket {
   sent: string[] = []
   sentFrames: Array<{ text: string; more?: boolean }> = []
   closed = 0
+  reads = 0
   private incoming: Uint8Array = new Uint8Array(0)
   constructor(options: FakeWsOptions) {
     this.options = options
     FakeWebSocket.sockets.push(this)
   }
   read(count: number) {
+    this.reads++
     const chunk = this.incoming.subarray(0, count)
     this.incoming = this.incoming.subarray(count)
     return chunk.slice().buffer
@@ -95,6 +97,23 @@ async function setup() {
   audioOut.resetAudioOut()
   fakeStreamer.resetOpenAIStreamer()
   return { SpeechPlayback, audioOut, fakeStreamer }
+}
+
+function simulateMixer(audio: import('../../testing/fakes/audio-out.js').default) {
+  const capacity = audio.length(0)
+  let free = capacity
+  audio.length = () => free
+  const enqueue = audio.enqueue.bind(audio)
+  audio.enqueue = (...args) => {
+    assert.ok(free > 0)
+    free--
+    enqueue(...args)
+  }
+  return (count: number) => {
+    free += count
+    assert.ok(free <= capacity)
+    Timer.advance(10)
+  }
 }
 
 beforeEach(() => {
@@ -181,53 +200,29 @@ test('SpeechPlayback defaults to gpt-realtime-2.1-mini over Realtime WebSocket, 
   assert.match(response.instructions, /明るく/)
 
   const audio = audioOut.getAudioOutInstances()[0]
-  // Simulate a 2-slot AudioOut queue: only 1 delta fits at a time until callback drains it
-  let freeSlots = 2
-  audio.length = () => freeSlots
-  const origEnqueue = audio.enqueue.bind(audio)
-  audio.enqueue = (...args) => {
-    assert.ok(freeSlots > 0, 'AudioOut queue overflowed')
-    freeSlots--
-    origEnqueue(...args)
+  const consume = simulateMixer(audio)
+  const capacity = audio.length(0)
+  for (let i = 0; i < capacity + 1; i++) {
+    ws.deliverJson({ type: 'response.output_audio.delta', delta: 'AQACAA==' })
   }
-
-  ws.deliverJson({
-    type: 'response.output_audio.delta',
-    delta: Buffer.from([1, 0, 2, 0]).toString('base64'),
-  })
-  ws.deliverJson({
-    type: 'response.output_audio.delta',
-    delta: Buffer.from([3, 0, 4, 0]).toString('base64'),
-  })
   ws.deliverJson({ type: 'response.done', response: { status: 'completed' } })
-
   assert.equal(audio.started, 1)
-  assert.equal(audio.enqueued.filter((entry) => entry.kind === audioOut.default.RawSamples).length, 1)
-
-  // Advancing past the network deadline after response.done must not abort healthy playback
-  Timer.advance(60000)
+  assert.equal(audio.length(0), 0)
+  assert.equal(
+    audio.enqueued.some((entry) => entry.kind === audioOut.default.Callback),
+    false,
+  )
+  consume(capacity)
   assert.equal(playback.streaming, true)
-
-  const callback = audio.callback
-  assert.equal(typeof callback, 'function')
-  // Drain chunk 1 -> frees 2 slots -> enqueues chunk 2
-  freeSlots += 2
-  callback?.(1)
-  assert.equal(audio.enqueued.filter((entry) => entry.kind === audioOut.default.RawSamples).length, 2)
-  // Drain chunk 2 -> frees 2 slots -> enqueues completion sentinel 0
-  freeSlots += 2
-  callback?.(2)
-  const completionEntry = audio.enqueued.find((entry) => entry.kind === audioOut.default.Callback && entry.value === 0)
-  assert.ok(completionEntry, 'completion callback sentinel 0 must be enqueued after final PCM chunk')
-  // Completion sentinel 0 fires -> completes playback
-  freeSlots += 1
-  callback?.(completionEntry.value as number)
+  consume(1)
+  assert.equal(playback.streaming, true)
+  consume(1)
   Timer.advance(0)
 
   assert.equal(completionError, undefined)
   assert.equal(playback.streaming, false)
   assert.equal(ws.closed, 1)
-  assert.deepEqual(events, ['played:4', 'played:4', 'done', 'cb:ok'])
+  assert.deepEqual(events, ['played:4', 'played:4', 'played:0', 'done', 'cb:ok'])
 })
 
 test('SpeechPlayback falls back to OpenAIStreamer only when an explicit non-realtime model is configured', async () => {
@@ -239,6 +234,7 @@ test('SpeechPlayback falls back to OpenAIStreamer only when an explicit non-real
   })
 
   let completed = false
+  fakeStreamer.default.autoComplete = false
   playback.stream('fallback', 0.5, (error) => {
     assert.equal(error, undefined)
     completed = true
@@ -246,7 +242,12 @@ test('SpeechPlayback falls back to OpenAIStreamer only when an explicit non-real
 
   assert.equal(FakeWebSocket.sockets.length, 0)
   assert.equal(fakeStreamer.getOpenAIStreamerCalls().length, 1)
-  assert.equal(fakeStreamer.getOpenAIStreamerCalls()[0].model, 'custom-http-tts')
+  const request = fakeStreamer.getOpenAIStreamerCalls()[0]
+  assert.equal(request.model, 'custom-http-tts')
+  assert.equal(playback.cancel, undefined)
+  assert.equal(completed, false)
+  const finish = request.onDone as () => void
+  finish()
   assert.equal(completed, true)
 })
 
@@ -267,18 +268,19 @@ test('playback levels follow queued audio and silence between chunks', async () 
   })
   const socket = FakeWebSocket.sockets[0]
   const audio = audioOut.getAudioOutInstances()[0]
+  const consume = simulateMixer(audio)
   const send = (delta: string) => socket.deliverJson({ type: 'response.output_audio.delta', delta })
   send('AQI=')
   send('AQIDBA==')
   assert.deepEqual(levels, [2])
-  audio.callback?.(1)
+  consume(1)
   assert.deepEqual(levels, [2, 4])
-  audio.callback?.(2)
+  consume(1)
   assert.deepEqual(levels, [2, 4, 0])
   send('AQI=')
   send('AQIDBA==')
   rejectLevel = true
-  audio.callback?.(3)
+  consume(1)
   assert.match(String(failure), /level failed/)
   assert.equal(audio.closed, true)
 })
@@ -301,15 +303,67 @@ test('cancelling playback isolates the new utterance from stale callbacks', asyn
   assert.equal(finished.length, 1)
   assert.match(String(finished[0]), /cancel/)
   const next = FakeWebSocket.sockets[1]
+  const current = audioOut.getAudioOutInstances()[1]
+  const consume = simulateMixer(current)
   next.deliverJson({ type: 'response.output_audio.delta', delta: 'AQID' })
   next.deliverJson({ type: 'response.done', response: { status: 'completed' } })
-  const current = audioOut.getAudioOutInstances()[1]
   assert.equal(current.closed, false)
   assert.equal(finished.length, 1)
-  current.callback?.(1)
+  consume(1)
   assert.equal(current.closed, false)
-  current.callback?.(0)
+  consume(1)
   assert.equal(current.closed, true)
   assert.match(String(finished[1]), /incomplete PCM/)
   assert.equal(player.streaming, false)
+})
+
+test('Realtime failures release queued PCM without leaving native callbacks behind', async () => {
+  const { SpeechPlayback, audioOut } = await setup()
+  const player = new SpeechPlayback({ token: 'test' })
+  for (const failure of ['cancel', 'failed', 'socket', 'stalled']) {
+    const results: unknown[] = []
+    player.stream('queued', 1, (error) => results.push(error))
+    const socket = FakeWebSocket.sockets.at(-1)
+    const audio = audioOut.getAudioOutInstances().at(-1)
+    assert.ok(socket && audio)
+    simulateMixer(audio)
+    socket.deliverJson({ type: 'response.output_audio.delta', delta: 'AQI=' })
+    if (failure === 'cancel') player.cancel?.()
+    else if (failure === 'socket') socket.options.onError(new Error('disconnected'))
+    else
+      socket.deliverJson({ type: 'response.done', response: { status: failure === 'stalled' ? 'completed' : failure } })
+    Timer.advance(60000)
+    assert.equal(results.length, 1)
+    assert.ok(results[0] instanceof Error)
+    assert.equal(audio.closed, true)
+    assert.equal(
+      audio.enqueued.some((entry) => entry.kind === audioOut.default.Callback),
+      false,
+    )
+  }
+})
+
+test('Realtime playback pauses socket reads until the mixer makes room', async () => {
+  const { SpeechPlayback, audioOut } = await setup()
+  const player = new SpeechPlayback({ token: 'test' })
+  const results: unknown[] = []
+  player.stream('burst', 1, (error) => results.push(error))
+  const audio = audioOut.getAudioOutInstances()[0]
+  const consume = simulateMixer(audio)
+  const socket = FakeWebSocket.sockets[0]
+  const burst = { type: 'response.output_audio.delta', delta: Buffer.alloc(32768).toString('base64') }
+  socket.deliverJson(burst)
+  for (let i = 1; i < 8; i++) {
+    socket.deliverJson(burst)
+    assert.equal(socket.reads, i)
+    consume(i === 1 ? 1 : 8)
+    assert.equal(socket.reads, i + 1)
+    assert.equal(audio.length(0), 0)
+  }
+  socket.deliverJson({ type: 'response.done', response: { status: 'completed' } })
+  consume(8)
+  consume(7)
+  assert.equal(results.length, 0)
+  consume(1)
+  assert.deepEqual(results, [undefined])
 })

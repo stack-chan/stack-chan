@@ -548,7 +548,7 @@ export function useProjectEditor() {
       assetEditSessionRef.current = createAssetEditSession()
       projectRef.current = next
       persistProject(next)
-      workspaceRef.current?.load(next.workspace, next.scenes ?? [], true)
+      workspaceRef.current?.load(next.workspace, { scenes: next.scenes ?? [], initial: true, target: next.target })
     },
     [appendLog, invalidateBuild, persistProject, saveConflict]
   )
@@ -604,7 +604,11 @@ export function useProjectEditor() {
         setProjects(resolved.projects)
         setSaveConflict(false)
         invalidateBuild()
-        workspaceRef.current?.load(resolved.currentProject.workspace, resolved.currentProject.scenes ?? [], true)
+        workspaceRef.current?.load(resolved.currentProject.workspace, {
+          scenes: resolved.currentProject.scenes ?? [],
+          initial: true,
+          target: resolved.currentProject.target,
+        })
       } catch (error) {
         setConflictRecoveryError(recoveryError)
         appendLog(String(error), 'error', 'system')
@@ -1142,7 +1146,7 @@ export function useProjectEditor() {
     loadSample: (sampleId: string) => {
       const sample = sampleById(sampleId)
       if (!sample) return
-      workspaceRef.current?.load(sample.workspace, projectRef.current?.scenes ?? [])
+      workspaceRef.current?.load(sample.workspace, { scenes: projectRef.current?.scenes ?? [] })
     },
     clearWorkspace: () => workspaceRef.current?.clear(),
     focusDiagnostic: (blockId?: string | null) => {

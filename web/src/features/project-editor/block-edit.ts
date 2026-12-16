@@ -1,4 +1,9 @@
 import * as Blockly from 'blockly'
+import { setWorkspaceScenes } from '../../../editor/blocks.mjs'
+import type { NamedScene } from './project-types'
+import { namedSceneBlock } from './scene-usage'
+
+export type SceneOption = Pick<NamedScene, 'id' | 'name'>
 
 const maxBlocks = 100
 export const identifier = { type: 'string', minLength: 1, maxLength: 64 }
@@ -59,11 +64,14 @@ function entries(value: unknown) {
   return pairs
 }
 
-export function setField(block: Blockly.Block, key: string, value: unknown) {
+export function setField(block: Blockly.Block, key: string, value: unknown, scenes: readonly SceneOption[]) {
   const field = block.getField(key)
   if (!field?.EDITABLE) throw new Error(`Unknown editable field: ${block.type}.${key}`)
   if (!(typeof value === 'string' && value.length <= 4096) && !Number.isFinite(value) && typeof value !== 'boolean') {
     throw new Error(`Invalid field value: ${key}`)
+  }
+  if (block.type === namedSceneBlock && key === 'SCENE_ID' && !scenes.some(({ id }) => id === value)) {
+    throw new Error('Unknown project scene ID')
   }
   field.setValue(value)
   const expected =
@@ -71,7 +79,11 @@ export function setField(block: Blockly.Block, key: string, value: unknown) {
   if (String(field.getValue()) !== expected) throw new Error(`Field rejected value: ${block.type}.${key}`)
 }
 
-export function connect(parent: Blockly.Block, destination: Blockly.Connection | null | undefined, child?: Blockly.Block) {
+export function connect(
+  parent: Blockly.Block,
+  destination: Blockly.Connection | null | undefined,
+  child?: Blockly.Block
+) {
   const source =
     destination?.type === Blockly.ConnectionType.INPUT_VALUE ? child?.outputConnection : child?.previousConnection
   if (
@@ -88,7 +100,23 @@ export function connect(parent: Blockly.Block, destination: Blockly.Connection |
   if (!destination.connect(source)) throw new Error(`Could not connect ${parent.type} to ${child.type}`)
 }
 
-export function appendBlocks(workspace: Blockly.Workspace, allowedTypes: ReadonlySet<string>, input: unknown) {
+export function validateComparisons(workspace: Blockly.Workspace) {
+  // Blockly checks these two inputs against each other in onchange. Scratch edits suppress that event.
+  for (const block of workspace.getBlocksByType('logic_compare', false)) {
+    const left = block.getInputTargetBlock('A')?.outputConnection
+    const right = block.getInputTargetBlock('B')?.outputConnection
+    if (left && right && !workspace.connectionChecker.doTypeChecks(left, right)) {
+      throw new Error('Comparison inputs must have compatible types')
+    }
+  }
+}
+
+export function appendBlocks(
+  workspace: Blockly.Workspace,
+  allowedTypes: ReadonlySet<string>,
+  input: unknown,
+  scenes: readonly SceneOption[] = []
+) {
   const { blocks } = keys(input, ['blocks'])
   if (!Array.isArray(blocks) || !blocks.length || blocks.length > maxBlocks) throw new Error('Expected 1–100 blocks')
   const scratch = new Blockly.Workspace()
@@ -96,6 +124,7 @@ export function appendBlocks(workspace: Blockly.Workspace, allowedTypes: Readonl
   const roots: Blockly.serialization.blocks.State[] = []
   Blockly.Events.disable()
   try {
+    setWorkspaceScenes(scratch, scenes)
     const variableSerializer = new Blockly.serialization.variables.VariableSerializer()
     variableSerializer.load(variableSerializer.save(workspace) ?? [], scratch)
     const nodes = blocks.map((item: unknown) => {
@@ -106,7 +135,11 @@ export function appendBlocks(workspace: Blockly.Workspace, allowedTypes: Readonl
       if (byId.has(id)) throw new Error(`Duplicate local ID: ${id}`)
       const block = scratch.newBlock(type)
       byId.set(id, block)
-      if (spec.fields !== undefined) for (const [key, value] of entries(spec.fields)) setField(block, key, value)
+      if (spec.fields !== undefined)
+        for (const [key, value] of entries(spec.fields)) setField(block, key, value, scenes)
+      if (type === namedSceneBlock && !block.getFieldValue('SCENE_ID')) {
+        throw new Error('A project scene ID is required')
+      }
       return { block, spec }
     })
     for (const { block, spec } of nodes) {
@@ -116,6 +149,7 @@ export function appendBlocks(workspace: Blockly.Workspace, allowedTypes: Readonl
       }
       if (spec.next !== undefined) connect(block, block.nextConnection, byId.get(name(spec.next)))
     }
+    validateComparisons(scratch)
     for (const root of scratch.getTopBlocks(false)) roots.push(Blockly.serialization.blocks.save(root)!)
   } finally {
     try {

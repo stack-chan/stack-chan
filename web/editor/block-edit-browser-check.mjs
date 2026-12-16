@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright-core'
 import { createServer } from 'vite'
 import { resolveChromium } from '../test-preview-server.mjs'
+import { createVisualProject } from './project-format.mjs'
 
 async function waitUntil(check, message) {
   const deadline = Date.now() + 15_000
@@ -221,6 +222,116 @@ try {
   assert.equal(await code.textContent(), editedSource)
   console.log(
     `Chrome ${browser.version()}: appended a button C stack, then rewired it into a button B stack. Verified stable IDs, generated JavaScript, atomic rejection, and persistence.`
+  )
+
+  const sceneType = 'stackchan_play_named_scene'
+  const scene = (id, name, durationMs, expression) => ({
+    id,
+    name,
+    draft: { durationMs, cues: [{ atMs: 0, expression }] },
+  })
+  const firstScene = scene('reading', 'Read a book', 1100, 'HAPPY')
+  const secondScene = scene('thinking', 'Think', 1300, 'SAD')
+  const otherScene = scene('other', 'Other project scene', 1200, 'SLEEPY')
+  const project = createVisualProject({
+    name: 'WebMCP named scenes',
+    workspace: {},
+    scenes: [firstScene, secondScene],
+  })
+  const projectName = page.locator('#project-name')
+  const awaitProject = (name) =>
+    waitUntil(async () => (await projectName.inputValue()) === name, 'Project did not load')
+  async function importProject(project) {
+    await page.getByLabel('プロジェクトを読み込む', { exact: true }).setInputFiles({
+      name: 'webmcp-scenes.stackchan-blocks.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from(JSON.stringify(project)),
+    })
+    await awaitProject(project.name)
+  }
+
+  await importProject(project)
+  const withScenes = await call(readWorkspace, {})
+  assert.deepEqual(
+    withScenes.scenes,
+    project.scenes.map(({ id, name }) => ({ id, name }))
+  )
+  const sceneBlock = await call(describe, { type: sceneType })
+  assert.deepEqual(sceneBlock.fields.find(({ name }) => name === 'SCENE_ID').options, [firstScene.id, secondScene.id])
+  const sceneStack = (expectedRevision, SCENE_ID) => ({
+    expectedRevision,
+    blocks: [
+      { id: 'startup', type: 'stackchan_on_start', inputs: { DO: 'play' } },
+      { id: 'play', type: sceneType, fields: { SCENE_ID } },
+    ],
+  })
+  await assert.rejects(call(append, sceneStack(withScenes.revision, otherScene.id)))
+  assert.deepEqual(await call(readWorkspace, {}), withScenes)
+  const sceneAppend = await call(append, sceneStack(withScenes.revision, firstScene.id))
+  await code.filter({ hasText: /durationMs:\s*1100/ }).waitFor()
+  await page.locator('.blocklyBlockCanvas').getByText(firstScene.name, { exact: true }).waitFor()
+  const playId = sceneAppend.blockIds.play
+  const editScene = (expectedRevision, value) =>
+    call(editBlocks, {
+      expectedRevision,
+      operations: [{ op: 'set_field', id: playId, field: 'SCENE_ID', value }],
+    })
+  await assert.rejects(editScene(sceneAppend.revision, otherScene.id))
+  const sceneEdit = await editScene(sceneAppend.revision, secondScene.id)
+  await code.filter({ hasText: /durationMs:\s*1300/ }).waitFor()
+  await page.locator('.blocklyBlockCanvas').getByText(secondScene.name, { exact: true }).waitFor()
+  assert.doesNotMatch(await code.textContent(), /durationMs:\s*1100/)
+  const editedSceneWorkspace = await call(readWorkspace, {})
+  assert.equal(editedSceneWorkspace.revision, sceneEdit.revision)
+  assert.equal(editedSceneWorkspace.blocks.find(({ id }) => id === playId).fields.SCENE_ID, secondScene.id)
+  assert.equal(editedSceneWorkspace.blocks.find(({ id }) => id === sceneAppend.blockIds.startup).inputs.DO, playId)
+
+  const otherProject = createVisualProject({
+    name: 'WebMCP other project',
+    workspace: {
+      blocks: {
+        languageVersion: 0,
+        blocks: [
+          {
+            type: 'stackchan_on_start',
+            id: sceneAppend.blockIds.startup,
+            inputs: { DO: { block: { type: sceneType, id: playId, fields: { SCENE_ID: otherScene.id } } } },
+          },
+        ],
+      },
+    },
+    scenes: [otherScene],
+  })
+  async function switchProject(name) {
+    await page.getByRole('button', { name: 'プロジェクト操作', exact: true }).click()
+    await page.getByRole('menuitem', { name: '最近開いたプロジェクト', exact: true }).hover()
+    await page.getByText(name, { exact: true }).click()
+    await awaitProject(name)
+  }
+  await importProject(otherProject)
+  await switchProject(project.name)
+  await assert.rejects(editScene(sceneEdit.revision, firstScene.id))
+  const restoredWorkspace = await call(readWorkspace, {})
+  assert.notEqual(restoredWorkspace.revision, sceneEdit.revision)
+  assert.deepEqual(restoredWorkspace.blocks, editedSceneWorkspace.blocks)
+  assert.deepEqual(restoredWorkspace.scenes, editedSceneWorkspace.scenes)
+
+  // Create undo history in the current project, then switch to a project that shares these block IDs.
+  await editScene(restoredWorkspace.revision, firstScene.id)
+  await code.filter({ hasText: /durationMs:\s*1100/ }).waitFor()
+  await switchProject(otherProject.name)
+  const otherGraph = await call(readWorkspace, {})
+  assert.equal(otherGraph.blocks.find(({ id }) => id === playId).fields.SCENE_ID, otherScene.id)
+  await page.locator('.blocklyMainBackground').click()
+  await page.keyboard.press('ControlOrMeta+z')
+  assert.deepEqual(
+    await call(readWorkspace, {}),
+    otherGraph,
+    'Undo in this project leaves the matching block IDs intact'
+  )
+
+  console.log(
+    'Native WebMCP: discovered scene choices, appended and edited a connected scene, and isolated revisions and Undo across project switches.'
   )
 } finally {
   await browser?.close()

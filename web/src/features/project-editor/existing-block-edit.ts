@@ -1,5 +1,15 @@
 import * as Blockly from 'blockly'
-import { connect, fieldValue, identifier, keys, name, setField } from './block-edit'
+import { setWorkspaceScenes } from '../../../editor/blocks.mjs'
+import {
+  connect,
+  fieldValue,
+  identifier,
+  keys,
+  name,
+  setField,
+  validateComparisons,
+  type SceneOption,
+} from './block-edit'
 
 const blockId = { type: 'string', minLength: 1 }
 const maxOperations = 100
@@ -41,7 +51,12 @@ function requireBlock(workspace: Blockly.Workspace, id: unknown) {
 
 type EditEvent = Blockly.Events.BlockChange | Blockly.Events.BlockMove
 
-function applyOperations(workspace: Blockly.Workspace, operations: unknown[], events: EditEvent[]) {
+function applyOperations(
+  workspace: Blockly.Workspace,
+  operations: unknown[],
+  events: EditEvent[],
+  scenes: readonly SceneOption[]
+) {
   for (const operation of operations) {
     const op = operation && typeof operation === 'object' && 'op' in operation && operation.op
     if (op !== 'set_field' && op !== 'disconnect' && op !== 'connect') throw new Error('Unknown block operation')
@@ -55,7 +70,7 @@ function applyOperations(workspace: Blockly.Workspace, operations: unknown[], ev
       const children = [...block.getChildren(false)]
       const parent = block.getParent()
       try {
-        setField(block, field, spec.value)
+        setField(block, field, spec.value, scenes)
         if (parent !== block.getParent() || children.some((child) => child.getParent() !== block)) {
           throw new Error('Field change would remove a connected block')
         }
@@ -87,7 +102,7 @@ function applyOperations(workspace: Blockly.Workspace, operations: unknown[], ev
   }
 }
 
-export function editBlocks(workspace: Blockly.Workspace, input: unknown) {
+export function editBlocks(workspace: Blockly.Workspace, input: unknown, scenes: readonly SceneOption[] = []) {
   const { operations } = keys(input, ['operations'])
   if (!Array.isArray(operations) || !operations.length || operations.length > maxOperations) {
     throw new Error('Expected 1–100 operations')
@@ -101,13 +116,15 @@ export function editBlocks(workspace: Blockly.Workspace, input: unknown) {
     Blockly.Events.disable()
     try {
       try {
+        setWorkspaceScenes(scratch, scenes)
         Blockly.serialization.workspaces.load(Blockly.serialization.workspaces.save(workspace), scratch)
-        applyOperations(scratch, operations, [])
+        applyOperations(scratch, operations, [], scenes)
+        validateComparisons(scratch)
       } finally {
         scratch.dispose()
       }
       try {
-        applyOperations(workspace, operations, events)
+        applyOperations(workspace, operations, events, scenes)
       } catch (error) {
         for (const event of events.reverse()) event.run(false)
         throw error

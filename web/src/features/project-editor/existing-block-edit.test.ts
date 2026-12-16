@@ -139,3 +139,34 @@ it('preserves the connection on a read-only parent', () => {
   expect(() => edit({ op: 'disconnect', id: 'word' })).toThrow(/read-only/)
   expect(child('left', 'TEXT')?.id).toBe('word')
 })
+
+it('checks the final types of a comparison before editing live connections', () => {
+  Blockly.serialization.blocks.append(
+    {
+      type: 'logic_compare',
+      id: 'compare',
+      inputs: {
+        A: { block: { type: 'math_number', id: 'number-a' } },
+        B: { block: { type: 'math_number', id: 'number-b' } },
+      },
+    },
+    workspace
+  )
+  workspace.newBlock('text', 'text-a')
+  workspace.newBlock('text', 'text-b')
+  const before = Blockly.serialization.workspaces.save(workspace)
+  const replaceA = [
+    { op: 'disconnect', id: 'number-a' },
+    { op: 'connect', id: 'text-a', parentId: 'compare', input: 'A' },
+  ]
+  expect(() => edit(...replaceA)).toThrow(/compatible types/)
+  expect(Blockly.serialization.workspaces.save(workspace)).toEqual(before)
+
+  edit(
+    ...replaceA,
+    { op: 'disconnect', id: 'number-b' },
+    { op: 'connect', id: 'text-b', parentId: 'compare', input: 'B' }
+  )
+  expect(child('compare', 'A')?.id).toBe('text-a')
+  expect(child('compare', 'B')?.id).toBe('text-b')
+})

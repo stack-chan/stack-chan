@@ -1,3 +1,4 @@
+import { onLaunch } from 'app-default-behavior/on-launch'
 import { localize, setLocalizationLanguage } from 'localization'
 import type { Scroller, Text } from 'piu/MC'
 import { showStartupSplash, showWiFiConnectionStatus, showWiFiRecoveryChoice } from 'startup-splash'
@@ -133,4 +134,38 @@ for (const [locale, expectedMessage] of [
   equal(text.string, localize('splash.connecting', { attempt: 1, maxAttempts: 3 }), `${locale}: retry status`)
 }
 
-trace('@@STACKCHAN_TEST:PASS@@\n')
+async function checkSetupBootRecovery() {
+  const launched = onLaunch()
+  const environment = globalThis as unknown as { application: typeof application }
+  const settings = (environment.application.first as unknown as typeof column).next.first
+  settings.behavior.onTouchBegan(settings, 0, 0, 0)
+  settings.behavior.onTouchEnded(settings)
+  equal(await launched, true, 'boot from settings continues startup')
+
+  showWiFiConnectionStatus({ attempt: 1, maxAttempts: 3 })
+  for (const choice of ['retry', 'offline']) {
+    let selected = ''
+    const failure = localize('boot.wifiFailed')
+    showWiFiRecoveryChoice({
+      message: failure,
+      onRetry: () => {
+        selected = 'retry'
+      },
+      onOffline: () => {
+        selected = 'offline'
+      },
+    })
+    const visible = environment.application.first as unknown as typeof column
+    equal(!!visible.next, true, 'recovery actions must be attached after boot from settings')
+    equal((visible.first.next.first as Text).string, failure, 'show the failure on the active screen')
+    const retry = visible.next.first
+    const action = choice === 'retry' ? retry : (retry.next as typeof retry)
+    action.behavior.onTouchBegan(action, 0, 0, 0)
+    action.behavior.onTouchEnded(action)
+    equal(selected, choice, 'the visible recovery action must dispatch the selected choice')
+    if (choice === 'retry') showWiFiConnectionStatus({ attempt: 2, maxAttempts: 3 })
+  }
+  trace('@@STACKCHAN_TEST:PASS@@\n')
+}
+
+void checkSetupBootRecovery()

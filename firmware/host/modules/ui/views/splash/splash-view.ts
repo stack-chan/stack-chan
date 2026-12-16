@@ -253,6 +253,16 @@ export function showStartupSplash(options: StartupSplashOptions = {}): PiuApplic
   return application
 }
 
+// Settings replaces both splash children. Reattach them before boot reports Wi-Fi progress.
+export function restoreStartupSplash(application: PiuApplication): void {
+  const column = currentMessageScroller?.container
+  if (!column || !currentActionArea) return
+  application.empty()
+  currentActionArea.empty()
+  application.add(column)
+  application.add(currentActionArea)
+}
+
 export function showWiFiConnectionStatus(options: WiFiConnectionStatusOptions): void {
   setMessage(localize('splash.connecting', options))
   showActions([])

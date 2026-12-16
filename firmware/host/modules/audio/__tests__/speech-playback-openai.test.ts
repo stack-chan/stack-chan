@@ -303,6 +303,13 @@ test('cancelling playback isolates the new utterance from stale callbacks', asyn
   const next = FakeWebSocket.sockets[1]
   next.deliverJson({ type: 'response.output_audio.delta', delta: 'AQID' })
   next.deliverJson({ type: 'response.done', response: { status: 'completed' } })
+  const current = audioOut.getAudioOutInstances()[1]
+  assert.equal(current.closed, false)
+  assert.equal(finished.length, 1)
+  current.callback?.(1)
+  assert.equal(current.closed, false)
+  current.callback?.(0)
+  assert.equal(current.closed, true)
   assert.match(String(finished[1]), /incomplete PCM/)
   assert.equal(player.streaming, false)
 })

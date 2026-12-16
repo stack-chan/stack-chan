@@ -184,6 +184,7 @@ export class SpeechPlayback {
       let receivedAudio = false
       let doneReceived = false
       let doneEnqueued = false
+      let drainError: Error | undefined
       let writable = 0
       let nextChunkId = 1
       let queuedBytes = 0
@@ -307,7 +308,8 @@ export class SpeechPlayback {
       audio.callback = (id: number) => {
         if (closed) return
         if (id === 0) {
-          lifecycle.onDone()
+          if (drainError) lifecycle.onError(drainError)
+          else lifecycle.onDone()
           return
         }
         if (!inFlightBuffers.delete(id)) return
@@ -428,11 +430,10 @@ export class SpeechPlayback {
               return
             }
             if (pendingByte) {
-              lifecycle.onError(new Error('realtime speech ended with an incomplete PCM sample'))
-              return
+              drainError = new Error('realtime speech ended with an incomplete PCM sample')
             }
             if (!receivedAudio) {
-              lifecycle.onError(new Error('realtime speech produced no audio'))
+              lifecycle.onError(drainError ?? new Error('realtime speech produced no audio'))
               return
             }
             doneReceived = true

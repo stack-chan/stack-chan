@@ -34,6 +34,7 @@ export type UsbAudioBridgeControl = {
   setStatusHandler(handler?: (status: StackChanStatus) => void): void
   setEventHandler(handler?: (event: string) => void): void
   setTransportStateHandler(handler?: (state: UsbEventTransportState) => void): void
+  ptt(action: 'start' | 'finish' | 'cancel', ticks?: number): void
   sendEvent(event: string): Promise<UsbEventSendResult>
   close(): void
 }
@@ -41,6 +42,7 @@ export type UsbAudioBridgeControl = {
 export type UsbAudioBridgeOptions = {
   speakerVolume?: number
   diagnostics?: boolean
+  headPtt?: boolean
 }
 
 type UsbAudioWorkerOptions = NonNullable<ConstructorParameters<typeof Worker>[1]> & {
@@ -76,9 +78,11 @@ const SPEAKER_SILENCE = new Uint8Array(SPEAKER_DMA_BUFFER_BYTES)
 const SHARED_PCM_PUMP_MILLISECONDS = 10
 
 const USB_AUDIO_WORKER_OPTIONS: UsbAudioWorkerOptions = {
-  static: 192 * 1024,
+  // Reserve the slot heap separately from PCM, the USB read buffer and
+  // in-flight frames. The static worker cannot grow past this arena on ESP32.
+  static: 384 * 1024,
   chunk: {
-    initial: 128 * 1024,
+    initial: 256 * 1024,
     incremental: 32 * 1024,
   },
   heap: {
@@ -177,6 +181,10 @@ class UsbAudioWorkerBridge implements UsbAudioBridgeControl {
   setTransportStateHandler(handler?: (state: UsbEventTransportState) => void): void {
     this.#transportStateHandler = handler
     if (handler) this.#notifyTransportState(handler, this.#transportState)
+  }
+
+  ptt(action: 'start' | 'finish' | 'cancel', ticks = Time.ticks): void {
+    this.#worker?.postMessage({ id: 'ptt', action, ticks })
   }
 
   sendEvent(event: string): Promise<UsbEventSendResult> {

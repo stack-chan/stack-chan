@@ -1,4 +1,4 @@
-import { UsbConnectionDebouncer } from 'stackchan-usb-connection-state'
+import { PttClock, UsbConnectionDebouncer } from 'stackchan-usb-connection-state'
 import { encodeSpeakerDiagnostics, StackChanDiagnosticEvent, StackChanDiagnosticFlag } from 'stackchan-usb-diagnostics'
 import { BoundedEventFrameQueue, STACKCHAN_FRAME_OVERHEAD_BYTES } from 'stackchan-usb-event-frame-queue'
 import {
@@ -121,6 +121,7 @@ export type UsbAudioBridgeControl = {
   setStatusHandler(handler?: (status: StackChanStatus) => void): void
   setEventHandler(handler?: (event: string) => void): void
   setTransportStateHandler(handler?: (state: UsbEventTransportState) => void): void
+  ptt(action: 'start' | 'finish' | 'cancel', ticks: number): void
   sendEvent(event: string): UsbEventSendResult
   close(): void
 }
@@ -128,6 +129,7 @@ export type UsbAudioBridgeControl = {
 export type UsbAudioBridgeOptions = {
   speakerVolume?: number
   diagnostics?: boolean
+  headPtt?: boolean
   createMicrophoneInput: UsbAudioMicrophoneInputFactory
   createSpeakerOutput: UsbAudioSpeakerOutputFactory
   createUSBSerial: USBSerialFactory
@@ -137,6 +139,15 @@ export type UsbAudioBridgeOptions = {
 class UsbAudioBridge implements UsbAudioBridgeControl {
   #speakerVolume: number
   readonly #diagnosticsEnabled: boolean
+  readonly #headPtt: boolean
+  #ptt?: {
+    nonce: string
+    sequence: number
+    clock: PttClock
+    turn?: { id: string; streamId?: number }
+    detachedMic?: { streamId: number; started: boolean }
+    pendingEnd?: string
+  }
   readonly #createMicrophoneInput: UsbAudioMicrophoneInputFactory
   readonly #createSpeakerOutput: UsbAudioSpeakerOutputFactory
   readonly #createUSBSerial: USBSerialFactory
@@ -193,6 +204,7 @@ class UsbAudioBridge implements UsbAudioBridgeControl {
     const speakerVolume = options.speakerVolume ?? 1
     validateSpeakerVolume(speakerVolume)
     this.#speakerVolume = speakerVolume
+    this.#headPtt = options.headPtt === true
     this.#diagnosticsEnabled = options.diagnostics === true
     if (!options.createMicrophoneInput) throw new TypeError('microphone input factory is required')
     if (!options.createSpeakerOutput) throw new TypeError('speaker output factory is required')
@@ -257,6 +269,35 @@ class UsbAudioBridge implements UsbAudioBridgeControl {
     if (handler) this.#notifyTransportState(handler, this.#transportState)
   }
 
+  ptt(action: 'start' | 'finish' | 'cancel', ticks: number): void {
+    const session = this.#ptt
+    if (!session || session.pendingEnd || !session.clock.accept(ticks)) return
+    if (action === 'start') {
+      if (session.turn || session.sequence === 0xffff_ffff) return
+      const turnId = `ptt-${session.nonce}-${++session.sequence}`
+      if (this.sendEvent(pttEvent(action, turnId)) === 'queued') session.turn = { id: turnId }
+      return
+    }
+    const turn = session.turn
+    if (!turn) return
+    session.turn = undefined
+    const ownsMic = turn.streamId !== undefined && turn.streamId === this.#microphoneSession.streamId
+    if (action === 'finish') {
+      if (ownsMic && this.#microphonePending.byteLength) {
+        this.#acceptMicrophoneBytes(new Uint8Array(MICROPHONE_FRAME_BYTES - this.#microphonePending.byteLength))
+      }
+      if (!ownsMic || !this.#microphoneStarted) action = 'cancel'
+    }
+    if (ownsMic) {
+      // Detach capture immediately. A later MIC_STOP still gets its idempotent ACK.
+      const streamId = this.#microphoneSession.forceStop()
+      if (streamId) session.detachedMic = { streamId, started: this.#microphoneStarted }
+      this.#finishMicrophoneStop(streamId, false, action === 'finish')
+    }
+    const end = pttEvent(action, turn.id)
+    if (this.sendEvent(end) === 'overflow') session.pendingEnd = end
+  }
+
   sendEvent(event: string): UsbEventSendResult {
     if (this.#transportState !== 'ready') return this.#transportState
     const frames = this.#eventEncoder.encode(this.#textEncoder.encode(event), this.#peerMaxPayload)
@@ -282,6 +323,8 @@ class UsbAudioBridge implements UsbAudioBridgeControl {
     try {
       this.#refreshConnection()
       if (!this.#connected) return
+      const session = this.#ptt
+      if (session?.pendingEnd && this.sendEvent(session.pendingEnd) === 'queued') session.pendingEnd = undefined
       this.#maybeStartSpeaker()
       this.#speaker?.poll()
       this.#refreshSpeakerCredit()
@@ -302,7 +345,7 @@ class UsbAudioBridge implements UsbAudioBridgeControl {
       for (let reads = 0; reads < MAX_USB_RX_READS_PER_CALLBACK; reads += 1) {
         const count = serial.read(this.#readBuffer)
         if (count === undefined || count <= 0) break
-        for (const frame of this.#parser.push(this.#readBuffer.slice(0, count))) this.#handleFrame(frame)
+        for (const frame of this.#parser.push(this.#readBuffer.subarray(0, count))) this.#handleFrame(frame)
       }
       this.#flushPendingOutput()
     } catch (error) {
@@ -340,7 +383,9 @@ class UsbAudioBridge implements UsbAudioBridgeControl {
   }
 
   #refreshConnection(): void {
-    const update = this.#connection.update(this.#serial?.connected ?? false, Time.ticks)
+    const now = Time.ticks
+    this.#ptt?.clock.maintain(now)
+    const update = this.#connection.update(this.#serial?.connected ?? false, now)
     if (!update.changed) return
     this.#connected = update.connected
     this.#resetConnectionSession()
@@ -348,6 +393,7 @@ class UsbAudioBridge implements UsbAudioBridgeControl {
   }
 
   #resetConnectionSession(): void {
+    this.#ptt = undefined
     this.#stopMicrophone(false)
     this.#microphoneSession.reset()
     this.#stopSpeaker(false)
@@ -388,7 +434,11 @@ class UsbAudioBridge implements UsbAudioBridgeControl {
   }
 
   #localCapabilities(): number {
-    return STACKCHAN_CAPABILITIES | (this.#diagnosticsEnabled ? StackChanCapability.DIAGNOSTICS : 0)
+    return (
+      STACKCHAN_CAPABILITIES |
+      (this.#diagnosticsEnabled ? StackChanCapability.DIAGNOSTICS : 0) |
+      (this.#headPtt ? StackChanCapability.PTT : 0)
+    )
   }
 
   #pumpTx(): void {
@@ -522,6 +572,17 @@ class UsbAudioBridge implements UsbAudioBridgeControl {
     const response = new DataView(payload.buffer)
     response.setUint32(0, this.#peerMaxPayload, true)
     const capabilities = this.#localCapabilities()
+    const required = StackChanCapability.PTT | StackChanCapability.EVENT
+    this.#ptt =
+      (capabilities & peerCapabilities & required) === required
+        ? {
+            nonce: Math.trunc(Math.random() * 0x1_0000_0000)
+              .toString(16)
+              .padStart(8, '0'),
+            sequence: 0,
+            clock: new PttClock(Time.ticks),
+          }
+        : undefined
     response.setUint32(4, capabilities, true)
     this.#sendControl(StackChanControl.HELLO_ACK, 0, payload)
     this.#refreshTransportState()
@@ -532,6 +593,15 @@ class UsbAudioBridge implements UsbAudioBridgeControl {
     const payloadBytes = frame.payload?.byteLength ?? 0
     if (!isValidMicrophoneControl(streamId, frame.sampleRate ?? 0, payloadBytes)) {
       this.#sendError(StackChanErrorCode.INVALID_STREAM_DATA, streamId)
+      return
+    }
+    // The peer may retry a delayed MIC_START after the touch has ended.
+    // Replay only an ACK that was actually issued, never reopen the input.
+    const detached = this.#ptt?.detachedMic
+    if (detached?.streamId === streamId) {
+      if (detached.started) {
+        this.#sendControl(StackChanControl.MIC_STARTED, STACKCHAN_MICROPHONE_SAMPLE_RATE, undefined, streamId)
+      }
       return
     }
     if (this.#speakerSession.active) {
@@ -553,6 +623,7 @@ class UsbAudioBridge implements UsbAudioBridgeControl {
       this.#sendError(StackChanErrorCode.INVALID_STREAM_DATA, streamId)
       return
     }
+    if (this.#ptt?.turn) this.#ptt.turn.streamId = streamId
     this.#startMicrophone(streamId)
   }
 
@@ -670,7 +741,7 @@ class UsbAudioBridge implements UsbAudioBridgeControl {
     this.#finishMicrophoneStop(streamId, notify)
   }
 
-  #finishMicrophoneStop(streamId: number, notify: boolean): void {
+  #finishMicrophoneStop(streamId: number, notify: boolean, preserveQueuedAudio = false): void {
     const microphone = this.#microphone
     this.#microphone = undefined
     this.#microphoneStarted = false
@@ -678,7 +749,7 @@ class UsbAudioBridge implements UsbAudioBridgeControl {
       microphone?.close()
     } catch {}
     this.#microphonePending = new Uint8Array(0)
-    if (streamId) this.#txQueue.dropMicrophoneFrames(streamId)
+    if (streamId && !preserveQueuedAudio) this.#txQueue.dropMicrophoneFrames(streamId)
     if (notify && streamId) {
       this.#sendControl(StackChanControl.MIC_STOPPED, STACKCHAN_MICROPHONE_SAMPLE_RATE, undefined, streamId)
     }
@@ -1085,6 +1156,10 @@ export function stopUsbAudioBridge(): void {
 }
 
 export default startUsbAudioBridge
+
+function pttEvent(action: 'start' | 'finish' | 'cancel', turnId: string): string {
+  return JSON.stringify({ schema: 'stackchan.event.v1', type: `ptt.${action}`, turnId, source: 'button' })
+}
 
 function validateSpeakerVolume(volume: number): void {
   if (!Number.isFinite(volume) || volume < 0 || volume > 1) {

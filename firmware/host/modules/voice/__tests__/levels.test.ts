@@ -137,3 +137,27 @@ test('PCM output levels wait for confirmed playback rather than queued data', as
   audioState.callback?.(10240)
   assert.equal(levels.length, count)
 })
+
+test('PCM prefill accepts small writes without blocking the single-flight writer', async () => {
+  const { playbackPrefillBytes } = await import('../cores3-pcm-output.js')
+  const output = openOutput(24000, 1, 10240)
+  const target = playbackPrefillBytes(24000)
+  const chunk = 960
+  let accepted = 0
+  let started: void | Promise<void>
+  for (let filled = 0; filled < target; ) {
+    const size = Math.min(chunk, target - filled)
+    filled += size
+    const result = output.write(new Uint8Array(size), (n) => {
+      accepted += n
+    })
+    if (filled < target) {
+      assert.equal(result, undefined, 'under-target prefill must not block')
+      assert.equal(accepted, filled, 'under-target writes credit the ring immediately')
+    } else started = result
+  }
+  assert.ok(started, 'crossing the prefill target must start I2S')
+  await started
+  assert.equal(accepted, target)
+  output.close()
+})

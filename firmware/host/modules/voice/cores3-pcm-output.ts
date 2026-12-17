@@ -33,7 +33,6 @@ export function openOutput(
   const prefillTarget = playbackPrefillBytes(sampleRate)
   const pending: { bytes: Uint8Array; onAccepted?: (size: number) => void }[] = []
   let pendingBytes = 0
-  let prefillGate: ReturnType<typeof deferred<void>> | undefined
   let change: ReturnType<typeof deferred<void>> | undefined
   const signal = () => {
     change?.resolve()
@@ -129,38 +128,52 @@ export function openOutput(
     if (offset < bytes.length) return writeRemainder(bytes, offset, onAccepted)
   }
 
-  async function startAndFlush() {
+  let pumping = false
+
+  async function pump(force = false) {
     requireOpen()
-    if (started) return
-    started = true
-    audio.start()
-    // First onWritable arrives after start; wait if the driver has not credited yet.
-    if (!writable) await wait()
-    requireOpen()
-    while (pending.length) {
+    if (pumping) return
+    pumping = true
+    try {
+      if (!started) {
+        if (!force && pendingBytes < prefillTarget) return
+        started = true
+        audio.start()
+        // First onWritable arrives after start; wait if the driver has not credited yet.
+        if (!writable) await wait()
+        requireOpen()
+      }
+      while (pending.length) {
+        requireOpen()
+        const chunk = pending.shift()
+        if (!chunk) break
+        pendingBytes -= chunk.bytes.length
+        // Chunks queued under the prefill target already credited the Chat ring.
+        await writeHardware(chunk.bytes, chunk.onAccepted)
+      }
+      // close() clears `pending` then wakes waiters — fail instead of resolving mute.
       requireOpen()
-      const chunk = pending.shift()
-      if (!chunk) break
-      pendingBytes -= chunk.bytes.length
-      await writeHardware(chunk.bytes, chunk.onAccepted)
+      pendingBytes = 0
+    } finally {
+      pumping = false
     }
-    pendingBytes = 0
-    prefillGate?.resolve()
-    prefillGate = undefined
   }
 
   function write(bytes: Uint8Array, onAccepted?: (size: number) => void) {
     requireOpen()
     if (!started) {
-      // Private copies keep a DMA cushion. Acceptance waits until hardware write
-      // so Chat-ring fence/cancel still works and the pump awaits prefill.
-      pending.push({ bytes: new Uint8Array(bytes), onAccepted })
+      // Private copies keep a DMA cushion. Credit under-target writes immediately —
+      // pcm-device only allows one in-flight write, so awaiting prefill here
+      // deadlocks and Gemini Live never reaches the start threshold (mute).
+      const copy = new Uint8Array(bytes)
       pendingBytes += bytes.length
-      const gate = (prefillGate ??= deferred<void>())
-      if (pendingBytes >= prefillTarget) return startAndFlush()
-      return gate.promise.then(() => {
-        requireOpen()
-      })
+      if (pendingBytes >= prefillTarget) {
+        pending.push({ bytes: copy, onAccepted })
+        return pump()
+      }
+      pending.push({ bytes: copy })
+      onAccepted?.(bytes.length)
+      return
     }
     return writeHardware(bytes, onAccepted)
   }
@@ -179,7 +192,7 @@ export function openOutput(
       if (!started) {
         if (!pendingBytes) return
         // Short final utterances still need I2S started to drain the cushion.
-        await startAndFlush()
+        await pump(true)
       }
       requireOpen()
       if (!audioBytes) return
@@ -210,9 +223,6 @@ export function openOutput(
       closed = true
       pending.length = 0
       pendingBytes = 0
-      const gate = prefillGate
-      prefillGate = undefined
-      gate?.resolve()
       levels.length = 0
       emitLevel(0)
       signal()

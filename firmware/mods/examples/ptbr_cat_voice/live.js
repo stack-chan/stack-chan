@@ -316,6 +316,8 @@ export function openLiveMode(context, settings) {
           voiceID: settings.voice,
           instructions: settings.instructions,
         },
+        // Extra Chat PCM budget so Wi‑Fi jitter has room before the speaker ring.
+        mediaBudget: { maxBufferedBytes: 192 * 1024, maxBufferedMs: 4000 },
         microphoneMuted: false,
         onEvent: onSessionEvent,
       })

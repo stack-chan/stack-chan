@@ -121,15 +121,16 @@ test('aborted and rejected acquisitions cannot emit late levels', async () => {
 })
 
 test('PCM output levels wait for confirmed playback rather than queued data', async () => {
+  const { playbackPrefillBytes } = await import('../cores3-pcm-output.js')
   const levels: number[] = []
   const output = openOutput(16000, 0.5, 10240, (value) => levels.push(value))
-  const bytes = new Uint8Array(4096)
+  const bytes = new Uint8Array(playbackPrefillBytes(16000))
   const samples = new DataView(bytes.buffer)
   for (let offset = 0; offset < bytes.length; offset += 2) samples.setInt16(offset, 16384, true)
   await output.write(bytes)
   assert.deepEqual(levels, [])
   audioState.callback?.(10240)
-  assert.deepEqual(levels, [0.25])
+  assert.ok(levels.includes(0.25), 'confirmed playback must publish the queued level')
   output.close()
   assert.equal(levels.at(-1), 0)
   const count = levels.length

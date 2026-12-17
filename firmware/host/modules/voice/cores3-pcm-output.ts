@@ -7,6 +7,14 @@ import type { PcmOutput } from './runtime-types.js'
 const dmaBlockBytes = 2048
 export const minimumOutputBytes = dmaBlockBytes * 5
 
+/** Hold this much PCM before starting I2S so Wi‑Fi jitter does not underrun the DMA ring. */
+export const playbackPrefillMs = 180
+
+export function playbackPrefillBytes(sampleRate: number): number {
+  const timed = Math.floor((sampleRate * 2 * playbackPrefillMs) / 1000) & ~1
+  return Math.max(minimumOutputBytes, timed)
+}
+
 export function openOutput(
   sampleRate: number,
   volume: number,
@@ -21,6 +29,11 @@ export function openOutput(
   let audioBytes = 0
   let confirmed = 0
   let closed = false
+  let started = false
+  const prefillTarget = playbackPrefillBytes(sampleRate)
+  const pending: { bytes: Uint8Array; onAccepted?: (size: number) => void }[] = []
+  let pendingBytes = 0
+  let prefillGate: ReturnType<typeof deferred<void>> | undefined
   let change: ReturnType<typeof deferred<void>> | undefined
   const signal = () => {
     change?.resolve()
@@ -67,7 +80,6 @@ export function openOutput(
     const amp = (globalThis as typeof globalThis & { amp?: { sampleRate: number } }).amp
     if (amp) amp.sampleRate = audio.sampleRate
     audio.volume = volume
-    audio.start()
   } catch (error) {
     audio.close()
     throw error
@@ -112,9 +124,45 @@ export function openOutput(
     }
   }
 
-  function write(bytes: Uint8Array, onAccepted?: (size: number) => void) {
+  function writeHardware(bytes: Uint8Array, onAccepted?: (size: number) => void) {
     const offset = submit(bytes, 0, onAccepted)
     if (offset < bytes.length) return writeRemainder(bytes, offset, onAccepted)
+  }
+
+  async function startAndFlush() {
+    requireOpen()
+    if (started) return
+    started = true
+    audio.start()
+    // First onWritable arrives after start; wait if the driver has not credited yet.
+    if (!writable) await wait()
+    requireOpen()
+    while (pending.length) {
+      requireOpen()
+      const chunk = pending.shift()
+      if (!chunk) break
+      pendingBytes -= chunk.bytes.length
+      await writeHardware(chunk.bytes, chunk.onAccepted)
+    }
+    pendingBytes = 0
+    prefillGate?.resolve()
+    prefillGate = undefined
+  }
+
+  function write(bytes: Uint8Array, onAccepted?: (size: number) => void) {
+    requireOpen()
+    if (!started) {
+      // Private copies keep a DMA cushion. Acceptance waits until hardware write
+      // so Chat-ring fence/cancel still works and the pump awaits prefill.
+      pending.push({ bytes: new Uint8Array(bytes), onAccepted })
+      pendingBytes += bytes.length
+      const gate = (prefillGate ??= deferred<void>())
+      if (pendingBytes >= prefillTarget) return startAndFlush()
+      return gate.promise.then(() => {
+        requireOpen()
+      })
+    }
+    return writeHardware(bytes, onAccepted)
   }
 
   return {
@@ -127,6 +175,12 @@ export function openOutput(
       audio.volume = gain
     },
     async drain() {
+      requireOpen()
+      if (!started) {
+        if (!pendingBytes) return
+        // Short final utterances still need I2S started to drain the cushion.
+        await startAndFlush()
+      }
       requireOpen()
       if (!audioBytes) return
       // Flush the partial native block, then replace the DMA ring with silence. Only a subsequent
@@ -154,11 +208,16 @@ export function openOutput(
     close() {
       if (closed) return
       closed = true
+      pending.length = 0
+      pendingBytes = 0
+      const gate = prefillGate
+      prefillGate = undefined
+      gate?.resolve()
       levels.length = 0
       emitLevel(0)
       signal()
       try {
-        audio.stop()
+        if (started) audio.stop()
       } finally {
         audio.close()
       }

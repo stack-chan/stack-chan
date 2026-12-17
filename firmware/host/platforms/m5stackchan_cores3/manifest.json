@@ -59,10 +59,10 @@
       "port": 1,
       "baud": 1000000
     },
-    "touchIntervalMs": 25,
-    "touchIdleIntervalMs": 25,
+    "touchIntervalMs": 50,
+    "touchIdleIntervalMs": 50,
     "touchActiveIntervalMs": 8,
-    "touchReleaseDebounceMs": 35,
+    "touchReleaseDebounceMs": 40,
     "virtualButton": false,
     "tts": {
       "type": "stackchan-voice",

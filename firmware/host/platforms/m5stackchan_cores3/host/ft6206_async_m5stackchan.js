@@ -19,9 +19,9 @@ const REG_INT_MODE = 0xa4
 const REG_CHIP_ID = 0xa3
 const REG_VENDOR_ID = 0xa8
 
-const idleIntervalMs = config.touchIdleIntervalMs ?? 25
+const idleIntervalMs = config.touchIdleIntervalMs ?? 50
 const activeIntervalMs = config.touchActiveIntervalMs ?? 8
-const releaseDebounceMs = config.touchReleaseDebounceMs ?? 35
+const releaseDebounceMs = config.touchReleaseDebounceMs ?? 40
 
 class FT6206 {
   #io

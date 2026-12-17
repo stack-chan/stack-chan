@@ -3,6 +3,7 @@
     "./manifest.json",
     "./docks/android-usb-audio/manifest.json",
     "../modules/usb-audio/manifest.json",
+    "../platforms/m5stackchan_cores3/manifest.realtime-performance.json",
     "$(MODDABLE)/modules/data/xml/manifest.json"
   ],
   "modules": {
@@ -10,6 +11,8 @@
     "mod-manager": "./mod-manager",
     "jpeg-scaled-decoder": "../modules/image/jpeg-scaled-decoder",
     "stackchan/realtime-qos-adapter": "../platforms/m5stackchan_cores3/realtime-qos-adapter",
+    "stackchan/realtime-ui-performance": "../platforms/m5stackchan_cores3/session-ui-performance",
+    "screen-scheduler": "../platforms/m5stackchan_cores3/screen-scheduler",
     "*": [
       "$(IDF_PATH)/components/esp_http_client/include/esp_http_client.h",
       "$(IDF_PATH)/components/mbedtls/esp_crt_bundle/include/esp_crt_bundle.h",
@@ -36,6 +39,12 @@
   "esp32Config": {
     "CONFIG_ESP_HTTP_CLIENT_ENABLE_HTTPS": "y",
     "CONFIG_MBEDTLS_CERTIFICATE_BUNDLE": "y",
-    "CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_DEFAULT_FULL": "y"
+    "CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_DEFAULT_FULL": "y",
+    "CONFIG_SPIRAM_SPEED_40M": "n",
+    "CONFIG_SPIRAM_SPEED_80M": "y",
+    "CONFIG_ESP32S3_INSTRUCTION_CACHE_16KB": "n",
+    "CONFIG_ESP32S3_INSTRUCTION_CACHE_32KB": "y",
+    "CONFIG_ESP32S3_DATA_CACHE_32KB": "n",
+    "CONFIG_ESP32S3_DATA_CACHE_64KB": "y"
   }
 }

@@ -47,6 +47,7 @@ export function startWorkerSession(self, Model, configuration) {
     }
     read(data, options) {
       if (parser?.barrier && Atomics.load(parser.barrier, 1)) return
+      trace(`[ws] t=${Date.now()} read bytes=${data?.byteLength ?? data?.length ?? -1} more=${!!options?.more}\n`)
       try {
         super.read(data, options)
       } catch (error) {
@@ -68,10 +69,18 @@ export function startWorkerSession(self, Model, configuration) {
             throw new RangeError('Audio packet too large')
           }
           const deadline = Date.now() + 5000
+          let waited = false
           for (;;) {
             if (Atomics.load(this.barrier, 1)) throw decodingCancelled
             const tail = Atomics.load(this.barrier, 0)
-            if (((tail - (head + 1)) & (size - 1)) >= space) return
+            if (((tail - (head + 1)) & (size - 1)) >= space) {
+              if (waited) trace(`[ws] t=${Date.now()} waitDone head=${head} space=${space} tail=${tail}\n`)
+              return
+            }
+            if (!waited) {
+              waited = true
+              trace(`[ws] t=${Date.now()} wait head=${head} size=${size} space=${space} tail=${tail}\n`)
+            }
             if (Date.now() >= deadline) {
               fail('Chat playback deadline exceeded')
               throw new Error('Audio output stalled')

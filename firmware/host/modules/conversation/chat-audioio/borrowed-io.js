@@ -238,7 +238,7 @@ export function createBorrowedChatIO(io, options, states, level) {
             queued -= size
             Atomics.store(io.barrier, 0, offset)
             Atomics.notify(io.barrier, 0)
-            trace(`[io] accepted size=${size} queued=${queued} remaining=${remaining}\n`)
+            trace(`[io] accepted t=${Date.now()} size=${size} queued=${queued} remaining=${remaining}\n`)
           }
           while (remaining && active === item && !io.voiceClosed) {
             const contiguous = Math.min(remaining, io.outputBuffer.byteLength - offset)

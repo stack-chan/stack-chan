@@ -57,7 +57,9 @@ export function openOutput(
       }
       writable = size
       confirmed = Math.max(confirmed, Math.min(audioBytes, submitted - (capacity - writable) - blockBytes))
-      trace(`[out] onWritable size=${size} capacity=${capacity} block=${blockBytes} submitted=${submitted}\n`)
+      trace(
+        `[out] t=${Date.now()} onWritable size=${size} capacity=${capacity} block=${blockBytes} submitted=${submitted}\n`,
+      )
       publishLevels()
       signal()
     },
@@ -78,7 +80,9 @@ export function openOutput(
     requireOpen()
     const credit = Math.min(writable, limit - (capacity - writable)) & ~1
     const size = Math.min(Math.max(0, credit), bytes.length - offset)
-    trace(`[out] submit bytes=${bytes.length - offset} credit=${credit} size=${size} writable=${writable}\n`)
+    trace(
+      `[out] t=${Date.now()} submit bytes=${bytes.length - offset} credit=${credit} size=${size} writable=${writable}\n`,
+    )
     if (size) {
       audio.write(size === bytes.length ? bytes : bytes.subarray(offset, offset + size))
       writable -= size

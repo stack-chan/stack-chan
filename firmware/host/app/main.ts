@@ -124,12 +124,11 @@ function loadRealtimeQoS(): RealtimeQoSPort {
   if (Modules.has('stackchan/realtime-qos-adapter')) {
     try {
       const adapter = Modules.importNow('stackchan/realtime-qos-adapter') as RealtimeQoSAdapter
-      trace('[main] realtime QoS adapter loaded\n')
       return createRealtimeQoS(adapter)
-    } catch (error) {
-      trace(`[main] realtime QoS adapter unavailable ${error}\n`)
+    } catch {
+      trace('[main] realtime QoS adapter unavailable\n')
     }
-  } else trace('[main] realtime QoS adapter not registered\n')
+  }
   return createRealtimeQoS()
 }
 
@@ -238,15 +237,6 @@ async function main() {
     }
     throw error
   }
-}
-
-;(globalThis as { abort?: (message: string, exception?: { stack?: string }) => boolean | undefined }).abort = (
-  message,
-  exception,
-) => {
-  trace(`[abort] ${message}\n`)
-  if (exception?.stack) trace(`${exception.stack}\n`)
-  if (message === 'unhandled exception' || message === 'unhandled rejection') return false
 }
 
 void main().catch(() => undefined)

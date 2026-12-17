@@ -86,7 +86,7 @@ export async function checkBorrowedAudio() {
     played = []
   const output = {
     format: mono(24000),
-    budget: { maxBufferedBytes: 131072, maxBufferedMs: 2000 },
+    budget: { maxBufferedBytes: 131072, maxBufferedMs: 3000 },
     begin() {
       return createPcmSink(this.format, (bytes) => {
         played.push(...bytes)
@@ -150,7 +150,7 @@ async function checkDirectSpeaker(source, states) {
   let nextWrite, resolveWrite, rejectWrite, listened
   const output = {
     format: mono(24000),
-    budget: { maxBufferedBytes: 131072, maxBufferedMs: 2000 },
+    budget: { maxBufferedBytes: 131072, maxBufferedMs: 3000 },
     begin() {
       return {
         writeBorrowed(bytes, accepted) {

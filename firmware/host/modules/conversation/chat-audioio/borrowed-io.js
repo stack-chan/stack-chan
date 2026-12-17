@@ -6,6 +6,9 @@ export function createBorrowedChatIO(io, options, states, level) {
   const budget = media.output.budget,
     inputRate = media.input.format.sampleRate,
     outputRate = media.output.format.sampleRate
+  // Sixteen slots cover about 0.7 s of 24 kHz microphone audio. The same
+  // buffer is 2 s at 8 kHz, so Chat callers must budget at least 128 KiB and
+  // 3000 ms or the output ring check below rejects the session.
   const slotBytes = 2048,
     slots = 16
   const nativeInputBytes = 9 * 1920 + 2
@@ -41,10 +44,7 @@ export function createBorrowedChatIO(io, options, states, level) {
     inputSampleRate: media.input.format.sampleRate,
     outputSampleRate: media.output.format.sampleRate,
     releaseInputSlot(slot) {
-      if (Number.isInteger(slot) && slot >= 0 && slot < slots) {
-        available.add(slot)
-        trace(`[io] slot ${slot} released avail=${available.size}\n`)
-      }
+      if (Number.isInteger(slot) && slot >= 0 && slot < slots) available.add(slot)
     },
     ensureInput() {
       if (subscription || io.voiceClosed) return
@@ -55,10 +55,7 @@ export function createBorrowedChatIO(io, options, states, level) {
           options.onInputLevelChanged?.(level(bytes))
           if (nativeInput) return io.writeNativeInput(bytes)
           if (bytes.length > slotBytes) throw new Error('Chat input overrun')
-          if (!available.size) {
-            trace(`[chat] input slot exhausted; dropping ${bytes.length} bytes\n`)
-            return
-          }
+          if (!available.size) return
           const slot = available.values().next().value
           available.delete(slot)
           new Uint8Array(io.inputBuffer, slot * slotBytes, bytes.length).set(bytes)
@@ -123,7 +120,6 @@ export function createBorrowedChatIO(io, options, states, level) {
         return io.failed({ string: 'Invalid audio range' })
       packets.push({ offset, size })
       queued += size
-      trace(`[io] rxAudio size=${size} queued=${queued} packets=${packets.length}\n`)
       schedule()
     },
     speak() {
@@ -213,7 +209,6 @@ export function createBorrowedChatIO(io, options, states, level) {
   }
   function state(value) {
     if (io.voiceClosed) return
-    trace(`[io] state=${value}\n`)
     io.state = value
     options.onStateChanged(value)
   }
@@ -238,7 +233,6 @@ export function createBorrowedChatIO(io, options, states, level) {
             queued -= size
             Atomics.store(io.barrier, 0, offset)
             Atomics.notify(io.barrier, 0)
-            trace(`[io] accepted t=${Date.now()} size=${size} queued=${queued} remaining=${remaining}\n`)
           }
           while (remaining && active === item && !io.voiceClosed) {
             const contiguous = Math.min(remaining, io.outputBuffer.byteLength - offset)

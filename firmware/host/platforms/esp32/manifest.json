@@ -79,12 +79,12 @@
       "creation": {
         "static": 0,
         "chunk": {
-          "initial": 524288,
+          "initial": 262144,
           "incremental": 0
         },
         "heap": {
-          "initial": 32768,
-          "incremental": 4096
+          "initial": 4608,
+          "incremental": 1280
         },
         "stack": 768,
         "nativeStack": 15360,
@@ -113,9 +113,6 @@
       "defines": {
         "ft6206": {
           "hz": 400000
-        },
-        "xs": {
-          "abortHook": 1
         }
       },
       "include": ["../core_s3_audioout/manifest.json"]

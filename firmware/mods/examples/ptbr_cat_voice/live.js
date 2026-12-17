@@ -166,15 +166,19 @@ export function openLiveMode(context, settings) {
 
   async function interruptReply() {
     if (disposed || !active || !responding || restarting) return
-    trace('[ptbr-voice] touch interrupt\n')
     restarting = true
     try {
       await stop()
-      if (!disposed) await start()
-    } catch (error) {
-      trace(`[ptbr-voice] interrupt restart failed ${String(error)}\n`)
+      // A failed release must not open a second session on the same lease.
+      if (!disposed && !releaseFailed) await start()
+    } catch {
+      // Restart is best effort; stop() reports its own status.
     } finally {
       restarting = false
+      if (!disposed && !active) {
+        drawer.setDrawerButtonState(SESSION, false)
+        drawer.setDrawerButtonState(MUTE, false)
+      }
     }
   }
 
@@ -225,10 +229,7 @@ export function openLiveMode(context, settings) {
 
   function onSessionEvent(event) {
     if (!active) {
-      if (event.type === 'error') {
-        trace(`[ptbr-voice] error during start code=${event.code} fatal=${event.fatal}\n`)
-        if (event.fatal) fatalDuringStart = true
-      }
+      if (event.type === 'error' && event.fatal) fatalDuringStart = true
       return
     }
     if (event.type === 'output.level') {
@@ -255,13 +256,11 @@ export function openLiveMode(context, settings) {
       lastInputLevel = level
       distribute('onChatInputLevel', level)
     } else if (event.type === 'error') {
-      trace(`[ptbr-voice] error code=${event.code} fatal=${event.fatal}\n`)
       responding = false
       resetMouth()
       updateInputIndicator()
       if (event.fatal) void stop()
     } else if (event.type === 'turn.ended') {
-      trace(`[ptbr-voice] turn.ended status=${event.status}\n`)
       responding = false
       resetMouth()
       updateInputIndicator()
@@ -278,14 +277,10 @@ export function openLiveMode(context, settings) {
     fatalDuringStart = false
     try {
       if (typeof settings.apiKey !== 'string' || !settings.apiKey.trim()) {
-        trace('[ptbr-voice] missing api key\n')
         showStatus(messages.configuration)
         drawer.setDrawerButtonState(SESSION, false)
         return
       }
-      trace(
-        `[ptbr-voice] start keyLen=${settings.apiKey.trim().length} model=${settings.model} voice=${settings.voice}\n`,
-      )
       try {
         const ready = await context.connectivity.network?.ready
         if (disposed || stopRequested) {
@@ -324,7 +319,6 @@ export function openLiveMode(context, settings) {
         onEvent: onSessionEvent,
       })
       if (prepared.ok === false) {
-        trace(`[ptbr-voice] create failed code=${prepared.error?.code} message=${prepared.error?.message}\n`)
         releasePerformance()
         showStatus(messages.error)
         drawer.setDrawerButtonState(SESSION, false)
@@ -333,8 +327,7 @@ export function openLiveMode(context, settings) {
       let opened
       try {
         opened = await prepared.value.start()
-      } catch (error) {
-        trace(`[ptbr-voice] start threw ${String(error)}\n`)
+      } catch {
         opened = undefined
       }
       if (disposed || stopRequested) {
@@ -350,9 +343,6 @@ export function openLiveMode(context, settings) {
         return
       }
       if (!opened || opened.ok === false || fatalDuringStart) {
-        trace(
-          `[ptbr-voice] open failed openedOk=${opened?.ok} code=${opened?.error?.code} message=${opened?.error?.message} fatalDuringStart=${fatalDuringStart}\n`,
-        )
         if (opened?.ok) {
           try {
             await opened.value.close({ mode: 'abort' })
@@ -365,7 +355,6 @@ export function openLiveMode(context, settings) {
         releasePerformance()
         return
       }
-      trace('[ptbr-voice] connected\n')
       session = opened.value
       active = true
       muted = false
@@ -392,7 +381,6 @@ export function openLiveMode(context, settings) {
   }
 
   async function stop() {
-    trace(`[ptbr-voice] stop active=${active} starting=${starting}\n`)
     stopRequested = true
     if (closing) return closing
     const s = session
@@ -412,7 +400,10 @@ export function openLiveMode(context, settings) {
     updateInputIndicator()
     closing = (async () => {
       resetMouth()
-      if (!disposed) showStatus(messages.closing)
+      // A tap restarts the same conversation. Skip the "ended" balloon and
+      // leave the session toggle on until start() finishes or fails.
+      const reconnecting = restarting && !disposed
+      if (!reconnecting) showStatus(messages.closing)
       if (s) {
         try {
           const result = await s.close({ mode: 'abort' })
@@ -422,9 +413,10 @@ export function openLiveMode(context, settings) {
         }
       }
       resumeFace()
-      drawer.setDrawerButtonState(SESSION, false)
+      const keepSessionButton = reconnecting && !releaseFailed
+      if (!keepSessionButton) drawer.setDrawerButtonState(SESSION, false)
       drawer.setDrawerButtonState(MUTE, false)
-      if (!disposed) showStatus(releaseFailed ? messages.error : messages.idle)
+      if (!disposed && !keepSessionButton) showStatus(releaseFailed ? messages.error : messages.idle)
     })()
     try {
       await closing

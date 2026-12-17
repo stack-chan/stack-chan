@@ -1025,7 +1025,7 @@ export class StackchanRuntimeContext implements StackchanContext {
               return chat?.ChatConversation.create({ config: provider })
             },
             false,
-            { maxBufferedBytes: 128 * 1024, maxBufferedMs: 2000 },
+            { maxBufferedBytes: 128 * 1024, maxBufferedMs: 3000 },
           ),
       },
       ...(remoteSession

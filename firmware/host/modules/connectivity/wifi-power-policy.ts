@@ -21,13 +21,7 @@ export class WiFiPowerPolicy {
 
   reapply(): void {
     const mode = this.#leases.size ? 'none' : 'min-modem'
-    if (!this.#driver) {
-      trace('[wifi-ps] no driver\n')
-      return
-    }
-    const current = this.#driver.getMode()
-    trace(`[wifi-ps] reapply mode=${mode} current=${current} leases=${this.#leases.size}\n`)
-    if (current !== mode) this.#driver.setMode(mode)
+    if (this.#driver && this.#driver.getMode() !== mode) this.#driver.setMode(mode)
   }
 
   acquireLowLatency(): LowLatencyLease {

@@ -13,7 +13,7 @@ Durante a conversa:
 
 - O balão de status some sozinho depois de cerca de 15 segundos.
 - Um ícone de microfone aparece no canto superior esquerdo enquanto o microfone está ouvindo (some quando o gato está respondendo ou quando o microfone está silenciado).
-- Tocar na tela enquanto o gato está respondendo interrompe a resposta e reconecta a sessão para você falar em seguida.
+- Tocar na tela enquanto o gato está respondendo interrompe a resposta, deixa a barra do topo fechada e reconecta a sessão com o microfone ligado.
 
 ## Configuração
 

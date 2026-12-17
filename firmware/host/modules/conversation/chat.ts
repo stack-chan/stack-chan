@@ -277,7 +277,6 @@ function createChatConversation(options: {
         if (!scope.signal.aborted) io.sendFunctionResult(call, name, result.output)
       }
       try {
-        trace('[chat] creating ChatAudioIO\n')
         io = new Ctor({
           ...connection,
           functions,
@@ -294,8 +293,6 @@ function createChatConversation(options: {
           },
           onStateChanged(value: number) {
             const state = mapState(value, constants)
-            if (state === ChatState.FAILED || state === ChatState.DISCONNECTED)
-              trace(`[chat] state=${state} error=${io?.error ?? ''}\n`)
             if (state === ChatState.CONNECTED) ready.resolve()
             if (state === ChatState.DISCONNECTED || state === ChatState.FAILED) {
               ended.resolve(state === ChatState.DISCONNECTED)
@@ -337,9 +334,7 @@ function createChatConversation(options: {
             })
           },
         })
-        trace('[chat] ChatAudioIO created\n')
         io.connect()
-        trace('[chat] connect requested\n')
         await ready.promise
         requireActive(signal)
         settled = true

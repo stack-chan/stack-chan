@@ -80,7 +80,7 @@ Use a ferramenta de navegador [Preferences](https://stack-chan.github.io/stack-c
 gravar a preferência `ai.token` no dispositivo via BLE.
 
 O modelo e a voz ficam no `manifest.json` do MOD (`geminiLive.model` e `geminiLive.voice`); o padrão é
-o modelo `gemini-2.5-flash-native-audio-preview-12-2025` e a voz `aoede`, com instruções de gatinho em
+o modelo `gemini-4-live` e a voz `aoede`, com instruções de gatinho em
 português do Brasil.
 
 ## 5. Instalar o MOD de voz em português

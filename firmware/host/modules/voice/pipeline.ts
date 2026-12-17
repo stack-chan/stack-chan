@@ -79,10 +79,8 @@ export function createConversationPipeline(options: PipelineOptions, onClosed?: 
     startupDeadline = Promise.withResolvers<never>()
     startTask = Promise.resolve().then(async () => {
       requireActive(scope.signal)
-      trace('[voice] pipeline start\n')
       if (!microphone || !speaker || microphone.runtime !== speaker.runtime)
         throw voiceError('unsupported_capability', 'microphone and speaker must share a runtime')
-      trace('[voice] acquiring audio lease\n')
       lease = await microphone.runtime.acquire(microphone, speaker, conversation.audio, {
         budget: options.mediaBudget ?? { maxBufferedMs: 250, maxBufferedBytes: 24000 },
         signal: scope.signal,
@@ -97,11 +95,9 @@ export function createConversationPipeline(options: PipelineOptions, onClosed?: 
           }),
       })
       requireActive(scope.signal)
-      trace('[voice] audio lease acquired\n')
       if (volume !== undefined) lease.setVolume(volume)
       if (muted) await lease.setInputEnabled(false)
       requireActive(scope.signal)
-      trace('[voice] opening conversation\n')
       session = await conversation.open({
         media: { input: lease.input, output: lease.output, media: lease.media },
         history: options.history ?? [],
@@ -114,7 +110,6 @@ export function createConversationPipeline(options: PipelineOptions, onClosed?: 
           }
         },
       })
-      trace('[voice] conversation opened\n')
       requireActive(scope.signal)
       await applyMute(muted)
       requireActive(scope.signal)

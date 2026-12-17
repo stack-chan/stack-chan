@@ -412,6 +412,7 @@ function printHelp() {
 
 Devices:
   m5stackchan_cores3  M5StackChan CoreS3 (default)
+  m5stack_stopwatch   M5StopWatch
   stackchan_rt        Stack-chan RT CoreS3
   takao_core2_sg90    Stack-chan Takao Core2 + SG90
 

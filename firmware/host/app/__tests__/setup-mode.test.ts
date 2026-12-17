@@ -94,6 +94,7 @@ async function setup() {
     },
   }
   return {
+    config,
     ...setupMode,
     view,
     speaker,
@@ -107,6 +108,20 @@ async function setup() {
     traces,
   }
 }
+
+test('settings uses the board safe area only on an inset screen', async () => {
+  for (const inset of [0, 74]) {
+    const { config, startSetupMode, application, contents, view } = await setup()
+    if (inset) config.resetConfig({ screenSafeInset: inset, tts: { volume: 0.5 } })
+    const result = startSetupMode(application)
+    assert.deepEqual(
+      (contents[0] as { coordinates?: unknown }).coordinates,
+      inset ? { left: inset, right: inset, top: inset, bottom: inset } : undefined,
+    )
+    view.lastContext?.actions.exit()
+    await result
+  }
+})
 
 for (const action of ['exit', 'boot'] as const) {
   test(`Settings survives BLE timer allocation failure and completes ${action} cleanup`, async () => {

@@ -1,7 +1,9 @@
 import { loadPreferenceConfig } from 'loadPreference'
 import { DOMAIN, PREF_KEYS } from 'consts'
 import { getLocalizationLanguage, normalizeLocale, type SupportedLocale, setLocalizationLanguage } from 'localization'
+import config from 'mc/config'
 import { NetworkConnectionState, type NetworkConnectionState as NetworkState } from 'network-state'
+import type { Container } from 'piu/MC'
 import Preference from 'preference'
 import { PreferenceServer } from 'preference-server'
 import { BLE_PREFERENCE_WRITE_WINDOW_MS } from 'preference-write-guard'
@@ -124,6 +126,11 @@ export function startSetupMode(application: SettingsApplication): Promise<SetupM
       currentView?.dispose?.()
       const nextView = settingsViews[id].create(viewContext)
       application.empty()
+      const inset = Number(config.screenSafeInset ?? 0)
+      if (inset) {
+        const content = nextView.content as Container
+        content.coordinates = { left: inset, right: inset, top: inset, bottom: inset }
+      }
       application.add(nextView.content)
       currentView = nextView
       currentViewId = id

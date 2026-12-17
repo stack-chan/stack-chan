@@ -108,6 +108,18 @@
         "~": "./local-peer-capability"
       }
     },
+    "esp32/m5stack_cores3": {
+      "include": [
+        "$(MODDABLE)/modules/embedded/network/interface/wifi/manifest.json"
+      ],
+      "modules": {
+        "~": ["./sim/local-peer-capability", "./sim/local-peer-transports"],
+        "local-peer-capability": "./local-peer-capability",
+        "local-peer-radio": "./esp32/local-peer-radio",
+        "local-peer-transports": "./esp32/local-peer-transports",
+        "wifi-power-save": "./esp32/wifi-power-save"
+      }
+    },
     "esp32/m5stackchan_cores3": {
       "include": [
         "$(MODDABLE)/modules/embedded/network/interface/wifi/manifest.json"

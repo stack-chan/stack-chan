@@ -15,6 +15,7 @@ export function openLiveMode(context, settings) {
   const addControl = (spec) => controls.push(drawer.addDrawerButton(spec))
 
   let session = null
+  let performance = null
   let active = false
   let starting = false
   let stopRequested = false
@@ -30,6 +31,16 @@ export function openLiveMode(context, settings) {
   function showStatus(text) {
     statusBalloon?.[Symbol.dispose]?.()
     statusBalloon = context.ui.showBalloon(text)
+  }
+
+  function releasePerformance() {
+    const current = performance
+    performance = null
+    try {
+      current?.close?.()
+    } catch {
+      // Releasing the low-latency lease is best effort.
+    }
   }
 
   function setMouth(value) {
@@ -128,6 +139,11 @@ export function openLiveMode(context, settings) {
       }
       showStatus(messages.connecting)
       drawer.setDrawerButtonState(SESSION, true)
+      try {
+        performance = context.conversation.openRealtimePerformance?.() ?? null
+      } catch {
+        performance = null
+      }
 
       const prepared = context.conversation.ChatConversation.create({
         provider: {
@@ -142,6 +158,7 @@ export function openLiveMode(context, settings) {
       })
       if (prepared.ok === false) {
         trace(`[ptbr-voice] create failed code=${prepared.error?.code} message=${prepared.error?.message}\n`)
+        releasePerformance()
         showStatus(messages.error)
         drawer.setDrawerButtonState(SESSION, false)
         return
@@ -162,6 +179,7 @@ export function openLiveMode(context, settings) {
           }
         }
         drawer.setDrawerButtonState(SESSION, false)
+        releasePerformance()
         return
       }
       if (!opened || opened.ok === false || fatalDuringStart) {
@@ -177,6 +195,7 @@ export function openLiveMode(context, settings) {
         }
         showStatus(messages.error)
         drawer.setDrawerButtonState(SESSION, false)
+        releasePerformance()
         return
       }
       trace('[ptbr-voice] connected\n')
@@ -187,6 +206,11 @@ export function openLiveMode(context, settings) {
         session.setVolume(settings.volume ?? 0.1)
       } catch {
         // Volume is optional; keep the default.
+      }
+      try {
+        performance?.connected?.()
+      } catch {
+        // The low-latency lease stays in connecting mode; the session still works.
       }
       pauseFace()
       drawer.setDrawerButtonState(MUTE, muted)
@@ -205,6 +229,7 @@ export function openLiveMode(context, settings) {
     if (!active) {
       drawer.setDrawerButtonState(SESSION, false)
       drawer.setDrawerButtonState(MUTE, false)
+      releasePerformance()
       return
     }
     active = false
@@ -228,6 +253,7 @@ export function openLiveMode(context, settings) {
       await closing
     } finally {
       closing = null
+      releasePerformance()
     }
   }
 

@@ -19,9 +19,9 @@ const REG_INT_MODE = 0xa4
 const REG_CHIP_ID = 0xa3
 const REG_VENDOR_ID = 0xa8
 
-const idleIntervalMs = config.touchIdleIntervalMs ?? 50
+const idleIntervalMs = config.touchIdleIntervalMs ?? 25
 const activeIntervalMs = config.touchActiveIntervalMs ?? 8
-const releaseDebounceMs = config.touchReleaseDebounceMs ?? 75
+const releaseDebounceMs = config.touchReleaseDebounceMs ?? 35
 
 class FT6206 {
   #io
@@ -43,7 +43,9 @@ class FT6206 {
     io.buffer = new Uint8Array(13)
     io.configure = {
       active: false,
-      threshold: 20,
+      // Lower than the previous Chan value (20) and far below the FT6x06 SDK
+      // default (128) so light taps register more reliably on the LCD.
+      threshold: 10,
       timeout: 10,
     }
     io.activeTouch = false

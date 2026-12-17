@@ -35,7 +35,8 @@ device.sensor.Touch = class {
       ...options,
       sensor: { ...device.i2c.internal, io: device.io.SMBus, hz: 400_000 },
     })
-    result.configure({ threshold: 20, active: false, timeout: 10 })
+    // FT6x06: lower threshold = easier touch detection (SDK default is 128).
+    result.configure({ threshold: 10, active: false, timeout: 10 })
     // biome-ignore lint/correctness/noConstructorReturn: Moddable providers return peripheral instances.
     return result
   }

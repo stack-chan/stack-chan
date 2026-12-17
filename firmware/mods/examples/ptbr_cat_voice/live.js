@@ -41,7 +41,8 @@ class TapOverlayBehavior extends Behavior {
 
   onTouchMoved(_content, id, x, y) {
     if (this.touch !== id) return
-    if (Math.abs(x - this.startX) + Math.abs(y - this.startY) > 24) this.moved = true
+    // Allow a little finger wobble so interrupt taps still count during replies.
+    if (Math.abs(x - this.startX) + Math.abs(y - this.startY) > 40) this.moved = true
   }
 
   onTouchEnded(content, id, x, y) {

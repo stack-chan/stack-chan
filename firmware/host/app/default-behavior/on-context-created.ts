@@ -6,7 +6,7 @@ import {
 } from 'app-default-behavior/features/camera-preview-feature'
 import { createEmotionControlFeature, type EmotionControlError } from 'app-default-behavior/features/emotion-control'
 import { createHandGestureFeature, type HandGestureError } from 'app-default-behavior/features/hand-gesture'
-import { DogFace, ImageFace, SimpleFace } from 'behaviors/face'
+import { CatFace, DogFace, ImageFace, SimpleFace } from 'behaviors/face'
 import type { CameraFrame } from 'camera'
 import { type CameraPreviewFrame, createCameraPreviewDialog, prepareCameraPreviewFrame } from 'camera-preview'
 import type { StackchanContext } from 'capabilities'
@@ -54,9 +54,8 @@ const UP = {
 const RECORD_PLAYBACK_DURATION_MS = 2000
 const CAMERA_PREVIEW_CAPTURE_IMAGE_TYPE: CameraPreviewImageType =
   (config as { format?: string }).format === 'RGB565BE' ? 'rgb565be' : 'rgb565le'
-const SPEECH_SYNTHESIS_TEXT = 'こんにちわ。すたっくちゃんです。'
 
-type FaceMode = 'simple' | 'dog' | 'image' | 'jitome' | 'deal-with-it'
+type FaceMode = 'simple' | 'dog' | 'cat' | 'image' | 'jitome' | 'deal-with-it'
 
 type DefaultBehaviorFeatureError =
   | EmotionControlError
@@ -79,8 +78,8 @@ function errorMessage(error: unknown): string {
 
 const faceModeFeature: ModFeature<DefaultBehaviorDeps, DefaultBehaviorFeatureError> = ({ robot, options }) => {
   const faceModes: FaceMode[] = isJitomeFaceSupported()
-    ? ['simple', 'dog', 'image', 'jitome', 'deal-with-it']
-    : ['simple', 'dog', 'image', 'deal-with-it']
+    ? ['simple', 'dog', 'cat', 'image', 'jitome', 'deal-with-it']
+    : ['simple', 'dog', 'cat', 'image', 'deal-with-it']
   const configuredFace = options.config.ui.type
   let faceMode: FaceMode = faceModes.includes(configuredFace as FaceMode) ? (configuredFace as FaceMode) : 'simple'
 
@@ -92,6 +91,7 @@ const faceModeFeature: ModFeature<DefaultBehaviorDeps, DefaultBehaviorFeatureErr
   const createCurrentFace = () => {
     if (faceMode === 'deal-with-it') return new DealWithItFace({})
     if (faceMode === 'dog') return new DogFace({})
+    if (faceMode === 'cat') return new CatFace({})
     if (faceMode === 'image') return new ImageFace({})
     if (faceMode === 'jitome') return createJitomeFace().content
     return new SimpleFace({})
@@ -153,7 +153,7 @@ const balloonAndSpeakFeature: ModFeature<DefaultBehaviorDeps, DefaultBehaviorFea
     callback: () => {
       speechVisible = !speechVisible
       if (speechVisible) {
-        robot.ui.showBalloon('Hello from Stack-chan')
+        robot.ui.showBalloon(localize('balloon.hello'))
       } else {
         robot.ui.hideBalloon()
       }
@@ -162,11 +162,11 @@ const balloonAndSpeakFeature: ModFeature<DefaultBehaviorDeps, DefaultBehaviorFea
   })
   robot.ui.drawer.addDrawerButton({
     key: 'speakStackchan',
-    label: 'Speak',
+    label: localize('drawer.speak'),
     callback: async () => {
       robot.ui.closeDrawer()
       try {
-        const result = await robot.audio.say(SPEECH_SYNTHESIS_TEXT)
+        const result = await robot.audio.say(localize('speech.sample'))
         if (result.ok === false) trace(`[SpeechSynthesis] ${result.error.message}\n`)
       } catch (error) {
         trace(`[SpeechSynthesis] error ${errorMessage(error)}\n`)
@@ -237,7 +237,7 @@ const motionAudioAndThemeFeature: ModFeature<DefaultBehaviorDeps, DefaultBehavio
       await expectOperation(robot.motion.setTorque(nextFollowing))
       isFollowing = nextFollowing
       robot.ui.drawer.setDrawerButtonState('toggleLookAround', isFollowing)
-      const text = isFollowing ? 'looking' : 'look away'
+      const text = localize(isFollowing ? 'balloon.looking' : 'balloon.lookAway')
       robot.ui.showBalloon(text)
       await wait(1000)
       robot.ui.hideBalloon()
@@ -282,7 +282,7 @@ const motionAudioAndThemeFeature: ModFeature<DefaultBehaviorDeps, DefaultBehavio
       isFollowing = false
       robot.motion.lookAway()
       robot.ui.drawer.setDrawerButtonState('toggleLookAround', false)
-      robot.ui.showBalloon('moving...')
+      robot.ui.showBalloon(localize('balloon.moving'))
       await expectOperation(robot.motion.setTorque(true))
       for (const rotation of rotations) {
         await expectOperation(robot.motion.setPose(poseForRotation(rotation)))
@@ -291,14 +291,14 @@ const motionAudioAndThemeFeature: ModFeature<DefaultBehaviorDeps, DefaultBehavio
     } catch (error) {
       failed = true
       trace(`[ServoTest] motion error ${errorMessage(error)}\n`)
-      robot.ui.showBalloon('servo error')
+      robot.ui.showBalloon(localize('balloon.servoError'))
     } finally {
       try {
         await expectOperation(robot.motion.setTorque(false))
       } catch (error) {
         failed = true
         trace(`[ServoTest] torque release error ${errorMessage(error)}\n`)
-        robot.ui.showBalloon('servo error')
+        robot.ui.showBalloon(localize('balloon.servoError'))
       }
       isMoving = false
       if (failed) {
@@ -349,15 +349,15 @@ const motionAudioAndThemeFeature: ModFeature<DefaultBehaviorDeps, DefaultBehavio
   const runPlayTone = async () => {
     if (audioClosed || isAudioTesting) return
     isAudioTesting = true
-    robot.ui.showBalloon('playing tone...')
+    robot.ui.showBalloon(localize('balloon.playingTone'))
     try {
       trace('[AudioTest] playTone start\n')
       await expectOperation(robot.audio.tone(880, 400, 0.35))
       trace('[AudioTest] playTone complete\n')
-      if (!audioClosed) robot.ui.showBalloon('tone complete')
+      if (!audioClosed) robot.ui.showBalloon(localize('balloon.toneComplete'))
     } catch (error) {
       trace(`[AudioTest] playTone error ${errorMessage(error)}\n`)
-      if (!audioClosed) robot.ui.showBalloon('tone error')
+      if (!audioClosed) robot.ui.showBalloon(localize('balloon.toneError'))
     } finally {
       isAudioTesting = false
       if (!audioClosed) hideBalloonLater()
@@ -366,25 +366,31 @@ const motionAudioAndThemeFeature: ModFeature<DefaultBehaviorDeps, DefaultBehavio
   const runRecordPlayback = async () => {
     if (audioClosed || isAudioTesting) return
     isAudioTesting = true
-    robot.ui.showBalloon('recording...')
+    robot.ui.showBalloon(localize('balloon.recording'))
     try {
       trace(`[AudioTest] record start duration=${RECORD_PLAYBACK_DURATION_MS}\n`)
       const buffer = await expectOperation(robot.audio.record(RECORD_PLAYBACK_DURATION_MS))
       if (audioClosed) return
       trace(`[AudioTest] record complete bytes=${buffer.byteLength}\n`)
       if (buffer.byteLength === 0) {
-        robot.ui.showBalloon('record failed')
+        robot.ui.showBalloon(localize('balloon.recordFailed'))
         return
       }
 
       trace('[AudioTest] playback start\n')
-      robot.ui.showBalloon('playing...')
+      robot.ui.showBalloon(localize('balloon.playing'))
       const played = (await robot.audio.playAudio(buffer)).ok
       trace(`[AudioTest] playback complete played=${played}\n`)
-      if (!audioClosed) robot.ui.showBalloon(played ? 'playback complete' : `recorded ${buffer.byteLength} bytes`)
+      if (!audioClosed) {
+        robot.ui.showBalloon(
+          played
+            ? localize('balloon.playbackComplete')
+            : localize('balloon.recordedBytes', { bytes: buffer.byteLength }),
+        )
+      }
     } catch (error) {
       trace(`[AudioTest] record playback error ${errorMessage(error)}\n`)
-      if (!audioClosed) robot.ui.showBalloon('audio error')
+      if (!audioClosed) robot.ui.showBalloon(localize('balloon.audioError'))
     } finally {
       isAudioTesting = false
       if (!audioClosed) hideBalloonLater(1200)

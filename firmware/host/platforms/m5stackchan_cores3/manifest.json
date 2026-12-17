@@ -62,7 +62,7 @@
     "touchIntervalMs": 50,
     "touchIdleIntervalMs": 50,
     "touchActiveIntervalMs": 8,
-    "touchReleaseDebounceMs": 75,
+    "touchReleaseDebounceMs": 40,
     "virtualButton": false,
     "tts": {
       "type": "stackchan-voice",
@@ -72,6 +72,9 @@
     }
   },
   "defines": {
+    "ota": {
+      "autosplit": 1
+    },
     "audioIn": {
       "sampleRate": 16000,
       "bitsPerSample": 16,

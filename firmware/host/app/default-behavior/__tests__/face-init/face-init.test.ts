@@ -134,8 +134,8 @@ equal(
   'face selection should expose the configured mode',
 )
 const expectedFaceModes = isJitomeFaceSupported()
-  ? ['simple', 'dog', 'image', 'jitome', 'deal-with-it']
-  : ['simple', 'dog', 'image', 'deal-with-it']
+  ? ['simple', 'dog', 'cat', 'image', 'jitome', 'deal-with-it']
+  : ['simple', 'dog', 'cat', 'image', 'deal-with-it']
 equal(buttons[0]?.options?.length, expectedFaceModes.length, 'face selection should expose supported modes')
 equal(
   buttons[0]?.options?.map((option) => option.value).join(','),
@@ -213,7 +213,7 @@ async function testServoRecovery() {
   try {
     servoFailure = new Error('servo unavailable')
     await servoButton.callback?.()
-    assert(balloonMessages.includes('servo error'), 'servo failures should be visible instead of aborting the runtime')
+    assert(balloonMessages.includes('サーボエラー'), 'servo failures should be visible instead of aborting the runtime')
     const requestsAfterFirstFailure = torqueRequests.length
 
     await servoButton.callback?.()

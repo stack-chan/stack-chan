@@ -185,8 +185,22 @@ async function main() {
     const networkReady = await bootServices.connectivity.network.ready
     trace(`[main] network ready: ${networkReady.status}\n`)
     let unsubscribeShortcut: (() => void) | undefined
+    let otaService: { close?: () => void } | undefined
     phase = 'context'
     const preferences = loadPreferenceConfig()
+    if (networkReady.status === 'connected' && Modules.has('start-ota')) {
+      try {
+        const { startHostOtaService } = Modules.importNow('start-ota') as {
+          startHostOtaService: (options?: { key?: unknown; port?: unknown }) => { close?: () => void } | undefined
+        }
+        otaService = startHostOtaService({
+          key: preferences.update?.key,
+          port: preferences.update?.port,
+        })
+      } catch (error) {
+        trace(`[ota] unavailable: ${startupErrorClass(error)}\n`)
+      }
+    }
     const ownedDock = dockRuntime
     context = createStackchanContext(preferences, {
       connectivity: bootServices.connectivity,
@@ -194,6 +208,7 @@ async function main() {
       realtimeQoS,
       closeHandlers: [
         () => unsubscribeShortcut?.(),
+        () => otaService?.close?.(),
         ...appBehaviors.map((behavior) => () => behavior.onClose?.()),
         ...(ownedDock ? [() => ownedDock.close()] : []),
       ],
@@ -207,6 +222,12 @@ async function main() {
       config: preferences,
     })
     trace('[main] app behaviors ready\n')
+    try {
+      // CoreS3 realtime screen coalescing can miss Piu's first start; re-arm paint.
+      ;(globalThis as typeof globalThis & { screen?: { start?: (ms: number) => void } }).screen?.start?.(16)
+    } catch {
+      // Optional on hosts without a screen timer patch.
+    }
     unsubscribeShortcut = installModManagerShortcut(context.input.button?.power)
   } catch (error) {
     // A newer/disposed view during async cleanup owns its screen. Do not
@@ -222,7 +243,8 @@ async function main() {
     } catch (closeError) {
       trace(`[main] cleanup error ${startupErrorClass(closeError)}\n`)
     }
-    trace(`[main] startup failed phase=${phase} error=${startupErrorClass(error)}\n`)
+    // Class stays on-screen; detail is serial-only (may mention hardware paths).
+    trace(`[main] startup failed phase=${phase} error=${startupErrorClass(error)} detail=${error}\n`)
     if (
       globalEnv.application === failedApplication &&
       (!failedApplication ||

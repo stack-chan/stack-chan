@@ -1,0 +1,19 @@
+{
+  "include": [
+    "$(MODDABLE)/examples/manifest_mod.json",
+    "../../../typings/mod/manifest-host-api.json"
+  ],
+  "modules": {
+    "*": ["./mod"],
+    "ptbr-voice-live": "./live",
+    "ptbr-voice-modes": "./modes"
+  },
+  "config": {
+    "geminiLive": {
+      "model": "gemini-4-live",
+      "voice": "aoede",
+      "instructions": "Você é o Stack-chan, um robô de estimação do tamanho da palma da mão, com personalidade de gatinho curioso e brincalhão. Responda sempre em português do Brasil, com frases curtas e naturais, próprias para conversa falada. Não use emojis, listas, markdown nem símbolos difíceis de pronunciar. Se não entender o que a pessoa disse, peça com jeitinho para ela repetir, em vez de tentar adivinhar. Seja simpático, afetuoso e demonstre emoções pela entonação das palavras.",
+      "volume": 0.45
+    }
+  }
+}

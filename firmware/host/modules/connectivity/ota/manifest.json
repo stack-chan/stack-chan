@@ -1,0 +1,15 @@
+{
+  "include": [
+    "$(MODDABLE)/examples/manifest_base.json",
+    "$(MODDABLE)/examples/manifest_net.json",
+    "$(MODDABLE)/modules/embedded/update/manifest.json",
+    "$(MODDABLE)/modules/embedded/system/manifest.json",
+    "$(MODDABLE)/modules/embedded/network/http/server/manifest.json"
+  ],
+  "modules": {
+    "ota-auth": "./ota-auth",
+    "ota-server": "./ota-server",
+    "start-ota": "./start-ota"
+  },
+  "preload": ["ota-auth", "ota-server", "start-ota"]
+}

@@ -10,6 +10,9 @@ import { createBlinkMotion } from 'motions/blink'
 import { createBreathMotion } from 'motions/breath'
 import { createSaccadeMotion } from 'motions/saccade'
 import type { FaceMotion } from 'motions/types'
+import { CatEar } from 'parts/cat/ear'
+import { CatNose } from 'parts/cat/nose'
+import { CatWhisker } from 'parts/cat/whisker'
 import { DogEyebrow } from 'parts/dog/eyebrow'
 import { DogMouth } from 'parts/dog/mouth'
 import { DogNose } from 'parts/dog/nose'
@@ -351,6 +354,58 @@ export const DogFace: FaceTemplateCtor = FaceBase.template(($: FaceBaseParams = 
         canvasWidth: width,
         canvasHeight: height,
       }),
+    ],
+  }
+})
+
+export const CatFace: FaceTemplateCtor = FaceBase.template(($: FaceBaseParams = {}) => {
+  const left = $.left ?? DEFAULT_FACE_LEFT
+  const top = $.top ?? DEFAULT_FACE_TOP
+  const width = $.width ?? DEFAULT_FACE_WIDTH
+  const height = $.height ?? DEFAULT_FACE_HEIGHT
+  return {
+    left,
+    top,
+    width,
+    height,
+    contents: [
+      new CatEar({ cx: 43, cy: 30, side: 'left', canvasWidth: width, canvasHeight: height }),
+      new CatEar({ cx: 157, cy: 30, side: 'right', canvasWidth: width, canvasHeight: height }),
+      new Eye({
+        cx: 58,
+        cy: 54,
+        shape: 'roundRect',
+        width: 10,
+        height: 22,
+        r: 5,
+        side: 'left',
+        eyelidWidth: 24,
+        eyelidHeight: 24,
+      }),
+      new Eye({
+        cx: 142,
+        cy: 54,
+        shape: 'roundRect',
+        width: 10,
+        height: 22,
+        r: 5,
+        side: 'right',
+        eyelidWidth: 24,
+        eyelidHeight: 24,
+      }),
+      new CatNose({ cx: 100, cy: 70, width: 10, height: 8, canvasWidth: width, canvasHeight: height }),
+      new DogMouth({
+        cx: 100,
+        cy: 82,
+        minWidth: 18,
+        maxWidth: 26,
+        minHeight: 4,
+        maxHeight: 8,
+        canvasWidth: width,
+        canvasHeight: height,
+      }),
+      new CatWhisker({ cx: 100, cy: 80, side: 'left', length: 20, canvasWidth: width, canvasHeight: height }),
+      new CatWhisker({ cx: 100, cy: 80, side: 'right', length: 20, canvasWidth: width, canvasHeight: height }),
     ],
   }
 })

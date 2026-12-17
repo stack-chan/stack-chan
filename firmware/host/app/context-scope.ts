@@ -565,6 +565,9 @@ export function createScopedContext(
     LiveConversation:
       conversation.LiveConversation &&
       prepareConversation(conversation.LiveConversation.create.bind(conversation.LiveConversation)),
+    ChatConversation:
+      conversation.ChatConversation &&
+      prepareConversation(conversation.ChatConversation.create.bind(conversation.ChatConversation)),
     remoteSession: remote && {
       get state() {
         return remote.state

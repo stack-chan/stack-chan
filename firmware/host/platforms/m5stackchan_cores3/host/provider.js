@@ -35,7 +35,8 @@ device.sensor.Touch = class {
       ...options,
       sensor: { ...device.i2c.internal, io: device.io.SMBus, hz: 400_000 },
     })
-    result.configure({ threshold: 20, active: false, timeout: 10 })
+    // FT6x06: lower threshold = easier touch detection (SDK default is 128).
+    result.configure({ threshold: 10, active: false, timeout: 10 })
     // biome-ignore lint/correctness/noConstructorReturn: Moddable providers return peripheral instances.
     return result
   }
@@ -46,11 +47,16 @@ device.sensor.TouchPanel = class {
     trace(
       `[m5stackchan-cores3] TouchPanel provider init channels=${options?.channels ?? 3} sensitivityLevel=${options?.sensitivityLevel ?? 3}\n`,
     )
-    // biome-ignore lint/correctness/noConstructorReturn: Moddable providers return peripheral instances.
-    return new TouchPanel({
-      ...options,
-      sensor: { ...device.i2c.internal, io: device.io.SMBus },
-    })
+    try {
+      // biome-ignore lint/correctness/noConstructorReturn: Moddable providers return peripheral instances.
+      return new TouchPanel({
+        ...options,
+        sensor: { ...device.i2c.internal, io: device.io.SMBus },
+      })
+    } catch (error) {
+      trace(`[m5stackchan-cores3] Si12T TouchPanel init failed: ${error}\n`)
+      throw error
+    }
   }
 }
 

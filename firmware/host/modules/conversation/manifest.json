@@ -32,6 +32,11 @@
       "modules": {
         "~": "./StackChanChatAudioIO",
         "StackChanChatAudioIO": "./chat-audioio/worker-stack"
+      },
+      "esp32Config": {
+        "CONFIG_LWIP_TCP_SND_BUF_DEFAULT": "32768",
+        "CONFIG_LWIP_TCP_WND_DEFAULT": "11520",
+        "CONFIG_LWIP_TCP_RECVMBOX_SIZE": "12"
       }
     },
     "esp32/m5stackchan_cores3": {
@@ -46,6 +51,11 @@
         "~": ["./StackChanChatAudioIO", "./chat-audioio/pcm-ring-writer"],
         "StackChanChatAudioIO": "./chat-audioio/worker-stack",
         "stackchanPcmRingWriter": "./chat-audioio/pcm-ring-writer-native"
+      },
+      "esp32Config": {
+        "CONFIG_LWIP_TCP_SND_BUF_DEFAULT": "32768",
+        "CONFIG_LWIP_TCP_WND_DEFAULT": "32768",
+        "CONFIG_LWIP_TCP_RECVMBOX_SIZE": "32"
       },
       "defines": {
         "audioIn": {

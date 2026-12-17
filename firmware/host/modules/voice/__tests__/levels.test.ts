@@ -121,18 +121,43 @@ test('aborted and rejected acquisitions cannot emit late levels', async () => {
 })
 
 test('PCM output levels wait for confirmed playback rather than queued data', async () => {
+  const { playbackPrefillBytes } = await import('../cores3-pcm-output.js')
   const levels: number[] = []
   const output = openOutput(16000, 0.5, 10240, (value) => levels.push(value))
-  const bytes = new Uint8Array(4096)
+  const bytes = new Uint8Array(playbackPrefillBytes(16000))
   const samples = new DataView(bytes.buffer)
   for (let offset = 0; offset < bytes.length; offset += 2) samples.setInt16(offset, 16384, true)
   await output.write(bytes)
   assert.deepEqual(levels, [])
   audioState.callback?.(10240)
-  assert.deepEqual(levels, [0.25])
+  assert.ok(levels.includes(0.25), 'confirmed playback must publish the queued level')
   output.close()
   assert.equal(levels.at(-1), 0)
   const count = levels.length
   audioState.callback?.(10240)
   assert.equal(levels.length, count)
+})
+
+test('PCM prefill accepts small writes without blocking the single-flight writer', async () => {
+  const { playbackPrefillBytes } = await import('../cores3-pcm-output.js')
+  const output = openOutput(24000, 1, 10240)
+  const target = playbackPrefillBytes(24000)
+  const chunk = 960
+  let accepted = 0
+  let started: void | Promise<void>
+  for (let filled = 0; filled < target; ) {
+    const size = Math.min(chunk, target - filled)
+    filled += size
+    const result = output.write(new Uint8Array(size), (n) => {
+      accepted += n
+    })
+    if (filled < target) {
+      assert.equal(result, undefined, 'under-target prefill must not block')
+      assert.equal(accepted, filled, 'under-target writes credit the ring immediately')
+    } else started = result
+  }
+  assert.ok(started, 'crossing the prefill target must start I2S')
+  await started
+  assert.equal(accepted, target)
+  output.close()
 })

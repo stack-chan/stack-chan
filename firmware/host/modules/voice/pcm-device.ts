@@ -97,7 +97,15 @@ function createCapture(
           }
           const count = Math.min(remaining, chunkSize) & ~1
           const bytes = count === chunkSize ? slots[slot] : slots[slot].subarray(0, count)
-          if (!this.read(bytes)) break
+          let read: number | Uint8Array | undefined
+          try {
+            read = this.read(bytes)
+          } catch {
+            // The ESP32 capture task can advance the ring between the size report and the read,
+            // so the driver rejects the request. The next readable callback reports fresh data.
+            break
+          }
+          if (!read) break
           remaining -= count
           if (onLevel) onLevel({ direction: 'input', value: pcmLevel(bytes) })
           try {

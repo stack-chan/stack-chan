@@ -270,6 +270,17 @@ export type PreparedConversation = {
   start(signal?: VoiceSignal): AsyncResult<ModConversation, ModOperationError>
 }
 
+export type ChatConversationConfig = {
+  type: 'deepgramAgent' | 'elevenLabsAgent' | 'googleGeminiLive' | 'humeAIEVI' | 'openAIRealtime'
+  specifier?: string
+  endpoint?: string
+  apiKey?: string
+  instructions?: string
+  voiceID?: string
+  providerID?: string
+  modelID?: string
+}
+
 export type ConversationCapability = {
   readonly PushToTalk: { create(): Result<PushToTalkController, ModOperationError> }
   readonly CascadedConversation: {
@@ -277,6 +288,9 @@ export type ConversationCapability = {
   }
   readonly LiveConversation: {
     create(options: ConversationCreateOptions<LiveOptions>): Result<PreparedConversation, ModOperationError>
+  }
+  readonly ChatConversation: {
+    create(options: ConversationCreateOptions<ChatConversationConfig>): Result<PreparedConversation, ModOperationError>
   }
   remoteSession?: ModRemoteConversationSession
   /** Open after network readiness, before connecting. The host also closes the session at context shutdown. */

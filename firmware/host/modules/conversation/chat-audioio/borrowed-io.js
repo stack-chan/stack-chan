@@ -6,8 +6,11 @@ export function createBorrowedChatIO(io, options, states, level) {
   const budget = media.output.budget,
     inputRate = media.input.format.sampleRate,
     outputRate = media.output.format.sampleRate
+  // Sixteen slots cover about 0.7 s of 24 kHz microphone audio. The same
+  // buffer is 2 s at 8 kHz, so Chat callers must budget at least 128 KiB and
+  // 3000 ms or the output ring check below rejects the session.
   const slotBytes = 2048,
-    slots = 4
+    slots = 16
   const nativeInputBytes = 9 * 1920 + 2
   const inputBytes = nativeInput ? nativeInputBytes + 2 : slotBytes * slots
   // Reserve room for the device pre-roll and one pending speaker block. The
@@ -49,12 +52,17 @@ export function createBorrowedChatIO(io, options, states, level) {
         media.input,
         (bytes) => {
           if (!io.microphone || io.state !== states.SPEAKING || io.voiceClosed) return
-          options.onInputLevelChanged?.(level(bytes))
-          if (nativeInput) return io.writeNativeInput(bytes)
-          if (bytes.length > slotBytes || !available.size) throw new Error('Chat input overrun')
+          if (nativeInput) {
+            options.onInputLevelChanged?.(level(bytes))
+            return io.writeNativeInput(bytes)
+          }
+          if (bytes.length > slotBytes) throw new Error('Chat input overrun')
+          if (!available.size) return
           const slot = available.values().next().value
           available.delete(slot)
           new Uint8Array(io.inputBuffer, slot * slotBytes, bytes.length).set(bytes)
+          // Meter only queued uplink so a full slot pool cannot look like "listening".
+          options.onInputLevelChanged?.(level(bytes))
           io.worker.postMessage({ id: 'sendAudio', slot, offset: slot * slotBytes, size: bytes.length, channels: 1 })
         },
         (error) => io.failed({ string: String(error) }),

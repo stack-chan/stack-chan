@@ -1,0 +1,63 @@
+name: Build MOD Archive
+
+on:
+  workflow_dispatch:
+    inputs:
+      manifest:
+        description: "MOD manifest path relative to firmware/"
+        required: false
+        default: "mods/examples/ptbr_cat_voice/manifest.json"
+      mode:
+        description: "Build mode (debug, instrument, release)"
+        required: false
+        default: "release"
+  push:
+    paths:
+      - "firmware/mods/examples/ptbr_cat_voice/**"
+      - ".github/workflows/mod.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mod-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: true
+
+jobs:
+  mod:
+    name: Build MOD (${{ github.event.inputs.manifest || 'mods/examples/ptbr_cat_voice/manifest.json' }})
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Setup
+        uses: ./.github/actions/setup
+        with:
+          target-branch: "10.1.1"
+      - name: Build MOD archive
+        working-directory: ./firmware
+        run: >-
+          source "$HOME/.local/share/xs-dev-export.sh" &&
+          node scripts/firmware.mjs mod:build
+          --mode=${{ github.event.inputs.mode || 'release' }}
+          "${{ github.event.inputs.manifest || 'mods/examples/ptbr_cat_voice/manifest.json' }}"
+      - name: Locate MOD archive
+        id: archive
+        working-directory: ./firmware
+        run: |
+          set -euo pipefail
+          mapfile -t archives < <(find dist/bin -name '*.xsa' -type f)
+          if [ "${#archives[@]}" -ne 1 ]; then
+            echo "::error::Expected exactly one .xsa, found ${#archives[@]}"
+            exit 1
+          fi
+          echo "path=${archives[0]}" >> "$GITHUB_OUTPUT"
+          echo "size=$(stat -c%s "${archives[0]}")" >> "$GITHUB_OUTPUT"
+          echo "sha256=$(sha256sum "${archives[0]}" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - name: Upload MOD archive
+        uses: actions/upload-artifact@v7
+        with:
+          name: mod-archive-${{ github.event.inputs.mode || 'release' }}
+          path: ./firmware/${{ steps.archive.outputs.path }}
+          if-no-files-found: error

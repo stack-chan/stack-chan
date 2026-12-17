@@ -16,6 +16,14 @@ import {
   Text,
   Texture,
 } from 'piu/MC'
+import { uiFont } from 'ui-theme'
+
+// The pt-BR Latin font has no CJK/kana glyphs; MOD text in those scripts
+// (for example a Japanese warning balloon) falls back to the k8x12 font.
+function balloonFont(text: string | undefined): string {
+  if (text && /[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff]/.test(text)) return 'k8x12-12'
+  return uiFont()
+}
 
 let bubbleTexture: PiuTexture | null = null
 let bubbleSkinCache: Map<string, PiuSkin> | null = null
@@ -29,7 +37,6 @@ const defaultOptions = {
   paddingX: 18,
   paddingY: 10,
   text: 'Hello from Stack-chan',
-  font: 'k8x12-12',
 }
 
 type SpeechBalloonTail = 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right'
@@ -141,13 +148,14 @@ function getBubbleSkin(color: number, tail: SpeechBalloonTail): PiuSkin {
 
 export const SpeechBalloon = Container.template((opts: BalloonOptions = {}) => {
   const o = { ...defaultOptions, ...opts }
+  const font = opts.font ?? balloonFont(opts.text ?? o.text)
   const paddingX = resolveDimension(opts.paddingX ?? opts.padding, defaultOptions.paddingX)
   const paddingY = resolveDimension(opts.paddingY ?? opts.padding, defaultOptions.paddingY)
   const minHeight = resolveDimension(opts.minHeight, defaultOptions.minHeight)
   const rowCount = opts.rows === undefined ? 0 : Math.max(1, Math.min(8, Math.floor(opts.rows)))
   const tail = resolveTail(opts)
 
-  const style = getTextStyle(o.font, '#000')
+  const style = getTextStyle(font, '#000')
   const lineHeight = Math.max(1, style.measure('Mg').height ?? 0)
   const fixedHeight = opts.height ?? (rowCount ? Math.max(minHeight, paddingY * 2 + lineHeight * rowCount) : undefined)
   let background: WithSkin | null = null
@@ -278,7 +286,7 @@ export const SpeechBalloon = Container.template((opts: BalloonOptions = {}) => {
         const bubbleColor = primary
         const textColor = secondary === bubbleColor ? 0x000000 : secondary
         background.skin = getBubbleSkin(bubbleColor, tail)
-        const nextStyle = getTextStyle(o.font, textColor)
+        const nextStyle = getTextStyle(font, textColor)
         if (bodyText) bodyText.style = nextStyle
         for (const label of rowLabels) label.style = nextStyle
       }

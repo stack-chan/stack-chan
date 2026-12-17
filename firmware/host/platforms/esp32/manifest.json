@@ -113,6 +113,9 @@
       "defines": {
         "ft6206": {
           "hz": 400000
+        },
+        "ota": {
+          "autosplit": 1
         }
       },
       "include": ["../core_s3_audioout/manifest.json"]
@@ -133,6 +136,11 @@
         "keys": {
           "initial": 32,
           "incremental": 32
+        }
+      },
+      "defines": {
+        "ota": {
+          "autosplit": 1
         }
       }
     },

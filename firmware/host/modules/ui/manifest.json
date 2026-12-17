@@ -44,6 +44,7 @@
     "effects/*": "./components/effects/*",
     "parts/image/*": "./components/face/parts/image/*",
     "parts/dog/*": "./components/face/parts/dog/*",
+    "parts/cat/*": "./components/face/parts/cat/*",
     "parts/*": "./components/face/parts/*",
     "behaviors/*": "./components/face/behaviors/*",
     "startup-splash": "./views/splash/splash-view",

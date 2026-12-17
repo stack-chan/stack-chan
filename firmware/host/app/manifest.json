@@ -85,6 +85,10 @@
   "strip": [],
   "config": {
     "sntp": "pool.ntp.org",
+    "ui": {
+      "type": "cat",
+      "language": "pt-BR"
+    },
     "driver": {
       "panId": 1,
       "tiltId": 2,
@@ -112,6 +116,13 @@
         "blocks": [],
         "localization": true,
         "monochrome": true
+      },
+      {
+        "source": "../modules/ui/assets/fonts/StackchanLatin-Regular",
+        "name": "StackchanLatin",
+        "size": 12,
+        "characterFiles": "../modules/ui/assets/fonts/StackchanLatin-chars.txt",
+        "monochrome": true
       }
     ],
     "*-alpha": [
@@ -137,7 +148,10 @@
   },
   "platforms": {
     "esp32/m5stack_cores3": {
-      "include": ["../modules/realtime-conversation/manifest.json"]
+      "include": ["../modules/realtime-conversation/manifest.json"],
+      "modules": {
+        "stackchan/realtime-qos-adapter": "../platforms/m5stackchan_cores3/realtime-qos-adapter"
+      }
     },
     "esp32/m5stackchan_cores3": {
       "include": ["../modules/realtime-conversation/manifest.json"]

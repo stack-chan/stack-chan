@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { scheduleScreen, trackScreenSchedule } from './screen-scheduler.js'
+import { kickScreen, scheduleScreen, trackScreenSchedule } from './screen-scheduler.js'
 
 function fixture(onIdle = () => {}, { tracked = false } = {}) {
   let now = 0,
@@ -144,4 +144,21 @@ test('a failed timer allocation restores the SDK cadence and permits retry', () 
   f.acquire()()
   assert.equal(f.normal.at(-1), 12)
   assert.equal(f.hasTimer(), false)
+})
+
+test('scheduleScreen arms the coalesced timer when context already exists', () => {
+  let frames = 0
+  const f = fixture(() => {
+    frames++
+  })
+  // fixture() already called scheduleScreen; simulate late context + kick.
+  f.screen.context = {
+    onIdle() {
+      frames++
+    },
+  }
+  kickScreen(f.screen, 20)
+  assert.equal(f.hasTimer(), true)
+  f.fire()
+  assert.equal(frames, 1)
 })

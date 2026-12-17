@@ -465,6 +465,15 @@ export class AppController extends Behavior {
   }
 }
 
+function kickHostScreen() {
+  try {
+    const screen = (globalThis as typeof globalThis & { screen?: { start?: (ms: number) => void } }).screen
+    screen?.start?.(16)
+  } catch {
+    // CoreS3 may patch start/stop; other hosts ignore a missing screen.
+  }
+}
+
 export function createAppControllerApplication(
   data: AppControllerParams,
   dictionary: Omit<ApplicationDictionary, 'Behavior' | 'contents'> = {},
@@ -475,6 +484,8 @@ export function createAppControllerApplication(
     existingApplication.empty()
     existingApplication.behavior = controller
     controller.onCreate(existingApplication, data)
+    // Splash→face reuse can leave the coalesced CoreS3 idle timer stopped.
+    kickHostScreen()
     return controller
   }
 
@@ -483,5 +494,6 @@ export function createAppControllerApplication(
     contents: [],
     Behavior: AppController,
   })
+  kickHostScreen()
   return application.behavior as AppController
 }

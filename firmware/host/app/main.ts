@@ -222,6 +222,12 @@ async function main() {
       config: preferences,
     })
     trace('[main] app behaviors ready\n')
+    try {
+      // CoreS3 realtime screen coalescing can miss Piu's first start; re-arm paint.
+      ;(globalThis as typeof globalThis & { screen?: { start?: (ms: number) => void } }).screen?.start?.(16)
+    } catch {
+      // Optional on hosts without a screen timer patch.
+    }
     unsubscribeShortcut = installModManagerShortcut(context.input.button?.power)
   } catch (error) {
     // A newer/disposed view during async cleanup owns its screen. Do not

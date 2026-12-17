@@ -45,6 +45,18 @@ function setScreenMethods(screen, start, stop) {
 export function scheduleScreen(screen, Timer, minimumIntervalMs = 16) {
   const { start, stop } = coalesceScreen(screen, Timer, minimumIntervalMs)
   setScreenMethods(screen, start, stop)
+  // Piu may already have set screen.context and think idle is armed; after we
+  // replace native start/stop the JS timer must be kicked once or the panel
+  // stays theme-gray with no splash/face paint.
+  if (screen.context) start(minimumIntervalMs)
+}
+
+export function kickScreen(screen, intervalMs = 16) {
+  try {
+    screen?.start?.(intervalMs)
+  } catch {
+    // Optional; native hosts without a patched screen ignore this.
+  }
 }
 
 export function trackScreenSchedule(screen, Timer, minimumIntervalMs = 16) {

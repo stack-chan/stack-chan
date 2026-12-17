@@ -7,6 +7,7 @@ export const DOMAIN = {
   led: 'led',
   mcp: 'mcp',
   time: 'time',
+  update: 'update',
 } as const
 
 export const PREF_KEYS: readonly [keyof typeof DOMAIN, string, StringConstructor | NumberConstructor][] = Object.freeze(
@@ -30,6 +31,8 @@ export const PREF_KEYS: readonly [keyof typeof DOMAIN, string, StringConstructor
     [DOMAIN.ai, 'context', String],
     [DOMAIN.mcp, 'token', String],
     [DOMAIN.time, 'timezone', String],
+    [DOMAIN.update, 'key', String],
+    [DOMAIN.update, 'port', Number],
   ],
   true,
 )

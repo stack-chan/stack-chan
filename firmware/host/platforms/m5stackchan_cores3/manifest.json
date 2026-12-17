@@ -72,6 +72,9 @@
     }
   },
   "defines": {
+    "ota": {
+      "autosplit": 1
+    },
     "audioIn": {
       "sampleRate": 16000,
       "bitsPerSample": 16,

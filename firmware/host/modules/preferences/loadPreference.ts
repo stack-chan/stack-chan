@@ -38,6 +38,7 @@ const PREFERENCE_DOMAINS: PreferenceDomain[] = [
   DOMAIN.led,
   DOMAIN.mcp,
   DOMAIN.time,
+  DOMAIN.update,
 ]
 
 export default function loadPreferences(category: PreferenceDomain): ConfigRecord {

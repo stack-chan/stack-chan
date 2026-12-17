@@ -105,6 +105,20 @@ test('assembles validated target artifacts without publishing staging metadata',
   }
 })
 
+test('accepts ota_0 as the primary app partition during bundle validation', () => {
+  const fixture = createBundleFixture({ appSubtype: 0x10 })
+
+  try {
+    const result = assembleFirmwareBundle({
+      inputDirectory: fixture.inputDirectory,
+      outputDirectory: fixture.outputDirectory,
+    })
+    assert.equal(result.firmwareVersion, fixture.firmwareVersion)
+  } finally {
+    fixture.remove()
+  }
+})
+
 test('creates the distributable archive only after target validation', () => {
   const fixture = createBundleFixture()
   const commands = []
@@ -158,7 +172,7 @@ test('rejects incomplete target sets and firmware that exceeds its factory parti
           inputDirectory: oversized.inputDirectory,
           outputDirectory: oversized.outputDirectory,
         }),
-      /Firmware exceeds factory app partition/,
+      /Firmware exceeds app partition/,
     )
   } finally {
     incomplete.remove()
@@ -188,7 +202,7 @@ test('rejects inconsistent embedded versions across independently built targets'
   }
 })
 
-function createBundleFixture() {
+function createBundleFixture({ appSubtype = 0 } = {}) {
   const root = mkdtempSync(path.join(tmpdir(), 'stackchan-firmware-bundle-'))
   const inputDirectory = path.join(root, 'input')
   const outputDirectory = path.join(root, 'output')
@@ -200,7 +214,7 @@ function createBundleFixture() {
     const targetDirectory = path.join(inputDirectory, bundleId)
     mkdirSync(targetDirectory, { recursive: true })
     writeFileSync(path.join(targetDirectory, 'bootloader.bin'), Buffer.from([1]))
-    writePartitionTable(path.join(targetDirectory, 'partition-table.bin'), 256)
+    writePartitionTable(path.join(targetDirectory, 'partition-table.bin'), 256, { subtype: appSubtype })
     writeFirmware(path.join(targetDirectory, 'xs_esp32.bin'), firmwareVersion)
     writeMetadata(targetDirectory, bundleId, firmwareVersion)
   }
@@ -215,11 +229,11 @@ function createBundleFixture() {
   }
 }
 
-function writePartitionTable(filePath, factorySize) {
+function writePartitionTable(filePath, factorySize, { subtype = 0 } = {}) {
   const partitionTable = Buffer.alloc(64)
   partitionTable.writeUInt16LE(0x50aa, 0)
   partitionTable.writeUInt8(0, 2)
-  partitionTable.writeUInt8(0, 3)
+  partitionTable.writeUInt8(subtype, 3)
   partitionTable.writeUInt32LE(0x10000, 4)
   partitionTable.writeUInt32LE(factorySize, 8)
   writeFileSync(filePath, partitionTable)

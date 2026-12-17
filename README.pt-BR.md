@@ -117,11 +117,19 @@ npm run mod -- mods/examples/ptbr_cat_voice/manifest.local.json
 O rosto de **gato** e o idioma **português** já vêm como padrão do aplicativo; você também pode trocá-los
 na gaveta (Rosto e Idioma).
 
+## Atualização OTA (Wi‑Fi, CoreS3)
+
+Nos alvos CoreS3 / M5StackChan CoreS3 o host usa partições `ota_0` / `ota_1`. O primeiro flash
+ainda é por USB/WebSerial (bootloader + tabela + `xs_esp32.bin`). Depois, com a preferência
+`update.key` definida, o robô escuta em `http://IP:8070/ota?key=…` e aceita o binário do host
+(`xs_esp32.bin`). Detalhes: [`docs/operations/firmware-ota.md`](docs/operations/firmware-ota.md).
+
 ## Desenvolvimento
 
 - Guia do firmware (oficial, em inglês): [`firmware/README.md`](firmware/README.md).
 - Guia do MOD: [`firmware/mods/README.md`](firmware/mods/README.md).
 - Documentação de localização: [`firmware/docs/mod/localization.md`](firmware/docs/mod/localization.md).
+- OTA Wi‑Fi: [`docs/operations/firmware-ota.md`](docs/operations/firmware-ota.md).
 
 Para validar as alterações sem hardware:
 

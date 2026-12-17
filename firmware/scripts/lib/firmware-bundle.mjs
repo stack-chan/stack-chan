@@ -274,7 +274,7 @@ export function packageFirmwareBundle({
  */
 export function validateFirmwareBundleTarget(directory, expectedVersion) {
   for (const binary of firmwareBundleBinaries) assertNonEmpty(path.join(directory, binary))
-  const { firmwareSize, factorySize } = assertFitsFactoryPartition(directory)
+  const { firmwareSize, factorySize } = assertFitsAppPartition(directory)
   const firmwareVersion = readFirmwareVersion(path.join(directory, 'xs_esp32.bin'))
   if (firmwareVersion !== expectedVersion) {
     throw new Error(
@@ -306,11 +306,12 @@ export function readFirmwareVersion(firmwarePath) {
 }
 
 /**
- * Verifies that a target firmware image fits its factory app partition.
+ * Verifies that a target firmware image fits its primary app partition.
+ * Accepts a classic `factory` slot (subtype 0) or an OTA `ota_0` slot (subtype 0x10).
  * @param {string} directory - Directory containing target binaries.
  * @returns {{firmwareSize: number, factorySize: number}} Size validation details.
  */
-function assertFitsFactoryPartition(directory) {
+function assertFitsAppPartition(directory) {
   const partitionTablePath = path.join(directory, 'partition-table.bin')
   const firmwarePath = path.join(directory, 'xs_esp32.bin')
   const partitionTable = readFileSync(partitionTablePath)
@@ -320,18 +321,19 @@ function assertFitsFactoryPartition(directory) {
     if (partitionTable.readUInt16LE(offset) !== 0x50aa) break
     const type = partitionTable.readUInt8(offset + 2)
     const subtype = partitionTable.readUInt8(offset + 3)
-    if (type === 0 && subtype === 0) {
+    // ESP-IDF app subtypes: factory=0x00, ota_0=0x10.
+    if (type === 0 && (subtype === 0 || subtype === 0x10)) {
       factorySize = partitionTable.readUInt32LE(offset + 8)
       break
     }
   }
   if (factorySize === undefined) {
-    throw new Error(`Factory app partition is missing: ${partitionTablePath}`)
+    throw new Error(`App partition (factory or ota_0) is missing: ${partitionTablePath}`)
   }
 
   const firmwareSize = statSync(firmwarePath).size
   if (firmwareSize > factorySize) {
-    throw new Error(`Firmware exceeds factory app partition: ${firmwarePath} (${firmwareSize} > ${factorySize})`)
+    throw new Error(`Firmware exceeds app partition: ${firmwarePath} (${firmwareSize} > ${factorySize})`)
   }
   return { firmwareSize, factorySize }
 }

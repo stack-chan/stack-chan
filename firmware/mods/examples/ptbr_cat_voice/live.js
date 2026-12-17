@@ -97,6 +97,24 @@ export function openLiveMode(context, settings) {
   let announcedState
   let lastInputLevel = 0
   let lastInputLevelAt = -Infinity
+  let responseWatchdog
+
+  function clearResponseWatchdog() {
+    if (responseWatchdog === undefined) return
+    Timer.clear(responseWatchdog)
+    responseWatchdog = undefined
+  }
+
+  // Half-duplex Chat leaves the mic muted until playback finishes. If I2S stalls
+  // mid-reply, poke a restart so the session is not stuck "listening" forever.
+  function pokeResponseWatchdog() {
+    clearResponseWatchdog()
+    if (!active || !responding || disposed) return
+    responseWatchdog = Timer.set(() => {
+      responseWatchdog = undefined
+      if (!disposed && active && responding) void interruptReply()
+    }, 2500)
+  }
 
   function distribute(event, value) {
     try {
@@ -238,15 +256,19 @@ export function openLiveMode(context, settings) {
       if (event.value !== 0 && now - lastMouthUpdate < 100) return
       lastMouthUpdate = event.value === 0 ? -Infinity : now
       setMouth(Math.min(10, Math.round((event.value * 32768) / 200)) / 10)
-      if (event.value > 0 && !responding) {
-        responding = true
-        updateInputIndicator()
+      if (event.value > 0) {
+        if (!responding) {
+          responding = true
+          updateInputIndicator()
+        }
+        pokeResponseWatchdog()
       }
     } else if (event.type === 'turn.started') {
       if (!responding) {
         responding = true
         updateInputIndicator()
       }
+      pokeResponseWatchdog()
     } else if (event.type === 'input.level') {
       if (!active || muted || responding) return
       const now = Date.now()
@@ -258,11 +280,13 @@ export function openLiveMode(context, settings) {
       distribute('onChatInputLevel', level)
     } else if (event.type === 'error') {
       responding = false
+      clearResponseWatchdog()
       resetMouth()
       updateInputIndicator()
       if (event.fatal) void stop()
     } else if (event.type === 'turn.ended') {
       responding = false
+      clearResponseWatchdog()
       resetMouth()
       updateInputIndicator()
     }
@@ -399,6 +423,7 @@ export function openLiveMode(context, settings) {
     }
     active = false
     responding = false
+    clearResponseWatchdog()
     removeTapOverlay()
     updateInputIndicator()
     closing = (async () => {

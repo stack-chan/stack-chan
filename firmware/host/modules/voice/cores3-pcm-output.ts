@@ -1,4 +1,5 @@
 import AudioOut from 'embedded:io/audio/out'
+import Timer from 'timer'
 import { pcmMagnitudeSum } from 'stackchan/voice/pcm-magnitude'
 import { deferred, voiceError } from 'stackchan/voice/scope'
 import type { PcmOutput } from './runtime-types.js'
@@ -9,6 +10,9 @@ export const minimumOutputBytes = dmaBlockBytes * 5
 
 /** Hold this much PCM before starting I2S so Wi‑Fi jitter does not underrun the DMA ring. */
 export const playbackPrefillMs = 180
+
+/** Fail a stalled DMA credit wait so Chat half-duplex can leave LISTENING/WAITING. */
+export const hardwareWaitTimeoutMs = 2000
 
 export function playbackPrefillBytes(sampleRate: number): number {
   const timed = Math.floor((sampleRate * 2 * playbackPrefillMs) / 1000) & ~1
@@ -40,7 +44,19 @@ export function openOutput(
   }
   const wait = () => {
     change ??= deferred<void>()
-    return change.promise
+    const gate = change
+    const timer = Timer.set(() => {
+      if (change !== gate) return
+      change = undefined
+      gate.reject(voiceError('deadline_exceeded', 'speaker hardware wait timed out'))
+    }, hardwareWaitTimeoutMs)
+    return gate.promise.finally(() => {
+      try {
+        Timer.clear(timer)
+      } catch {
+        // Timer may already have fired.
+      }
+    })
   }
   function emitLevel(value: number) {
     try {

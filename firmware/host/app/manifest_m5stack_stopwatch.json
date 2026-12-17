@@ -1,9 +1,11 @@
 {
   "include": [
     "../platforms/m5stack_stopwatch/manifest.audio.json",
-    "./manifest.json"
+    "./manifest.json",
+    "../modules/ui/components/face/guruguru/manifest.stopwatch.json"
   ],
   "config": {
-    "enablePowerButton": false
+    "enablePowerButton": false,
+    "ui": { "type": "guruguru" }
   }
 }

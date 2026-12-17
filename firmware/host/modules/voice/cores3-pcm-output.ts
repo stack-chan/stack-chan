@@ -15,6 +15,7 @@ export function openOutput(
 ): PcmOutput {
   const levels: { end: number; sum: number; count: number }[] = []
   let capacity = 0
+  let blockBytes = dmaBlockBytes
   let writable = 0
   let submitted = 0
   let audioBytes = 0
@@ -49,9 +50,13 @@ export function openOutput(
     channels: 1,
     onWritable(size) {
       if (closed) return
-      if (!capacity) capacity = size
+      if (!capacity) {
+        capacity = size
+        // The driver reports space for the five pipelined DMA descriptors.
+        blockBytes = Math.max(2, Math.floor(size / 5) & ~1)
+      }
       writable = size
-      confirmed = Math.max(confirmed, Math.min(audioBytes, submitted - (capacity - writable) - dmaBlockBytes))
+      confirmed = Math.max(confirmed, Math.min(audioBytes, submitted - (capacity - writable) - blockBytes))
       publishLevels()
       signal()
     },
@@ -80,13 +85,13 @@ export function openOutput(
       if (onLevel) {
         let start = audioBytes - size
         while (start < audioBytes) {
-          const end = Math.min(audioBytes, (Math.floor(start / dmaBlockBytes) + 1) * dmaBlockBytes)
+          const end = Math.min(audioBytes, (Math.floor(start / blockBytes) + 1) * blockBytes)
           const count = end - start
           const from = offset + start - (audioBytes - size)
           const sum = (pcmMagnitudeSum(bytes, from, count) / 32768) * volume
           const frames = count / 2
           const previous = levels[levels.length - 1]
-          if (previous && Math.floor((previous.end - 1) / dmaBlockBytes) === Math.floor(start / dmaBlockBytes)) {
+          if (previous && Math.floor((previous.end - 1) / blockBytes) === Math.floor(start / blockBytes)) {
             previous.end = end
             previous.sum += sum
             previous.count += frames
@@ -126,8 +131,8 @@ export function openOutput(
       if (!audioBytes) return
       // Flush the partial native block, then replace the DMA ring with silence. Only a subsequent
       // hardware credit confirms the last real descriptor has left the peripheral.
-      let padding = capacity + dmaBlockBytes + ((dmaBlockBytes - (audioBytes % dmaBlockBytes)) % dmaBlockBytes)
-      const silence = new Uint8Array(dmaBlockBytes)
+      let padding = capacity + blockBytes + ((blockBytes - (audioBytes % blockBytes)) % blockBytes)
+      const silence = new Uint8Array(blockBytes)
       while (padding > 0) {
         requireOpen()
         if (!writable) {

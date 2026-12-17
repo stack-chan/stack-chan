@@ -1,5 +1,15 @@
+import { Behavior, Container, Skin } from 'piu/MC'
+import Timer from 'timer'
+
+const STATUS_BALLOON_TIMEOUT_MS = 15000
+// ChatStatusBarState values: user microphone active vs. idle/hidden.
+const CHAT_STATUS_DISCONNECTED = 1
+const CHAT_STATUS_USER_SPEAKING = 5
+const CHAT_STATUS_WAITING = 7
+
 const SESSION = 'gemini-live:session'
 const MUTE = 'gemini-live:mute'
+
 const messages = {
   idle: 'Conversa Gemini encerrada',
   connecting: 'Conectando ao Gemini...',
@@ -7,6 +17,58 @@ const messages = {
   closing: 'Encerrando conversa...',
   configuration: 'Configure a chave da API do Gemini',
   error: 'Erro na conversa. Inicie novamente',
+}
+
+const overlaySkin = new Skin({ fill: 'transparent' })
+
+class TapOverlayBehavior extends Behavior {
+  onCreate(_content, onTap) {
+    this.onTap = onTap
+    this.touch = undefined
+    this.startX = 0
+    this.startY = 0
+    this.moved = false
+  }
+
+  onTouchBegan(content, id, x, y, ticks) {
+    if (this.touch !== undefined) return
+    this.touch = id
+    this.startX = x
+    this.startY = y
+    this.moved = false
+    content.captureTouch(id, x, y, ticks)
+  }
+
+  onTouchMoved(_content, id, x, y) {
+    if (this.touch !== id) return
+    if (Math.abs(x - this.startX) + Math.abs(y - this.startY) > 24) this.moved = true
+  }
+
+  onTouchEnded(content, id, x, y) {
+    if (this.touch !== id) return
+    this.touch = undefined
+    const tapped = !this.moved && content.hit(x, y)
+    // Keep the host's tap-to-reveal AppBar behavior working.
+    content.bubble('onFaceTouch')
+    if (tapped) this.onTap?.()
+  }
+
+  onTouchCancelled(_content, id) {
+    if (this.touch === id) this.touch = undefined
+  }
+}
+
+function createTapOverlay(onTap) {
+  return new Container(onTap, {
+    name: 'ptbr-voice-touch',
+    left: 0,
+    right: 0,
+    top: 0,
+    bottom: 0,
+    active: true,
+    skin: overlaySkin,
+    Behavior: TapOverlayBehavior,
+  })
 }
 
 export function openLiveMode(context, settings) {
@@ -25,12 +87,93 @@ export function openLiveMode(context, settings) {
   let closing = null
   let fatalDuringStart = false
   let statusBalloon
+  let balloonTimer
+  let tapOverlay
   let releaseFacePause
   let lastMouthUpdate = -Infinity
+  let responding = false
+  let restarting = false
+  let announcedState
+  let lastInputLevel = 0
+  let lastInputLevelAt = -Infinity
+
+  function distribute(event, value) {
+    try {
+      const application = context.ui.application
+      if (application && typeof application.distribute === 'function') application.distribute(event, value)
+    } catch {
+      // The microphone status indicator is optional UI.
+    }
+  }
+
+  function hideStatus() {
+    if (balloonTimer !== undefined) {
+      Timer.clear(balloonTimer)
+      balloonTimer = undefined
+    }
+    statusBalloon?.[Symbol.dispose]?.()
+    statusBalloon = undefined
+  }
 
   function showStatus(text) {
-    statusBalloon?.[Symbol.dispose]?.()
+    hideStatus()
     statusBalloon = context.ui.showBalloon(text)
+    balloonTimer = Timer.set(() => {
+      balloonTimer = undefined
+      statusBalloon?.[Symbol.dispose]?.()
+      statusBalloon = undefined
+    }, STATUS_BALLOON_TIMEOUT_MS)
+  }
+
+  function updateInputIndicator() {
+    const listening = active && !muted && !responding
+    const next = listening ? CHAT_STATUS_USER_SPEAKING : active ? CHAT_STATUS_WAITING : CHAT_STATUS_DISCONNECTED
+    if (next !== announcedState) {
+      announcedState = next
+      distribute('onChatState', next)
+    }
+    if (!listening && lastInputLevel !== 0) {
+      lastInputLevel = 0
+      distribute('onChatInputLevel', 0)
+    }
+  }
+
+  function addTapOverlay() {
+    if (tapOverlay || disposed) return
+    try {
+      tapOverlay = createTapOverlay(() => {
+        void interruptReply()
+      })
+      context.ui.addEffect(tapOverlay, 'ptbr-voice-touch')
+    } catch {
+      tapOverlay = undefined
+    }
+  }
+
+  function removeTapOverlay() {
+    const overlay = tapOverlay
+    tapOverlay = undefined
+    if (!overlay) return
+    try {
+      overlay.active = false
+      context.ui.removeEffect(overlay)
+    } catch {
+      // Best-effort cleanup.
+    }
+  }
+
+  async function interruptReply() {
+    if (disposed || !active || !responding || restarting) return
+    trace('[ptbr-voice] touch interrupt\n')
+    restarting = true
+    try {
+      await stop()
+      if (!disposed) await start()
+    } catch (error) {
+      trace(`[ptbr-voice] interrupt restart failed ${String(error)}\n`)
+    } finally {
+      restarting = false
+    }
   }
 
   function releasePerformance() {
@@ -91,13 +234,35 @@ export function openLiveMode(context, settings) {
       if (event.value !== 0 && now - lastMouthUpdate < 100) return
       lastMouthUpdate = event.value === 0 ? -Infinity : now
       setMouth(Math.min(10, Math.round((event.value * 32768) / 200)) / 10)
+      if (event.value > 0 && !responding) {
+        responding = true
+        updateInputIndicator()
+      }
+    } else if (event.type === 'turn.started') {
+      if (!responding) {
+        responding = true
+        updateInputIndicator()
+      }
+    } else if (event.type === 'input.level') {
+      if (!active || muted || responding) return
+      const now = Date.now()
+      if (event.value > 0 && now - lastInputLevelAt < 100) return
+      lastInputLevelAt = now
+      const level = Math.max(0, Math.min(2000, Math.round(event.value * 2000)))
+      if (level === lastInputLevel) return
+      lastInputLevel = level
+      distribute('onChatInputLevel', level)
     } else if (event.type === 'error') {
       trace(`[ptbr-voice] error code=${event.code} fatal=${event.fatal}\n`)
+      responding = false
       resetMouth()
+      updateInputIndicator()
       if (event.fatal) void stop()
     } else if (event.type === 'turn.ended') {
       trace(`[ptbr-voice] turn.ended status=${event.status}\n`)
+      responding = false
       resetMouth()
+      updateInputIndicator()
     }
   }
 
@@ -202,6 +367,8 @@ export function openLiveMode(context, settings) {
       session = opened.value
       active = true
       muted = false
+      responding = false
+      lastInputLevel = 0
       try {
         session.setVolume(settings.volume ?? 0.1)
       } catch {
@@ -215,6 +382,8 @@ export function openLiveMode(context, settings) {
       pauseFace()
       drawer.setDrawerButtonState(MUTE, muted)
       showStatus(messages.connected)
+      addTapOverlay()
+      updateInputIndicator()
     } finally {
       starting = false
     }
@@ -227,12 +396,18 @@ export function openLiveMode(context, settings) {
     const s = session
     session = null
     if (!active) {
+      responding = false
+      removeTapOverlay()
+      updateInputIndicator()
       drawer.setDrawerButtonState(SESSION, false)
       drawer.setDrawerButtonState(MUTE, false)
       releasePerformance()
       return
     }
     active = false
+    responding = false
+    removeTapOverlay()
+    updateInputIndicator()
     closing = (async () => {
       resetMouth()
       if (!disposed) showStatus(messages.closing)
@@ -286,6 +461,7 @@ export function openLiveMode(context, settings) {
           if (disposed) return
           muted = result.ok ? next : muted
           drawer.setDrawerButtonState(MUTE, muted)
+          updateInputIndicator()
         })
         .catch(() => {
           if (!disposed) drawer.setDrawerButtonState(MUTE, muted)
@@ -295,9 +471,11 @@ export function openLiveMode(context, settings) {
 
   return async () => {
     disposed = true
-    statusBalloon?.[Symbol.dispose]?.()
+    hideStatus()
     for (const control of controls) control?.[Symbol.dispose]?.()
     await stop()
+    removeTapOverlay()
+    updateInputIndicator()
     if (releaseFailed) throw new Error('Conversation audio release unconfirmed')
   }
 }

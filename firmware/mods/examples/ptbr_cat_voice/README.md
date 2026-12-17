@@ -9,6 +9,12 @@ são o padrão do aplicativo.
 | **Desligada** | Encerra a conversa e libera o microfone e o alto-falante. |
 | **Conversa Gemini** | Na gaveta, ative **Conversa com IA → Conversa Gemini** e depois o botão **Conversa Gemini**. Fale normalmente. Há também **Silenciar microfone**. |
 
+Durante a conversa:
+
+- O balão de status some sozinho depois de cerca de 15 segundos.
+- Um ícone de microfone aparece no canto superior esquerdo enquanto o microfone está ouvindo (some quando o gato está respondendo ou quando o microfone está silenciado).
+- Tocar na tela enquanto o gato está respondendo interrompe a resposta e reconecta a sessão para você falar em seguida.
+
 ## Configuração
 
 Use um firmware com microfone, alto-falante e rede funcionando. Configure a preferência **`ai.token`** do

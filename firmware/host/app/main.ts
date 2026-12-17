@@ -124,11 +124,12 @@ function loadRealtimeQoS(): RealtimeQoSPort {
   if (Modules.has('stackchan/realtime-qos-adapter')) {
     try {
       const adapter = Modules.importNow('stackchan/realtime-qos-adapter') as RealtimeQoSAdapter
+      trace('[main] realtime QoS adapter loaded\n')
       return createRealtimeQoS(adapter)
-    } catch {
-      trace('[main] realtime QoS adapter unavailable\n')
+    } catch (error) {
+      trace(`[main] realtime QoS adapter unavailable ${error}\n`)
     }
-  }
+  } else trace('[main] realtime QoS adapter not registered\n')
   return createRealtimeQoS()
 }
 

@@ -59,6 +59,7 @@ const adapter: RealtimeQoSAdapter = Object.freeze({
     loadUiPerformance()?.prepare?.()
   },
   acquire(mode: OperatingMode) {
+    trace(`[qos] acquire mode=${mode}\n`)
     if (mode !== 'realtime-connecting' && mode !== 'realtime-conversation') return undefined
     const releaseWifi = acquireSharedLowLatency()
     let releaseUi: (() => void) | undefined

@@ -239,4 +239,13 @@ async function main() {
   }
 }
 
+;(globalThis as { abort?: (message: string, exception?: { stack?: string }) => boolean | undefined }).abort = (
+  message,
+  exception,
+) => {
+  trace(`[abort] ${message}\n`)
+  if (exception?.stack) trace(`${exception.stack}\n`)
+  if (message === 'unhandled exception' || message === 'unhandled rejection') return false
+}
+
 void main().catch(() => undefined)

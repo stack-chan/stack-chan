@@ -233,11 +233,28 @@ export function createStackchanContext(
   if (globalEnv.device?.sensor?.TouchPanel && !config.TouchPanel) {
     trace('[main] using device.sensor.TouchPanel fallback\n')
   }
-  const touchPanel = touchPanelConstructor ? new TouchPanel(touchPanelConstructor) : undefined
+  // Head Si12T / IMU share the CoreS3 internal I2C bus with PY32. When the
+  // expander or panel is missing or the bus is wedged, keep host startup alive
+  // without petting gestures / IMU rather than showing "startup failed".
+  let touchPanel: TouchPanel | undefined
+  if (touchPanelConstructor) {
+    try {
+      touchPanel = new TouchPanel(touchPanelConstructor)
+    } catch (error) {
+      trace(`[main] TouchPanel unavailable: ${error}\n`)
+    }
+  }
   const imuConstructor = (globalEnv.device?.sensor?.IMU ?? wasmSensors?.WasmIMU) as
     | ConstructorParameters<typeof IMU>[0]
     | undefined
-  const imu = imuConstructor ? new IMU(imuConstructor) : undefined
+  let imu: IMU | undefined
+  if (imuConstructor) {
+    try {
+      imu = new IMU(imuConstructor)
+    } catch (error) {
+      trace(`[main] IMU unavailable: ${error}\n`)
+    }
+  }
   const microphone = Modules.has('audio-in') ? new Microphone() : undefined
   const camera = new Camera()
   const speaker = new Speaker({ volume: ttsPrefs.volume })
@@ -325,6 +342,8 @@ export function createStackchanContext(
     camera,
     led,
   } satisfies ConstructorParameters<typeof StackchanRuntimeContext>[0]
+  trace('[main] creating StackchanRuntimeContext\n')
   const context: StackchanContext = new StackchanRuntimeContext(contextParams)
+  trace('[main] StackchanRuntimeContext ready\n')
   return context
 }

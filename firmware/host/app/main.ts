@@ -237,7 +237,8 @@ async function main() {
     } catch (closeError) {
       trace(`[main] cleanup error ${startupErrorClass(closeError)}\n`)
     }
-    trace(`[main] startup failed phase=${phase} error=${startupErrorClass(error)}\n`)
+    // Class stays on-screen; detail is serial-only (may mention hardware paths).
+    trace(`[main] startup failed phase=${phase} error=${startupErrorClass(error)} detail=${error}\n`)
     if (
       globalEnv.application === failedApplication &&
       (!failedApplication ||

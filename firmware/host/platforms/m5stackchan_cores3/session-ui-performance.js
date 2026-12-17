@@ -4,8 +4,8 @@ import Timer from 'timer'
 
 let acquireScreen
 
-// Keep touch/drawer alive during Live without a 60 Hz onIdle fight against PCM.
-const sessionScreenIntervalMs = 50
+// Touch/drawer stay alive; keep cadence low so PCM decode/playback keeps up.
+const sessionScreenIntervalMs = 100
 
 export default Object.freeze({
   prepare() {
@@ -20,10 +20,8 @@ export default Object.freeze({
     const releaseScreen = acquireScreen()
     let previousPriority
     try {
-      // Stay below native capture (~15) AND below the Chat worker (~11–12).
-      // Priority 13 starved Gemini uplink: mic levels still painted while send
-      // slots never freed, so the bar moved with no model reply.
-      previousPriority = Performance.setMainPriority(9)
+      // Stay below native capture (~15) and the Chat worker (~12–13).
+      previousPriority = Performance.setMainPriority(7)
     } catch (error) {
       releaseScreen()
       throw error

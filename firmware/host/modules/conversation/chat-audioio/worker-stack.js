@@ -43,9 +43,9 @@ function startWorker(io, { specifier, configuration, instructions, functions, vo
     },
     stack: 1024,
     nativeStack: 40 * 1024,
-    // Keep below native capture (~15) but above the Live UI main task (~9) so
-    // mic uplink and PCM decode are not starved while the screen stays alive.
-    priority: 12,
+    // Keep below native capture (~15) but above the Live UI main task (~7) so
+    // mic uplink and PCM decode keep ahead of coalesced screen work.
+    priority: 13,
   })
   io.worker = {
     terminate: () => worker.terminate(),

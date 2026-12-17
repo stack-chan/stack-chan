@@ -9,7 +9,7 @@ const dmaBlockBytes = 2048
 export const minimumOutputBytes = dmaBlockBytes * 5
 
 /** Hold this much PCM before starting I2S so Wi‑Fi jitter does not underrun the DMA ring. */
-export const playbackPrefillMs = 180
+export const playbackPrefillMs = 240
 
 /** Fail a stalled DMA credit wait so Chat half-duplex can leave LISTENING/WAITING. */
 export const hardwareWaitTimeoutMs = 2000

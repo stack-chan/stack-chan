@@ -54,8 +54,8 @@
       },
       "esp32Config": {
         "CONFIG_LWIP_TCP_SND_BUF_DEFAULT": "32768",
-        "CONFIG_LWIP_TCP_WND_DEFAULT": "24576",
-        "CONFIG_LWIP_TCP_RECVMBOX_SIZE": "24"
+        "CONFIG_LWIP_TCP_WND_DEFAULT": "32768",
+        "CONFIG_LWIP_TCP_RECVMBOX_SIZE": "32"
       },
       "defines": {
         "audioIn": {

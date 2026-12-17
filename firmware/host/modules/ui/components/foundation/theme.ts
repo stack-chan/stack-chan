@@ -5,6 +5,7 @@ import { Skin, Style } from 'piu/MC'
 
 const screenWidth = 320
 const screenHeight = 240
+const safeInset = Number(config.screenSafeInset ?? 0)
 
 export const UI = Object.freeze({
   screenWidth,
@@ -13,7 +14,8 @@ export const UI = Object.freeze({
     width: Number(config.faceViewportWidth ?? screenWidth),
     height: Number(config.faceViewportHeight ?? screenHeight),
   },
-  safeInset: Number(config.screenSafeInset ?? 0),
+  safeInset,
+  safeArea: Object.freeze({ left: safeInset, right: safeInset, top: safeInset, bottom: safeInset }),
   headerHeight: 40,
   touchTarget: 44,
   radius: 6,

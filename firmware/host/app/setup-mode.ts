@@ -1,7 +1,6 @@
 import { loadPreferenceConfig } from 'loadPreference'
 import { DOMAIN, PREF_KEYS } from 'consts'
 import { getLocalizationLanguage, normalizeLocale, type SupportedLocale, setLocalizationLanguage } from 'localization'
-import config from 'mc/config'
 import { NetworkConnectionState, type NetworkConnectionState as NetworkState } from 'network-state'
 import type { Container } from 'piu/MC'
 import Preference from 'preference'
@@ -20,6 +19,7 @@ import {
 import Speaker from 'speaker'
 import { clearStoredWiFiCredentials, connectStoredWiFi, stopStoredWiFiConnection } from 'stored-wifi'
 import { applyTimezone as applySystemTimezone, normalizeTimezoneId, type TimezoneId } from 'timezone-settings'
+import { UI } from 'ui-theme'
 import { canonicalizeVolume, resolveVolumePreference } from 'volume-model'
 import { VolumePreviewQueue } from 'volume-preview'
 import { scanWiFiNetworks } from 'wifi-scan'
@@ -126,10 +126,9 @@ export function startSetupMode(application: SettingsApplication): Promise<SetupM
       currentView?.dispose?.()
       const nextView = settingsViews[id].create(viewContext)
       application.empty()
-      const inset = Number(config.screenSafeInset ?? 0)
-      if (inset) {
+      if (UI.safeInset) {
         const content = nextView.content as Container
-        content.coordinates = { left: inset, right: inset, top: inset, bottom: inset }
+        content.coordinates = UI.safeArea
       }
       application.add(nextView.content)
       currentView = nextView

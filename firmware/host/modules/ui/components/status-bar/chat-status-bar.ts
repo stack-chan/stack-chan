@@ -1,3 +1,4 @@
+import { MINI_APP_BAR_HEIGHT as barHeight } from 'mini-app'
 import type { Port as PiuPort } from 'piu/MC'
 import { Container, Content, Label, Port, Skin } from 'piu/MC'
 import { ActionButton } from 'ui-controls'
@@ -16,7 +17,6 @@ export const ChatStatusBarState = Object.freeze({
 
 export type ChatStatusBarState = (typeof ChatStatusBarState)[keyof typeof ChatStatusBarState]
 
-const barHeight = 44
 export const FACE_ACTIONS_VISIBLE_MS = 4000
 const levelHeight = 16
 const levelWidth = 4
@@ -446,9 +446,9 @@ export const ChatStatusBar = Container.template((options: ChatStatusBarOptions =
   return {
     name: 'ChatStatusBar',
     anchor: 'APP_BAR',
-    left: UI.safeInset,
-    right: UI.safeInset,
-    top: UI.safeInset,
+    left: UI.safeArea.left,
+    right: UI.safeArea.right,
+    top: UI.safeArea.top,
     height: barHeight,
     skin: skins.bar,
     contents: [

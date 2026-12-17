@@ -261,7 +261,8 @@ export class StackchanCatchBehavior extends Behavior {
     port.stop()
   }
 
-  onTouchBegan(port: PiuPort, _id: number, x: number): void {
+  onTouchBegan(port: PiuPort, _id: number, screenX: number): void {
+    const x = screenX - port.x
     const third = port.width / 3
     if (this.#state.phase === 'playing') {
       if (x < third) movePlayer(this.#state, -1)

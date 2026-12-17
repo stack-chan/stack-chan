@@ -59,6 +59,9 @@ jobs:
           - target: m5stackchan_cores3
             command: npm run build:release:m5stackchan_cores3
             bundle: true
+          - target: m5stack_stopwatch
+            command: npm run build:release:m5stack_stopwatch
+            bundle: true
           - target: stackchan_rt
             command: npm run build:release:stackchan_rt
             bundle: false

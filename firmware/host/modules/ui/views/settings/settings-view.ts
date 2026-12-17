@@ -625,6 +625,30 @@ const SettingsOfflineView = {
   },
 } satisfies SettingsViewDefinition
 
+type KeyboardRowTouch = (row: KeyboardRow, id: number, x: number, y: number, ticks: number) => void
+type KeyboardRow = {
+  x: number
+  next?: KeyboardRow
+  behavior: { onTouchBegan: KeyboardRowTouch; onTouchEnded: KeyboardRowTouch }
+}
+
+function useRowLocalKeyboardTouches(keyboard: { first?: KeyboardRow }) {
+  // Piu reports screen coordinates, but the SDK compares x against offsets inside the row.
+  for (let row = keyboard.first; row; row = row.next) {
+    const behavior = row.behavior
+    for (const event of ['onTouchBegan', 'onTouchEnded'] as const) {
+      const handle = behavior?.[event]
+      if (typeof handle !== 'function' || Object.getOwnPropertyDescriptor(behavior, event)?.configurable === false)
+        continue
+      Object.defineProperty(behavior, event, {
+        value(this: KeyboardRow['behavior'], port: KeyboardRow, id: number, x: number, y: number, ticks: number) {
+          handle.call(this, port, id, x - port.x, y, ticks)
+        },
+      })
+    }
+  }
+}
+
 const SettingsPasswordView = {
   create(context: SettingsViewContext): SettingsViewInstance {
     const styles = uiStyles()
@@ -704,13 +728,13 @@ const SettingsPasswordView = {
 
         addKeyboard() {
           if (!this.data?.KEYBOARD) return
-          this.data.KEYBOARD.add(
-            HorizontalExpandingKeyboard(this.data, {
-              style: new (getKeyboardFieldStyleTemplate())(),
-              target: this.data.FIELD,
-              doTransition: true,
-            }),
-          )
+          const keyboard = HorizontalExpandingKeyboard(this.data, {
+            style: new (getKeyboardFieldStyleTemplate())(),
+            target: this.data.FIELD,
+            doTransition: true,
+          })
+          useRowLocalKeyboardTouches(keyboard)
+          this.data.KEYBOARD.add(keyboard)
         }
 
         onKeyboardOK(_container: PiuContainer, password: string) {

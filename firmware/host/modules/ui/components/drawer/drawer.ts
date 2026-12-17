@@ -306,8 +306,8 @@ export const Drawer: DrawerTemplateCtor = Container.template((d: DrawerDictionar
   const skins = getDrawerSkins()
   return {
     name: 'drawer',
-    top: UI.safeInset,
-    bottom: UI.safeInset,
+    top: UI.safeArea.top,
+    bottom: UI.safeArea.bottom,
     width: drawerWidth,
     clip: true,
     active: true,
@@ -337,8 +337,8 @@ export const Drawer: DrawerTemplateCtor = Container.template((d: DrawerDictionar
       coordinates = {
         right: drawerHiddenOffset,
         width: drawerWidth,
-        top: UI.safeInset,
-        bottom: UI.safeInset,
+        top: UI.safeArea.top,
+        bottom: UI.safeArea.bottom,
       } as unknown as Coordinates
       isOpen = false
       buttonList: PiuContainer | null = null
@@ -385,7 +385,7 @@ export const Drawer: DrawerTemplateCtor = Container.template((d: DrawerDictionar
         trace(`[Drawer] setOpen ${open}\n`)
         if (this.isOpen === open && !this.timeline) return
         this.isOpen = open
-        const to = this.isOpen ? UI.safeInset : drawerHiddenOffset
+        const to = this.isOpen ? UI.safeArea.right : drawerHiddenOffset
         this.startAnimation(container, to)
       }
       toggle(container: PiuContainer) {

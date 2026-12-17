@@ -7,6 +7,9 @@
   "resources": {
     "*": ["../../../strings/*"]
   },
+  "creation": {
+    "stack": 1024
+  },
   "modules": {
     "app-behavior": "./app-behavior-stub",
     "owned-resources": "../../../owned-resources",

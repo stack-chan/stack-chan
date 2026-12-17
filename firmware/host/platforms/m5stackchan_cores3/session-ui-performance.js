@@ -20,8 +20,10 @@ export default Object.freeze({
     const releaseScreen = acquireScreen()
     let previousPriority
     try {
-      // The main task must stay below native capture at priority 15.
-      previousPriority = Performance.setMainPriority(13)
+      // Stay below native capture (~15) AND below the Chat worker (~11–12).
+      // Priority 13 starved Gemini uplink: mic levels still painted while send
+      // slots never freed, so the bar moved with no model reply.
+      previousPriority = Performance.setMainPriority(9)
     } catch (error) {
       releaseScreen()
       throw error

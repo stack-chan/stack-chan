@@ -52,13 +52,17 @@ export function createBorrowedChatIO(io, options, states, level) {
         media.input,
         (bytes) => {
           if (!io.microphone || io.state !== states.SPEAKING || io.voiceClosed) return
-          options.onInputLevelChanged?.(level(bytes))
-          if (nativeInput) return io.writeNativeInput(bytes)
+          if (nativeInput) {
+            options.onInputLevelChanged?.(level(bytes))
+            return io.writeNativeInput(bytes)
+          }
           if (bytes.length > slotBytes) throw new Error('Chat input overrun')
           if (!available.size) return
           const slot = available.values().next().value
           available.delete(slot)
           new Uint8Array(io.inputBuffer, slot * slotBytes, bytes.length).set(bytes)
+          // Meter only queued uplink so a full slot pool cannot look like "listening".
+          options.onInputLevelChanged?.(level(bytes))
           io.worker.postMessage({ id: 'sendAudio', slot, offset: slot * slotBytes, size: bytes.length, channels: 1 })
         },
         (error) => io.failed({ string: String(error) }),

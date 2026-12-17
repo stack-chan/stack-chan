@@ -43,9 +43,9 @@ function startWorker(io, { specifier, configuration, instructions, functions, vo
     },
     stack: 1024,
     nativeStack: 40 * 1024,
-    // Keep below native capture (~15) but above Piu/UI so Gemini PCM decode
-    // does not starve behind face/touch work on the main task.
-    priority: 11,
+    // Keep below native capture (~15) but above the Live UI main task (~9) so
+    // mic uplink and PCM decode are not starved while the screen stays alive.
+    priority: 12,
   })
   io.worker = {
     terminate: () => worker.terminate(),

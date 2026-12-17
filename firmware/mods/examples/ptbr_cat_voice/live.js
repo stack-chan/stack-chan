@@ -426,6 +426,13 @@ export function openLiveMode(context, settings) {
     } finally {
       closing = null
       releasePerformance()
+      // Realtime UI lease can leave Piu's screen timer stopped; kick it so the
+      // drawer/face respond again without requiring a reboot.
+      try {
+        globalThis.screen?.start?.(16)
+      } catch {
+        // Optional; the host scheduler may already be running.
+      }
     }
   }
 

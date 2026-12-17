@@ -107,24 +107,27 @@ test('session scheduler returns the latest screen request to the normal timer at
   assert.equal(f.normal.at(-1), 9)
 })
 
-test('release from an idle callback leaves no pending timer or revived stopped screen', () => {
-  const f = fixture(
-    () => {
-      f.screen.stop()
-      release()
-    },
-    { tracked: true },
-  )
+test('Piu stop during an acquired session keeps the coalesced timer for touch/UI', () => {
+  const f = fixture(undefined, { tracked: true })
   f.screen.start(7)
   const release = f.acquire()
-  f.fire()
-  assert.deepEqual(f.normal, [7, undefined])
-  assert.equal(f.hasTimer(), false)
-  const secondRelease = f.acquire()
-  f.screen.start(40)
-  release()
   assert.equal(f.hasTimer(), true)
-  secondRelease()
+  f.screen.stop()
+  assert.equal(f.hasTimer(), true, 'realtime ownership must not freeze the panel')
+  assert.deepEqual(f.normal, [7, undefined])
+  release()
+  assert.deepEqual(f.normal, [7, undefined, 7])
+  assert.equal(f.hasTimer(), false)
+})
+
+test('a later acquire still restores the latest Piu cadence on release', () => {
+  const f = fixture(undefined, { tracked: true })
+  f.screen.start(7)
+  const first = f.acquire()
+  first()
+  const second = f.acquire()
+  f.screen.start(40)
+  second()
   assert.equal(f.normal.at(-1), 40)
 })
 

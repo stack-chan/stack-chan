@@ -6,9 +6,11 @@ let acquireScreen
 
 export default Object.freeze({
   prepare() {
+    // main() may call prepare before splash creates `screen`; retry on acquire.
     if (globalThis.screen && !acquireScreen) acquireScreen = trackScreenSchedule(globalThis.screen, Timer)
   },
   acquire() {
+    if (!acquireScreen && globalThis.screen) acquireScreen = trackScreenSchedule(globalThis.screen, Timer)
     if (!acquireScreen) return
     const releaseScreen = acquireScreen()
     let previousPriority

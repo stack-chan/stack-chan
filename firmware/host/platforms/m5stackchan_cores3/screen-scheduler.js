@@ -63,8 +63,13 @@ export function trackScreenSchedule(screen, Timer, minimumIntervalMs = 16) {
       requested = interval
     },
     function stop() {
-      if (coalesced) coalesced.stop()
-      else normalStop.call(screen)
+      if (coalesced) {
+        // Keep the coalesced idle timer alive while a realtime session owns the
+        // screen. Honoring Piu's stop here freezes touch/drawer on CoreS3 until
+        // reboot; release() still restores the SDK timer afterward.
+        return
+      }
+      normalStop.call(screen)
       scheduledContext = undefined
     },
   )

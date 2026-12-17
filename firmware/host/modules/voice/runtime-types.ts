@@ -3,6 +3,7 @@ import type {
   AudioLevel,
   AudioRequirements,
   AudioRuntime,
+  BufferedPcmWriter,
   DuplexLease,
   MediaBudget,
   Microphone,
@@ -28,6 +29,7 @@ export type PairedAudioRuntime = AudioRuntime & { microphone: Microphone; speake
 export type CreateAudioRuntime = (options: RuntimeOptions) => PairedAudioRuntime
 
 export interface PcmOutput {
+  readonly bufferedWriter?: BufferedPcmWriter
   write(bytes: Uint8Array, onAccepted?: (size: number) => void): void | Promise<void>
   readonly frames: number
   setVolume(gain: number): void
@@ -36,5 +38,6 @@ export interface PcmOutput {
 }
 export interface PcmOutputModule {
   readonly minimumOutputBytes: number
+  openBufferedOutput?(sampleRate: number, volume: number, limit: number): PcmOutput
   openOutput(sampleRate: number, volume: number, limit: number, onLevel?: (value: number) => void): PcmOutput
 }

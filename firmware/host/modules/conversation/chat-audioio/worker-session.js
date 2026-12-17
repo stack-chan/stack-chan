@@ -18,6 +18,10 @@ export function startWorkerSession(self, Model, configuration) {
     }
   }
   class WorkerModel extends Model {
+    onBase64(offset, size) {
+      trace(`[ws] t=${Date.now()} rxAudio offset=${offset} size=${size}\n`)
+      super.onBase64(offset, size)
+    }
     get ws() {
       return socket
     }

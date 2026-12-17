@@ -123,6 +123,7 @@ export function createBorrowedChatIO(io, options, states, level) {
         return io.failed({ string: 'Invalid audio range' })
       packets.push({ offset, size })
       queued += size
+      trace(`[io] rxAudio size=${size} queued=${queued} packets=${packets.length}\n`)
       schedule()
     },
     speak() {
@@ -237,6 +238,7 @@ export function createBorrowedChatIO(io, options, states, level) {
             queued -= size
             Atomics.store(io.barrier, 0, offset)
             Atomics.notify(io.barrier, 0)
+            trace(`[io] accepted size=${size} queued=${queued} remaining=${remaining}\n`)
           }
           while (remaining && active === item && !io.voiceClosed) {
             const contiguous = Math.min(remaining, io.outputBuffer.byteLength - offset)

@@ -48,9 +48,9 @@ class TapOverlayBehavior extends Behavior {
     if (this.touch !== id) return
     this.touch = undefined
     const tapped = !this.moved && content.hit(x, y)
+    if (tapped && this.onTap?.()) return
     // Keep the host's tap-to-reveal AppBar behavior working.
     content.bubble('onFaceTouch')
-    if (tapped) this.onTap?.()
   }
 
   onTouchCancelled(_content, id) {
@@ -142,7 +142,9 @@ export function openLiveMode(context, settings) {
     if (tapOverlay || disposed) return
     try {
       tapOverlay = createTapOverlay(() => {
+        if (disposed || !active || !responding || restarting) return false
         void interruptReply()
+        return true
       })
       context.ui.addEffect(tapOverlay, 'ptbr-voice-touch')
     } catch {

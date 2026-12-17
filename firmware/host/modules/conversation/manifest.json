@@ -32,6 +32,10 @@
       "modules": {
         "~": "./StackChanChatAudioIO",
         "StackChanChatAudioIO": "./chat-audioio/worker-stack"
+      },
+      "esp32Config": {
+        "CONFIG_LWIP_TCP_SND_BUF_DEFAULT": "32768",
+        "CONFIG_LWIP_TCP_WND_DEFAULT": "32768"
       }
     },
     "esp32/m5stackchan_cores3": {

@@ -29,7 +29,8 @@
         "stackchan/voice": "./index",
         "stackchan/voice/available-conversations": "./available-conversations",
         "stackchan/voice/cores3-pcm-output": "./cores3-pcm-output",
-        "stackchan/voice/pcm-magnitude": "./pcm-magnitude"
+        "stackchan/voice/pcm-magnitude": "./pcm-magnitude",
+        "*": ["./pcm-magnitude.c"]
       }
     },
     "esp32/m5stackchan_cores3": {

@@ -41,7 +41,10 @@ export function createBorrowedChatIO(io, options, states, level) {
     inputSampleRate: media.input.format.sampleRate,
     outputSampleRate: media.output.format.sampleRate,
     releaseInputSlot(slot) {
-      if (Number.isInteger(slot) && slot >= 0 && slot < slots) available.add(slot)
+      if (Number.isInteger(slot) && slot >= 0 && slot < slots) {
+        available.add(slot)
+        trace(`[io] slot ${slot} released avail=${available.size}\n`)
+      }
     },
     ensureInput() {
       if (subscription || io.voiceClosed) return
@@ -209,6 +212,7 @@ export function createBorrowedChatIO(io, options, states, level) {
   }
   function state(value) {
     if (io.voiceClosed) return
+    trace(`[io] state=${value}\n`)
     io.state = value
     options.onStateChanged(value)
   }

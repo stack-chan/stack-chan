@@ -186,18 +186,21 @@ async function main() {
     trace(`[main] network ready: ${networkReady.status}\n`)
     let unsubscribeShortcut: (() => void) | undefined
     let otaService: { close?: () => void } | undefined
+    phase = 'context'
+    const preferences = loadPreferenceConfig()
     if (networkReady.status === 'connected' && Modules.has('start-ota')) {
       try {
         const { startHostOtaService } = Modules.importNow('start-ota') as {
-          startHostOtaService: () => { close?: () => void } | undefined
+          startHostOtaService: (options?: { key?: unknown; port?: unknown }) => { close?: () => void } | undefined
         }
-        otaService = startHostOtaService()
+        otaService = startHostOtaService({
+          key: preferences.update?.key,
+          port: preferences.update?.port,
+        })
       } catch (error) {
         trace(`[ota] unavailable: ${startupErrorClass(error)}\n`)
       }
     }
-    phase = 'context'
-    const preferences = loadPreferenceConfig()
     const ownedDock = dockRuntime
     context = createStackchanContext(preferences, {
       connectivity: bootServices.connectivity,

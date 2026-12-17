@@ -1,8 +1,8 @@
-import OTA from 'embedded:update'
-import System from 'embedded:system'
 import flash from 'embedded:storage/flash'
-import Timer from 'timer'
+import System from 'embedded:system'
+import OTA from 'embedded:update'
 import { extractOtaKey, keysMatch } from 'ota-auth'
+import Timer from 'timer'
 
 export { extractOtaKey, keysMatch } from 'ota-auth'
 

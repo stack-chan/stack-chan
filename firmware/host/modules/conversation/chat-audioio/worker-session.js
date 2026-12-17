@@ -5,14 +5,19 @@ export function startWorkerSession(self, Model, configuration) {
     written = 0,
     socket,
     parser,
-    stopped = false
+    stopped = false,
+    wsWrites = 0,
+    sends = 0
   function fail(message) {
     if (!stopped) self.postMessage({ id: 'failed', string: message })
     stopped = true
   }
   function release() {
-    while (pending.length && pending[0].through <= written)
-      self.postMessage({ id: 'audioConsumed', slot: pending.shift().slot })
+    while (pending.length && pending[0].through <= written) {
+      const slot = pending.shift().slot
+      if (sends <= 40) trace(`[ws] audioConsumed slot=${slot} written=${written} requested=${requested}\n`)
+      self.postMessage({ id: 'audioConsumed', slot })
+    }
   }
   class WorkerModel extends Model {
     get ws() {
@@ -25,6 +30,7 @@ export function startWorkerSession(self, Model, configuration) {
         write(data, options) {
           const credit = value.write(data, options)
           written += data.byteLength
+          if (wsWrites++ < 30) trace(`[ws] socket write bytes=${data.byteLength} written=${written} credit=${credit}\n`)
           release()
           return credit
         },
@@ -33,6 +39,7 @@ export function startWorkerSession(self, Model, configuration) {
     write(data, options) {
       if (stopped) return
       if (requested - written + data.byteLength > 65536) return fail('Chat network queue exceeded 64 KiB')
+      if (sends <= 40) trace(`[ws] write bytes=${data.byteLength} requested=${requested} written=${written}\n`)
       requested += data.byteLength
       super.write(data, options)
     }
@@ -83,6 +90,8 @@ export function startWorkerSession(self, Model, configuration) {
       // borrowed until the actual socket has accepted every byte for this packet.
       if (message.id === 'sendAudio') {
         pending.push({ through: requested, slot: message.slot })
+        if (sends++ < 40)
+          trace(`[ws] sendAudio slot=${message.slot} size=${message.size} requested=${requested} written=${written}\n`)
         release()
       }
     } catch (error) {

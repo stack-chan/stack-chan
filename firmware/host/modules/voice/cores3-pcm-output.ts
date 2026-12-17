@@ -8,8 +8,11 @@ import type { PcmOutput } from './runtime-types.js'
 const dmaBlockBytes = 2048
 export const minimumOutputBytes = dmaBlockBytes * 5
 
-/** Hold this much PCM before starting I2S so Wi‑Fi jitter does not underrun the DMA ring. */
-export const playbackPrefillMs = 240
+/** Prefer this much PCM before starting I2S so Wi‑Fi jitter does not underrun the DMA ring. */
+export const playbackPrefillMs = 180
+
+/** Start anyway after this delay so a slow first packet cannot mute half-duplex Live. */
+export const playbackPrefillDeadlineMs = 60
 
 /** Fail a stalled DMA credit wait so Chat half-duplex can leave LISTENING/WAITING. */
 export const hardwareWaitTimeoutMs = 2000
@@ -37,7 +40,24 @@ export function openOutput(
   const prefillTarget = playbackPrefillBytes(sampleRate)
   const pending: { bytes: Uint8Array; onAccepted?: (size: number) => void }[] = []
   let pendingBytes = 0
+  let prefillDeadline: ReturnType<typeof Timer.set> | undefined
   let change: ReturnType<typeof deferred<void>> | undefined
+  const clearPrefillDeadline = () => {
+    if (prefillDeadline === undefined) return
+    try {
+      Timer.clear(prefillDeadline)
+    } catch {
+      // Timer may already have fired.
+    }
+    prefillDeadline = undefined
+  }
+  const armPrefillDeadline = () => {
+    if (started || prefillDeadline !== undefined) return
+    prefillDeadline = Timer.set(() => {
+      prefillDeadline = undefined
+      if (!closed && !started && pendingBytes) void pump(true)
+    }, playbackPrefillDeadlineMs)
+  }
   const signal = () => {
     change?.resolve()
     change = undefined
@@ -153,6 +173,7 @@ export function openOutput(
     try {
       if (!started) {
         if (!force && pendingBytes < prefillTarget) return
+        clearPrefillDeadline()
         started = true
         audio.start()
         // First onWritable arrives after start; wait if the driver has not credited yet.
@@ -183,6 +204,7 @@ export function openOutput(
       // deadlocks and Gemini Live never reaches the start threshold (mute).
       const copy = new Uint8Array(bytes)
       pendingBytes += bytes.length
+      armPrefillDeadline()
       if (pendingBytes >= prefillTarget) {
         pending.push({ bytes: copy, onAccepted })
         return pump()
@@ -237,6 +259,7 @@ export function openOutput(
     close() {
       if (closed) return
       closed = true
+      clearPrefillDeadline()
       pending.length = 0
       pendingBytes = 0
       levels.length = 0

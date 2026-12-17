@@ -264,10 +264,8 @@ export function openLiveMode(context, settings) {
         pokeResponseWatchdog()
       }
     } else if (event.type === 'turn.started') {
-      if (!responding) {
-        responding = true
-        updateInputIndicator()
-      }
+      // Do not hide the mic on turn.started alone — Gemini can signal a turn
+      // before any PCM arrives; waiting for output.level keeps the indicator honest.
       pokeResponseWatchdog()
     } else if (event.type === 'input.level') {
       if (!active || muted || responding) return

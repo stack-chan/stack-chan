@@ -123,12 +123,25 @@ export async function checkBorrowedAudio() {
   }
   io.ensureInput()
   io.connected()
-  for (let i = 0; i < 4; i++) await source.push(Uint8Array.of(i, 0))
-  const held = new Uint8Array(io.inputBuffer, sent[0].offset, 2)
-  io.releaseInputSlot(sent[3].slot)
+  // Fill every microphone slot. A later push must be dropped until one slot
+  // is acknowledged, and that push must reuse the acknowledged slot only.
+  let pushes = 0
+  while (sent.length === pushes && pushes < 64) {
+    await source.push(Uint8Array.of(pushes & 255, 0))
+    pushes++
+  }
+  const queued = sent.filter((message) => message.id === 'sendAudio')
+  assert(
+    queued.length > 0 && queued.length < pushes,
+    'A full microphone pool drops audio instead of borrowing another slot',
+  )
+  const held = new Uint8Array(io.inputBuffer, queued[0].offset, 2)
+  const released = queued[queued.length - 1]
+  io.releaseInputSlot(released.slot)
   await source.push(Uint8Array.of(99, 0))
   equal(held[0], 0, 'Older slot stays borrowed until its own acknowledgment')
-  equal(sent[4].slot, sent[3].slot, 'Only acknowledged microphone slot is reused')
+  const again = sent.filter((message) => message.id === 'sendAudio')
+  equal(again[again.length - 1].slot, released.slot, 'Only acknowledged microphone slot is reused')
   io.listen()
   const ring = new Uint8Array(io.outputBuffer)
   ring.set([1, 2], ring.length - 2)

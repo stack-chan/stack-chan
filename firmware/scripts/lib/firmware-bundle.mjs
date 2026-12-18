@@ -66,6 +66,7 @@ export const firmwareBundleTargets = [
     bundleId: 'com.m5stack.stopwatch',
     platform: 'esp32:./host/platforms/m5stack_stopwatch',
     outputPlatform: 'm5stack_stopwatch',
+    idfDependencyPlatform: 'm5stack_stopwatch',
     manifestPath: path.join(appDirectory, 'manifest_m5stack_stopwatch.json'),
     sdkconfigSource: ['build', 'devices', 'esp32', 'targets', 'm5stopwatch', 'sdkconfig'],
     partitionSource: ['build', 'devices', 'esp32', 'targets', 'm5stopwatch', 'sdkconfig', 'partitions.csv'],

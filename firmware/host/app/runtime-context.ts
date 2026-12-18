@@ -26,6 +26,7 @@ import {
   createScopedContext,
   createTorqueHolds,
   errorMessage,
+  scopeSpeechTTS,
 } from 'context-scope'
 import type { Emotion, FaceEyeKey, FaceThemeKey } from 'face-state'
 import { LocalPeerError, type LocalPeerSession } from 'local-peer-types'
@@ -43,7 +44,7 @@ import { StackchanRuntimeUI } from 'runtime-ui'
 import type { createRuntimeScene } from 'scene-runtime'
 import { type ScreenChangeListener, ScreenKind } from 'screen-coordinator'
 import type { SceneFactory } from 'stackchan/scene'
-import type { Conversation, InputItem, Microphone, Speaker } from 'stackchan/voice/contracts'
+import type { Conversation, InputItem, Microphone, Speaker, TTS } from 'stackchan/voice/contracts'
 import type { LiveOptions, TranscriptDecisionTrigger } from 'stackchan/voice/live-options'
 import { createPcmSink, createPcmSource } from 'stackchan/voice/media'
 import { createVoiceScope, deferred } from 'stackchan/voice/scope'
@@ -997,6 +998,22 @@ export class StackchanRuntimeContext implements StackchanContext {
       }, 'conversation-failed')
     }
     const capability: ConversationCapability = {
+      GeminiSpeechTTS: {
+        create: (options) => {
+          if (this.#closed) return contextClosed()
+          const module = 'stackchan/voice/gemini-worker-tts'
+          if (!Modules.has(module)) return err({ code: 'unsupported', message: 'Gemini speech is unavailable' })
+          return attempt(() => {
+            const { apiKey, model, instructions } = options
+            if (typeof apiKey !== 'string' || !apiKey.trim()) throw new TypeError('Gemini API key is required')
+            const { GeminiSpeechTTS } = Modules.importNow(module, true) as {
+              GeminiSpeechTTS: { create(config: typeof options): TTS }
+            }
+            const tts = GeminiSpeechTTS.create({ apiKey: apiKey.trim(), model, instructions })
+            return scopeSpeechTTS(tts, this.#lifecycleCapability)
+          }, 'conversation-failed')
+        },
+      },
       PushToTalk: {
         create: () =>
           this.#closed ? contextClosed() : attempt(() => voice().PushToTalk.create(), 'conversation-failed'),

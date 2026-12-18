@@ -93,7 +93,7 @@ if (
 
 if (
   !dryRun &&
-  ['m5stackchan_cores3', 'stackchan_rt'].includes(deviceName) &&
+  ['m5stackchan_cores3', 'stackchan_rt', 'm5stack_stopwatch'].includes(deviceName) &&
   command !== 'mod' &&
   command !== 'mod:build'
 ) {

@@ -2,10 +2,13 @@
   "include": [
     "../platforms/m5stack_stopwatch/manifest.audio.json",
     "./manifest.json",
+    "../modules/voice/gemini-worker-manifest.json",
     "../modules/ui/components/face/guruguru/manifest.stopwatch.json"
   ],
   "config": {
     "enablePowerButton": false,
-    "ui": { "type": "guruguru" }
+    "ui": {
+      "type": "guruguru"
+    }
   }
 }

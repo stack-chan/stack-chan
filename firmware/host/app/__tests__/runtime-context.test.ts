@@ -599,6 +599,56 @@ for (const name of ['CascadedConversation', 'LiveConversation']) {
   })
 }
 
+test('a scoped MOD can pass host Gemini speech directly to CascadedConversation', async () => {
+  const root = createContext()
+  const scope = root.createScopedContext()
+  const { GeminiSpeechTTS, CascadedConversation } = scope.conversation
+  assert.ok(GeminiSpeechTTS)
+  resetModules({})
+  expectError(GeminiSpeechTTS.create({ apiKey: 'test' }), 'unsupported')
+  const signals: Array<{ aborted: boolean }> = []
+  const tts = {
+    capabilities: { input: 'segmented', output: 'streaming', playback: 'buffered' },
+    async open({ signal }) {
+      signals.push(signal)
+      return { async close() {} }
+    },
+  }
+  resetModules({
+    'stackchan/voice/gemini-worker-tts': { GeminiSpeechTTS: { create: () => tts } },
+    'stackchan/voice': { CascadedConversation: { create: (provider) => provider } },
+    'mod-conversation': {
+      async openModConversation({ conversation }) {
+        return { ok: true, value: { ...conversation, async close() {} } }
+      },
+    },
+  })
+  expectError(GeminiSpeechTTS.create({ apiKey: ' ' }), 'conversation-failed')
+  const speech = GeminiSpeechTTS.create({ apiKey: 'test' })
+  assert.ok(speech.ok)
+  const prepared = CascadedConversation.create({ provider: { tts: speech.value } })
+  assert.ok(prepared.ok)
+  const started = await prepared.value.start()
+  assert.ok(started.ok)
+  assert.equal(started.value.tts, speech.value)
+  assert.equal(speech.value.capabilities, tts.capabilities)
+  const options = {
+    signal: root.lifecycle.signal,
+    format: { encoding: 'pcm_s16le' as const, sampleRate: 24000, channels: 1 as const },
+    voice: 'Leda',
+  }
+  const open = await speech.value.open(options)
+  assert.equal(signals[0].aborted, false)
+  await scope.lifecycle.close()
+  assert.equal(signals[0].aborted, true)
+  assert.equal(root.lifecycle.signal.aborted, false)
+  await open.close()
+  await assert.rejects(speech.value.open(options), { code: 'cancelled' })
+  assert.equal(signals.length, 1)
+  expectError(GeminiSpeechTTS.create({ apiKey: 'test' }), 'context-closed')
+  await root.lifecycle.close()
+})
+
 test('CascadedConversation.create preserves callable STT adapters', async () => {
   captureConversation()
   const stt = Object.assign(() => {}, { open() {} })

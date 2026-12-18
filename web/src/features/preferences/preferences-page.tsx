@@ -222,6 +222,32 @@ export function PreferencesPage() {
               })}
             </>
           )}
+          {preferences.connected &&
+            preferences.credentials.size > 0 &&
+            section(
+              'Muse',
+              <>
+                {preferences.credentials.has('muse_sdk.sdk_token') &&
+                  inputField({
+                    name: 'muse_sdk.sdk_token',
+                    label: 'Muse SDKトークン',
+                    type: 'password',
+                    autoComplete: 'new-password',
+                    pattern: 'mgst_[A-Za-z0-9_\\-]{42}[AEIMQUYcgkosw048]',
+                    placeholder: 'mgst_…',
+                  })}
+                {preferences.credentials.has('ai.geminiToken') &&
+                  inputField({
+                    name: 'ai.geminiToken',
+                    label: 'Gemini APIキー',
+                    type: 'password',
+                    autoComplete: 'new-password',
+                  })}
+                <p className="text-xs leading-5 text-muted-foreground sm:col-span-2">
+                  {t('登録済みのキーは表示されません。空欄のまま保存すると現在の設定を維持します。')}
+                </p>
+              </>
+            )}
           {section(
             'AI',
             <>

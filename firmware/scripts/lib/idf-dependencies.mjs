@@ -10,6 +10,7 @@ import {
 } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { prepareGitDependency } from './git-dependency.mjs'
 import { webRtcComponents } from './webrtc-solution.mjs'
 
 const dependenciesByPlatform = {
@@ -27,7 +28,7 @@ const dependenciesByPlatform = {
 
 /**
  * Seeds a generated ESP32 IDF manifest before Moddable adds dependencies.
- * @param {{outputDirectory: string, platformName: string, applicationName: string, mode: string}} options - Build output configuration.
+ * @param {{outputDirectory: string, platformName: string, applicationName: string, mode: string, museSdkDirectory?: string}} options - Build output configuration.
  * @returns {string} Path to the prepared IDF component manifest.
  */
 export function prepareCoreS3IdfDependencies({
@@ -37,6 +38,7 @@ export function prepareCoreS3IdfDependencies({
   mode,
   realtime = false,
   solutionDirectory,
+  museSdkDirectory,
 }) {
   if (!outputDirectory) throw new Error('Build output directory is required')
   const baseDependencies = dependenciesByPlatform[platformName]
@@ -78,6 +80,45 @@ export function prepareCoreS3IdfDependencies({
     linkComponent(source, path.join(components, 'stackchan_gemini'))
   }
 
+  if (museSdkDirectory) {
+    const museManifest = JSON.parse(
+      readFileSync(new URL('../../host/modules/muse-gadget/host.manifest.json', import.meta.url)),
+    )
+    const dependencies = museManifest.platforms[`esp32/${platformName}`]?.dependency
+    if (!dependencies) throw new Error(`Muse is not supported on ${platformName}`)
+    for (const { name, version } of dependencies) {
+      const dependency = `  espressif/${name}: '${version}'`
+      const existing = new RegExp(`^ {2}espressif/${name}:.*$`, 'm')
+      if (existing.test(manifest)) manifest = manifest.replace(existing, dependency)
+      else manifest = `${manifest.trimEnd()}\n${dependency}\n`
+    }
+
+    const componentDirectory = path.join(mainDirectory, '..', 'components')
+    mkdirSync(componentDirectory, { recursive: true })
+    // Switching back to an older cache must invalidate Ninja and the XS makefile
+    // even when all the selected source files predate the current objects.
+    const sdk = realpathSync(path.join(museSdkDirectory, 'esp32')).replaceAll('\\', '/')
+    const cmake = path.join(mainDirectory, '..', 'muse-sdk.cmake')
+    const sdkPath = `set(MUSE_SDK [=[${sdk}]=])\n`
+    if (needsUpdate(cmake, sdkPath)) writeFileSync(cmake, sdkPath)
+    // mcconfig compiles XS bindings outside IDF with TMP_DIR on the include path.
+    const tmpDirectory = path.resolve(mainDirectory, '../..')
+    const header = path.join(tmpDirectory, 'link_pairing.h')
+    const include = `#include "${sdk}/main/link_pairing.h"\n`
+    // SDK 10.5.0 emits .d files but its XS makefile doesn't read them.
+    if (needsUpdate(header, include)) {
+      const object = path.join(tmpDirectory, 'pairing-native.c.o')
+      if (existsSync(object)) unlinkSync(object)
+      writeFileSync(header, include)
+    }
+    for (const component of ['noise', 'pairing']) {
+      const source = fileURLToPath(
+        new URL(`../../host/modules/muse-gadget/native/${component}_component`, import.meta.url),
+      )
+      linkComponent(source, path.join(componentDirectory, `stackchan_muse_${component}`))
+    }
+  }
+
   if (realtime) {
     if (!['m5stack_cores3', 'm5stackchan_cores3'].includes(platformName) || !solutionDirectory)
       throw new Error('RealtimeConversation requires CoreS3 and ESP_WEBRTC_SOLUTION')
@@ -105,6 +146,11 @@ export function prepareCoreS3IdfDependencies({
   return manifestPath
 }
 
+function needsUpdate(filename, contents) {
+  if (lstatSync(filename, { throwIfNoEntry: false })?.isSymbolicLink()) unlinkSync(filename)
+  return !existsSync(filename) || readFileSync(filename, 'utf8') !== contents
+}
+
 function linkComponent(source, destination) {
   const current = lstatSync(destination, { throwIfNoEntry: false })
   if (current) {
@@ -113,4 +159,13 @@ function linkComponent(source, destination) {
     unlinkSync(destination)
   }
   symlinkSync(source, destination, 'dir')
+}
+
+export function prepareMuseSdk(outputDirectory) {
+  return prepareGitDependency(
+    path.join(outputDirectory, 'dependencies', 'muse-gadget-sdk'),
+    'https://github.com/facebookincubator/muse-gadget-sdk.git',
+    'c9354b7a765cfb7dd3c4f1945a9ca838d871630c',
+    fileURLToPath(new URL('../../patches/muse-pairing-diagnostics.patch', import.meta.url)),
+  )
 }

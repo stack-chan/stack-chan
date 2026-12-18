@@ -8,7 +8,7 @@ import {
   moddableOutputArguments,
 } from './build-output.mjs'
 import { validateCoreS3AudioBindings } from './core-s3-audio-bindings.mjs'
-import { prepareCoreS3IdfDependencies } from './idf-dependencies.mjs'
+import { prepareCoreS3IdfDependencies, prepareMuseSdk } from './idf-dependencies.mjs'
 import { coreS3SdkconfigSourceDirectory, prepareVersionSdkconfig } from './moddable-version.mjs'
 import { prepareWebRtcSolution } from './webrtc-solution.mjs'
 
@@ -138,6 +138,7 @@ export function buildFirmwareBundleTarget(
     prepareCoreS3IdfDependencies({
       outputDirectory,
       platformName: target.idfDependencyPlatform,
+      museSdkDirectory: target.name === 'm5stack_stopwatch' ? prepareMuseSdk(outputDirectory) : undefined,
       applicationName: hostApplicationName,
       mode: 'release',
       realtime,

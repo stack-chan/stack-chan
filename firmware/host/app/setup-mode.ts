@@ -1,6 +1,7 @@
 import { loadPreferenceConfig } from 'loadPreference'
 import { DOMAIN, PREF_KEYS } from 'consts'
 import { getLocalizationLanguage, normalizeLocale, type SupportedLocale, setLocalizationLanguage } from 'localization'
+import Modules from 'modules'
 import { NetworkConnectionState, type NetworkConnectionState as NetworkState } from 'network-state'
 import type { Container } from 'piu/MC'
 import Preference from 'preference'
@@ -57,6 +58,12 @@ export function startSetupMode(application: SettingsApplication): Promise<SetupM
     preferences.time.timezone = applySystemTimezone(preferences.time.timezone)
     preferences.tts.volume = canonicalizeVolume(preferences.tts.volume)
     const status = createInitialSettingsStatus(preferences)
+    const keys: [string, string, StringConstructor | NumberConstructor][] = [...PREF_KEYS]
+    const writeOnlyKeys: string[] = []
+    if (Modules.has('stackchan/muse-conversation')) {
+      writeOnlyKeys.push('ai.geminiToken', 'muse_sdk.sdk_token')
+      keys.push([DOMAIN.ai, 'geminiToken', String], ['muse_sdk', 'sdk_token', String])
+    }
     const effectiveValues = Object.fromEntries(
       PREF_KEYS.flatMap(([domain, key]) => {
         const value = preferences[domain]?.[key]
@@ -281,7 +288,8 @@ export function startSetupMode(application: SettingsApplication): Promise<SetupM
         status.ble = SettingsStatusValue.NOT_CONNECTED
         updateCurrentView()
       },
-      keys: PREF_KEYS,
+      keys,
+      writeOnlyKeys,
       effectiveValues,
       readOnlyKeys: preferences.driver.typeLocked === true ? ['driver.type'] : [],
     })

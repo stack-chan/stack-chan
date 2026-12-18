@@ -13,7 +13,7 @@ import {
 } from './lib/build-output.mjs'
 import { aliases, devices, resolveDevice } from './lib/devices.mjs'
 import { validateFirmwareBundleTarget } from './lib/firmware-bundle.mjs'
-import { prepareCoreS3IdfDependencies } from './lib/idf-dependencies.mjs'
+import { prepareCoreS3IdfDependencies, prepareMuseSdk } from './lib/idf-dependencies.mjs'
 import { installModArchive, resolveModArchivePath } from './lib/mod-flash.mjs'
 import { prepareCoreS3VersionSdkconfig, prepareVersionSdkconfig, readModdableVersion } from './lib/moddable-version.mjs'
 import { manifestUsesWebRtc, prepareWebRtcSolution } from './lib/webrtc-solution.mjs'
@@ -104,6 +104,7 @@ if (
       applicationName: hostApplicationName,
       mode: buildMode,
       realtime,
+      museSdkDirectory: deviceName === 'm5stack_stopwatch' ? prepareMuseSdk(buildOutputDirectory) : undefined,
       solutionDirectory,
     })
   } catch (error) {

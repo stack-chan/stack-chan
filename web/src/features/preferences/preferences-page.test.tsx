@@ -18,6 +18,7 @@ describe('PreferencesPage', () => {
       busy: false,
       values: DEFAULT_PREFERENCES,
       readOnly: new Set(),
+      credentials: new Set(['ai.geminiToken', 'muse_sdk.sdk_token']),
       operation: { status: 'idle' },
       connect: vi.fn(async () => {}),
       disconnect: vi.fn(async () => {}),
@@ -32,6 +33,8 @@ describe('PreferencesPage', () => {
       </I18nProvider>
     )
 
+    expect(screen.getByLabelText('Gemini APIキー')).toHaveAttribute('type', 'password')
+    expect(screen.getByLabelText('Muse SDKトークン')).toHaveAttribute('type', 'password')
     const token = screen.getByLabelText('Bearerトークン')
     expect(token).toHaveAttribute('name', 'mcp.token')
     expect(token).toHaveAttribute('type', 'password')

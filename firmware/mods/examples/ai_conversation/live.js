@@ -78,6 +78,11 @@ export function openLiveMode(robot, settings) {
       // A rendering failure must not prevent session cleanup.
     }
   }
+  function renderConversation(standby) {
+    if (disposed) return
+    if (standby) showStatus(session.active?.muted ? 'OpenAI 待機中・ミュート中' : 'OpenAI 待機中・マイク送信中')
+    else showStatus(standby === undefined && coordinator ? '話しかけてください' : messages.connected)
+  }
   const session = new LiveSession({
     createConversation: liveProvider.create,
     createPipeline: (conversation) =>
@@ -98,7 +103,8 @@ export function openLiveMode(robot, settings) {
     openRealtimePerformance: () => robot.conversation.openRealtimePerformance?.(),
     settings,
     reactions: settings.decisionsReactions === true ? createDecisionsReactions(robot, wait) : undefined,
-    onState(state) {
+    onStandbyChanged: renderConversation,
+    onState(state, standby) {
       const active = ['connecting', 'connected', 'closing'].includes(state)
       liveConnected = state === 'connected'
       if (!liveConnected) {
@@ -119,7 +125,8 @@ export function openLiveMode(robot, settings) {
         if (disposed) return
         drawer.setDrawerButtonState(SESSION, active)
         drawer.setDrawerButtonState(MUTE, false)
-        showStatus(coordinator && state === 'connected' ? '話しかけてください' : messages[state])
+        if (liveConnected) renderConversation(standby)
+        else showStatus(messages[state])
       } catch {
         // Display failures must not prevent native audio/radio cleanup.
       }
@@ -221,10 +228,13 @@ export function openLiveMode(robot, settings) {
       }
       if (changingMute) return
       changingMute = true
-      const muted = !session.active?.muted
+      const entry = session.active
+      const muted = !entry?.muted
       void session.setMicrophoneMuted(muted).then((value) => {
         changingMute = false
-        if (!disposed) drawer.setDrawerButtonState(MUTE, value)
+        if (disposed || session.active !== entry || entry?.cancelled) return
+        drawer.setDrawerButtonState(MUTE, value)
+        if (entry?.connected && entry.standby) renderConversation(true)
       })
     },
   })

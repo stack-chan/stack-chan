@@ -92,6 +92,11 @@ function installBareSpecifierPackages(): void {
     'setup-mode',
     resolve(appRoot, 'default-behavior/__tests__/startup-choice/setup-mode-stub.js'),
   )
+  writeAliasPackage(
+    hostRoot,
+    'wasm-scene-studio',
+    resolve(appRoot, 'default-behavior/__tests__/startup-choice/scene-studio-stub.js'),
+  )
 }
 
 test('startup choice automatically boots after the configured delay', async () => {
@@ -226,6 +231,24 @@ test('wasm onLaunch shows the startup splash and resolves after the visible dela
 
   assert.equal(await result, true)
   assert.deepEqual(setupMode.startedSetupModeApplications(), [])
+})
+
+test('wasm onLaunch boots a Scene Studio session without the startup splash or timer', async () => {
+  installBareSpecifierPackages()
+  const [{ onLaunch }, startupSplash, { setSceneStudio }] = await Promise.all([
+    import('app-default-behavior/wasm/on-launch') as Promise<WasmOnLaunchModule>,
+    import('startup-splash') as Promise<StartupSplashStub>,
+    import('wasm-scene-studio'),
+  ])
+  startupSplash.resetStartupSplashCalls()
+  setSceneStudio(true)
+  try {
+    const result = onLaunch()
+    assert.equal(startupSplash.startupSplashCallCount(), 0)
+    assert.equal(await result, true)
+  } finally {
+    setSceneStudio(false)
+  }
 })
 
 test('wasm onLaunch boots after setup is explicitly finished', async () => {

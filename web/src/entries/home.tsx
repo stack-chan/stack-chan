@@ -1,4 +1,4 @@
-import { ArrowRight, Blocks, Box, Cpu, ScanFace, SlidersHorizontal, Smile, Store, type LucideIcon } from 'lucide-react'
+import { ArrowRight, Blocks, Box, Clapperboard, Cpu, ScanFace, SlidersHorizontal, Smile, Store, type LucideIcon } from 'lucide-react'
 import { useEffect } from 'react'
 
 import { AppShell } from '@/app/app-shell'
@@ -52,6 +52,12 @@ const tools: Tool[] = [
     label: 'ブロックエディタ',
     description: 'MODを作成してインストールする',
     icon: Blocks,
+  },
+  {
+    href: 'scene-studio/',
+    label: 'Scene Studio',
+    description: '表情や手のポーズをタイムラインで編集する',
+    icon: Clapperboard,
   },
   {
     href: 'face-editor/',

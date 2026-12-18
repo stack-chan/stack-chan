@@ -91,6 +91,7 @@ const usbConversationRequirements = [CAPABILITIES.USB_AUDIO, CAPABILITIES.REMOTE
 
 export const BLOCK_CAPABILITIES = Object.freeze({
   stackchan_play_scene: [CAPABILITIES.SCENE],
+  stackchan_play_named_scene: [CAPABILITIES.SCENE],
   stackchan_play_audio: [CAPABILITIES.MEDIA, CAPABILITIES.NETWORK],
   stackchan_play_radio: [CAPABILITIES.MEDIA, CAPABILITIES.NETWORK],
   stackchan_stop_audio: [CAPABILITIES.MEDIA],

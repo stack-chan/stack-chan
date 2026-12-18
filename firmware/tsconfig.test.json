@@ -261,6 +261,9 @@
       "app-default-behavior/wasm/on-launch": [
         "./host/app/default-behavior/wasm/on-launch.ts"
       ],
+      "wasm-scene-studio": [
+        "./host/app/default-behavior/__tests__/startup-choice/scene-studio-stub.ts"
+      ],
       "app-default-behavior/features/emotion-control": [
         "./host/app/default-behavior/features/emotion-control.ts"
       ],

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
 import {
+  applyWasmDriverTrace,
   clientPointFromTouch,
   createHostAudioInBridge,
   createHostAudioOutBridge,
@@ -93,6 +94,23 @@ describe('Host.Driver bridge', () => {
 
     assert.deepEqual(bridge.getRotation(), { y: 0.2, p: -0.1, r: 0.03 })
     assert.deepEqual(events, [{ rotation: { y: 0.2, p: -0.1, r: 0.03 }, time: 0.5 }, { torque: false }])
+  })
+
+  it('forwards coalesced WASM driver commands in firmware order', () => {
+    const events = []
+    applyWasmDriverTrace(
+      '[scene-studio] scrub\n' +
+        '[WasmDriver] setTorque torque=0\r\n' +
+        '[WasmDriver] setTorque torque=1[WasmDriver] applyRotation y=0.45 p=-0.1 r=0 time=\n' +
+        '[WasmDriver] applyRotation y=NaN p=0 r=0 time=0.1\n' +
+        '[WasmDriver] setTorque torque=0',
+      {
+        applyRotation: (rotation) => events.push(rotation),
+        setTorque: (enabled) => events.push(enabled),
+      }
+    )
+
+    assert.deepEqual(events, [false, true, { y: 0.45, p: -0.1, r: 0 }, false])
   })
 })
 

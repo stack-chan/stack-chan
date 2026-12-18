@@ -12,6 +12,7 @@ const pages = [
   'editor/index.html',
   'editor/tutorial.html',
   'face-editor/index.html',
+  'scene-studio/index.html',
 ]
 
 await access(new URL('./assets/stackchan-icon.png', import.meta.url))

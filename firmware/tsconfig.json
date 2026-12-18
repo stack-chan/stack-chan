@@ -68,6 +68,8 @@
       ],
       "stackchan/scene": ["./host/modules/scene/scene.ts"],
       "scene-runtime": ["./host/modules/scene/scene-runtime.ts"],
+      "wasm-scene-studio": ["./host/platforms/wasm/scene-studio-bridge.ts"],
+      "wasm-scene-studio-scrub": ["./host/platforms/wasm/scene-studio-scrub.ts"],
       "effects/emoticon-keys": ["./host/modules/ui/components/effects/emoticon-keys.ts"],
       "capabilities": [
         "./host/app/capabilities"

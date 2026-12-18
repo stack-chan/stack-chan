@@ -4,42 +4,84 @@ import { javascriptGenerator, Order } from 'blockly/javascript'
 import { useEffect, useRef } from 'react'
 
 import { useI18n } from '@/app/i18n-provider'
+import { emitNamedSceneTimelines } from '@/domain/scene/compiler'
+import { timelineFor } from '@/domain/scene/timeline'
 import { type Locale } from '@/lib/i18n/catalogs'
-import { setLocale as setLegacyLocale } from '../../../i18n.mjs'
+import { setLocale as setLegacyLocale, t as legacyT } from '../../../i18n.mjs'
 import { blocklyMessagesFor } from '../../../editor/blockly-locale.mjs'
 import {
   defineStackchanBlocks,
   generateModSource,
   localizedToolbox,
   registerStackchanBlocks,
+  setWorkspaceScenes,
 } from '../../../editor/blocks.mjs'
 import { toolboxForTarget } from '../../../editor/capabilities.mjs'
+import type { NamedScene } from './project-types'
+import { findSceneUses, namedSceneBlock, type SceneUses } from './scene-usage'
 
 export type BlocklyWorkspaceSnapshot = {
   workspace: Record<string, unknown>
   source: string
+  sceneUses?: SceneUses
   generationError?: string
 }
 
 export type BlocklyWorkspaceController = {
-  load: (workspace: Record<string, unknown>) => void
+  load: (workspace: Record<string, unknown>, scenes?: NamedScene[], initial?: boolean) => void
   clear: () => void
   focusBlock: (blockId: string) => void
+  insertSceneBlock: (sceneId: string) => void
   snapshot: () => BlocklyWorkspaceSnapshot
   setTarget: (target: string) => void
+  setScenes: (scenes: NamedScene[]) => void
+}
+
+const noScenes: NamedScene[] = []
+
+function sceneBlockPosition(workspace: Blockly.WorkspaceSvg) {
+  const { left, top } = workspace.getMetricsManager().getViewMetrics(true)
+  let y = Math.ceil((top + 24) / 24) * 24
+  const bounds = workspace
+    .getTopBoundedElements()
+    .map((element) => element.getBoundingRectangle())
+    .sort((a, b) => a.top - b.top)
+  for (const rect of bounds) {
+    if (y + 72 <= rect.top) break
+    if (y < rect.bottom + 24) y = Math.ceil((rect.bottom + 24) / 24) * 24
+  }
+  return { x: Math.ceil((left + 24) / 24) * 24, y }
+}
+
+export function compileWorkspaceScenes(scenes: readonly NamedScene[]): string {
+  const timelines = scenes.map(({ name, draft }) => {
+    try {
+      return timelineFor(draft)
+    } catch (error) {
+      throw new Error(
+        legacyT('シーン「{name}」を生成できません。{error}', {
+          name,
+          error: error instanceof Error ? error.message : String(error),
+        })
+      )
+    }
+  })
+  return emitNamedSceneTimelines(timelines)
 }
 
 export function BlocklyWorkspace({
   initialWorkspace,
+  scenes = noScenes,
   target,
   locale,
   onChange,
   onReady,
 }: {
   initialWorkspace: Record<string, unknown>
+  scenes?: NamedScene[]
   target: string
   locale: Locale
-  onChange: (snapshot: BlocklyWorkspaceSnapshot) => void
+  onChange: (snapshot: BlocklyWorkspaceSnapshot, options?: { initial: boolean }) => void
   onReady: (controller: BlocklyWorkspaceController | null) => void
 }) {
   const { t } = useI18n()
@@ -47,12 +89,14 @@ export function BlocklyWorkspace({
   const onChangeRef = useRef(onChange)
   const onReadyRef = useRef(onReady)
   const targetRef = useRef(target)
+  const scenesRef = useRef(scenes)
   const initialWorkspaceRef = useRef(initialWorkspace)
   const controllerRef = useRef<BlocklyWorkspaceController | null>(null)
   const blocksRegisteredRef = useRef(false)
   onChangeRef.current = onChange
   onReadyRef.current = onReady
   targetRef.current = target
+  scenesRef.current = scenes
   initialWorkspaceRef.current = initialWorkspace
 
   useEffect(() => {
@@ -72,7 +116,9 @@ export function BlocklyWorkspace({
         registerStackchanBlocks(Blockly, javascriptGenerator, Order)
         blocksRegisteredRef.current = true
       }
-      const toolbox = toolboxForTarget(localizedToolbox(), targetRef.current)
+      let activeTarget = targetRef.current
+      let activeScenes = scenesRef.current
+      const toolbox = toolboxForTarget(localizedToolbox(), activeTarget)
       workspace = Blockly.inject(host, {
         toolbox,
         renderer: 'zelos',
@@ -83,26 +129,52 @@ export function BlocklyWorkspace({
 
       const snapshot = (): BlocklyWorkspaceSnapshot => {
         const state = Blockly.serialization.workspaces.save(workspace!) as Record<string, unknown>
+        const sceneUses = findSceneUses(workspace!)
         try {
-          return { workspace: state, source: generateModSource(javascriptGenerator, workspace) }
+          return {
+            workspace: state,
+            sceneUses,
+            source: generateModSource(javascriptGenerator, workspace, compileWorkspaceScenes),
+          }
         } catch (error) {
           return {
             workspace: state,
+            sceneUses,
             source: '',
             generationError: String(error instanceof Error ? error.message : error),
           }
         }
       }
-      const emit = () => onChangeRef.current(snapshot())
-      const load = (state: Record<string, unknown>) => {
+      const emit = (initial = false) => onChangeRef.current(snapshot(), initial ? { initial } : undefined)
+      const applyScenes = (nextScenes: NamedScene[]) => {
+        if (nextScenes === activeScenes) return false
+        activeScenes = nextScenes
+        setWorkspaceScenes(workspace, activeScenes)
+        return true
+      }
+      const load = (state: Record<string, unknown>, nextScenes?: NamedScene[], initial = false) => {
         Blockly.Events.disable()
         try {
           workspace!.clear()
+          if (nextScenes) applyScenes(nextScenes)
           Blockly.serialization.workspaces.load(state, workspace!)
         } finally {
           Blockly.Events.enable()
         }
-        emit()
+        emit(initial)
+      }
+      const focusSceneWorkspaceBlock = (blockId: string) => {
+        const block = workspace!.getBlockById(blockId)
+        if (!block) return
+        workspace!.getToolbox()?.clearSelection()
+        for (let parent = block.getSurroundParent(); parent; parent = parent.getSurroundParent()) {
+          if (parent.isCollapsed()) parent.setCollapsed(false)
+        }
+        Blockly.renderManagement.finishQueuedRenders()
+        workspace!.centerOnBlock(block.id, true)
+        block.select()
+        Blockly.getFocusManager().focusNode(block)
+        host.scrollIntoView({ block: 'nearest', inline: 'nearest' })
       }
       const controller: BlocklyWorkspaceController = {
         load,
@@ -110,20 +182,31 @@ export function BlocklyWorkspace({
           workspace!.clear()
           emit()
         },
-        focusBlock: (blockId) => {
-          const block = workspace!.getBlockById(blockId)
-          if (!block) return
-          workspace!.centerOnBlock(block.id)
-          block.select()
+        focusBlock: focusSceneWorkspaceBlock,
+        insertSceneBlock: (sceneId) => {
+          if (!activeScenes.some(({ id }) => id === sceneId)) return
+          const block = Blockly.serialization.blocks.append(
+            { type: namedSceneBlock, fields: { SCENE_ID: sceneId }, ...sceneBlockPosition(workspace!) },
+            workspace!,
+            { recordUndo: true }
+          )
+          emit()
+          focusSceneWorkspaceBlock(block.id)
         },
         snapshot,
         setTarget: (nextTarget) => {
+          if (nextTarget === activeTarget) return
+          activeTarget = nextTarget
           workspace!.updateToolbox(toolboxForTarget(localizedToolbox(), nextTarget))
-          emit()
+          emit(true)
+        },
+        setScenes: (nextScenes) => {
+          if (applyScenes(nextScenes)) emit(true)
         },
       }
 
-      load(initialWorkspaceRef.current)
+      setWorkspaceScenes(workspace, activeScenes)
+      load(initialWorkspaceRef.current, undefined, true)
       workspace.addChangeListener((event) => {
         if (event.isUiEvent) return
         emit()
@@ -145,9 +228,12 @@ export function BlocklyWorkspace({
   }, [locale])
 
   useEffect(() => {
-    targetRef.current = target
     controllerRef.current?.setTarget(target)
   }, [target])
+
+  useEffect(() => {
+    controllerRef.current?.setScenes(scenes)
+  }, [scenes])
 
   return (
     <div

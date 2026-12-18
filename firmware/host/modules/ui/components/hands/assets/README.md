@@ -3,9 +3,10 @@
 The runtime hand colors are not baked into these images. Draw
 `hands-outer-mask.png` with the face primary color, then draw
 `hands-inner-mask.png` at the same position with the face secondary color.
-The UI manifests use Moddable's supported `*-alpha-monochrome` resource target
-so both masks stay compact one-bit alpha textures while retaining their PNG
-resource names at the Piu API boundary.
+The generator makes pixels with alpha 128 or higher opaque and all others
+transparent, matching Moddable's `*-alpha-monochrome` conversion. The original
+M5Stack uses `*-mask` to compress these same pixels with RLE4 and save flash.
+Other targets use `*-alpha-monochrome`.
 
 Both atlases are 608 x 760 pixels and use 76 x 76 pixel cells. The artwork
 still has a maximum 76-pixel extent; the smaller cells only remove transparent
@@ -44,7 +45,7 @@ The left-hand rows are generated from the right-hand rows. The direction is
 remapped before mirroring so that, for example, both `right/up-right` and
 `left/up-right` still gesture toward the upper right.
 
-Regenerate the masks and preview with:
+Use Pillow 12.3.0 to reproduce the mask and preview pixels.
 
 ```sh
 python "${CODEX_HOME:-$HOME/.codex}/skills/.system/imagegen/scripts/remove_chroma_key.py" \

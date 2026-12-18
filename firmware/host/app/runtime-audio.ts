@@ -67,6 +67,9 @@ export function lazySpeechPlayback(create: () => StandalonePlayback): LazySpeech
       if (!('stream' in player)) throw new Error('The active speech player requires a speaker lease.')
       player.stream(text, volume, callback)
     },
+    cancel() {
+      if (playback && 'stream' in playback) playback.cancel?.()
+    },
     streamKoe(koe, volume, callback) {
       const player = getPlayback()
       if (!('stream' in player) || !player.streamKoe)
@@ -447,6 +450,7 @@ export class StackchanRuntimeAudio {
         try {
           const stopping = this.#stopMedia()
           if (stopping) await stopping
+          if (this.#closed) throw new Error('audio closed')
           const stream = kind === 'text' ? playback.stream : playback.streamKoe
           if (!stream) throw new Error('The active speech player does not support singing.')
           await waitForCompletion((callback) => stream.call(playback, text, gain, callback))
@@ -517,6 +521,7 @@ export class StackchanRuntimeAudio {
         this.#microphone?.stop()
       } finally {
         if ('stream' in this.#speechPlayback) {
+          this.#speechPlayback.cancel?.()
           this.#speechPlayback.onPlayed = noop
           this.#speechPlayback.onDone = noop
         }

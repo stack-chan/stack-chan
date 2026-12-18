@@ -61,6 +61,12 @@
       "speech-playback-types": [
         "./host/modules/audio/speech-playback-types.ts"
       ],
+      "speech-playback-lifecycle": [
+        "./host/modules/audio/speech-playback-lifecycle.ts"
+      ],
+      "openaistreamer": [
+        "./host/modules/testing/fakes/openai-streamer.ts"
+      ],
       "audio-in": [
         "./host/modules/testing/fakes/audio-in.ts"
       ],

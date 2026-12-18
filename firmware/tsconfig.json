@@ -248,6 +248,10 @@
       "app-default-behavior": [
         "./host/app/default-behavior/behavior"
       ],
+      "muse-mod/pairing-screen": ["./mods/examples/muse_conversation/pairing-screen"],
+      "stackchan/muse-conversation": ["./host/modules/muse-gadget/host-control.d.ts"],
+      "rolling-text-lines": ["./host/modules/ui/components/bubble/rolling-text-lines"],
+      "muse-mod/ui": ["./mods/examples/muse_conversation/muse-ui"],
       "app-default-behavior/on-launch": [
         "./host/app/default-behavior/on-launch"
       ],

@@ -29,7 +29,7 @@ export type BootWiFiStatus = {
   message: string
 }
 
-export type BootWiFiRecoveryStatus = BootWiFiStatus & { reason: string; sntpHost?: string }
+export type BootWiFiRecoveryStatus = BootWiFiStatus & { reason: string; sntpHost?: string; autoRetryMs?: number }
 
 export type HostBootServicesOptions = {
   wifi?: {
@@ -55,6 +55,7 @@ const NOT_STARTED: NetworkReadyResult = {
 }
 const DEFAULT_BOOT_WIFI_MAX_ATTEMPTS = 3
 const DEFAULT_BOOT_WIFI_RETRY_DELAY_MS = 500
+const AUTH_RESPONSE_RETRY_DELAY_MS = 60_000
 
 let bootServices: HostBootServices = {
   connectivity: {
@@ -87,6 +88,7 @@ async function startStoredWiFi(
 ): Promise<NetworkReadyResult> {
   const maxAttempts = options.maxAttempts ?? DEFAULT_BOOT_WIFI_MAX_ATTEMPTS
   const retryDelayMs = options.retryDelayMs ?? DEFAULT_BOOT_WIFI_RETRY_DELAY_MS
+  let waitedForAuthResponse = false
   for (;;) {
     let lastReason = 'connection failed'
     for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
@@ -102,7 +104,26 @@ async function startStoredWiFi(
       lastReason = result.reason
       trace(`[network] boot Wi-Fi attempt ${attempt}/${maxAttempts} failed: ${lastReason}\n`)
       if (shouldRetryBootWiFiAttempt(attempt, maxAttempts)) {
-        await wait(retryDelayMs)
+        const delayForAuthResponse =
+          !waitedForAuthResponse && options.retryDelayMs == null && lastReason === 'authentication response timeout'
+        if (delayForAuthResponse) {
+          waitedForAuthResponse = true
+          if (options.promptRecoveryChoice) {
+            const choice = await options.promptRecoveryChoice({
+              attempt,
+              maxAttempts,
+              ...bootWiFiFailureDetails(lastReason),
+              reason: lastReason,
+              autoRetryMs: AUTH_RESPONSE_RETRY_DELAY_MS,
+            })
+            const offline = networkReadyResultForRecoveryChoice(choice, lastReason)
+            if (offline) return offline
+          } else {
+            await wait(AUTH_RESPONSE_RETRY_DELAY_MS)
+          }
+        } else {
+          await wait(retryDelayMs)
+        }
       }
     }
 
@@ -141,6 +162,7 @@ function connectStoredWiFiOnce(): Promise<NetworkReadyResult> {
       const started = connectStoredWiFi({
         ...getBootWiFiCredentials(),
         scanBeforeConnect: true,
+        observeBootAuthentication: true,
         onConnected: () => finish({ status: 'connected' }),
         onError: (reason) => {
           const message = reason ?? 'connection failed'

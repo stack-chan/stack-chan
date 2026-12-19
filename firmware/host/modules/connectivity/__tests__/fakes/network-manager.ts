@@ -1,6 +1,7 @@
 import type { NetworkConnectionState } from '../../network-state.js'
 
 export type StartNetworkConnectionOptions = {
+  observeBootAuthentication?: boolean
   ssid: string
   password: string
   scanBeforeConnect?: boolean

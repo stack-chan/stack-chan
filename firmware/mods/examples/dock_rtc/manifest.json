@@ -3,5 +3,5 @@
     "$(MODDABLE)/examples/manifest_mod.json",
     "../../../typings/mod/manifest-host-api.json"
   ],
-  "modules": { "*": ["./mod"], "dock-rtc-settings": "./settings" }
+  "modules": { "*": ["./mod"], "dock-hub": "./hub" }
 }

@@ -11,7 +11,6 @@ const mouths = []
 let button
 let paused = false,
   level,
-  request,
   callback,
   edge,
   stop,
@@ -42,14 +41,6 @@ class Transport {
   close() {
     closed = true
     return peerClosed
-  }
-}
-class Request {
-  static status = 1
-  static responseComplete = 5
-  constructor(options) {
-    request = this
-    assert.equal(options.body, 'v=0')
   }
 }
 const context = {
@@ -106,8 +97,10 @@ runInNewContext(source, {
     Skin: component,
     Style: component,
   },
-  settings: {},
-  Request,
+  async hubAnswer(sdp) {
+    assert.equal(sdp, 'v=0')
+    return 'v=0'
+  },
   Transport,
   Timer: {
     repeat(fn) {
@@ -141,8 +134,7 @@ await Promise.resolve()
 assert.deepEqual(inputs, [false])
 edge('start')
 assert.equal(messages.length, 0)
-request.callback(1, 200)
-request.callback(5, 'v=0')
+await new Promise((resolve) => setImmediate(resolve))
 poll()
 assert.equal(messages[0].type, 'client-ready')
 callback({ type: 'message', data: JSON.stringify({ label: 'rtvi-ai', type: 'bot-ready', data: { version: '2.5.0' } }) })

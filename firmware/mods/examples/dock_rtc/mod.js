@@ -56,6 +56,7 @@ export default defineMod({
     robot.ui.addEffect(view)
     const resumeMotion = robot.ui.pauseFaceMotion()
     let mouth = 0
+    robot.face.setMouthOpen(0, true)
     function showMouth(value) {
       if (value === mouth) return
       mouth = value
@@ -68,15 +69,16 @@ export default defineMod({
     function send(s, type, data) {
       s.peer.send(JSON.stringify({ label: 'rtvi-ai', type, id: String(++s.seq), data }))
     }
-    function edge(action) {
+    function edge(action, source = 'touch') {
       const s = session
       if (!s?.ready || s.closing) return
       try {
         if (action === 'start') {
           if (s.turn) return
+          s.owner = source
           s.turn = 'ptt-' + s.prefix + '-' + ++s.counter
         } else {
-          if (!s.turn) return
+          if (!s.turn || s.owner !== source) return
           s.native.setInput(false)
         }
         const type = 'ptt.' + action
@@ -84,11 +86,15 @@ export default defineMod({
         send(s, 'ui-event', { event: 'stackchan.' + type, payload })
         if (action === 'start') {
           s.native.setInput(true)
-          s.limit = Timer.set(() => edge('cancel'), 30000)
+          const turn = s.turn
+          s.limit = Timer.set(() => {
+            if (session === s && turn === s.turn) edge('cancel', source)
+          }, 30000)
           view.state = 1
           status('Recording')
         } else {
           Timer.clear(s.limit)
+          s.owner = undefined
           s.limit = s.turn = undefined
           view.state = 0
           status('Hold to talk')
@@ -97,7 +103,9 @@ export default defineMod({
         void close(s, 'PTT error')
       }
     }
-    const unsubscribe = robot.input.button?.a?.subscribe((event) => edge(event.pressed ? 'start' : 'finish'))
+    const unsubscribe = robot.input.button?.a?.subscribe((event) =>
+      edge(event.pressed ? 'start' : 'finish', 'button-a'),
+    )
     function close(s, reason) {
       if (!s.closing) {
         // Set the promise before any native callback can re-enter cleanup.
@@ -110,7 +118,11 @@ export default defineMod({
       if (!disposed) status(reason)
       view.state = 0
       for (const timer of [s.limit, s.timeout, s.open]) if (timer !== undefined) Timer.clear(timer)
-      s.request?.close()
+      try {
+        s.request?.close()
+      } catch {
+        robot.log.info('[dock-rtc] Offer already closed')
+      }
       s.native?.setInput(false)
       try {
         await s.peer?.close()

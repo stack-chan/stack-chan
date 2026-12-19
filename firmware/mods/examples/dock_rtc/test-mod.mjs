@@ -8,6 +8,7 @@ const source = readFileSync('mods/examples/dock_rtc/mod.js', 'utf8')
 const inputs = [],
   messages = []
 const mouths = []
+let button
 let paused = false,
   level,
   request,
@@ -53,7 +54,15 @@ class Request {
 }
 const context = {
   connectivity: { network: { ready: Promise.resolve({ status: 'connected' }) } },
-  input: {},
+  input: {
+    button: {
+      a: {
+        subscribe(fn) {
+          button = fn
+        },
+      },
+    },
+  },
   face: {
     setMouthOpen(v, immediate) {
       assert.equal(immediate, true)
@@ -146,10 +155,21 @@ assert.deepEqual(
 assert.equal(messages[1].data.payload.turnId, messages[2].data.payload.turnId)
 assert.notEqual(messages[1].data.payload.turnId, messages[3].data.payload.turnId)
 assert(paused)
+edge('start')
+button({ pressed: true })
+button({ pressed: false })
+assert.equal(inputs.at(-1), true)
+edge('finish')
+button({ pressed: true })
+edge('start')
+edge('cancel')
+assert.equal(inputs.at(-1), true)
+button({ pressed: false })
+assert.equal(inputs.at(-1), false)
 level({ direction: 'input', value: 0.8 })
-assert.deepEqual(mouths, [])
+assert.deepEqual(mouths, [0])
 for (const value of [0, 200, 200, 1000, 4000, 0, 800]) level({ direction: 'output', value: value / 32768 })
-assert.deepEqual(mouths, [0.1, 0.5, 1, 0, 0.4])
+assert.deepEqual(mouths, [0, 0.1, 0.5, 1, 0, 0.4])
 callback({ type: 'disconnected' })
 let stopped = false
 const stopping = Promise.resolve(stop()).then(() => {
@@ -164,6 +184,6 @@ await stopping
 assert(audioClosed && performanceClosed)
 assert.equal(paused, false)
 level({ direction: 'output', value: 0.5 })
-assert.deepEqual(mouths, [0.1, 0.5, 1, 0, 0.4, 0])
+assert.deepEqual(mouths, [0, 0.1, 0.5, 1, 0, 0.4, 0])
 assert(closed)
 console.log('PASS: gated input, ready, duplicate edges, finish, cancel, playback lip sync, face pause, peer close')

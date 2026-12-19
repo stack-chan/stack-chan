@@ -65,7 +65,7 @@ class Drawer(Console):
         while time.monotonic() < deadline:
             self.send("panel 0 0")
             m = self.wait(
-                r"ui-panel: crc=(\w+) pixels=(\d+) edge=(\d+) page=(-?\d+) rows=(\d+) scroll=(\d+) lvgl=(\d+)"
+                r"ui-panel: crc=(\w+) pixels=(\d+) edge=(\d+) page=(-?\d+) rows=(\d+) scroll=(\d+) overlay=(\d+)"
             )
             if int(m[3]) == edge and int(m[4]) == page and int(m[2]) == 160 * 240:
                 assert int(m[7]) == (edge == 160), m[0]

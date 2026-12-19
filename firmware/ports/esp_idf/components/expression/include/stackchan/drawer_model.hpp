@@ -172,7 +172,7 @@ class DrawerModel {
     DrawerHit touchEnd(int x, int y);
 };
 void drawDrawerBase(Surface, const DrawerSnapshot&);
-void drawDrawerOverlay(Surface, const DrawerSnapshot&);
+void drawDrawerOverlay(Surface, const DrawerSnapshot&, bool showHeading = true);
 void drawDrawer(Surface surface, const DrawerSnapshot &state);
 void drawDrawer(Surface surface, const DrawerSnapshot& state, uint16_t background);
 } // namespace stackchan::expression

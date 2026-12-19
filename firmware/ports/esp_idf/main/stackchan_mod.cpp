@@ -17,7 +17,6 @@
 #include "stackchan/saccade.hpp"
 #include "stackchan/timezone.hpp"
 #include "stackchan_clock_zone.hpp"
-#include "stackchan_drawer_view.hpp"
 #include "stackchan_face_button.hpp"
 #include "stackchan_task_badge.hpp"
 #include "stackchan_timelines.hpp"
@@ -180,7 +179,6 @@ void renderTask(void* data) {
     solidBands.fill(-1);
     static expression::DrawerSnapshot menu;
     widgets::Display widgetDisplay;
-    widgets::DrawerView drawerView;
     widgets::FaceButtonDisplay faceButtonDisplay;
     usb::TaskBadge taskBadge;
     usb::StatusBadge statusBadge;
@@ -469,13 +467,9 @@ void renderTask(void* data) {
         expression::Palette avatarPalette{frame.primary,frame.secondary};
         const bool customReady = frame.avatar && frame.avatar->prepare(frame.emotion, frame.leftEye*eyelid,
             frame.rightEye*eyelid, mouth, avatarPalette, motion, ms-frame.avatarStart);
-        const bool drawerFrame = drawerView.update(menu);
         display.startWrite();
         auto composeDrawer = [&](expression::Surface band) {
-            if (drawerFrame)
-                drawerView.compose(band, menu);
-            else
-                expression::drawDrawerOverlay(band, menu);
+            expression::drawDrawerOverlay(band, menu);
         };
         bool widgetFrame = false;
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
@@ -650,9 +644,9 @@ void renderTask(void* data) {
                      motion.left.x, motion.left.y, motion.right.x, motion.right.y);
         }
         if (panelRequested)
-            ESP_LOGI("ui-panel", "crc=%08x pixels=%u edge=%d page=%d rows=%u scroll=%d lvgl=%d",
+            ESP_LOGI("ui-panel", "crc=%08x pixels=%u edge=%d page=%d rows=%u scroll=%d overlay=%d",
                      static_cast<unsigned>(proofCrc), panelPixels, menu.drawerEdge, menu.drawerPage,
-                     expression::drawerRowCount(menu), menu.scroll, int(drawerFrame));
+                     expression::drawerRowCount(menu), menu.scroll, int(menu.drawerEdge < width));
         if (watchX >= 0 && lastPixel != watchedPixel) {
             ESP_LOGI("ui-pixel", "presented x=%d y=%d rgb565=%04x", watchX, watchY, unsigned(watchedPixel));
             lastPixel = watchedPixel;

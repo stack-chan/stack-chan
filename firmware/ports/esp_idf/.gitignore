@@ -10,3 +10,4 @@
 /.wasm3
 __pycache__/
 /.dr_libs
+/.shapo-gfx

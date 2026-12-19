@@ -1,3 +1,6 @@
+#ifdef STACKCHAN_SHAPOGFX_UI
+#include <shapoco/gfx2d/graphics2d.hpp>
+#endif
 #include "stackchan/drawer_model.hpp"
 #include "drawer_glyph.hpp"
 #include "stackchan/chat_audioio_abi.h"
@@ -96,6 +99,12 @@ bool normalizeTitle(char (&bytes)[129]) {
     return true;
 }
 void rect(Surface s, int x, int y, int w, int h, uint16_t color) {
+#ifdef STACKCHAN_SHAPOGFX_UI
+    namespace gfx = shapoco::gfx2d;
+    gfx::Graphics2D target(gfx::makeSurface(gfx::PixelFormat::RGB565, s.width, s.height, s.pixels,
+                                            s.stride * sizeof(uint16_t)));
+    target.fillRect(x - s.originX, y - s.originY, w, h, gfx::rgb565ToColor(color));
+#else
     int x0 = std::max(x, s.originX), x1 = std::min(x + w, s.originX + s.width);
     if (x0 >= x1)
         return;
@@ -103,6 +112,7 @@ void rect(Surface s, int x, int y, int w, int h, uint16_t color) {
         auto line = s.pixels + (i - s.originY) * s.stride;
         std::fill(line + (x0 - s.originX), line + (x1 - s.originX), color);
     }
+#endif
 }
 
 void label(Surface s, int x, int y, std::string_view text, uint16_t ink = 0xffff,
@@ -1144,7 +1154,7 @@ void drawDrawer(Surface s, const DrawerSnapshot& state, uint16_t) {
     drawScreen(s, state);
     drawDrawerOverlay(s, state);
 }
-void drawDrawerOverlay(Surface s, const DrawerSnapshot& state) {
+void drawDrawerOverlay(Surface s, const DrawerSnapshot& state, bool showHeading) {
     const int left = state.drawerEdge;
     if (left >= right)
         return;
@@ -1210,6 +1220,9 @@ void drawDrawerOverlay(Surface s, const DrawerSnapshot& state) {
         rect(s, left, 0, right - left, heading, background);
         rect(s, left, heading - 1, right - left, 1, pressed);
         drawDrawerIcon(s, "back", {int16_t(left + 6), 6});
+        if (showHeading)
+            text(40, 15, state.buttons[state.drawerPage].label);
+
     }
 }
 } // namespace stackchan::expression

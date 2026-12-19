@@ -1,5 +1,6 @@
 """Fetch pinned board support and the C++ MOD interpreter."""
 
+import os
 import subprocess
 from pathlib import Path
 
@@ -49,6 +50,12 @@ def prepare():
     if git(webrtc, "cat-file", "-e", revision, stderr=subprocess.DEVNULL).returncode:
         git(webrtc, "fetch", "--filter=blob:none", "--depth=1", "origin", revision, check=True)
     git(webrtc, "checkout", "--detach", revision, check=True)
+    if not os.environ.get("STACKCHAN_SHAPOGFX_SOURCE"):
+        checkout(
+            BASE.parent / ".shapo-gfx",
+            "https://github.com/shapoco/shapo-gfx.git",
+            (BASE.parent / "shapo-gfx.rev").read_text().strip(),
+        )
     wasm3 = BASE.parent / ".wasm3"
     checkout(
         wasm3, "https://github.com/wasm3/wasm3.git", "28ecb9af6d2040e474a70f7cb7f43666740141fb"

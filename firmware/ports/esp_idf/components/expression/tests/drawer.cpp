@@ -193,8 +193,17 @@ static void testBackAfterScrolling() {
     menu.touchBegin(x, 206);
     assert(menu.touchEnd(x, 206).event == 0 && menu.snapshot().drawerPage == 6);
 
+    std::array<uint16_t, 160 * 44> heading{}, after{};
+    drawDrawerOverlay({heading.data(), 160, 44, 160, 160, 0}, menu.snapshot());
     scroll();
     assert(menu.snapshot().scroll > 44);
+    drawDrawerOverlay({after.data(), 160, 44, 160, 160, 0}, menu.snapshot());
+    assert(heading == after);
+    bool title = false;
+    for (int y = 0; y < 44; ++y)
+        title |= std::find(heading.begin() + y * 160 + 40, heading.begin() + (y + 1) * 160, 0xffff) !=
+                 heading.begin() + (y + 1) * 160;
+    assert(title);
     menu.touchBegin(x, 22);
     assert(menu.touchEnd(x, 22).event == 0);
     const auto state = menu.snapshot();

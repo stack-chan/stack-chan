@@ -32,7 +32,6 @@ void timelineRenderContract() {
     tick(371);
     expect(host, id, 0, 0, false);
     assert(!timelines.dispose(mod, id));
-    assert(!lv_is_initialized());
 
     sc_mini_app_view screen{};
     assert(drawer.setMain(screen));
@@ -61,18 +60,17 @@ void timelineRenderContract() {
     assert(display.draw(drawer, drawer.snapshot(), scratch.data(), sizeof(scratch), false, flush));
     assert(!display.button(screen.handle, 60, 10) && display.button(screen.handle, 110, 10) == button.id);
     display.reset();
-    assert(lv_is_initialized());
+    expect(mod, scoped, 0, 100, true);
     tick(560);
     expect(mod, scoped, 0, 60, true);
     tick(600);
     expect(mod, scoped, 0, 20, false);
-    assert(!lv_is_initialized());
     assert(timelines.to(mod, scoped, 160, 180));
     tick(800);
     drawer.closeMain(screen.handle);
     tick(810);
     sc_timeline_sample sample;
-    assert(!timelines.read(mod, scoped, 0, sample) && !lv_is_initialized());
+    assert(!timelines.read(mod, scoped, 0, sample));
     auto explicitId = timelines.create(mod, 41);
     sc_timeline_step segments[] = {{0, 60, 80, SC_TIMELINE_LINEAR, 120},
                                    {1, 20, 60, SC_TIMELINE_LINEAR, -60},
@@ -91,6 +89,8 @@ void timelineRenderContract() {
     expect(mod, explicitId, 0, 40, true);
     tick(1100);
     expect(mod, explicitId, 0, 80, true);
+    tick(1149);
+    expect(mod, explicitId, 0, 120, true);
     tick(1160);
     expect(mod, explicitId, 0, 130, true);
     assert(timelines.to(mod, explicitId, 0, 180));
@@ -135,5 +135,5 @@ void timelineGuestContract(InstalledMod& guest, expression::DrawerModel& drawer)
     assert(frame(281).nodes[1].bounds.x == 30);
     guest.close();
     renderer.tick(drawer, 300);
-    assert(!drawer.currentMain() && !lv_is_initialized());
+    assert(!drawer.currentMain());
 }

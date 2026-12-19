@@ -1,3 +1,4 @@
+#include "stackchan/pipeline_slot.hpp"
 #include "controller.hpp"
 #include "stackchan/cascaded_conversation.hpp"
 #include "stackchan/openai_speech_tts.hpp"
@@ -77,13 +78,11 @@ class Direct final : public STT, public TTS, public Agent {
 };
 struct Route {
     enum class Step : uint8_t { ready, capture, transcribe, prepare, respond, collect, synthesize, play };
-    using Pipeline = ConversationPipeline<CascadedConversation>;
     inline static Step step{};
     inline static uint32_t samples{}, turn{};
     alignas(Direct) inline static uint8_t directMemory[sizeof(Direct)];
-    alignas(Pipeline) inline static uint8_t pipelineMemory[sizeof(Pipeline)];
     alignas(CascadedConversation) inline static uint8_t conversationMemory[sizeof(CascadedConversation)];
-    inline static Pipeline* pipeline{};
+    inline static PipelineSlot<CascadedConversation> pipeline{};
     inline static Direct* provider{};
     inline static CascadedConversation* conversation{};
     inline static MonoPcm<320> input{16000, {}};
@@ -127,27 +126,19 @@ struct Route {
         provider = new (ResponsesPlacement{directMemory}) Direct;
         conversation = new (ResponsesPlacement{conversationMemory})
             CascadedConversation(*provider, *provider, *provider);
-        pipeline = new (ResponsesPlacement{pipelineMemory}) Pipeline(Pipeline::create(
-            {ctx.audio.microphone, ctx.audio.speaker, *conversation, voice_path::mediaBudget, true}));
-        auto result = pipeline->setVolume(voice_path::volume);
-        if (result.isOk())
-            result = pipeline->start();
+        auto result = pipeline.start(
+            {ctx.audio.microphone, ctx.audio.speaker, *conversation, voice_path::mediaBudget, true},
+            voice_path::volume);
         step = Step::ready;
         if (result.isOk())
             ctx.ui.showBalloon("Audio test: ready: record/send");
         return result;
     }
     static Status close(StackchanContext&) {
-        if (!pipeline)
-            return Status::ok({});
-        auto result = pipeline->close({CloseOptions::Mode::abort});
-        pipeline->~Pipeline();
-        pipeline = nullptr;
-        conversation->~CascadedConversation();
+        auto result = pipeline.close();
+        if (conversation) conversation->~CascadedConversation();
         conversation = nullptr;
-        return result.isOk() && result.value().remoteFinalization != CloseResult::Finalization::unknown
-                   ? Status::ok({})
-                   : Status::err(SC_IO);
+        return result;
     }
     static Status record(StackchanContext& ctx) {
         if (step == Step::ready) {

@@ -66,14 +66,15 @@ struct Brush {
 // The same contact coordinates drive the object surfaces and the wrists.
 struct Rig {
     float phase,turn,scratch;
+    bool wideFace;
     static float smooth(float v) {
         v=std::clamp(v,0.f,1.f);
         return v*v*(3-2*v);
     }
-    explicit Rig(uint32_t ms):
+    explicit Rig(uint32_t ms,bool wide=false):
         phase((ms%2400)*2*pi/2400),
         turn(pi*smooth((phase-.45f)/3.65f)),
-        scratch(1.05f*sinf(phase*3)) {}
+        scratch(1.05f*sinf(phase*3)),wideFace(wide) {}
     V page(float t) const {return {240-127*cosf(turn),338+119*t,43+48*sinf(turn)};}
     float arm(int side) const {return .66f*sinf(phase+side*pi*.65f);}
     V knob(int side) const {
@@ -140,7 +141,10 @@ struct Rig {
     V mic() const {return {302+23*cosf(phase),326+11*sinf(phase*2),0};}
     V whisk() const {return {240+42*cosf(phase*3),392,28*sinf(phase*3)};}
     V tip(float t) const {return {125+170*t,370+19*sinf(2*pi*t),0};}
-    V lens() const {return {340+14*cosf(phase),205+10*sinf(phase),0};}
+    V lens() const {
+        if(wideFace) return {363+7*cosf(phase),192+5*sinf(phase),0};
+        return {340+14*cosf(phase),205+10*sinf(phase),0};
+    }
     V can(float x,float y) const {
         float a=-.4f*lift();
         return {86-(x-78)*cosf(a)+y*sinf(a),346-45*lift()+(x-78)*sinf(a)+y*cosf(a),0};
@@ -166,7 +170,7 @@ struct Rig {
         case Whisk: return side?project(whisk()+V{69,-84,0}):Point{113,407};
         case Paint: return side?project(tip(lift())+V{49,-70,0}):Point{79,406};
         case Water: return project(can(78,0));
-        case Loupe: return project(lens()+V{56,82,0});
+        case Loupe: return project(lens()+(wideFace?V{42,62,0}:V{56,82,0}));
         default: break;
         }
         if(g==Book) {
@@ -398,18 +402,18 @@ inline face::Rect bounds(Gesture g) {
     if(g>=Angry && g<=Sleep) return {30,12,450,360};
     return {480,480,0,0};
 }
-inline void paint(face::Canvas& canvas,const MenuState& m) {
+inline void paint(face::Canvas& canvas,const MenuState& m,uint16_t background=0) {
     auto g=m.gesture;
     if(g<Angry) return;
     Brush b{canvas.pixels};
-    Rig r(m.lastFrame-m.gestureStart);
+    Rig r(m.lastFrame-m.gestureStart,m.wideFace);
     float a=r.phase,spin=.55f*sinf(2*a),pulse=1+.11f*sinf(3*a);
     if(g==Book) {
         canvas.bookMask.clear();
         b.mask=&canvas.bookMask;
         book(b,r);
     }
-    if(g>=Mic) drawProp(b,r,g);
+    if(g>=Mic) drawProp(b,r,g,background);
     if(g==Lever) for(int side:{0,1}) lever(b,r,side);
     if(g>=Mic) accents(Brush{canvas.pixels},r,g);
     if(g==DJ || g==Keys || g==Mic || g==Guitar || g==Bongo) {

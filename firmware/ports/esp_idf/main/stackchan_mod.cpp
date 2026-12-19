@@ -16,6 +16,7 @@
 #include "stackchan/robot_io_board.hpp"
 #include "stackchan/saccade.hpp"
 #include "stackchan/timezone.hpp"
+#include "avatar3d.hpp"
 #include "stackchan_clock_zone.hpp"
 #include "stackchan_face_button.hpp"
 #include "stackchan_task_badge.hpp"
@@ -155,6 +156,8 @@ void renderTask(void* data) {
     auto wake = xTaskGetTickCount();
     bool pressed = false, waitForRelease = false;
     int lastX = 0, lastY = 0;
+    avatar3d::Renderer avatar;
+    bool faceTouch = false;
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
     std::time_t testUtc = 0;
     bool testPressed = false, releaseTap = false;
@@ -229,7 +232,13 @@ void renderTask(void* data) {
             drawer.setStatus(local.hour, local.minute, batteryPercent);
             nextClockMs = nowMs + 1000;
         }
-        bool down = display.getTouch(&x, &y) != 0;
+        lgfx::touch_point_t points[2]{};
+        int contacts = display.getTouch(points, 2);
+        bool down = contacts != 0;
+        if (down) {
+            x = points[0].x;
+            y = points[0].y;
+        }
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
         bool proofRequested = false, refreshEdge = false;
         bool panelRequested = false;
@@ -350,6 +359,7 @@ void renderTask(void* data) {
             } else {
                 widgetDisplay.beginScroll(x, y - widgetDisplay.originY());
                 const auto hit = drawer.touchBegin(x,y);
+                faceTouch = !hit.consumed;
                 InputEvent input{hit.event,hit.mainSession};
                 if (hit.event && xQueueSend(inputs, &input, 0) != pdTRUE)
                     ESP_LOGW("stackchan", "UI event queue full");
@@ -467,6 +477,12 @@ void renderTask(void* data) {
         expression::Palette avatarPalette{frame.primary,frame.secondary};
         const bool customReady = frame.avatar && frame.avatar->prepare(frame.emotion, frame.leftEye*eyelid,
             frame.rightEye*eyelid, mouth, avatarPalette, motion, ms-frame.avatarStart);
+        const bool simpleFace = !customReady && frame.design == expression::FaceDesign::simple &&
+                                menu.screen == expression::ScreenKind::face;
+        const bool useAvatar = simpleFace && avatar.prepare(
+            {menu.avatarScene, menu.avatarRevision, uint32_t(ms), frame.emotion, frame.leftEye * eyelid,
+             frame.rightEye * eyelid, mouth, dockMouth >= 0 || playback.active, motion, avatarPalette},
+            {faceTouch && down && !menu.opened ? std::max(1, contacts) : 0, x, y, points[1].x, points[1].y});
         display.startWrite();
         auto composeDrawer = [&](expression::Surface band) {
             expression::drawDrawerOverlay(band, menu);
@@ -514,6 +530,7 @@ void renderTask(void* data) {
             expression::Surface surface{pixels.data(), width, stripHeight, width, 0, y};
             expression::Palette palette{frame.primary,frame.secondary};
             if (customReady) frame.avatar->draw(surface);
+            else if (useAvatar) avatar.draw(surface);
             else expression::drawFaceDesign(surface, frame.design, frame.emotion, frame.leftEye * eyelid, frame.rightEye * eyelid,
                                  mouth, palette, motion);
             expression::drawHandAnimation(surface,frame.hand.key(),ms-frame.hand.startMs,palette);
@@ -695,6 +712,7 @@ void renderTask(void* data) {
 }
 
 void stackchan_mod_start(board::Board& board) {
+    drawer.enableAvatar3d();
     stackchan_load_clock_zone();
     stackchan::unit::configure(board.kind()==board::BoardKind::M5Base);
     stackchan::ble::setPreferenceBoard(board.kind() == board::BoardKind::M5Base);

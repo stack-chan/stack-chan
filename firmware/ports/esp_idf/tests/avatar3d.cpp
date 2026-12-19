@@ -1,0 +1,197 @@
+#include "../main/avatar3d.hpp"
+#include "../examples/avatar3d/main/gestures.hpp"
+#include "stackchan/drawer_model.hpp"
+#include <algorithm>
+#include <cassert>
+#include <chrono>
+#include <cstdio>
+#include <string>
+#include <vector>
+
+using namespace stackchan;
+using namespace stackchan::expression;
+
+int main(int argc, char** argv) {
+    avatar3d::Renderer renderer;
+    DrawerModel drawer;
+    drawer.enableAvatar3d();
+    auto menu = drawer.snapshot();
+    avatar3d::Input input{menu.avatarScene, menu.avatarRevision, 0, Emotion::neutral, 1, 1, 0, false, {}, {}};
+    std::vector<uint16_t> pixels(320 * 240), reference(pixels.size());
+    auto render = [&](avatar3d::Touch touch = {}) {
+        bool prepared = renderer.prepare(input, touch);
+        assert(prepared);
+        for (int y = 0; y < 240; y += 30)
+            renderer.draw({pixels.data() + 320 * y, 320, 30, 320, 0, y});
+    };
+    auto classic = [&] {
+        std::fill(reference.begin(), reference.end(), 0);
+        drawFace({reference.data(), 320, 240, 320}, input.emotion, input.left, input.right, input.mouth);
+    };
+    for (auto emotion : {Emotion::neutral, Emotion::happy}) {
+        for (int i = -1; i <= 12; i++) {
+            input.emotion = emotion;
+            input.left = i < 0 ? 1 : i / 12.f;
+            input.right = i < 0 ? 1 : 1 - input.left;
+            input.mouth = i < 0 ? 0 : input.left;
+            render();
+            classic();
+            assert(pixels == reference);
+        }
+    }
+    input.emotion = Emotion::neutral;
+    input.right = 1;
+    input.mouth = 0;
+    render();
+    auto front = pixels;
+    printf("Front storage %zu bytes\n", renderer.storage());
+    render({1, 140, 120});
+    render({1, 204, 160});
+    render();
+    assert(pixels != front);
+    auto rotated = pixels;
+    assert(std::count_if(pixels.begin(), pixels.end(), [](uint16_t c) { return c != 0; }) > 400);
+    render({2, 110, 120, 190, 120});
+    render({2, 70, 120, 230, 120});
+    render();
+    assert(pixels != rotated);
+    for (int t : {200, 300}) {
+        input.now = t;
+        render({1, 140, 120});
+        input.now += 40;
+        render();
+    }
+    assert(pixels == front);
+    printf("28 face comparisons, rotate, pinch and double tap passed. Frame storage %zu bytes\n",
+           renderer.storage());
+
+    const char* moviePath = argc > 1 ? argv[1] : nullptr;
+    drawer.tick(400);
+    drawer.openDrawer();
+    animation::Command command;
+    unsigned slot = 0;
+    while (slot < drawer.timelines.capacity && !drawer.timelines.snapshot(slot, command))
+        ++slot;
+    assert(slot < drawer.timelines.capacity);
+    auto values = command.values;
+    values[0] = command.steps[0].target;
+    assert(drawer.timelines.publish(slot, command, values, false));
+    drawer.tick(600);
+    auto tap = [&](int y) {
+        drawer.touchBegin(240, y);
+        drawer.touchEnd(240, y);
+    };
+    tap(22);
+    auto overlay = drawer.snapshot();
+    auto composeDrawer = [&] {
+        for (int row = 0; row < 240; row += 30) {
+            Surface band{pixels.data() + 320 * row, 320, 30, 320, 0, row};
+            drawDrawerBase(band, overlay);
+            drawDrawerOverlay(band, overlay);
+        }
+    };
+    render();
+    composeDrawer();
+    assert(pixels != front);
+    auto panel = pixels;
+    render({1, 80, 110});
+    render({1, 140, 110});
+    composeDrawer();
+    assert(panel != pixels);
+    for (int y = 0; y < 240; y++) {
+        auto start = panel.begin() + y * 320 + 160;
+        assert(std::equal(start, start + 160, pixels.begin() + y * 320 + 160));
+    }
+    if (moviePath) {
+        FILE* image = fopen((std::string(moviePath) + ".drawer").c_str(), "wb");
+        assert(image && fwrite(panel.data(), 2, pixels.size(), image) == pixels.size());
+        fclose(image);
+    }
+    tap(110);
+    menu = drawer.snapshot();
+    assert(menu.avatarScene == ui::Reset);
+    input.scene = menu.avatarScene;
+    input.revision = menu.avatarRevision;
+    FILE* movie = moviePath ? fopen(moviePath, "wb") : nullptr;
+    assert(argc == 1 || movie);
+    for (int tick = 0; tick < (ui::Reset - ui::Frown) * 60; tick++) {
+        input.now = 800 + tick * 40;
+        render();
+        if (tick % 60 == 30) {
+            auto actual = pixels;
+            renderer.draw({reference.data(), 320, 240, 320});
+            assert(actual == reference && actual != front);
+        }
+        if (movie && tick >= (ui::Mic - ui::Frown) * 60)
+            assert(fwrite(pixels.data(), 2, pixels.size(), movie) == pixels.size());
+    }
+    if (movie)
+        fclose(movie);
+    printf("Scene storage %zu bytes\n", renderer.storage());
+    input.scene = ui::Loupe;
+    ++input.revision;
+    input.palette = {0, 65535};
+    render();
+    assert(pixels[96 * 320 + 230] == 0);
+    assert(pixels[96 * 320 + 208] != 65535);
+    input.palette = {};
+    input.scene = ui::Mic;
+    ++input.revision;
+    render();
+    input.now += 600;
+    input.speaking = true;
+    render();
+    auto closed = pixels;
+    input.mouth = 1;
+    render();
+    assert(pixels != closed);
+    input.scene = ui::Free;
+    ++input.revision;
+    render();
+    auto resting = pixels;
+    render({1, 85, 200});
+    render({1, 130, 180});
+    render();
+    assert(pixels != resting);
+    assert(std::count_if(pixels.begin() + 165 * 320, pixels.begin() + 195 * 320,
+                         [](uint16_t v) { return v != 0; }) > 200);
+    input.scene = ui::Demo;
+    ++input.revision;
+    render();
+    input.now += 6000;
+    render();
+    assert(pixels != front);
+    input.scene = -1;
+    assert(!renderer.prepare(input, {}));
+    assert(renderer.storage() == 0);
+    puts("Drawer auto play, 1200 frames with band comparison per scene, voice and classic fallback passed");
+    if (argc < 3)
+        return 0;
+    for (int trial = 0; trial < 5; trial++) {
+        for (int scene :
+             {-1, int(ui::None), int(ui::Think), int(ui::Clap), int(ui::Guitar), int(ui::DJ), -2}) {
+            input.scene = scene == -2 ? int(ui::DJ) : scene;
+            ++input.revision;
+            input.speaking = false;
+            input.mouth = 0;
+            auto start = std::chrono::steady_clock::now();
+            unsigned long checksum = 0;
+            for (int t = 0; t < 60; t++) {
+                input.now += 40;
+                if (scene == -1) {
+                    std::fill(pixels.begin(), pixels.end(), 0);
+                    for (int y = 0; y < 240; y += 30)
+                        drawFace({pixels.data() + 320 * y, 320, 30, 320, 0, y}, input.emotion, 1, 1, 0);
+                } else
+                    render();
+                if (scene == -2)
+                    composeDrawer();
+                checksum += std::count_if(pixels.begin(), pixels.end(), [](uint16_t c) { return c != 0; });
+            }
+            assert(checksum);
+            auto elapsed = std::chrono::steady_clock::now() - start;
+            printf("%d %d %.1f us/frame ink=%lu\n", trial, scene,
+                   std::chrono::duration<double, std::micro>(elapsed).count() / 60, checksum);
+        }
+    }
+}

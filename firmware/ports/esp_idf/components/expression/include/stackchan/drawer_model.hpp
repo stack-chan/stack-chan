@@ -44,6 +44,9 @@ struct DrawerSnapshot {
     std::array<sc_drawer_button, 16> buttons{};
     std::array<DrawerItemState, 16> items{};
     int drawerPage = -1;
+    bool avatarEnabled = false;
+    int avatarScene = -1;
+    uint32_t avatarRevision{};
     std::array<sc_mini_app, 8> apps{};
     sc_mini_app_view view{};
     MiniCanvas canvas;
@@ -137,6 +140,7 @@ class DrawerModel {
     bool setDrawerButtonState(const sc_drawer_toggle& update);
     bool readDrawerSelection(sc_drawer_selection& result) const;
     bool removeDrawerButton(std::string_view key);
+    void enableAvatar3d();
     void openDrawer();
     void closeDrawer();
     void tick(uint64_t monotonicMs);

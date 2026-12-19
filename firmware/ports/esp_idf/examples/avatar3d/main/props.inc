@@ -1,5 +1,5 @@
 // Included in namespace scene. Palettes follow hand_props at 7657000ec.
-inline void drawProp(Brush b,const Rig& r,Gesture g) {
+inline void drawProp(Brush b,const Rig& r,Gesture g,uint16_t background) {
     const float a=r.phase;
     auto line=[&](V p,V q,float width,unsigned color) {
         b.rod(p,q,width,color);
@@ -228,7 +228,7 @@ inline void drawProp(Brush b,const Rig& r,Gesture g) {
             int span=int(sqrtf(52*52-dy*dy));
             for(int x=-span;x<=span;x++) {
                 auto v=b.pixels[(cy+s*dy*2/3)*480+cx+x*2/3];
-                row[x+52]=v?v:color(0x123546);
+                row[x+52]=v!=background?v:color(background?0xb9e8ed:0x123546);
             }
             std::copy_n(row+52-span,span*2+1,b.pixels+(cy+s*dy)*480+cx-span);
         }

@@ -18,7 +18,7 @@ inline float ease(float t) {
 }
 
 // Coordinates refer to the centre of each hand. Durations come from hands.ts.
-inline Placement sample(ui::Gesture gesture,uint32_t elapsed,int side) {
+inline Placement sample(ui::Gesture gesture,uint32_t elapsed,int side,bool wideFace=false) {
     Placement p;
     if(gesture>=ui::Frown && gesture<ui::Mic) return p;
 
@@ -28,7 +28,7 @@ inline Placement sample(ui::Gesture gesture,uint32_t elapsed,int side) {
     const int sign=side?1:-1;
     float x=240+sign*149,y=401;
     if(gesture>=ui::Mic) {
-        scene::Rig rig(elapsed);
+        scene::Rig rig(elapsed,wideFace);
         auto wrist=rig.wrist(gesture,side);
         x=wrist.x; y=wrist.y;
         p.yaw=2.83f;
@@ -159,7 +159,7 @@ struct Motion {
         }
         uint32_t t=now-menu.gestureStart;
         for(int i=0;i<2;i++) {
-            Placement p=sample(active,t,i);
+            Placement p=sample(active,t,i,menu.wideFace);
             if(active<ui::Mic && t<180 && lastSelection && source[i].visible && p.visible && i!=drag && !dx[i] && !dy[i]) {
                 const auto& old=source[i];
                 float f=ease(t/180.f);

@@ -7,6 +7,7 @@ function(stackchan_shapogfx_ui target root)
     endif()
     target_include_directories(${target} PUBLIC "${root}/include")
     target_sources(${target} PRIVATE
+        "${root}/src/gfx3d/gfx3d.cpp"
         "${root}/src/gfx2d/graphics2d.cpp" "${root}/src/gfx2d/images.cpp"
         "${root}/src/gfx2d/lvfont.cpp" "${root}/src/gfx2d/rig.cpp" "${root}/src/gfx2d/shapes.cpp"
         "${root}/src/gfx2d/text_effect.cpp" "${root}/src/gfx2d/vg.cpp")

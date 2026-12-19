@@ -6,6 +6,8 @@ CoreS3 用のホストが LCD、タッチ、音声デバイス、Wi-Fi を所有
 
 ESP-IDF、Linux、Moddableで実装を共有する方針と、機能ごとの検証順は[共通コアとターゲットの移植設計](architecture.md)にまとめた。
 
+[3D顔の操作、従来表示への切り替え、PCでの再生](docs/avatar3d.md)
+
 ## CoreS3 用ホストをビルドする
 
 ESP-IDF 5.5 系の開発シェルで、このディレクトリから実行する。

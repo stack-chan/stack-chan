@@ -13,3 +13,5 @@ target_sources(${COMPONENT_LIB} PRIVATE "../target/stackchan_sd_card.cpp")
 target_sources(${COMPONENT_LIB} PRIVATE "../target/sd_mod_manager.cpp")
 idf_component_optional_requires(PRIVATE fatfs esp_driver_sdspi)
 target_sources(${COMPONENT_LIB} PRIVATE "../../../runtime/gaze_tracking.cpp" "../../../runtime/installed_mod.cpp" "../../../runtime/stackchan_mp3.cpp" "../target/mod_platform.cpp" "../target/stackchan_peer.cpp" "../target/stackchan_dnssd.cpp")
+
+target_sources(${COMPONENT_LIB} PRIVATE avatar3d.cpp)

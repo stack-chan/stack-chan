@@ -12,6 +12,7 @@ struct Pose {
     float zoom=1;
     int brow=0;
     float strength=0, smile=0;
+    float gazeX[2]{}, gazeY[2]{};
 };
 
 inline float breath(int ms) { return 4*sinf((ms%4000)*.00157079633f); }
@@ -59,9 +60,9 @@ struct Canvas {
 
     Graphics3D* renderer=nullptr;
 
+    Vertex vertices[97]{};
+    uint16_t indices[3*95]{};
     void mesh(const vec2f* points,int n,float depth) {
-        Vertex vertices[97]{};
-        uint16_t indices[3*95];
         int count=0;
         for(int i=0;i<n;i++) {
             vertices[i].position={points[i].x-160,120-points[i].y,depth};
@@ -191,8 +192,8 @@ struct Canvas {
         }
         projectToScreen(m,{-70,27,0},w,h,eyeAnchor[0]);
         projectToScreen(m,{70,24,0},w,h,eyeAnchor[1]);
-        eye(m,90,93,p.left,p.smile);
-        eye(m,230,96,p.right,p.smile);
+        eye(m,90+p.gazeX[0],93+p.gazeY[0],p.left,p.smile);
+        eye(m,230+p.gazeX[1],96+p.gazeY[1],p.right,p.smile);
         float width=90-40*p.mouth, height=8+50*p.mouth;
         float x=115+roundf((90-width)/2), y=119+roundf((58-height)/2);
         float right=x+roundf(width), bottom=y+roundf(height);

@@ -1,9 +1,9 @@
 #pragma once
 #include "controls.hpp"
+#include "gestures.hpp"
 namespace ui {
 enum Panel { Hidden, Bar, Drawer };
 enum Capture { Idle, Face, Edge, Menu, Ignore };
-enum Gesture { Clap, Think, Janken, Free, None, Demo, Frown, Angry, Worried, Cry, Love, Sleep, Mic, Book, Guitar, Mug, Bongo, DJ, Keys, Lever, Wheel, Camera, Whisk, Paint, Water, Loupe, Reset };
 constexpr int sceneCount=Reset-Frown;
 constexpr bool singleHand(Gesture g) {return g==Mic || g==Mug || g==Loupe;}
 constexpr bool usesHand(Gesture g,int side) {
@@ -26,6 +26,7 @@ struct MenuState {
     int listTop() const {return top+(sceneTab?handRow:0);}
     int maxScroll() const { return std::max(0,rows()*pitch()-(bottom-listTop())); }
     bool cycling=false;
+    bool wideFace=false;
     static constexpr uint32_t period=2400;
     void expression(face::Pose& p,uint32_t elapsed) const {
         float a=(elapsed%period)*6.2831853f/period;
@@ -206,14 +207,17 @@ struct MenuState {
         if(!enabled[0]) pose.left=pose.right=1;
         if(!enabled[1]) pose.mouth=0;
         if(!enabled[2]) pose.y-=face::breath(now%12000);
+        applyExpression(pose,now-gestureStart);
+        return pose;
+    }
+    void applyExpression(face::Pose& pose,uint32_t elapsed) const {
         if(gesture==Sleep) pose.left=pose.right=.24f;
         if(gesture>=Frown && gesture<=Worried) {
             pose.brow=gesture-Frown+1;
-            pose.strength=std::min(1.f,(now-gestureStart)/180.f);
+            pose.strength=std::min(1.f,elapsed/180.f);
         }
         if(gesture>=Frown) pose.mouth*=.24f;
-        expression(pose,now-gestureStart);
-        return pose;
+        expression(pose,elapsed);
     }
     bool use3d(uint32_t now,const face::Pose& p) const {
         return controls.manual ? (p.yaw || p.pitch || p.roll) : now%12000>=4000;

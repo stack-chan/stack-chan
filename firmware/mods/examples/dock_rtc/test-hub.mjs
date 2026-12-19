@@ -1,6 +1,15 @@
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { runInNewContext } from 'node:vm'
+
+const invalidPort = spawnSync(
+  process.execPath,
+  ['mods/examples/dock_rtc/provision.mjs', 'https://hub.test:0', 'token', 'ca', 'archive', 'page'],
+  { encoding: 'utf8' },
+)
+assert.equal(invalidPort.status, 1)
+assert.match(invalidPort.stderr, /Error: Invalid origin/)
 
 const source = readFileSync('mods/examples/dock_rtc/hub.js', 'utf8')
   .replace(/^import .*$/gm, '')

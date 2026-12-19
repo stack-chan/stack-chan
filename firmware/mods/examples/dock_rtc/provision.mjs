@@ -4,7 +4,7 @@ import { readFileSync, writeFileSync } from 'node:fs'
 const [origin, tokenFile, caFile, xsaFile, output] = process.argv.slice(2)
 if (!output) throw Error('Usage: provision.mjs HTTPS-origin token-file ca-file dock_rtc.xsa output.bin')
 const url = new URL(origin)
-if (url.protocol !== 'https:' || url.origin !== origin || !/^[a-z0-9.-]+$/.test(url.hostname))
+if (url.protocol !== 'https:' || url.port === '0' || url.origin !== origin || !/^[a-z0-9.-]+$/.test(url.hostname))
   throw Error('Invalid origin')
 const token = readFileSync(tokenFile, 'utf8').trim()
 const root = new X509Certificate(readFileSync(caFile))

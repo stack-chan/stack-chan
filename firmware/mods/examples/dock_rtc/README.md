@@ -23,7 +23,14 @@ For the 16 MB layout above, verify the xs partition starts at 0xfa0000 and is ex
     node mods/examples/dock_rtc/provision.mjs "$HUB_ORIGIN" "$DEVICE_TOKEN_FILE" "$CA_PEM" "$XSA" "$PRIVATE_PAGE"
     esptool --chip esp32s3 --port "$PORT" write-flash 0xfa0000 "$XSA" 0xfdf000 "$PRIVATE_PAGE"
 
-Keep the page out of version control and remove it after successful provisioning. It contains a plaintext credential. The Mod verifies its archive boundaries, writes the pairing record to the dockHub/config preference, reads it back and erases the staging page. Future upgrades can replace only the archive. To rotate the credential or change the origin, provision a fresh page and revoke the old token. NVS persists across Mod replacement. Clear private preferences before transferring hardware and only install trusted Mods.
+Keep the page out of version control and remove it after successful provisioning. It contains a plaintext credential. The Mod verifies its archive boundaries, writes the pairing record to the dockHub/config preference, reads it back and erases the staging page. Future upgrades can replace only the archive.
+### Rotate a credential or change the origin
+
+USB provisioning replaces the saved pairing before Hub authentication. Keep the previous working configuration secure until the new pairing reaches PTT ready and completes a conversation. Then revoke the old token. If Hub rejects the replacement, provision a corrected page or restore the previous valid configuration over USB. There is no automatic fallback to an old credential.
+
+### Transfer a device
+
+Revoke all device tokens at the Hub first. Clear the dockHub/config preference and other private settings in NVS. Also erase and verify the last 4096 bytes of the xs partition using the verified partition layout above, even if pairing never finished. A staged page can restore a cleared preference on boot. Remove local copies of the plaintext page. NVS persists across Mod replacement, so install only trusted Mods.
 
 On each connection the Mod requests a session ticket from POST /device/v3/dock/conversation-bootstrap, then exchanges SDP at POST /device/v3/dock/live/sessions with the ticket. Both requests use HTTPS. Errors cause a new bootstrap attempt after teardown.
 

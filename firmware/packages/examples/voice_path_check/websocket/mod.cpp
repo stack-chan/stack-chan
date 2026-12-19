@@ -1,3 +1,4 @@
+#include "../../chat_audioio/socket_conversation.hpp"
 #include "../../chat_audioio/agent_management.hpp"
 #include "../controller.hpp"
 #include "stackchan/json_view.hpp"
@@ -17,7 +18,8 @@ class Route {
     static constexpr unsigned submitMilliseconds = 80;
     inline static voice::MonoPcm<48000 * submitMilliseconds / 1000> silence;
     inline static unsigned silenceFrames{};
-    inline static bool audioOwned{}, socketOwned{}, draining{};
+    inline static SocketConversation conversation;
+    inline static bool socketOwned{}, draining{};
     inline static unsigned batchOffset{}, batchSize{}, audioOffset{}, audioBytes{};
     inline static uint32_t keepAlive{};
     inline static uint64_t connectDeadline{};
@@ -66,7 +68,6 @@ class Route {
         return worker.encoded(kind | SC_CHAT_TOOL_FAILED, id.text(), name.text());
     }
     static Status action(StackchanContext& ctx, unsigned kind, unsigned offset, unsigned length) {
-        auto& audio = ctx.audio.speaker.runtime;
         switch (kind) {
         case SC_CHAT_CONFIGURE:
             return configure();
@@ -75,7 +76,7 @@ class Route {
                 return Status::ok({});
             phase = Phase::recording;
             ctx.ui.showBalloon("Audio test: ready: speak");
-            return audio.setInputEnabled(true);
+            return conversation.enableInput(true);
         case SC_CHAT_PCM:
             if (length % 2)
                 return Status::err(SC_INVALID);
@@ -86,7 +87,7 @@ class Route {
             if (phase == Phase::playing)
                 return Status::ok({});
             phase = Phase::playing;
-            return audio.setInputEnabled(false);
+            return conversation.enableInput(false);
         case SC_CHAT_SPEAK:
             draining = phase == Phase::playing;
             silenceFrames = draining ? worker.rateOut() / 4 : 0;
@@ -110,7 +111,7 @@ class Route {
     static uint32_t delay() { return 1; }
     static Status record(StackchanContext&) { return Status::ok({}); }
     static Status open(StackchanContext& ctx) {
-        if (audioOwned || socketOwned) {
+        if (conversation.active() || socketOwned) {
             auto retry = close(ctx);
             if (retry.isErr())
                 return retry;
@@ -127,28 +128,19 @@ class Route {
         if (stamp.isErr())
             return Status::err(stamp.error());
         connectDeadline = stamp.value().now_us + 30000000;
-        auto status = audio.acquire(voice_path::mediaBudget);
-        if (status.isErr())
-            return status;
-        audioOwned = true;
-        status = audio.setVolume(voice_path::volume);
-        if (status.isOk())
-            status = audio.setInputEnabled(false);
-        if (status.isErr())
-            return status;
-        phase = Phase::opening;
-        return Status::ok({});
+        return conversation.start(ctx, voice_path::mediaBudget, voice_path::volume, [] {
+            phase = Phase::opening;
+            return Status::ok({});
+        });
     }
     static Status close(StackchanContext& ctx) {
         management.close(ctx.connectivity.http);
         auto status = socketOwned ? websocket::close() : Status::ok({});
         socketOwned = status.isErr();
-        if (audioOwned) {
-            auto& audio = ctx.audio.speaker.runtime;
-            auto aborted = audio.abortPlayback();
+        if (conversation.active()) {
+            auto released = conversation.close();
             if (status.isOk())
-                status = aborted;
-            audioOwned = false;
+                status = released;
         }
         batchOffset = batchSize = audioOffset = audioBytes = keepAlive = callIndex = callBytes = 0;
         draining = false;
@@ -206,7 +198,7 @@ class Route {
             draining = false;
             phase = Phase::recording;
             ctx.ui.showBalloon("Audio test: turn completed");
-            return audio.setInputEnabled(true);
+            return conversation.enableInput(true);
         }
         if (batchOffset < batchSize) {
             if (batchSize - batchOffset < 3)
@@ -252,7 +244,7 @@ class Route {
         default:
             return Status::err(SC_IO);
         }
-        if (phase == Phase::recording) {
+        if (conversation.uploading()) {
             capture.sampleRate = worker.rateIn();
             auto read = ctx.audio.microphone.read(capture);
             return read.isErr() ? read : worker.mic(capture.samples, 320);

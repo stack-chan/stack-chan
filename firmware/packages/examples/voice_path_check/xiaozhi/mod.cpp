@@ -1,3 +1,4 @@
+#include "../../chat_audioio/socket_conversation.hpp"
 #include "../controller.hpp"
 #include "stackchan/json_view.hpp"
 #include "stackchan/opus.hpp"
@@ -35,7 +36,8 @@ struct {
     sc_ws_worker_open header;
     char data[SC_WS_URL_LIMIT + SC_WS_XIAOZHI_HEADER_LIMIT];
 } handshake;
-bool socketOpen{}, lease{}, codec{}, upload{};
+chat_audioio::SocketConversation conversation;
+bool socketOpen{}, codec{};
 unsigned rate{}, duration{};
 Text mode{};
 Status ok() {
@@ -53,15 +55,14 @@ void envelope(Text type) {
         outgoing.quote(session.text());
     }
 }
-Status listen(StackchanContext& ctx) {
+Status listen(StackchanContext&) {
     envelope("listen");
     outgoing.append(",\"state\":\"start\",\"mode\":");
     outgoing.quote(mode);
     outgoing.byte('}');
     auto status = send();
     if (status.isOk())
-        status = ctx.audio.microphone.runtime.setInputEnabled(true);
-    upload = status.isOk();
+        status = conversation.enableInput(true);
     return status;
 }
 Status hello() {
@@ -192,8 +193,7 @@ Status textEvent(StackchanContext& ctx, WebJson item) {
         return ok();
     auto state = item.field("state");
     if (quoted(state, "start")) {
-        upload = false;
-        return ctx.audio.microphone.runtime.setInputEnabled(false);
+        return conversation.enableInput(false);
     }
     if (quoted(state, "stop") && codec) {
         auto status = silence(ctx);
@@ -207,7 +207,7 @@ Status textEvent(StackchanContext& ctx, WebJson item) {
     return ok();
 }
 struct Route {
-    static unsigned delay() { return upload ? 1 : 10; }
+    static unsigned delay() { return conversation.uploading() ? 1 : 10; }
     static Status record(StackchanContext&) { return ok(); }
     static Status open(StackchanContext& ctx) {
         unsigned length = 0;
@@ -245,22 +245,18 @@ struct Route {
                : quoted(setting, "realtime") ? Text("realtime")
                                              : Text("auto");
         session.clear();
-        auto status = ctx.audio.microphone.runtime.acquire(mediaBudget);
-        if (status.isErr())
-            return status;
-        lease = true;
-        status = ctx.audio.speaker.runtime.setVolume(volume);
-        if (status.isErr())
-            return status;
+        return conversation.start(ctx, mediaBudget, volume, connect, false);
+    }
+    static Status connect() {
         handshake.header = {url.text().size | SC_WS_XIAOZHI_V1, headers.text().size};
         detail::copy(handshake.data, url.text().data, url.text().size);
         detail::copy(handshake.data + url.text().size, headers.text().data, headers.text().size);
-        status = detail::call(SC_WS_WORKER_OPEN, &handshake,
+        auto status = detail::call(SC_WS_WORKER_OPEN, &handshake,
                               sizeof(handshake.header) + url.text().size + headers.text().size);
         socketOpen = status.isOk();
         return status;
     }
-    static Status close(StackchanContext& ctx) {
+    static Status close(StackchanContext&) {
         auto status = ok();
         if (socketOpen) {
             status = websocket::close();
@@ -272,14 +268,12 @@ struct Route {
                 status = stopped;
             codec = false;
         }
-        if (lease) {
-            ctx.audio.microphone.runtime.setInputEnabled(false);
-            auto released = ctx.audio.microphone.runtime.release();
+        if (conversation.active()) {
+            conversation.enableInput(false);
+            auto released = conversation.close();
             if (status.isOk())
                 status = released;
-            lease = false;
         }
-        upload = false;
         return status;
     }
     static Status tick(StackchanContext& ctx) {
@@ -306,7 +300,7 @@ struct Route {
             case SC_WS_BINARY: {
                 if (!codec)
                     return Status::err(SC_INVALID);
-                if (upload)
+                if (conversation.uploading())
                     break;
                 auto n = event.header.length;
                 if (!n || n > sizeof(down.packet))
@@ -327,7 +321,7 @@ struct Route {
                 return Status::err(SC_INVALID);
             }
         }
-        if (!upload)
+        if (!conversation.uploading())
             return ok();
         auto status = ctx.audio.microphone.read(microphone);
         if (status.isErr())

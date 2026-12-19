@@ -245,6 +245,7 @@ struct Host {
             break;
         case SC_AUDIO_ABORT:
         case SC_AUDIO_RELEASE:
+            assert(h.audio);
             h.mic = h.audio = false;
             break;
         case SC_AUDIO_READ: {

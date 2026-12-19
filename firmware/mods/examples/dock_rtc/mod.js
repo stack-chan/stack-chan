@@ -98,20 +98,31 @@ export default defineMod({
       }
     }
     const unsubscribe = robot.input.button?.a?.subscribe((event) => edge(event.pressed ? 'start' : 'finish'))
-    async function close(s, reason) {
-      if (s.closing) return
-      s.closing = true
+    function close(s, reason) {
+      if (!s.closing) {
+        // Set the promise before any native callback can re-enter cleanup.
+        s.closing = Promise.resolve().then(() => teardown(s, reason))
+      }
+      return s.closing
+    }
+    async function teardown(s, reason) {
       showMouth(0)
       if (!disposed) status(reason)
       view.state = 0
       for (const timer of [s.limit, s.timeout, s.open]) if (timer !== undefined) Timer.clear(timer)
       s.request?.close()
       s.native?.setInput(false)
-      await s.peer?.close()
-      await s.audio?.close()
-      s.performance?.close()
-      session = undefined
-      if (!disposed) retry = Timer.set(connect, 4000)
+      try {
+        await s.peer?.close()
+      } finally {
+        try {
+          await s.audio?.close()
+        } finally {
+          s.performance?.close()
+          session = undefined
+          if (!disposed) retry = Timer.set(connect, 4000)
+        }
+      }
     }
     function signal(s, sdp) {
       status('Offer')
@@ -137,11 +148,16 @@ export default defineMod({
           status('ICE')
           s.peer.acceptAnswer(value)
           s.open = Timer.repeat(() => {
-            if (!(s.peer.stats.peerEvents & (1 << 8))) return
-            Timer.clear(s.open)
-            s.open = undefined
-            status('RTVI')
-            send(s, 'client-ready', { version: '2.5.0', about: { library: 'stackchan' } })
+            if (s.closing) return
+            try {
+              if (!(s.peer.stats.peerEvents & (1 << 8))) return
+              Timer.clear(s.open)
+              s.open = undefined
+              status('RTVI')
+              send(s, 'client-ready', { version: '2.5.0', about: { library: 'stackchan' } })
+            } catch {
+              void close(s, 'RTVI error')
+            }
           }, 100)
         } catch {
           void close(s, 'Answer error')

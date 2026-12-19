@@ -16,6 +16,12 @@ let paused = false,
   stop,
   poll,
   closed = false
+let releasePeer,
+  audioClosed = false,
+  performanceClosed = false
+const peerClosed = new Promise((resolve) => {
+  releasePeer = resolve
+})
 class Transport {
   constructor(cb) {
     callback = cb
@@ -34,6 +40,7 @@ class Transport {
   }
   close() {
     closed = true
+    return peerClosed
   }
 }
 class Request {
@@ -64,7 +71,13 @@ const context = {
     removeEffect() {},
   },
   log: { info() {} },
-  conversation: {},
+  conversation: {
+    openRealtimePerformance: () => ({
+      close() {
+        performanceClosed = true
+      },
+    }),
+  },
   lifecycle: {
     onClose(fn) {
       stop = fn
@@ -100,7 +113,9 @@ runInNewContext(source, {
   openRealtimeAudioLease: ({ onLevel }) => {
     level = onLevel
     return {
-      close() {},
+      close() {
+        audioClosed = true
+      },
       setVolume(v) {
         assert.equal(v, 0.7)
       },
@@ -135,7 +150,18 @@ level({ direction: 'input', value: 0.8 })
 assert.deepEqual(mouths, [])
 for (const value of [0, 200, 200, 1000, 4000, 0, 800]) level({ direction: 'output', value: value / 32768 })
 assert.deepEqual(mouths, [0.1, 0.5, 1, 0, 0.4])
-await stop()
+callback({ type: 'disconnected' })
+let stopped = false
+const stopping = Promise.resolve(stop()).then(() => {
+  stopped = true
+})
+await new Promise((resolve) => setImmediate(resolve))
+assert.equal(stopped, false)
+assert.equal(audioClosed, false)
+assert.equal(performanceClosed, false)
+releasePeer()
+await stopping
+assert(audioClosed && performanceClosed)
 assert.equal(paused, false)
 level({ direction: 'output', value: 0.5 })
 assert.deepEqual(mouths, [0.1, 0.5, 1, 0, 0.4, 0])

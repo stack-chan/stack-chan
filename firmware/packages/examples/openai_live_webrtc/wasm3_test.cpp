@@ -173,4 +173,12 @@ int main(int argc, char** argv) {
     h.failRelease = false;
     event(SC_CLOSE);
     assert(!h.listening && !h.detector && !h.toggles);
+    assert(h.closes == 2);
+    // A connected worker from another owner cannot be muted or closed here.
+    h.state = {SC_LIVE_CONNECTED, 0, 0, 0};
+    event(SC_CONTEXT_CREATED);
+    event(SC_DRAWER_ACTION_BASE + 2);
+    event(SC_DRAWER_ACTION_BASE + 1);
+    event(SC_CLOSE);
+    assert(h.mutes == 1 && h.closes == 2);
 }

@@ -1,5 +1,5 @@
 #include "controller.hpp"
-#include "stackchan/live.hpp"
+#include "stackchan/webrtc_conversation.hpp"
 #ifdef STACKCHAN_PATH_CLIENT
 #include "delegate.hpp"
 #endif
@@ -15,25 +15,24 @@
 namespace {
 using namespace stackchan;
 struct WebRtc {
-    inline static bool ready{}, owned{};
+    inline static bool ready{};
     static uint32_t delay() { return 25; }
+    inline static constexpr sc_live_route_options options{
+        {STACKCHAN_PATH_LIVE_MODEL, STACKCHAN_PATH_BACKEND, STACKCHAN_PATH_VOICE,
+         "Reply in one short sentence. This is an audio path test.",
+         uint32_t(voice_path::volume * 100 + 0.5f)},
+        STACKCHAN_PATH_DELEGATION,
+        voice_path::mediaBudget.milliseconds,
+        voice_path::mediaBudget.bytes,
+        STACKCHAN_PATH_LIVE_KEY};
+    inline static voice::LiveSession conversation{options};
     static Status open(StackchanContext&) {
-        static constexpr sc_live_route_options options{
-            {STACKCHAN_PATH_LIVE_MODEL, STACKCHAN_PATH_BACKEND, STACKCHAN_PATH_VOICE,
-             "Reply in one short sentence. This is an audio path test.",
-             uint32_t(voice_path::volume * 100 + 0.5f)},
-            STACKCHAN_PATH_DELEGATION,
-            voice_path::mediaBudget.milliseconds,
-            voice_path::mediaBudget.bytes,
-            STACKCHAN_PATH_LIVE_KEY};
-        auto result = live::open(options);
-        owned = result.isOk();
         ready = false;
-        return result;
+        return conversation.start();
     }
     static Status record(StackchanContext&) { return Status::ok({}); }
     static Status pollClose() {
-        auto status = live::status();
+        auto status = conversation.status();
         if (status.isErr())
             return Status::err(status.error());
         if (status.value().state == SC_LIVE_IDLE)
@@ -43,14 +42,12 @@ struct WebRtc {
         return Status::err(SC_BUSY);
     }
     static Status close(StackchanContext&) {
-        if (!owned)
-            return Status::ok({});
-        owned = false;
-        auto result = live::close();
+        if (!conversation.active()) return Status::ok({});
+        auto result = conversation.close();
         return result.isOk() ? pollClose() : result;
     }
     static Status tick(StackchanContext& ctx) {
-        auto status = live::status();
+        auto status = conversation.status();
         if (status.isErr())
             return Status::err(status.error());
         if (status.value().state == SC_LIVE_CONNECTING)

@@ -45,9 +45,9 @@ $ npm run setup -- --device=esp32
 
 The script internally uses [`xs-dev`](https://github.com/HipsterBrown/xs-dev) to automate the setup of ModdableSDK and ESP-IDF.
 
-### Rebuilding the Moddable linker for debug builds
+### Rebuilding the Moddable linker for host builds
 
-Stack-chan's debug build can exceed the Moddable SDK 10.5.0 linker key limit.
+Both standard and debug CoreS3 host builds can exceed the Moddable SDK 10.5.0 linker limit of 8,192 keys.
 After setting up SDK 10.5.0 and loading its environment, run `npm run setup:xsl`
 from `firmware`. This applies the bundled patch in the SDK pointed to by
 `MODDABLE` and rebuilds `xsl`. The command can be rerun. Use a separate SDK

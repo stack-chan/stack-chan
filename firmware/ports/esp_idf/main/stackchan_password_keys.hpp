@@ -1,53 +1,53 @@
 #pragma once
 #include "stackchan_password_icons.hpp"
 #include "stackchan_widget_font.hpp"
-#include "stackchan_widget_round_rect.hpp"
+#include "stackchan/round_rect.hpp"
+#include <shapoco/gfx2d/graphics2d.hpp>
 #include <algorithm>
 #include <chrono>
 #include <cmath>
-#include <lvgl.h>
-#include <src/misc/lv_area_private.h>
-#include <src/widgets/buttonmatrix/lv_buttonmatrix_private.h>
 
 namespace stackchan::widgets {
 class PasswordKeys {
     using Clock = std::chrono::steady_clock;
-    inline static constexpr const char* maps[3][38]{
-        {"q",  "w", "e", "r", "t", "y", "u", "i",  "o",     "p",   "\n", "a",
-         "s",  "d", "f", "g", "h", "j", "k", "l",  "\n",    "z",   "x",  "c",
-         "v",  "b", "n", "m", "'", ",", ".", "\n", "Shift", "123", " ",  LV_SYMBOL_BACKSPACE,
-         "OK", ""},
-        {"Q",  "W", "E", "R", "T",  "Y", "U", "I",  "O",     "P",   "\n", "A",
-         "S",  "D", "F", "G", "H",  "J", "K", "L",  "\n",    "Z",   "X",  "C",
-         "V",  "B", "N", "M", "\"", "<", ">", "\n", "Shift", "123", " ",  LV_SYMBOL_BACKSPACE,
-         "OK", ""},
-        {"1",  "2", "3", "4", "5", "6", "7",  "8",  "9",     "0",   "\n", "#",
-         "$",  "%", "&", "*", "(", ")", "_",  "@",  "\n",    "!",   "?",  "/",
-         "\\", ";", ":", "=", "+", "-", "\"", "\n", "Shift", "123", " ",  LV_SYMBOL_BACKSPACE,
-         "OK", ""}};
+    static constexpr unsigned special = 29, none = 34;
+    static constexpr int fieldHeight = 24;
+    inline static constexpr char maps[3][30]{
+        "qwertyuiopasdfghjklzxcvbnm',.",
+        "QWERTYUIOPASDFGHJKLZXCVBNM\"<>",
+        "1234567890#$%&*()_@!?/\\;:=+-\""
+    };
+    struct Key {
+        int16_t x, y, w, h;
+    } keys_[34]{};
+    int width_{}, height_{};
+    unsigned pressed_ = none;
+    char text_[65]{};
+    unsigned size_{};
+    bool dirty_{}, changed_{}, down_{};
     int mode_{}, zoom_{}, shift_[2]{};
-    const char* displayed_[38]{};
-    bool expanding_{}, moving_{}, exposed_{}, skipRelease_{};
+    bool expanding_{}, moving_{}, exposed_{};
     Clock::time_point start_{}, hide_{};
     enum class Slide : uint8_t { entering, visible, leaving, hidden };
-    Slide slide_ = Slide::entering;
-    int time_ = 0;
+    Slide slide_ = Slide::hidden;
+    int time_{};
     Clock::time_point slideStart_{};
-    lv_obj_t *keys_{}, *field_{};
-    static constexpr unsigned special = 29;
+
+    void wipe() {
+        volatile char* bytes = text_;
+        for (unsigned i = 0; i < sizeof(text_); ++i)
+            bytes[i] = 0;
+        size_ = 0;
+    }
 
     void layout() {
-        // LVGL's weighted button widths cannot express individually offset, clipped Piu rows.
-        // Keep hit testing and drawing on the same rectangles in the pinned LVGL button matrix.
-        auto* matrix = reinterpret_cast<lv_buttonmatrix_t*>(keys_);
-        const auto w = lv_obj_get_width(keys_), h = lv_obj_get_height(keys_);
-        if (!matrix->button_areas || !w || !h)
-            return;
+        const int w = width_, h = height_ - fieldHeight;
         auto put = [&](unsigned i, int x, int y, int width) {
             const unsigned row = i < 10 ? 0 : i < 19 ? 1 : i < 29 ? 2 : 3;
             const int offset = rowOffset(row, time_, h);
-            lv_area_set(&matrix->button_areas[i], x * w / 320, offset + y * h / 164,
-                        (x + width) * w / 320 - 1, offset + (y + 36) * h / 164 - 1);
+            keys_[i] = {int16_t(x * w / 320), int16_t(fieldHeight + offset + y * h / 164),
+                        int16_t((x + width) * w / 320 - x * w / 320),
+                        int16_t((y + 36) * h / 164 - y * h / 164)};
         };
         unsigned i = 0;
         const int keyWidth = 28 + 2 * zoom_;
@@ -59,29 +59,25 @@ class PasswordKeys {
         constexpr int offsets[]{6, 49, 102, 230, 273}, widths[]{40, 50, 125, 40, 40};
         for (unsigned j = 0; j < 5; ++j)
             put(i++, offsets[j], 124, widths[j]);
-        lv_obj_invalidate(keys_);
+        dirty_ = true;
     }
-    void map() {
-        std::copy_n(maps[mode_], 38, displayed_);
-        displayed_[32] = LV_SYMBOL_UP;
-        displayed_[36] = zoom_ ? LV_SYMBOL_LEFT : "OK";
-        lv_buttonmatrix_set_map(keys_, displayed_);
-        lv_buttonmatrix_set_button_ctrl_all(keys_, LV_BUTTONMATRIX_CTRL_CLICK_TRIG);
-        lv_buttonmatrix_set_button_ctrl_all(keys_, LV_BUTTONMATRIX_CTRL_NO_REPEAT);
-        layout();
+    unsigned hit(int x, int y) const {
+        if (x < 0 || x >= width_ || y < fieldHeight || y >= height_)
+            return none;
+        for (unsigned i = 0; i < none; ++i) {
+            const auto& k = keys_[i];
+            if (x >= k.x && x < k.x + k.w && y >= k.y && y < k.y + k.h)
+                return i;
+        }
+        return none;
     }
     void zoom(bool expand) {
         moving_ = true;
         expanding_ = expand;
         start_ = Clock::now();
     }
-    void anchor(unsigned id) {
-        auto* device = lv_indev_active();
-        lv_point_t point{};
-        if (device)
-            lv_indev_get_point(device, &point);
-        const int width = lv_obj_get_width(keys_);
-        const int x = width ? (point.x - lv_obj_get_x(keys_)) * 320 / width : point.x;
+    void anchor(unsigned id, int x) {
+        x = x * 320 / width_;
         const bool middle = id >= 10 && id < 19;
         const int left = middle ? 22 : 6;
         auto offset = [&](double p) { return -int(std::floor(12 * (p - left) / 31)); };
@@ -103,66 +99,109 @@ class PasswordKeys {
         shift_[0] = offset(anchor);
         shift_[1] = offset(second == x ? anchor : second);
     }
-    static void key(lv_event_t* e) {
-        auto& self = *static_cast<PasswordKeys*>(lv_event_get_user_data(e));
-        const unsigned id = lv_buttonmatrix_get_selected_button(self.keys_);
-        if (id >= 34 || self.slide_ != Slide::visible || self.moving_ || self.skipRelease_)
-            return;
-        if (id == special || id == special + 1) {
-            const int mode = id == special ? 1 : 2;
-            self.mode_ = self.mode_ == mode ? 0 : mode;
-            self.map();
-            return;
-        }
-        if (id == special + 4) {
-            if (self.zoom_)
-                self.zoom(false);
-            else
-                lv_obj_send_event(self.keys_, LV_EVENT_READY, nullptr);
-            return;
-        }
-        lv_keyboard_def_event_cb(e);
-        if (id == special + 3) {
-            lv_textarea_set_password_show_time(self.field_, 500);
-            self.exposed_ = false;
-        } else {
-            self.exposed_ = true;
-            self.hide_ = Clock::now() + std::chrono::milliseconds(500);
-        }
-        if (id < special)
-            self.zoom(false);
-    }
-
     uint16_t fill(unsigned id) const {
         const bool on = (id == special && mode_ == 1) || (id == special + 1 && mode_ == 2);
         if (on)
             return 0x75e5;
-        if (lv_obj_has_state(keys_, LV_STATE_PRESSED) && lv_buttonmatrix_get_selected_button(keys_) == id &&
-            (id < special || id == special + 2 || id == special + 3))
+        if (pressed_ == id && (id < special || id == special + 2 || id == special + 3))
             return 0x9516;
         return id < special || id == special + 2 ? 0xdedb : 0x9cd3;
     }
-    void details(lv_layer_t* layer) const {
-        const auto& band = layer->buf_area;
-        lv_area_t clip, box;
-        lv_obj_get_coords(keys_, &box);
-        if (!lv_area_intersect(&clip, &layer->_clip_area, &band) || !lv_area_intersect(&clip, &clip, &box))
-            return;
-        while (layer->draw_task_head) {
-            lv_draw_dispatch_wait_for_request();
-            lv_draw_dispatch();
+
+  public:
+    static int rowOffset(unsigned row, int time, int height) {
+        int result = 0;
+        for (unsigned i = 0; i <= row; ++i) {
+            const int remaining = std::clamp(220 - time + int(i) * 250, 0, 220);
+            result += height * remaining * remaining / (220 * 220);
         }
-        auto put = [&](int x, int y, uint16_t c) {
-            if (x >= clip.x1 && x <= clip.x2 && y >= clip.y1 && y <= clip.y2)
-                *static_cast<uint16_t*>(lv_draw_buf_goto_xy(layer->draw_buf, x - band.x1, y - band.y1)) = c;
+        return result;
+    }
+    ~PasswordKeys() { wipe(); }
+    void mount(int width, int height) {
+        wipe();
+        width_ = width;
+        height_ = height;
+        slideStart_ = Clock::now();
+        slide_ = Slide::entering;
+        time_ = mode_ = zoom_ = 0;
+        pressed_ = none;
+        down_ = moving_ = exposed_ = changed_ = false;
+        layout();
+    }
+    const char* text() const { return text_; }
+    bool changed() const { return changed_; }
+    bool pointer(bool down, int x, int y, bool enabled) {
+        changed_ = false;
+        const auto id = enabled && !moving_ && slide_ == Slide::visible ? hit(x, y) : none;
+        const bool begin = down && !down_;
+        down_ = down;
+        if (begin && id < special && !zoom_) {
+            anchor(id, x);
+            zoom(true);
+            return false;
+        }
+        const auto previous = pressed_;
+        pressed_ = down && (begin || previous == id) ? id : none;
+        dirty_ |= previous != pressed_;
+        if (down || id == none || previous != id)
+            return false;
+        if (id == special || id == special + 1) {
+            const int mode = id == special ? 1 : 2;
+            mode_ = mode_ == mode ? 0 : mode;
+        } else if (id == special + 4) {
+            if (!zoom_)
+                return true;
+            zoom(false);
+        } else if (id == special + 3) {
+            if (size_) {
+                text_[--size_] = 0;
+                changed_ = true;
+            }
+            exposed_ = false;
+        } else {
+            if (size_ < sizeof(text_) - 1) {
+                text_[size_++] = id < special ? maps[mode_][id] : ' ';
+                changed_ = exposed_ = true;
+                hide_ = Clock::now() + std::chrono::milliseconds(500);
+            }
+            if (id < special)
+                zoom(false);
+        }
+        return false;
+    }
+
+    void draw(expression::Surface s, int x, int y) const {
+        namespace gfx = shapoco::gfx2d;
+        gfx::Graphics2D g(gfx::makeSurface(gfx::PixelFormat::RGB565, s.width, s.height, s.pixels,
+                                          s.stride * sizeof(uint16_t)));
+        auto rect = [&](int l, int t, int w, int h, uint16_t ink) {
+            g.fillRect(l - s.originX, t - s.originY, w, h, gfx::rgb565ToColor(ink));
         };
-        const auto* matrix = reinterpret_cast<const lv_buttonmatrix_t*>(keys_);
-        for (unsigned i = 0; i < 34; ++i) {
-            const auto& a = matrix->button_areas[i];
-            const int l = box.x1 + a.x1, r = box.x1 + a.x2, t = box.y1 + a.y1, b = box.y1 + a.y2;
-            if (t > clip.y2 || b < clip.y1 || l > clip.x2 || r < clip.x1)
+        if (slide_ == Slide::visible && y < s.originY + s.height && y + 20 > s.originY) {
+            rect(x + 12, y, width_ - 24, 20, 0xffff);
+            char mask[65]{};
+            std::fill_n(mask, size_, '*');
+            if (exposed_ && size_)
+                mask[size_ - 1] = text_[size_ - 1];
+            const int skip = std::max(0, int(size_) - std::max(0, (width_ - 24) / 8));
+            drawText(s, x + 12, y, width_ - 24, 20, mask + skip, 0, Font::widget, true);
+        }
+        rect(x, y + fieldHeight, width_, height_ - fieldHeight, 0x5acb);
+        auto put = [&](int px, int py, uint16_t c) {
+            g.setPixel(px - s.originX, py - s.originY, gfx::rgb565ToColor(c));
+        };
+        for (unsigned i = 0; i < none; ++i) {
+            const auto& k = keys_[i];
+            const int l = x + k.x, t = y + k.y, r = l + k.w - 1, b = t + k.h - 1;
+            if (t >= s.originY + s.height || b < s.originY || l >= s.originX + s.width || r < s.originX)
                 continue;
             const uint16_t color = fill(i);
+            rect(l, t, k.w, k.h, color);
+            if (i < special)
+                drawText(s, l, t, k.w, k.h, {maps[mode_] + i, 1}, 0);
+            if (i == special + 4 && !zoom_)
+                drawText(s, l, t, k.w, k.h, "OK", 0xffff);
             constexpr unsigned corner[3][3] = {{0, 17, 29}, {17, 31, 31}, {29, 31, 31}};
             for (int y = 0; y < 3; ++y)
                 for (int x = 0; x < 3; ++x) {
@@ -191,7 +230,7 @@ class PasswordKeys {
                 dx = (r - l + 1) / 2 - 17;
                 dy = 10;
             }
-            for (int y = std::max<int>(0, clip.y1 - t - dy); y < std::min<int>(20, clip.y2 - t - dy + 1); ++y)
+            for (int y = std::max<int>(0, s.originY - t - dy); y < std::min<int>(20, s.originY + s.height - t - dy); ++y)
                 for (int x = 0; x < w; ++x) {
                     const unsigned a4 = password_icons::alpha(u + x, y);
                     put(l + dx + x, t + dy + y, graphics::blendCorner(color, 0xffff, a4 * 2 + (a4 >> 3)));
@@ -199,87 +238,17 @@ class PasswordKeys {
         }
     }
 
-  public:
-    static int rowOffset(unsigned row, int time, int height) {
-        int result = 0;
-        for (unsigned i = 0; i <= row; ++i) {
-            const int remaining = std::clamp(220 - time + int(i) * 250, 0, 220);
-            result += height * remaining * remaining / (220 * 220);
-        }
-        return result;
-    }
-    void mount(lv_obj_t* keys, lv_obj_t* field) {
-        keys_ = keys;
-        field_ = field;
-        slideStart_ = Clock::now();
-        lv_obj_set_hidden(field_, true);
-        lv_obj_set_scrollable(keys, false);
-        lv_obj_set_style_bg_opa(keys, LV_OPA_COVER, 0);
-        lv_obj_set_style_bg_color(keys, lv_color_hex(0x5b5b5b), 0);
-        lv_obj_set_style_bg_color(keys, lv_color_hex(0xd8d8d8), LV_PART_ITEMS);
-        lv_obj_set_style_bg_opa(keys, LV_OPA_COVER, LV_PART_ITEMS);
-        lv_obj_set_style_radius(keys, 0, LV_PART_ITEMS);
-        lv_obj_set_style_text_color(keys, lv_color_black(), LV_PART_ITEMS);
-        lv_obj_set_style_text_font(keys, widgetFont(), LV_PART_ITEMS);
-        lv_obj_set_send_draw_task_events(keys, true);
-        lv_obj_add_event_cb(
-            keys,
-            [](lv_event_t* e) {
-                static_cast<PasswordKeys*>(lv_event_get_user_data(e))->details(lv_event_get_layer(e));
-            },
-            LV_EVENT_DRAW_POST, this);
-        lv_obj_add_event_cb(
-            keys,
-            [](lv_event_t* e) {
-                auto& self = *static_cast<PasswordKeys*>(lv_event_get_user_data(e));
-                auto* task = lv_event_get_draw_task(e);
-                auto* base = static_cast<lv_draw_dsc_base_t*>(lv_draw_task_get_draw_dsc(task));
-                if (base->part != LV_PART_ITEMS)
-                    return;
-                if (auto* fill = lv_draw_task_get_fill_dsc(task)) {
-                    const auto c = self.fill(base->id1);
-                    fill->color = lv_color_make((c >> 11) << 3, ((c >> 5) & 63) << 2, (c & 31) << 3);
-                } else if (auto* label = lv_draw_task_get_label_dsc(task)) {
-                    if (base->id1 >= special && base->id1 != special + 2) {
-                        label->color = lv_color_white();
-                        if (base->id1 != special + 4 || self.zoom_)
-                            label->opa = LV_OPA_TRANSP;
-                    }
-                }
-            },
-            LV_EVENT_DRAW_TASK_ADDED, this);
-        lv_obj_remove_event_cb(keys, lv_keyboard_def_event_cb);
-        lv_obj_add_event_cb(
-            keys,
-            [](lv_event_t* e) {
-                auto& self = *static_cast<PasswordKeys*>(lv_event_get_user_data(e));
-                auto id = lv_buttonmatrix_get_selected_button(self.keys_);
-                self.skipRelease_ = self.moving_ || (id < special && !self.zoom_);
-                if (self.slide_ == Slide::visible && !self.moving_ && id < special && !self.zoom_) {
-                    self.anchor(id);
-                    self.zoom(true);
-                }
-            },
-            LV_EVENT_PRESSED, this);
-        lv_obj_add_event_cb(keys, key, LV_EVENT_VALUE_CHANGED, this);
-        lv_obj_add_event_cb(
-            keys, [](lv_event_t* e) { static_cast<PasswordKeys*>(lv_event_get_user_data(e))->layout(); },
-            LV_EVENT_SIZE_CHANGED, this);
-        map();
-        lv_obj_update_layout(keys_);
-        layout();
-    }
     void dismiss() {
         if (slide_ == Slide::hidden || slide_ == Slide::leaving)
             return;
         slideStart_ = Clock::now() - std::chrono::milliseconds(970 - time_);
         slide_ = Slide::leaving;
-        lv_obj_set_hidden(field_, true);
+        wipe();
+        dirty_ = true;
+        exposed_ = false;
     }
     bool dismissed() const { return slide_ == Slide::hidden; }
-    void tick() {
-        if (!keys_)
-            return;
+    bool tick() {
         const auto now = Clock::now();
         if (slide_ == Slide::entering || slide_ == Slide::leaving) {
             const int elapsed = std::min<int>(
@@ -291,15 +260,22 @@ class PasswordKeys {
             }
             if (elapsed == 970) {
                 slide_ = slide_ == Slide::entering ? Slide::visible : Slide::hidden;
-                lv_obj_set_hidden(field_, slide_ != Slide::visible);
+                dirty_ = true;
             }
         }
         if (exposed_ && now >= hide_) {
-            lv_textarea_set_password_show_time(field_, 500);
+            dirty_ = true;
             exposed_ = false;
         }
-        if (!moving_)
-            return;
+        if (moving_)
+            updateZoom(now);
+        const bool dirty = dirty_;
+        dirty_ = false;
+        return dirty;
+    }
+
+  private:
+    void updateZoom(Clock::time_point now) {
         const int step = std::min<int>(
             6, std::chrono::duration_cast<std::chrono::milliseconds>(now - start_).count() / 33);
         const int next = expanding_ ? step : 6 - step;
@@ -309,7 +285,7 @@ class PasswordKeys {
         }
         if (step == 6) {
             moving_ = false;
-            map();
+            dirty_ = true;
         }
     }
 };

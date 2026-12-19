@@ -1,91 +1,127 @@
 #pragma once
 #include "../components/expression/drawer_glyph.hpp"
-#include <lvgl.h>
+#include "stackchan/expression.hpp"
+#include <algorithm>
+#include <shapoco/gfx2d/graphics2d.hpp>
 
 namespace stackchan::widgets {
-template <bool K8, unsigned Scale = 1> inline lv_font_t bitmapFont(const lv_font_t* fallback) {
-    using namespace expression::font;
-    lv_font_t font{};
-    static_assert(Scale == 1 || (K8 && Scale == 2));
-    font.line_height = Scale == 2 ? 24 : 14;
-    font.fallback = fallback;
-    font.get_glyph_dsc = [](const lv_font_t*, lv_font_glyph_dsc_t* dsc, uint32_t code, uint32_t) {
-        const auto* glyph = K8 ? k8x12(code) : noto(code);
-        if (!glyph)
-            return false;
-        dsc->format = LV_FONT_GLYPH_FORMAT_A8;
-        dsc->adv_w = dsc->box_w = glyph[2] * Scale;
-        dsc->box_h = (K8 ? 12 : 14) * Scale;
-        dsc->ofs_x = 0;
-        dsc->ofs_y = K8 && Scale == 1 ? 1 : 0;
-        dsc->gid.src = glyph;
-        return true;
-    };
-    font.get_glyph_bitmap = [](lv_font_glyph_dsc_t* dsc, lv_draw_buf_t* draw) -> const void* {
-        if (!draw || !draw->data)
-            return nullptr;
-        Glyph glyph{static_cast<const uint8_t*>(dsc->gid.src), K8 ? 12u : 14u};
-        for (unsigned y = 0; y < dsc->box_h; ++y) {
-            auto* out = draw->data + y * draw->header.stride;
-            for (unsigned x = 0; x < dsc->box_w; ++x)
-                out[x] = glyph.ink(x / Scale, y / Scale) ? 255 : 0;
-        }
-        return draw;
-    };
-    return font;
-}
-
-inline const lv_font_t* brandFont() {
-    static const lv_font_t font = bitmapFont<true, 2>(nullptr);
-    return &font;
-}
-
-inline const lv_font_t* widgetFont() {
-    static const lv_font_t cjk = bitmapFont<false>(nullptr);
-    static const lv_font_t combined = [] {
-        auto font = *LV_FONT_DEFAULT;
-        font.fallback = &cjk;
-        return font;
-    }();
-    static const lv_font_t k8 = bitmapFont<true>(&combined);
-    return &k8;
-}
+enum class Font { widget, settings, brand };
+namespace bitmap {
 extern "C" const uint8_t _binary_settings_font_bin_start[];
-inline const lv_font_t* settingsFont() {
-    static const auto cjk = [] {
-        lv_font_t font{};
-        font.line_height = 16;
-        font.base_line = 3;
-        font.fallback = widgetFont()->fallback;
-        font.get_glyph_dsc = [](const lv_font_t*, lv_font_glyph_dsc_t* dsc, uint32_t code, uint32_t) {
-            using expression::font::lookup;
-            const auto* glyph = lookup(_binary_settings_font_bin_start, 39, code);
-            if (!glyph)
-                return false;
-            dsc->adv_w = glyph[2];
-            dsc->ofs_x = int8_t(glyph[3]);
-            dsc->ofs_y = int8_t(glyph[4]);
-            dsc->box_w = glyph[5];
-            dsc->box_h = glyph[6];
-            dsc->format = LV_FONT_GLYPH_FORMAT_A8;
-            dsc->gid.src = glyph + 7;
-            return true;
-        };
-        font.get_glyph_bitmap = [](lv_font_glyph_dsc_t* dsc, lv_draw_buf_t* buf) -> const void* {
-            if (!buf || !buf->data)
-                return nullptr;
-            const auto* rows = static_cast<const uint8_t*>(dsc->gid.src);
-            for (unsigned y = 0; y < dsc->box_h; ++y) {
-                const auto row = expression::font::word(rows + y * 2);
-                auto* out = buf->data + y * buf->header.stride;
-                for (unsigned x = 0; x < dsc->box_w; ++x)
-                    out[x] = row & (1u << x) ? 255 : 0;
+
+struct Glyph {
+    const uint8_t* rows;
+    int width, height, advance, dx, dy;
+    bool k8;
+
+    bool ink(int x, int y) const {
+        return k8 ? rows[y] & (0x80u >> x) : expression::font::word(rows + 2 * y) & (1u << x);
+    }
+};
+
+inline Glyph lookup(Font font, uint32_t code) {
+    using namespace expression::font;
+    const auto* base = k8x12(code);
+    if (!base && font == Font::settings) {
+        if (auto* g = expression::font::lookup(_binary_settings_font_bin_start, 39, code))
+            return {g + 7, g[5], g[6], g[2], int8_t(g[3]), 14 - g[6] - int8_t(g[4]), false};
+    }
+    if (!base) {
+        if (auto* g = noto(code))
+            return {g + 3, g[2], 14, g[2], 0, 0, false};
+        base = k8x12('?');
+    }
+    return {base + 3, base[2], 12, base[2], 0, font == Font::brand ? 0 : 1, true};
+}
+
+inline uint32_t next(std::string_view& input) {
+    const auto first = uint8_t(input.front());
+    input.remove_prefix(1);
+    if (first < 128)
+        return first;
+    int count = first < 0xe0 ? 1 : first < 0xf0 ? 2 : 3;
+    if (first < 0xc2 || first > 0xf4)
+        return '?';
+    uint32_t code = first & (0x3fu >> count);
+    while (count--) {
+        if (input.empty() || (input.front() & 0xc0) != 0x80)
+            return '?';
+        code = (code << 6) | (input.front() & 63);
+        input.remove_prefix(1);
+    }
+    return code;
+}
+} // namespace bitmap
+
+inline void drawText(expression::Surface s, int x, int y, int w, int h, std::string_view value, uint16_t color,
+                     Font font = Font::widget, bool left = false, int lineHeight = 0, bool wrap = false) {
+    namespace gfx = shapoco::gfx2d;
+    if (value.empty() || w <= 0 || h <= 0 || y + h <= s.originY || y >= s.originY + s.height ||
+        x + w <= s.originX || x >= s.originX + s.width)
+        return;
+    const int scale = font == Font::brand ? 2 : 1;
+    const int height = font == Font::brand ? 24 : 14;
+    if (!lineHeight)
+        lineHeight = height;
+    int top = y, bottom = y + h;
+    if (!wrap) {
+        const int block = height + int(std::count(value.begin(), value.end(), '\n')) * lineHeight;
+        y += (h - block) / 2;
+        // Settings glyphs can extend beyond the baseline into the next row.
+        top = std::max(top, y);
+        bottom = std::min(bottom, y + block);
+    }
+    gfx::Graphics2D target(gfx::makeSurface(gfx::PixelFormat::RGB565, s.width, s.height, s.pixels,
+                                           s.stride * sizeof(uint16_t)));
+    target.setClipRect(x - s.originX, top - s.originY, w, bottom - top);
+    const auto ink = gfx::rgb565ToColor(color);
+    while (!value.empty() && y < bottom && y < s.originY + s.height) {
+        auto line = value;
+        int width = 0, breakWidth = 0;
+        std::string_view afterBreak;
+        while (!value.empty() && value.front() != '\n') {
+            auto rest = value;
+            const auto code = bitmap::next(rest);
+            const auto glyph = bitmap::lookup(font, code);
+            if (wrap && width && width + glyph.advance * scale > w) {
+                if (breakWidth && code < 128) {
+                    width = breakWidth;
+                    value = afterBreak;
+                }
+                break;
             }
-            return buf;
-        };
-        return font;
-    }();
-    static const lv_font_t standard = bitmapFont<true>(&cjk);
-    return &standard;
+            width += glyph.advance * scale;
+            value = rest;
+            if (code >= 128 || code == ' ' || code == '-') {
+                breakWidth = width;
+                afterBreak = rest;
+            }
+        }
+        line = line.substr(0, line.size() - value.size());
+        if (!value.empty() && value.front() == '\n')
+            value.remove_prefix(1);
+        int pen = x + (left ? 0 : (w - width) / 2);
+        while (!line.empty() && pen < x + w && y + height >= s.originY) {
+            const auto g = bitmap::lookup(font, bitmap::next(line));
+            for (int row = 0; row < g.height; ++row) {
+                const int rowY = y + (row + g.dy) * scale - s.originY;
+                if (rowY >= s.height || rowY + scale <= 0)
+                    continue;
+                for (int col = 0; col < g.width;) {
+                    if (!g.ink(col, row)) {
+                        ++col;
+                        continue;
+                    }
+                    int start = col++;
+                    while (col < g.width && g.ink(col, row))
+                        ++col;
+                    target.fillRect(pen + (start + g.dx) * scale - s.originX, rowY, (col - start) * scale,
+                                    scale, ink);
+                }
+            }
+            pen += g.advance * scale;
+        }
+        y += lineHeight;
+    }
 }
 } // namespace stackchan::widgets

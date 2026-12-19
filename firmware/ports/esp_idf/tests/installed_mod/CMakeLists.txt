@@ -23,7 +23,7 @@ target_compile_definitions(installed_mod_test PRIVATE STACKCHAN_TEST_DICTIONARY=
 target_compile_features(installed_mod_test PRIVATE cxx_std_20)
 target_sources(installed_mod_test PRIVATE "${expression}/image_avatar.cpp" "${expression}/balloon.cpp" "${expression}/avatar.cpp"
     "${avds}/avds-engine.c" "${avds}/avds-render.c")
-target_include_directories(installed_mod_test PRIVATE "${avds}")
+target_include_directories(installed_mod_test PRIVATE "${avds}" "${firmware}/core")
 target_sources(installed_mod_test PRIVATE "${avds}/avds-raster.c" "${avds}/avds-raster-standalone.c")
 target_include_directories(installed_mod_test PRIVATE "${root}/.dr_libs" "${firmware}/vendor/stackchan-voice/include" ports "${root}/main"
     "${firmware}/runtime" "${root}/target"
@@ -31,7 +31,11 @@ target_include_directories(installed_mod_test PRIVATE "${root}/.dr_libs" "${firm
     "${components}/speech/include" "${components}/expression/include" "${components}/robot_io/include"
     "${firmware}/abi/include" "${firmware}/core/include")
 target_compile_definitions(m3 PRIVATE d_m3UseDispatchLoop=1 d_m3HasGasMetering=1 d_m3MaxLinearMemoryPages=8 d_m3MaxNativeStack=16384)
-if(CMAKE_C_COMPILER_ID MATCHES "^(GNU|Clang|AppleClang)$")
+if(MINGW AND CMAKE_C_COMPILER_ID STREQUAL "GNU" AND CMAKE_C_COMPILER_VERSION MATCHES "^16[.]1[.]")
+    # MinGW GCC 16.1 crashes in wasm3 op_If_s when exporting the default MOD's
+    # settings screens at -O2. Keep the bounded dispatch loop for this host.
+    target_compile_options(m3 PRIVATE -O1)
+elseif(CMAKE_C_COMPILER_ID MATCHES "^(GNU|Clang|AppleClang)$")
     target_compile_options(m3 PRIVATE -O2 -foptimize-sibling-calls)
 endif()
 target_sources(installed_mod_test PRIVATE "${firmware}/core/mod/package.cpp"
@@ -274,27 +278,18 @@ target_include_directories(startup_wifi_test PRIVATE "${firmware}/abi/include")
 target_compile_options(startup_wifi_test PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/UNDEBUG>" "$<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-UNDEBUG>")
 add_test(NAME startup-wifi-policy COMMAND startup_wifi_test)
 
-if(STACKCHAN_SHAPOGFX_SOURCE OR DEFINED ENV{STACKCHAN_SHAPOGFX_SOURCE} OR EXISTS "${root}/.shapo-gfx/.git")
-    set(COMPONENT_LIB installed_mod_test)
-    include("${root}/shapo-ui.cmake")
-endif()
-if(STACKCHAN_LVGL_SOURCE)
-    set(LV_CONF_SKIP ON CACHE BOOL "" FORCE)
-    set(LV_BUILD_USE_KCONFIG OFF CACHE BOOL "" FORCE)
-    add_subdirectory("${STACKCHAN_LVGL_SOURCE}" lvgl EXCLUDE_FROM_ALL)
-    target_sources(installed_mod_test PRIVATE launcher_render.cpp timeline_render.cpp "${root}/main/stackchan_timelines.cpp" widget_render.cpp "${root}/main/stackchan_widgets.cpp")
-    target_compile_definitions(installed_mod_test PRIVATE STACKCHAN_TEST_WIDGET_RENDER=1)
-    target_link_libraries(installed_mod_test PRIVATE lvgl::lvgl)
-    add_test(NAME timeline-mod COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/widget_sessions.py" "$<TARGET_FILE:installed_mod_test>" --timeline)
-    add_test(NAME animation-timeline COMMAND installed_mod_test --timeline-render)
-    add_test(NAME widget-projection COMMAND installed_mod_test --widget-render)
-    add_test(NAME settings-pixels COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/settings_pixels.py"
-        "$<TARGET_FILE:default_behavior_test>" "$<TARGET_FILE:installed_mod_test>" "${default_package}")
-    set_tests_properties(settings-pixels PROPERTIES FIXTURES_REQUIRED default_package)
-    if(HTTP_SERVICE_NODE)
-        add_test(NAME playground-pixels COMMAND "${Python3_EXECUTABLE}"
-            "${firmware}/packages/examples/mini_app_ui_sample/pixels.py" "$<TARGET_FILE:installed_mod_test>" "${HTTP_SERVICE_NODE}")
-    endif()
+set(COMPONENT_LIB installed_mod_test)
+include("${root}/shapo-ui.cmake")
+target_sources(installed_mod_test PRIVATE launcher_render.cpp timeline_render.cpp "${root}/main/stackchan_timelines.cpp" widget_render.cpp "${root}/main/stackchan_widgets.cpp")
+add_test(NAME timeline-mod COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/widget_sessions.py" "$<TARGET_FILE:installed_mod_test>" --timeline)
+add_test(NAME animation-timeline COMMAND installed_mod_test --timeline-render)
+add_test(NAME widget-projection COMMAND installed_mod_test --widget-render)
+add_test(NAME settings-pixels COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/settings_pixels.py"
+    "$<TARGET_FILE:default_behavior_test>" "$<TARGET_FILE:installed_mod_test>" "${default_package}")
+set_tests_properties(settings-pixels PROPERTIES FIXTURES_REQUIRED default_package)
+if(HTTP_SERVICE_NODE)
+    add_test(NAME playground-pixels COMMAND "${Python3_EXECUTABLE}"
+        "${firmware}/packages/examples/mini_app_ui_sample/pixels.py" "$<TARGET_FILE:installed_mod_test>" "${HTTP_SERVICE_NODE}")
 endif()
 
 add_test(NAME widget-session-events COMMAND "${Python3_EXECUTABLE}"

@@ -257,7 +257,7 @@ void drawScreen(Surface s, const DrawerSnapshot& state) {
     }
     label(s,48,15,hostMessage(state.locale,"miniApps.title"));
     if (!state.appCount) {
-        label(s, 12, 135, hostMessage(Locale::ja, "miniApps.empty"), 0xbe19);
+        label(s, 12, 136, hostMessage(Locale::ja, "miniApps.empty"), 0xbe19);
         return;
     }
     const int top = std::max(52,s.originY), bottom = std::min(height-8,s.originY+s.height);
@@ -271,7 +271,7 @@ void drawScreen(Surface s, const DrawerSnapshot& state) {
         rect(s,0,y,right,rowHeight,int(i)==state.listPressed ? pressed : surface);
         rect(s, 0, y + rowHeight - 1, right, 1, int(i) == state.listPressed ? border : pressed);
         drawDrawerIcon(s, miniAppIcon(state.apps[i].icon), {8, int16_t(y + 6)});
-        label(s, 42, y + 16, state.apps[i].title);
+        label(s, 42, y + 16, state.apps[i].title, 0xffff, 312);
     }
 }
 } // namespace
@@ -557,6 +557,7 @@ bool DrawerModel::registerMiniApp(const void *data, size_t size) {
     std::move_backward(insert,end,end+1);
     *insert = app;
     ++state_.appCount;
+    ++state_.appRevision;
     return true;
 }
 bool DrawerModel::unregisterMiniApp(std::string_view id) {
@@ -566,6 +567,7 @@ bool DrawerModel::unregisterMiniApp(std::string_view id) {
         if (state_.apps[i].handle == state_.activeHandle) returnToFace();
         std::move(state_.apps.begin()+i+1, state_.apps.begin()+state_.appCount, state_.apps.begin()+i);
         --state_.appCount;
+        ++state_.appRevision;
         if (!state_.appCount && state_.screen == ScreenKind::launcher) returnToFace();
         state_.listPressed = -1;
         state_.listScroll = std::min(state_.listScroll,std::max(0,int(state_.appCount)*rowHeight-180));
@@ -784,10 +786,20 @@ bool DrawerModel::setWidgetText(uint32_t session, uint16_t id, std::string text,
     ++state_.widgetRevision;
     return true;
 }
-bool DrawerModel::copyWidgets(uint32_t session, uint32_t revision, WidgetTree& out) const {
+bool DrawerModel::copyWidgets(uint32_t session, uint32_t revision, WidgetTree& out, uint16_t* changed) const {
     std::lock_guard guard(lock_);
     if (!widgets_ || session != state_.mainSession || revision != state_.widgetRevision)
         return false;
+    if (changed) {
+        static_assert(SC_WIDGET_LIMIT <= 16);
+        *changed = widgets_->disabledButtons ^ out.disabledButtons;
+        for (unsigned i = 0; i < widgets_->count; ++i) {
+            if (i >= out.count || std::memcmp(&widgets_->nodes[i], &out.nodes[i], sizeof(sc_widget)) ||
+                widgets_->extendedText[i] != out.extendedText[i] || widgets_->lineHeights[i] != out.lineHeights[i] ||
+                (widgets_->imageNode == i + 1 && widgets_->imageRevision != out.imageRevision))
+                *changed |= 1u << i;
+        }
+    }
     out = *widgets_;
     return true;
 }
@@ -952,6 +964,7 @@ void DrawerModel::reset() {
     std::lock_guard guard(lock_);
     state_.chatState = state_.chatMeter = state_.chatSpinner = 0;
     state_.count = state_.appCount = 0;
+    ++state_.appRevision;
     state_.items = {};
     state_.drawerPage = -1;
     state_.pressed = -1;

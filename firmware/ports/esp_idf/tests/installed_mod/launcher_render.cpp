@@ -1,6 +1,3 @@
-#ifdef STACKCHAN_SHAPOGFX_UI
-#include "stackchan_shapo_ui.hpp"
-#endif
 #include "stackchan_widgets.hpp"
 #include "ui_font_samples.hpp"
 #include <algorithm>
@@ -26,9 +23,6 @@ void launcherRenderContract() {
         assert(display.draw(drawer, drawer.snapshot(), scratch.data(), sizeof(scratch), false, flush));
     };
     auto pixel = [&](int x, int y) { return lcd[(y - 44) * 320 + x]; };
-#ifdef STACKCHAN_SHAPOGFX_UI
-    widgets::shapo::fills = widgets::shapo::glyphs = 0;
-#endif
     drawer.openMiniAppLauncher();
     auto empty = drawer.snapshot();
     assert(empty.screen == expression::ScreenKind::face);
@@ -45,9 +39,6 @@ void launcherRenderContract() {
     drawer.openMiniAppLauncher();
     draw();
     assert(crc32(0, reinterpret_cast<const uint8_t*>(lcd.data()), sizeof(lcd)) == 0x9d7f63e4);
-#ifdef STACKCHAN_SHAPOGFX_UI
-    assert(widgets::shapo::fills && widgets::shapo::glyphs);
-#endif
     assert(pixel(1, 51) == 0x1082 && pixel(1, 52) == 0x2125 && pixel(1, 95) == 0x31a7);
     assert(pixel(14, 73) == 0xffff && pixel(17, 73) == 0x1082);
     const auto& firstLetter = fontSamples[0];
@@ -115,5 +106,16 @@ void launcherRenderContract() {
     assert(frame() == 0xf8456046);
     wide.touchMove(100, 105);
     assert(!wide.touchEnd(100, 105).event);
-    assert(frame() == 0xaa307a4c);
+    const int offset = wide.snapshot().listScroll;
+    const auto scrolled = frame();
+    assert(scrolled == 0xaa307a4c);
+    // A replacement between two refreshes keeps the count unchanged.
+    assert(wide.unregisterMiniApp("app.6"));
+    sc_mini_app replacement{6, "app.6", "F 設定 2", SC_MINI_ICON_SETTINGS, 0};
+    assert(wide.registerMiniApp(&replacement, sizeof(replacement)));
+    wide.touchBegin(100, 228);
+    wide.touchMove(100, 105);
+    assert(!wide.touchEnd(100, 105).event);
+    assert(wide.snapshot().listScroll == offset);
+    assert(frame() != scrolled);
 }

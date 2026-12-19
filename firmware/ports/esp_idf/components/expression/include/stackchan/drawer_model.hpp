@@ -49,6 +49,7 @@ struct DrawerSnapshot {
     MiniCanvas canvas;
     unsigned count = 0;
     unsigned appCount = 0;
+    uint32_t appRevision{};
     uint16_t activeHandle = 0;
     uint32_t mainSession = 0, widgetRevision = 0;
     Locale locale = Locale::ja;
@@ -121,7 +122,7 @@ class DrawerModel {
     bool removeFaceButton(uint32_t token);
     bool ownsFaceButton(uint32_t token) const;
     bool setScrollChildTop(const sc_widget_child_top& change);
-    bool copyWidgets(uint32_t session, uint32_t revision, WidgetTree& out) const;
+    bool copyWidgets(uint32_t session, uint32_t revision, WidgetTree& out, uint16_t* changed = nullptr) const;
     bool setThumbnail(uint32_t session, uint16_t id, const thumbnail::Image&);
     bool copyThumbnail(uint32_t session, uint32_t revision, thumbnail::Image&) const;
     bool setWidgetSlider(const sc_widget& node);

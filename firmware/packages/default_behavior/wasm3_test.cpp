@@ -807,6 +807,8 @@ int main(int argc, char** argv) {
         save("timezone");
         select("back");
         ticks(1);
+        // Match the 50% volume used for the XS reference frames.
+        h.savedVolume = "0.5";
         select("volume");
         save("volume");
         select("back");

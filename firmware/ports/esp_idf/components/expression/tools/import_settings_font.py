@@ -1,4 +1,4 @@
-"""Convert the original packaged StackchanCJK-12 font into monochrome LVGL glyph rows."""
+"""Convert the original packaged StackchanCJK-12 font into monochrome glyph rows."""
 
 import argparse
 import struct

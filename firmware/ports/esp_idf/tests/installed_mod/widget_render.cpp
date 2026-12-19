@@ -384,6 +384,16 @@ void widgetRenderContract() {
     assert(!drawer.setScrollChildTop({screen.handle, back.id, -7}));
     assert(drawer.setScrollChildTop({screen.handle, child.id, -7}));
     assert(display.draw(drawer, drawer.snapshot(), scratch.data(), sizeof(scratch), false, flush));
+    // A child can overlap a button behind its viewport. Only the visible
+    // part owns taps, and a scroll must restore the pixels it vacated.
+    assert(display.button(screen.handle, 30, 39) == back.id);
+    assert(display.button(screen.handle, 30, 40) == child.id);
+    assert(display.button(screen.handle, 30, 70) == child.id);
+    assert(display.button(screen.handle, 30, 71) == 0);
+    assert(drawer.setScrollChildTop({screen.handle, child.id, 40}));
+    assert(display.draw(drawer, drawer.snapshot(), scratch.data(), sizeof(scratch), false, flush));
+    assert(lcd[60 * 320 + 30] == scrollArea.color && lcd[82 * 320 + 30] == child.color);
+    assert(!display.button(screen.handle, 30, 60) && display.button(screen.handle, 30, 82) == child.id);
     display.beginScroll(30, 110);
     assert(display.moveScroll(30, 70) == 1);
     assert(display.moveScroll(30, 30) == 1);

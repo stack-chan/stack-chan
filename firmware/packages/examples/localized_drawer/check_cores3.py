@@ -32,7 +32,7 @@ def check(console, locale, slot, generation):
         while time.monotonic() < deadline:
             console.send("panel 0 0")
             frame = console.wait(
-                r"ui-panel: crc=(\w+) pixels=(\d+) edge=(\d+) page=(-?\d+) rows=(\d+) scroll=\d+ lvgl=1"
+                r"ui-panel: crc=(\w+) pixels=(\d+) edge=(\d+) page=(-?\d+) rows=(\d+) scroll=\d+ overlay=1"
             )
             if frame[3] == "160":
                 if frame.groups()[1:] != ("38400", "160", "-1", "1"):

@@ -4,7 +4,7 @@ Build the two-player MOD from `stackchan-idf` with `python packages/examples/med
 
 Podcast uses the RSS reader and episode controls. It tries the selected episode's JPEG artwork first, then the feed's artwork, and renders a 64 × 64 RGB565 thumbnail. Changing the selection cancels the previous lookup. The secondary HTTP channel lets RSS load during radio playback. Media GETs follow up to five redirects and reject redirects from HTTPS to HTTP. WebRadio uses the eight stations from the standalone radio MOD.
 
-The Podcast and WebRadio players, episode list and station list use SDK widgets rendered by LVGL. To compare the English and Japanese layouts with the original XS frames, build `installed_mod_test` with `STACKCHAN_LVGL_SOURCE` and build the tests in `packages/examples/podcast/tests`. Run the Podcast test suite with `STACKCHAN_MEDIA_RENDERER` set to the absolute path of that `installed_mod_test` executable. The comparison covers every pixel in the 320 × 196 application area beneath the AppBar.
+The Podcast and WebRadio players, episode list and station list use SDK widgets rendered by ShapoGFX. To compare the English and Japanese layouts with the original XS frames, build `installed_mod_test` after running `prepare.py` and build the tests in `packages/examples/podcast/tests`. Run the Podcast test suite with `STACKCHAN_MEDIA_RENDERER` set to the absolute path of that `installed_mod_test` executable. The comparison covers every pixel in the 320 × 196 application area beneath the AppBar.
 
 ## Single-source player
 

@@ -25,17 +25,19 @@ python tests/hil/appbar_cores3.py --port COM12
 
 `prepare.py` は `shapo-gfx.rev` の版を取得する。既存のチェックアウトを使う場合は、
 準備と CMake の両方で環境変数 `STACKCHAN_SHAPOGFX_SOURCE` にその絶対パスを指定する。
-顔の実験ブランチは不要。PC の `tests/installed_mod` でも同じ変数と
-`STACKCHAN_LVGL_SOURCE` を指定し、`widget-projection` と `settings-pixels` を実行する。
+顔の実験ブランチは不要。PC では `tests/installed_mod` をビルドし、
+`widget-projection`、`animation-timeline`、`settings-pixels` を実行する。
 
-AppBar と Drawer は `DrawerSnapshot` から転送用バンドに直接描く。Drawer を開くときに
-確保していた 160 × 240 × 2 バイトの PSRAM バッファと専用 LVGL display は廃止した。
-実機で上表を再生するときは、`ui-panel` の `overlay=1` が Drawer 表示中を示す。
-サブメニューではスクロール後も見出しと戻るアイコンが固定されることを確認する。
+AppBar、Drawer、アプリ一覧は `DrawerSnapshot` から転送用バンドに直接描く。Drawer 専用の
+160 × 240 × 2 バイトの PSRAM バッファは廃止した。実機で上表を再生するときは、
+`ui-panel` の `overlay=1` が Drawer 表示中を示す。サブメニューではスクロール後も
+見出しと戻るアイコンが固定されることを確認する。
 
-スプラッシュ、設定、アプリ一覧、Wi-Fi 入力では、LVGL 9.6 のレイアウトと入力判定を維持する。
-`Display::draw` の同期更新中に ShapoGFX が不透明な矩形と既存の二値フォントを描画する。
-グラデーション、半透明、代替フォントを含むラベルなどは LVGL のソフトウェア描画に任せる。
-ShapoGFX の LVGL フォント互換機能は無効にしている。LVGL 更新時は描画タスクと
-グリフの内部構造、キーボードのボタン領域、タイムラインの互換性を確認する。
-USB 承認とパスワード確定の通知は LCD の `endWrite()` 後に行う。
+設定と MOD の画面では、親から順に各ノードの位置とクリップ範囲を求める。
+描画は子を手前に重ね、タッチは手前から同じ範囲を調べる。座標の原点は画面本体の左上で、
+全画面表示以外は LCD 転送時に AppBar の 44 px を加える。移動前後の領域をまとめて再描画する。
+
+文字は k8x12、設定用の字形、Drawer 用の字形を使い、連続した画素を ShapoGFX で塗る。
+キーボードは表示と入力でキーの矩形を共有する。USB 承認とパスワード確定の通知は
+LCD の `endWrite()` 後に行う。タイムラインは各区間の開始値と経過時間から計算する。
+LVGL のライブラリとヘッダーは不要。ShapoGFX のフォント互換機能も無効にしている。

@@ -414,7 +414,7 @@ int main(int argc,char** argv) {
                 return;
             }
         }
-        assert(false && "tap did not hit an enabled LVGL control");
+        assert(false && "tap did not hit an enabled control");
     };
     event(SC_LAUNCH);event(SC_CONTEXT_CREATED);
     if (standalone) {

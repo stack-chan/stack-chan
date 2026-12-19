@@ -1,7 +1,6 @@
 import { borrowLiveAudio, openRealtimeAudioLease } from 'realtimeConversation/audioLease'
 import Transport from 'realtimeConversation/transport'
-import settings from 'dock-rtc-settings'
-import { Request } from 'http'
+import hubAnswer from 'dock-hub'
 import { defineMod } from 'mod-kit'
 import * as Piu from 'piu/MC'
 import Timer from 'timer'
@@ -118,11 +117,6 @@ export default defineMod({
       if (!disposed) status(reason)
       view.state = 0
       for (const timer of [s.limit, s.timeout, s.open]) if (timer !== undefined) Timer.clear(timer)
-      try {
-        s.request?.close()
-      } catch {
-        robot.log.info('[dock-rtc] Offer already closed')
-      }
       s.native?.setInput(false)
       try {
         await s.peer?.close()
@@ -136,44 +130,26 @@ export default defineMod({
         }
       }
     }
-    function signal(s, sdp) {
-      status('Offer')
-      const req = new Request({
-        address: settings.host,
-        port: settings.port,
-        method: 'POST',
-        path: '/offer',
-        headers: ['Authorization', 'Bearer ' + settings.token, 'Content-Type', 'application/sdp'],
-        body: sdp,
-        response: String,
-      })
-      s.request = req
-      let code
-      req.callback = (event, value) => {
+    async function signal(s, sdp) {
+      try {
+        const value = await hubAnswer(sdp, () => !s.closing, status)
         if (s.closing) return
-        if (event === Request.status) code = value
-        if (event === Request.error) void close(s, 'Hub offline')
-        if (event !== Request.responseComplete) return
-        s.request = undefined
-        if (code !== 200 || !value?.startsWith('v=0')) return void close(s, 'Hub ' + code)
-        try {
-          status('ICE')
-          s.peer.acceptAnswer(value)
-          s.open = Timer.repeat(() => {
-            if (s.closing) return
-            try {
-              if (!(s.peer.stats.peerEvents & (1 << 8))) return
-              Timer.clear(s.open)
-              s.open = undefined
-              status('RTVI')
-              send(s, 'client-ready', { version: '2.5.0', about: { library: 'stackchan' } })
-            } catch {
-              void close(s, 'RTVI error')
-            }
-          }, 100)
-        } catch {
-          void close(s, 'Answer error')
-        }
+        status('ICE')
+        s.peer.acceptAnswer(value)
+        s.open = Timer.repeat(() => {
+          if (s.closing) return
+          try {
+            if (!(s.peer.stats.peerEvents & (1 << 8))) return
+            Timer.clear(s.open)
+            s.open = undefined
+            status('RTVI')
+            send(s, 'client-ready', { version: '2.5.0', about: { library: 'stackchan' } })
+          } catch {
+            void close(s, 'RTVI error')
+          }
+        }, 100)
+      } catch (error) {
+        if (!s.closing) void close(s, String(error.message).slice(0, 22))
       }
     }
     function receive(s, event) {
@@ -221,7 +197,7 @@ export default defineMod({
         s.native.setInput(false)
         s.audio.setVolume(0.7)
         s.peer = new Transport((event) => receive(s, event), s.native)
-        s.timeout = Timer.set(() => void close(s, 'Timeout'), 25000)
+        s.timeout = Timer.set(() => void close(s, 'Timeout'), 50000)
         s.peer.start()
       } catch (error) {
         void close(s, String(error.message).slice(0, 24))

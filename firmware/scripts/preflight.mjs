@@ -1,6 +1,6 @@
 import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, win32 } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const root = fileURLToPath(new URL('../../', import.meta.url))
@@ -159,6 +159,14 @@ function ensureCleanHead(updates) {
   }
 }
 
+export function spawnArgs(command, platform = process.platform, execPath = process.execPath) {
+  const [name, ...args] = command
+  if (platform === 'win32' && (name === 'npm' || name === 'npx')) {
+    return [execPath, win32.join(win32.dirname(execPath), 'node_modules', 'npm', 'bin', `${name}-cli.js`), ...args]
+  }
+  return command
+}
+
 function runPlan(plan, { dryRun, local }) {
   const env = { ...process.env }
   if (local) {
@@ -180,7 +188,7 @@ function runPlan(plan, { dryRun, local }) {
             'preflight',
             ...command,
           ]
-        : command
+        : spawnArgs(command)
       const result = spawnSync(args[0], args.slice(1), { cwd: firmware, env, stdio: ['ignore', 'inherit', 'inherit'] })
       if (result.error) throw result.error
       if (result.status !== 0) throw new Error(`${name} failed (${result.signal ?? result.status})`)

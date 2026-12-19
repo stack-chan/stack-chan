@@ -30,7 +30,7 @@ USB provisioning replaces the saved pairing before Hub authentication. Keep the 
 
 ### Transfer a device
 
-Revoke all device tokens at the Hub first. Keep the device in USB download mode while you erase and verify the last 4096 bytes of the xs partition using the verified partition layout above, even if pairing never finished. Only then clear the dockHub/config preference and other private settings in NVS. Verify both stores are clear before booting the Mod. A staged page can restore a cleared preference on boot. Remove local copies of the plaintext page. NVS persists across Mod replacement, so install only trusted Mods.
+Revoke all device tokens at the Hub first. Keep the device in USB download mode while you erase and verify the last 4096 bytes of the xs partition using the verified partition layout above, even if pairing never finished. Then identify the application NVS partition from the installed partition table. Erase that partition at flash level, including dockHub/config, wifi/ssid and wifi/password. This destroys all settings in that partition. Do not guess offsets or erase factory calibration partitions. Deleting individual preferences can leave old values in flash. Read back both erased regions and verify every byte is 0xff before rebooting. If the layout or erase verification is uncertain, do not transfer the device. A staged page can restore a cleared preference on boot. Remove local copies of the plaintext page. NVS persists across Mod replacement, so install only trusted Mods.
 
 On each connection the Mod requests a session ticket from POST /device/v3/dock/conversation-bootstrap, then exchanges SDP at POST /device/v3/dock/live/sessions with the ticket. Both requests use HTTPS. Errors cause a new bootstrap attempt after teardown.
 

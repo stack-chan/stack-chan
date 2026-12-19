@@ -20,3 +20,22 @@ python tests/hil/appbar_cores3.py --port COM12
 ```
 
 検証用ホストバイナリの SHA-256 は `150a70cba934afc841f6e0a7bdc4a23108aa33a1c33042e2b8815d75a2baf401`。インストールした会話 MOD の配布ファイルは `0d4b6b926a220f988091371566f5a4ce3857d2a8d2eca58840013704a8ea336d`。
+
+## ShapoGFX への移行後の再確認
+
+`prepare.py` は `shapo-gfx.rev` の版を取得する。既存のチェックアウトを使う場合は、
+準備と CMake の両方で環境変数 `STACKCHAN_SHAPOGFX_SOURCE` にその絶対パスを指定する。
+顔の実験ブランチは不要。PC の `tests/installed_mod` でも同じ変数と
+`STACKCHAN_LVGL_SOURCE` を指定し、`widget-projection` と `settings-pixels` を実行する。
+
+AppBar と Drawer は `DrawerSnapshot` から転送用バンドに直接描く。Drawer を開くときに
+確保していた 160 × 240 × 2 バイトの PSRAM バッファと専用 LVGL display は廃止した。
+実機で上表を再生するときは、`ui-panel` の `overlay=1` が Drawer 表示中を示す。
+サブメニューではスクロール後も見出しと戻るアイコンが固定されることを確認する。
+
+スプラッシュ、設定、アプリ一覧、Wi-Fi 入力では、LVGL 9.6 のレイアウトと入力判定を維持する。
+`Display::draw` の同期更新中に ShapoGFX が不透明な矩形と既存の二値フォントを描画する。
+グラデーション、半透明、代替フォントを含むラベルなどは LVGL のソフトウェア描画に任せる。
+ShapoGFX の LVGL フォント互換機能は無効にしている。LVGL 更新時は描画タスクと
+グリフの内部構造、キーボードのボタン領域、タイムラインの互換性を確認する。
+USB 承認とパスワード確定の通知は LCD の `endWrite()` 後に行う。

@@ -1,5 +1,8 @@
 #pragma once
 #include <lvgl.h>
+#ifdef STACKCHAN_SHAPOGFX_UI
+#include "stackchan_shapo_ui.hpp"
+#endif
 namespace stackchan::graphics {
 class LvglLease {
     inline static unsigned users{};
@@ -15,8 +18,12 @@ class LvglLease {
             return;
         if (!users) {
             owned = !lv_is_initialized();
-            if (owned)
+            if (owned) {
                 lv_init();
+#ifdef STACKCHAN_SHAPOGFX_UI
+                widgets::shapo::install();
+#endif
+            }
         }
         ++users;
         active = true;

@@ -630,7 +630,13 @@ bool Display::draw(expression::DrawerModel& model, const expression::DrawerSnaps
     v.drawerEdge = screen.drawerEdge;
     v.output = output;
     v.flush = flush;
+#ifdef STACKCHAN_SHAPOGFX_UI
+    shapo::refreshing = true;
+#endif
     lv_refr_now(v.display);
+#ifdef STACKCHAN_SHAPOGFX_UI
+    shapo::refreshing = false;
+#endif
     v.output = nullptr;
     v.flush = nullptr;
     return true;

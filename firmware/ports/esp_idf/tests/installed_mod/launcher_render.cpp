@@ -1,3 +1,6 @@
+#ifdef STACKCHAN_SHAPOGFX_UI
+#include "stackchan_shapo_ui.hpp"
+#endif
 #include "stackchan_widgets.hpp"
 #include "ui_font_samples.hpp"
 #include <algorithm>
@@ -23,6 +26,9 @@ void launcherRenderContract() {
         assert(display.draw(drawer, drawer.snapshot(), scratch.data(), sizeof(scratch), false, flush));
     };
     auto pixel = [&](int x, int y) { return lcd[(y - 44) * 320 + x]; };
+#ifdef STACKCHAN_SHAPOGFX_UI
+    widgets::shapo::fills = widgets::shapo::glyphs = 0;
+#endif
     drawer.openMiniAppLauncher();
     auto empty = drawer.snapshot();
     assert(empty.screen == expression::ScreenKind::face);
@@ -39,6 +45,9 @@ void launcherRenderContract() {
     drawer.openMiniAppLauncher();
     draw();
     assert(crc32(0, reinterpret_cast<const uint8_t*>(lcd.data()), sizeof(lcd)) == 0x9d7f63e4);
+#ifdef STACKCHAN_SHAPOGFX_UI
+    assert(widgets::shapo::fills && widgets::shapo::glyphs);
+#endif
     assert(pixel(1, 51) == 0x1082 && pixel(1, 52) == 0x2125 && pixel(1, 95) == 0x31a7);
     assert(pixel(14, 73) == 0xffff && pixel(17, 73) == 0x1082);
     const auto& firstLetter = fontSamples[0];

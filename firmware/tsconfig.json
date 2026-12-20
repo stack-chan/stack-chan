@@ -33,6 +33,12 @@
       "media-player": [
         "./host/modules/audio/platforms/m5stackchan-cores3/media-player.ts"
       ],
+      "guruguru-face": [
+        "./host/modules/ui/components/face/guruguru/guruguru-face"
+      ],
+      "guruguru-face/frames": [
+        "./host/modules/ui/components/face/guruguru/frames"
+      ],
       "jitome-face": [
         "./host/modules/ui/components/face/jitome/jitome-face"
       ],
@@ -242,6 +248,10 @@
       "app-default-behavior": [
         "./host/app/default-behavior/behavior"
       ],
+      "muse-mod/pairing-screen": ["./mods/examples/muse_conversation/pairing-screen"],
+      "stackchan/muse-conversation": ["./host/modules/muse-gadget/host-control.d.ts"],
+      "rolling-text-lines": ["./host/modules/ui/components/bubble/rolling-text-lines"],
+      "muse-mod/ui": ["./mods/examples/muse_conversation/muse-ui"],
       "app-default-behavior/on-launch": [
         "./host/app/default-behavior/on-launch"
       ],

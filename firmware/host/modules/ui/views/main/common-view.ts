@@ -4,6 +4,7 @@ import type {
   ContainerDictionary as PiuContainerDictionary,
   Content as PiuContent,
 } from 'piu/MC'
+import { UI } from 'ui-theme'
 
 export type TemplateFunction<TData, TResult> = {
   new (data?: TData, dictionary?: PiuContainerDictionary): TResult
@@ -40,6 +41,8 @@ export type CommonViewTemplateCtor = TemplateFunction<CommonViewParams, PiuConta
 export class CommonViewBehavior extends Behavior {
   container: PiuContainer | null = null
   main: PiuContainer | null = null
+  protected initialMain: PiuContainer | null = null
+  #safeViewport: PiuContainer | null = null
   appBar: PiuContent | null = null
   overlay: PiuContainer | null = null
   drawer: PiuContainer | null = null
@@ -58,6 +61,8 @@ export class CommonViewBehavior extends Behavior {
       throw new Error(`[CommonView] missing anchors: ${missing.join(', ')}`)
     }
     this.main = data.MAIN as PiuContainer
+    this.initialMain = this.main
+    if (UI.safeInset) this.#safeViewport = new Container(null, { ...UI.safeArea, clip: true })
     this.appBar = data.APP_BAR as PiuContent
     this.overlay = data.OVERLAY as PiuContainer
     this.drawerButtons = [...(data.drawerButtons ?? [])]
@@ -74,14 +79,20 @@ export class CommonViewBehavior extends Behavior {
     if (!this.container || this.main === content) return
     const previous = this.main
     if (previous) {
-      this.container.remove(previous)
+      if (this.#safeViewport && previous !== this.initialMain) {
+        this.#safeViewport.remove(previous)
+        this.container.remove(this.#safeViewport)
+      } else this.container.remove(previous)
       this.#notifyMain(previous, 'onHide')
     }
     this.main = content
+    // Only the original face occupies the physical screen. Keep hooks on the caller's content.
+    const viewport = content === this.initialMain ? null : this.#safeViewport
+    viewport?.add(content)
     // Insert before the AppBar (always present via zero-height fallback) to preserve z-order.
     const anchor = this.appBar ?? this.overlay
-    if (anchor) this.container.insert(content, anchor)
-    else this.container.add(content)
+    if (anchor) this.container.insert(viewport ?? content, anchor)
+    else this.container.add(viewport ?? content)
     this.#notifyMain(content, 'onShow')
   }
 

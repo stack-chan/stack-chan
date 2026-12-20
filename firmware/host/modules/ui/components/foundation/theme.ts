@@ -1,10 +1,21 @@
 import { getLocalizationLanguage } from 'localization'
+import config from 'mc/config'
 import type { Skin as PiuSkin, Style as PiuStyle } from 'piu/MC'
 import { Skin, Style } from 'piu/MC'
 
+const screenWidth = 320
+const screenHeight = 240
+const safeInset = Number(config.screenSafeInset ?? 0)
+
 export const UI = Object.freeze({
-  screenWidth: 320,
-  screenHeight: 240,
+  screenWidth,
+  screenHeight,
+  faceViewport: {
+    width: Number(config.faceViewportWidth ?? screenWidth),
+    height: Number(config.faceViewportHeight ?? screenHeight),
+  },
+  safeInset,
+  safeArea: Object.freeze({ left: safeInset, right: safeInset, top: safeInset, bottom: safeInset }),
   headerHeight: 40,
   touchTarget: 44,
   radius: 6,

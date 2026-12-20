@@ -13,6 +13,7 @@ import {
   packageFirmwareBundle,
   resolveFirmwareBundleTarget,
 } from './firmware-bundle.mjs'
+import { prepareCoreS3IdfDependencies } from './idf-dependencies.mjs'
 import { firmwareDescriptorVersion } from './moddable-version.mjs'
 
 test('bundle targets cover every manifest device and add the custom Stack-chan target', () => {
@@ -26,6 +27,27 @@ test('bundle targets cover every manifest device and add the custom Stack-chan t
   )
   assert.equal(new Set(configuredIds).size, configuredIds.length)
   assert.equal(resolveFirmwareBundleTarget('m5stackchan_cores3').bundleId, 'm5stackchan_cores3')
+})
+
+test('StopWatch release target prepares the native components required by Gemini', () => {
+  const target = resolveFirmwareBundleTarget('m5stack_stopwatch')
+  const outputDirectory = mkdtempSync(path.join(tmpdir(), 'stackchan-stopwatch-release-'))
+  try {
+    const manifest = prepareCoreS3IdfDependencies({
+      outputDirectory,
+      platformName: target.idfDependencyPlatform,
+      applicationName: 'stack-chan-host',
+      mode: 'release',
+    })
+    const worker = JSON.parse(
+      readFileSync(new URL('../../host/modules/voice/gemini-worker-manifest.json', import.meta.url)),
+    )
+    for (const { idf } of worker.platforms.esp32.dependency) {
+      assert.ok(existsSync(path.resolve(path.dirname(manifest), '../components', idf, 'CMakeLists.txt')))
+    }
+  } finally {
+    rmSync(outputDirectory, { recursive: true, force: true })
+  }
 })
 
 test('builds a release target through a final sdkconfig manifest override', () => {

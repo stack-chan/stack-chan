@@ -70,6 +70,7 @@ function speaker(): Speaker {
           media: pcmMedia,
           output: {
             ...sink,
+            laneCount: 1,
             budget,
             begin() {
               driver.start()
@@ -319,6 +320,7 @@ test('a stale media handle cannot stop its replacement and foreground audio wait
     (_formats, { budget }) => ({
       output: {
         ...sink,
+        laneCount: 1,
         budget,
         begin: () => sink,
         async finish(outputId) {

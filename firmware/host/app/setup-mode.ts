@@ -1,7 +1,9 @@
 import { loadPreferenceConfig } from 'loadPreference'
 import { DOMAIN, PREF_KEYS } from 'consts'
 import { getLocalizationLanguage, normalizeLocale, type SupportedLocale, setLocalizationLanguage } from 'localization'
+import Modules from 'modules'
 import { NetworkConnectionState, type NetworkConnectionState as NetworkState } from 'network-state'
+import type { Container } from 'piu/MC'
 import Preference from 'preference'
 import { PreferenceServer } from 'preference-server'
 import { BLE_PREFERENCE_WRITE_WINDOW_MS } from 'preference-write-guard'
@@ -18,6 +20,7 @@ import {
 import Speaker from 'speaker'
 import { clearStoredWiFiCredentials, connectStoredWiFi, stopStoredWiFiConnection } from 'stored-wifi'
 import { applyTimezone as applySystemTimezone, normalizeTimezoneId, type TimezoneId } from 'timezone-settings'
+import { UI } from 'ui-theme'
 import { canonicalizeVolume, resolveVolumePreference } from 'volume-model'
 import { VolumePreviewQueue } from 'volume-preview'
 import { scanWiFiNetworks } from 'wifi-scan'
@@ -55,6 +58,12 @@ export function startSetupMode(application: SettingsApplication): Promise<SetupM
     preferences.time.timezone = applySystemTimezone(preferences.time.timezone)
     preferences.tts.volume = canonicalizeVolume(preferences.tts.volume)
     const status = createInitialSettingsStatus(preferences)
+    const keys: [string, string, StringConstructor | NumberConstructor][] = [...PREF_KEYS]
+    const writeOnlyKeys: string[] = []
+    if (Modules.has('stackchan/muse-conversation')) {
+      writeOnlyKeys.push('ai.geminiToken', 'muse_sdk.sdk_token')
+      keys.push([DOMAIN.ai, 'geminiToken', String], ['muse_sdk', 'sdk_token', String])
+    }
     const effectiveValues = Object.fromEntries(
       PREF_KEYS.flatMap(([domain, key]) => {
         const value = preferences[domain]?.[key]
@@ -124,6 +133,10 @@ export function startSetupMode(application: SettingsApplication): Promise<SetupM
       currentView?.dispose?.()
       const nextView = settingsViews[id].create(viewContext)
       application.empty()
+      if (UI.safeInset) {
+        const content = nextView.content as Container
+        content.coordinates = UI.safeArea
+      }
       application.add(nextView.content)
       currentView = nextView
       currentViewId = id
@@ -275,7 +288,8 @@ export function startSetupMode(application: SettingsApplication): Promise<SetupM
         status.ble = SettingsStatusValue.NOT_CONNECTED
         updateCurrentView()
       },
-      keys: PREF_KEYS,
+      keys,
+      writeOnlyKeys,
       effectiveValues,
       readOnlyKeys: preferences.driver.typeLocked === true ? ['driver.type'] : [],
     })

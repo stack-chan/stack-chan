@@ -28,8 +28,8 @@ try {
   if (portable) {
     const source = process.env.MODDABLE
     if (process.platform !== 'linux' || process.arch !== 'x64' || !source
-      || readFileSync(path.join(source, 'tools/VERSION'), 'utf8').trim() !== '10.1.1') {
-      throw Error('Bundle generation needs Linux x64 and a prepared Moddable 10.1.1 SDK.')
+      || readFileSync(path.join(source, 'tools/VERSION'), 'utf8').trim() !== '10.5.0') {
+      throw Error('Bundle generation needs Linux x64 and a prepared Moddable 10.5.0 SDK.')
     }
     const files = [
       'examples/manifest_mod.json', 'examples/manifest_typings.json', 'typings', 'tools/VERSION', 'tools/mcrun/make.esp32.mk',

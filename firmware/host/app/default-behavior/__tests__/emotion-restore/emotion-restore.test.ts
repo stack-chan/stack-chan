@@ -6,7 +6,7 @@ import Timer from 'timer'
 const clock = Timer as typeof Timer & { reset(): void; advance(milliseconds: number): void }
 
 type TouchEvent = { gesture: string; ticks: number }
-type Button = { key: string; callback?: (value?: string) => void }
+type Button = { key: string; options?: { value: string }[]; callback?: (value?: string) => void }
 
 function createHarness(baseEmotion: Emotion = Emotion.NEUTRAL) {
   clock.reset()
@@ -52,6 +52,12 @@ function createHarness(baseEmotion: Emotion = Emotion.NEUTRAL) {
     buttons.find((button) => button.key === 'cycleEmotion')?.callback?.(String(value))
   }
   selectEmotion(baseEmotion)
+  const faceOptions = buttons.find((button) => button.key === 'toggleFace')?.options
+  equal(
+    faceOptions?.some((option) => option.value === 'guruguru'),
+    false,
+    'unbundled face should not be offered',
+  )
   return {
     get emotion() {
       return emotion

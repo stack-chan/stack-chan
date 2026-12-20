@@ -1,16 +1,12 @@
 import { AppController } from 'app-controller'
 import { ChatStatusBar } from 'chat-status-bar'
+import config from 'mc/config'
 import type { MiniAppContext } from 'mini-app'
 import { Application, Container, type Container as PiuContainer } from 'piu/MC'
 import { ScreenKind } from 'screen-coordinator'
 import { assert, equal } from 'testing/assert'
 
 trace('=== mini-app lifecycle test ===\n')
-
-type PositionedContainer = PiuContainer & {
-  coordinates?: { top?: number }
-  top?: number
-}
 
 type TestAppBar = PiuContainer & {
   content(name: string): PiuContainer
@@ -27,9 +23,13 @@ type TestAppBarBehavior = {
   onFinished?: (container: PiuContainer) => void
 }
 
-function topOf(content: PiuContainer): number {
-  const positioned = content as PositionedContainer
-  return positioned.coordinates?.top ?? positioned.top ?? 0
+function checkViewport(): PiuContainer {
+  const viewport = viewBehavior.main as PiuContainer
+  equal(viewport.x, appBar.x, 'viewport should align with the AppBar')
+  equal(viewport.y, appBar.y + appBar.height, 'viewport should start below the AppBar')
+  equal(viewport.width, appBar.width, 'viewport should span the safe width')
+  equal(viewport.y + viewport.height, application.height - appBar.y, 'viewport should respect the bottom inset')
+  return viewport
 }
 
 const application = new Application(
@@ -48,6 +48,10 @@ const appsButton = appBar.content('appsButton') as PiuContainer
 const menuButton = appBar.content('menuButton') as PiuContainer
 const backButton = appBar.content('backButton') as PiuContainer
 const title = appBar.content('title') as unknown as { string?: string }
+const inset = Number(config.screenSafeInset ?? 0)
+equal(appBar.x, inset, 'AppBar should start at the left safe edge')
+equal(appBar.y, inset, 'AppBar should start at the top safe edge')
+equal(appBar.width, application.width - 2 * inset, 'AppBar should span the safe width')
 
 let receivedContext: MiniAppContext | null = null
 let behaviorDisposals = 0
@@ -92,20 +96,27 @@ assert(viewBehavior.drawerOpen === false, 'closing the drawer should restore the
 assert(menuButton.visible === true, 'closing the drawer should reveal AppBar actions again')
 assert(appsButton.visible === true, 'closing the drawer should reveal the apps button again')
 
-controller.showMiniAppLauncher()
+appsButton.delegate('onTouchBegan', 0, appsButton.x + 10, appsButton.y + 10)
+appsButton.delegate('onTouchEnded', 0, appsButton.x + 10, appsButton.y + 10)
 assert(viewBehavior.main !== viewBehavior.faceMain, 'launcher should replace the face main content')
-equal(topOf(viewBehavior.main as PiuContainer), 44, 'launcher viewport should begin below the AppBar')
+const launcher = checkViewport().first as PiuContainer
+const scroller = launcher.first as PiuContainer
+const column = scroller.first as PiuContainer
+const firstRow = column.first as PiuContainer
+assert(firstRow.y >= appBar.y + appBar.height, 'the first menu item must clear the AppBar')
+equal(firstRow.x, appBar.x, 'the menu should start inside the safe area')
 assert(backButton.visible === true, 'launcher should show the host-owned back button')
 equal(title.string, 'ミニアプリ', 'launcher should set the AppBar title')
 
-assert(controller.launchMiniApp('test.lifecycle'), 'registered mini app should launch')
+firstRow.delegate('onTouchBegan', 0, firstRow.x + 10, firstRow.y + 10)
+firstRow.delegate('onTouchEnded', 0, firstRow.x + 10, firstRow.y + 10)
 assert(receivedContext, 'mini app factory should receive its context')
 const context = receivedContext as unknown as MiniAppContext
-equal(context.width, 320, 'mini app context should expose the screen width')
-equal(context.height, 196, 'mini app context should exclude the 44px AppBar')
+const mounted = checkViewport().first as PiuContainer
+equal(context.width, mounted.width, 'mini app width should match its actual content')
+equal(context.height, mounted.height, 'mini app height should match its actual content')
 assert(Object.isFrozen(context), 'mini app context should be immutable')
 assert(Object.isFrozen(context.scope), 'mini app scope should be immutable')
-equal(topOf(viewBehavior.main as PiuContainer), 44, 'mini app viewport should remain below the AppBar')
 equal(title.string, 'Lifecycle', 'running mini app should set its title')
 
 controller.onMiniAppBack()
@@ -216,6 +227,10 @@ equal(exitCleanup.join(','), 'content,resource', 'a failing listener should not 
 let customScreenClosed = 0
 let customBehaviorDisposed = 0
 const customScreen = new Container(null, {
+  left: 0,
+  right: 0,
+  top: 0,
+  bottom: 0,
   Behavior: class extends Behavior {
     onDispose() {
       customBehaviorDisposed += 1
@@ -228,11 +243,17 @@ const closeCustomScreen = controller.setMain(customScreen, {
   },
 })
 assert(viewBehavior.main === customScreen, 'setMain should display the custom main screen')
+equal(customScreen.x, appBar.x, 'MOD screen should respect the horizontal inset')
+equal(customScreen.y, appBar.y, 'MOD screen should start at the safe origin')
+equal(customScreen.width, appBar.width, 'MOD screen should fill the safe width')
+equal(customScreen.height, application.height - 2 * appBar.y, 'MOD screen should fill the safe height')
 closeCustomScreen()
 closeCustomScreen()
 equal(viewBehavior.main, viewBehavior.faceMain, 'setMain cleanup handle should restore the face')
 equal(customScreenClosed, 1, 'setMain onClose should run once when closed via handle')
 equal(customBehaviorDisposed, 1, 'setMain content onDispose should run once when closed via handle')
+equal(viewBehavior.faceMain?.width, application.width, 'restored face should retain full physical width')
+equal(viewBehavior.faceMain?.height, application.height, 'restored face should retain full physical height')
 
 let replacedScreenClosed = 0
 controller.setMain(new Container(), () => {

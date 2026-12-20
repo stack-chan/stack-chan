@@ -180,6 +180,13 @@ export function createStackchanContext(
     ['small-face', (param) => createStackchanUI(new SmallFace(), asUIOptions(param))],
   ])
 
+  if (Modules.has('guruguru-face')) {
+    uiControllers.set('guruguru', (param) => {
+      const { createGuruguruFace } = Modules.importNow('guruguru-face', true) as { createGuruguruFace(): PiuContainer }
+      return createStackchanUI(createGuruguruFace(), asUIOptions(param))
+    })
+  }
+
   const errors: string[] = []
 
   // Servo Driver
@@ -195,7 +202,8 @@ export function createStackchanContext(
 
   // UI
   const uiPrefs = preferences.ui
-  const uiKey = uiPrefs.type ?? 'simple'
+  const configuredFace = uiPrefs.type ?? 'simple'
+  const uiKey = configuredFace === 'guruguru' && !uiControllers.has(configuredFace) ? 'simple' : configuredFace
   const UI = uiControllers.get(uiKey)
 
   if (!Driver || !UI) {

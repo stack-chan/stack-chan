@@ -1,6 +1,7 @@
 import type { CloseHandler } from 'owned-resources'
 import type { Scene } from 'stackchan/scene'
-import { createVoiceScope, deferred } from 'stackchan/voice/scope'
+import type { TTS } from 'stackchan/voice/contracts'
+import { createVoiceScope, deferred, requireActive } from 'stackchan/voice/scope'
 import { type AsyncResult, err, ok, type Result } from 'stackchan-result'
 import type {
   AudioCapability,
@@ -214,6 +215,45 @@ function subscribeTouch(panel: TouchPanel, listener: TouchHandler) {
     touchFallbacks.set(panel, subscribe)
   }
   return subscribe(listener)
+}
+
+// A MOD may retain a TTS and open it directly, outside CascadedConversation.
+// Bind each synthesis to both its caller and the context which issued the TTS.
+export function scopeSpeechTTS(tts: TTS, lifecycle: LifecycleCapability): TTS {
+  return {
+    capabilities: tts.capabilities,
+    async open(options) {
+      const owner = lifecycle.signal
+      requireActive(owner)
+      requireActive(options.signal)
+      const scope = createVoiceScope(options.signal)
+      const cancel = () => scope.abort(owner.reason)
+      const detach = () => {
+        owner.removeEventListener('abort', cancel)
+        scope.signal.removeEventListener('abort', detach)
+        scope.dispose()
+      }
+      owner.addEventListener('abort', cancel)
+      scope.signal.addEventListener('abort', detach)
+      try {
+        const synthesis = await tts.open({ ...options, signal: scope.signal })
+        if (scope.signal.aborted) {
+          await synthesis.close()
+          requireActive(scope.signal)
+        }
+        return {
+          output: synthesis.output,
+          write: (text) => synthesis.write(text),
+          flush: () => synthesis.flush(),
+          endInput: () => synthesis.endInput().finally(detach),
+          close: () => synthesis.close().finally(detach),
+        }
+      } catch (error) {
+        detach()
+        throw error
+      }
+    },
+  }
 }
 
 export function createScopedContext(
@@ -555,7 +595,14 @@ export function createScopedContext(
       close: clearTouchListeners,
     },
   }
+  const gemini = conversation?.GeminiSpeechTTS
   const scopedConversation: ConversationCapability | undefined = conversation && {
+    GeminiSpeechTTS: gemini && {
+      create(options) {
+        const result = closed() ?? gemini.create(options)
+        return result.ok ? ok(scopeSpeechTTS(result.value, lifecycle)) : result
+      },
+    },
     PushToTalk: {
       create: () => closed() ?? conversation.PushToTalk.create(),
     },

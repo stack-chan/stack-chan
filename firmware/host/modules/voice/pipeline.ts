@@ -82,7 +82,11 @@ export function createConversationPipeline(options: PipelineOptions, onClosed?: 
       if (!microphone || !speaker || microphone.runtime !== speaker.runtime)
         throw voiceError('unsupported_capability', 'microphone and speaker must share a runtime')
       lease = await microphone.runtime.acquire(microphone, speaker, conversation.audio, {
-        budget: options.mediaBudget ?? { maxBufferedMs: 250, maxBufferedBytes: 24000 },
+        budget:
+          options.mediaBudget ??
+          (conversation.audio?.playback === 'buffered'
+            ? { maxBufferedMs: 500, maxBufferedBytes: 49152 }
+            : { maxBufferedMs: 250, maxBufferedBytes: 24000 }),
         signal: scope.signal,
         onLevel:
           options.onEvent &&
@@ -145,6 +149,10 @@ export function createConversationPipeline(options: PipelineOptions, onClosed?: 
   }
   return {
     capabilities: conversation.capabilities,
+    tryPlayStopCue() {
+      if (!session || closeTask || scope?.signal.aborted || !lease || (lease.output.laneCount ?? 1) < 2) return false
+      return lease.output.tryPlayStopCue?.() ?? false
+    },
     start,
     close,
     async submit(message: InputMessage, subScope?: Scope) {

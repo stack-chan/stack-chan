@@ -110,61 +110,63 @@ export function decodeStackChanFrame(bytes: Uint8Array, checksum: StackChanCrc32
 
 export class StackChanFrameParser {
   readonly #checksum: StackChanCrc32
-  #pending = new Uint8Array(0)
+  // Keep one wire frame in the worker. USB can deliver a single frame in
+  // dozens of reads; copying the entire prefix on each read exhausts XS.
+  readonly #pending = new Uint8Array(STACKCHAN_HEADER_BYTES + STACKCHAN_MAX_PAYLOAD_BYTES + STACKCHAN_CRC_BYTES)
+  readonly #view = new DataView(this.#pending.buffer)
+  #used = 0
 
   constructor(checksum: StackChanCrc32 = crc32) {
     this.#checksum = checksum
   }
 
   push(chunk: Uint8Array): StackChanFrame[] {
-    if (chunk.byteLength === 0) return []
-    const combined = new Uint8Array(this.#pending.byteLength + chunk.byteLength)
-    combined.set(this.#pending)
-    combined.set(chunk, this.#pending.byteLength)
-    this.#pending = combined
-
     const frames: StackChanFrame[] = []
-    while (this.#pending.byteLength >= STACKCHAN_HEADER_BYTES + STACKCHAN_CRC_BYTES) {
-      const magicOffset = this.#findMagic()
-      if (magicOffset < 0) {
-        this.#pending = this.#pending.slice(Math.max(0, this.#pending.byteLength - 1))
-        break
-      }
-      if (magicOffset > 0) this.#pending = this.#pending.slice(magicOffset)
-      if (this.#pending.byteLength < STACKCHAN_HEADER_BYTES + STACKCHAN_CRC_BYTES) break
-
-      const view = new DataView(this.#pending.buffer, this.#pending.byteOffset, this.#pending.byteLength)
-      if (view.getUint8(2) !== STACKCHAN_PROTOCOL_VERSION || view.getUint8(3) > StackChanFrameType.EVENT) {
-        this.#pending = this.#pending.slice(1)
-        continue
-      }
-      const payloadLength = view.getUint32(16, true)
-      if (payloadLength > STACKCHAN_MAX_PAYLOAD_BYTES) {
-        this.#pending = this.#pending.slice(1)
-        continue
-      }
-      const frameLength = STACKCHAN_HEADER_BYTES + payloadLength + STACKCHAN_CRC_BYTES
-      if (this.#pending.byteLength < frameLength) break
-      const candidate = this.#pending.slice(0, frameLength)
-      try {
-        frames.push(decodeStackChanFrame(candidate, this.#checksum))
-        this.#pending = this.#pending.slice(frameLength)
-      } catch {
-        this.#pending = this.#pending.slice(1)
-      }
+    let offset = 0
+    while (offset < chunk.byteLength) {
+      const count = Math.min(this.#pending.byteLength - this.#used, chunk.byteLength - offset)
+      this.#pending.set(chunk.subarray(offset, offset + count), this.#used)
+      this.#used += count
+      offset += count
+      this.#parse(frames)
     }
     return frames
   }
 
   reset(): void {
-    this.#pending = new Uint8Array(0)
+    this.#used = 0
   }
 
-  #findMagic(): number {
-    for (let index = 0; index + 1 < this.#pending.byteLength; index += 1) {
-      if (this.#pending[index] === 0x43 && this.#pending[index + 1] === 0x53) return index
+  #parse(frames: StackChanFrame[]): void {
+    let start = 0
+    while (this.#used - start >= STACKCHAN_HEADER_BYTES + STACKCHAN_CRC_BYTES) {
+      if (
+        this.#view.getUint16(start, true) !== STACKCHAN_MAGIC ||
+        this.#view.getUint8(start + 2) !== STACKCHAN_PROTOCOL_VERSION ||
+        this.#view.getUint8(start + 3) > StackChanFrameType.EVENT
+      ) {
+        start++
+        continue
+      }
+      const length = this.#view.getUint32(start + 16, true)
+      if (length > STACKCHAN_MAX_PAYLOAD_BYTES) {
+        start++
+        continue
+      }
+      const end = start + STACKCHAN_HEADER_BYTES + length + STACKCHAN_CRC_BYTES
+      if (end > this.#used) break
+      try {
+        // decodeStackChanFrame copies the payload, so queued PCM stays valid.
+        frames.push(decodeStackChanFrame(this.#pending.subarray(start, end), this.#checksum))
+        start = end
+      } catch {
+        start++
+      }
     }
-    return -1
+    if (start > 0) {
+      if (start < this.#used) this.#pending.copyWithin(0, start, this.#used)
+      this.#used -= start
+    }
   }
 }
 

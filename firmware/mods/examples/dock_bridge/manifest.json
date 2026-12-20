@@ -5,7 +5,8 @@
   ],
   "config": {
     "usbAudio": {
-      "enabled": true
+      "enabled": true,
+      "headPtt": true
     }
   },
   "modules": {

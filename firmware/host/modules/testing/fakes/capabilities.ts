@@ -1,6 +1,6 @@
 export type { SpeechPlayback } from 'speech-playback-types'
 
-import type { ButtonInputEvent } from 'input-event'
+import type { ButtonInputEvent, TouchPanelInputEvent } from 'input-event'
 import type { FaceState } from '../../ui/state/face-state.js'
 import type { Microphone as VoiceMicrophone, Speaker as VoiceSpeaker } from '../../voice/contracts.js'
 
@@ -33,6 +33,9 @@ export type Button = {
 }
 
 export type StackchanContext = {
+  input?: {
+    touchPanel?: { subscribe(handler: (event: TouchPanelInputEvent) => void): () => void }
+  }
   audio: {
     microphone?: VoiceMicrophone
     speaker?: VoiceSpeaker

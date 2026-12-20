@@ -1,3 +1,3 @@
-export default function calculatePower(buffer: ArrayBuffer): number {
+export default function calculatePower(buffer: ArrayBufferLike): number {
   return buffer.byteLength
 }

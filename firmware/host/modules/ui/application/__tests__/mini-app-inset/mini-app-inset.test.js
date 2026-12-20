@@ -1,0 +1,1 @@
+import 'mini-app-lifecycle'

@@ -313,3 +313,37 @@ describe('usePreferences', () => {
     expect(disconnect).toHaveBeenCalledOnce()
   })
 })
+
+it('only sends advertised credentials, never echoes them, and clears them on disconnect', async () => {
+  let notify!: (value: PreferenceValue) => void
+  const send = vi.fn(async () => {})
+  const client: PreferenceClient = {
+    connect: async () => {},
+    disconnect: async () => {},
+    isConnected: () => true,
+    send,
+  }
+  const { result } = renderHook(() =>
+    usePreferences((onValue) => {
+      notify = onValue
+      return client
+    })
+  )
+  await act(() => result.current.connect())
+  expect(result.current.credentials.size).toBe(0)
+  act(() => notify({ prop: 'ai.geminiToken', value: 'never-display' }))
+  expect(result.current.values['ai.geminiToken']).toBe('')
+  act(() => {
+    result.current.update('ai.geminiToken', ' example ')
+    result.current.update('muse_sdk.sdk_token', 'unsupported')
+  })
+  await act(() => result.current.save())
+  expect(send).toHaveBeenCalledWith({ _batch: { 'ai.geminiToken': 'example' } })
+  expect(result.current.values['ai.geminiToken']).toBe('')
+  act(() => result.current.update('ai.geminiToken', '   '))
+  await act(() => result.current.save())
+  expect(send).toHaveBeenCalledTimes(1)
+  act(() => client.onDisconnected?.())
+  expect(result.current.credentials.size).toBe(0)
+  expect(result.current.values['muse_sdk.sdk_token']).toBe('')
+})

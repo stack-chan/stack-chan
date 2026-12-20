@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 
 import {
   DEFAULT_PREFERENCES,
+  isMuseCredential,
   isPreferenceKey,
   type PreferenceKey,
   type PreferenceValues,
@@ -23,6 +24,7 @@ export function usePreferences(
   const [connection, setConnection] = useState<ConnectionState>('disconnected')
   const [values, setValues] = useState<PreferenceValues>(DEFAULT_PREFERENCES)
   const [readOnly, setReadOnly] = useState<Set<PreferenceKey>>(() => new Set())
+  const [credentials, setCredentials] = useState<Set<PreferenceKey>>(() => new Set())
   const [operation, setOperation] = useState<OperationState>({ status: 'idle' })
   const currentValues = useRef<Partial<PreferenceValues>>({})
   const dirty = useRef(new Set<PreferenceKey>())
@@ -34,7 +36,8 @@ export function usePreferences(
 
   valueHandler.current = ({ prop, value, readOnly: isReadOnly = false }) => {
     if (!isPreferenceKey(prop)) return
-    const normalized = String(value)
+    if (isMuseCredential(prop)) setCredentials((keys) => new Set(keys).add(prop))
+    const normalized = isMuseCredential(prop) ? '' : String(value)
     currentValues.current[prop] = normalized
     const nextReadOnly = new Set(readOnlyRef.current)
     if (isReadOnly) {
@@ -50,10 +53,21 @@ export function usePreferences(
 
   if (!client.current) client.current = clientFactory((value) => valueHandler.current(value))
 
+  const resetCredentials = useCallback(() => {
+    setCredentials(new Set())
+    for (const key of ['ai.geminiToken', 'muse_sdk.sdk_token'] as const) {
+      dirty.current.delete(key)
+      delete edits.current[key]
+      delete currentValues.current[key]
+    }
+    setValues((previous) => ({ ...previous, 'ai.geminiToken': '', 'muse_sdk.sdk_token': '' }))
+  }, [])
+
   useEffect(() => {
     const activeClient = client.current
     if (!activeClient) return
     activeClient.onDisconnected = () => {
+      resetCredentials()
       setConnection('disconnected')
       setOperation({
         status: 'cancelled',
@@ -68,11 +82,12 @@ export function usePreferences(
       activeClient.onDisconnected = undefined
       if (activeClient.isConnected()) activeClient.disconnect().catch(() => {})
     }
-  }, [])
+  }, [resetCredentials])
 
   const connect = useCallback(async () => {
     const activeClient = client.current
     if (!activeClient) return
+    resetCredentials()
     setConnection('connecting')
     setOperation({ status: 'pending', message: 'BLEデバイスを検索しています' })
     try {
@@ -83,7 +98,7 @@ export function usePreferences(
       setConnection('disconnected')
       setOperation({ status: 'error', error: toAppError(error, 'ble-connect') })
     }
-  }, [])
+  }, [resetCredentials])
 
   const disconnect = useCallback(async () => {
     const activeClient = client.current
@@ -91,13 +106,14 @@ export function usePreferences(
     setConnection('disconnecting')
     try {
       await activeClient.disconnect()
+      resetCredentials()
       setConnection('disconnected')
       setOperation({ status: 'cancelled', message: 'BLE接続を切断しました' })
     } catch (error) {
       setConnection(activeClient.isConnected() ? 'connected' : 'disconnected')
       setOperation({ status: 'error', error: toAppError(error, 'ble-disconnect') })
     }
-  }, [])
+  }, [resetCredentials])
 
   const update = useCallback((key: PreferenceKey, value: string) => {
     if (readOnlyRef.current.has(key)) return
@@ -122,6 +138,14 @@ export function usePreferences(
       await activeClient.send({ _batch: batch })
       for (const [key, value] of entries) {
         const preferenceKey = key as PreferenceKey
+        if (isMuseCredential(key)) {
+          if (edits.current[preferenceKey]?.trim() === value) {
+            delete edits.current[preferenceKey]
+            dirty.current.delete(preferenceKey)
+            setValues((previous) => ({ ...previous, [preferenceKey]: '' }))
+          }
+          continue
+        }
         currentValues.current[preferenceKey] = value
         if (edits.current[preferenceKey] === value || readOnlyRef.current.has(preferenceKey)) {
           dirty.current.delete(preferenceKey)
@@ -152,11 +176,13 @@ export function usePreferences(
     const payload: Partial<PreferenceValues> = {}
     for (const key of dirty.current) {
       if (!readOnlyRef.current.has(key) && currentValues.current[key] !== values[key]) {
-        payload[key] = values[key]
+        if (isMuseCredential(key)) {
+          if (credentials.has(key) && values[key].trim()) payload[key] = values[key].trim()
+        } else payload[key] = values[key]
       }
     }
     return savePayload(payload, '設定を送信しました。')
-  }, [savePayload, values])
+  }, [credentials, savePayload, values])
 
   const clearWifi = useCallback(async () => {
     if (!client.current?.isConnected()) {
@@ -180,6 +206,7 @@ export function usePreferences(
     busy: connection === 'connecting' || connection === 'disconnecting' || operation.status === 'pending',
     values,
     readOnly,
+    credentials,
     operation,
     connect,
     disconnect,

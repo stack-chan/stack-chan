@@ -1,0 +1,18 @@
+{
+  "include": [
+    "$(MODDABLE)/modules/network/ble/manifest_server.json",
+    "$(MODDABLE)/modules/data/text/encoder/manifest.json",
+    "$(MODDABLE)/modules/data/text/decoder/manifest.json",
+    "$(MODDABLE)/modules/network/net/manifest.json"
+  ],
+  "modules": {
+    "muse-pairing/framing": "./framing",
+    "muse-pairing/session": "./session",
+    "muse-pairing/peripheral": "./peripheral",
+    "muse-pairing/notify": "./notify",
+    "muse-pairing/network": "./network"
+  },
+  "ble": {
+    "*": "./bleservices/*"
+  }
+}

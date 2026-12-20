@@ -152,6 +152,7 @@ function closeWorker(): void {
 function startWorker(message: {
   speakerVolume?: number
   diagnostics?: boolean
+  headPtt?: boolean
   output?: SharedSpeakerOutputBuffers
 }): void {
   if (bridge) return
@@ -163,6 +164,7 @@ function startWorker(message: {
     nextBridge = startUsbAudioBridge({
       speakerVolume: message.speakerVolume,
       diagnostics: message.diagnostics,
+      headPtt: message.headPtt,
       createMicrophoneInput: nextInputService.createInput,
       createSpeakerOutput: nextOutputService.createOutput,
       createUSBSerial: (options) => new USBSerial(options),
@@ -206,6 +208,9 @@ self.onmessage = (message: {
   id?: string
   speakerVolume?: number
   diagnostics?: boolean
+  headPtt?: boolean
+  action?: 'start' | 'finish' | 'cancel'
+  ticks?: number
   bitsPerSample?: number
   channels?: number
   data?: Uint8Array | ArrayBuffer
@@ -241,6 +246,9 @@ self.onmessage = (message: {
         break
       case 'microphone-failed':
         inputService?.handleFailed(message.streamId ?? 0)
+        break
+      case 'ptt':
+        if (message.action && message.ticks !== undefined) bridge?.ptt(message.action, message.ticks)
         break
       case 'send-event':
         try {

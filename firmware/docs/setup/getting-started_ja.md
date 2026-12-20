@@ -47,8 +47,8 @@ $ npm run setup -- --device=esp32
 
 ### デバッグビルド用にModdableリンカーを再ビルドする
 
-ｽﾀｯｸﾁｬﾝのデバッグビルドでは、Moddable SDK 10.1.1のリンカーのキー上限を超えることがあります。
-SDK 10.1.1をセットアップして環境変数を読み込んだ後、`firmware`で `npm run setup:xsl` を実行してください。
+ｽﾀｯｸﾁｬﾝのデバッグビルドでは、Moddable SDK 10.5.0のリンカーのキー上限を超えることがあります。
+SDK 10.5.0をセットアップして環境変数を読み込んだ後、`firmware`で `npm run setup:xsl` を実行してください。
 `MODDABLE` が指すSDKに同梱パッチを適用し、`xsl` を再ビルドします。同じコマンドは再実行できます。
 上流のリンカーも使う場合は、別のSDKチェックアウトを用意してください。
 Windowsでは `nmake` を使えるVisual Studio Developer Shellで、Dockerではコンテナ内で実行してください。
@@ -121,7 +121,7 @@ xs-dev environment info:
   Shell                      /bin/bash                                                              
   NodeJS Version             v22.9.0 (/home/sskw/.nvm/versions/node/v22.9.0/bin/node)               
   Python Version             3.12.3 (/home/sskw/.espressif/python_env/idf5.x_py3.12_env/bin/python) 
-  Moddable SDK Version       10.1.1 (/home/sskw/.local/share/moddable)                              
+  Moddable SDK Version       10.5.0 (/home/sskw/.local/share/moddable)
   Supported target devices   lin, esp32                                                             
   ESP32 IDF Directory        /home/sskw/.local/share/esp32/esp-idf 
 

@@ -1,0 +1,3 @@
+{
+  "include": ["./manifest_openai_live.json", "./manifest_dock_rtc_config.json"]
+}

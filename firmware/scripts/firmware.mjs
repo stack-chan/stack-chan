@@ -13,7 +13,7 @@ import {
 } from './lib/build-output.mjs'
 import { aliases, devices, resolveDevice } from './lib/devices.mjs'
 import { validateFirmwareBundleTarget } from './lib/firmware-bundle.mjs'
-import { prepareCoreS3IdfDependencies } from './lib/idf-dependencies.mjs'
+import { prepareCoreS3IdfDependencies, prepareMuseSdk } from './lib/idf-dependencies.mjs'
 import { installModArchive, resolveModArchivePath } from './lib/mod-flash.mjs'
 import { prepareCoreS3VersionSdkconfig, prepareVersionSdkconfig, readModdableVersion } from './lib/moddable-version.mjs'
 import { manifestUsesWebRtc, prepareWebRtcSolution } from './lib/webrtc-solution.mjs'
@@ -93,7 +93,7 @@ if (
 
 if (
   !dryRun &&
-  ['m5stackchan_cores3', 'stackchan_rt'].includes(deviceName) &&
+  ['m5stackchan_cores3', 'stackchan_rt', 'm5stack_stopwatch'].includes(deviceName) &&
   command !== 'mod' &&
   command !== 'mod:build'
 ) {
@@ -104,6 +104,7 @@ if (
       applicationName: hostApplicationName,
       mode: buildMode,
       realtime,
+      museSdkDirectory: deviceName === 'm5stack_stopwatch' ? prepareMuseSdk(buildOutputDirectory) : undefined,
       solutionDirectory,
     })
   } catch (error) {
@@ -412,6 +413,7 @@ function printHelp() {
 
 Devices:
   m5stackchan_cores3  M5StackChan CoreS3 (default)
+  m5stack_stopwatch   M5StopWatch
   stackchan_rt        Stack-chan RT CoreS3
   takao_core2_sg90    Stack-chan Takao Core2 + SG90
 

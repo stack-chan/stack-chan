@@ -18,6 +18,7 @@ export default class AudioOut {
   static readonly RawSamples = 5
   static readonly Tone = 6
   static readonly Silence = 7
+  callback?: (value: number) => void
   callbacks: Array<((value: number) => void) | null> = []
   closed = false
   enqueued: Array<{

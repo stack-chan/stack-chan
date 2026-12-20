@@ -78,6 +78,13 @@ for (let side = 0; side < SIDES.length; side++) {
   const offset = side * SHAPES.length
   replaceRow(outer, offset, cell)
   replaceRow(inner, offset, cell)
+  for (const mask of [outer, inner]) {
+    const ctx = mask.getContext('2d')
+    const y = (offset + sideOpenRow) * cell
+    const row = ctx.getImageData(0, y, mask.width, cell)
+    for (let i = 3; i < row.data.length; i += 4) row.data[i] = row.data[i] >= 128 ? 255 : 0
+    ctx.putImageData(row, 0, y)
+  }
   updatePreview(preview, outer, inner, offset, cell)
 }
 await Promise.all(paths.map(async (path, index) => writeFile(path, await canvases[index].encode('png'))))

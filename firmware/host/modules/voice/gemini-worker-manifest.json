@@ -1,0 +1,29 @@
+{
+  "include": ["$(MODULES)/base/worker/manifest.json"],
+  "modules": {
+    "stackchan/voice/gemini-worker-tts": "./gemini-worker-tts",
+    "gemini-native-reader": "./gemini-native-reader",
+    "gemini-native-transport": "./gemini-native-transport",
+    "gemini-worker-scan": "./gemini-worker-scan",
+    "gemini-worker-session": "./gemini-worker-session",
+    "gemini-worker-entry": "./gemini-worker-entry",
+    "gemini-worker-bridge": "./gemini-worker-bridge",
+    "gemini-worker-events": "./gemini-worker-events",
+    "gemini-worker-request": "./gemini-worker-request",
+    "stackchan/voice/gemini-speech": "./gemini-speech",
+    "stackchan/voice/pcm-base64": "./pcm-base64"
+  },
+  "platforms": {
+    "esp32": {
+      "dependency": [{ "name": "stackchan_gemini", "idf": "stackchan_gemini" }]
+    }
+  },
+  "esp32Config": {
+    "CONFIG_ESP_HTTP_CLIENT_ENABLE_HTTPS": "y",
+    "CONFIG_MBEDTLS_CERTIFICATE_BUNDLE": "y",
+    "CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_DEFAULT_FULL": "y",
+    "CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_CROSS_SIGNED_VERIFY": "y",
+    "CONFIG_MBEDTLS_DYNAMIC_BUFFER": "y",
+    "CONFIG_MBEDTLS_HAVE_TIME_DATE": "y"
+  }
+}

@@ -48,6 +48,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { BlocklyWorkspace } from '@/features/project-editor/blockly-workspace'
 import { ProjectAssetsPanel } from '@/features/project-editor/project-assets-panel'
 import { ProjectSimulatorDialog } from '@/features/project-editor/project-simulator-dialog'
+import { SceneLibrary } from '@/features/project-editor/scene-library'
 import { useProjectEditor } from '@/features/project-editor/use-project-editor'
 import { DEVICE_PROFILES } from '@/editor/capabilities.mjs'
 
@@ -76,6 +77,90 @@ function ProjectNameField({ value, onCommit }: { value: string; onCommit: (value
   )
 }
 
+function SceneTransferNotice({ notice }: { notice: ReturnType<typeof useProjectEditor>['sceneNotice'] }) {
+  const { t } = useI18n()
+  if (!notice || notice.status === 'received') return null
+  const storageUnavailable = 'storageUnavailable' in notice && notice.storageUnavailable
+  const messages = {
+    'receive-error': 'シーンを受け取れませんでした',
+    'save-error': storageUnavailable
+      ? 'ブラウザーの永続ストレージを使えないため、シーンを保存できません。シーンスタジオに戻って書き出してください。'
+      : 'シーンを保存できませんでした。ページを再読み込みすると再試行できます。',
+    'edit-error': storageUnavailable
+      ? 'ブラウザーの永続ストレージを使えないため、シーンスタジオにプロジェクトを渡せません。'
+      : 'シーンを開けませんでした',
+  } as const
+  const conflictMessages = {
+    'duplicate-name': '同じ名前のシーンがあります。名前を変更してください。',
+    'project-mismatch': '編集元のプロジェクトを開いてから再試行してください。',
+    'scene-changed': '元のシーンが変更または削除されました。最新版を開くか、新しいシーンとして送ってください。',
+    'missing-transfer': '受け取り待ちのシーンがありません。',
+    'invalid-data': 'シーンの受け渡しデータが壊れています。シーンスタジオからもう一度送ってください。',
+    'id-conflict': '同じIDのシーンがあります。シーンスタジオからもう一度送ってください。',
+  } as const
+  const detail = notice.status === 'receive-error' && notice.code ? t(conflictMessages[notice.code]) : notice.detail
+  return (
+    <div className="grid gap-1 rounded-lg border border-destructive p-3 text-sm" role="alert">
+      <p>{t(messages[notice.status])}</p>
+      {detail && <p className="break-words text-muted-foreground">{detail}</p>}
+      {notice.status !== 'edit-error' && (
+        <a className="w-fit underline underline-offset-4" href="../scene-studio/?scene=retry">
+          {t('シーンスタジオに戻る')}
+        </a>
+      )}
+    </div>
+  )
+}
+
+function ProjectSaveConflict({ editor }: { editor: ReturnType<typeof useProjectEditor> }) {
+  const { t } = useI18n()
+  if (!editor.saveConflict) return null
+  const pending = editor.conflictRecoveryPending
+  return (
+    <section
+      className="grid min-w-0 gap-2 rounded-lg border border-destructive bg-card p-3 text-sm"
+      aria-busy={pending}
+    >
+      <p className="font-medium" role="alert">
+        {t('別のタブで変更が保存されました。このタブの変更はまだ保存されていません。')}
+      </p>
+      <div className="flex flex-wrap items-center gap-2">
+        <Button disabled={pending} onClick={() => void editor.saveProjectCopy()}>
+          {t('このタブの変更をコピーとして保存')}
+        </Button>
+        <Button disabled={pending} variant="destructive" onClick={() => void editor.reloadLatestProject()}>
+          {t('変更を破棄して最新を読み込む')}
+        </Button>
+      </div>
+      {editor.conflictRecoveryError && <p role="alert">{editor.conflictRecoveryError}</p>}
+      {editor.conflictExportProjects.length > 0 && (
+        <>
+          <p>
+            {t(
+              'プロジェクトの保存枠に空きがありません。このタブの変更をファイルに書き出してから、最新を読み込めます。'
+            )}
+          </p>
+          <ul className="flex min-w-0 flex-wrap gap-2">
+            {editor.conflictExportProjects.map(({ id, name }) => (
+              <li key={id} className="min-w-0 max-w-full">
+                <Button
+                  className="h-auto min-h-8 max-w-full whitespace-normal [overflow-wrap:anywhere]"
+                  disabled={pending}
+                  variant="outline"
+                  onClick={() => editor.exportConflictProject(id)}
+                >
+                  <Download aria-hidden="true" />
+                  {t('「{name}」の変更を書き出す', { name })}
+                </Button>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </section>
+  )
+}
+
 export function ProjectEditorPage() {
   const editor = useProjectEditor()
   const { t } = useI18n()
@@ -87,9 +172,13 @@ export function ProjectEditorPage() {
   if (!editor.project) {
     return (
       <div className="page-container">
-        <p className="text-sm text-muted-foreground" role="status">
-          {t('プロジェクトを読み込んでいます')}
-        </p>
+        {editor.sceneNotice ? (
+          <SceneTransferNotice notice={editor.sceneNotice} />
+        ) : (
+          <p className="text-sm text-muted-foreground" role="status">
+            {t('プロジェクトを読み込んでいます')}
+          </p>
+        )}
       </div>
     )
   }
@@ -206,11 +295,23 @@ export function ProjectEditorPage() {
           />
         </section>
 
+        <SceneTransferNotice notice={editor.sceneNotice} />
+        <ProjectSaveConflict editor={editor} />
+        <SceneLibrary
+          scenes={project.scenes ?? []}
+          sceneUses={editor.snapshot?.sceneUses}
+          received={editor.sceneNotice?.status === 'received'}
+          onCreate={() => void editor.createScene()}
+          onEdit={(sceneId) => void editor.editScene(sceneId)}
+          onAddBlock={editor.insertSceneBlock}
+          onFocusBlock={editor.focusSceneBlock}
+        />
         <div className="grid min-w-0 min-h-[calc(100dvh-12rem)] gap-4 xl:grid-cols-[minmax(0,1fr)_24rem]">
           <BlocklyWorkspace
             initialWorkspace={project.workspace}
             target={project.target}
             locale={editor.locale}
+            scenes={project.scenes}
             onChange={editor.onWorkspaceChange}
             onReady={editor.onWorkspaceReady}
           />

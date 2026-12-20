@@ -36,7 +36,14 @@ export const VISUAL_RUNTIME_RESERVED_WORDS = Object.freeze([
   'singScore',
   'event',
   '_StackchanVisualShapeFace',
+  'playVisualScene',
+  'visualSceneSpriteFrames',
+  'visualSceneTimelines',
 ])
+
+const NAMED_SCENE_BLOCK = 'stackchan_play_named_scene'
+const workspaceScenes = new WeakMap()
+const namedSceneGeneration = new WeakMap()
 
 const HELPER_HEX_TO_RGB = `function hexToRgb(hex) {
   const n = parseInt(hex.slice(1), 16)
@@ -110,6 +117,14 @@ const HELPER_REQUIRE_COMMAND = `async function requireCommand(operation) {
   const result = await operation
   if (!result.ok) throw new Error(result.error.message)
   return result.value
+}`
+
+const HELPER_NAMED_SCENE = `async function playVisualScene(context, timeline) {
+  const created = context.scene?.create(timeline)
+  if (!created) throw new Error('Scene capability is unavailable')
+  if (!created.ok) throw new Error('Create scene: ' + created.error.code)
+  const result = await created.value.play()
+  if (!result.ok) throw new Error('Play scene: ' + result.error.code)
 }`
 
 const HELPER_CAPABILITIES = `function createVisualCapabilities(context) {
@@ -243,6 +258,10 @@ const HELPER_CAPABILITIES = `function createVisualCapabilities(context) {
  * Imports and helpers are included only when the body references them.
  */
 export function assembleModSource(body) {
+  return assembleWorkspaceMod(body)
+}
+
+function assembleWorkspaceMod(body, namedScenes) {
   const imports = ["import { defineMod } from 'mod-kit'"]
   if (/\bTimer\s*\./.test(body)) imports.push("import Timer from 'timer'")
   const utilNames = ['randomBetween', 'wait'].filter((name) => new RegExp(`\\b${name}\\s*\\(`).test(body))
@@ -268,6 +287,7 @@ export function assembleModSource(body) {
 
   const sections = []
   sections.push(imports.join('\n'), helpers.join('\n\n'))
+  if (namedScenes) sections.push(namedScenes, HELPER_NAMED_SCENE)
   const setup = [
     'const robot = context',
     'const visualLoopGuard = createVisualLoopGuard()',
@@ -558,6 +578,7 @@ const BLOCK_STYLE = {
 const CAPABILITY_CATEGORIES = [
   ['シーン', [
     ['play_scene', '表情シーン %1 を再生', [{ type: 'field_dropdown', name: 'EMOTION', options: EMOTION_OPTIONS }]],
+    ['play_named_scene'],
   ]],
   ['メディア', [
     ['play_audio', '音声 URL %1 を再生', [{ type: 'input_value', name: 'URL', check: 'String' }]],
@@ -586,14 +607,16 @@ const CAPABILITY_CATEGORIES = [
 ]
 
 const BLOCK_DEFINITIONS = [
-  ...CAPABILITY_CATEGORIES.flatMap(([, blocks]) => blocks.map(([name, message0, args0 = []]) => ({
-    type: `stackchan_${name}`,
-    message0,
-    args0,
-    ...(name === 'on_peer'
-      ? { colour: BLOCK_STYLE.event }
-      : { previousStatement: null, nextStatement: null, colour: BLOCK_STYLE.util }),
-  }))),
+  ...CAPABILITY_CATEGORIES.flatMap(([, blocks]) => blocks
+    .filter(([name]) => `stackchan_${name}` !== NAMED_SCENE_BLOCK)
+    .map(([name, message0, args0 = []]) => ({
+      type: `stackchan_${name}`,
+      message0,
+      args0,
+      ...(name === 'on_peer'
+        ? { colour: BLOCK_STYLE.event }
+        : { previousStatement: null, nextStatement: null, colour: BLOCK_STYLE.util }),
+    }))),
   {
     type: 'stackchan_on_start',
     message0: 'スタートしたとき %1 %2',
@@ -1150,6 +1173,57 @@ function eventHandler(body, errorTag, blockId, param = 'event') {
 /** Refresh the localized block definitions without re-registering generators. */
 export function defineStackchanBlocks(Blockly) {
   Blockly.defineBlocksWithJsonArray(localizeBlocklyData(BLOCK_DEFINITIONS))
+
+  class SceneDropdown extends Blockly.FieldDropdown {
+    constructor() {
+      super(function () {
+        const workspace = this.getSourceBlock()?.workspace
+        const target = workspace?.isFlyout ? workspace.targetWorkspace : workspace
+        const scenes = workspaceScenes.get(target)
+        const value = this.getValue()
+        const options = [[t('シーンを選択'), '']]
+        if (scenes) for (const [id, scene] of scenes) options.push([scene.name, id])
+        if (value && !scenes?.has(value)) options.push([t('見つからないシーン ({id})', { id: value }), value])
+        return options
+      })
+    }
+
+    getOptions() {
+      return super.getOptions(false)
+    }
+
+    doClassValidation_(value) {
+      // Saved projects can reference a scene that is no longer present. Keep its ID repairable.
+      return typeof value === 'string' ? value : null
+    }
+
+    refreshSceneLabel() {
+      this.doValueUpdate_(this.getValue())
+      this.forceRerender()
+    }
+  }
+
+  Blockly.Blocks[NAMED_SCENE_BLOCK] = {
+    init() {
+      const [before, after] = t('シーン %1 を再生').split('%1')
+      const input = this.appendDummyInput()
+      if (before.trim()) input.appendField(before.trim())
+      input.appendField(new SceneDropdown(), 'SCENE_ID')
+      if (after?.trim()) input.appendField(after.trim())
+      this.setPreviousStatement(true)
+      this.setNextStatement(true)
+      this.setColour(BLOCK_STYLE.util)
+    },
+  }
+}
+
+export function setWorkspaceScenes(workspace, scenes) {
+  workspaceScenes.set(workspace, new Map(scenes.map((scene) => [scene.id, scene])))
+  for (const current of [workspace, workspace.getFlyout?.()?.getWorkspace()]) {
+    for (const block of current?.getBlocksByType(NAMED_SCENE_BLOCK, false) ?? []) {
+      block.getField('SCENE_ID').refreshSceneLabel()
+    }
+  }
 }
 
 /**
@@ -1166,6 +1240,12 @@ export function registerStackchanBlocks(Blockly, generator, Order) {
     const emotion = block.getFieldValue('EMOTION')
     const selected = EMOTION_OPTIONS.some(([, value]) => value === emotion) ? emotion : 'HAPPY'
     return `await visualCapabilities.playScene(Emotion.${selected})\n`
+  }
+  forBlock[NAMED_SCENE_BLOCK] = (block, gen) => {
+    const collectScene = namedSceneGeneration.get(gen)
+    if (!collectScene) throw new Error('Use generateModSource to compile named scenes.')
+    const index = collectScene(block.getFieldValue('SCENE_ID'))
+    return `await playVisualScene(context, visualSceneTimelines[${index}])\n`
   }
   for (const [type, live] of [['stackchan_play_audio', false], ['stackchan_play_radio', true]]) {
     forBlock[type] = (block, gen) =>
@@ -1616,8 +1696,28 @@ export function localizedToolbox() {
 
 /**
  * Generate the complete mod.js source from a Blockly workspace.
+ * The project editor provides emitScenes to validate and compile the scene drafts used by blocks.
  */
-export function generateModSource(generator, workspace) {
-  const body = generator.workspaceToCode(workspace)
-  return assembleModSource(body.replace(/\s+$/, ''))
+export function generateModSource(generator, workspace, emitScenes) {
+  const scenes = workspaceScenes.get(workspace)
+  const indices = new Map()
+  const referenced = []
+  namedSceneGeneration.set(generator, (id) => {
+    if (!id) throw new Error(t('再生するシーンを選択してください。'))
+    const scene = scenes?.get(id)
+    if (!scene) throw new Error(t('見つからないシーン ({id})', { id }))
+    if (!indices.has(id)) {
+      indices.set(id, referenced.length)
+      referenced.push(scene)
+    }
+    return indices.get(id)
+  })
+  try {
+    const body = generator.workspaceToCode(workspace)
+    if (referenced.length && !emitScenes) throw new Error('Named scene compilation is unavailable.')
+    const namedScenes = referenced.length ? emitScenes(referenced) : undefined
+    return assembleWorkspaceMod(body.replace(/\s+$/, ''), namedScenes)
+  } finally {
+    namedSceneGeneration.delete(generator)
+  }
 }

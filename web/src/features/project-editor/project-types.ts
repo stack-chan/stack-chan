@@ -1,3 +1,11 @@
+import type { Draft } from '@/domain/scene/model'
+
+export type NamedScene = {
+  id: string
+  name: string
+  draft: Draft
+}
+
 export type ProjectAsset = {
   path: string
   mediaType: string
@@ -13,6 +21,7 @@ export type VisualProject = {
   target: string
   workspace: Record<string, unknown>
   assets: ProjectAsset[]
+  scenes?: NamedScene[]
   settings: {
     educationalProfile: boolean
     embedAssets: boolean

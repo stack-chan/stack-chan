@@ -1,5 +1,6 @@
 import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
+import { zipSync } from 'fflate'
 import { createHash } from 'node:crypto'
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -42,6 +43,44 @@ const serveGallerySources = (): Plugin => ({
   },
 })
 
+const sceneHandProps = (): Plugin => {
+  const fileName = 'scene-studio/hand-props.zip'
+  const masks = ['outer-mask', 'inner-mask', 'color-outline', 'color-fill', 'color-accent'].map(
+    (layer) => `hand-props-${layer}`
+  )
+  const archive = () => {
+    const manifest = {
+      include: '../../../typings/mod/manifest.json',
+      modules: { mod: './mod' },
+      resources: { '*-mask': masks.map((name) => `./assets/${name}`) },
+    }
+    const entries = Object.fromEntries(
+      masks.map((name) => [
+        `assets/${name}.png`,
+        readFileSync(page(`../firmware/host/platforms/wasm/hand-props/${name}.png`)),
+      ])
+    )
+    entries['manifest.json'] = Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`)
+    return zipSync(entries, { level: 0, mtime: new Date(1980, 0, 1) })
+  }
+  return {
+    name: 'scene-studio-hand-props',
+    configureServer(server) {
+      server.middlewares.use((request, response, next) => {
+        if (request.method !== 'GET' && request.method !== 'HEAD') return next()
+        if (request.url?.split('?')[0] !== `/${fileName}`) return next()
+        const content = archive()
+        response.setHeader('Content-Type', 'application/zip')
+        response.setHeader('Content-Length', content.length)
+        response.end(request.method === 'HEAD' ? undefined : content)
+      })
+    },
+    generateBundle() {
+      this.emitFile({ type: 'asset', fileName, source: archive() })
+    },
+  }
+}
+
 const copyRuntimeAssets = (): Plugin => ({
   name: 'copy-stackchan-runtime-assets',
   apply: 'build',
@@ -70,8 +109,16 @@ export default defineConfig({
   define: {
     'import.meta.env.VITE_WASM_BUILD_ID': JSON.stringify(wasmBuildId()),
   },
-  plugins: [react(), tailwindcss(), serveGallerySources(), copyRuntimeAssets()],
-  server: { fs: { allow: [page('.'), page('../firmware/host/app/mod-host-api.js')] } },
+  plugins: [react(), tailwindcss(), serveGallerySources(), sceneHandProps(), copyRuntimeAssets()],
+  server: {
+    fs: {
+      allow: [
+        page('.'),
+        page('../firmware/host/app/mod-host-api.js'),
+        page('../firmware/host/modules/ui/state/face-state.ts'),
+      ],
+    },
+  },
   resolve: {
     alias: {
       '@/editor': fileURLToPath(new URL('./editor', import.meta.url)),
@@ -91,6 +138,7 @@ export default defineConfig({
         editor: page('./editor/index.html'),
         tutorial: page('./editor/tutorial.html'),
         faceEditor: page('./face-editor/index.html'),
+        sceneStudio: page('./scene-studio/index.html'),
         avatarDsl: page('./avatar-dsl/index.html'),
       },
     },

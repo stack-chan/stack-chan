@@ -28,6 +28,37 @@ test('legacy Blockly-only JSON is migrated into a versioned project', () => {
   assert.equal(restored.format, VISUAL_PROJECT_FORMAT)
   assert.deepEqual(restored.workspace, workspace)
   assert.match(restored.id, /^[A-Za-z0-9._-]{8,128}$/)
+  assert.equal(restored.scenes, undefined)
+})
+
+test('named scenes survive export and import with stable IDs and authored keys', () => {
+  const scenes = [
+    { id: 'greeting', name: '挨拶', draft: { durationMs: 900, cues: [{ atMs: 0, expression: 'HAPPY' }] } },
+  ]
+  const project = createVisualProject({ workspace, scenes })
+  const restored = parseVisualProject(serializeVisualProject(project))
+  assert.deepEqual(restored.scenes, scenes)
+  assert.equal(restored.version, 1)
+  assert.equal(restored.assets.length, 0)
+  assert.notStrictEqual(project.scenes[0].draft, scenes[0].draft)
+})
+
+test('project import and export reject invalid scene records and duplicate names or IDs', () => {
+  const scene = { id: 'greeting', name: '挨拶', draft: { durationMs: 900, cues: [{ atMs: 0, expression: 'HAPPY' }] } }
+  for (const [scenes, expected] of [
+    [null, /array/],
+    [[{ ...scene, id: 'bad id' }], /ID/],
+    [[{ ...scene, name: ' x' }], /trimmed/],
+    [[{ ...scene, name: 'x\ny' }], /control characters/],
+    [[{ ...scene, name: 'x'.repeat(65) }], /1–64/],
+    [[{ ...scene, draft: { ...scene.draft, extra: 1 } }], /invalid draft/],
+    [[scene, { ...scene, name: 'different' }], /IDs must be unique/],
+    [[scene, { ...scene, id: 'different' }], /already exists/],
+  ]) {
+    const project = { ...createVisualProject({ workspace }), scenes }
+    assert.throws(() => serializeVisualProject(project), expected)
+    assert.throws(() => parseVisualProject(JSON.stringify(project)), expected)
+  }
 })
 
 test('invalid project versions are rejected with an actionable error', () => {

@@ -6,6 +6,7 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import { STLLoader } from 'three/addons/loaders/STLLoader.js'
 
 import {
+  applyWasmDriverTrace,
   clientPointFromTouch,
   createHostAudioInBridge,
   createHostAudioOutBridge,
@@ -39,16 +40,15 @@ import { createModStorage } from '../../../simulator/mod-storage.mjs'
 import { FirmwareReadiness } from './firmware-readiness.mjs'
 
 const DRIVER_MAX_ANGULAR_SPEED = 2.4
+const NEUTRAL_DRIVER_ROTATION = Object.freeze({ y: 0, p: 0, r: 0 })
 
 class StackchanScene {
-  constructor({ viewport, screen, runtimeBaseUrl }) {
+  constructor({ viewport, screen, runtimeBaseUrl, sceneStudio }) {
     this.viewport = viewport
     this.screen = screen
     this.runtimeBaseUrl = runtimeBaseUrl
-    this.driverRotation = { y: 0, p: 0, r: 0 }
-    this.targetDriverRotation = { y: 0, p: 0, r: 0 }
-    this.lastDriverUpdateMs = undefined
-    this.torqueEnabled = true
+    this.sceneStudio = sceneStudio
+    this.resetDriverRotation()
     this.geometryTuning = computeGeometryTuning()
     this.raycaster = new THREE.Raycaster()
     this.pointerNdc = new THREE.Vector2()
@@ -88,8 +88,9 @@ class StackchanScene {
     this.#createBody()
     this.#createFeet()
     this.#createScreen()
-    this.#resize()
     this.resizeTarget = this.viewport.parentElement ?? this.viewport
+    if (sceneStudio) this.setSceneStudioFraming(false)
+    else this.#resize()
     this.resizeObserver = new ResizeObserver(() => this.#resize())
     this.resizeObserver.observe(this.resizeTarget)
   }
@@ -286,15 +287,54 @@ class StackchanScene {
     if (width <= 0 || height <= 0) return
     this.renderer.setSize(width, height, false)
     this.camera.aspect = width / height
+    if (this.studioFrameAspect !== undefined) {
+      this.camera.zoom = Math.min(1, this.camera.aspect / this.studioFrameAspect)
+    }
     this.camera.updateProjectionMatrix()
   }
 
+  setSceneStudioFraming(neckMotion) {
+    if (!this.sceneStudio || this.studioNeckMotion === neckMotion) return
+    this.studioNeckMotion = neckMotion
+    const { x, y, z, outer } = computeScreenFrame()
+    const halfFov = THREE.MathUtils.degToRad(this.camera.fov / 2)
+    const faceDistance = (outer.height * 1.25) / (2 * Math.tan(halfFov))
+    this.controls.minDistance = faceDistance
+    if (neckMotion) {
+      // Fit the rotating head and the stationary feet for the entire timeline.
+      const headRadius = Math.hypot(STACKCHAN_FACE_MM.width / 2, STACKCHAN_FACE_MM.height / 2, z)
+      const distance = (headRadius * 1.06) / Math.sin(halfFov)
+      this.studioFrameAspect = 1
+      this.controls.target.set(0, -4, 0)
+      this.camera.position.set(distance * 0.08, distance * 0.06 - 4, distance)
+    } else {
+      this.studioFrameAspect = outer.width / outer.height
+      this.controls.target.set(x, y, z)
+      this.camera.position.set(x + faceDistance * 0.06, y + faceDistance * 0.03, z + faceDistance)
+    }
+    this.controls.update()
+    this.#resize()
+  }
+
+  resetDriverRotation() {
+    this.driverRotation = NEUTRAL_DRIVER_ROTATION
+    this.targetDriverRotation = NEUTRAL_DRIVER_ROTATION
+    this.lastDriverUpdateMs = undefined
+    this.torqueEnabled = true
+  }
+
   applyDriverRotation(rotation) {
+    if (this.sceneStudio && !this.torqueEnabled) return
     this.targetDriverRotation = { ...this.targetDriverRotation, ...rotation }
   }
 
   setTorqueEnabled(enabled) {
     this.torqueEnabled = enabled
+    if (this.sceneStudio && !enabled) {
+      // The next scrub may reacquire torque before rendering. Keep the current
+      // angle so the new target can take over without a snap to neutral.
+      this.targetDriverRotation = NEUTRAL_DRIVER_ROTATION
+    }
   }
 
   setViewportControlsEnabled(enabled) {
@@ -363,6 +403,7 @@ export class WasmView {
     hostBridge,
     clearGestures,
     runtimeBaseUrl,
+    sceneStudio = false,
     onStatus = () => {},
     onTrace = () => {},
     onModInstallStatus = () => {},
@@ -382,7 +423,7 @@ export class WasmView {
     this.runtime = {
       host: hostBridge,
       view: this,
-      state: {},
+      state: sceneStudio ? { sceneStudio: true } : {},
     }
     this.runCount = 0
     this.interval = 0
@@ -479,13 +520,15 @@ export class WasmView {
       this.fxMainQuit = this.mc._fxMainQuit
       this.fxMainTouch = this.mc._fxMainTouch
       const installation = await this.installSavedModArchive()
+      if (this.disposed) return
       this.readiness.start(installation.result)
       this.launch(installation.pointer)
     } catch (error) {
       this.readiness.clear()
+      if (this.disposed) return
       console.error('[bridge] WASM load failed', error)
       this.onStatus({ status: 'error', code: 'wasm-load-failed' })
-      this.#drawFallbackFace()
+      if (!this.runtime.state.sceneStudio) this.#drawFallbackFace()
       this.onError(error)
     }
   }
@@ -515,17 +558,36 @@ export class WasmView {
   }
 
   #reportReady(installation) {
+    this.sceneStudioReady = this.runtime.state.sceneStudio === true
+    if (this.sceneStudioReady && this.sceneStudioFrame !== undefined) {
+      this.runtime.state.sceneStudioFrame = this.sceneStudioFrame
+    }
     this.runCount += 1
     this.onReady({ runCount: this.runCount, installation })
   }
 
+  setSceneStudioFrame(frame, positionMs) {
+    if (!this.runtime.state.sceneStudio) return
+    if (frame === undefined && this.sceneStudioFrame === undefined) return
+    const update = JSON.stringify({ frame: frame ?? null, positionMs: frame === undefined ? 0 : positionMs })
+    if (update === this.sceneStudioFrame) return
+    this.sceneStudioFrame = update
+    if (this.sceneStudioReady) this.runtime.state.sceneStudioFrame = update
+  }
+
   #handleFirmwarePrint(text) {
+    if (this.disposed) return
     if (String(text).trim() === '[system] restart') {
       queueMicrotask(() => {
         if (!this.disposed) this.restart().catch(this.onError)
       })
     }
-    this.#applyFirmwareDriverTrace(text)
+    if (typeof text === 'string' && text.includes('[WasmDriver] ')) {
+      applyWasmDriverTrace(text, {
+        applyRotation: (rotation) => this.scene.applyDriverRotation(rotation),
+        setTorque: (enabled) => this.scene.setTorqueEnabled(enabled),
+      })
+    }
     this.#appendTrace(text)
     console.log(`[firmware] ${text}`)
     this.readiness.onTrace(text)
@@ -538,24 +600,6 @@ export class WasmView {
 
   #appendTrace(text) {
     this.onTrace(String(text))
-  }
-
-  #applyFirmwareDriverTrace(text) {
-    if (typeof text !== 'string' || !text.startsWith('[WasmDriver] ')) return
-    const rotation = text.match(/^\[WasmDriver\] applyRotation y=([^ ]+) p=([^ ]+) r=([^ ]+) time=([^ ]*)/)
-    if (rotation) {
-      const [, y, p, r] = rotation
-      this.scene.applyDriverRotation({
-        y: Number(y),
-        p: Number(p),
-        r: Number(r),
-      })
-      return
-    }
-    const torque = text.match(/^\[WasmDriver\] setTorque torque=([01])/)
-    if (torque) {
-      this.scene.setTorqueEnabled(torque[1] === '1')
-    }
   }
 
   #drawFallbackFace() {
@@ -577,6 +621,10 @@ export class WasmView {
   }
 
   launch(archive) {
+    if (this.runtime.state.sceneStudio && typeof this.mc._stackchanSceneStudioUpdate !== 'function') {
+      this.fxMainIdle = undefined
+      throw new Error('Scene Studio に対応したシミュレーターが必要です。WASM のビルド成果物を更新してください。')
+    }
     this.clearGestures()
     console.log('[bridge] launch', {
       width: this.screen.width,
@@ -594,8 +642,11 @@ export class WasmView {
       throw new Error('WASM is not ready')
     }
     console.log('[bridge] restart simulator')
+    this.sceneStudioReady = false
+    delete this.runtime.state.sceneStudioFrame
     this.clearGestures()
     this.fxMainQuit?.()
+    if (this.runtime.state.sceneStudio) this.scene.resetDriverRotation()
     this.interval = 0
     this.when = 0
     this.image = null
@@ -603,6 +654,7 @@ export class WasmView {
     this.screen.getContext('2d').clearRect(0, 0, this.screen.width, this.screen.height)
     this.scene.markScreenDirty()
     const installation = await this.installSavedModArchive()
+    if (this.disposed) return
     this.readiness.start(installation.result)
     try {
       this.launch(installation.pointer)
@@ -615,6 +667,8 @@ export class WasmView {
   idle(timeStamp) {
     if (this.fxMainIdle && this.when <= timeStamp) {
       this.when = timeStamp + this.interval
+      // The Host consumes the latest scrub outside of any active firmware callback.
+      if (this.runtime.state.sceneStudioFrame !== undefined) this.mc._stackchanSceneStudioUpdate()
       this.fxMainIdle()
     }
   }
@@ -762,6 +816,7 @@ export class SimulatorEngine {
     onError = () => {},
     modStorage = createModStorage(),
     runtimeBaseUrl = new URL('../simulator/', document.baseURI).href,
+    sceneStudio = false,
   }) {
     this.viewport = viewport
     this.screen = screen
@@ -777,7 +832,7 @@ export class SimulatorEngine {
     this.audioOutBridge = createHostAudioOutBridge()
     this.audioInBridge = createHostAudioInBridge()
     this.cameraBridge = createHostCameraBridge()
-    this.scene = new StackchanScene({ viewport, screen, runtimeBaseUrl })
+    this.scene = new StackchanScene({ viewport, screen, runtimeBaseUrl, sceneStudio })
     this.driverBridge = createHostDriverBridge({
       onRotation: (rotation) => this.scene.applyDriverRotation(rotation),
       onTorque: (torque) => this.scene.setTorqueEnabled(torque),
@@ -797,6 +852,7 @@ export class SimulatorEngine {
       hostBridge: this.hostBridge,
       clearGestures: this.gestureBridge.clear,
       runtimeBaseUrl,
+      sceneStudio,
       onStatus,
       onTrace,
       onModInstallStatus: onModStatus,
@@ -860,6 +916,20 @@ export class SimulatorEngine {
   async clearMod() {
     await this.modStorage.clearInstalledMod()
     this.onModStatus({ status: 'empty' })
+  }
+
+  clearScreen() {
+    this.screen.getContext('2d').clearRect(0, 0, this.screen.width, this.screen.height)
+    if (this.scene.sceneStudio) this.scene.resetDriverRotation()
+    this.scene.render(performance.now())
+  }
+
+  setSceneStudioFrame(frame, positionMs) {
+    this.wasmView.setSceneStudioFrame(frame, positionMs)
+  }
+
+  setSceneStudioFraming(neckMotion) {
+    this.scene.setSceneStudioFraming(neckMotion)
   }
 
   async connectCamera() {

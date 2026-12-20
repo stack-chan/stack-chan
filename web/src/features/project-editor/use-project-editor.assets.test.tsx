@@ -12,7 +12,7 @@ const storage = vi.hoisted(() => ({
   kind: 'indexedDB',
   loadState: vi.fn<() => Promise<State | null>>(),
   loadRecovery: async () => null,
-  saveState: vi.fn<(state: State) => Promise<void>>(),
+  saveState: vi.fn<(state: State, revision: number | null) => Promise<number>>(),
 }))
 vi.mock('../../../editor/project-storage.mjs', () => ({ createProjectStorage: () => storage }))
 
@@ -49,7 +49,7 @@ const paths = (project: VisualProject | null) => project?.assets.map(({ path }) 
 beforeEach(() => {
   localStorage.clear()
   storage.loadState.mockReset().mockResolvedValue(null)
-  storage.saveState.mockReset().mockResolvedValue(undefined)
+  storage.saveState.mockReset().mockImplementation(async (_state, revision) => (revision ?? 0) + 1)
 })
 
 async function editorWithProject() {

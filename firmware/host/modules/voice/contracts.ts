@@ -189,8 +189,8 @@ export interface PlaybackSegment extends AudioSink {
   allowStreaming?(): void
 }
 export interface PlaybackSink extends AudioSink {
-  /** Concurrent lanes on this lease, including the primary playback lane. */
-  readonly laneCount: number
+  /** Concurrent lanes on this lease, including primary playback. Defaults to one. */
+  readonly laneCount?: number
   tryPlayStopCue?(): boolean
   readonly budget: MediaBudget
   position?(outputId: string): PlaybackCursor

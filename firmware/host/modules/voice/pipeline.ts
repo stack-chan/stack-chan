@@ -150,7 +150,7 @@ export function createConversationPipeline(options: PipelineOptions, onClosed?: 
   return {
     capabilities: conversation.capabilities,
     tryPlayStopCue() {
-      if (!session || closeTask || scope?.signal.aborted || !lease || lease.output.laneCount < 2) return false
+      if (!session || closeTask || scope?.signal.aborted || !lease || (lease.output.laneCount ?? 1) < 2) return false
       return lease.output.tryPlayStopCue?.() ?? false
     },
     start,

@@ -1829,7 +1829,7 @@ test('HTTP PCM drains the current notification immediately while the speaker has
 })
 
 test('the end cue uses the second sink lane only while its exclusive lease is held', async () => {
-  for (const laneCount of [1, 2]) {
+  for (const laneCount of [undefined, 1, 2]) {
     const device = makeLease()
     let cues = 0
     Object.assign(device.lease.output, {
@@ -1862,7 +1862,7 @@ test('the end cue uses the second sink lane only while its exclusive lease is he
     const closing = pipeline.close({ mode: 'abort' })
     assert.equal(pipeline.tryPlayStopCue?.(), false)
     await closing
-    assert.equal(cues, laneCount - 1)
+    assert.equal(cues, laneCount === 2 ? 1 : 0)
     assert.equal(device.closes(), 1)
   }
 })

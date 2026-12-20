@@ -415,6 +415,7 @@ function createPlayback(
     }
   }
   const output = {
+    laneCount: 1,
     ...createPcmSink(outputFormat, () => {
       throw new Error('call begin before writing audio')
     }),

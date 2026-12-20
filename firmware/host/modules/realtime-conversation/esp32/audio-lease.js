@@ -11,6 +11,9 @@ class NativeAudio extends Native('xs_live_audio_lease_destructor') {
   setVolume(gain) {
     native('xs_live_audio_lease_volume').call(this, gain)
   }
+  stopCue() {
+    return native('xs_live_audio_lease_stop_cue').call(this)
+  }
   fence(discard) {
     native('xs_live_audio_lease_fence').call(this, discard)
   }
@@ -91,6 +94,13 @@ export function openRealtimeAudioLease({ budget, signal, onLevel }) {
     return settlement
   }
   const output = {
+    laneCount: 2,
+    tryPlayStopCue() {
+      if (closed || fenced || !segment || !device.stopCue()) return false
+      fenced = true
+      discarded = true
+      return true
+    },
     format: liveAudioRequirements.output[0],
     budget,
     begin(outputId, value) {

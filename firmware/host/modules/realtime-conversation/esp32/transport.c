@@ -329,6 +329,11 @@ void xs_live_audio_lease_volume(xsMachine *the)
 	if (!(volume >= 0 && volume <= 1)) xsRangeError("Invalid volume");
 	liveAudioVolume(lease->audio, (unsigned)(volume * 1024));
 }
+void xs_live_audio_lease_stop_cue(xsMachine *the)
+{
+	AudioLease *lease = xsmcGetHostData(xsThis);
+	xsmcSetBoolean(xsResult, lease && liveAudioStopCue(lease->audio));
+}
 void xs_live_audio_lease_fence(xsMachine *the)
 {
 	AudioLease *lease = xsmcGetHostData(xsThis);

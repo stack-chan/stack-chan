@@ -189,6 +189,9 @@ export interface PlaybackSegment extends AudioSink {
   allowStreaming?(): void
 }
 export interface PlaybackSink extends AudioSink {
+  /** Concurrent lanes on this lease, including primary playback. Defaults to one. */
+  readonly laneCount?: number
+  tryPlayStopCue?(): boolean
   readonly budget: MediaBudget
   position?(outputId: string): PlaybackCursor
   begin(outputId: string, generation: number): PlaybackSegment
@@ -401,6 +404,8 @@ export type PipelineOptions = {
   readonly onEvent?: (event: ConversationEvent) => void
 }
 export interface ConversationPipeline {
+  /** Discard speech and queue the local end cue immediately before aborting. */
+  tryPlayStopCue?(): boolean
   readonly capabilities: ConversationCapabilities
   start(scope?: Scope): Promise<void>
   /** Acceptance only. Await the returned done promise when completion is playback. */

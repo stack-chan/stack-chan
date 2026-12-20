@@ -17,7 +17,9 @@ typedef struct {
 } LiveAudioStats;
 
 int liveAudioOpen(LiveAudio **audio, esp_webrtc_media_provider_t *provider);
+bool liveAudioStopCue(LiveAudio *audio);
 void liveAudioFence(LiveAudio *audio, bool discard);
+bool liveAudioCuePending(LiveAudio *audio);
 bool liveAudioQuiet(LiveAudio *audio);
 void liveAudioDetach(LiveAudio *audio);
 void liveAudioStop(LiveAudio *audio);

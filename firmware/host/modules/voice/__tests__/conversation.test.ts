@@ -42,6 +42,7 @@ function makeLease() {
     samples.push(...bytes)
   })
   const output: PlaybackSink = {
+    laneCount: 1,
     ...sink,
     budget,
     begin(_id, epoch) {
@@ -1825,6 +1826,45 @@ test('HTTP PCM drains the current notification immediately while the speaker has
   receiver.ready({ read: (target) => target.length }, 4608)
   assert.deepEqual(chunks, [2048, 2048, 512])
   receiver.done()
+})
+
+test('the end cue uses the second sink lane only while its exclusive lease is held', async () => {
+  for (const laneCount of [undefined, 1, 2]) {
+    const device = makeLease()
+    let cues = 0
+    Object.assign(device.lease.output, {
+      laneCount,
+      tryPlayStopCue() {
+        cues++
+        return true
+      },
+    })
+    const runtime = bindAudioRuntime({ acquireExclusive: () => () => {} }, async () => device.lease)
+    const pipeline = createConversationPipeline({
+      microphone: runtime.microphone,
+      speaker: runtime.speaker,
+      conversation: createCascadedConversation({
+        agent: successfulAgent(),
+        tts: silentSpeech([]),
+        stt: {
+          async open() {
+            throw new Error('unused')
+          },
+        },
+        turnDetector: createPushToTalk().detector,
+        voice: '',
+      }),
+      mediaBudget: budget,
+    })
+    assert.equal(pipeline.tryPlayStopCue?.(), false)
+    await pipeline.start()
+    assert.equal(pipeline.tryPlayStopCue?.(), laneCount === 2)
+    const closing = pipeline.close({ mode: 'abort' })
+    assert.equal(pipeline.tryPlayStopCue?.(), false)
+    await closing
+    assert.equal(cues, laneCount === 2 ? 1 : 0)
+    assert.equal(device.closes(), 1)
+  }
 })
 
 test('a restart-required interrupt releases the device before a replacement pipeline starts', async () => {

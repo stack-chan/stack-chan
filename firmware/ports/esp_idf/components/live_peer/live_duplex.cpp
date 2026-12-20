@@ -31,7 +31,7 @@ struct Duplex::Device {
     std::atomic<bool> stopping{}, muted{}, failed{};
     std::atomic<unsigned> reference{};
     m5::speaker_config_t speaker{};
-    unsigned gain{};
+    unsigned gain{}, requested{};
     bool leased{}, codecs{}, enabledRx{}, enabledTx{}, configured{};
     unsigned setupStage{};
     bool reserve(unsigned volume, unsigned budgetMs, unsigned budgetBytes) {
@@ -39,7 +39,7 @@ struct Duplex::Device {
         if (std::holds_alternative<voice::Failure>(runtime.acquire({budgetMs, budgetBytes}, {})))
             return false;
         leased = true;
-        gain = voice::coreS3DirectPcmGain(float(volume) / 100.f);
+        requested = volume;
         return true;
     }
     bool setup() {
@@ -72,6 +72,23 @@ struct Duplex::Device {
         codecs = M5.setCoreS3DuplexCodecs(true);
         if (!codecs)
             return false;
+        // Keep speech above the DAC noise floor. Each high-nibble step
+        // attenuates AW88298 output by 6 dB. Never boost PCM without readback.
+        unsigned steps = 0;
+        float drive = requested / 100.f;
+        while (drive > 0 && drive <= 0.5f && steps < 3) {
+            drive *= 1.9952623f;
+            ++steps;
+        }
+        if (steps) {
+            const uint8_t volume[] = {uint8_t(steps << 4), 0x64};
+            uint8_t actual[2]{};
+            if (!M5.In_I2C.writeRegister(0x36, 0x0c, volume, 2, 400000) ||
+                !M5.In_I2C.readRegister(0x36, 0x0c, actual, 2, 400000) ||
+                actual[0] != volume[0])
+                return false;
+        }
+        gain = voice::coreS3DirectPcmGain(drive);
         setupStage = 4;
         buffers =
             static_cast<Samples*>(heap_caps_calloc(1, sizeof(Samples), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
@@ -110,13 +127,38 @@ struct Duplex::Device {
                    },
                    "live-i2s", 4096, this, 18, &task, 0, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) == pdPASS;
     }
+    // CoreS3 AW88298 SYSCTRL2. Preserve M5Unified's boost current setting
+    // and toggle only HMUTE. Keep the shared I2S clocks and ADC running.
+    static bool speakerMute(bool mute) {
+        const uint8_t data[] = {0, uint8_t(mute ? 0x18 : 0x08)};
+        return M5.In_I2C.writeRegister(0x36, 0x05, data, sizeof(data), 400000);
+    }
     void pump() {
         auto& txSamples = buffers->tx;
         auto& rxSamples = buffers->rx;
         auto& mic = buffers->mic;
         unsigned silence = 50;
+        bool ampMuted = speakerMute(true);
+        unsigned priming = 0;
+        bool playing = false;
+#if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
+        unsigned frames = 0, gaps = 0, dropped = 0, gated = 0;
+#endif
         while (!stopping.load()) {
-            auto bytes = xStreamBufferReceive(output, txSamples, block * sizeof(int16_t), 0);
+            // Absorb packet jitter before starting playback. Bound the wait for a short tail.
+            constexpr size_t frameBytes = block * sizeof(int16_t);
+            const auto queued = xStreamBufferBytesAvailable(output);
+            if (!playing && queued && (queued >= 6 * frameBytes || ++priming >= 6)) {
+                playing = true;
+                priming = 0;
+            }
+            auto bytes = playing ? xStreamBufferReceive(output, txSamples, frameBytes, 0) : 0;
+            if (playing && bytes < frameBytes) {
+                playing = false;
+#if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
+                ++gaps;
+#endif
+            }
             size_t received = bytes / sizeof(int16_t);
             std::fill(txSamples + received, txSamples + block, 0);
             unsigned sum = 0;
@@ -130,8 +172,18 @@ struct Duplex::Device {
             reference = sum / block;
             if (audible)
                 silence = 0;
-            else if (received == block && silence < 50)
+            // DMA also plays silence during a network gap.
+            else if (silence < 50)
                 ++silence;
+            // Wait past the three queued DMA blocks and ordinary speech pauses.
+            const bool quiet = silence >= 20;
+            if (quiet != ampMuted && (audible || quiet)) {
+                if (!speakerMute(quiet)) {
+                    failed = true;
+                    return;
+                }
+                ampMuted = quiet;
+            }
             size_t n{};
             if (i2s_channel_write(tx, txSamples, sizeof(txSamples), &n, 200) != ESP_OK ||
                 n != sizeof(txSamples) ||
@@ -154,6 +206,14 @@ struct Duplex::Device {
             size_t captureBytes = count * sizeof(int16_t);
             if (captureBytes && xStreamBufferSpacesAvailable(input) >= captureBytes)
                 xStreamBufferSend(input, mic, captureBytes, 0);
+#if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
+            else if (captureBytes) ++dropped;
+            gated += gate;
+            if (++frames == 500) {
+                ESP_LOGI("duplex-stat", "gaps=%u drops=%u gated=%u muted=%u", gaps, dropped, gated, unsigned(ampMuted));
+                frames = gaps = dropped = gated = 0;
+            }
+#endif
         }
     }
     ~Device() {

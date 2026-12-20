@@ -81,6 +81,7 @@ extern int stackchanInstallOpusPolicy(void);
  * Three 10 ms DMA buffers separate a submitted sample from the capture clock.
  * AEC receives the software-volume-adjusted samples, including silence. */
 #define BLOCK 480
+#define STOP_CUE_FRAMES (265 * 48)
 /* 48 kHz, 990 Hz for 90 ms, 25 ms gap, then 660 Hz for 150 ms.
  * Short attack/release ramps avoid clicks at the note boundaries. */
 static int stopCueSample(unsigned frame)
@@ -157,6 +158,7 @@ static esp_capture_err_t sourceStart(esp_capture_audio_src_if_t *s)
 {
 	LiveAudio *a = (LiveAudio *)s;
 	a->pts = 0;
+	atomic_store(&a->inputReadySinceMs, 0);
 	atomic_store(&a->reading, true);
 	return ESP_CAPTURE_ERR_OK;
 }
@@ -171,14 +173,15 @@ static esp_capture_err_t sourceRead(esp_capture_audio_src_if_t *s, esp_capture_s
 	while (offset < frame->size && atomic_load(&a->reading) && !atomic_load(&a->stopping))
 		offset += xStreamBufferReceive(a->input, frame->data + offset, frame->size - offset, pdMS_TO_TICKS(50));
 	if (offset != frame->size) return ESP_CAPTURE_ERR_NOT_SUPPORTED;
-	if (atomic_load(&a->muted) || atomic_load(&a->outputIdleMs) < PLAYBACK_IDLE_MS) {
-		memset(frame->data, 0, frame->size);
-		atomic_store(&a->inputReadySinceMs, 0);
-	} else {
-		liveAudioTransformCapture((int16_t *)frame->data, frame->size / 2);
-		if (!atomic_load(&a->inputReadySinceMs))
-			atomic_store(&a->inputReadySinceMs, (unsigned)(esp_timer_get_time() / 1000));
-	}
+	/* Check the gate and publish readiness as one operation with respect to mute. */
+	portENTER_CRITICAL(&audioLock);
+	bool pass = !atomic_load(&a->muted) && atomic_load(&a->outputIdleMs) >= PLAYBACK_IDLE_MS;
+	if (!pass) atomic_store(&a->inputReadySinceMs, 0);
+	else if (!atomic_load(&a->inputReadySinceMs))
+		atomic_store(&a->inputReadySinceMs, (unsigned)(esp_timer_get_time() / 1000));
+	portEXIT_CRITICAL(&audioLock);
+	if (pass) liveAudioTransformCapture((int16_t *)frame->data, frame->size / 2);
+	else memset(frame->data, 0, frame->size);
 	atomic_fetch_add(&a->sourceSamples, frame->size / 2);
 	frame->pts = a->pts / 16;
 	a->pts += frame->size / 2;
@@ -258,15 +261,21 @@ static void audioTask(void *ctx)
 		size_t got = xStreamBufferReceive(a->output, tx, BLOCK * 2, 0);
 #endif
 		if (playbackStop == 2) got = 0;
-		if (!waitForPcm && got < BLOCK * 2 && idle < PLAYBACK_IDLE_MS) {
+		if (!playbackStop && !waitForPcm && got < BLOCK * 2 && idle < PLAYBACK_IDLE_MS) {
 			if (!gapActive) atomic_fetch_add(&a->underruns, 1);
 			gapActive = true; gap += PLAYBACK_BLOCK_MS;
 			atomic_fetch_add(&a->silenceMs, PLAYBACK_BLOCK_MS);
 			if (gap > atomic_load(&a->maxSilenceMs)) atomic_store(&a->maxSilenceMs, gap);
 		} else { gapActive = false; gap = 0; }
 		memset((uint8_t *)tx + got, 0, BLOCK * 2 - got);
+		bool pending = atomic_load(&a->cueRequested);
+		bool cue = pending && cueFrame < STOP_CUE_FRAMES;
+		if (cue) {
+			for (int i = 0; i < BLOCK; i++) tx[i] = stopCueSample(cueFrame + i);
+		}
 		bool audible = false;
-		for (size_t i = 0; i < got / 2; i++) if (abs(tx[i]) > 32) { audible = true; break; }
+		size_t samples = cue ? BLOCK : got / 2;
+		for (size_t i = 0; i < samples; i++) if (abs(tx[i]) > 32) { audible = true; break; }
 		/* Missing packets are not evidence of silence. Only received PCM
 		 * can reopen the S3 microphone after playback. */
 		if (audible) { idle = 0; atomic_fetch_add(&a->audibleMs, 10); }
@@ -274,17 +283,16 @@ static void audioTask(void *ctx)
 		atomic_store(&a->outputIdleMs, idle);
 		unsigned volume = atomic_load(&a->volume);
 		/* One writer for both lanes. The AEC reference below follows the final mix. */
-		bool cue = atomic_load(&a->cueRequested) && cueFrame < 265 * 48;
-		if (cue) memset(tx, 0, BLOCK * 2);
 		for (int i = BLOCK - 1; i >= 0; i--) {
-			int32_t pcm = tx[i];
-			if (cue) pcm += stopCueSample(cueFrame + i);
-			int16_t sample = pcm * (int)volume / 1024;
+			int16_t sample = (int32_t)tx[i] * volume / 1024;
 			tx[i * 2] = tx[i * 2 + 1] = sample;
 		}
 		size_t written = 0, received = 0;
 		int err = measuredWrite(a->tx, tx, BLOCK * 4, &written, 200);
-		if (cue && !err) cueFrame += BLOCK;
+		if (pending && !err) {
+			cueFrame += BLOCK;
+			if (cueFrame >= STOP_CUE_FRAMES + DMA_BLOCKS * BLOCK) atomic_store(&a->cueRequested, false);
+		}
 		if (!err) err = measuredRead(a->rx, rx, BLOCK * 4, &received, 200);
 		if (err || received != BLOCK * 4 || written != BLOCK * 4) {
 			a->stage = written != BLOCK * 4 ? "i2s_write" : "i2s_read";
@@ -301,7 +309,8 @@ static void audioTask(void *ctx)
 		err = esp_ae_rate_cvt_process(a->resampler, pair, BLOCK, converted, &count);
 		if (err) { atomic_store(&a->error, err); break; }
 		atomic_fetch_add(&a->rendered, got / 2);
-		if (playbackStop && !got && !cue) atomic_fetch_add(&a->quietBlocks, 1);
+		/* The remote shutdown fence covers speech only. The lease drains the cue separately. */
+		if (playbackStop && !got) atomic_fetch_add(&a->quietBlocks, 1);
 		else atomic_store(&a->quietBlocks, 0);
 		for (uint32_t i = 0; i < count; i++) {
 			mic[accumulated] = converted[i * 2];
@@ -420,8 +429,11 @@ int liveAudioOpen(LiveAudio **out, esp_webrtc_media_provider_t *provider)
 bool liveAudioStopCue(LiveAudio *a)
 {
 	if (!a || atomic_load(&a->stopping) || atomic_load(&a->error) || atomic_load(&a->playbackStop)) return false;
+	portENTER_CRITICAL(&audioLock);
 	atomic_store(&a->muted, true);
+	atomic_store(&a->inputReadySinceMs, 0);
 	atomic_store(&a->cueRequested, true);
+	portEXIT_CRITICAL(&audioLock);
 	liveAudioFence(a, true);
 	return true;
 }
@@ -432,6 +444,10 @@ void liveAudioFence(LiveAudio *a, bool discard)
 		unsigned open = 0;
 		atomic_compare_exchange_strong(&a->playbackStop, &open, 1);
 	}
+}
+bool liveAudioCuePending(LiveAudio *a)
+{
+	return atomic_load(&a->cueRequested) && !atomic_load(&a->error) && !atomic_load(&a->stopping);
 }
 bool liveAudioQuiet(LiveAudio *a)
 {
@@ -472,8 +488,10 @@ void liveAudioClose(LiveAudio *a)
 }
 void liveAudioMute(LiveAudio *a, bool mute) {
   if (a) {
+    portENTER_CRITICAL(&audioLock);
     atomic_store(&a->muted, mute);
     if (mute) atomic_store(&a->inputReadySinceMs, 0);
+    portEXIT_CRITICAL(&audioLock);
   }
   if (atomic_exchange(&quiesceAudio, false)) liveAudioStop(a);
 }

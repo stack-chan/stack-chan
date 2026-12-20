@@ -14,6 +14,9 @@ class NativeAudio extends Native('xs_live_audio_lease_destructor') {
   stopCue() {
     return native('xs_live_audio_lease_stop_cue').call(this)
   }
+  cuePending() {
+    return native('xs_live_audio_lease_cue_pending').call(this)
+  }
   fence(discard) {
     native('xs_live_audio_lease_fence').call(this, discard)
   }
@@ -57,6 +60,8 @@ export function openRealtimeAudioLease({ budget, signal, onLevel }) {
     generation = 0,
     segment,
     settlement,
+    closeTask,
+    cueAccepted = false,
     fenced = false,
     discarded = false
   let levelTimer
@@ -96,7 +101,8 @@ export function openRealtimeAudioLease({ budget, signal, onLevel }) {
   const output = {
     laneCount: 2,
     tryPlayStopCue() {
-      if (closed || fenced || !segment || !device.stopCue()) return false
+      if (closed || closeTask || fenced || !segment || !device.stopCue()) return false
+      cueAccepted = true
       fenced = true
       discarded = true
       return true
@@ -133,13 +139,23 @@ export function openRealtimeAudioLease({ budget, signal, onLevel }) {
     setVolume(gain) {
       device.setVolume(gain)
     },
-    async close() {
-      if (closed) return
-      if (levelTimer !== undefined) Timer.clear(levelTimer)
-      device.close()
-      amp.sampleRate = 24000
-      closed = true
-      handles.delete(input)
+    close() {
+      closeTask ??= Promise.resolve().then(async () => {
+        if (levelTimer !== undefined) Timer.clear(levelTimer)
+        try {
+          // Drain the optional cue after signaling, with room for the 265 ms cue and DMA tail.
+          if (cueAccepted) {
+            const deadline = Date.now() + 400
+            while (Date.now() < deadline && device.cuePending()) await new Promise((resolve) => Timer.set(resolve, 10))
+          }
+        } finally {
+          device.close()
+          amp.sampleRate = 24000
+          closed = true
+          handles.delete(input)
+        }
+      })
+      return closeTask
     },
   }
 }

@@ -15,6 +15,7 @@ test('a live lease accepts one stop cue and drains it before releasing the speak
     Native: () => class {},
     native: (name) => () => {
       calls.push(name.replace('xs_live_audio_lease_', ''))
+      if (name.endsWith('_cue_pending')) return calls.filter((call) => call === 'cue_pending').length === 1
       return name.endsWith('_quiet') ? calls.filter((call) => call === 'quiet').length > 1 : true
     },
   })
@@ -26,8 +27,9 @@ test('a live lease accepts one stop cue and drains it before releasing the speak
   assert.equal(lease.output.tryPlayStopCue(), false)
   const [receipt] = await lease.output.fence(1)
   assert.equal(receipt.state, 'interrupted')
-  await lease.close()
+  assert.deepEqual(calls, ['open', 'stop_cue', 'fence', 'quiet', 'quiet'])
+  await Promise.all([lease.close(), lease.close()])
   assert.equal(lease.output.tryPlayStopCue(), false)
-  assert.deepEqual(calls, ['open', 'stop_cue', 'fence', 'quiet', 'quiet', 'close'])
+  assert.deepEqual(calls, ['open', 'stop_cue', 'fence', 'quiet', 'quiet', 'cue_pending', 'cue_pending', 'close'])
   assert.equal(amp.sampleRate, 24000)
 })

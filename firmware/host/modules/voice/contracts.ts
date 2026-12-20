@@ -405,7 +405,7 @@ export type PipelineOptions = {
 }
 export interface ConversationPipeline {
   /** Discard speech and queue the local end cue immediately before aborting. */
-  tryPlayStopCue(): boolean
+  tryPlayStopCue?(): boolean
   readonly capabilities: ConversationCapabilities
   start(scope?: Scope): Promise<void>
   /** Acceptance only. Await the returned done promise when completion is playback. */

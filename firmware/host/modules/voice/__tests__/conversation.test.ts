@@ -1856,11 +1856,11 @@ test('the end cue uses the second sink lane only while its exclusive lease is he
       }),
       mediaBudget: budget,
     })
-    assert.equal(pipeline.tryPlayStopCue(), false)
+    assert.equal(pipeline.tryPlayStopCue?.(), false)
     await pipeline.start()
-    assert.equal(pipeline.tryPlayStopCue(), laneCount === 2)
+    assert.equal(pipeline.tryPlayStopCue?.(), laneCount === 2)
     const closing = pipeline.close({ mode: 'abort' })
-    assert.equal(pipeline.tryPlayStopCue(), false)
+    assert.equal(pipeline.tryPlayStopCue?.(), false)
     await closing
     assert.equal(cues, laneCount - 1)
     assert.equal(device.closes(), 1)

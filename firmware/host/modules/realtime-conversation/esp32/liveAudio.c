@@ -524,7 +524,11 @@ void xs_io_audio_levels(xsMachine *the) {
       readySince = atomic_load(&activeAudio->inputReadySinceMs);
   }
   portEXIT_CRITICAL(&audioLock);
-  xsmcVars(1); xsmcSetNewObject(xsResult);
+  xsmcVars(1);
+  if (xsmcArgc && xsmcTypeOf(xsArg(0)) == xsReferenceType)
+    xsResult = xsArg(0);
+  else
+    xsmcSetNewObject(xsResult);
   xsmcSetInteger(xsVar(0), readySince ? (int)((unsigned)(esp_timer_get_time() / 1000) - readySince) : -1);
   xsmcSet(xsResult,xsID("inputReadyMs"),xsVar(0));
   xsmcSetInteger(xsVar(0),level); xsmcSet(xsResult,xsID("referenceLevel"),xsVar(0));

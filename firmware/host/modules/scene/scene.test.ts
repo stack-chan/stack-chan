@@ -637,21 +637,26 @@ function sequenceFixture(supported = true) {
   const clock = new Clock()
   const commands: unknown[] = []
   let finish!: (error?: unknown) => void
-  const runtime = createSceneRuntime({
-    playNeckSequence(steps, duration, done) {
-      if (!supported) return
-      commands.push([...steps, duration])
-      finish = done
-      return () => {
-        commands.push('cancel')
-        done(new Error('interrupted'))
-      }
+  const runtime = createSceneRuntime(
+    {
+      playNeckSequence(steps, duration, done) {
+        if (!supported) return
+        commands.push([...steps, duration])
+        finish = done
+        return () => {
+          commands.push('cancel')
+          done(new Error('interrupted'))
+        }
+      },
+      acquire: () => ({
+        present(_frame, atMs) {
+          commands.push(atMs)
+        },
+        close() {},
+      }),
     },
-    acquire: () => ({
-      present(_frame, atMs) { commands.push(atMs) },
-      close() {},
-    }),
-  }, clock)
+    clock,
+  )
   const created = runtime.create(nod)
   assert.ok(created.ok)
   return { runtime, scene: created.value, commands, clock, finish: (error?: unknown) => finish(error) }
@@ -703,16 +708,21 @@ test('pause and seek leave the sequence and continue with individual frames', as
 test('synchronous refusal releases the scene reservation and close cancels outstanding output', async () => {
   let busy = true
   let canceled = false
-  const runtime = createSceneRuntime({
-    playNeckSequence(_steps, _duration, done) {
-      if (busy) done(new SceneOutputBusy())
-      return () => {
-        canceled = true
-        done()
-      }
+  const runtime = createSceneRuntime(
+    {
+      playNeckSequence(_steps, _duration, done) {
+        if (busy) done(new SceneOutputBusy())
+        return () => {
+          canceled = true
+          done()
+        }
+      },
+      acquire() {
+        throw new Error('unexpected frame')
+      },
     },
-    acquire() { throw new Error('unexpected frame') },
-  }, new Clock())
+    new Clock(),
+  )
   const first = runtime.create(nod)
   const second = runtime.create(nod)
   assert.ok(first.ok && second.ok)
@@ -728,9 +738,9 @@ test('synchronous refusal releases the scene reservation and close cancels outst
 test('unsupported or mixed timelines use ordinary scene playback', async () => {
   for (const supported of [false, true]) {
     const { runtime, commands, clock } = sequenceFixture(supported)
-    const result = runtime.create(supported ? { ...nod, cues: [
-      { atMs: 0, frame: { ...nod.cues[0].frame, expression: 1 } }, nod.cues[1],
-    ] } : nod)
+    const result = runtime.create(
+      supported ? { ...nod, cues: [{ atMs: 0, frame: { ...nod.cues[0].frame, expression: 1 } }, nod.cues[1]] } : nod,
+    )
     assert.ok(result.ok)
     const playing = result.value.play()
     await clock.advance(0)

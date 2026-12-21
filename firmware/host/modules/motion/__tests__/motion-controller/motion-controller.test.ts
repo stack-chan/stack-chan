@@ -88,7 +88,10 @@ function testSequenceOwnership(pose: Pose) {
   const controller = new MotionController({ driver }, { isPaused: () => false })
   const steps = new Float32Array([0, 0, 0.1, 200, 0, 0])
   let failure: unknown
-  const play = () => controller.playNeckSequence(steps, 400, error => { failure = error })
+  const play = () =>
+    controller.playNeckSequence(steps, 400, (error) => {
+      failure = error
+    })
   equal(play(), undefined, 'without explicit torque use normal playback')
   controller.setTorque(true)
   play()

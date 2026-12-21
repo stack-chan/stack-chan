@@ -3,7 +3,8 @@
 // The HTTP VM is owned by its caller VM; audio, UI and TLS never share a queue.
 export function createHttpProxy({ createWorker, releaseWorker, normalize, decode, schedule, cancel, now }) {
   let worker, lastPosted, lastIdle
-  let sequence = 0, holders = 0
+  let sequence = 0,
+    holders = 0
   const pending = new Map()
   function release(created) {
     worker = undefined
@@ -12,8 +13,7 @@ export function createHttpProxy({ createWorker, releaseWorker, normalize, decode
     releaseWorker(created)
   }
   function releaseIdle(created) {
-    if (releaseWorker && !holders && worker === created && !pending.size && lastIdle === lastPosted)
-      release(created)
+    if (releaseWorker && !holders && worker === created && !pending.size && lastIdle === lastPosted) release(created)
   }
   function getWorker() {
     if (worker) return worker

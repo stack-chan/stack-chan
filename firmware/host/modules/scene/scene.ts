@@ -387,7 +387,7 @@ class ScenePlayer implements Scene {
   play(): AsyncResult<void, SceneError> {
     const sequence = this.#beginSequence()
     if (sequence) return sequence
-    if (this.#sequence && !this.#pending) return this.#completion!.result
+    if (this.#sequence && this.#completion && !this.#pending) return this.#completion.result
     return this.#playScheduled()
   }
 

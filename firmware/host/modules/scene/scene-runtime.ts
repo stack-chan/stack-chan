@@ -264,8 +264,10 @@ export function createRuntimeScene(ports: RuntimeScenePorts) {
   let elapsed = 0
   return createSceneRuntime(
     {
-      playNeckSequence: ports.playNeckSequence &&
-        ((steps, durationMs, done) => ports.playNeckSequence?.(steps, durationMs, error => done(sceneMotionError(error)))),
+      playNeckSequence:
+        ports.playNeckSequence &&
+        ((steps, durationMs, done) =>
+          ports.playNeckSequence?.(steps, durationMs, (error) => done(sceneMotionError(error)))),
       acquire(channels) {
         return present(ports, channels.expression)
       },

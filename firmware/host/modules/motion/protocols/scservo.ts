@@ -194,6 +194,10 @@ class PacketHandler extends Serial {
     this.#count = 0
   }
 
+  get canReserve(): boolean {
+    return !this.#busy
+  }
+
   reserve(): void {
     if (this.#busy) throw new Error(COMMAND_BUSY_ERROR)
     this.#prepare()
@@ -307,7 +311,6 @@ function deferNoResponseResult(onResult: CommandCallback, onError: ErrorCallback
 let packetHandler: PacketHandler = null
 let packetHandlerSerialKey: string | null = null
 class SCServo {
-
   #id: number
   #onCommandRead: ReceiveFrame
   #txBuf: Uint8Array
@@ -478,7 +481,10 @@ class SCServo {
         settled = true
         packetHandler.release(
           error instanceof CommandTimeoutError,
-          error === undefined && command === COMMAND.WRITE && address === ADDRESS.GOAL_POSITION && this.#awaitWriteResponse,
+          error === undefined &&
+            command === COMMAND.WRITE &&
+            address === ADDRESS.GOAL_POSITION &&
+            this.#awaitWriteResponse,
         )
         if (error !== undefined) onError(error)
         else onResult(result)
@@ -652,7 +658,16 @@ class SCServo {
     this.#sendCommand(COMMAND.WRITE, ADDRESS.GOAL_POSITION, () => callback?.(), callback ?? (() => {}), ...le(position))
   }
 
-  playSequence(exchange: PositionExchange, steps: Uint16Array, durationMs: number, done: CompletionCallback): () => void {
+  get canPlaySequence(): boolean {
+    return packetHandler.canReserve
+  }
+
+  playSequence(
+    exchange: PositionExchange,
+    steps: Uint16Array,
+    durationMs: number,
+    done: CompletionCallback,
+  ): () => void {
     packetHandler.reserve()
     let timer: ReturnType<typeof Timer.set> | undefined
     const complete = (cancel: boolean) => {

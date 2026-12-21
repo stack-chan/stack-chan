@@ -8,10 +8,10 @@ import {
 } from 'm5stackchan-servo'
 import {
   type MotionCompletion,
-  type PlayNeckSequence,
   type MotionDurationSeconds,
   type MotionResultCallback,
   motionDurationSecondsToMilliseconds,
+  type PlayNeckSequence,
 } from 'motion-controller'
 import SCServo, { type PositionExchange } from 'protocols/scservo'
 import { type PY32IOExpander, tryGetSharedPY32IOExpander } from 'py32-io-expander'
@@ -37,7 +37,13 @@ type M5StackChanServoDriverProps = Partial<{
 }>
 
 export class M5StackChanServoDriver {
-  playNeckSequence?: PlayNeckSequence
+  #playNeckSequence?: PlayNeckSequence
+
+  get playNeckSequence(): PlayNeckSequence | undefined {
+    // A completed torque write can still be draining. Let Scene queue ordinary
+    // poses in that case instead of trying to reserve the bus immediately.
+    return this.#pan.canPlaySequence ? this.#playNeckSequence : undefined
+  }
   #exchange?: PositionExchange
   #pan: SCServo
   #tilt: SCServo
@@ -69,12 +75,18 @@ export class M5StackChanServoDriver {
     this.#pan = new SCServo({ id: this.#config.yaw.id, serial: this.#config.serial, awaitWriteResponse: true })
     this.#tilt = new SCServo({ id: this.#config.pitch.id, serial: this.#config.serial, awaitWriteResponse: true })
     const { serial, yaw, pitch } = this.#config
-    if (serial.port === 1 && serial.transmit === 6 && serial.receive === 7 &&
-        serial.baud === 1_000_000 && yaw.id === 1 && pitch.id === 2) {
+    if (
+      serial.port === 1 &&
+      serial.transmit === 6 &&
+      serial.receive === 7 &&
+      serial.baud === 1_000_000 &&
+      yaw.id === 1 &&
+      pitch.id === 2
+    ) {
       const exchange = param.exchange
       this.#exchange = exchange
       if (exchange?.start) {
-        this.playNeckSequence = (steps, durationMs, done) => {
+        this.#playNeckSequence = (steps, durationMs, done) => {
           const raw = new Uint16Array(steps.length)
           for (let i = 0; i < steps.length; i += 3) {
             raw[i] = steps[i]

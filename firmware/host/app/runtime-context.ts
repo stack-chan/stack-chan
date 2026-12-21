@@ -255,8 +255,13 @@ async function speechResult(operation: Promise<Maybe<string>>): Promise<Result<s
 
 const motionError = (cause: unknown): ModOperationError => {
   const message = errorMessage(cause, 'motion operation failed')
-  if (cause instanceof Error && 'protocol' in cause && cause.protocol === 'scservo' &&
-      'timeoutMs' in cause && typeof cause.timeoutMs === 'number') {
+  if (
+    cause instanceof Error &&
+    'protocol' in cause &&
+    cause.protocol === 'scservo' &&
+    'timeoutMs' in cause &&
+    typeof cause.timeoutMs === 'number'
+  ) {
     return { code: 'motion-failed', message, protocol: cause.protocol, timeoutMs: cause.timeoutMs }
   }
   return { code: 'motion-failed', message }

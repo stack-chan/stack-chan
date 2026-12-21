@@ -182,7 +182,8 @@ export class MotionController {
     if (!play || !this.#torqueRequested) return undefined
     let cancel = () => {}
     this.withTemporaryTorque((_, finish) => {
-      const owner = this.#temporaryMotion!
+      const owner = this.#temporaryMotion
+      if (!owner) throw new MotionOwnershipLost('Sequence requires temporary motion ownership')
       cancel = play(steps, durationMs, finish)
       owner.cancelSequence = cancel
     }, done)

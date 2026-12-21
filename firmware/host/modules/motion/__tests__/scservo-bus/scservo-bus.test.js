@@ -262,14 +262,14 @@ function runTest() {
   const axis = new SCServo({ id: 60 })
   const write = serial.write.bind(serial)
   let acknowledged = 0
-  serial.write = bytes => {
+  serial.write = (bytes) => {
     write(bytes)
     serial.incoming.push(...response(60))
   }
-  axis.setRawPosition(510, error => {
+  axis.setRawPosition(510, (error) => {
     assert(error == null, 'buffered position ACK succeeds without onReadable')
     acknowledged++
-    axis.setRawPosition(512, error => {
+    axis.setRawPosition(512, (error) => {
       assert(error == null, 'next position ACK succeeds')
       acknowledged++
     })
@@ -281,21 +281,42 @@ function runTest() {
     let status = 0
     let canceled = 0
     let steps
-    const exchange = Object.assign((id, raw, ms) => {
-      calls.push([id, raw, ms])
-      return status
-    }, {
-      start(values) { steps = new Uint16Array(values); return 0 },
-      cancel() { canceled++ },
-      finish() { return status },
-    })
+    const exchange = Object.assign(
+      (id, raw, ms) => {
+        calls.push([id, raw, ms])
+        return status
+      },
+      {
+        start(values) {
+          steps = new Uint16Array(values)
+          return 0
+        },
+        cancel() {
+          canceled++
+        },
+        finish() {
+          return status
+        },
+      },
+    )
     const driver = new M5StackChanServoDriver({ servoPower: { type: 'none' }, exchange })
     const frames = new Float32Array([0, 0, -0.4, 200, 0, -0.5, 500, 0.1, 0])
     let completed = 0
-    const play = () => driver.playNeckSequence(frames, 700, error => {
-      assert(!error, 'sequence succeeds')
-      completed++
+    const play = () =>
+      driver.playNeckSequence(frames, 700, (error) => {
+        assert(!error, 'sequence succeeds')
+        completed++
+      })
+    let torqueReady = false
+    driver.setTorque(true, (error) => {
+      assert(error == null, 'torque succeeds')
+      torqueReady = true
     })
+    ack(1)
+    serial.inject(response(2))
+    assert(torqueReady, 'torque completion precedes deferred bus release')
+    equal(driver.playNeckSequence, undefined, 'Scene uses queued poses until the torque ACK drains')
+    Timer.advance(0)
     const cancel = play()
     equal(steps.length, 9, 'all axes for three poses')
     equal(steps[6], 500, 'third cue time')
@@ -310,7 +331,7 @@ function runTest() {
     equal(canceled, 1, 'native commands canceled once')
     const rotation = { y: 0, p: -Math.PI / 6, r: 0 }
     let finished = 0
-    driver.applyRotation(rotation, 0.15, error => {
+    driver.applyRotation(rotation, 0.15, (error) => {
       assert(error == null, 'both axes acknowledged')
       finished++
     })
@@ -319,7 +340,9 @@ function runTest() {
     equal(calls[1].join(','), '2,716,150', 'calibrated tilt with requested duration')
     status = -1
     let failure
-    driver.applyRotation(rotation, 0.15, error => { failure = error })
+    driver.applyRotation(rotation, 0.15, (error) => {
+      failure = error
+    })
     NativeTimer.set(() => {
       equal(failure?.protocol, 'scservo', 'missing ACK fails')
       equal(calls.length, 3, 'pan timeout prevents tilt')

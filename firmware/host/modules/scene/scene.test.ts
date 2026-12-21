@@ -14,7 +14,7 @@ const hooks = registerHooks({
     return path ? { url: new URL(path, import.meta.url).href, shortCircuit: true } : next(specifier, context)
   },
 })
-const { createSceneRuntime, SceneOutputBusy } = await import('./scene.js')
+const { createSceneRuntime, SceneOutputBusy, SceneOutputClosed } = await import('./scene.js')
 hooks.deregister()
 
 class Clock implements SceneClock {
@@ -633,7 +633,7 @@ const nod = {
   ],
 }
 
-function sequenceFixture(supported = true) {
+function sequenceFixture(supported = true, deferRelease = false) {
   const clock = new Clock()
   const commands: unknown[] = []
   let finish!: (error?: unknown) => void
@@ -645,7 +645,7 @@ function sequenceFixture(supported = true) {
         finish = done
         return () => {
           commands.push('cancel')
-          done(new Error('interrupted'))
+          if (!deferRelease) done()
         }
       },
       acquire: () => ({
@@ -703,6 +703,48 @@ test('pause and seek leave the sequence and continue with individual frames', as
     await clock.advance(400)
     assert.ok((await playing).ok)
   }
+})
+
+for (const action of ['pause', 'seek', 'stop', 'close'] as const) {
+  test(`${action} cancels neck writes immediately but waits for the torque release ACK`, async () => {
+    for (const cause of [undefined, new Error('torque OFF timeout')]) {
+      const { runtime, scene, commands, clock, finish } = sequenceFixture(true, true)
+      const playing = scene.play()
+      clock.ms = 50
+      const transition = action === 'close' ? runtime.close() : action === 'seek' ? scene.seekTo(160) : scene[action]()
+      assert.equal(commands.at(-1), 'cancel')
+      let settled = false
+      void transition.then(() => {
+        settled = true
+      })
+      await clock.advance(500)
+      assert.equal(settled, false)
+      assert.equal(commands.length, 2)
+      finish(cause)
+      if (cause) {
+        const failure = { ok: false, error: { code: 'output-failed', cause } }
+        assert.deepEqual(await transition, failure)
+        assert.deepEqual(await playing, failure)
+        assert.equal(commands.length, 2)
+      } else {
+        assert.ok((await transition).ok)
+        if (action === 'pause' || action === 'seek') {
+          assert.equal(commands.at(-1), action === 'pause' ? 50 : 160)
+          assert.ok((await scene.stop()).ok)
+        }
+        assert.deepEqual(await playing, { ok: false, error: { code: action === 'close' ? 'closed' : 'canceled' } })
+      }
+    }
+  })
+}
+
+test('shutdown cancellation is distinct from a failed torque release', async () => {
+  const { runtime, scene, finish } = sequenceFixture(true, true)
+  const playing = scene.play()
+  const closing = runtime.close()
+  finish(new SceneOutputClosed())
+  assert.ok((await closing).ok)
+  assert.deepEqual(await playing, { ok: false, error: { code: 'closed' } })
 })
 
 test('a newer pose wins while pause or seek switches from a neck sequence to frames', async () => {

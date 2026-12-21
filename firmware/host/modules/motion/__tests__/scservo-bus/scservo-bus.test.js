@@ -274,6 +274,7 @@ function runTest() {
       acknowledged++
     })
   })
+  Timer.advance(0)
   NativeTimer.set(() => {
     equal(acknowledged, 2, 'chained positions finish without advancing to the timeout')
     serial.write = write

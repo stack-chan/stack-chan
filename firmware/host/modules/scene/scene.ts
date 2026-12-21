@@ -61,6 +61,7 @@ export class SceneOutputClosed extends Error {}
 
 export interface SceneOutput {
   captureNeckOwnership?(): () => void
+  /** Cancel stops future writes immediately. done reports release even after cancellation. */
   playNeckSequence?(steps: Float32Array, durationMs: number, done: (error?: unknown) => void): (() => void) | undefined
   acquire(channels: SceneChannels): SceneOutputLease | Promise<SceneOutputLease>
 }
@@ -291,6 +292,13 @@ function createCompletion(): Completion {
   return { result, resolve }
 }
 
+type NeckSequence = {
+  cancel?: () => void
+  released?: boolean
+  failure?: unknown
+  notify?: () => void
+}
+
 class ScenePlayer implements Scene {
   #completion: Completion | undefined
   #positionMs = 0
@@ -305,7 +313,7 @@ class ScenePlayer implements Scene {
   #lastCue = -2
   #pending = 0
   #steps?: Float32Array
-  #sequence?: { cancel?: () => void }
+  #sequence?: NeckSequence
   #checkHandoff?: () => void
   #queue: Promise<unknown> = Promise.resolve()
 
@@ -342,9 +350,15 @@ class ScenePlayer implements Scene {
     const code = this.owner.claim(this)
     if (code) return Promise.resolve(err({ code }))
     const completion = createCompletion()
-    const sequence: { cancel?: () => void } = {}
+    const sequence: NeckSequence = {}
     const done = (cause?: unknown) => {
-      if (this.#sequence !== sequence) return
+      if (this.#sequence !== sequence) {
+        if (sequence.released) return
+        sequence.failure = cause
+        sequence.released = true
+        sequence.notify?.()
+        return
+      }
       this.#sequence = undefined
       this.owner.release(this)
       if (cause != null) {
@@ -380,11 +394,13 @@ class ScenePlayer implements Scene {
     return completion.result
   }
 
-  #interruptSequence(resumeFrames = false): void {
+  #interruptSequence(resumeFrames = false): NeckSequence | undefined {
     const sequence = this.#sequence
-    if (sequence && resumeFrames) this.#checkHandoff = this.output.captureNeckOwnership?.()
+    if (!sequence?.cancel) return
+    if (resumeFrames) this.#checkHandoff = this.output.captureNeckOwnership?.()
     this.#sequence = undefined
-    sequence?.cancel?.()
+    sequence.cancel()
+    return sequence
   }
 
   play(): AsyncResult<void, SceneError> {
@@ -425,12 +441,20 @@ class ScenePlayer implements Scene {
   }
 
   seekTo(positionMs: number, onFinished?: () => void): AsyncResult<void, SceneError> {
-    if (validTime(positionMs) && positionMs <= this.timeline.durationMs) this.#interruptSequence(true)
+    const valid = validTime(positionMs) && positionMs <= this.timeline.durationMs
+    const interrupted = valid ? this.#interruptSequence(true) : undefined
     return this.#command(async () => {
       if (this.#status === 'playing' && onFinished) this.#onFinished = onFinished
-      if (!validTime(positionMs) || positionMs > this.timeline.durationMs) return err({ code: 'invalid-position' })
+      if (!valid) return err({ code: 'invalid-position' })
       const error = await this.#open()
-      if (error) return err(error)
+      if (error) {
+        if (interrupted) {
+          this.#checkHandoff = undefined
+          this.#status = 'idle'
+          this.#settle(err(error))
+        }
+        return err(error)
+      }
       const resume = this.#status === 'playing'
       this.#unschedule()
       await this.#present(positionMs, true)
@@ -442,18 +466,19 @@ class ScenePlayer implements Scene {
         this.#schedule()
       }
       return ok(undefined)
-    })
+    }, interrupted)
   }
 
   pause(): AsyncResult<void, SceneError> {
     const pausedAt = this.#sequence ? this.#currentPosition() : undefined
-    this.#interruptSequence(true)
+    const interrupted = this.#interruptSequence(true)
     return this.#command(async () => {
       if (this.#status !== 'playing') return ok(undefined)
       this.#unschedule()
       if (!this.#lease) {
         const error = await this.#open()
         if (error) {
+          this.#checkHandoff = undefined
           this.#status = 'idle'
           this.#settle(err(error))
           return err(error)
@@ -471,11 +496,11 @@ class ScenePlayer implements Scene {
         this.#schedule()
       }
       return ok(undefined)
-    })
+    }, interrupted)
   }
 
   stop(): AsyncResult<void, SceneError> {
-    this.#interruptSequence()
+    const interrupted = this.#interruptSequence()
     return this.#command(async () => {
       await this.#release()
       this.#lastError = undefined
@@ -483,7 +508,7 @@ class ScenePlayer implements Scene {
       this.#positionMs = 0
       this.#settle(err({ code: this.owner.isClosed() ? 'closed' : 'canceled' }))
       return ok(undefined)
-    })
+    }, interrupted)
   }
 
   async shutdown(): AsyncResult<void, SceneError> {
@@ -491,10 +516,20 @@ class ScenePlayer implements Scene {
     return this.#shutdownFailure ? err(this.#shutdownFailure) : result
   }
 
-  #command(run: () => AsyncResult<void, SceneError>): AsyncResult<void, SceneError> {
+  #command(run: () => AsyncResult<void, SceneError>, interrupted?: NeckSequence): AsyncResult<void, SceneError> {
     this.#pending++
     const next = this.#queue.then(async () => {
       try {
+        if (interrupted) {
+          // Only a pending torque restore needs a wait. Keep the scene claimed
+          // until the previous motion owner has actually released the neck.
+          if (!interrupted.released)
+            await new Promise<void>((resolve) => {
+              interrupted.notify = resolve
+            })
+          const failure = interrupted.failure
+          if (failure != null && !(failure instanceof SceneOutputClosed && this.owner.isClosed())) throw failure
+        }
         return await run()
       } catch (cause) {
         let error = outputError(cause)

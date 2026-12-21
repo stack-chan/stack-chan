@@ -211,7 +211,7 @@ class PacketHandler extends Serial {
 
   // Keep the bus reserved before invoking user callbacks, including callbacks
   // which synchronously enqueue a command for a different servo.
-  release(recover: boolean, resumeInMicrotask: boolean): void {
+  release(recover: boolean): void {
     if (this.#reserved && !recover && !this.#queue.length) {
       this.#reserved = false
       this.#busy = false
@@ -226,8 +226,7 @@ class PacketHandler extends Serial {
       this.#busy = false
       this.#drain()
     }
-    if (resumeInMicrotask) void Promise.resolve().then(resume)
-    else Timer.set(resume, recover ? COMMAND_RECOVERY_DELAY_MS : 0)
+    Timer.set(resume, recover ? COMMAND_RECOVERY_DELAY_MS : 0)
   }
 
   #drain(): void {
@@ -427,9 +426,9 @@ class SCServo {
           onError(new Error(COMMAND_BUSY_ERROR))
         } else if (command === COMMAND.WRITE && address === ADDRESS.GOAL_POSITION) {
           // Audio can delay onReadable after the ACK is already in the UART FIFO.
-          void Promise.resolve().then(() => {
+          Timer.set(() => {
             if (this.#waitSlot.isWaiting) packetHandler.poll()
-          })
+          }, 0)
         }
       },
       (error) => {
@@ -479,13 +478,7 @@ class SCServo {
       const finish = (error?: unknown, result?: Uint8Array) => {
         if (settled) return
         settled = true
-        packetHandler.release(
-          error instanceof CommandTimeoutError,
-          error === undefined &&
-            command === COMMAND.WRITE &&
-            address === ADDRESS.GOAL_POSITION &&
-            this.#awaitWriteResponse,
-        )
+        packetHandler.release(error instanceof CommandTimeoutError)
         if (error !== undefined) onError(error)
         else onResult(result)
       }
@@ -681,7 +674,7 @@ class SCServo {
       } catch (error) {
         failure = error
       }
-      packetHandler.release(failure != null, failure == null)
+      packetHandler.release(failure != null)
       done(failure)
     }
     try {
@@ -690,7 +683,7 @@ class SCServo {
     } catch (error) {
       if (timer !== undefined) Timer.clear(timer)
       timer = undefined
-      packetHandler.release(false, true)
+      packetHandler.release(false)
       throw error
     }
     return () => complete(true)
@@ -712,7 +705,7 @@ class SCServo {
       } catch (error) {
         failure = error
       }
-      packetHandler.release(failure != null, failure == null)
+      packetHandler.release(failure != null)
       done?.(failure)
     })
   }

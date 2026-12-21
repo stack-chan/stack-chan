@@ -51,7 +51,7 @@ function baseTargetOf(subplatform: Subplatform): string | undefined {
 }
 
 describe('Stack-chan platform manifest', () => {
-  test('subplatforms reuse the XS creation block of their base target', () => {
+  test('subplatforms inherit XS creation settings except for the CoreS3 live conversation memory budget', () => {
     // A SUBPLATFORM build without its own platforms entry inherits the target's
     // fixed-size heap and aborts with "memory full"; each subplatform must be
     // registered in the esp32 platform manifest with the base target's
@@ -63,9 +63,16 @@ describe('Stack-chan platform manifest', () => {
       const baseCreation = esp32PlatformManifest.platforms[`esp32/${base}`]?.creation
       const creation = esp32PlatformManifest.platforms[`esp32/${subplatform.name}`]?.creation
       assert.ok(baseCreation, `esp32/${base} should define a creation block`)
+      // Only Stack-chan CoreS3 reserves extra PSRAM at startup for live audio,
+      // transcripts and scene playback. Growth, stacks and keys must still match.
+      const expected = subplatform.name === 'm5stackchan_cores3' ? {
+        ...baseCreation,
+        chunk: { ...baseCreation.chunk, initial: 1024 * 1024 },
+        heap: { ...baseCreation.heap, initial: 80 * 1024 },
+      } : baseCreation
       assert.deepEqual(
         creation,
-        baseCreation,
+        expected,
         `esp32/${subplatform.name} should reuse the esp32/${base} creation block`,
       )
     }

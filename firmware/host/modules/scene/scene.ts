@@ -60,6 +60,7 @@ export class SceneOutputBusy extends Error {}
 export class SceneOutputClosed extends Error {}
 
 export interface SceneOutput {
+  captureNeckOwnership?(): () => void
   playNeckSequence?(steps: Float32Array, durationMs: number, done: (error?: unknown) => void): (() => void) | undefined
   acquire(channels: SceneChannels): SceneOutputLease | Promise<SceneOutputLease>
 }
@@ -305,6 +306,7 @@ class ScenePlayer implements Scene {
   #pending = 0
   #steps?: Float32Array
   #sequence?: { cancel?: () => void }
+  #checkHandoff?: () => void
   #queue: Promise<unknown> = Promise.resolve()
 
   constructor(
@@ -378,8 +380,9 @@ class ScenePlayer implements Scene {
     return completion.result
   }
 
-  #interruptSequence(): void {
+  #interruptSequence(resumeFrames = false): void {
     const sequence = this.#sequence
+    if (sequence && resumeFrames) this.#checkHandoff = this.output.captureNeckOwnership?.()
     this.#sequence = undefined
     sequence?.cancel?.()
   }
@@ -422,7 +425,7 @@ class ScenePlayer implements Scene {
   }
 
   seekTo(positionMs: number, onFinished?: () => void): AsyncResult<void, SceneError> {
-    if (validTime(positionMs) && positionMs <= this.timeline.durationMs) this.#interruptSequence()
+    if (validTime(positionMs) && positionMs <= this.timeline.durationMs) this.#interruptSequence(true)
     return this.#command(async () => {
       if (this.#status === 'playing' && onFinished) this.#onFinished = onFinished
       if (!validTime(positionMs) || positionMs > this.timeline.durationMs) return err({ code: 'invalid-position' })
@@ -444,7 +447,7 @@ class ScenePlayer implements Scene {
 
   pause(): AsyncResult<void, SceneError> {
     const pausedAt = this.#sequence ? this.#currentPosition() : undefined
-    this.#interruptSequence()
+    this.#interruptSequence(true)
     return this.#command(async () => {
       if (this.#status !== 'playing') return ok(undefined)
       this.#unschedule()
@@ -549,6 +552,7 @@ class ScenePlayer implements Scene {
 
   async #release(reason: Parameters<SceneOutputLease['close']>[0] = 'interrupted'): Promise<void> {
     this.#unschedule()
+    this.#checkHandoff = undefined
     const lease = this.#lease
     this.#lease = undefined
     try {
@@ -570,6 +574,7 @@ class ScenePlayer implements Scene {
 
   #assertOpen = () => {
     if (this.owner.isClosed()) throw new SceneOutputClosed()
+    this.#checkHandoff?.()
   }
 
   async #present(positionMs: number, force = false, isPlaybackExpired = () => false): Promise<void> {
@@ -580,6 +585,7 @@ class ScenePlayer implements Scene {
     if (index !== this.#lastCue || force || presentation.effect) {
       await this.#lease?.present(presentation, positionMs, this.#assertOpen, isPlaybackExpired)
       this.#assertOpen()
+      this.#checkHandoff = undefined
       this.#lastCue = index
     }
     this.#positionMs = positionMs

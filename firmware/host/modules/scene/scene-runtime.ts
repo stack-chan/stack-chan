@@ -23,6 +23,7 @@ type OverlayPort = {
 export type RuntimeScenePorts = {
   getOverlayPort(): OverlayPort
   openSceneExpression(): { set(emotion: Emotion | undefined): void; close(): void }
+  captureNeckOwnership?: MotionController['captureNeckOwnership']
   playNeckSequence?: MotionController['playNeckSequence']
   withTemporaryTorque: MotionController['withTemporaryTorque']
 }
@@ -264,6 +265,7 @@ export function createRuntimeScene(ports: RuntimeScenePorts) {
   let elapsed = 0
   return createSceneRuntime(
     {
+      captureNeckOwnership: ports.captureNeckOwnership,
       playNeckSequence:
         ports.playNeckSequence &&
         ((steps, durationMs, done) =>

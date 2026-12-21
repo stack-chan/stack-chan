@@ -705,6 +705,52 @@ test('pause and seek leave the sequence and continue with individual frames', as
   }
 })
 
+test('a newer pose wins while pause or seek switches from a neck sequence to frames', async () => {
+  for (const action of ['pause', 'seek']) {
+    const lost = new Error('ownership lost')
+    const commands: string[] = []
+    let revision = 0
+    const runtime = createSceneRuntime(
+      {
+        playNeckSequence(_steps, _duration, done) {
+          return () => done()
+        },
+        captureNeckOwnership() {
+          const current = revision
+          return () => {
+            if (revision !== current) throw lost
+          }
+        },
+        acquire: () => ({
+          present() {
+            commands.push('frame')
+          },
+          close() {
+            commands.push('release')
+          },
+        }),
+      },
+      new Clock(),
+    )
+    const created = runtime.create(nod)
+    assert.ok(created.ok)
+    const scene = created.value
+    const playing = scene.play()
+    const transition = action === 'pause' ? scene.pause() : scene.seekTo(160)
+    revision++
+    commands.push('new pose')
+    const failure = { ok: false, error: { code: 'output-failed', cause: lost } }
+    assert.deepEqual(await transition, failure)
+    assert.deepEqual(await playing, failure)
+    assert.deepEqual(commands, ['new pose', 'release'])
+    const next = runtime.create({ neck: { yaw: 0, pitch: 0 } })
+    assert.ok(next.ok)
+    assert.ok((await next.value.start()).ok)
+    assert.ok((await runtime.close()).ok)
+    assert.deepEqual(commands, ['new pose', 'release', 'frame', 'release'])
+  }
+})
+
 test('synchronous refusal releases the scene reservation and close cancels outstanding output', async () => {
   let busy = true
   let canceled = false

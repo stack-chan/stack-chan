@@ -100,9 +100,21 @@ function testSequenceOwnership(pose: Pose) {
   controller.setPose(pose)
   assert(failure instanceof MotionOwnershipLost, 'new pose interrupts playback')
   equal(canceled, 1, 'future commands canceled before new pose')
+  const cancel = play()
+  const assertCurrent = controller.captureNeckOwnership()
+  cancel?.()
+  assertCurrent()
+  controller.setPose(pose)
+  let lost: unknown
+  try {
+    assertCurrent()
+  } catch (error) {
+    lost = error
+  }
+  assert(lost instanceof MotionOwnershipLost, 'a direct pose supersedes the canceled sequence during handoff')
   play()
   controller.close()
-  equal(canceled, 2, 'shutdown stops pending motion')
+  equal(canceled, 3, 'shutdown stops pending motion')
   assert(failure instanceof MotionTorqueCanceled, 'shutdown cancels playback')
 }
 

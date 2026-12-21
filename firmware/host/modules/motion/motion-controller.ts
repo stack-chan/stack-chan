@@ -65,6 +65,7 @@ export class MotionController {
   #driver!: MotionDriver
   #gaze: GazeTrackingAggregate
   #temporaryMotion: TemporaryMotion | undefined
+  #poseRevision = 0
   #torqueRequested = false
   #torqueRequestVersion = 0
   #options: MotionControllerOptions
@@ -113,6 +114,7 @@ export class MotionController {
   }
 
   useDriver(driver: MotionDriver) {
+    this.#poseRevision++
     if (this.#driver != null) {
       if (this.#temporaryMotion) {
         this.#temporaryMotion.superseded = true
@@ -139,7 +141,15 @@ export class MotionController {
     this.#stopPosePollingIfIdle()
   }
 
+  captureNeckOwnership(): () => void {
+    const revision = this.#poseRevision
+    return () => {
+      if (revision !== this.#poseRevision) throw new MotionOwnershipLost('Neck sequence was superseded')
+    }
+  }
+
   setPose(pose: Pose, time?: number, callback?: MotionCompletion): void {
+    this.#poseRevision++
     if (this.#temporaryMotion) {
       this.#temporaryMotion.superseded = true
       this.#temporaryMotion.cancelSequence?.()

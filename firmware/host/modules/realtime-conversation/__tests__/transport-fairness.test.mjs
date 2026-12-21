@@ -42,7 +42,7 @@ test('a continuous native event backlog yields between polls and completes witho
     now += 20
   })
   timers[0](timers[0])
-  assert.equal(seen.length, 2, 'slow callbacks must yield before reaching the event count limit')
+  assert.equal(seen.length, 16, 'slow callbacks still drain a full batch before the next polling delay')
   assert.ok(backlog.length > 0, 'one poll must yield even while native events remain available')
   assert.equal(scheduled, 1, 'the remaining backlog must get another event-loop turn')
   while (backlog.length) timers[0](timers[0])

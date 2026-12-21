@@ -14,7 +14,10 @@ export type { MotionControllerPose }
 
 type WriteMotionPose = (pose: Pose, time: MotionDurationSeconds | undefined, callback: MotionCompletion) => void
 
+export type PlayNeckSequence = (steps: Float32Array, durationMs: number, done: MotionCompletion) => () => void
+
 export type MotionDriver = {
+  playNeckSequence?: PlayNeckSequence
   applyRotation: (ori: RotationType, time?: MotionDurationSeconds, callback?: MotionCompletion) => void
   getRotation: (callback: MotionResultCallback<Maybe<RotationType>>) => void
   setTorque: (torque: boolean, callback?: MotionCompletion) => void

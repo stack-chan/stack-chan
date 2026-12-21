@@ -65,16 +65,15 @@ describe('Stack-chan platform manifest', () => {
       assert.ok(baseCreation, `esp32/${base} should define a creation block`)
       // Only Stack-chan CoreS3 reserves extra PSRAM at startup for live audio,
       // transcripts and scene playback. Growth, stacks and keys must still match.
-      const expected = subplatform.name === 'm5stackchan_cores3' ? {
-        ...baseCreation,
-        chunk: { ...baseCreation.chunk, initial: 1024 * 1024 },
-        heap: { ...baseCreation.heap, initial: 80 * 1024 },
-      } : baseCreation
-      assert.deepEqual(
-        creation,
-        expected,
-        `esp32/${subplatform.name} should reuse the esp32/${base} creation block`,
-      )
+      const expected =
+        subplatform.name === 'm5stackchan_cores3'
+          ? {
+              ...baseCreation,
+              chunk: { ...baseCreation.chunk, initial: 1024 * 1024 },
+              heap: { ...baseCreation.heap, initial: 80 * 1024 },
+            }
+          : baseCreation
+      assert.deepEqual(creation, expected, `esp32/${subplatform.name} should reuse the esp32/${base} creation block`)
     }
   })
 

@@ -66,13 +66,15 @@ export function openRealtimeAudioLease({ budget, signal, onLevel }) {
     discarded = false
   let levelTimer
   try {
-    if (onLevel)
+    if (onLevel) {
+      const levels = {}
       levelTimer = Timer.repeat(() => {
         if (closed || signal?.aborted) return
-        const levels = native('xs_io_audio_levels')()
+        native('xs_io_audio_levels')(levels)
         onLevel({ direction: 'input', value: levels.micLevel / 32768 })
         onLevel({ direction: 'output', value: levels.outputIdleMs < 100 ? levels.referenceLevel / 32768 : 0 })
       }, 50)
+    }
   } catch (error) {
     device.close()
     amp.sampleRate = 24000

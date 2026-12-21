@@ -30,7 +30,6 @@ function el(h: number, l: number) {
 
 // biome-ignore lint/correctness/noUnusedVariables: constant for future use
 const BROADCAST_ID = 0xfe // 254
-// biome-ignore lint/correctness/noUnusedVariables: constant for future use
 const MAX_ID = 0xfc // 252
 // biome-ignore lint/correctness/noUnusedVariables: constant for future use
 const SCS_END = 0
@@ -68,7 +67,7 @@ export type PositionExchange = {
   (id: number, raw: number, durationMs: number): number
   start(steps: ArrayBuffer): number
   finish(): number
-  cancel(): void
+  cancel(): number
 }
 
 function checkExchange(status: number): void {
@@ -89,6 +88,8 @@ class PacketHandler extends Serial {
   #count: number
   #queue: (() => void)[] = []
   #busy = false
+  #draining = false
+  #polling = false
   #reserved = false
   #recovering = false
   #readAvailable: (count: number, buffered?: Uint8Array) => void
@@ -164,8 +165,8 @@ class PacketHandler extends Serial {
     this.#idx = 0
     this.#state = RX_STATE.SEEK
   }
-  poll(): void {
-    if (this.#reserved) return
+  poll(): boolean {
+    if (this.#reserved) return false
     // Drain the UART FIFO before timing out. The XS timer can run before
     // an already posted Serial.onReadable callback under UI/audio load.
     let count: number | undefined
@@ -175,7 +176,19 @@ class PacketHandler extends Serial {
     } finally {
       this.format = 'number'
     }
-    if (count && !this.#recovering) this.#readAvailable(count, this.#fifo)
+    if (count && !this.#recovering) {
+      // A synchronous release must not expose the next waiter to the tail of
+      // this buffer or to the timeout that initiated this poll.
+      this.#polling = true
+      try {
+        this.#readAvailable(count, this.#fifo)
+        return this.#busy
+      } finally {
+        this.#polling = false
+        if (!this.#busy) this.#drain()
+      }
+    }
+    return true
   }
 
   hasCallbackOf(id: number): boolean {
@@ -184,8 +197,8 @@ class PacketHandler extends Serial {
   registerCallback(id: number, callback: ReceiveFrame) {
     this.#callbacks.set(id, callback)
   }
-  removeCallback(id: number) {
-    this.#callbacks.delete(id)
+  removeCallback(id: number, owner: ReceiveFrame) {
+    if (this.#callbacks.get(id) === owner) this.#callbacks.delete(id)
   }
 
   resetReceiver(): void {
@@ -204,17 +217,20 @@ class PacketHandler extends Serial {
     this.#reserved = true
   }
 
-  enqueue(dispatch: () => void): void {
-    this.#queue.push(dispatch)
+  enqueue(dispatch: () => void, continuation = false): void {
+    // Finish an EEPROM ID transaction before dispatching queued poses or torque.
+    if (continuation) this.#queue.unshift(dispatch)
+    else this.#queue.push(dispatch)
     this.#drain()
   }
 
   // Keep the bus reserved before invoking user callbacks, including callbacks
   // which synchronously enqueue a command for a different servo.
-  release(recover: boolean): void {
+  release<T>(recover: boolean, notify: ((value: T) => void) | undefined, value: T): void {
     if (this.#reserved && !recover && !this.#queue.length) {
       this.#reserved = false
       this.#busy = false
+      notify?.(value)
       return
     }
     this.#reserved = false
@@ -226,15 +242,37 @@ class PacketHandler extends Serial {
       this.#busy = false
       this.#drain()
     }
-    Timer.set(resume, recover ? COMMAND_RECOVERY_DELAY_MS : 0)
+    try {
+      Timer.set(resume, recover ? COMMAND_RECOVERY_DELAY_MS : 0)
+    } catch {
+      // Keep the bus busy through notification even without a release timer.
+      // Include the partial first tick on the ESP32's 1 kHz scheduler.
+      if (recover) Timer.delay(COMMAND_RECOVERY_DELAY_MS + 1)
+      try {
+        notify?.(value)
+      } finally {
+        resume()
+      }
+      return
+    }
+    notify?.(value)
   }
 
   #drain(): void {
-    if (this.#busy) return
-    const dispatch = this.#queue.shift()
-    if (!dispatch) return
-    this.#prepare()
-    dispatch()
+    if (this.#busy || this.#draining || this.#polling) return
+    this.#draining = true
+    try {
+      // A failed release timer can make a write complete synchronously.
+      // Run its successors in this loop, never on a nested dispatch stack.
+      while (!this.#busy) {
+        const dispatch = this.#queue.shift()
+        if (!dispatch) break
+        this.#prepare()
+        dispatch()
+      }
+    } finally {
+      this.#draining = false
+    }
   }
 
   #prepare(): void {
@@ -275,6 +313,7 @@ type SCServoConstructorParam = {
 }
 type CommandCallback = (values: Uint8Array | undefined) => void
 type ErrorCallback = (error: unknown) => void
+type DispatchErrorCallback = (error: unknown, unacknowledged?: boolean) => void
 type CompletionCallback = (error?: unknown) => void
 type ResultCallback<T> = (result: Maybe<T>) => void
 const COMMAND_BUSY_ERROR = 'command is already waiting for response'
@@ -311,6 +350,8 @@ let packetHandler: PacketHandler = null
 let packetHandlerSerialKey: string | null = null
 class SCServo {
   #id: number
+  #pendingId?: number
+  #closed = false
   #onCommandRead: ReceiveFrame
   #txBuf: Uint8Array
   #waitSlot: SingleWaitSlot<ServoReply>
@@ -323,8 +364,7 @@ class SCServo {
     this.#waitSlot = new SingleWaitSlot<ServoReply>(
       (callback, timeout) =>
         Timer.set(() => {
-          packetHandler.poll()
-          if (this.#waitSlot.isWaiting) callback()
+          if (packetHandler.poll() && this.#waitSlot.isWaiting) callback()
         }, timeout),
       Timer.clear,
     )
@@ -368,7 +408,9 @@ class SCServo {
     packetHandler.registerCallback(this.#id, this.#onCommandRead)
   }
   teardown(): void {
-    packetHandler.removeCallback(this.#id)
+    this.#closed = true
+    // Keep both addresses reserved through the final EEPROM lock response.
+    if (this.#pendingId === undefined) packetHandler.removeCallback(this.#id, this.#onCommandRead)
   }
   get id(): number {
     return this.#id
@@ -379,7 +421,7 @@ class SCServo {
     command: Command,
     address: Address,
     onResult: CommandCallback,
-    onError: ErrorCallback,
+    onError: DispatchErrorCallback,
     ...values: number[]
   ): boolean {
     const waitsForResponse = command === COMMAND.READ || this.#awaitWriteResponse
@@ -426,20 +468,24 @@ class SCServo {
           onError(new Error(COMMAND_BUSY_ERROR))
         } else if (command === COMMAND.WRITE && address === ADDRESS.GOAL_POSITION) {
           // Audio can delay onReadable after the ACK is already in the UART FIFO.
-          Timer.set(() => {
-            if (this.#waitSlot.isWaiting) packetHandler.poll()
-          }, 0)
+          try {
+            Timer.set(() => {
+              if (this.#waitSlot.isWaiting) packetHandler.poll()
+            }, 0)
+          } catch {
+            // Optional poll only. onReadable and the ACK timeout still own this write.
+          }
         }
       },
-      (error) => {
+      (error, unacknowledged) => {
         this.#isWriting = false
-        onError(error)
+        onError(error, unacknowledged)
       },
     )
     return true
   }
 
-  #writePacket(length: number, onWritten: () => void, onError: ErrorCallback, attempt = 0): void {
+  #writePacket(length: number, onWritten: () => void, onError: DispatchErrorCallback, attempt = 0): void {
     const originalFormat = packetHandler.format
     let written = false
     packetHandler.format = 'buffer'
@@ -450,7 +496,11 @@ class SCServo {
       if (attempt >= 1) {
         onError(error)
       } else {
-        Timer.set(() => this.#writePacket(length, onWritten, onError, attempt + 1), 1)
+        try {
+          Timer.set(() => this.#writePacket(length, onWritten, onError, attempt + 1), 1)
+        } catch (timerError) {
+          onError(timerError)
+        }
       }
     } finally {
       packetHandler.format = originalFormat
@@ -461,7 +511,9 @@ class SCServo {
     try {
       onWritten()
     } catch (error) {
-      onError(error)
+      // Bytes were transmitted, but no waiter could be installed. Quarantine
+      // their ACK before another command can use the bus.
+      onError(error, true)
     }
   }
 
@@ -472,31 +524,46 @@ class SCServo {
     onError: ErrorCallback,
     ...values: number[]
   ): boolean {
-    const id = this.#id
+    this.#enqueueCommand(command, address, onResult, onError, values)
+    return true
+  }
+
+  #enqueueCommand(
+    command: Command,
+    address: Address,
+    onResult: CommandCallback,
+    onError: DispatchErrorCallback,
+    values: number[],
+    continuationId?: number,
+  ): void {
     packetHandler.enqueue(() => {
+      if (this.#closed && continuationId === undefined) {
+        packetHandler.release(false, onError, new Error('SCServo is closed'))
+        return
+      }
       let settled = false
-      const finish = (error?: unknown, result?: Uint8Array) => {
+      const finish = (error?: unknown, result?: Uint8Array, unacknowledged = false) => {
         if (settled) return
         settled = true
-        packetHandler.release(error instanceof CommandTimeoutError)
-        if (error !== undefined) onError(error)
-        else onResult(result)
+        if (error === undefined) packetHandler.release(false, onResult, result)
+        else if (unacknowledged || error instanceof CommandTimeoutError)
+          packetHandler.release(true, (cause) => onError(cause, true), error)
+        else packetHandler.release(false, onError, error)
       }
       try {
         this.#dispatchCommand(
-          id,
+          continuationId ?? this.#id,
           command,
           address,
           (result) => finish(undefined, result),
-          (error) => finish(error),
+          (error, unacknowledged) => finish(error, undefined, unacknowledged),
           ...values,
         )
       } catch (error) {
         if (settled) throw error
         finish(error)
       }
-    })
-    return true
+    }, continuationId !== undefined)
   }
 
   #lock(callback?: CompletionCallback): void {
@@ -590,34 +657,78 @@ class SCServo {
   }
 
   flashId(id: number, callback?: CompletionCallback): void {
+    if (!Number.isInteger(id) || id < 0 || id > MAX_ID) {
+      callback?.(new RangeError(`invalid servo ID: ${id}`))
+      return
+    }
     if (packetHandler.hasCallbackOf(id)) {
       callback?.(new Error(`id(${id}) is already used\n`))
       return
     }
-    // trace('unlocking\n')
-    this.#unlock((unlockError) => {
-      if (unlockError != null) {
-        callback?.(unlockError)
-        return
+    if (this.#closed || this.#pendingId !== undefined) {
+      callback?.(new Error(COMMAND_BUSY_ERROR))
+      return
+    }
+    const oldId = this.#id
+    this.#pendingId = id
+    packetHandler.registerCallback(id, this.#onCommandRead)
+    const finish = (error?: unknown) => {
+      packetHandler.removeCallback(this.#id === id ? oldId : id, this.#onCommandRead)
+      if (this.#closed) packetHandler.removeCallback(this.#id, this.#onCommandRead)
+      this.#pendingId = undefined
+      callback?.(error)
+    }
+    const lock = (actual: number, failure?: unknown) => {
+      this.#id = actual
+      this.#enqueueCommand(COMMAND.WRITE, ADDRESS.LOCK, () => finish(failure), finish, [1], actual)
+    }
+    const recover = (failure: unknown) => {
+      // A lost write ACK does not tell us which address is active. Read back
+      // the ID register instead of repeating the EEPROM write.
+      const probe = (candidate: number) => {
+        const missing = () => {
+          if (candidate === id) probe(oldId)
+          else finish(new Error(`scservo ID unconfirmed after change ${oldId} -> ${id}: ${failure}`))
+        }
+        this.#enqueueCommand(
+          COMMAND.READ,
+          ADDRESS.ID,
+          (bytes) => {
+            if (bytes?.[0] !== candidate) missing()
+            else lock(candidate, candidate === id ? undefined : failure)
+          },
+          missing,
+          [1],
+          candidate,
+        )
       }
-      // trace('setting new id\n')
-      const oldId = this.#id
-      packetHandler.registerCallback(id, this.#onCommandRead)
-      this.#sendCommand(
-        COMMAND.WRITE,
-        ADDRESS.ID,
-        () => {
-          packetHandler.removeCallback(oldId)
-          this.#id = id
-          this.#lock(callback)
-        },
-        (error) => {
-          packetHandler.removeCallback(id)
-          callback?.(error)
-        },
-        id,
-      )
-    })
+      probe(id)
+    }
+    this.#enqueueCommand(
+      COMMAND.WRITE,
+      ADDRESS.LOCK,
+      () => {
+        this.#enqueueCommand(
+          COMMAND.WRITE,
+          ADDRESS.ID,
+          () => {
+            if (this.#awaitWriteResponse) lock(id)
+            else recover(new Error('ID change not confirmed'))
+          },
+          (error, unacknowledged) => {
+            if (unacknowledged) recover(error)
+            else lock(oldId, error)
+          },
+          [id],
+          oldId,
+        )
+      },
+      (error, unacknowledged) => {
+        if (unacknowledged) lock(oldId, error)
+        else finish(error)
+      },
+      [0],
+    )
   }
 
   /**
@@ -669,21 +780,21 @@ class SCServo {
       timer = undefined
       let failure: unknown
       try {
-        if (cancel) exchange.cancel()
-        else checkExchange(exchange.finish())
+        checkExchange(cancel ? exchange.cancel() : exchange.finish())
       } catch (error) {
         failure = error
       }
-      packetHandler.release(failure != null)
-      done(failure)
+      packetHandler.release(failure != null, done, failure)
     }
     try {
       timer = Timer.set(() => complete(false), durationMs)
       checkExchange(exchange.start(steps.buffer as ArrayBuffer))
     } catch (error) {
+      // start() may have written one or both axes before reporting a lost ACK.
+      const attemptedWrite = timer !== undefined
       if (timer !== undefined) Timer.clear(timer)
       timer = undefined
-      packetHandler.release(false)
+      packetHandler.release(attemptedWrite, undefined, undefined)
       throw error
     }
     return () => complete(true)
@@ -705,8 +816,7 @@ class SCServo {
       } catch (error) {
         failure = error
       }
-      packetHandler.release(failure != null)
-      done?.(failure)
+      packetHandler.release(failure != null, done, failure)
     })
   }
 

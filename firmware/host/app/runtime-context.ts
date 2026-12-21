@@ -805,7 +805,9 @@ export class StackchanRuntimeContext implements StackchanContext {
                     if (result?.ok === true && 'value' in result) {
                       finish()
                     } else if (result?.ok === false && typeof result.error?.message === 'string') {
-                      finish(new Error(result.error.message))
+                      const { message, protocol, timeoutMs } = result.error
+                      const cause = new Error(message)
+                      finish(protocol === 'scservo' ? Object.assign(cause, { protocol, timeoutMs }) : cause)
                     } else {
                       fail(new Error('Temporary motion callback must return a Result'))
                     }

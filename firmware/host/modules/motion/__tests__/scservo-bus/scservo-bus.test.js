@@ -42,6 +42,144 @@ function last() {
   return Serial.instance.writes.at(-1)
 }
 
+function failTimerOnce(delayMs, run) {
+  const set = Timer.set
+  let failed = false
+  Timer.set = (callback, delay) => {
+    if (delay !== delayMs) return set(callback, delay)
+    Timer.set = set
+    failed = true
+    throw new Error('add failed')
+  }
+  try {
+    run()
+  } finally {
+    Timer.set = set
+  }
+  assert(failed, 'expected timer allocation attempt')
+}
+
+function testCommandTimerFailures(pan) {
+  const serial = Serial.instance
+  for (const retry of [false, true]) {
+    let failures = 0
+    let completed = 0
+    const before = serial.writes.length
+    if (retry) serial.failures = 1
+    failTimerOnce(retry ? 1 : 120, () => {
+      pan.setTorque(true, (error) => {
+        equal(error?.message, 'add failed', 'timer allocation failure is reported')
+        failures++
+      })
+    })
+    pan.setTorque(false, (error) => {
+      assert(error == null, 'OFF after timer failure succeeds')
+      completed++
+    })
+    if (!retry) {
+      Timer.advance(19)
+      serial.inject(response(1))
+      equal(serial.writes.length, before + 1, 'late ACK cannot reach the next command')
+      Timer.advance(1)
+    } else Timer.advance(0)
+    equal(serial.writes.length, before + (retry ? 1 : 2), 'next write is not blocked by stale state')
+    equal(completed, 0, 'OFF still awaits its own ACK')
+    ack(1)
+    equal(completed, 1, 'OFF completion once')
+    equal(failures, 1, 'failed command completes once')
+  }
+
+  let completed = 0
+  const before = serial.writes.length
+  failTimerOnce(0, () =>
+    pan.setRawPosition(512, (error) => {
+      assert(error == null, 'optional poll failure does not fail the write')
+      completed++
+    }),
+  )
+  pan.setTorque(false, () => completed++)
+  Timer.advance(0)
+  equal(completed, 0, 'position still awaits a response')
+  equal(serial.writes.length, before + 1, 'position keeps the bus')
+  ack(1)
+  equal(completed, 1, 'normal readable event still settles position')
+  ack(1)
+  equal(completed, 2, 'next command completes once')
+}
+
+function testReleaseTimerFailure(driver, rotation, failExchange) {
+  const serial = Serial.instance
+  const before = serial.writes.length
+  let released = 0
+  let completed = 0
+  let failure
+  let late = false
+  if (failExchange) {
+    Timer.set(() => {
+      late = true
+      serial.inject(response(1))
+    }, 19)
+  }
+  failTimerOnce(failExchange ? 20 : 0, () => {
+    driver.applyRotation(rotation, 0.15, (error) => {
+      completed++
+      failure = error
+    })
+    driver.setTorque(false, (error) => {
+      assert(error == null, 'queued OFF reports success')
+      released++
+    })
+  })
+  equal(completed, 1, 'timer failure preserves the original completion')
+  equal(failure?.protocol, failExchange ? 'scservo' : undefined, 'exchange outcome is preserved')
+  equal(late, failExchange, 'wait for late ACK before starting OFF')
+  equal(serial.writes.length, before + 1, 'only pan OFF has started')
+  equal(last()[2], 1, 'stale ACK did not advance OFF to tilt')
+  ack(1)
+  equal(last()[2], 2, 'tilt OFF starts after pan ACK')
+  ack(2)
+  equal(released, 1, 'OFF completes exactly once')
+}
+
+function testBufferedReleaseFailure(pan) {
+  let completed = 0
+  pan.setTorque(true, (error) => {
+    assert(error == null, 'buffered ACK completes the first write')
+    completed++
+    pan.setTorque(false, (nextError) => {
+      assert(nextError == null, 'next write receives its own ACK')
+      completed++
+    })
+  })
+  Serial.instance.incoming.push(...response(1), ...response(1))
+  failTimerOnce(0, () => Timer.advance(120))
+  equal(completed, 1, 'neither the stale ACK nor the old timeout settles the new write')
+  ack(1)
+  equal(completed, 2, 'fresh ACK completes the second write')
+}
+
+function testChainedReleaseFailures(driver, rotation) {
+  const set = Timer.set
+  let completed = 0
+  let notifying = false
+  const next = (error) => {
+    assert(error == null, 'write succeeds without a release timer')
+    assert(!notifying, 'queued write must not re-enter its predecessor')
+    notifying = true
+    if (++completed < 32) driver.applyRotation(rotation, 0.15, next)
+    notifying = false
+  }
+  Timer.set = () => {
+    throw new Error('add failed')
+  }
+  try {
+    driver.applyRotation(rotation, 0.15, next)
+  } finally {
+    Timer.set = set
+  }
+  equal(completed, 32, 'all chained writes finish once')
+}
+
 function runTest() {
   const pan = new SCServo({ id: 1 })
   const tilt = new SCServo({ id: 2 })
@@ -122,6 +260,114 @@ function runTest() {
   ack(2)
   equal(completed, 10, 'late ACK did not settle the next operation')
 
+  testCommandTimerFailures(pan)
+  testBufferedReleaseFailure(pan)
+
+  const retiring = new SCServo({ id: 48 })
+  let locked = false
+  retiring.flashId(49, (error) => {
+    locked = error == null
+  })
+  ack(48)
+  retiring.teardown()
+  for (const id of [48, 49]) {
+    let rejected = false
+    try {
+      new SCServo({ id })
+    } catch {
+      rejected = true
+    }
+    assert(rejected, 'teardown reserves both addresses until the ID transaction completes')
+  }
+  ack(49)
+  equal(last()[5], 48, 'finish locking the confirmed ID before detaching')
+  ack(49)
+  assert(locked, 'the pending operation can still receive its replies')
+  const replacement = new SCServo({ id: 49 })
+  retiring.teardown()
+  let released = false
+  replacement.setTorque(false, (error) => {
+    released = error == null
+  })
+  ack(49)
+  assert(released, 'stale teardown leaves the new owner registered')
+  replacement.teardown()
+  new SCServo({ id: 48 }).teardown()
+
+  const beforeInvalid = serial.writes.length
+  for (const invalid of [-1, 1.5, 254, 257]) {
+    let failure
+    pan.flashId(invalid, (error) => {
+      failure = error
+    })
+    assert(failure != null, 'invalid or broadcast ID rejected')
+  }
+  equal(serial.writes.length, beforeInvalid, 'invalid IDs never unlock EEPROM')
+
+  const silent = new SCServo({ id: 52, awaitWriteResponse: false })
+  let confirmed = false
+  silent.flashId(53, (error) => {
+    confirmed = error == null
+  })
+  Timer.advance(0)
+  equal(last()[4], 2, 'no-write-ACK mode verifies the new ID by reading')
+  equal(last()[2], 53, 'readback targets the requested ID')
+  ack(53, [53])
+  assert(confirmed, 'readback confirms the ID before returning')
+  equal(last()[5], 48, 'no-write-ACK mode still restores the lock')
+  silent.teardown()
+
+  for (const actual of [51, 50, undefined]) {
+    const servo = new SCServo({ id: 50 })
+    let calls = 0
+    let failure
+    servo.flashId(51, (error) => {
+      calls++
+      failure = error
+    })
+    ack(50)
+    equal(last()[5], 5, 'write ID')
+    let off = 0
+    servo.setTorque(false, (error) => {
+      assert(error == null, 'queued torque uses confirmed ID')
+      off++
+    })
+    Timer.advance(120)
+    Timer.advance(20)
+    equal(last()[2], 51, 'probe candidate ID after lost write ACK')
+    equal(last()[4], 2, 'read instead of repeating EEPROM write')
+    equal(last()[5], 5, 'read ID register')
+    equal(last()[6], 1, 'read exactly one ID byte')
+    ack(51)
+    equal(calls, 0, 'a delayed write ACK cannot answer the probe')
+    if (actual !== 51) {
+      Timer.advance(120)
+      Timer.advance(20)
+      equal(last()[2], 50, 'try original address when candidate is silent')
+      equal(last()[4], 2, 'read original ID')
+    }
+    if (actual !== undefined) {
+      ack(actual, [actual])
+      equal(last()[2], actual, 'lock only the verified address')
+      equal(last()[5], 48, 'lock before the queued torque write')
+      equal(last()[6], 1, 'restore EEPROM lock')
+      equal(calls, 0, 'flash waits for lock ACK')
+      ack(actual)
+    } else {
+      Timer.advance(120)
+      Timer.advance(20)
+    }
+    equal(calls, 1, 'lost ID ACK settles once')
+    equal(failure == null, actual === 51, 'only readback of the requested ID confirms success')
+    equal(servo.id, actual ?? 50, 'retain the last known ID')
+    equal(last()[2], actual ?? 50, 'queued torque resolves the ID at dispatch')
+    equal(last()[5], 40, 'queued torque resumes')
+    ack(actual ?? 50)
+    equal(off, 1, 'queued torque settled once')
+    servo.teardown()
+    for (const id of [50, 51]) new SCServo({ id }).teardown()
+  }
+
   for (const ackAtNewId of [false, true]) {
     const oldId = pan.id
     const newId = oldId + 10
@@ -133,10 +379,18 @@ function runTest() {
     ack(oldId)
     equal(last()[2], oldId, 'queued ID write targets old ID')
     equal(last()[5], 5, 'ID write register')
+    let off = false
+    pan.setTorque(false, (error) => {
+      off = error == null
+    })
     ack(ackAtNewId ? newId : oldId)
     equal(last()[2], newId, 'lock targets new ID')
+    equal(last()[5], 48, 'lock precedes torque')
     ack(newId)
     assert(changed, 'flashId callback settles')
+    equal(last()[2], newId, 'torque queued before ACK uses new ID')
+    ack(newId)
+    assert(off, 'queued torque succeeds')
   }
 
   for (const failLock of [false, true]) {
@@ -152,6 +406,12 @@ function runTest() {
       assert(error === undefined && last()[5] === 48, 'old ID cannot acknowledge the new ID lock')
     }
     serial.inject(response(51, [], 3))
+    if (!failLock) {
+      Timer.advance(0)
+      equal(last()[2], 50, 'rejection keeps old ID')
+      equal(last()[5], 48, 'rejection still restores lock')
+      ack(50)
+    }
     equal(
       error.message,
       `scservo status 3 id=${failLock ? 51 : 50} command=3 address=${failLock ? 48 : 5}`,
@@ -294,6 +554,7 @@ function runTest() {
         },
         cancel() {
           canceled++
+          return status
         },
         finish() {
           return status
@@ -330,6 +591,16 @@ function runTest() {
     Timer.advance(1)
     equal(completed, 2, 'natural completion once')
     equal(canceled, 1, 'native commands canceled once')
+    let cancelFailure
+    const interrupt = driver.playNeckSequence(frames, 700, (error) => {
+      cancelFailure = error
+    })
+    status = -1
+    interrupt()
+    equal(cancelFailure?.protocol, 'scservo', 'cancel reports a lost ACK from an earlier step')
+    equal(driver.playNeckSequence, undefined, 'do not reserve while a stale ACK could arrive')
+    Timer.advance(20)
+    status = 0
     const rotation = { y: 0, p: -Math.PI / 6, r: 0 }
     let finished = 0
     driver.applyRotation(rotation, 0.15, (error) => {
@@ -354,6 +625,10 @@ function runTest() {
       equal(last()[2], 1, 'torque release after recovery')
       ack(1)
       ack(2)
+      testReleaseTimerFailure(driver, rotation, true)
+      status = 0
+      testReleaseTimerFailure(driver, rotation, false)
+      testChainedReleaseFailures(driver, rotation)
       trace('@@STACKCHAN_TEST:PASS@@\n')
     }, 20)
   }, 20)

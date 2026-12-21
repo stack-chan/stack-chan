@@ -77,11 +77,14 @@ function deferTorque(driver: FakeMotionDriver, target: boolean) {
 
 function testSequenceOwnership(pose: Pose) {
   let canceled = 0
+  let receiver: unknown
+  let pendingWriteError: Error | undefined
   const driver = Object.assign(new FakeMotionDriver(), {
     playNeckSequence(_steps: Float32Array, _duration: number, done: MotionCompletion) {
+      receiver = this
       return () => {
         canceled++
-        done()
+        done(pendingWriteError)
       }
     },
   })
@@ -95,6 +98,7 @@ function testSequenceOwnership(pose: Pose) {
   equal(play(), undefined, 'without explicit torque use normal playback')
   controller.setTorque(true)
   play()
+  assert(receiver === driver, 'the sequence method keeps its driver receiver')
   play()
   assert(failure instanceof MotionBusy, 'another playback cannot take over')
   controller.setPose(pose)
@@ -112,9 +116,17 @@ function testSequenceOwnership(pose: Pose) {
     lost = error
   }
   assert(lost instanceof MotionOwnershipLost, 'a direct pose supersedes the canceled sequence during handoff')
+  pendingWriteError = new Error('second cue ACK failed')
+  play()?.()
+  equal(failure, pendingWriteError, 'cancel without another owner preserves the write error')
+  play()
+  controller.setPose(pose)
+  if (!(failure instanceof MotionOwnershipLost)) throw new Error('A failed write must not mask the newer pose')
+  equal(failure.cause, pendingWriteError, 'ownership loss retains the write failure')
+  pendingWriteError = undefined
   play()
   controller.close()
-  equal(canceled, 3, 'shutdown stops pending motion')
+  equal(canceled, 5, 'shutdown stops pending motion')
   assert(failure instanceof MotionTorqueCanceled, 'shutdown cancels playback')
 }
 
@@ -253,6 +265,62 @@ async function testCloseBeforeTemporaryMotion() {
   await withTemporaryTorque(controller, move)
   equal(moves, 1, 'Temporary motion can start after gaze releases torque')
   equal(driver.torqueStates.join(','), 'true,false,true,false', 'Gaze and temporary motion have separate torque holds')
+}
+
+async function testFailedGazeMotion() {
+  for (const failure of ['enable', 'move', 'throw']) {
+    const driver = new FakeMotionDriver()
+    const controller = new MotionController({ driver }, { isPaused: () => false })
+    const error = new Error('missing servo ACK')
+    const released = deferTorque(driver, false)
+    const enabled = failure === 'enable' ? deferTorque(driver, true) : undefined
+    driver.applyRotation = (_rotation, _time, done) => {
+      if (failure === 'throw') throw error
+      done?.(error)
+    }
+    controller.lookAt([1, 2, 2])
+    controller.lookAway()
+    if (enabled) (await enabled)(error)
+    equal(driver.torqueStates.join(','), 'true,false', 'Failed gaze motion must release its torque')
+    const move = async () => {}
+    const busy = await withTemporaryTorque(controller, move).catch((cause) => cause)
+    assert(busy instanceof MotionBusy, 'Gaze owns torque until the release is acknowledged')
+    const finishRelease = await released
+    const closed: unknown[] = []
+    controller.close((cause) => closed.push(cause))
+    controller.close((cause) => closed.push(cause))
+    equal(closed.length, 0, 'Closing waits for the outstanding gaze torque release')
+    const offError = failure === 'move' ? new Error('OFF timeout') : undefined
+    finishRelease(offError)
+    equal(closed.length, 2, 'Each close completes once')
+    equal(closed[0], offError, 'Closing reports the OFF result')
+    equal(closed[1], offError, 'Repeated close reports the same OFF result')
+    await withTemporaryTorque(controller, move)
+    equal(driver.torqueStates.join(','), 'true,false,true,false', 'A new move can acquire released torque')
+    controller.close()
+  }
+
+  const driver = new FakeMotionDriver()
+  const controller = new MotionController({ driver }, { isPaused: () => false })
+  let finishMove: MotionCompletion | undefined
+  driver.applyRotation = (_rotation, _time, done) => {
+    finishMove = done
+  }
+  controller.lookAt([1, 2, 2])
+  controller.lookAway()
+  controller.setTorque(true)
+  finishMove?.(new Error('pose failed'))
+  equal(driver.torqueStates.join(','), 'true,true', 'A later explicit torque hold survives a gaze failure')
+  controller.setTorque(false)
+
+  controller.lookAt([1, 2, 2])
+  controller.lookAway()
+  const replacement = new FakeMotionDriver()
+  controller.useDriver(replacement)
+  finishMove?.(new Error('late pose failure'))
+  equal(driver.torqueStates.join(','), 'true,true,false,true,false', 'The gaze driver releases its own torque')
+  equal(replacement.torqueStates.length, 0, 'A late failure must not release the replacement driver')
+  controller.close()
 }
 
 async function testCloseDuringGazeSettle() {
@@ -412,6 +480,7 @@ async function runTest() {
   await testSupersededTorqueAcquisition(newerPose)
   await testCloseBeforeDriverReplacement()
   await testCloseBeforeTemporaryMotion()
+  await testFailedGazeMotion()
   await testCloseDuringGazeSettle()
 
   trace('@@STACKCHAN_TEST:PASS@@\n')

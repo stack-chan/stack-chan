@@ -22,15 +22,13 @@ export default class SingleWaitSlot<T> {
     if (this.#callback != null) {
       return false
     }
-    this.#callback = (value) => {
-      this.#callback = null
-      callback(value)
-    }
     this.#timerHandle = this.#setTimer(() => {
       this.#callback = null
       this.#timerHandle = null
       onTimeout?.()
     }, timeout)
+    // Publish the waiter only after timer allocation succeeds.
+    this.#callback = callback
     return true
   }
 

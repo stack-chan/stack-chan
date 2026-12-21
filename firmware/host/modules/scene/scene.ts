@@ -61,7 +61,11 @@ export class SceneOutputClosed extends Error {}
 
 export interface SceneOutput {
   captureNeckOwnership?(): () => void
-  /** Cancel stops future writes immediately. done reports release even after cancellation. */
+  /**
+   * Returning a cancel handle confirms the first pose so start() can succeed
+   * during playback. Reject a failed first write synchronously. Cancel stops
+   * future writes immediately. done reports release even after cancellation.
+   */
   playNeckSequence?(steps: Float32Array, durationMs: number, done: (error?: unknown) => void): (() => void) | undefined
   acquire(channels: SceneChannels): SceneOutputLease | Promise<SceneOutputLease>
 }
@@ -362,6 +366,7 @@ class ScenePlayer implements Scene {
       this.#sequence = undefined
       this.owner.release(this)
       if (cause != null) {
+        this.#positionMs = this.#status === 'playing' ? this.#currentPosition() : 0
         const error = outputError(cause)
         this.#lastError = error
         this.#status = error.code === 'output-failed' ? 'failed' : 'idle'
@@ -398,6 +403,7 @@ class ScenePlayer implements Scene {
     const sequence = this.#sequence
     if (!sequence?.cancel) return
     if (resumeFrames) this.#checkHandoff = this.output.captureNeckOwnership?.()
+    this.#positionMs = this.#currentPosition()
     this.#sequence = undefined
     sequence.cancel()
     return sequence
@@ -470,7 +476,6 @@ class ScenePlayer implements Scene {
   }
 
   pause(): AsyncResult<void, SceneError> {
-    const pausedAt = this.#sequence ? this.#currentPosition() : undefined
     const interrupted = this.#interruptSequence(true)
     return this.#command(async () => {
       if (this.#status !== 'playing') return ok(undefined)
@@ -484,7 +489,7 @@ class ScenePlayer implements Scene {
           return err(error)
         }
       }
-      if (pausedAt !== undefined) this.#startMs = this.clock.now() - pausedAt
+      if (interrupted) this.#startMs = this.clock.now() - this.#positionMs
       const positionMs = this.#currentPosition()
       if (!this.#isPlaybackExpired()) await this.#present(positionMs, true, this.#isPlaybackExpired)
       if (this.#isPlaybackExpired()) {

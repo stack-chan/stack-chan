@@ -633,7 +633,7 @@ const nod = {
   ],
 }
 
-function sequenceFixture(supported = true, deferRelease = false) {
+function sequenceFixture(supported = true, deferRelease = false, cancelError?: Error) {
   const clock = new Clock()
   const commands: unknown[] = []
   let finish!: (error?: unknown) => void
@@ -645,7 +645,7 @@ function sequenceFixture(supported = true, deferRelease = false) {
         finish = done
         return () => {
           commands.push('cancel')
-          if (!deferRelease) done()
+          if (!deferRelease) done(cancelError)
         }
       },
       acquire: () => ({
@@ -663,10 +663,11 @@ function sequenceFixture(supported = true, deferRelease = false) {
 }
 
 test('neck playback reserves immediately, keeps ownership and releases it for replay', async () => {
-  const { scene, commands, runtime, finish } = sequenceFixture()
+  const { scene, commands, runtime, clock, finish } = sequenceFixture()
   const other = runtime.create(nod)
   assert.ok(other.ok)
   const playing = scene.play()
+  assert.ok((await scene.start()).ok)
   assert.deepEqual(commands, [[0, 0, 0.25, 160, 0, 0, 320]])
   assert.equal(scene.status, 'playing')
   assert.deepEqual(await other.value.play(), { ok: false, error: { code: 'busy' } })
@@ -675,7 +676,10 @@ test('neck playback reserves immediately, keeps ownership and releases it for re
   assert.equal(scene.positionMs, 320)
   const replay = scene.play()
   const cause = new Error('servo')
+  clock.ms = 120
   finish(cause)
+  clock.ms = 300
+  assert.equal(scene.positionMs, 120)
   assert.deepEqual(await replay, { ok: false, error: { code: 'output-failed', cause } })
   assert.equal(scene.status, 'failed')
   const next = other.value.play()
@@ -683,6 +687,49 @@ test('neck playback reserves immediately, keeps ownership and releases it for re
   assert.equal(commands.at(-1), 'cancel')
   assert.ok((await stopping).ok)
   assert.deepEqual(await next, { ok: false, error: { code: 'canceled' } })
+})
+
+test('a failed first write on replay does not keep the previous end position', async () => {
+  let fail = false
+  const cause = new Error('first write')
+  const runtime = createSceneRuntime(
+    {
+      playNeckSequence(_steps, _duration, done) {
+        if (fail) throw cause
+        done()
+        return () => {}
+      },
+      acquire() {
+        throw new Error('unexpected frame')
+      },
+    },
+    new Clock(),
+  )
+  const created = runtime.create(nod)
+  assert.ok(created.ok)
+  const scene = created.value
+  assert.ok((await scene.play()).ok)
+  assert.equal(scene.positionMs, 320)
+  fail = true
+  assert.deepEqual(await scene.play(), { ok: false, error: { code: 'output-failed', cause } })
+  assert.equal(scene.positionMs, 0)
+})
+
+test('pause and seek propagate a pending write error reported synchronously by cancel', async () => {
+  for (const action of ['pause', 'seek']) {
+    const cause = new Error('failed neck write')
+    const { scene, clock, commands } = sequenceFixture(true, false, cause)
+    const playing = scene.play()
+    clock.ms = 90
+    const transition = action === 'pause' ? scene.pause() : scene.seekTo(200)
+    clock.ms = 250
+    const failure = { ok: false, error: { code: 'output-failed', cause } }
+    assert.deepEqual(await transition, failure)
+    assert.deepEqual(await playing, failure)
+    assert.equal(scene.status, 'failed')
+    assert.equal(scene.positionMs, 90)
+    assert.deepEqual(commands.slice(1), ['cancel'])
+  }
 })
 
 test('pause and seek leave the sequence and continue with individual frames', async () => {

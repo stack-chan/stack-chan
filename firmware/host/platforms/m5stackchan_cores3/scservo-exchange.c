@@ -89,7 +89,22 @@ static bool active;
 static SemaphoreHandle_t gate;
 static TaskHandle_t worker;
 
-// Only the dedicated worker polls for ACKs. No JS pointers survive start().
+// Called with the bus gate held, first by start(), then by the worker.
+static void sendNextStep(void)
+{
+    const Step *step = &steps[nextStep];
+    const bool pan = !nextStep || step->pan != steps[nextStep - 1].pan;
+    const bool tilt = !nextStep || step->tilt != steps[nextStep - 1].tilt;
+    int result = pan ? writeStepAxis(1, step->pan) : 0;
+    if (!result && tilt) {
+        if (pan) esp_rom_delay_us(BUS_TURNAROUND_US);
+        result = writeStepAxis(2, step->tilt);
+    }
+    failure = result > 0 ? -5 : result;
+    nextStep++;
+}
+
+// No JS pointers survive start().
 // Cancellation takes the same mutex as a write, never the inter-step delay.
 static void runSequence(void *unused)
 {
@@ -103,15 +118,7 @@ static void runSequence(void *unused)
                 wait = pdMS_TO_TICKS((left + 999) / 1000);
                 if (!wait) wait = 1;
             } else {
-                const bool pan = !nextStep || step->pan != steps[nextStep - 1].pan;
-                const bool tilt = !nextStep || step->tilt != steps[nextStep - 1].tilt;
-                int result = pan ? writeStepAxis(1, step->pan) : 0;
-                if (!result && tilt) {
-                    if (pan) esp_rom_delay_us(BUS_TURNAROUND_US);
-                    result = writeStepAxis(2, step->tilt);
-                }
-                failure = result > 0 ? -5 : result;
-                nextStep++;
+                sendNextStep();
                 wait = 0;
             }
         }
@@ -148,6 +155,13 @@ void xs_scservo_start(xsMachine *the)
         }
         nextStep = failure = 0;
         started = esp_timer_get_time();
+        // The Scene can report "playing" only once the initial pose was
+        // acknowledged. On error there is no active worker to cancel.
+        sendNextStep();
+        if (failure) {
+            xsmcSetInteger(xsResult, failure);
+            goto out;
+        }
         active = true;
         xTaskNotifyGive(worker);
         xsmcSetInteger(xsResult, 0);
@@ -156,11 +170,11 @@ out:
     xSemaphoreGive(gate);
 }
 
-static int stopSequence(void)
+static int stopSequence(bool cancel)
 {
     if (!gate) return -4;
     xSemaphoreTake(gate, portMAX_DELAY);
-    int result = !active ? -4 : failure ? failure : nextStep == count ? 0 : -4;
+    int result = !active ? -4 : failure ? failure : (cancel || nextStep == count) ? 0 : -4;
     active = false;
     xSemaphoreGive(gate);
     return result;
@@ -168,12 +182,12 @@ static int stopSequence(void)
 
 void xs_scservo_cancel(xsMachine *the)
 {
-    stopSequence();
+    xsmcSetInteger(xsResult, stopSequence(true));
 }
 
 void xs_scservo_finish(xsMachine *the)
 {
-    xsmcSetInteger(xsResult, stopSequence());
+    xsmcSetInteger(xsResult, stopSequence(false));
 }
 
 void xs_scservo_exchange(xsMachine *the)

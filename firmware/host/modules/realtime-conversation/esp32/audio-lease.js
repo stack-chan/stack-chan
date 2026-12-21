@@ -32,7 +32,7 @@ const handles = new WeakMap()
 const pcm = (sampleRate) => Object.freeze({ encoding: 'pcm_s16le', channels: 1, sampleRate })
 export const liveAudioRequirements = Object.freeze({
   input: [pcm(16000)],
-  output: [pcm(48000)],
+  output: [pcm(16000)],
   duplex: 'half',
   nativeBackend: 'gpt-live-webrtc',
 })
@@ -50,7 +50,7 @@ export function openRealtimeAudioLease({ budget, signal, onLevel }) {
   if (!amp) throw new Error('CoreS3 amplifier unavailable')
   let device
   try {
-    amp.sampleRate = 48000
+    amp.sampleRate = 16000
     device = new NativeAudio()
   } catch (error) {
     amp.sampleRate = 24000

@@ -253,10 +253,14 @@ async function speechResult(operation: Promise<Maybe<string>>): Promise<Result<s
   }
 }
 
-const motionError = (cause: unknown): ModOperationError => ({
-  code: 'motion-failed',
-  message: errorMessage(cause, 'motion operation failed'),
-})
+const motionError = (cause: unknown): ModOperationError => {
+  const message = errorMessage(cause, 'motion operation failed')
+  if (cause instanceof Error && 'protocol' in cause && cause.protocol === 'scservo' &&
+      'timeoutMs' in cause && typeof cause.timeoutMs === 'number') {
+    return { code: 'motion-failed', message, protocol: cause.protocol, timeoutMs: cause.timeoutMs }
+  }
+  return { code: 'motion-failed', message }
+}
 
 type HostControllerUI = RobotUI & {
   readonly isFaceForeground?: boolean
@@ -380,6 +384,10 @@ export class StackchanRuntimeContext implements StackchanContext {
         this.#sceneRuntime = create({
           getOverlayPort: () => this.#uiRuntime.ui,
           openSceneExpression: () => this.#uiRuntime.openSceneExpression(),
+          playNeckSequence: (steps, durationMs, done) => {
+            if (this.#closed || this.#torquePending) return
+            return this.#motionController.playNeckSequence(steps, durationMs, done)
+          },
           withTemporaryTorque: (move, done) => {
             const acquire = () => {
               if (this.#closed) done(new MotionTorqueCanceled())

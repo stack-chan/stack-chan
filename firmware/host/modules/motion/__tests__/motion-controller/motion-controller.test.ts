@@ -75,6 +75,34 @@ function deferTorque(driver: FakeMotionDriver, target: boolean) {
   })
 }
 
+function testSequenceOwnership(pose: Pose) {
+  let canceled = 0
+  const driver = Object.assign(new FakeMotionDriver(), {
+    playNeckSequence(_steps: Float32Array, _duration: number, done: MotionCompletion) {
+      return () => {
+        canceled++
+        done()
+      }
+    },
+  })
+  const controller = new MotionController({ driver }, { isPaused: () => false })
+  const steps = new Float32Array([0, 0, 0.1, 200, 0, 0])
+  let failure: unknown
+  const play = () => controller.playNeckSequence(steps, 400, error => { failure = error })
+  equal(play(), undefined, 'without explicit torque use normal playback')
+  controller.setTorque(true)
+  play()
+  play()
+  assert(failure instanceof MotionBusy, 'another playback cannot take over')
+  controller.setPose(pose)
+  assert(failure instanceof MotionOwnershipLost, 'new pose interrupts playback')
+  equal(canceled, 1, 'future commands canceled before new pose')
+  play()
+  controller.close()
+  equal(canceled, 2, 'shutdown stops pending motion')
+  assert(failure instanceof MotionTorqueCanceled, 'shutdown cancels playback')
+}
+
 async function testTemporaryTorqueRelease(pose: Pose) {
   const driver = new FakeMotionDriver()
   const controller = new MotionController({ driver }, { isPaused: () => false })
@@ -363,6 +391,7 @@ async function runTest() {
   }).catch((error) => error)
   equal(canceled instanceof MotionTorqueCanceled, true, 'Shutdown must cancel even a move with no further writes')
   equal(nextDriver.torqueStates.at(-1), false, 'Shutdown must release torque')
+  testSequenceOwnership(pose)
   await testTemporaryTorqueRelease(pose)
   await testTemporaryTorqueAfterFailedWrite(pose)
   await testSupersededTorqueAcquisition(newerPose)

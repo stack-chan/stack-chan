@@ -138,7 +138,10 @@ export function createStackchanContext(
     ['scservo', (param) => new SCServoDriver(param as ConstructorParameters<typeof SCServoDriver>[0])],
     [
       'm5stackchan',
-      (param) => new M5StackChanServoDriver(param as ConstructorParameters<typeof M5StackChanServoDriver>[0]),
+      (param) => new M5StackChanServoDriver({
+        ...(param as ConstructorParameters<typeof M5StackChanServoDriver>[0]),
+        exchange: Modules.has('m5stackchan-scservo-exchange') ? Modules.importNow('m5stackchan-scservo-exchange') : undefined,
+      }),
     ],
     ['dynamixel', (param) => new DynamixelDriver(param as ConstructorParameters<typeof DynamixelDriver>[0])],
     ['pwm', (param) => new PWMServoDriver(param as ConstructorParameters<typeof PWMServoDriver>[0])],

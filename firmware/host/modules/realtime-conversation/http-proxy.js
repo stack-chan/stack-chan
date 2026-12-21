@@ -3,7 +3,7 @@
 // The HTTP VM is owned by its caller VM; audio, UI and TLS never share a queue.
 export function createHttpProxy({ createWorker, releaseWorker, normalize, decode, schedule, cancel, now }) {
   let worker, lastPosted, lastIdle
-  let sequence = 0
+  let sequence = 0, holders = 0
   const pending = new Map()
   function release(created) {
     worker = undefined
@@ -12,7 +12,7 @@ export function createHttpProxy({ createWorker, releaseWorker, normalize, decode
     releaseWorker(created)
   }
   function releaseIdle(created) {
-    if (releaseWorker && worker === created && !pending.size && lastIdle !== undefined && lastIdle === lastPosted)
+    if (releaseWorker && !holders && worker === created && !pending.size && lastIdle === lastPosted)
       release(created)
   }
   function getWorker() {
@@ -47,7 +47,7 @@ export function createHttpProxy({ createWorker, releaseWorker, normalize, decode
     return worker
   }
 
-  return (url, options) =>
+  const fetch = (url, options) =>
     new Promise((resolve, reject) => {
       if (pending.size >= 8) throw new Error('HTTPS request capacity')
       const request = normalize(url, options),
@@ -70,9 +70,22 @@ export function createHttpProxy({ createWorker, releaseWorker, normalize, decode
         if (job.timer !== undefined) cancel(job.timer)
         // No message was accepted by a newly allocated Worker. A reused Worker
         // may still be processing requests whose caller deadline has elapsed.
-        if (releaseWorker && lastPosted === undefined) release(activeWorker)
-        else releaseIdle(activeWorker)
+        releaseIdle(activeWorker)
         reject(error)
       }
     })
+
+  // Keep only the VM warm. Each request still owns its TLS connection.
+  fetch.retainWorker = () => {
+    const created = getWorker()
+    holders++
+    let released = false
+    return () => {
+      if (released) return
+      released = true
+      holders--
+      releaseIdle(created)
+    }
+  }
+  return fetch
 }

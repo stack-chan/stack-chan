@@ -93,7 +93,10 @@ export function createTransport({ Timer, Base, native: binding, ArrayBuffer: Buf
           this.#callback?.({ type: 'error', code: -1, stage: 'send' })
         }
       }
+      // Leave time for servo replies and UI timers during transcript bursts.
+      const started = Date.now()
       for (let i = 0; i < 16; i++) {
+        if (i && !this.#closing && Date.now() - started >= 30) break
         const event = binding('xs_live_transport_read').call(this)
         if (!event) break
         if (event.type === 'released') {

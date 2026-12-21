@@ -13,4 +13,6 @@ export type ModOperationError = Readonly<{
     | 'http-invalid-options'
     | 'http-listen-failed'
   message: string
+  protocol?: string
+  timeoutMs?: number
 }>

@@ -23,6 +23,7 @@ type OverlayPort = {
 export type RuntimeScenePorts = {
   getOverlayPort(): OverlayPort
   openSceneExpression(): { set(emotion: Emotion | undefined): void; close(): void }
+  playNeckSequence?: MotionController['playNeckSequence']
   withTemporaryTorque: MotionController['withTemporaryTorque']
 }
 
@@ -79,6 +80,7 @@ type NeckLease = {
 }
 
 function sceneMotionError(error: unknown): unknown {
+  if (error instanceof MotionBusy) return new SceneOutputBusy()
   return error instanceof MotionTorqueCanceled ? new SceneOutputClosed() : error
 }
 
@@ -123,7 +125,7 @@ function acquireNeck(withTemporaryTorque: RuntimeScenePorts['withTemporaryTorque
         })
       },
       (error) => {
-        if (!ready) reject(error instanceof MotionBusy ? new SceneOutputBusy() : sceneMotionError(error))
+        if (!ready) reject(sceneMotionError(error))
         else if (error == null || error instanceof MotionTorqueCanceled) resolveClosed()
         else rejectClosed(error)
       },
@@ -262,6 +264,8 @@ export function createRuntimeScene(ports: RuntimeScenePorts) {
   let elapsed = 0
   return createSceneRuntime(
     {
+      playNeckSequence: ports.playNeckSequence &&
+        ((steps, durationMs, done) => ports.playNeckSequence?.(steps, durationMs, error => done(sceneMotionError(error)))),
       acquire(channels) {
         return present(ports, channels.expression)
       },

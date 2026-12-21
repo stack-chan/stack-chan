@@ -140,7 +140,7 @@ function expectError(result: { ok: boolean; error?: { code: string } }, code: st
   assert.ok(!result.ok && result.error.code === code, `expected ${code}`)
 }
 
-function createMotionContext() {
+function createMotionContext(rotationFailure?: Error) {
   const torque: boolean[] = []
   const rotations: unknown[] = []
   const context = createContext(undefined, {
@@ -149,9 +149,9 @@ function createMotionContext() {
         torque.push(enabled)
         done?.()
       },
-      applyRotation(rotation: unknown, _time?: number, done?: () => void) {
+      applyRotation(rotation: unknown, _time?: number, done?: (cause?: unknown) => void) {
         rotations.push(rotation)
-        done?.()
+        done?.(rotationFailure)
       },
     },
   })
@@ -159,6 +159,17 @@ function createMotionContext() {
 }
 
 const leasePose = { rotation: { y: 0.1, p: 0, r: 0 } }
+
+test('a temporary move preserves SCServo timeout details after torque release', async () => {
+  const cause = Object.assign(new Error('missing ACK'), { protocol: 'scservo', timeoutMs: 3 })
+  const { context, torque } = createMotionContext(cause)
+  const result = await context.motion.withTemporaryTorque((setPose) => setPose(leasePose))
+  assert.deepEqual(torque, [true, false])
+  assert.ok(!result.ok)
+  assert.equal(result.error.protocol, 'scservo')
+  assert.equal(result.error.timeoutMs, 3)
+  await context.lifecycle.close()
+})
 
 test('await using releases temporary torque after applying a pose', async () => {
   const { context, torque, rotations } = createMotionContext()

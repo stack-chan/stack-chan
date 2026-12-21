@@ -6,11 +6,13 @@
     "$(MODDABLE)/modules/data/xml/manifest.json"
   ],
   "modules": {
+    "m5stackchan-scservo-exchange": "../platforms/m5stackchan_cores3/scservo-exchange.js",
     "mod-installer": "./mod-installer",
     "mod-manager": "./mod-manager",
     "jpeg-scaled-decoder": "../modules/image/jpeg-scaled-decoder",
     "stackchan/realtime-qos-adapter": "../platforms/m5stackchan_cores3/realtime-qos-adapter",
     "*": [
+      "../platforms/m5stackchan_cores3/scservo-exchange.c",
       "$(IDF_PATH)/components/esp_http_client/include/esp_http_client.h",
       "$(IDF_PATH)/components/mbedtls/esp_crt_bundle/include/esp_crt_bundle.h",
       "$(IDF_PATH)/components/esp_security/include/esp_key_config.h"

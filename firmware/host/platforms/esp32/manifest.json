@@ -121,11 +121,11 @@
       "creation": {
         "static": 0,
         "chunk": {
-          "initial": 262144,
+          "initial": 1048576,
           "incremental": 0
         },
         "heap": {
-          "initial": 4608,
+          "initial": 81920,
           "incremental": 1280
         },
         "stack": 768,

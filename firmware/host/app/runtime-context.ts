@@ -129,6 +129,7 @@ const liveCallbackKeys = [
   'onStateChanged',
   'onTranscript',
   'onDecisionEvent',
+  'onStandbyChanged',
   'onEvent',
   'onError',
 ] as const satisfies readonly (keyof LiveOptions)[]

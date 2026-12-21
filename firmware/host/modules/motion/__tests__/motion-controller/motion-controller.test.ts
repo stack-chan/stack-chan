@@ -75,6 +75,61 @@ function deferTorque(driver: FakeMotionDriver, target: boolean) {
   })
 }
 
+function testSequenceOwnership(pose: Pose) {
+  let canceled = 0
+  let receiver: unknown
+  let pendingWriteError: Error | undefined
+  const driver = Object.assign(new FakeMotionDriver(), {
+    playNeckSequence(_steps: Float32Array, _duration: number, done: MotionCompletion) {
+      receiver = this
+      return () => {
+        canceled++
+        done(pendingWriteError)
+      }
+    },
+  })
+  const controller = new MotionController({ driver }, { isPaused: () => false })
+  const steps = new Float32Array([0, 0, 0.1, 200, 0, 0])
+  let failure: unknown
+  const play = () =>
+    controller.playNeckSequence(steps, 400, (error) => {
+      failure = error
+    })
+  equal(play(), undefined, 'without explicit torque use normal playback')
+  controller.setTorque(true)
+  play()
+  assert(receiver === driver, 'the sequence method keeps its driver receiver')
+  play()
+  assert(failure instanceof MotionBusy, 'another playback cannot take over')
+  controller.setPose(pose)
+  assert(failure instanceof MotionOwnershipLost, 'new pose interrupts playback')
+  equal(canceled, 1, 'future commands canceled before new pose')
+  const cancel = play()
+  const assertCurrent = controller.captureNeckOwnership()
+  cancel?.()
+  assertCurrent()
+  controller.setPose(pose)
+  let lost: unknown
+  try {
+    assertCurrent()
+  } catch (error) {
+    lost = error
+  }
+  assert(lost instanceof MotionOwnershipLost, 'a direct pose supersedes the canceled sequence during handoff')
+  pendingWriteError = new Error('second cue ACK failed')
+  play()?.()
+  equal(failure, pendingWriteError, 'cancel without another owner preserves the write error')
+  play()
+  controller.setPose(pose)
+  if (!(failure instanceof MotionOwnershipLost)) throw new Error('A failed write must not mask the newer pose')
+  equal(failure.cause, pendingWriteError, 'ownership loss retains the write failure')
+  pendingWriteError = undefined
+  play()
+  controller.close()
+  equal(canceled, 5, 'shutdown stops pending motion')
+  assert(failure instanceof MotionTorqueCanceled, 'shutdown cancels playback')
+}
+
 async function testTemporaryTorqueRelease(pose: Pose) {
   const driver = new FakeMotionDriver()
   const controller = new MotionController({ driver }, { isPaused: () => false })
@@ -419,6 +474,7 @@ async function runTest() {
   }).catch((error) => error)
   equal(canceled instanceof MotionTorqueCanceled, true, 'Shutdown must cancel even a move with no further writes')
   equal(nextDriver.torqueStates.at(-1), false, 'Shutdown must release torque')
+  testSequenceOwnership(pose)
   await testTemporaryTorqueRelease(pose)
   await testTemporaryTorqueAfterFailedWrite(pose)
   await testSupersededTorqueAcquisition(newerPose)

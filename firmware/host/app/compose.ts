@@ -140,7 +140,7 @@ export function createStackchanContext(
       'm5stackchan',
       (param) =>
         new M5StackChanServoDriver({
-          ...(param as ConstructorParameters<typeof M5StackChanServoDriver>[0]),
+          ...(typeof param === 'object' && param !== null ? param : {}),
           exchange: Modules.has('m5stackchan-scservo-exchange')
             ? Modules.importNow('m5stackchan-scservo-exchange')
             : undefined,

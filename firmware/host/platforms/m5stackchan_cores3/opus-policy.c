@@ -26,6 +26,8 @@ static esp_audio_err_t openMonoDecoder(void *options, uint32_t size, void **hand
   // CoreS3 has one speaker. Let Opus downmix, and report the actual channel
   // count through the standard decoder info, instead of decoding two outputs
   // and converting them to mono in the renderer.
+  // The RTP clock remains 48 kHz. Decode directly at the duplex I2S rate.
+  config.sample_rate = 16000;
   config.channel = 1;
   return originalDecoder.open(&config, size, handle);
 }

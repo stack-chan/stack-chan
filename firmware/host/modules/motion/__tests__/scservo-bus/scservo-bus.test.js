@@ -344,6 +344,8 @@ function runTest() {
     driver.applyRotation(rotation, 0.15, (error) => {
       failure = error
     })
+    // Drain the queued command after releasing the previous two-axis write.
+    Timer.advance(0)
     NativeTimer.set(() => {
       equal(failure?.protocol, 'scservo', 'missing ACK fails')
       equal(calls.length, 3, 'pan timeout prevents tilt')

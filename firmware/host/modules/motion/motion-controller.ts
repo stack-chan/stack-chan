@@ -38,6 +38,7 @@ type TemporaryMotion = {
   superseded: boolean
   shutdownRequested?: true
   releaseCallbacks?: { enable: boolean; notify: MotionCompletion }[]
+  cancelSequence?: () => void
   finish?: MotionCompletion
   closeCallbacks?: MotionCompletion[]
 }
@@ -64,6 +65,7 @@ export class MotionController {
   #driver!: MotionDriver
   #gaze: GazeTrackingAggregate
   #temporaryMotion: TemporaryMotion | undefined
+  #poseRevision = 0
   #torqueRequested = false
   #torqueRequestVersion = 0
   #options: MotionControllerOptions
@@ -104,6 +106,7 @@ export class MotionController {
       this.cancelTorqueRestore()
       owner.closeCallbacks ??= []
       if (callback) owner.closeCallbacks.push(callback)
+      owner.cancelSequence?.()
       owner.finish?.()
     } else {
       callback?.()
@@ -111,8 +114,12 @@ export class MotionController {
   }
 
   useDriver(driver: MotionDriver) {
+    this.#poseRevision++
     if (this.#driver != null) {
-      if (this.#temporaryMotion) this.#temporaryMotion.superseded = true
+      if (this.#temporaryMotion) {
+        this.#temporaryMotion.superseded = true
+        this.#temporaryMotion.cancelSequence?.()
+      }
       this.#driver.onDetached?.()
     }
     this.#driver = driver
@@ -134,8 +141,19 @@ export class MotionController {
     this.#stopPosePollingIfIdle()
   }
 
+  captureNeckOwnership(): () => void {
+    const revision = this.#poseRevision
+    return () => {
+      if (revision !== this.#poseRevision) throw new MotionOwnershipLost('Neck sequence was superseded')
+    }
+  }
+
   setPose(pose: Pose, time?: number, callback?: MotionCompletion): void {
-    if (this.#temporaryMotion) this.#temporaryMotion.superseded = true
+    this.#poseRevision++
+    if (this.#temporaryMotion) {
+      this.#temporaryMotion.superseded = true
+      this.#temporaryMotion.cancelSequence?.()
+    }
     this.#driver.applyRotation(pose.rotation, time, callback)
   }
 
@@ -167,6 +185,19 @@ export class MotionController {
 
   releaseExplicitTorque(callback: MotionCompletion): void {
     this.#driver.setTorque(false, callback)
+  }
+
+  playNeckSequence(steps: Float32Array, durationMs: number, done: MotionCompletion): (() => void) | undefined {
+    const play = this.#driver.playNeckSequence
+    if (!play || !this.#torqueRequested) return undefined
+    let cancel = () => {}
+    this.withTemporaryTorque((_, finish) => {
+      const owner = this.#temporaryMotion
+      if (!owner) throw new MotionOwnershipLost('Sequence requires temporary motion ownership')
+      cancel = play(steps, durationMs, finish)
+      owner.cancelSequence = cancel
+    }, done)
+    return cancel
   }
 
   withTemporaryTorque(

@@ -2,8 +2,8 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import test from 'node:test'
 
-// Node has no embedded timer module. These tests use the board's reset-free wiring.
-const source = await readFile(new URL('./host/si12t.js', import.meta.url), 'utf8')
+// These tests inject a fake bus and do not use the embedded reset pin.
+const source = await readFile(new URL('./si12t.js', import.meta.url), 'utf8')
 const { default: Si12T } = await import(
   `data:text/javascript,${encodeURIComponent(source.replace(/import Timer from ['"]timer['"];?/, ''))}`
 )
@@ -18,7 +18,7 @@ function panel(read) {
   return new Si12T({ sensor: { io: Bus } })
 }
 
-test('polls all three head electrodes without replacing unchanged snapshots', () => {
+test('writes all 64 combinations into the caller buffer with one register read per poll', () => {
   let bits = 0
   let reads = 0
   const driver = panel((register) => {
@@ -26,13 +26,13 @@ test('polls all three head electrodes without replacing unchanged snapshots', ()
     reads++
     return bits
   })
+  const sample = []
   for (bits = 0; bits < 64; bits++) {
-    const sample = driver.sample()
+    driver.sampleInto(sample)
     const expected = [bits % 4, Math.floor(bits / 4) % 4, Math.floor(bits / 16)]
     assert.deepEqual(sample, expected)
-    assert.ok(Object.isFrozen(sample))
     bits += 192
-    assert.equal(driver.sample(), sample)
+    driver.sampleInto(sample)
     bits -= 192
     assert.deepEqual(sample, expected)
   }
@@ -49,9 +49,13 @@ test('recovers after a failed read and honors channel reconfiguration', () => {
   fail = true
   assert.throws(() => driver.sample(), /bus/)
   fail = false
-  assert.equal(driver.sample(), before)
+  assert.deepEqual(driver.sample(), before)
+  const sample = [99, 99]
   driver.configure({ channels: 5 })
-  assert.deepEqual(driver.sample(), [0, 1, 2, 3, 3])
+  driver.sampleInto(sample)
+  assert.deepEqual(sample, [0, 1, 2, 3, 3])
   driver.configure({ channels: 3 })
-  assert.deepEqual(driver.sample(), [0, 1, 2])
+  driver.sampleInto(sample)
+  assert.deepEqual(sample, [0, 1, 2])
+  assert.deepEqual(before, [0, 1, 2])
 })

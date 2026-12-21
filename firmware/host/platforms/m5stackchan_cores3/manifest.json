@@ -12,7 +12,7 @@
     "../core_s3_audioout/manifest.json"
   ],
   "modules": {
-    "embedded:sensor/Touch/Si12T": "./host/si12t",
+    "embedded:sensor/Touch/Si12T": "../../modules/input/drivers/si12t",
     "m5stackchan-screen": "./host/screen",
     "axp2101-power-capture": "../../modules/power/platforms/axp2101-power-capture",
     "~": "$(MODULES)/drivers/sensors/ft6206/ft6206_async",

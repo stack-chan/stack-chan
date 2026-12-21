@@ -12,6 +12,7 @@ import {
 
 type TouchPanelDriver = {
   sample: () => TouchPanelSample
+  sampleInto?: (target: TouchPanelSample) => void
   readGesture?: () => Pick<TouchPanelGesture, 'type' | 'tap'> | undefined
   configure?: (options: unknown) => void
   close?: () => void
@@ -34,6 +35,8 @@ export default class TouchPanel {
   #listeners = new Set<(event: TouchPanelInputEvent) => void>()
   #sampleErrorReported = false
   #lastSample: TouchPanelSample = []
+  #sampleBuffer: TouchPanelSample = []
+  #snapshot: readonly number[] | undefined
   onEvent?: (event: TouchPanelInputEvent) => void
 
   constructor(TouchPanelConstructor: TouchPanelConstructor, options: TouchPanelOptions = {}) {
@@ -49,7 +52,15 @@ export default class TouchPanel {
   }
 
   #sample(): TouchPanelSample {
-    this.#lastSample = this.#driver.sample()
+    if (this.#driver.sampleInto) {
+      this.#driver.sampleInto(this.#sampleBuffer)
+      const previous = this.#lastSample
+      this.#lastSample = this.#sampleBuffer
+      this.#sampleBuffer = previous
+      this.#snapshot = undefined
+    } else {
+      this.#lastSample = this.#driver.sample()
+    }
     return this.#lastSample
   }
 
@@ -65,7 +76,9 @@ export default class TouchPanel {
   }
 
   get sample(): readonly number[] {
-    return this.#lastSample
+    if (!this.#driver.sampleInto) return this.#lastSample
+    this.#snapshot ??= Object.freeze(this.#lastSample.slice())
+    return this.#snapshot
   }
 
   subscribe(listener: (event: TouchPanelInputEvent) => void): () => void {
@@ -95,13 +108,7 @@ export default class TouchPanel {
         this.#emit(createTouchPanelInputEvent(simulated.type, 0.5, 1, ticks ?? Date.now(), simulated.tap))
         return
       }
-      const gesture = this.#recognizer.update(sample, ticks)
-      if (gesture) {
-        const intensity = Math.max(sample[0] ?? 0, sample[1] ?? 0, sample[2] ?? 0)
-        this.#emit(
-          createTouchPanelInputEvent(gesture.type, this.#recognizer.getPosition(sample), intensity, ticks, gesture.tap),
-        )
-      }
+      this.#recognizer.dispatch(sample, ticks, this.#emitGesture)
     }, this.#interval)
   }
 
@@ -117,6 +124,16 @@ export default class TouchPanel {
     this.stop()
     this.#listeners.clear()
     this.#driver.close?.()
+  }
+
+  #emitGesture = (
+    type: TouchPanelGestureType,
+    position: number,
+    intensity: number,
+    ticks: number,
+    tap?: TouchPanelTap,
+  ): void => {
+    this.#emit(createTouchPanelInputEvent(type, position, intensity, ticks, tap))
   }
 
   #emit(event: TouchPanelInputEvent): void {

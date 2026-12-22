@@ -74,7 +74,7 @@ export function installMuseConversationUI(robot: StackchanContext, provider: Mus
   }
 
   function setTalking(pressed: boolean) {
-    if (closed || (pressed ? phase !== 'ready' || talking : !talking)) return
+    if (closed || (pressed ? !['ready', 'thinking', 'speaking'].includes(phase) || talking : !talking)) return
     talking = pressed
     void control.setTalking(pressed).catch(reportError)
   }
@@ -84,6 +84,7 @@ export function installMuseConversationUI(robot: StackchanContext, provider: Mus
   }
 
   const control = provider.createMuseConversationControl({
+    realtime: true,
     microphone,
     speaker: robot.audio.speaker,
     volume: robot.audio.volume ?? 1,

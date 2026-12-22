@@ -155,8 +155,8 @@ export default class PairingNative extends Native('xs_pairing_destructor') {
   arm(generation) {
     return arm.call(this, generation)
   }
-  confirm() {
-    return confirm.call(this)
+  confirm(sequence) {
+    return confirm.call(this, sequence)
   }
   status(name, generation) {
     return status.call(this, name, generation)

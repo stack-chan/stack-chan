@@ -1,3 +1,4 @@
+const pollVoice = native('xs_muse_poll_voice')
 const close = native('xs_muse_close')
 const start = native('xs_muse_start')
 const handshake = native('xs_muse_handshake')
@@ -46,6 +47,12 @@ export default class MuseNativeTransport extends Native('xs_muse_destructor') {
   }
   resetStream(stream) {
     resetStream.call(this, stream)
+  }
+  pollVoice() {
+    return pollVoice.call(this)
+  }
+  receiveVoice(data, core) {
+    return receive.call(this, data, core)
   }
   receive(data) {
     return receive.call(this, data)

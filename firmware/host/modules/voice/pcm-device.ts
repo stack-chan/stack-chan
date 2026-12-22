@@ -11,12 +11,16 @@ import type {
   PlaybackOptions,
   PlaybackReceipt,
 } from 'stackchan/voice/contracts'
-import { pcmLevel } from 'stackchan/voice/levels'
+import { pcmLevel as fallbackLevel } from 'stackchan/voice/levels'
 import { capacity, createPcmSink, createPcmSource, pcmMedia } from 'stackchan/voice/media'
 import { bindAudioRuntime, type LeaseOptions, type RuntimeOptions } from 'stackchan/voice/runtime'
 import { deferred, requireActive, voiceError } from 'stackchan/voice/scope'
 import Timer from 'timer'
 import type { PairedAudioRuntime, PcmOutput, PcmOutputModule } from './runtime-types.js'
+
+const pcmLevel = Modules.has('voice-buffered-pcm-page')
+  ? (Modules.importNow('voice-buffered-pcm-page', true) as { measureLevel: typeof fallbackLevel }).measureLevel
+  : fallbackLevel
 
 export function createAudioRuntime(options: RuntimeOptions): PairedAudioRuntime {
   return bindAudioRuntime(options, openPcmLease, openPlayback)

@@ -1,8 +1,7 @@
 diff --git a/esp32/main/link_pairing.c b/esp32/main/link_pairing.c
-index b80aedb..f8b5f82 100644
 --- a/esp32/main/link_pairing.c
 +++ b/esp32/main/link_pairing.c
-@@ -858,61 +858,56 @@ const char *link_pairing_handle_client_hello(cJSON *root, char **response_json)
+@@ -1031,34 +1031,34 @@
  }
 
  const char *link_pairing_decrypt_command(cJSON *root, char **plaintext_json) {
@@ -12,30 +11,15 @@ index b80aedb..f8b5f82 100644
 +const char *link_pairing_decrypt_diagnostic(cJSON *root, char **plaintext_json,
 +                                           link_pairing_decrypt_reason_t *reason) {
      if (plaintext_json) *plaintext_json = NULL;
-+    if (reason) *reason = LINK_DECRYPT_OK;
-     lock_take();
+-    lock_take();
 -    if (expired_locked() || !session_keys_available_locked()) {
--        reset_locked();
--        lock_give();
--        return "error_pairing_decrypt";
--    }
--
--    const char *session_id = NULL;
--    const char *counter_str = NULL;
--    const char *cipher_b64 = NULL;
--    const char *tag_b64 = NULL;
++    if (reason) *reason = LINK_DECRYPT_OK;
++    lock_take();
 +    link_pairing_decrypt_reason_t failure = LINK_DECRYPT_OK;
 +    if (expired_locked()) failure = LINK_DECRYPT_EXPIRED;
 +    else if (!session_keys_available_locked()) failure = LINK_DECRYPT_STATE;
 +    const char *session_id = NULL, *counter_str = NULL, *cipher_b64 = NULL, *tag_b64 = NULL;
-     uint64_t counter = 0;
--    if (!json_string(root, "session_id", &session_id)
--        || strcmp(session_id, s_session_id_b64) != 0
--        || !json_string(root, "counter", &counter_str)
--        || !parse_u64_decimal(counter_str, &counter)
--        || counter != s_rx_counter
--        || !json_string(root, "ciphertext", &cipher_b64)
--        || !json_string(root, "tag", &tag_b64)) {
++    uint64_t counter = 0;
 +    if (!failure) {
 +        if (!json_string(root, "session_id", &session_id)
 +            || !json_string(root, "counter", &counter_str)
@@ -52,16 +36,32 @@ index b80aedb..f8b5f82 100644
          return "error_pairing_decrypt";
      }
 -
+-    const char *session_id = NULL;
+-    const char *counter_str = NULL;
+-    const char *cipher_b64 = NULL;
+-    const char *tag_b64 = NULL;
+-    uint64_t counter = 0;
+-    if (!json_string(root, "session_id", &session_id)
+-        || strcmp(session_id, s_session_id_b64) != 0
+-        || !json_string(root, "counter", &counter_str)
+-        || !parse_u64_decimal(counter_str, &counter)
+-        || counter != s_rx_counter
+-        || !json_string(root, "ciphertext", &cipher_b64)
+-        || !json_string(root, "tag", &tag_b64)) {
+-        reset_locked();
+-        lock_give();
+-        return "error_pairing_decrypt";
+-    }
+-
 -    // Sized to the message (base64url_decode takes at most 4096 characters,
 -    // so 3 KB): two fixed 8 KB buffers don't fit beside the UI on boards
 -    // without PSRAM.
      size_t cipher_cap = strlen(cipher_b64) / 4 * 3 + 3;
--    uint8_t *cipher = malloc(cipher_cap);
--    uint8_t *plain = malloc(cipher_cap + 1);
--    if (!cipher || !plain) {
--        ESP_LOGE(TAG, "no memory to decrypt a %u-byte command", (unsigned)cipher_cap);
--    }
-+    uint8_t *cipher = malloc(cipher_cap), *plain = malloc(cipher_cap + 1);
+     uint8_t *cipher = lp_malloc(cipher_cap);
+     uint8_t *plain = lp_malloc(cipher_cap + 1);
+@@ -1066,32 +1066,29 @@
+         ESP_LOGE(TAG, "no memory to decrypt a %u-byte command", (unsigned)cipher_cap);
+     }
      uint8_t tag[GCM_TAG_BYTES];
 -    size_t cipher_len = 0;
 -    size_t tag_len = 0;
@@ -88,18 +88,25 @@ index b80aedb..f8b5f82 100644
 -        reset_locked();
 -    }
 +    } else reset_locked();
-+    if (plain) mbedtls_platform_zeroize(plain, cipher_cap + 1);
      free(cipher);
+     if (plain) {
+         // A failed tag check leaves unauthenticated plaintext behind.
+         mbedtls_platform_zeroize(plain, cipher_cap + 1);
+     }
      free(plain);
-+    if (reason) *reason = failure;
-     lock_give();
+-    lock_give();
 -    return ok ? NULL : "error_pairing_decrypt";
+-}
+-
++    if (reason) *reason = failure;
++    lock_give();
 +    return failure ? "error_pairing_decrypt" : NULL;
- }
-
++}
  uint32_t link_pairing_handle_client_finished(void) {
-@@ -1073,3 +1068,31 @@ char *link_pairing_encrypt_status(const char *status, uint32_t generation,
-     free(plain_json);
+     lock_take();
+     bool ok = !expired_locked()
+@@ -1441,3 +1438,31 @@
+     }
      return envelope;
  }
 +
@@ -131,11 +138,10 @@ index b80aedb..f8b5f82 100644
 +    return ok;
 +}
 diff --git a/esp32/main/link_pairing.h b/esp32/main/link_pairing.h
-index e0f7300..cfc7d8f 100644
 --- a/esp32/main/link_pairing.h
 +++ b/esp32/main/link_pairing.h
-@@ -34,6 +34,14 @@ bool link_pairing_plaintext_setup_blocked(void);
-
+@@ -50,6 +50,14 @@
+ // *response_json is cJSON's printed text: the caller frees it with cJSON_free.
  const char *link_pairing_handle_client_hello(cJSON *root, char **response_json);
  const char *link_pairing_decrypt_command(cJSON *root, char **plaintext_json);
 +typedef enum {
@@ -149,7 +155,7 @@ index e0f7300..cfc7d8f 100644
  // Successful confirmation transitions return an opaque nonzero session token.
  uint32_t link_pairing_handle_client_finished(void);
  bool link_pairing_confirmation_required(void);
-@@ -68,3 +76,6 @@ char *link_pairing_encrypt_status(const char *status, uint32_t generation,
+@@ -143,3 +151,6 @@
                                    uint32_t *record_generation);
  char *link_pairing_encrypt_json(const char *plain_json, uint32_t generation,
                                  uint32_t *record_generation);
@@ -157,12 +163,11 @@ index e0f7300..cfc7d8f 100644
 +bool link_pairing_crypto_selftest(void);
 +bool link_pairing_counter_selftest(void);
 diff --git a/esp32/tests/link_pairing_handshake_harness.c b/esp32/tests/link_pairing_handshake_harness.c
-index 51ec8b9..f0bc32c 100644
 --- a/esp32/tests/link_pairing_handshake_harness.c
 +++ b/esp32/tests/link_pairing_handshake_harness.c
-@@ -371,9 +371,37 @@ static void pairing_confirmed_carries_sdk_token(void) {
-     reboot(0);
+@@ -1259,6 +1259,32 @@
  }
+ #endif
 
 +static void diagnostic_reasons(void) {
 +    for (unsigned which=0;which<7;which++) {
@@ -189,25 +194,17 @@ index 51ec8b9..f0bc32c 100644
 +    assert(!link_pairing_decrypt_diagnostic(j,&plain,&reason) && reason==LINK_DECRYPT_OK && plain);
 +    free(plain); cJSON_Delete(j); link_pairing_reset();
 +}
- int main(void) {
++
+ int main(int argc, char **argv) {
      assert(psa_crypto_init()==PSA_SUCCESS);
+     if (argc > 1) {
+@@ -1290,6 +1316,9 @@
+     }
+     token_fingerprints_show_no_characters();
+     reboot(0);
 +    assert(link_pairing_counter_selftest());
 +    assert(link_pairing_crypto_selftest());
-     reboot(0);
 +    diagnostic_reasons();
      reject_auth_selection(true);
      cJSON *invalid = hello(5, PAIRING_COMMUNITY_AUTH);
      uint8_t invalid_point[65]={4};char invalid_b64[96];
-diff --git a/esp32/tests/test_link_pairing_handshake.py b/esp32/tests/test_link_pairing_handshake.py
-index 315e773..09d77c2 100644
---- a/esp32/tests/test_link_pairing_handshake.py
-+++ b/esp32/tests/test_link_pairing_handshake.py
-@@ -97,7 +97,7 @@ class LinkPairingHandshakeTest(unittest.TestCase):
-                 built_crypto / "core/libtfpsacrypto.a",
-                 built_crypto / "drivers/builtin/libbuiltin.a",
-                 built_crypto / "drivers/everest/libeverest.a",
--                built_crypto / "drivers/p256-m/libp256m.a",
-+                *sorted((built_crypto / "drivers/p256-m").glob("libp256*.a")),
-             ]
-             for enabled in (False, True):
-                 with self.subTest(manufacturer_attestation=enabled):

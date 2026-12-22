@@ -103,6 +103,13 @@ export function prepareCoreS3IdfDependencies({
     if (needsUpdate(cmake, sdkPath)) writeFileSync(cmake, sdkPath)
     // mcconfig compiles XS bindings outside IDF with TMP_DIR on the include path.
     const tmpDirectory = path.resolve(mainDirectory, '../..')
+    const voiceHeader = path.join(tmpDirectory, 'muse_voice_call_core.h')
+    const voiceInclude = '#include "' + sdk + '/components/muse/muse_voice_call_core.h"\n'
+    if (needsUpdate(voiceHeader, voiceInclude)) {
+      const object = path.join(tmpDirectory, 'ptt-core.c.o')
+      if (existsSync(object)) unlinkSync(object)
+      writeFileSync(voiceHeader, voiceInclude)
+    }
     const header = path.join(tmpDirectory, 'link_pairing.h')
     const include = `#include "${sdk}/main/link_pairing.h"\n`
     // SDK 10.5.0 emits .d files but its XS makefile doesn't read them.
@@ -111,6 +118,7 @@ export function prepareCoreS3IdfDependencies({
       if (existsSync(object)) unlinkSync(object)
       writeFileSync(header, include)
     }
+    linkComponent(path.join(sdk, 'components', 'secure_random'), path.join(componentDirectory, 'secure_random'))
     for (const component of ['noise', 'pairing']) {
       const source = fileURLToPath(
         new URL(`../../host/modules/muse-gadget/native/${component}_component`, import.meta.url),
@@ -158,14 +166,14 @@ function linkComponent(source, destination) {
     if (existsSync(destination) && realpathSync(destination) === realpathSync(source)) return
     unlinkSync(destination)
   }
-  symlinkSync(source, destination, 'dir')
+  symlinkSync(source, destination, process.platform === 'win32' ? 'junction' : 'dir')
 }
 
 export function prepareMuseSdk(outputDirectory) {
   return prepareGitDependency(
     path.join(outputDirectory, 'dependencies', 'muse-gadget-sdk'),
-    'https://github.com/facebookincubator/muse-gadget-sdk.git',
-    'c9354b7a765cfb7dd3c4f1945a9ca838d871630c',
+    'https://github.com/meta/muse-gadget-sdk.git',
+    'dfff3ea5e2b97b493b0b6495cb290dd2221662ed',
     fileURLToPath(new URL('../../patches/muse-pairing-diagnostics.patch', import.meta.url)),
   )
 }

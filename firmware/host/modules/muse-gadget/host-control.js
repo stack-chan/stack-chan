@@ -1,4 +1,5 @@
 import { createHostMuseConversation } from 'muse-host-session'
+import { createLiveAccount, createMuseLive } from 'muse-live'
 import { networkReady } from 'muse-pairing/network'
 import { createPairingPeripheral } from 'muse-pairing/peripheral'
 import PairingNative, { AccountSession } from 'muse-pairing-native'
@@ -13,7 +14,7 @@ export function isMusePaired() {
   return metadata().setupComplete === true
 }
 
-export function createMuseConversationControl({ microphone, speaker, volume, onEvent, onState }) {
+export function createMuseConversationControl({ realtime = false, microphone, speaker, volume, onEvent, onState }) {
   let active
   let pairing
   let closing
@@ -45,8 +46,10 @@ export function createMuseConversationControl({ microphone, speaker, volume, onE
       try {
         session.scope.abort()
         await session.pipeline?.close({ mode: 'abort', timeoutMs: 10000 })
+        if (realtime && session.pipeline) diagnostic('audio_released')
       } finally {
-        session.account.close()
+        await session.remote
+        await session.account?.close()
         session.scope.dispose()
         closing = undefined
         update(session.error ? 'failed' : 'idle', { error: session.error })
@@ -62,33 +65,39 @@ export function createMuseConversationControl({ microphone, speaker, volume, onE
       update('unpaired', { sdkReady: identity.sdkReady })
       return false
     }
-    const apiKey = Preference.get('ai', 'geminiToken')
-    if (typeof apiKey !== 'string' || !apiKey.trim()) {
+    const apiKey = realtime ? undefined : Preference.get('ai', 'geminiToken')
+    if (!realtime && (typeof apiKey !== 'string' || !apiKey.trim())) {
       update('failed', { error: 'gemini_key_missing' })
       return false
     }
     const scope = createVoiceScope()
-    const account = AccountSession.restore()
-    const session = { account, scope, pipeline: undefined, error: undefined }
+    const session = { account: undefined, scope, pipeline: undefined, error: undefined }
     active = session
     update('connecting')
     try {
+      const account = realtime ? createLiveAccount() : AccountSession.restore()
+      session.account = account
       const result = await account.connectApproved(account.generation)
       if (active !== session) return false
       if (result?.prepared !== true) throw new Error('Muse account unavailable')
       session.pipeline = createConversationPipeline({
         microphone,
         speaker,
-        conversation: createHostMuseConversation(account, identity.nodeId, apiKey.trim(), diagnostic),
+        conversation: realtime
+          ? createMuseLive(account, identity.deviceId, diagnostic, (done) => {
+              session.remote = done
+            })
+          : createHostMuseConversation(account, identity.nodeId, apiKey.trim(), diagnostic),
         microphoneMuted: true,
+        mediaBudget: realtime ? { maxBufferedBytes: 49152, maxBufferedMs: 1000 } : undefined,
         onEvent(event) {
           if (active !== session) return
-          if (event.type === 'turn.started') update('thinking')
+          if (!realtime && event.type === 'turn.started') update('thinking')
           else if (event.type === 'output.level' && event.value > 0 && state.phase === 'thinking') {
             diagnostic('first_pcm_level')
             update('speaking')
           } else if (
-            event.type === 'turn.ended' ||
+            (event.type === 'turn.ended' && (!realtime || event.status !== 'interrupted')) ||
             (event.type === 'input.transcript' && event.value.final && !event.value.text.trim())
           )
             update('ready')
@@ -99,6 +108,7 @@ export function createMuseConversationControl({ microphone, speaker, volume, onE
               void end().catch(() => {})
             } else update('ready')
           }
+          if (realtime && event.type === 'output.playback') diagnostic('playback_' + event.receipt.state)
           onEvent?.(event)
         },
       })
@@ -141,7 +151,8 @@ export function createMuseConversationControl({ microphone, speaker, volume, onE
     start,
     async setTalking(pressed) {
       const session = active
-      if (!session?.pipeline || state.phase !== (pressed ? 'ready' : 'listening')) return false
+      const interrupt = realtime && pressed && (state.phase === 'speaking' || state.phase === 'thinking')
+      if (!session?.pipeline || (!interrupt && state.phase !== (pressed ? 'ready' : 'listening'))) return false
       update(pressed ? 'listening' : 'thinking')
       diagnostic(pressed ? 'pressed' : 'released')
       try {

@@ -4,6 +4,8 @@ import test from 'node:test'
 
 const load = {
   net: 'export default {get: () => globalThis.museFixture.ssid}',
+  'muse-live':
+    'export const createLiveAccount = () => globalThis.museFixture.account(); export const createMuseLive = () => ({})',
   'muse-host-session': 'export const createHostMuseConversation = () => ({})',
   'muse-pairing/peripheral': 'export const createPairingPeripheral = (args) => globalThis.museFixture.peripheral(args)',
   'muse-pairing-native': `export default class {
@@ -38,7 +40,7 @@ registerHooks({
 globalThis.trace = () => {}
 const { createMuseConversationControl } = await import('../host-control.js')
 
-function setup() {
+function setup(realtime = false) {
   const states = []
   const gates = []
   const closed = []
@@ -116,6 +118,7 @@ function setup() {
   }
   globalThis.museFixture = fixture
   const control = createMuseConversationControl({
+    realtime,
     microphone: {},
     speaker: {},
     volume: 0.3,
@@ -319,8 +322,9 @@ test('BLE setup offers only the active connection without a password prompt afte
         confirmed
           ? { kind: 'wifi_scan', generation: 1 }
           : { kind: 'finished', generation: 1, confirmationRequired: true },
-      arm: () => true,
-      confirm() {
+      arm: () => 42,
+      confirm(sequence) {
+        assert.equal(sequence, 42)
         confirmed = true
         return 1
       },
@@ -363,4 +367,25 @@ test('a disconnect during failure reporting releases BLE before save returns', a
     assert.equal(f.fixture.commits, 0)
     await f.control.close()
   }
+})
+
+test('live Muse allows a press while speaking without a Gemini key or a second session', async () => {
+  const f = setup(true)
+  f.fixture.key = undefined
+  const starting = f.control.start()
+  f.resolve()
+  assert.equal(await starting, true)
+  await f.control.setTalking(true)
+  f.emit({ type: 'turn.started' })
+  assert.equal(f.control.snapshot().phase, 'listening')
+  await f.control.setTalking(false)
+  f.emit({ type: 'output.level', value: 0.5 })
+  assert.equal(f.control.snapshot().phase, 'speaking')
+  assert.equal(await f.control.setTalking(true), true)
+  f.emit({ type: 'turn.ended', status: 'interrupted' })
+  assert.equal(f.control.snapshot().phase, 'listening')
+  await f.control.setTalking(false)
+  assert.deepEqual(f.gates, [false, true, false, true])
+  await f.control.end()
+  assert.deepEqual(f.closed, ['pipeline', 'account'])
 })

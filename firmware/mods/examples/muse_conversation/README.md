@@ -6,7 +6,7 @@ M5StopWatch behavior, but reserves button A for Muse push-to-talk.
 Build the M5StopWatch host from this same source revision, then build the MOD:
 
 ~~~sh
-npm run build:m5stack_stopwatch
+npm run build:m5stack_stopwatch -- --mode=release
 npm run mod:build -- mods/examples/muse_conversation/manifest.json --device m5stack_stopwatch --mode=release
 ~~~
 
@@ -15,12 +15,19 @@ contains the interface and does not carry account credentials. The drawer shows
 either Start conversation or Pair with Muse. The mini-app launcher always offers
 Pair with Muse, including for already paired devices.
 
+## Live calls
+
+Choose Start conversation in the drawer. Hold the yellow A button to speak.
+The first press starts a call to the paired Muse. Release A to hear the reply.
+Press A again during playback to interrupt and start another turn in the same
+call. Choose End conversation in the drawer to hang up. The Muse VM must
+accept voice calls. This mode does not require a Gemini key.
+
 ## First-time setup
 
 1. Open Settings on the watch at startup. Open the Stack-chan web app's device
    settings in a Web Bluetooth browser and connect to your watch (STK).
-2. In the Muse section, enter your Muse SDK token (starts with `mgst_`) and
-   Gemini API key. Use the dedicated Gemini field, not the generic AI token.
+2. In the Muse section, enter your Muse SDK token (starts with `mgst_`).
    If the section is missing, check that the web app and Host both support Muse.
 3. Save within five minutes of opening Settings. Leave a field blank to keep
    its saved value. The watch never sends these credentials back to the form.

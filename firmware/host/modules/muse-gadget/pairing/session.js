@@ -17,7 +17,7 @@ export function createPairingSession({
     busy = false,
     closed = false,
     encrypted = false,
-    armed = false,
+    armSequence = 0,
     confirmed = false,
     provisionReceived = false
   let mtu = 23,
@@ -38,7 +38,7 @@ export function createPairingSession({
     ++epoch
     busy = false
     receiver.reset()
-    armed = false
+    armSequence = 0
     confirmed = false
     provisionReceived = false
     encrypted = false
@@ -174,8 +174,9 @@ export function createPairingSession({
           stage = 'status_send'
           await send(reply, captured)
           stage = 'arm'
-          if (captured !== epoch || !native.arm(result.generation)) throw new Error('stale_session')
-          armed = true
+          if (captured !== epoch) throw new Error('stale_session')
+          armSequence = native.arm(result.generation)
+          if (!armSequence) throw new Error('stale_session')
           state('confirm_required')
           onConfirmation()
         } else if (outer.action === 'get_device_info' && !encrypted) {
@@ -224,13 +225,14 @@ export function createPairingSession({
       }
     },
     async confirmPhysical() {
-      if (closed || !armed || busy) return false
-      armed = false
+      if (closed || !armSequence || busy) return false
+      const sequence = armSequence
+      armSequence = 0
       busy = true
       const captured = epoch
       try {
         diagnostic('physical_confirm')
-        generation = native.confirm()
+        generation = native.confirm(sequence)
         if (!generation) throw new Error('stale_session')
         await send(native.status('pairing_confirmed', generation), captured)
         confirmed = true

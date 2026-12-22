@@ -56,3 +56,19 @@ void xs_pcm_page_close(xsMachine *the)
   xsmcSetHostData(xsThis, NULL);
   xs_pcm_page_destructor(data);
 }
+
+// Same mean absolute amplitude as voice/levels.ts, including unaligned views.
+void xs_stopwatch_pcm_level(xsMachine *the)
+{
+  void *data;
+  xsUnsignedValue size;
+  xsmcGetBufferReadable(xsArg(0), &data, &size);
+  const uint8_t *pcm = data;
+  const unsigned frames = size / 2;
+  uint64_t sum = 0;
+  for (unsigned i = 0; i < frames; ++i, pcm += 2) {
+    int sample = (int16_t)(pcm[0] | (pcm[1] << 8));
+    sum += sample < 0 ? -sample : sample;
+  }
+  xsmcSetNumber(xsResult, frames ? (double)sum / (frames * 32768.0) : 0);
+}

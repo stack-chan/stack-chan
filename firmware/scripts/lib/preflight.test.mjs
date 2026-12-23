@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { parsePushUpdates, planChecks, pushPaths } from '../preflight.mjs'
+import { parsePushUpdates, planChecks, pushPaths, spawnArgs } from '../preflight.mjs'
 
 const names = (paths, options) => planChecks(paths, options).map(({ name }) => name)
 const local = 'a'.repeat(40)
@@ -89,4 +89,18 @@ test('gallery staging follows fresh editor tools, WASM and web build in full and
       previous = index
     }
   }
+})
+
+test('direct Windows npm tools use the bundled CLI and preserve argument boundaries', () => {
+  const node = 'C:\\Program Files\\nodejs\\node.exe'
+  const args = ['run', 'a & b', '', '--', 'x y']
+  for (const tool of ['npm', 'npx']) {
+    assert.deepEqual(spawnArgs([tool, ...args], 'win32', node), [
+      node,
+      `C:\\Program Files\\nodejs\\node_modules\\npm\\bin\\${tool}-cli.js`,
+      ...args,
+    ])
+    assert.deepEqual(spawnArgs([tool, ...args], 'linux', '/usr/bin/node'), [tool, ...args])
+  }
+  assert.deepEqual(spawnArgs(['bash', '-c', 'exec "$@"'], 'win32', node), ['bash', '-c', 'exec "$@"'])
 })

@@ -22,28 +22,49 @@ let status = 0
 let turn = 1
 let retryAt = 0
 let retries = 0
+let pendingEnd, endBody
+let requested = false
+let mediaStream = 1
+let endStream = 3
+
+function admit() {
+  if (audio.stopped()) return finish()
+  const body = core.begin(id, deviceId)
+  phase = 'media'
+  requested = true
+  transport.voiceRequest(mediaStream, id, body)
+}
 
 function finish() {
   if (phase === 'closed') return
   phase = 'closed'
   if (timer !== undefined) Timer.clear(timer)
   try {
-    transport?.close()
+    if (requested && !confirmed && !(status >= 400 && status < 500)) {
+      // The server may have accepted the request even if the socket died
+      // before READY. Keep only its bounded end-call body in the controller.
+      self.postMessage({ pendingEnd: endBody ?? core.endBody() })
+    }
   } finally {
-    core?.close()
-    account?.close()
-    self.postMessage(confirmed ? 'confirmed' : 'unknown')
+    try {
+      transport?.close()
+    } finally {
+      core?.close()
+      account?.close()
+      self.postMessage(confirmed ? 'confirmed' : 'unknown')
+    }
   }
 }
 
 function actions(bits) {
-  if (bits & RESET_MEDIA) transport.resetStream(1)
-  if (bits & RESET_END) transport.resetStream(3)
+  if (bits & RESET_MEDIA) transport.resetStream(mediaStream)
+  if (bits & RESET_END) transport.resetStream(endStream)
   if (bits & END_CALL) {
     phase = 'ending'
-    transport.endCall(3, core.endBody())
+    endBody = core.endBody()
+    transport.endCall(endStream, endBody)
   }
-  if (bits & HALF_CLOSE) transport.bodyChunk(1, new ArrayBuffer(0), true)
+  if (bits & HALF_CLOSE) transport.bodyChunk(mediaStream, new ArrayBuffer(0), true)
   if (bits & FLUSH) audio.flush(Math.abs(turn))
   if (bits & READY) self.postMessage('call_ready')
   if (bits & ENDED) finish()
@@ -68,23 +89,41 @@ function packet(data) {
   if (phase === 'handshake') {
     transport.handshake(data)
     if (audio.stopped()) return finish()
-    phase = 'media'
-    transport.voiceRequest(1, id, core.begin(id, deviceId))
+    if (!pendingEnd) return admit()
+    phase = 'recovering'
+    deadline = Date.now() + 3000
+    transport.endCall(1, pendingEnd)
     return
   }
   const frame = transport.receiveVoice(data, core)
   if (typeof frame === 'number') {
     if (frame) actions(frame)
-  } else if (frame?.stream === 3) {
+  } else if (
+    frame &&
+    (phase === 'recovering' ? frame.stream === 1 : phase === 'ending' && frame.stream === endStream)
+  ) {
     if (frame.kind === 2) status = frame.status
     if (answer.length + frame.body.byteLength > 4096) return finish()
     answer += new TextDecoder().decode(frame.body)
     if (frame.end || frame.kind === 4) {
+      let accepted = false
       if (frame.kind !== 4 && status >= 200 && status < 300) {
         const result = JSON.parse(answer)
-        confirmed =
+        accepted =
           (result.ok === true || result.result?.ok === true) && result.ok !== false && result.result?.ok !== false
       }
+      if (phase === 'recovering') {
+        // A 4xx is final for that ID according to the SDK, but not confirmation.
+        if (!accepted && !(status >= 400 && status < 500)) return finish()
+        self.postMessage({ pendingEnd: undefined })
+        pendingEnd = undefined
+        status = 0
+        answer = ''
+        mediaStream = 3
+        endStream = 5
+        return admit()
+      }
+      confirmed = accepted
       actions(core.ack())
     }
   }
@@ -111,7 +150,7 @@ function pump() {
       packet(data)
       if (phase === 'closed' || phase === 'retry') return
     }
-    if (phase === 'connecting' || phase === 'handshake') {
+    if (phase === 'connecting' || phase === 'handshake' || phase === 'recovering') {
       if (Date.now() > deadline) finish()
       return
     }
@@ -143,6 +182,7 @@ self.onmessage = async (message) => {
     if (audio.stopped()) return finish()
     id = message.id
     deviceId = message.deviceId
+    pendingEnd = message.pendingEnd
     core = new MusePttCore()
     phase = 'connecting'
     deadline = Date.now() + 20000

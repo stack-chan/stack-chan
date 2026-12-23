@@ -19,6 +19,7 @@ export function createMuseConversationControl({ realtime = false, microphone, sp
   let pairing
   let closing
   let shutdown
+  const recovery = {}
   let state = { phase: 'idle' }
 
   function update(phase, extra) {
@@ -75,7 +76,7 @@ export function createMuseConversationControl({ realtime = false, microphone, sp
     active = session
     update('connecting')
     try {
-      const account = realtime ? createLiveAccount() : AccountSession.restore()
+      const account = realtime ? createLiveAccount(recovery) : AccountSession.restore()
       session.account = account
       const result = await account.connectApproved(account.generation)
       if (active !== session) return false
@@ -92,12 +93,16 @@ export function createMuseConversationControl({ realtime = false, microphone, sp
         mediaBudget: realtime ? { maxBufferedBytes: 49152, maxBufferedMs: 1000 } : undefined,
         onEvent(event) {
           if (active !== session) return
-          if (!realtime && event.type === 'turn.started') update('thinking')
-          else if (event.type === 'output.level' && event.value > 0 && state.phase === 'thinking') {
+          if (event.type === 'turn.started') {
+            if (realtime) session.turnId = event.turnId
+            if (!realtime || state.phase === 'ready') update('thinking')
+          } else if (event.type === 'output.level' && event.value > 0 && state.phase === 'thinking') {
             diagnostic('first_pcm_level')
             update('speaking')
           } else if (
-            (event.type === 'turn.ended' && (!realtime || event.status !== 'interrupted')) ||
+            (event.type === 'turn.ended' &&
+              (!realtime ||
+                (event.status !== 'interrupted' && state.phase !== 'listening' && event.turnId === session.turnId))) ||
             (event.type === 'input.transcript' && event.value.final && !event.value.text.trim())
           )
             update('ready')
@@ -153,13 +158,20 @@ export function createMuseConversationControl({ realtime = false, microphone, sp
       const session = active
       const interrupt = realtime && pressed && (state.phase === 'speaking' || state.phase === 'thinking')
       if (!session?.pipeline || (!interrupt && state.phase !== (pressed ? 'ready' : 'listening'))) return false
+      // An old drain can complete before the pipeline applies this press.
+      if (realtime && pressed) session.turnId = undefined
       update(pressed ? 'listening' : 'thinking')
       diagnostic(pressed ? 'pressed' : 'released')
       try {
         await session.pipeline.setMicrophoneMuted(!pressed)
         return active === session
       } catch {
-        if (active === session) update('ready')
+        if (active === session) {
+          if (realtime) {
+            session.error = 'microphone_failed'
+            await end()
+          } else update('ready')
+        }
         return false
       }
     },
@@ -239,6 +251,7 @@ export function createMuseConversationControl({ realtime = false, microphone, sp
           return false
         }
         if (setup.account.commitApproved(setup.generation)?.saved !== true) throw new Error('Muse account not saved')
+        recovery.pendingEnd = undefined
         setup.saved = true
       } catch {
         await setup.controller.reportProgress('error_storage')

@@ -8,7 +8,7 @@ import Worker from 'worker'
 
 const format = mono(16000)
 
-export function createLiveAccount() {
+export function createLiveAccount(recovery = {}) {
   const worker = new Worker('museVoice', {
     static: 512 * 1024,
     chunk: { initial: 64 * 1024, incremental: 8192 },
@@ -31,6 +31,10 @@ export function createLiveAccount() {
   })
   worker.onmessage = (state) => {
     if (closed) return
+    if (typeof state === 'object') {
+      recovery.pendingEnd = state.pendingEnd
+      return
+    }
     if (state === 'prepared') return prepared({ prepared: true })
     if (state !== 'confirmed' && state !== 'unknown') return notify?.(state)
     closed = true
@@ -45,7 +49,7 @@ export function createLiveAccount() {
     },
     start(message, diagnostic) {
       notify = diagnostic
-      worker.postMessage(message)
+      worker.postMessage({ ...message, pendingEnd: recovery.pendingEnd })
       return done
     },
     close() {
@@ -65,37 +69,56 @@ export function createMuseLive(account, deviceId, diagnostic, onFinish) {
       const audio = voiceBuffers()
       let press = callbacks.press
       let held = true
-      let source, writing, timer
+      let source, writing, timer, playing
       let local = false
       let tail = 0
+      let completed = false
       let buffer = new Uint8Array(4092)
 
       function discard() {
         source?.end()
         if (writing) buffer = new Uint8Array(4092)
-        source = writing = undefined
+        source = writing = playing = undefined
         tail = 0
       }
       function supply(remaining) {
-        if (held || local || writing) return
+        if (held || local) return
+        // A blocked write may need the fence itself to release DMA credit.
         if (audio.takeFlush() === press) {
           discard()
-          void callbacks.flush(press).catch(callbacks.ended)
+          const fence = callbacks.flush(press)
+          writing = fence
+          void fence.then(() => {
+            if (writing === fence) writing = undefined
+          }, callbacks.ended)
           return
         }
+        if (writing) return
         const size = audio.read(press, buffer)
         if (size === null) tail = Date.now() + 300
         if (!size) {
           if (tail && Date.now() >= tail) {
-            if (!source) callbacks.empty(press)
-            discard()
+            tail = 0
+            if (!source) {
+              if (!completed) callbacks.empty(press)
+            } else {
+              // Leave late PCM in the shared ring until the driver has drained.
+              source.end()
+              source = undefined
+              const drain = playing
+              writing = drain
+              void drain.then(() => {
+                if (writing === drain) writing = undefined
+              }, callbacks.ended)
+            }
+            completed = true
           }
           return
         }
-        if (tail) tail = Date.now() + 300
+        if (tail || completed) tail = Date.now() + 300
         if (!source) {
           source = createPcmSource(format)
-          void callbacks.reply(press, source.output)
+          playing = callbacks.reply(press, source.output, completed)
         }
         const current = source
         const bytes = size === buffer.length ? buffer : buffer.subarray(0, size)
@@ -126,6 +149,7 @@ export function createMuseLive(account, deviceId, diagnostic, onFinish) {
           held = value
           press = next
           if (held) {
+            completed = false
             discard()
             audio.discard()
           }

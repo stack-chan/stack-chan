@@ -43,6 +43,7 @@ export function musePttConversation(startPtt, onRemoteEnd = () => {}) {
       let turnId
       let held = false
       let press = 0
+      let continuation = 0
       let generation = 0
       let failed = false
       const inactive = () => failed || closing || signal.aborted
@@ -66,8 +67,13 @@ export function musePttConversation(startPtt, onRemoteEnd = () => {}) {
         if (interrupted) onEvent({ type: 'turn.ended', turnId: interrupted, status: 'interrupted' })
         return { playback: receipts, remote: 'unknown', history: 'conservative' }
       }
-      async function reply(origin, source) {
-        if (inactive() || held || origin !== press || !turnId || playback) return
+      async function reply(origin, source, late = false) {
+        if (inactive() || held || origin !== press || playback) return
+        if (!turnId) {
+          if (!late) return
+          turnId = `${call.id}/${press}/${++continuation}`
+          onEvent({ type: 'turn.started', turnId })
+        }
         const id = turnId
         const epoch = generation
         try {

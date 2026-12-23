@@ -28,6 +28,7 @@ typedef struct {
 typedef struct {
   xsMachine *the;
   QueueHandle_t voiceQueue;
+  int mediaStream;
   xsSlot object;
   esp_websocket_client_handle_t ws;
   MuseNoise *noise;
@@ -268,7 +269,7 @@ static void flush(xsMachine *the, MuseRecord *r) {
 // The append line lives in the call's native buffer through this synchronous send.
 void muse_transport_send_voice(xsMachine *the, xsSlot slot, const char *line, size_t size) {
   MuseRecord *r = getTransport(the, slot);
-  if (muse_noise_body_chunk(r->noise, 1, (const uint8_t *)line, size, 0))
+  if (muse_noise_body_chunk(r->noise, r->mediaStream, (const uint8_t *)line, size, 0))
     xsUnknownError("Muse voice chunk failed");
   flush(the, r);
 }
@@ -326,7 +327,7 @@ void xs_muse_receive(xsMachine *the) {
   if (!result) return;
   // Consume the borrowed media body before the next Noise operation. Chat
   // and the separate end-call stream still return owned frame objects.
-  if (xsmcArgc == 2 && frame.stream == 1) {
+  if (xsmcArgc == 2 && frame.stream == r->mediaStream) {
     muse_ptt_receive(the, xsArg(1), frame.kind == 2 ? frame.status : 0,
                      frame.body, frame.size, frame.end, frame.kind == 4);
     return;
@@ -344,7 +345,8 @@ void xs_muse_voice_request(xsMachine *the) {
   MuseRecord *r = get(the); void *data; xsUnsignedValue size; char id[40];
   xsmcToStringBuffer(xsArg(1), id, sizeof(id));
   xsmcGetBufferReadable(xsArg(2), &data, &size);
-  if (muse_noise_voice_request(r->noise, xsmcToInteger(xsArg(0)), id, data, size)) xsUnknownError("Muse voice request failed");
+  r->mediaStream = xsmcToInteger(xsArg(0));
+  if (muse_noise_voice_request(r->noise, r->mediaStream, id, data, size)) xsUnknownError("Muse voice request failed");
   flush(the, r);
 }
 void xs_muse_end_call(xsMachine *the) {

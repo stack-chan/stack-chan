@@ -109,6 +109,7 @@ function setup(realtime = false) {
         },
         async setMicrophoneMuted(muted) {
           gates.push(muted)
+          if (fixture.failMute === muted) throw new Error('audio unavailable')
         },
         async close() {
           closed.push('pipeline')
@@ -367,6 +368,39 @@ test('a disconnect during failure reporting releases BLE before save returns', a
     assert.equal(f.fixture.commits, 0)
     await f.control.close()
   }
+})
+
+for (const muted of [false, true]) {
+  test(`live Muse ends the call on microphone ${muted ? 'stop' : 'start'} failure and can redial`, async () => {
+    const f = setup(true)
+    f.resolve()
+    assert.equal(await f.control.start(), true)
+    if (muted) await f.control.setTalking(true)
+    f.fixture.failMute = muted
+    assert.equal(await f.control.setTalking(!muted), false)
+    assert.deepEqual(f.closed, ['pipeline', 'account'])
+    assert.equal(f.control.snapshot().phase, 'failed')
+    f.fixture.failMute = undefined
+    assert.equal(await f.control.start(), true)
+    assert.equal(await f.control.setTalking(true), true)
+    await f.control.end()
+  })
+}
+
+test('late playback completion cannot swallow the release of a new press', async () => {
+  const f = setup(true)
+  f.resolve()
+  await f.control.start()
+  await f.control.setTalking(true)
+  f.emit({ type: 'turn.started', turnId: 'one' })
+  await f.control.setTalking(false)
+  const next = f.control.setTalking(true)
+  f.emit({ type: 'turn.ended', turnId: 'one', status: 'completed' })
+  assert.equal(f.control.snapshot().phase, 'listening')
+  await next
+  assert.equal(await f.control.setTalking(false), true)
+  assert.deepEqual(f.gates, [false, true, false, true])
+  await f.control.end()
 })
 
 test('live Muse allows a press while speaking without a Gemini key or a second session', async () => {

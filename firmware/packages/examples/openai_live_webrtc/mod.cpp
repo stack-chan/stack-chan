@@ -24,8 +24,8 @@ constexpr Text messages[]{"OpenAI 会話を終了しました",
                           "会話を終了中",
                           "API キーを設定してください",
                           "会話エラー。もう一度開始してください"};
-constexpr sc_live_options options{"gpt-live-1.2", "gpt-6-luna", "harema", "日本語で短く自然に会話してください。",
-                                  10};
+constexpr sc_live_options options{"gpt-live-1.2", "gpt-6-luna", "harema",
+                                  "日本語で短く自然に会話してください。", 10};
 sc_live_status previous{};
 #ifdef STACKCHAN_LIVE_DECISIONS
 live::DecisionMode reactions;

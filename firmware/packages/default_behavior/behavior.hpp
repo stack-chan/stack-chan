@@ -266,7 +266,6 @@ void drawStartup(void*, MainScreenHandle view) {
         return;
     auto result = screen == Screen::failure   ? startup.failure(view, failedNetwork)
                   : screen == Screen::network ? startup.network(view, bootReport)
-                  : screen == Screen::splash  ? startup.splash(view)
                                               : startup.manager(view);
     if (result.isOk())
         return;
@@ -276,7 +275,7 @@ void drawStartup(void*, MainScreenHandle view) {
     } else if (screen == Screen::mods && startup.page == StartupMenu::Page::list) {
         startup.reset(StartupMenu::Page::cardError);
         managerPage();
-    } else if (screen == Screen::network || screen == Screen::splash)
+    } else if (screen == Screen::network)
         checkStartup(result);
     else
         view.close();
@@ -311,7 +310,8 @@ Status show(Screen next, Text text) {
     if (next == Screen::splash || next == Screen::mods || next == Screen::network ||
         next == Screen::failure) {
         hooks.onTap = startupTap;
-        hooks.onTimeout = drawStartup;
+        if (next != Screen::splash)
+            hooks.onTimeout = drawStartup;
         if (next == Screen::mods || next == Screen::network)
             hooks.onPixelScroll = [](void*, MainScreenHandle view, int pixels) {
                 if (view.session != mounted.session)
@@ -451,7 +451,7 @@ Status splash() {
     startup.reset(StartupMenu::Page::splash);
     auto result = show(Screen::splash, {});
     if (result.isOk())
-        result = mounted.schedule(1);
+        result = startup.splash(mounted);
     return result.isErr() ? result : schedule(3000);
 }
 Status managerPage() {
@@ -887,7 +887,7 @@ Status tick(StackchanContext& ctx) {
             servingPreferences = preferenceBle::open().isOk();
     } else if (restoreSplash) {
         restoreSplash = false;
-        return splash();
+        return checkStartup(splash());
     }
     if (!booted) {
         if (screen != Screen::settings && screen != Screen::languages && screen != Screen::volume &&

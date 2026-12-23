@@ -66,8 +66,8 @@ struct Host {
             sc_live_options o{};
             assert(sizeof(o) == size);
             memcpy(&o, data, size);
-            assert(!strcmp(o.model, "gpt-live-1") && !strcmp(o.backend_model, "gpt-6-luna") &&
-                   !strcmp(o.voice, "marin") && o.volume_percent == 10);
+            assert(!strcmp(o.model, "gpt-live-1.2") && !strcmp(o.backend_model, "gpt-6-luna") &&
+                   !strcmp(o.voice, "harema") && o.volume_percent == 10);
             ++h.opens;
             h.acquired = true;
             h.state.state = SC_LIVE_CONNECTING;

@@ -45,9 +45,9 @@ $ npm run setup -- --device=esp32
 
 内部で[`xs-dev`](https://github.com/HipsterBrown/xs-dev)を使ってModdableSDKやESP-IDFのセットアップを自動化しています。
 
-### デバッグビルド用にModdableリンカーを再ビルドする
+### ホストのビルド用にModdableリンカーを再ビルドする
 
-ｽﾀｯｸﾁｬﾝのデバッグビルドでは、Moddable SDK 10.5.0のリンカーのキー上限を超えることがあります。
+CoreS3の標準ビルドとデバッグビルドでは、Moddable SDK 10.5.0のリンカーの上限（8,192キー）を超えることがあります。
 SDK 10.5.0をセットアップして環境変数を読み込んだ後、`firmware`で `npm run setup:xsl` を実行してください。
 `MODDABLE` が指すSDKに同梱パッチを適用し、`xsl` を再ビルドします。同じコマンドは再実行できます。
 上流のリンカーも使う場合は、別のSDKチェックアウトを用意してください。

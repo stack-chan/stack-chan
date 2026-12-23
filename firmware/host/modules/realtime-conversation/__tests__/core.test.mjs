@@ -152,8 +152,8 @@ await test('Live session JSON and no session.start on WebRTC', async () => {
   const request = h.requests[0]
   equal(request.url, 'https://api.openai.com/v1/live/sessions')
   const body = JSON.parse(request.init.body)
-  equal(body.session.model, 'gpt-live-1')
-  equal(body.session.audio.output.voice, 'marin')
+  equal(body.session.model, 'gpt-live-1.2')
+  equal(body.session.audio.output.voice, 'harema')
   equal(body.session.delegation.responses.tools, [{ type: 'web_search' }])
   equal(body.transport.type, 'webrtc')
   equal(h.sent, [])

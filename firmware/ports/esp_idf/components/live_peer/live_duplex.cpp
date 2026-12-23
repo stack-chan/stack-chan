@@ -84,8 +84,7 @@ struct Duplex::Device {
             const uint8_t volume[] = {uint8_t(steps << 4), 0x64};
             uint8_t actual[2]{};
             if (!M5.In_I2C.writeRegister(0x36, 0x0c, volume, 2, 400000) ||
-                !M5.In_I2C.readRegister(0x36, 0x0c, actual, 2, 400000) ||
-                actual[0] != volume[0])
+                !M5.In_I2C.readRegister(0x36, 0x0c, actual, 2, 400000) || actual[0] != volume[0])
                 return false;
         }
         gain = voice::coreS3DirectPcmGain(drive);
@@ -207,10 +206,12 @@ struct Duplex::Device {
             if (captureBytes && xStreamBufferSpacesAvailable(input) >= captureBytes)
                 xStreamBufferSend(input, mic, captureBytes, 0);
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
-            else if (captureBytes) ++dropped;
+            else if (captureBytes)
+                ++dropped;
             gated += gate;
             if (++frames == 500) {
-                ESP_LOGI("duplex-stat", "gaps=%u drops=%u gated=%u muted=%u", gaps, dropped, gated, unsigned(ampMuted));
+                ESP_LOGI("duplex-stat", "gaps=%u drops=%u gated=%u muted=%u", gaps, dropped, gated,
+                         unsigned(ampMuted));
                 frames = gaps = dropped = gated = 0;
             }
 #endif

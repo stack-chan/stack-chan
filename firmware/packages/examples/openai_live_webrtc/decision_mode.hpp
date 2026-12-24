@@ -15,7 +15,7 @@ class DecisionMode {
     Reactions history_;
     sc_live_event event_{};
     sc_pose previous_{};
-    enum Cue { Start = 1, Return, Release, Finish };
+    enum Cue : uint8_t { Start = 1, Return, Release, Finish };
     Reaction pending_{};
     uint64_t nextNeck_{}, nextHands_{};
     bool running_{}, moved_{}, returning_{}, changedFace_{}, hand_{}, prop_{};

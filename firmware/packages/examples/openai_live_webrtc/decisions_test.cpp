@@ -139,7 +139,7 @@ int main(int argc, char** argv) {
     std::string id;
     for (int i = 0; i < 256; ++i)
         id += "声";
-    auto requestNod = [&](std::string gesture = "nod", std::string hands = "none") {
+    auto requestNod = [&](const std::string& gesture = "nod", const std::string& hands = "none") {
         host.inject(
             std::string(R"({"type":"session.input_transcript.delta","delta":"not selected","event_id":")") +
             id + R"(","end_ms":1})");

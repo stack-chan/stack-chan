@@ -25,6 +25,21 @@ template <class T> static void release(T*& value) {
     value = nullptr;
 }
 
+int reactionScene(std::string_view hand, std::string_view prop) {
+    if (!hand.empty() && !prop.empty()) return -1;
+    if (prop.empty()) {
+        if (hand == "clap") return ui::Clap;
+        if (hand == "thinking") return ui::Think;
+        if (hand == "rock-paper-scissors") return ui::Janken;
+        return -1;
+    }
+    if (prop == "read-book") return ui::Book;
+    if (prop == "play-guitar") return ui::Guitar;
+    if (prop == "drink-mug") return ui::Mug;
+    if (prop == "take-photo") return ui::Camera;
+    return -1;
+}
+
 struct Layers {
     uint8_t arena[460800];
     face::Graphics3D graphics;
@@ -37,6 +52,7 @@ struct Renderer::Frame {
     hands::Motion hands;
     ui::MenuState state;
     uint32_t revision = UINT32_MAX;
+    int reaction = -1;
     hands::HandTile<2> tile;
     bool previousMono = false;
 
@@ -50,12 +66,14 @@ struct Renderer::Frame {
 
     bool render(const Input& in, Touch touch) {
         const bool revisionChanged = revision != in.revision;
-        if (revisionChanged) {
+        if (revisionChanged || reaction != in.reaction) {
             revision = in.revision;
-            state.cycling = in.scene == ui::Reset;
-            state.gesture = state.cycling ? ui::Frown : ui::Gesture(in.scene);
+            reaction = in.reaction;
+            const int selected = reaction < 0 ? in.scene : reaction;
+            state.cycling = selected == ui::Reset;
+            state.gesture = state.cycling ? ui::Frown : ui::Gesture(selected);
             state.gestureStart = in.now;
-            state.controls = {};
+            if (revisionChanged) state.controls = {};
             state.controls.manual = state.gesture != ui::Demo;
             hands = hands::Motion{};
         }
@@ -89,7 +107,7 @@ struct Renderer::Frame {
             pose.left *= .5f;
             pose.right *= .5f;
         }
-        state.applyExpression(pose, in.now - state.gestureStart);
+        if (reaction < 0) state.applyExpression(pose, in.now - state.gestureStart);
         if (in.speaking || in.mouth > 0)
             pose.mouth = in.mouth;
         const bool square = state.gesture != ui::None;

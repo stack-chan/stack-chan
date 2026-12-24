@@ -6,6 +6,7 @@
 #include "stackchan_mod_http.hpp"
 #include "stackchan_mod_server.hpp"
 #include "stackchan_mp3.hpp"
+#include "mod_scene.hpp"
 #include <chrono>
 #include <memory>
 
@@ -77,6 +78,7 @@ class InstalledMod {
     ModHttpStream http_;
     ModHttpStream secondaryHttp_;
     ModServer server_;
+    stackchan::scene_host::ModScene scene_;
     std::unique_ptr<int16_t[]> pcmScratch_;
     size_t pcmCapacity_{};
     KoeSynth koe_;

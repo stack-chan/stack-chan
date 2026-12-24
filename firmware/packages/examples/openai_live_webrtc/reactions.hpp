@@ -12,10 +12,12 @@ constexpr sc_live_field paths[]{{"type"},
                                 {"delegation_id"},
                                 {"event.type"},
                                 {"event.decision.answers", "type", "choice", "name", "expression", "choice"},
-                                {"event.decision.answers", "type", "choice", "name", "gesture", "choice"}};
+                                {"event.decision.answers", "type", "choice", "name", "gesture", "choice"},
+                                {"event.decision.answers", "type", "choice", "name", "hands", "choice"}};
 struct Reaction {
     bool changeExpression{}, nod{};
     Emotion emotion{};
+    Text hand{}, prop{};
 };
 class Reactions {
     struct Key {
@@ -133,7 +135,16 @@ class Reactions {
         result.changeExpression = expression(text(e, 8), result.emotion);
         const auto gesture = text(e, 9);
         result.nod = gesture.equals("nod");
-        if (!result.changeExpression && !result.nod && !gesture.equals("none"))
+        const auto hands = text(e, 10);
+        if (hands.equals("clap")) result.hand = "clap";
+        else if (hands.equals("think")) result.hand = "thinking";
+        else if (hands.equals("janken")) result.hand = "rock-paper-scissors";
+        else if (hands.equals("book")) result.prop = "read-book";
+        else if (hands.equals("guitar")) result.prop = "play-guitar";
+        else if (hands.equals("mug")) result.prop = "drink-mug";
+        else if (hands.equals("camera")) result.prop = "take-photo";
+        if (!result.changeExpression && !result.nod && !result.hand.size &&
+            !result.prop.size && !gesture.equals("none"))
             return {};
         d.lastEnd = fragment->end;
         d.lastSequence = fragment->sequence;

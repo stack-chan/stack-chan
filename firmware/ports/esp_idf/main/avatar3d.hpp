@@ -1,7 +1,9 @@
 #pragma once
 #include "stackchan/expression.hpp"
+#include <string_view>
 
 namespace stackchan::avatar3d {
+int reactionScene(std::string_view hand, std::string_view prop);
 struct Input {
     int scene;
     uint32_t revision;
@@ -12,6 +14,7 @@ struct Input {
     expression::FaceMotion motion;
     expression::Palette palette;
     bool turn = false;
+    int reaction = -1;
 };
 struct Touch {
     int count, x, y, x2, y2;

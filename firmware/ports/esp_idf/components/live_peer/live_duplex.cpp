@@ -72,11 +72,18 @@ struct Duplex::Device {
             ++steps;
         }
         if (steps) {
-            const uint8_t volume[] = {uint8_t(steps << 4), 0x64};
+            // AW88298 VOL uses 6 dB coarse and 0.5 dB fine attenuation.
+            // Match Moddable CoreS3's -3 dB at the Live MOD default.
+            const uint8_t attenuation = requested == 10 ? 0x06 : uint8_t(steps << 4);
+            const uint8_t volume[] = {attenuation, 0x64};
             uint8_t actual[2]{};
             if (!M5.In_I2C.writeRegister(0x36, 0x0c, volume, 2, 400000) ||
-                !M5.In_I2C.readRegister(0x36, 0x0c, actual, 2, 400000) || actual[0] != volume[0])
+                !M5.In_I2C.readRegister(0x36, 0x0c, actual, 2, 400000) || actual[0] != volume[0] ||
+                actual[1] != volume[1])
                 return false;
+#if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
+            ESP_LOGI("live-amp", "AW88298 0x0c=%02x%02x", actual[0], actual[1]);
+#endif
         }
         gain = voice::coreS3DirectPcmGain(drive);
         setupStage = 4;

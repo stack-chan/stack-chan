@@ -129,6 +129,9 @@ test('standalone hardware test CLI addition runs fast and targeted regression ch
     assert.ok(names([...hardwarePaths, path], hardwareOptions).includes('release'))
   }
   assert.ok(names(hardwarePaths, { ...hardwareOptions, full: true }).includes('release'))
+  assert.ok(names([], { ...hardwareOptions, full: true }).includes('hardwareTest'))
+  assert.ok(names(['firmware/host/runtime-context.ts'], hardwareOptions).includes('hardwareTest'))
+  assert.ok(!names([], { full: true }).includes('hardwareTest'))
 })
 
 test('package exception allows only the exact standalone hardware script and unit-test registration', () => {
@@ -199,14 +202,51 @@ test('verified PR target excludes target-parent changes but retains old PR chang
     }
     return run(...args)
   }
+  const successfulRun = (repo, workflow, branch, sha) => {
+    assert.equal(repo, 'stack-chan/stack-chan')
+    assert.ok(['build.yml', 'bundle.yml'].includes(workflow))
+    const names =
+      workflow === 'build.yml'
+        ? [
+            'changes',
+            'test-fast',
+            'biome',
+            'test-moddable (0)',
+            'test-moddable (1)',
+            'test-smoke',
+            'web-visual',
+            'test',
+          ]
+        : [
+            'Bundle web artifacts',
+            'Release build (m5stack)',
+            'Release build (m5stack_core2)',
+            'Release build (m5stack_cores3)',
+            'Release build (m5stackchan_cores3)',
+            'Release build (m5stack_stopwatch)',
+            'Release build (stackchan_rt)',
+            'Release build (takao_core2_sg90)',
+            'build',
+          ]
+    return {
+      repository: { full_name: repo },
+      head_branch: branch,
+      head_sha: sha,
+      event: 'push',
+      status: 'completed',
+      conclusion: 'success',
+      jobs: names.map((name) => ({ name, head_sha: sha, status: 'completed', conclusion: 'success' })),
+    }
+  }
+  const verify = (update, url, run, getPrs, getRun = successfulRun) => verifiedPrScope(update, url, run, getPrs, getRun)
   const resolve = (ref) =>
-    verifiedPrScope(ref, url, remoteRun, (repo, branch) => {
+    verify(ref, url, remoteRun, (repo, branch) => {
       assert.equal(repo, 'stack-chan/stack-chan')
       assert.equal(branch, 'topic')
       return [candidate]
     })
   assert.deepEqual(
-    verifiedPrScope(update, url, remoteRun, () => [
+    verify(update, url, remoteRun, () => [
       {
         ...candidate,
         base: { ...candidate.base, sha: base },
@@ -237,18 +277,19 @@ test('verified PR target excludes target-parent changes but retains old PR chang
     [{ ...candidate, head: { ...candidate.head, repo: { full_name: 'other/repo' } } }],
     [{ ...candidate, base: { ...candidate.base, repo: { full_name: 'other/repo' } } }],
     [{ ...candidate, base: { ...candidate.base, sha: oldHead } }],
+    [{ ...candidate, base: { ...candidate.base, ref: 'integration' } }],
   ]
   for (const prs of rejected)
     assert.equal(
-      verifiedPrScope(update, url, remoteRun, () => prs),
+      verify(update, url, remoteRun, () => prs),
       null,
     )
   assert.equal(
-    verifiedPrScope(update, 'https://example.invalid/stack-chan/stack-chan', remoteRun, () => [candidate]),
+    verify(update, 'https://example.invalid/stack-chan/stack-chan', remoteRun, () => [candidate]),
     null,
   )
   assert.equal(
-    verifiedPrScope(
+    verify(
       update,
       url,
       (...args) => (args[0] === 'ls-remote' ? `${base}\trefs/heads/develop` : run(...args)),
@@ -257,8 +298,70 @@ test('verified PR target excludes target-parent changes but retains old PR chang
     null,
   )
   assert.equal(
-    verifiedPrScope({ ...update, local: target }, url, remoteRun, () => [candidate]),
+    verify({ ...update, local: target }, url, remoteRun, () => [candidate]),
     null,
   )
   assert.deepEqual(pushPaths([update], remoteRun, { resolvePrScope: () => null }), original)
+  for (const invalid of [
+    null,
+    { conclusion: 'failure' },
+    { status: 'in_progress' },
+    { head_sha: base },
+    { head_branch: 'main' },
+    { event: 'pull_request' },
+    { repository: { full_name: 'other/repo' } },
+  ]) {
+    assert.equal(
+      verify(
+        update,
+        url,
+        remoteRun,
+        () => [candidate],
+        (...args) => (invalid === null ? null : { ...successfulRun(...args), ...invalid }),
+      ),
+      null,
+    )
+  }
+  assert.equal(
+    verify(
+      update,
+      url,
+      remoteRun,
+      () => [candidate],
+      (...args) => (args[1] === 'bundle.yml' ? null : successfulRun(...args)),
+    ),
+    null,
+  )
+  assert.equal(
+    verify(
+      update,
+      url,
+      remoteRun,
+      () => [candidate],
+      () => {
+        throw new Error('network unavailable')
+      },
+    ),
+    null,
+  )
+  for (const mutate of [
+    (jobs) => jobs.slice(1),
+    (jobs) => jobs.map((job) => ({ ...job, conclusion: 'skipped' })),
+    (jobs) => jobs.map((job) => ({ ...job, head_sha: base })),
+    (jobs) => [...jobs, jobs[0]],
+  ]) {
+    assert.equal(
+      verify(
+        update,
+        url,
+        remoteRun,
+        () => [candidate],
+        (...args) => {
+          const run = successfulRun(...args)
+          return { ...run, jobs: mutate(run.jobs) }
+        },
+      ),
+      null,
+    )
+  }
 })

@@ -19,8 +19,13 @@ preflight may instead include both the old PR’s changes and the updated PR’s
 changes, excluding only changes already on the target. It verifies the open PR’s
 head with the push’s old OID and the target’s advertised OID, and checks that
 both are ancestors of the local head. The current target must also contain the
-PR’s recorded base SHA (which GitHub may lag). If GitHub CLI or any evidence is unavailable, it uses the original remote-to-local
-diff. No target branch is guessed; forks, new branches and unverifiable ancestry
+PR’s recorded base SHA (which GitHub may lag). Only `develop` and `main` are
+eligible: both the Build and Bundle hosted workflows must have succeeded for
+the exact target SHA (push runs), including successful firmware/XS, smoke, web
+and release jobs, not merely a green workflow with skipped jobs. The hook
+rechecks this evidence after local
+checks and rejects a stale selection. If GitHub CLI or any evidence is
+unavailable, it uses the original remote-to-local diff. No target branch is guessed; forks, new branches and unverifiable ancestry
 retain the previous conservative behavior.
 Branch deletions and tag pushes do not run this hook. GitHub CI remains required.
 

@@ -10,7 +10,6 @@
 #include "liveAudio.h"
 #include "driver/i2s_std.h"
 #include "esp_heap_caps.h"
-#include "esp_ae_rate_cvt.h"
 #include "audio_render.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -79,28 +78,30 @@ extern int stackchanInstallOpusPolicy(void);
 /* The board codec is configured before capture. This module owns BOTH I2S
  * directions for the entire session; do not open device.audio at the same time.
  * Three 10 ms DMA buffers separate a submitted sample from the capture clock.
- * AEC receives the software-volume-adjusted samples, including silence. */
-#define BLOCK 480
-#define STOP_CUE_FRAMES (265 * 48)
-/* 48 kHz, 990 Hz for 90 ms, 25 ms gap, then 660 Hz for 150 ms.
+ * The reference meter receives the software-volume-adjusted samples, including silence. */
+#define PCM_RATE 16000
+#define SAMPLES_PER_MS (PCM_RATE / 1000)
+#define BLOCK (10 * SAMPLES_PER_MS)
+#define STOP_CUE_FRAMES (265 * SAMPLES_PER_MS)
+/* 16 kHz, 990 Hz for 90 ms, 25 ms gap, then 660 Hz for 150 ms.
  * Short attack/release ramps avoid clicks at the note boundaries. */
 static int stopCueSample(unsigned frame)
 {
-	unsigned hz = 990, length = 90 * 48;
-	if (frame >= 115 * 48) {
-		frame -= 115 * 48;
+	unsigned hz = 990, length = 90 * SAMPLES_PER_MS;
+	if (frame >= 115 * SAMPLES_PER_MS) {
+		frame -= 115 * SAMPLES_PER_MS;
 		hz = 660;
-		length = 150 * 48;
+		length = 150 * SAMPLES_PER_MS;
 	}
 	if (frame >= length) return 0;
-	int phase = (int)(frame * hz % 48000);
-	int sample = 12000 - abs(phase - 24000);
+	int phase = (int)(frame * hz % PCM_RATE);
+	int sample = 12000 - abs(phase - PCM_RATE / 2) * 3;
 	unsigned edge = frame < length - frame ? frame : length - frame;
-	return edge < 144 ? sample * (int)edge / 144 : sample;
+	return edge < (3 * SAMPLES_PER_MS) ? sample * (int)edge / (3 * SAMPLES_PER_MS) : sample;
 }
 #define DMA_BLOCKS 3
 #define CAPTURE_BYTES 6400
-#define PLAYBACK_BYTES 19200
+#define PLAYBACK_BYTES (200 * SAMPLES_PER_MS * 2)
 #define PLAYBACK_BLOCK_MS 10
 #define PLAYBACK_IDLE_MS 500
 #if defined(MODDEF_LIVEAUDIO_PREFILL) && MODDEF_LIVEAUDIO_PREFILL
@@ -120,7 +121,6 @@ struct LiveAudio {
 	i2s_chan_handle_t tx, rx;
 	StreamBufferHandle_t input, output;
 
-	esp_ae_rate_cvt_handle_t resampler;
 	atomic_bool stopping, done, reading, muted;
 	atomic_uint playbackStop, quietBlocks;
 	atomic_bool cueRequested;
@@ -134,7 +134,6 @@ struct LiveAudio {
 	atomic_int error;
 	bool taskStarted, txEnabled, rxEnabled;
 	uint32_t pts;
-	int chunk;
 	_Atomic(const char *) stage;
 	int16_t *buffers;
 };
@@ -151,7 +150,7 @@ static esp_capture_err_t sourceNegotiate(esp_capture_audio_src_if_t *s, esp_capt
 	LiveAudio *a = (LiveAudio *)s;
 	atomic_store(&a->requestedRate, in->sample_rate); atomic_store(&a->requestedChannels, in->channel);
 	if (in->format_id != ESP_CAPTURE_FMT_ID_PCM) return ESP_CAPTURE_ERR_NOT_SUPPORTED;
-	*out = (esp_capture_audio_info_t){.format_id = ESP_CAPTURE_FMT_ID_PCM, .sample_rate = 16000, .channel = 1, .bits_per_sample = 16};
+	*out = (esp_capture_audio_info_t){.format_id = ESP_CAPTURE_FMT_ID_PCM, .sample_rate = PCM_RATE, .channel = 1, .bits_per_sample = 16};
 	return ESP_CAPTURE_ERR_OK;
 }
 static esp_capture_err_t sourceStart(esp_capture_audio_src_if_t *s)
@@ -183,7 +182,7 @@ static esp_capture_err_t sourceRead(esp_capture_audio_src_if_t *s, esp_capture_s
 	if (pass) liveAudioTransformCapture((int16_t *)frame->data, frame->size / 2);
 	else memset(frame->data, 0, frame->size);
 	atomic_fetch_add(&a->sourceSamples, frame->size / 2);
-	frame->pts = a->pts / 16;
+	frame->pts = a->pts / SAMPLES_PER_MS;
 	a->pts += frame->size / 2;
 	return ESP_CAPTURE_ERR_OK;
 }
@@ -195,7 +194,7 @@ static esp_capture_err_t sourceStop(esp_capture_audio_src_if_t *s)
 static audio_render_handle_t renderInit(void *cfg, int size) { return *(LiveAudio **)cfg; }
 static int renderOpen(audio_render_handle_t h, av_render_audio_frame_info_t *info)
 {
-	return (info->sample_rate == 48000 && info->channel == 1 && info->bits_per_sample == 16) ? 0 : -1;
+	return (info->sample_rate == PCM_RATE && info->channel == 1 && info->bits_per_sample == 16) ? 0 : -1;
 }
 static int renderWrite(audio_render_handle_t h, av_render_audio_frame_t *frame)
 {
@@ -210,12 +209,12 @@ static int renderWrite(audio_render_handle_t h, av_render_audio_frame_t *frame)
 static int renderLatency(audio_render_handle_t h, uint32_t *ms)
 {
 	LiveAudio *a = h;
-	*ms = xStreamBufferBytesAvailable(a->output) / 96 + DMA_BLOCKS * 10;
+	*ms = xStreamBufferBytesAvailable(a->output) / (2 * SAMPLES_PER_MS) + DMA_BLOCKS * 10;
 	return 0;
 }
 static int renderInfo(audio_render_handle_t h, av_render_audio_frame_info_t *info)
 {
-	*info = (av_render_audio_frame_info_t){.sample_rate = 48000, .channel = 1, .bits_per_sample = 16};
+	*info = (av_render_audio_frame_info_t){.sample_rate = PCM_RATE, .channel = 1, .bits_per_sample = 16};
 	return 0;
 }
 static int renderClose(audio_render_handle_t h) { return 0; }
@@ -225,11 +224,9 @@ static void audioTask(void *ctx)
 {
 	LiveAudio *a = ctx;
 	int16_t *tx = a->buffers, *rx = tx + BLOCK * 2;
-	int16_t *pair = rx + BLOCK * 2, *converted = pair + BLOCK * 2;
-	int16_t *reference = converted + BLOCK * 2;
-	int16_t *mic = reference + BLOCK * DMA_BLOCKS;
-	int16_t *ref = mic + a->chunk, *clean = ref + a->chunk;
-	int accumulated = 0, delay = 0;
+	int16_t *reference = rx + BLOCK * 2;
+	int16_t *clean = reference + BLOCK * DMA_BLOCKS;
+	int delay = 0;
 	unsigned cueFrame = 0;
 	unsigned idle = 1000, gap = 0;
 	bool gapActive = false;
@@ -282,7 +279,7 @@ static void audioTask(void *ctx)
 		else if (got == BLOCK * 2 && idle < 10000) idle += 10;
 		atomic_store(&a->outputIdleMs, idle);
 		unsigned volume = atomic_load(&a->volume);
-		/* One writer for both lanes. The AEC reference below follows the final mix. */
+		/* One writer for both lanes. The reference meter below follows the final mix. */
 		for (int i = BLOCK - 1; i >= 0; i--) {
 			int16_t sample = (int32_t)tx[i] * volume / 1024;
 			tx[i * 2] = tx[i * 2 + 1] = sample;
@@ -299,43 +296,31 @@ static void audioTask(void *ctx)
 			atomic_store(&a->error, err ? err : ESP_ERR_INVALID_SIZE);
 			break;
 		}
-		for (int i = 0; i < BLOCK; i++) {
-			pair[i * 2] = rx[i * 2];
-			pair[i * 2 + 1] = reference[delay];
-			reference[delay] = tx[i * 2];
-			delay = (delay + 1) % (BLOCK * DMA_BLOCKS);
-		}
-		uint32_t count = BLOCK;
-		err = esp_ae_rate_cvt_process(a->resampler, pair, BLOCK, converted, &count);
-		if (err) { atomic_store(&a->error, err); break; }
 		atomic_fetch_add(&a->rendered, got / 2);
 		/* The remote shutdown fence covers speech only. The lease drains the cue separately. */
 		if (playbackStop && !got) atomic_fetch_add(&a->quietBlocks, 1);
 		else atomic_store(&a->quietBlocks, 0);
-		for (uint32_t i = 0; i < count; i++) {
-			mic[accumulated] = converted[i * 2];
-			ref[accumulated++] = converted[i * 2 + 1];
-			if (accumulated != a->chunk) continue;
-			memcpy(clean, mic, a->chunk * 2);
-			// Gate capture locally before any JavaScript or server mute ACK can run.
-			if (idle < PLAYBACK_IDLE_MS) {
-				atomic_store(&a->inputReadySinceMs, 0);
-				memset(clean, 0, a->chunk * 2);
-			}
-			unsigned m = 0, r = 0, c = 0;
-			for (int j = 0; j < a->chunk; j++) { m += abs(mic[j]); r += abs(ref[j]); c += abs(clean[j]); }
-			atomic_store(&a->micLevel, m / a->chunk);
-			atomic_store(&a->referenceLevel, r / a->chunk);
-			atomic_store(&a->cleanLevel, c / a->chunk);
-			if (atomic_load(&a->muted)) memset(clean, 0, a->chunk * 2);
-			if (atomic_load(&a->reading)) {
-				if (xStreamBufferSpacesAvailable(a->input) >= a->chunk * 2)
-					xStreamBufferSend(a->input, clean, a->chunk * 2, 0);
-				else atomic_fetch_add(&a->overruns, 1);
-			}
-			atomic_fetch_add(&a->captured, a->chunk);
-			accumulated = 0;
+		unsigned micLevel = 0, referenceLevel = 0;
+		for (int i = 0; i < BLOCK; i++) {
+			clean[i] = rx[i * 2];
+			micLevel += abs(clean[i]);
+			referenceLevel += abs(reference[delay]);
+			reference[delay] = tx[i * 2];
+			delay = (delay + 1) % (BLOCK * DMA_BLOCKS);
 		}
+		atomic_store(&a->micLevel, micLevel / BLOCK);
+		atomic_store(&a->referenceLevel, referenceLevel / BLOCK);
+		/* Gate locally before the server acknowledges mute. */
+		bool playing = idle < PLAYBACK_IDLE_MS;
+		if (playing) atomic_store(&a->inputReadySinceMs, 0);
+		atomic_store(&a->cleanLevel, playing ? 0 : micLevel / BLOCK);
+		if (playing || atomic_load(&a->muted)) memset(clean, 0, BLOCK * 2);
+		if (atomic_load(&a->reading)) {
+			if (xStreamBufferSpacesAvailable(a->input) >= BLOCK * 2)
+				xStreamBufferSend(a->input, clean, BLOCK * 2, 0);
+			else atomic_fetch_add(&a->overruns, 1);
+		}
+		atomic_fetch_add(&a->captured, BLOCK);
 	}
 	atomic_store(&a->done, true);
 	vTaskDelete(NULL);
@@ -359,17 +344,11 @@ int liveAudioOpen(LiveAudio **out, esp_webrtc_media_provider_t *provider)
 	a->stage = "audio_buffers";
 	a->input = audioStreamCreate(CAPTURE_BYTES, 1);
 	a->output = audioStreamCreate(PLAYBACK_BYTES, 1);
-	a->stage = "aec_create";
+	a->stage = "audio_buffers";
 	if (!a->input || !a->output) return ESP_ERR_NO_MEM;
-	a->chunk = 160;
 	atomic_store(&a->outputIdleMs, 1000);
-	a->buffers = heap_caps_aligned_calloc(16, BLOCK * (8 + DMA_BLOCKS) + a->chunk * 3, sizeof(int16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+	a->buffers = heap_caps_aligned_calloc(16, BLOCK * (5 + DMA_BLOCKS), sizeof(int16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
 	if (!a->buffers) return ESP_ERR_NO_MEM;
-	esp_ae_rate_cvt_cfg_t rate = {.src_rate = 48000, .dest_rate = 16000, .channel = 2,
-		.bits_per_sample = 16, .complexity = 2, .perf_type = ESP_AE_RATE_CVT_PERF_TYPE_SPEED};
-	a->stage = "resampler_open";
-	err = esp_ae_rate_cvt_open(&rate, &a->resampler);
-	if (err) return err;
 	i2s_chan_config_t channel = I2S_CHANNEL_DEFAULT_CONFIG(
 		MODDEF_AUDIOOUT_I2S_NUM,
 		I2S_ROLE_MASTER);
@@ -380,7 +359,7 @@ int liveAudioOpen(LiveAudio **out, esp_webrtc_media_provider_t *provider)
 	err = i2s_new_channel(&channel, &a->tx, &a->rx);
 	if (err) return err;
 	i2s_std_config_t config = {
-		.clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(48000),
+		.clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(PCM_RATE),
 		.slot_cfg = I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO),
 		.gpio_cfg = {.mclk = MODDEF_AUDIOOUT_I2S_MCK_PIN,
 			.bclk = MODDEF_AUDIOOUT_I2S_BCK_PIN, .ws = MODDEF_AUDIOOUT_I2S_LR_PIN,
@@ -479,7 +458,6 @@ void liveAudioClose(LiveAudio *a)
 	if (a->txEnabled) i2s_channel_disable(a->tx);
 	if (a->rx) i2s_del_channel(a->rx);
 	if (a->tx) i2s_del_channel(a->tx);
-	if (a->resampler) esp_ae_rate_cvt_close(a->resampler);
 	if (a->input) audioStreamDelete(a->input);
 	if (a->output) audioStreamDelete(a->output);
 	free(a->buffers);
@@ -524,7 +502,11 @@ void xs_io_audio_levels(xsMachine *the) {
       readySince = atomic_load(&activeAudio->inputReadySinceMs);
   }
   portEXIT_CRITICAL(&audioLock);
-  xsmcVars(1); xsmcSetNewObject(xsResult);
+  xsmcVars(1);
+  if (xsmcArgc && xsmcTypeOf(xsArg(0)) == xsReferenceType)
+    xsResult = xsArg(0);
+  else
+    xsmcSetNewObject(xsResult);
   xsmcSetInteger(xsVar(0), readySince ? (int)((unsigned)(esp_timer_get_time() / 1000) - readySince) : -1);
   xsmcSet(xsResult,xsID("inputReadyMs"),xsVar(0));
   xsmcSetInteger(xsVar(0),level); xsmcSet(xsResult,xsID("referenceLevel"),xsVar(0));

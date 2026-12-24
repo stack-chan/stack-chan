@@ -14,7 +14,15 @@ export type { MotionControllerPose }
 
 type WriteMotionPose = (pose: Pose, time: MotionDurationSeconds | undefined, callback: MotionCompletion) => void
 
+/**
+ * Return a cancel handle only after the first pose write is acknowledged.
+ * Report a rejected first write synchronously. Cancel stops future writes and
+ * reports any pending write error through done, just like normal completion.
+ */
+export type PlayNeckSequence = (steps: Float32Array, durationMs: number, done: MotionCompletion) => () => void
+
 export type MotionDriver = {
+  playNeckSequence?: PlayNeckSequence
   applyRotation: (ori: RotationType, time?: MotionDurationSeconds, callback?: MotionCompletion) => void
   getRotation: (callback: MotionResultCallback<Maybe<RotationType>>) => void
   setTorque: (torque: boolean, callback?: MotionCompletion) => void
@@ -35,6 +43,7 @@ type TemporaryMotion = {
   superseded: boolean
   shutdownRequested?: true
   releaseCallbacks?: { enable: boolean; notify: MotionCompletion }[]
+  cancelSequence?: () => void
   finish?: MotionCompletion
   closeCallbacks?: MotionCompletion[]
 }
@@ -61,10 +70,12 @@ export class MotionController {
   #driver!: MotionDriver
   #gaze: GazeTrackingAggregate
   #temporaryMotion: TemporaryMotion | undefined
+  #poseRevision = 0
   #torqueRequested = false
   #torqueRequestVersion = 0
   #options: MotionControllerOptions
-  #closingGazeDriver: MotionDriver | undefined
+  #releasingGazeDriver: MotionDriver | undefined
+  #gazeCloseCallbacks?: MotionCompletion[]
   #releaseTorqueHandler: ReturnType<typeof Timer.set> | undefined
   #updatePoseHandler: ReturnType<typeof Timer.repeat> | undefined
   #updatePose = () => this.updatePose()
@@ -88,19 +99,30 @@ export class MotionController {
     return this.#gaze.pose
   }
 
-  close(callback?: MotionCompletion): void {
+  #interruptGaze(): void {
     const phase = this.#gaze.phase
-    if (this.#gaze.isMoving) this.#closingGazeDriver = this.#driver
+    if (this.#gaze.isMoving) this.#releasingGazeDriver = this.#driver
     this.#gaze.reset()
     this.updating = false
-    this.#stopPosePolling()
     this.#clearReleaseTorqueTimer()
-    if (phase === MotionPhase.Settling) this.#releaseClosedGazeTorque(true)
+    if (phase === MotionPhase.Settling) this.#releaseInterruptedGazeTorque()
+  }
+
+  close(callback?: MotionCompletion): void {
+    this.#stopPosePolling()
+    const waitForGaze = this.#gaze.isMoving || this.#releasingGazeDriver !== undefined
+    if (waitForGaze && callback) {
+      this.#gazeCloseCallbacks ??= []
+      this.#gazeCloseCallbacks.push(callback)
+    }
+    this.#interruptGaze()
+    if (waitForGaze) return
     const owner = this.#temporaryMotion
     if (owner) {
       this.cancelTorqueRestore()
       owner.closeCallbacks ??= []
       if (callback) owner.closeCallbacks.push(callback)
+      owner.cancelSequence?.()
       owner.finish?.()
     } else {
       callback?.()
@@ -108,8 +130,16 @@ export class MotionController {
   }
 
   useDriver(driver: MotionDriver) {
+    this.#poseRevision++
     if (this.#driver != null) {
-      if (this.#temporaryMotion) this.#temporaryMotion.superseded = true
+      if (this.#temporaryMotion) {
+        this.#temporaryMotion.superseded = true
+        this.#temporaryMotion.cancelSequence?.()
+      }
+      if (this.#gaze.isMoving) {
+        this.#interruptGaze()
+        this.#stopPosePollingIfIdle()
+      }
       this.#driver.onDetached?.()
     }
     this.#driver = driver
@@ -131,8 +161,19 @@ export class MotionController {
     this.#stopPosePollingIfIdle()
   }
 
+  captureNeckOwnership(): () => void {
+    const revision = this.#poseRevision
+    return () => {
+      if (revision !== this.#poseRevision) throw new MotionOwnershipLost('Neck sequence was superseded')
+    }
+  }
+
   setPose(pose: Pose, time?: number, callback?: MotionCompletion): void {
-    if (this.#temporaryMotion) this.#temporaryMotion.superseded = true
+    this.#poseRevision++
+    if (this.#temporaryMotion) {
+      this.#temporaryMotion.superseded = true
+      this.#temporaryMotion.cancelSequence?.()
+    }
     this.#driver.applyRotation(pose.rotation, time, callback)
   }
 
@@ -166,11 +207,25 @@ export class MotionController {
     this.#driver.setTorque(false, callback)
   }
 
+  playNeckSequence(steps: Float32Array, durationMs: number, done: MotionCompletion): (() => void) | undefined {
+    const driver = this.#driver
+    const play = driver.playNeckSequence
+    if (!play || !this.#torqueRequested) return undefined
+    let cancel = () => {}
+    this.withTemporaryTorque((_, finish) => {
+      const owner = this.#temporaryMotion
+      if (!owner) throw new MotionOwnershipLost('Sequence requires temporary motion ownership')
+      cancel = play.call(driver, steps, durationMs, finish)
+      owner.cancelSequence = cancel
+    }, done)
+    return cancel
+  }
+
   withTemporaryTorque(
     move: (setPose: WriteMotionPose, done: MotionCompletion, assertCurrent: () => void) => void,
     callback: MotionCompletion,
   ): void {
-    if (this.#temporaryMotion || this.#gaze.isMoving || this.#closingGazeDriver) {
+    if (this.#temporaryMotion || this.#gaze.isMoving || this.#releasingGazeDriver) {
       callback(new MotionBusy('Motion is already owned'))
       return
     }
@@ -178,13 +233,12 @@ export class MotionController {
     const owner: TemporaryMotion = { driver, superseded: false }
     this.#temporaryMotion = owner
     const interruption = () => {
-      if (owner.superseded) return new MotionOwnershipLost('Temporary motion was superseded')
+      if (owner.superseded || owner.releaseCallbacks) return new MotionOwnershipLost('Temporary motion was superseded')
       if (owner.shutdownRequested) return new MotionTorqueCanceled('Temporary motion was canceled for shutdown')
     }
     const finish: MotionCompletion = (motionError) => {
       if (owner.releaseCallbacks) return
       motionError ??= interruption()
-      owner.superseded = true
       const callbacks: NonNullable<TemporaryMotion['releaseCallbacks']> = []
       owner.releaseCallbacks = callbacks
       let appliedTorque = true
@@ -206,7 +260,12 @@ export class MotionController {
         if (this.#temporaryMotion !== owner) return
         this.#temporaryMotion = undefined
         if (releaseError != null && driver === this.#driver) this.#torqueRequested = false
-        callback(releaseError ?? motionError)
+        // A recovery pose must never overwrite a newer owner's command, even
+        // when cancel reports a pending write failure or release fails later.
+        const failure = releaseError ?? motionError
+        if (owner.superseded && !(failure instanceof MotionOwnershipLost)) {
+          callback(new MotionOwnershipLost('Temporary motion was superseded', { cause: failure }))
+        } else callback(failure)
         for (const { enable, notify } of callbacks) {
           const notEnabled = enable && !appliedTorque ? new MotionTorqueCanceled('Torque enable canceled') : undefined
           notify(releaseError ?? notEnabled)
@@ -249,7 +308,7 @@ export class MotionController {
   }
 
   updatePose(_id?: unknown): void {
-    if (this.updating || this.#closingGazeDriver || this.#options.isPaused()) {
+    if (this.updating || this.#releasingGazeDriver || this.#options.isPaused()) {
       return
     }
     const effect = this.#gaze.requestPoll(false)
@@ -276,11 +335,7 @@ export class MotionController {
         this.#driver.setTorque(effect.torque, this.#handleTorqueEnabled)
       } catch (error) {
         trace(`[MotionController] set torque failed: ${String(error)}\n`)
-        const failureEffect = this.#gaze.onError()
-        this.updating = this.#gaze.isUpdating
-        if (failureEffect.stopPolling) {
-          this.#stopPosePolling()
-        }
+        this.#failGaze()
       }
       return
     }
@@ -291,17 +346,13 @@ export class MotionController {
   }
 
   #handleTorqueEnabled: MotionCompletion = (torqueError) => {
-    if (this.#closingGazeDriver) {
-      this.#releaseClosedGazeTorque(torqueError == null)
+    if (this.#releasingGazeDriver) {
+      this.#releaseInterruptedGazeTorque()
       return
     }
     if (torqueError) {
       trace(`[MotionController] set torque failed: ${String(torqueError)}\n`)
-      const failureEffect = this.#gaze.onError()
-      this.updating = this.#gaze.isUpdating
-      if (failureEffect.stopPolling) {
-        this.#stopPosePolling()
-      }
+      this.#failGaze()
       return
     }
     const effect = this.#gaze.onTorqueEnabled()
@@ -316,26 +367,18 @@ export class MotionController {
       this.#driver.applyRotation(effect.targetRotation, effect.durationSeconds, this.#handleMotionApplied)
     } catch (error) {
       trace(`[MotionController] apply rotation failed: ${String(error)}\n`)
-      const failureEffect = this.#gaze.onError()
-      this.updating = this.#gaze.isUpdating
-      if (failureEffect.stopPolling) {
-        this.#stopPosePolling()
-      }
+      this.#failGaze()
     }
   }
 
   #handleMotionApplied: MotionCompletion = (moveError) => {
-    if (this.#closingGazeDriver) {
-      this.#releaseClosedGazeTorque(true)
+    if (this.#releasingGazeDriver) {
+      this.#releaseInterruptedGazeTorque()
       return
     }
     if (moveError) {
       trace(`[MotionController] apply rotation failed: ${String(moveError)}\n`)
-      const failureEffect = this.#gaze.onError()
-      this.updating = this.#gaze.isUpdating
-      if (failureEffect.stopPolling) {
-        this.#stopPosePolling()
-      }
+      this.#failGaze()
       return
     }
     const effect = this.#gaze.onMotionApplied()
@@ -345,20 +388,25 @@ export class MotionController {
         this.#releaseTorqueHandler = Timer.set(this.#releaseTorque, effect.settleDelayMs)
       } catch (error) {
         trace(`[MotionController] release torque failed: ${String(error)}\n`)
-        const failureEffect = this.#gaze.onError()
-        if (failureEffect.stopPolling) {
-          this.#stopPosePolling()
-        }
+        this.#failGaze()
       }
     }
     this.updating = this.#gaze.isUpdating
   }
 
-  #releaseClosedGazeTorque(torqueEnabled: boolean): void {
-    const driver = this.#closingGazeDriver
+  #failGaze(): void {
+    const effect = this.#gaze.onError()
+    this.updating = this.#gaze.isUpdating
+    if (effect.stopPolling) this.#stopPosePolling()
+    this.#releasingGazeDriver = this.#driver
+    this.#releaseInterruptedGazeTorque()
+  }
+
+  #releaseInterruptedGazeTorque(): void {
+    const driver = this.#releasingGazeDriver
     if (!driver) return
-    if (!torqueEnabled || (driver === this.#driver && this.#torqueRequested)) {
-      this.#closingGazeDriver = undefined
+    if (driver === this.#driver && this.#torqueRequested) {
+      this.#handleTorqueReleased()
       return
     }
     try {
@@ -393,8 +441,11 @@ export class MotionController {
     if (releaseError) {
       trace(`[MotionController] release torque failed: ${String(releaseError)}\n`)
     }
-    if (this.#closingGazeDriver) {
-      this.#closingGazeDriver = undefined
+    if (this.#releasingGazeDriver) {
+      this.#releasingGazeDriver = undefined
+      const callbacks = this.#gazeCloseCallbacks
+      this.#gazeCloseCallbacks = undefined
+      if (callbacks) for (const notify of callbacks) notify(releaseError)
       return
     }
     const effect = this.#gaze.onTorqueReleased()

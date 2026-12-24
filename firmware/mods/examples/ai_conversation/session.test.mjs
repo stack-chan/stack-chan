@@ -46,7 +46,7 @@ function fixture(overrides = {}) {
       events.push('radio acquired')
       return { close: () => events.push('radio released') }
     },
-    settings: { apiKey: 'unit-test-only', volume: 0.1, model: 'gpt-live-1', voice: 'marin' },
+    settings: { apiKey: 'unit-test-only', volume: 0.1, model: 'gpt-live-1.2', voice: 'harema' },
     onState: (state) => states.push(state),
     ...overrides,
   })
@@ -84,7 +84,7 @@ test('start, acknowledged mute and close reuse Conversation and release only aft
   f.session.settings.backendModel = 'test-backend-model'
   assert.equal(await f.session.start(), true)
   assert.equal(f.instances[0].volume, 0.1)
-  assert.equal(f.instances[0].options.model, 'gpt-live-1')
+  assert.equal(f.instances[0].options.model, 'gpt-live-1.2')
   assert.deepEqual(f.instances[0].options.delegation, {
     kind: 'hosted',
     model: f.session.settings.backendModel,

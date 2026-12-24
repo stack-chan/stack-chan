@@ -14,7 +14,7 @@ const hooks = registerHooks({
     return path ? { url: new URL(path, import.meta.url).href, shortCircuit: true } : next(specifier, context)
   },
 })
-const { createSceneRuntime } = await import('./scene.js')
+const { createSceneRuntime, SceneOutputBusy, SceneOutputClosed } = await import('./scene.js')
 hooks.deregister()
 
 class Clock implements SceneClock {
@@ -624,6 +624,268 @@ for (const mode of ['playing', 'paused', 'static'] as const) {
     assert.equal(clock.time, undefined)
   })
 }
+
+const nod = {
+  durationMs: 320,
+  cues: [
+    { atMs: 0, frame: { neck: { yaw: 0, pitch: 0.25 } } },
+    { atMs: 160, frame: { neck: { yaw: 0, pitch: 0 } } },
+  ],
+}
+
+function sequenceFixture(supported = true, deferRelease = false, cancelError?: Error) {
+  const clock = new Clock()
+  const commands: unknown[] = []
+  let finish!: (error?: unknown) => void
+  const runtime = createSceneRuntime(
+    {
+      playNeckSequence(steps, duration, done) {
+        if (!supported) return
+        commands.push([...steps, duration])
+        finish = done
+        return () => {
+          commands.push('cancel')
+          if (!deferRelease) done(cancelError)
+        }
+      },
+      acquire: () => ({
+        present(_frame, atMs) {
+          commands.push(atMs)
+        },
+        close() {},
+      }),
+    },
+    clock,
+  )
+  const created = runtime.create(nod)
+  assert.ok(created.ok)
+  return { runtime, scene: created.value, commands, clock, finish: (error?: unknown) => finish(error) }
+}
+
+test('neck playback reserves immediately, keeps ownership and releases it for replay', async () => {
+  const { scene, commands, runtime, clock, finish } = sequenceFixture()
+  const other = runtime.create(nod)
+  assert.ok(other.ok)
+  const playing = scene.play()
+  assert.ok((await scene.start()).ok)
+  assert.deepEqual(commands, [[0, 0, 0.25, 160, 0, 0, 320]])
+  assert.equal(scene.status, 'playing')
+  assert.deepEqual(await other.value.play(), { ok: false, error: { code: 'busy' } })
+  finish()
+  assert.ok((await playing).ok)
+  assert.equal(scene.positionMs, 320)
+  const replay = scene.play()
+  const cause = new Error('servo')
+  clock.ms = 120
+  finish(cause)
+  clock.ms = 300
+  assert.equal(scene.positionMs, 120)
+  assert.deepEqual(await replay, { ok: false, error: { code: 'output-failed', cause } })
+  assert.equal(scene.status, 'failed')
+  const next = other.value.play()
+  const stopping = other.value.stop()
+  assert.equal(commands.at(-1), 'cancel')
+  assert.ok((await stopping).ok)
+  assert.deepEqual(await next, { ok: false, error: { code: 'canceled' } })
+})
+
+test('a failed first write on replay does not keep the previous end position', async () => {
+  let fail = false
+  const cause = new Error('first write')
+  const runtime = createSceneRuntime(
+    {
+      playNeckSequence(_steps, _duration, done) {
+        if (fail) throw cause
+        done()
+        return () => {}
+      },
+      acquire() {
+        throw new Error('unexpected frame')
+      },
+    },
+    new Clock(),
+  )
+  const created = runtime.create(nod)
+  assert.ok(created.ok)
+  const scene = created.value
+  assert.ok((await scene.play()).ok)
+  assert.equal(scene.positionMs, 320)
+  fail = true
+  assert.deepEqual(await scene.play(), { ok: false, error: { code: 'output-failed', cause } })
+  assert.equal(scene.positionMs, 0)
+})
+
+test('pause and seek propagate a pending write error reported synchronously by cancel', async () => {
+  for (const action of ['pause', 'seek']) {
+    const cause = new Error('failed neck write')
+    const { scene, clock, commands } = sequenceFixture(true, false, cause)
+    const playing = scene.play()
+    clock.ms = 90
+    const transition = action === 'pause' ? scene.pause() : scene.seekTo(200)
+    clock.ms = 250
+    const failure = { ok: false, error: { code: 'output-failed', cause } }
+    assert.deepEqual(await transition, failure)
+    assert.deepEqual(await playing, failure)
+    assert.equal(scene.status, 'failed')
+    assert.equal(scene.positionMs, 90)
+    assert.deepEqual(commands.slice(1), ['cancel'])
+  }
+})
+
+test('pause and seek leave the sequence and continue with individual frames', async () => {
+  for (const action of ['pause', 'seek']) {
+    const { scene, clock, commands } = sequenceFixture()
+    const playing = scene.play()
+    clock.ms = 50
+    if (action === 'pause') {
+      assert.ok((await scene.pause()).ok)
+      assert.equal(scene.status, 'paused')
+      assert.equal(scene.positionMs, 50)
+      assert.ok((await scene.start()).ok)
+    } else {
+      assert.ok((await scene.seekTo(200)).ok)
+      assert.equal(scene.positionMs, 200)
+    }
+    assert.deepEqual(commands.slice(1, 3), ['cancel', action === 'pause' ? 50 : 200])
+    await clock.advance(400)
+    assert.ok((await playing).ok)
+  }
+})
+
+for (const action of ['pause', 'seek', 'stop', 'close'] as const) {
+  test(`${action} cancels neck writes immediately but waits for the torque release ACK`, async () => {
+    for (const cause of [undefined, new Error('torque OFF timeout')]) {
+      const { runtime, scene, commands, clock, finish } = sequenceFixture(true, true)
+      const playing = scene.play()
+      clock.ms = 50
+      const transition = action === 'close' ? runtime.close() : action === 'seek' ? scene.seekTo(160) : scene[action]()
+      assert.equal(commands.at(-1), 'cancel')
+      let settled = false
+      void transition.then(() => {
+        settled = true
+      })
+      await clock.advance(500)
+      assert.equal(settled, false)
+      assert.equal(commands.length, 2)
+      finish(cause)
+      if (cause) {
+        const failure = { ok: false, error: { code: 'output-failed', cause } }
+        assert.deepEqual(await transition, failure)
+        assert.deepEqual(await playing, failure)
+        assert.equal(commands.length, 2)
+      } else {
+        assert.ok((await transition).ok)
+        if (action === 'pause' || action === 'seek') {
+          assert.equal(commands.at(-1), action === 'pause' ? 50 : 160)
+          assert.ok((await scene.stop()).ok)
+        }
+        assert.deepEqual(await playing, { ok: false, error: { code: action === 'close' ? 'closed' : 'canceled' } })
+      }
+    }
+  })
+}
+
+test('shutdown cancellation is distinct from a failed torque release', async () => {
+  const { runtime, scene, finish } = sequenceFixture(true, true)
+  const playing = scene.play()
+  const closing = runtime.close()
+  finish(new SceneOutputClosed())
+  assert.ok((await closing).ok)
+  assert.deepEqual(await playing, { ok: false, error: { code: 'closed' } })
+})
+
+test('a newer pose wins while pause or seek switches from a neck sequence to frames', async () => {
+  for (const action of ['pause', 'seek']) {
+    const lost = new Error('ownership lost')
+    const commands: string[] = []
+    let revision = 0
+    const runtime = createSceneRuntime(
+      {
+        playNeckSequence(_steps, _duration, done) {
+          return () => done()
+        },
+        captureNeckOwnership() {
+          const current = revision
+          return () => {
+            if (revision !== current) throw lost
+          }
+        },
+        acquire: () => ({
+          present() {
+            commands.push('frame')
+          },
+          close() {
+            commands.push('release')
+          },
+        }),
+      },
+      new Clock(),
+    )
+    const created = runtime.create(nod)
+    assert.ok(created.ok)
+    const scene = created.value
+    const playing = scene.play()
+    const transition = action === 'pause' ? scene.pause() : scene.seekTo(160)
+    revision++
+    commands.push('new pose')
+    const failure = { ok: false, error: { code: 'output-failed', cause: lost } }
+    assert.deepEqual(await transition, failure)
+    assert.deepEqual(await playing, failure)
+    assert.deepEqual(commands, ['new pose', 'release'])
+    const next = runtime.create({ neck: { yaw: 0, pitch: 0 } })
+    assert.ok(next.ok)
+    assert.ok((await next.value.start()).ok)
+    assert.ok((await runtime.close()).ok)
+    assert.deepEqual(commands, ['new pose', 'release', 'frame', 'release'])
+  }
+})
+
+test('synchronous refusal releases the scene reservation and close cancels outstanding output', async () => {
+  let busy = true
+  let canceled = false
+  const runtime = createSceneRuntime(
+    {
+      playNeckSequence(_steps, _duration, done) {
+        if (busy) done(new SceneOutputBusy())
+        return () => {
+          canceled = true
+          done()
+        }
+      },
+      acquire() {
+        throw new Error('unexpected frame')
+      },
+    },
+    new Clock(),
+  )
+  const first = runtime.create(nod)
+  const second = runtime.create(nod)
+  assert.ok(first.ok && second.ok)
+  assert.deepEqual(await first.value.play(), { ok: false, error: { code: 'busy' } })
+  busy = false
+  const result = second.value.play()
+  const close = runtime.close()
+  assert.equal(canceled, true)
+  assert.ok((await close).ok)
+  assert.deepEqual(await result, { ok: false, error: { code: 'closed' } })
+})
+
+test('unsupported or mixed timelines use ordinary scene playback', async () => {
+  for (const supported of [false, true]) {
+    const { runtime, commands, clock } = sequenceFixture(supported)
+    const result = runtime.create(
+      supported ? { ...nod, cues: [{ atMs: 0, frame: { ...nod.cues[0].frame, expression: 1 } }, nod.cues[1]] } : nod,
+    )
+    assert.ok(result.ok)
+    const playing = result.value.play()
+    await clock.advance(0)
+    assert.deepEqual(commands, [0])
+    await clock.advance(160)
+    assert.deepEqual(commands, [0, 160])
+    await clock.advance(320)
+    assert.ok((await playing).ok)
+  }
+})
 
 test('takes a snapshot of layered texture regions and rejects malformed layers', async () => {
   const { runtime, visits } = setup()

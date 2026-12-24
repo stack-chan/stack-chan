@@ -12,6 +12,7 @@ tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 export PREFLIGHT_CAPTURE="$tmp/stdin"
 export PREFLIGHT_STATUS=1
+export PREFLIGHT_REMOTE="$tmp/remote.git"
 
 git init --bare -b main "$tmp/remote.git"
 git init -b main "$tmp/work"
@@ -28,7 +29,7 @@ cp "$root/.lefthook/pre-push/preflight.sh" .lefthook/pre-push/preflight.sh
 cat > firmware/scripts/preflight.mjs <<'JS'
 import { readFileSync, writeFileSync } from 'node:fs'
 import assert from 'node:assert/strict'
-assert.equal(process.argv[2], '--hook')
+assert.deepEqual(process.argv.slice(2), ['--hook', 'origin', process.env.PREFLIGHT_REMOTE])
 writeFileSync(process.env.PREFLIGHT_CAPTURE, readFileSync(0))
 process.exitCode = Number(process.env.PREFLIGHT_STATUS)
 JS

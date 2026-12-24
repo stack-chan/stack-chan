@@ -253,10 +253,19 @@ async function speechResult(operation: Promise<Maybe<string>>): Promise<Result<s
   }
 }
 
-const motionError = (cause: unknown): ModOperationError => ({
-  code: 'motion-failed',
-  message: errorMessage(cause, 'motion operation failed'),
-})
+const motionError = (cause: unknown): ModOperationError => {
+  const message = errorMessage(cause, 'motion operation failed')
+  if (
+    cause instanceof Error &&
+    'protocol' in cause &&
+    cause.protocol === 'scservo' &&
+    'timeoutMs' in cause &&
+    typeof cause.timeoutMs === 'number'
+  ) {
+    return { code: 'motion-failed', message, protocol: cause.protocol, timeoutMs: cause.timeoutMs }
+  }
+  return { code: 'motion-failed', message }
+}
 
 type HostControllerUI = RobotUI & {
   readonly isFaceForeground?: boolean
@@ -380,6 +389,11 @@ export class StackchanRuntimeContext implements StackchanContext {
         this.#sceneRuntime = create({
           getOverlayPort: () => this.#uiRuntime.ui,
           openSceneExpression: () => this.#uiRuntime.openSceneExpression(),
+          captureNeckOwnership: () => this.#motionController.captureNeckOwnership(),
+          playNeckSequence: (steps, durationMs, done) => {
+            if (this.#closed || this.#torquePending) return
+            return this.#motionController.playNeckSequence(steps, durationMs, done)
+          },
           withTemporaryTorque: (move, done) => {
             const acquire = () => {
               if (this.#closed) done(new MotionTorqueCanceled())
@@ -796,7 +810,9 @@ export class StackchanRuntimeContext implements StackchanContext {
                     if (result?.ok === true && 'value' in result) {
                       finish()
                     } else if (result?.ok === false && typeof result.error?.message === 'string') {
-                      finish(new Error(result.error.message))
+                      const { message, protocol, timeoutMs } = result.error
+                      const cause = new Error(message)
+                      finish(protocol === 'scservo' ? Object.assign(cause, { protocol, timeoutMs }) : cause)
                     } else {
                       fail(new Error('Temporary motion callback must return a Result'))
                     }

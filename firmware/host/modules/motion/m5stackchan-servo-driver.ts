@@ -11,12 +11,14 @@ import {
   type MotionDurationSeconds,
   type MotionResultCallback,
   motionDurationSecondsToMilliseconds,
+  type PlayNeckSequence,
 } from 'motion-controller'
-import SCServo from 'protocols/scservo'
+import SCServo, { type PositionExchange } from 'protocols/scservo'
 import { type PY32IOExpander, tryGetSharedPY32IOExpander } from 'py32-io-expander'
 import type { Maybe, Rotation } from 'stackchan-util'
 
 type M5StackChanServoDriverProps = Partial<{
+  exchange: PositionExchange
   panId: number
   tiltId: number
   yawZeroPosition: number
@@ -35,6 +37,14 @@ type M5StackChanServoDriverProps = Partial<{
 }>
 
 export class M5StackChanServoDriver {
+  #playNeckSequence?: PlayNeckSequence
+
+  get playNeckSequence(): PlayNeckSequence | undefined {
+    // A completed torque write can still be draining. Let Scene queue ordinary
+    // poses in that case instead of trying to reserve the bus immediately.
+    return this.#pan.canPlaySequence ? this.#playNeckSequence : undefined
+  }
+  #exchange?: PositionExchange
   #pan: SCServo
   #tilt: SCServo
   #config: M5StackChanServoConfig
@@ -64,6 +74,29 @@ export class M5StackChanServoDriver {
     })
     this.#pan = new SCServo({ id: this.#config.yaw.id, serial: this.#config.serial, awaitWriteResponse: true })
     this.#tilt = new SCServo({ id: this.#config.pitch.id, serial: this.#config.serial, awaitWriteResponse: true })
+    const { serial, yaw, pitch } = this.#config
+    if (
+      serial.port === 1 &&
+      serial.transmit === 6 &&
+      serial.receive === 7 &&
+      serial.baud === 1_000_000 &&
+      yaw.id === 1 &&
+      pitch.id === 2
+    ) {
+      const exchange = param.exchange
+      this.#exchange = exchange
+      if (exchange?.start) {
+        this.#playNeckSequence = (steps, durationMs, done) => {
+          const raw = new Uint16Array(steps.length)
+          for (let i = 0; i < steps.length; i += 3) {
+            raw[i] = steps[i]
+            raw[i + 1] = angleToRawPosition(Math.trunc(steps[i + 1] * RAD_TO_01_DEGREE), yaw)
+            raw[i + 2] = angleToRawPosition(Math.trunc(-steps[i + 2] * RAD_TO_01_DEGREE), pitch)
+          }
+          return this.#pan.playSequence(exchange, raw, durationMs, done)
+        }
+      }
+    }
     if (param.servoPower?.type !== 'none') {
       this.#servoPower = new PY32ServoPower(param.servoPower?.pin ?? 0, param.servoPower?.address)
     }
@@ -79,11 +112,11 @@ export class M5StackChanServoDriver {
 
   setTorque(torque: boolean, callback?: MotionCompletion): void {
     this.#pan.setTorque(torque, (panError) => {
-      if (panError != null) {
+      if (panError != null && torque) {
         callback?.(panError)
         return
       }
-      this.#tilt.setTorque(torque, callback)
+      this.#tilt.setTorque(torque, (tiltError) => callback?.(panError ?? tiltError))
     })
   }
 
@@ -101,6 +134,10 @@ export class M5StackChanServoDriver {
       })
     } else {
       const goalTimeMilliseconds = motionDurationSecondsToMilliseconds(time)
+      if (this.#exchange && goalTimeMilliseconds > 0 && goalTimeMilliseconds <= 65535) {
+        this.#pan.moveAxes(this.#exchange, panRawPosition, this.#tilt, tiltRawPosition, goalTimeMilliseconds, callback)
+        return
+      }
       this.#pan.setRawPositionInTime(panRawPosition, goalTimeMilliseconds, (panError) => {
         if (panError != null) {
           callback?.(panError)

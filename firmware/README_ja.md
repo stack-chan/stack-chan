@@ -32,11 +32,14 @@ Arduino IDEになじみがあり、PWMサーボを使う場合は、@mongonta071
 標準構成はM5StackChan CoreS3です。
 ソースコードを変更する場合は、`firmware`ディレクトリで次の順に実行します。
 
+Moddable SDK 10.5.0では、標準のCoreS3ホストがリンカーのキー数上限を超えます。SDKの環境変数を読み込んでから、初回に一度だけ[`npm run setup:xsl`](docs/setup/getting-started_ja.md)でSDKにパッチを適用し、リンカーを再ビルドしてください。
+
 ```console
 npm i
 npm run setup
 npm run setup -- --device=esp32
 npm run doctor
+npm run setup:xsl
 npm run flash
 ```
 

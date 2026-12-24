@@ -6,6 +6,7 @@ export function createTransport({ Timer, Base, native: binding, ArrayBuffer: Buf
     #audioLease
     #timer
     #callback
+    #read
     #closing
     #resolveClose
     #released = false
@@ -18,6 +19,7 @@ export function createTransport({ Timer, Base, native: binding, ArrayBuffer: Buf
       this.#audioLease = audioLease
       binding('xs_live_transport_constructor').call(this)
       try {
+        this.#read = binding('xs_live_transport_read').bind(this)
         // Schedule from completion: replaying expired polls can monopolize XS when
         // the native media tasks temporarily consume a full core.
         this.#timer = Timer.repeat((timer) => {
@@ -94,7 +96,7 @@ export function createTransport({ Timer, Base, native: binding, ArrayBuffer: Buf
         }
       }
       for (let i = 0; i < 16; i++) {
-        const event = binding('xs_live_transport_read').call(this)
+        const event = this.#read()
         if (!event) break
         if (event.type === 'released') {
           Timer.clear(this.#timer)

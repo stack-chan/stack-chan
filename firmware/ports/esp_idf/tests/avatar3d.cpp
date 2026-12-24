@@ -186,6 +186,28 @@ int main(int argc, char** argv) {
     assert(clean.prepare(input, {}));
     clean.draw({reference.data(), 320, 240, 320});
     assert(pixels == reference);
+    int expectedProp = ui::Mic;
+    for (auto key : {"sing", "read-book", "play-guitar", "drink-mug", "play-bongos", "scratch-record",
+                     "type-keyboard", "pilot-joysticks", "turn-wheel", "take-photo", "whisk-bowl",
+                     "paint-brush", "water-plant", "use-magnifier"}) {
+        input.reaction = avatar3d::reactionScene({}, key);
+        assert(input.reaction == expectedProp++);
+        render();
+    }
+    input.reaction = -1;
+    for (auto key : {"heart", "angry", "tear", "sweat", "sleepy"}) {
+        input.effect = avatar3d::effectScene(key);
+        assert(input.effect >= 0);
+        render();
+    }
+    input.effect = -1;
+    for (int i = 0; i < 5; i++) {
+        input.tracked.left = expression::HandState{expression::HandShape(i), {0, 0}, .2f};
+        input.tracked.right = expression::HandState{expression::HandShape(i), {319, 239}, -.3f};
+        render();
+        assert(pixels != reference);
+    }
+    input.tracked = {};
     input.scene = ui::Demo;
     ++input.revision;
     render();

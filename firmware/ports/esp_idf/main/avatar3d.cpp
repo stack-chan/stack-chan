@@ -37,14 +37,28 @@ int reactionScene(std::string_view hand, std::string_view prop) {
             return ui::Janken;
         return -1;
     }
-    if (prop == "read-book")
-        return ui::Book;
-    if (prop == "play-guitar")
-        return ui::Guitar;
-    if (prop == "drink-mug")
-        return ui::Mug;
-    if (prop == "take-photo")
-        return ui::Camera;
+    constexpr std::string_view keys[] = {"sing",        "read-book",      "play-guitar",   "drink-mug",
+                                         "play-bongos", "scratch-record", "type-keyboard", "pilot-joysticks",
+                                         "turn-wheel",  "take-photo",     "whisk-bowl",    "paint-brush",
+                                         "water-plant", "use-magnifier"};
+    static_assert(sizeof(keys) / sizeof(keys[0]) == ui::Loupe - ui::Mic + 1);
+    for (int i = 0; i <= ui::Loupe - ui::Mic; ++i)
+        if (prop == keys[i])
+            return ui::Mic + i;
+    return -1;
+}
+
+int effectScene(std::string_view key) {
+    if (key == "heart")
+        return ui::Love;
+    if (key == "angry")
+        return ui::Angry;
+    if (key == "tear")
+        return ui::Cry;
+    if (key == "sweat")
+        return ui::Worried;
+    if (key == "sleepy")
+        return ui::Sleep;
     return -1;
 }
 
@@ -120,7 +134,8 @@ struct Renderer::Frame {
             state.applyExpression(pose, in.now - state.gestureStart);
         if (in.speaking || in.mouth > 0)
             pose.mouth = in.mouth;
-        const bool square = state.gesture != ui::None;
+        const bool square =
+            state.gesture != ui::None || in.effect >= 0 || in.tracked.left || in.tracked.right;
         bool rotated = pose.yaw || pose.pitch || pose.roll;
         if (rotated) {
             if (!layers)
@@ -159,16 +174,37 @@ struct Renderer::Frame {
         }
         canvas.pixels = pixels;
         scene::paint(canvas, state, in.palette.secondary, 240, 320);
+        if (in.effect >= 0 && in.effect != state.gesture) {
+            ui::MenuState fx{};
+            fx.gesture = ui::Gesture(in.effect);
+            fx.gestureStart = in.effectStart;
+            fx.lastFrame = in.now;
+            fx.wideFace = true;
+            scene::paint(canvas, fx, in.palette.secondary, 240, 320);
+        }
         canvas.pixels = facePixels;
         hands.update(state, in.now);
         for (int side : {1 - hands.front, hands.front}) {
             auto h = hands.current[side];
+            const auto& tracked = side ? in.tracked.right : in.tracked.left;
+            if (tracked && unsigned(tracked->shape) < 5 && std::isfinite(tracked->rotation)) {
+                h = {};
+                h.visible = true;
+                h.x = (tracked->position.x - 40) * 2 - hands::size;
+                h.y = tracked->position.y * 2 - hands::size;
+                h.roll = side ? -tracked->rotation : tracked->rotation;
+                h.from = h.to = int(tracked->shape);
+            }
             if (!h.visible)
                 continue;
-            tile.draw(side, h, pixels, state, {}, nullptr, canvas.bookMask, 320);
-            const int left = (h.x + 1) / 2, top = (h.y + 1) / 2;
-            for (int j = 0; j < tile.size; j++)
-                std::copy_n(tile.color + j * tile.size, tile.size, pixels + (top + j) * 320 + left);
+            tile.draw(side, h, pixels, state, {}, nullptr, canvas.bookMask, 320, 40);
+            const int left = (h.x + (h.x > 0)) / 2, top = (h.y + (h.y > 0)) / 2;
+            const int begin = std::max(0, -40 - left), end = std::min(tile.size, 280 - left);
+            if (end <= begin)
+                continue;
+            for (int j = std::max(0, -top); j < std::min(tile.size, 240 - top); j++)
+                std::copy_n(tile.color + j * tile.size + begin, end - begin,
+                            facePixels + (top + j) * 320 + (40 + left + begin));
         }
         return true;
     }

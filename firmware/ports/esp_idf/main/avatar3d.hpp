@@ -4,6 +4,7 @@
 
 namespace stackchan::avatar3d {
 int reactionScene(std::string_view hand, std::string_view prop);
+int effectScene(std::string_view key);
 struct Input {
     int scene;
     uint32_t revision;
@@ -15,6 +16,9 @@ struct Input {
     expression::Palette palette;
     bool turn = false;
     int reaction = -1;
+    expression::HandPairState tracked{};
+    int effect = -1;
+    uint32_t effectStart = 0;
 };
 struct Touch {
     int count, x, y, x2, y2;

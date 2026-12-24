@@ -94,8 +94,8 @@ template <int step> struct HandTile {
     }
 
     void draw(int side, const Placement& hand, const uint16_t* background, const ui::MenuState& menu,
-              const Placement& back, const uint16_t* cache, const face::BookMask& bookMask,
-              int stride = 480) {
+              const Placement& back, const uint16_t* cache, const face::BookMask& bookMask, int stride = 480,
+              int margin = 0) {
         std::fill_n(depth, size * size, 0);
         float yaw = hand.yaw, pitch = hand.pitch, roll = hand.roll;
         auto m = mat4f::rotation(roll, {0, 0, 1}) * mat4f::rotation(pitch, {1, 0, 0}) *
@@ -105,7 +105,8 @@ template <int step> struct HandTile {
             return V{side ? q.x : -q.x, -q.y, q.z};
         };
         constexpr float scale = 1.31f / step;
-        const int left = (hand.x + step - 1) / step, top = (hand.y + step - 1) / step;
+        const int left = (hand.x + (hand.x > 0 ? step - 1 : 0)) / step,
+                  top = (hand.y + (hand.y > 0 ? step - 1 : 0)) / step;
         const float cx = 0.5f * size - (left * step - hand.x) / float(step);
         const float cy = 0.5f * size - (top * step - hand.y) / float(step);
         auto project = [&](V p) { return rotate(p) * scale + V{cx, cy, 0}; };
@@ -132,12 +133,14 @@ template <int step> struct HandTile {
         int bar = menu.panel == ui::Bar ? (88 - menu.offset() + step - 1) / step - top : 0;
         int dim = int(menu.reveal * 13);
         for (int y = 0; y < size; y++) {
-            const auto* row = background + (top + y) * stride + left;
-            for (int x = 0; x < size; x++) {
+            if (unsigned(top + y) >= 480 / step)
+                continue;
+            const auto* row = background - margin + (top + y) * stride;
+            for (int x = std::max(0, -margin - left); x < std::min(size, stride - margin - left); x++) {
                 int i = y * size + x;
                 bool behindBook = menu.gesture == ui::Book && !side && bookMask.covers(left + x, top + y);
                 if (x >= clip || y < bar || behindBook) {
-                    color[i] = row[x];
+                    color[i] = row[left + margin + x];
                     continue;
                 }
                 if (!depth[i]) {
@@ -150,7 +153,8 @@ template <int step> struct HandTile {
                          depth[i + diagonal * size + diagonal]);
                     int bx = x + left - (back.x + step - 1) / step, by = y + top - (back.y + step - 1) / step;
                     bool overlap = back.visible && unsigned(bx) < size && unsigned(by) < size;
-                    color[i] = edge ? ui::rgb(0x171d37) : (overlap ? cache[by * size + bx] : row[x]);
+                    color[i] =
+                        edge ? ui::rgb(0x171d37) : (overlap ? cache[by * size + bx] : row[left + margin + x]);
                 } else {
                     if (x > 0 && y > 0 && (depth[i - 1] > depth[i] + 15 || depth[i - size] > depth[i] + 15))
                         color[i] = ui::rgb(0x62769d);

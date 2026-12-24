@@ -32,6 +32,7 @@
 #include "stackchan_camera.hpp"
 #include "stackchan_inputs.hpp"
 #include "stackchan_scs_calibration.hpp"
+#include "visual_track.hpp"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -1132,13 +1133,29 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
             return SC_IO;
         torqueOwned_ = value != 0;
         return SC_OK;
+    case SC_SCENE_ANIMATE: {
+        if (size != sizeof(sc_animation))
+            return SC_INVALID;
+        auto track = std::shared_ptr<VisualTrack>(new (std::nothrow) VisualTrack);
+        if (!track)
+            return SC_LIMIT;
+        if (!read(data, size, track->animation) || !track->valid())
+            return SC_INVALID;
+        track->start = VisualTrack::now();
+        auto& plan = track->animation.plan;
+        auto result = scene_.call(SC_SCENE_PLAY, &plan, sizeof(plan), track->start);
+        if (result == SC_OK)
+            ctx_.ui.setVisual(std::move(track));
+        return result;
+    }
     case SC_SCENE_PLAY:
     case SC_SCENE_POLL:
-    case SC_SCENE_STOP:
-        return scene_.call(op, data, size,
-                           std::chrono::duration_cast<std::chrono::milliseconds>(
-                               std::chrono::steady_clock::now().time_since_epoch())
-                               .count());
+    case SC_SCENE_STOP: {
+        auto result = scene_.call(op, data, size, VisualTrack::now());
+        if (result == SC_OK && op != SC_SCENE_POLL)
+            ctx_.ui.setVisual({});
+        return result;
+    }
     case SC_TEMPORARY_MOTION: {
         sc_temporary_motion cmd{};
         if (!read(data, size, cmd))

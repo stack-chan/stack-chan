@@ -95,7 +95,7 @@ template <int step> struct HandTile {
 
     void draw(int side, const Placement& hand, const uint16_t* background, const ui::MenuState& menu,
               const Placement& back, const uint16_t* cache, const face::BookMask& bookMask, int stride = 480,
-              int margin = 0) {
+              int margin = 0, const float* curls = nullptr) {
         std::fill_n(depth, size * size, 0);
         float yaw = hand.yaw, pitch = hand.pitch, roll = hand.roll;
         auto m = mat4f::rotation(roll, {0, 0, 1}) * mat4f::rotation(pitch, {1, 0, 0}) *
@@ -115,7 +115,7 @@ template <int step> struct HandTile {
         const auto& b = poses[hand.to];
         for (int i = 0; i < 4; i++) {
             float f = menu.gesture == ui::Demo ? ease(hand.mix - i * 110.f / 930) : hand.mix;
-            float curl = a.curl[i] + f * (b.curl[i] - a.curl[i]);
+            float curl = curls ? curls[i] : a.curl[i] + f * (b.curl[i] - a.curl[i]);
             float spread = a.spread[i] + f * (b.spread[i] - a.spread[i]);
             bool thumb = i == 0;
             V p = thumb ? V{-15, -13, 3} : V{float((i - 2) * 14 + 1), i == 3 ? 0.f : 3.f, float((i - 2) * 2)};

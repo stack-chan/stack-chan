@@ -1,4 +1,5 @@
 #pragma once
+#include "../../../runtime/visual_track.hpp"
 #include "stackchan/expression.hpp"
 #include <string_view>
 
@@ -19,6 +20,8 @@ struct Input {
     expression::HandPairState tracked{};
     int effect = -1;
     uint32_t effectStart = 0;
+    const VisualTrack* visual = nullptr;
+    int64_t clockMs = 0;
 };
 struct Touch {
     int count, x, y, x2, y2;

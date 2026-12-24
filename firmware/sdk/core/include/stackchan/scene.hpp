@@ -7,6 +7,10 @@ namespace stackchan::scene {
 inline Status play(const sc_cue_plan& plan) {
     return detail::write(SC_SCENE_PLAY, plan);
 }
+// Start visual keys and action cues together. Replaces the previous scene.
+inline Status play(const sc_animation& animation) {
+    return detail::write(SC_SCENE_ANIMATE, animation);
+}
 inline Result<sc_cue_batch> poll() {
     return detail::read<sc_cue_batch>(SC_SCENE_POLL);
 }

@@ -134,8 +134,20 @@ struct Renderer::Frame {
             state.applyExpression(pose, in.now - state.gestureStart);
         if (in.speaking || in.mouth > 0)
             pose.mouth = in.mouth;
+        sc_visual_key key;
+        const bool animated = in.visual && in.visual->sample(in.clockMs, key);
+        const unsigned mask = animated ? in.visual->animation.hands_mask : 0;
+        if (animated) {
+            pose.x += key.x;
+            pose.y += key.y;
+            pose.z += key.z;
+            pose.yaw += key.yaw;
+            pose.pitch += key.pitch;
+            pose.roll += key.roll;
+            pose.zoom *= key.scale;
+        }
         const bool square =
-            state.gesture != ui::None || in.effect >= 0 || in.tracked.left || in.tracked.right;
+            mask || state.gesture != ui::None || in.effect >= 0 || in.tracked.left || in.tracked.right;
         bool rotated = pose.yaw || pose.pitch || pose.roll;
         if (rotated) {
             if (!layers)
@@ -195,9 +207,21 @@ struct Renderer::Frame {
                 h.roll = side ? -tracked->rotation : tracked->rotation;
                 h.from = h.to = int(tracked->shape);
             }
+            const float* curls = nullptr;
+            if (mask & (1u << side)) {
+                const auto& target = key.hands[side];
+                h = {};
+                h.visible = true;
+                h.x = int(target.x * 2) - 80 - hands::size;
+                h.y = int(target.y * 2) - hands::size;
+                h.yaw = target.yaw;
+                h.pitch = target.pitch;
+                h.roll = side ? -target.roll : target.roll;
+                curls = target.curl;
+            }
             if (!h.visible)
                 continue;
-            tile.draw(side, h, pixels, state, {}, nullptr, canvas.bookMask, 320, 40);
+            tile.draw(side, h, pixels, state, {}, nullptr, canvas.bookMask, 320, 40, curls);
             const int left = (h.x + (h.x > 0)) / 2, top = (h.y + (h.y > 0)) / 2;
             const int begin = std::max(0, -40 - left), end = std::min(tile.size, 280 - left);
             if (end <= begin)

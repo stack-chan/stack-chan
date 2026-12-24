@@ -520,7 +520,8 @@ void renderTask(void* data) {
                                           frame.leftEye * eyelid, frame.rightEye * eyelid, mouth,
                                           dockMouth >= 0 || playback.active || !frame.faceMotionEnabled,
                                           motion, avatarPalette, turn, reaction, frame.trackedHands, effect,
-                                          uint32_t(frame.effect.startMs)},
+                                          uint32_t(frame.effect.startMs), frame.visual.get(),
+                                          frame.visual ? VisualTrack::now() : 0},
                                          {faceTouch && down && !menu.opened ? std::max(1, contacts) : 0, x, y,
                                           points[1].x, points[1].y});
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE

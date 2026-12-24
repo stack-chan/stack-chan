@@ -1,4 +1,5 @@
 """USB input fixture for CoreS3. Requires pyserial. Does not open a call."""
+
 import argparse
 import time
 import wave
@@ -32,10 +33,10 @@ def upload(port, path):
             raise ValueError("Truncated WAV")
     exchange(port, f"begin {len(data)}", f"armed={len(data)}")
     for offset in range(0, len(data), 512):
-        chunk = data[offset:offset+512]
-        exchange(port, "+" + chunk.hex(), f"bytes={offset+len(chunk)}")
+        chunk = data[offset : offset + 512]
+        exchange(port, "+" + chunk.hex(), f"bytes={offset + len(chunk)}")
     exchange(port, f"seal {zlib.crc32(data):08x}", f"verified={len(data)}")
-    print(f"Verified {len(data)} bytes, {frames/16000:.3f} s. USB input only until reboot.")
+    print(f"Verified {len(data)} bytes, {frames / 16000:.3f} s. USB input only until reboot.")
 
 
 if __name__ == "__main__":
@@ -46,7 +47,7 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if not any(p.device == args.port and p.serial_number == args.serial for p in comports()):
         raise SystemExit("USB port and serial number do not match")
-    port = serial.Serial(None, 115200, timeout=.15, write_timeout=5)
+    port = serial.Serial(None, 115200, timeout=0.15, write_timeout=5)
     port.port = args.port
     port.dtr = port.rts = False
     with port:

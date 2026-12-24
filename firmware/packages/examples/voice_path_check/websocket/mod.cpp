@@ -1,5 +1,5 @@
-#include "../../chat_audioio/socket_conversation.hpp"
 #include "../../chat_audioio/agent_management.hpp"
+#include "../../chat_audioio/socket_conversation.hpp"
 #include "../controller.hpp"
 #include "stackchan/json_view.hpp"
 

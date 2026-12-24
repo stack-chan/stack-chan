@@ -128,7 +128,8 @@ Status tick(StackchanContext& ctx) {
         return ctx.lifecycle.schedule(wake.listening() ? 1 : 100);
     }
 #ifdef STACKCHAN_LIVE_DECISIONS
-    return ctx.lifecycle.schedule(reactions.tick(ctx, conversation.active() && status.value().state == SC_LIVE_CONNECTED));
+    return ctx.lifecycle.schedule(
+        reactions.tick(ctx, conversation.active() && status.value().state == SC_LIVE_CONNECTED));
 #else
     return ctx.lifecycle.schedule(100);
 #endif
@@ -145,7 +146,8 @@ Status choose(StackchanContext& ctx, uint16_t action) {
     }
     if (action == 1) {
         bool ending = active(value.state);
-        if (ending && !conversation.active()) return Status::ok({});
+        if (ending && !conversation.active())
+            return Status::ok({});
         if (hasWake) {
             auto released = ending ? setWake(ctx, false) : wake.close(ctx);
             if (released.isErr() || wake.faulted())

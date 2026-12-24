@@ -1,10 +1,10 @@
 #ifdef STACKCHAN_SHAPOGFX_UI
 #include <shapoco/gfx2d/graphics2d.hpp>
 #endif
-#include "stackchan/drawer_model.hpp"
-#include "drawer_glyph.hpp"
 #include "../../examples/avatar3d/main/gestures.hpp"
+#include "drawer_glyph.hpp"
 #include "stackchan/chat_audioio_abi.h"
+#include "stackchan/drawer_model.hpp"
 #include "stackchan/round_rect.hpp"
 #include <algorithm>
 #include <cmath>
@@ -19,12 +19,13 @@ struct AvatarChoice {
     std::string_view label;
 };
 constexpr AvatarChoice avatarChoices[]{
-    {-1, "Classic face"}, {ui::Reset, "Auto play"}, {ui::None, "3D face"}, {ui::Demo, "Hands demo"},
-    {ui::Clap, "Clap"}, {ui::Think, "Think"}, {ui::Janken, "Janken"}, {ui::Free, "Free hands"},
-    {ui::Frown, "Frown"}, {ui::Angry, "Angry"}, {ui::Worried, "Worried"}, {ui::Cry, "Cry"}, {ui::Love, "Love"}, {ui::Sleep, "Sleep"},
-    {ui::Mic, "Mic"}, {ui::Book, "Book"}, {ui::Guitar, "Guitar"}, {ui::Mug, "Mug"}, {ui::Bongo, "Bongo"}, {ui::DJ, "DJ"},
-    {ui::Keys, "Keys"}, {ui::Lever, "Levers"}, {ui::Wheel, "Wheel"}, {ui::Camera, "Camera"}, {ui::Whisk, "Whisk"}, {ui::Paint, "Paint"},
-    {ui::Water, "Water"}, {ui::Loupe, "Loupe"},
+    {-1, "Classic face"},   {ui::Reset, "Auto play"}, {ui::None, "3D face"},    {ui::Demo, "Hands demo"},
+    {ui::Clap, "Clap"},     {ui::Think, "Think"},     {ui::Janken, "Janken"},   {ui::Free, "Free hands"},
+    {ui::Frown, "Frown"},   {ui::Angry, "Angry"},     {ui::Worried, "Worried"}, {ui::Cry, "Cry"},
+    {ui::Love, "Love"},     {ui::Sleep, "Sleep"},     {ui::Mic, "Mic"},         {ui::Book, "Book"},
+    {ui::Guitar, "Guitar"}, {ui::Mug, "Mug"},         {ui::Bongo, "Bongo"},     {ui::DJ, "DJ"},
+    {ui::Keys, "Keys"},     {ui::Lever, "Levers"},    {ui::Wheel, "Wheel"},     {ui::Camera, "Camera"},
+    {ui::Whisk, "Whisk"},   {ui::Paint, "Paint"},     {ui::Water, "Water"},     {ui::Loupe, "Loupe"},
 };
 int maxDrawerScroll(const DrawerSnapshot& state) {
     int bottom = 0;
@@ -115,8 +116,8 @@ bool normalizeTitle(char (&bytes)[129]) {
 void rect(Surface s, int x, int y, int w, int h, uint16_t color) {
 #ifdef STACKCHAN_SHAPOGFX_UI
     namespace gfx = shapoco::gfx2d;
-    gfx::Graphics2D target(gfx::makeSurface(gfx::PixelFormat::RGB565, s.width, s.height, s.pixels,
-                                            s.stride * sizeof(uint16_t)));
+    gfx::Graphics2D target(
+        gfx::makeSurface(gfx::PixelFormat::RGB565, s.width, s.height, s.pixels, s.stride * sizeof(uint16_t)));
     target.fillRect(x - s.originX, y - s.originY, w, h, gfx::rgb565ToColor(color));
 #else
     int x0 = std::max(x, s.originX), x1 = std::min(x + w, s.originX + s.width);
@@ -293,7 +294,8 @@ void drawScreen(Surface s, const DrawerSnapshot& state) {
 unsigned drawerRowCount(const DrawerSnapshot& state) {
     if (state.drawerPage == avatarPageAfterModSlots)
         return 1 + std::size(avatarChoices);
-    return state.drawerPage < 0 ? state.count + state.avatarEnabled : 1u + state.items[state.drawerPage].spec->count;
+    return state.drawerPage < 0 ? state.count + state.avatarEnabled
+                                : 1u + state.items[state.drawerPage].spec->count;
 }
 int drawerRowHeight(const DrawerSnapshot& state, unsigned row) {
     if (state.drawerPage < 0 && row < state.count) {
@@ -819,7 +821,8 @@ bool DrawerModel::copyWidgets(uint32_t session, uint32_t revision, WidgetTree& o
         *changed = widgets_->disabledButtons ^ out.disabledButtons;
         for (unsigned i = 0; i < widgets_->count; ++i) {
             if (i >= out.count || std::memcmp(&widgets_->nodes[i], &out.nodes[i], sizeof(sc_widget)) ||
-                widgets_->extendedText[i] != out.extendedText[i] || widgets_->lineHeights[i] != out.lineHeights[i] ||
+                widgets_->extendedText[i] != out.extendedText[i] ||
+                widgets_->lineHeights[i] != out.lineHeights[i] ||
                 (widgets_->imageNode == i + 1 && widgets_->imageRevision != out.imageRevision))
                 *changed |= 1u << i;
         }
@@ -1287,8 +1290,9 @@ void drawDrawerOverlay(Surface s, const DrawerSnapshot& state, bool showHeading)
         rect(s, left, heading - 1, right - left, 1, pressed);
         drawDrawerIcon(s, "back", {int16_t(left + 6), 6});
         if (showHeading)
-            text(40, 15, state.drawerPage == avatarPageAfterModSlots ? "3D Avatar" : state.buttons[state.drawerPage].label);
-
+            text(40, 15,
+                 state.drawerPage == avatarPageAfterModSlots ? "3D Avatar"
+                                                             : state.buttons[state.drawerPage].label);
     }
 }
 } // namespace stackchan::expression

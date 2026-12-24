@@ -18,7 +18,7 @@ class FaceButtonDisplay {
             return;
         namespace gfx = shapoco::gfx2d;
         gfx::Graphics2D target(gfx::makeSurface(gfx::PixelFormat::RGB565, surface.width, surface.height,
-                                               surface.pixels, surface.stride * sizeof(uint16_t)));
+                                                surface.pixels, surface.stride * sizeof(uint16_t)));
         target.fillRect(spec.x - surface.originX, spec.y - surface.originY, spec.width, spec.height,
                         gfx::rgb565ToColor(pressed_ ? spec.pressed : spec.normal));
         drawText(surface, spec.x, spec.y, spec.width, spec.height, spec.label, spec.foreground);

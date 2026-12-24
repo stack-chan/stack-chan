@@ -28,17 +28,32 @@ struct Provider {
         return fail ? Result<CloseResult>::err(SC_IO) : Result<CloseResult>::ok({});
     }
 };
-}
+} // namespace
 extern "C" int32_t stackchan_call(uint32_t op, void* data, uint32_t) {
     switch (op) {
-    case SC_AUDIO_ACQUIRE: trace += "A"; break;
-    case SC_AUDIO_INPUT: trace += *static_cast<uint32_t*>(data) ? "I" : "i"; break;
-    case SC_AUDIO_RELEASE: trace += "R"; break;
-    case SC_LIVE_OPEN: trace += "L"; return openError;
-    case SC_LIVE_CLOSE: trace += "X"; break;
-    case SC_LIVE_MUTE: trace += "M"; break;
-    case SC_LIVE_STATUS: *static_cast<sc_live_status*>(data) = state; break;
-    default: assert(false);
+    case SC_AUDIO_ACQUIRE:
+        trace += "A";
+        break;
+    case SC_AUDIO_INPUT:
+        trace += *static_cast<uint32_t*>(data) ? "I" : "i";
+        break;
+    case SC_AUDIO_RELEASE:
+        trace += "R";
+        break;
+    case SC_LIVE_OPEN:
+        trace += "L";
+        return openError;
+    case SC_LIVE_CLOSE:
+        trace += "X";
+        break;
+    case SC_LIVE_MUTE:
+        trace += "M";
+        break;
+    case SC_LIVE_STATUS:
+        *static_cast<sc_live_status*>(data) = state;
+        break;
+    default:
+        assert(false);
     }
     return SC_OK;
 }
@@ -49,17 +64,21 @@ int main() {
         Provider provider{scenario == 2};
         Pipeline* duringOpen{};
         Listener listener{&duringOpen, [](void* p, const ConversationEvent& event) {
-            if (event.type != ConversationEvent::Type::turnStarted) return;
-            trace += "E";
-            auto pipeline = *static_cast<Pipeline**>(p);
-            if (pipeline) assert(pipeline->close().isErr());
-        }};
+                              if (event.type != ConversationEvent::Type::turnStarted)
+                                  return;
+                              trace += "E";
+                              auto pipeline = *static_cast<Pipeline**>(p);
+                              if (pipeline)
+                                  assert(pipeline->close().isErr());
+                          }};
         auto pipeline = Pipeline::create({{}, {}, provider, {}, true, {}, listener});
-        if (scenario == 1) duringOpen = &pipeline;
+        if (scenario == 1)
+            duringOpen = &pipeline;
         bool cancelled{};
         assert(pipeline.start({&cancelled}).isErr() == (scenario == 1));
         assert(pipeline.start().isErr());
-        if (!scenario) assert(pipeline.setMicrophoneMuted(false).isOk());
+        if (!scenario)
+            assert(pipeline.setMicrophoneMuted(false).isOk());
         if (scenario == 3) {
             cancelled = true;
             assert(pipeline.check().isErr());

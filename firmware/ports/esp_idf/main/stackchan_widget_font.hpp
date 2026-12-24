@@ -5,7 +5,7 @@
 #include <shapoco/gfx2d/graphics2d.hpp>
 
 namespace stackchan::widgets {
-enum class Font { widget, settings, brand };
+enum class Font : uint8_t { widget, settings, brand };
 namespace bitmap {
 extern "C" const uint8_t _binary_settings_font_bin_start[];
 
@@ -53,8 +53,9 @@ inline uint32_t next(std::string_view& input) {
 }
 } // namespace bitmap
 
-inline void drawText(expression::Surface s, int x, int y, int w, int h, std::string_view value, uint16_t color,
-                     Font font = Font::widget, bool left = false, int lineHeight = 0, bool wrap = false) {
+inline void drawText(expression::Surface s, int x, int y, int w, int h, std::string_view value,
+                     uint16_t color, Font font = Font::widget, bool left = false, int lineHeight = 0,
+                     bool wrap = false) {
     namespace gfx = shapoco::gfx2d;
     if (value.empty() || w <= 0 || h <= 0 || y + h <= s.originY || y >= s.originY + s.height ||
         x + w <= s.originX || x >= s.originX + s.width)
@@ -71,8 +72,8 @@ inline void drawText(expression::Surface s, int x, int y, int w, int h, std::str
         top = std::max(top, y);
         bottom = std::min(bottom, y + block);
     }
-    gfx::Graphics2D target(gfx::makeSurface(gfx::PixelFormat::RGB565, s.width, s.height, s.pixels,
-                                           s.stride * sizeof(uint16_t)));
+    gfx::Graphics2D target(
+        gfx::makeSurface(gfx::PixelFormat::RGB565, s.width, s.height, s.pixels, s.stride * sizeof(uint16_t)));
     target.setClipRect(x - s.originX, top - s.originY, w, bottom - top);
     const auto ink = gfx::rgb565ToColor(color);
     while (!value.empty() && y < bottom && y < s.originY + s.height) {

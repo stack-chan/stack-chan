@@ -1,9 +1,9 @@
-#include "stackchan/pipeline_slot.hpp"
 #include "../../default_behavior/behavior.hpp"
 #include "history.hpp"
 #include "presentation.hpp"
 #include "speech.hpp"
 #include "stackchan/cascaded_conversation.hpp"
+#include "stackchan/pipeline_slot.hpp"
 
 namespace ai_stackchan {
 namespace defaults = default_behavior::app;
@@ -124,9 +124,15 @@ class App {
         ctx_.ui.showBalloon(message);
     }
     Status ensurePipeline() {
-        if (pipeline_) return pipeline_->check();
-        return pipeline_.start({ctx_.audio.microphone, ctx_.audio.speaker, conversation_,
-                                {250, 24000}, true, {}, {this, event}});
+        if (pipeline_)
+            return pipeline_->check();
+        return pipeline_.start({ctx_.audio.microphone,
+                                ctx_.audio.speaker,
+                                conversation_,
+                                {250, 24000},
+                                true,
+                                {},
+                                {this, event}});
     }
     Status record() {
         if (!held_) {

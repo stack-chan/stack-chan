@@ -26,7 +26,8 @@ class SocketConversation {
   public:
     bool active() const { return bool(pipeline_); }
     bool uploading() const { return provider_.uploading; }
-    Status start(StackchanContext& ctx, sc_budget budget, float volume, Status (*connect)(), bool abortOnClose = true) {
+    Status start(StackchanContext& ctx, sc_budget budget, float volume, Status (*connect)(),
+                 bool abortOnClose = true) {
         if (active())
             return Status::err(SC_BUSY);
         provider_.connect = connect;

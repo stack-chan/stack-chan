@@ -28,7 +28,6 @@ template <class T> static void release(T*& value) {
 struct Layers {
     uint8_t arena[460800];
     face::Graphics3D graphics;
-
 };
 
 struct Renderer::Frame {
@@ -74,9 +73,9 @@ struct Renderer::Frame {
             pose.gazeY[i] = roundf(2 * std::clamp(gaze.y, -1.f, 1.f));
         }
         if (in.turn) {
-            float angle = float((in.now-state.gestureStart)%3600)*.00174532925f;
-            pose.yaw=.43f*sinf(angle);
-            pose.pitch=.25f*sinf(2*angle);
+            float angle = float((in.now - state.gestureStart) % 3600) * .00174532925f;
+            pose.yaw = .43f * sinf(angle);
+            pose.pitch = .25f * sinf(2 * angle);
         }
         pose.left = in.left;
         pose.right = in.right;
@@ -139,7 +138,7 @@ struct Renderer::Frame {
             if (!h.visible)
                 continue;
             tile.draw(side, h, pixels, state, {}, nullptr, canvas.bookMask, 320);
-            const int left=(h.x+1)/2, top=(h.y+1)/2;
+            const int left = (h.x + 1) / 2, top = (h.y + 1) / 2;
             for (int j = 0; j < tile.size; j++)
                 std::copy_n(tile.color + j * tile.size, tile.size, pixels + (top + j) * 320 + left);
         }

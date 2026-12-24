@@ -119,7 +119,7 @@ int main(int argc, char** argv) {
         input.now = 800 + tick * 40;
         render();
         if (tick % 60 == 30) {
-            auto actual = pixels;
+            const auto& actual = pixels;
             renderer.draw({reference.data(), 320, 240, 320});
             assert(actual == reference && actual != front);
         }
@@ -153,7 +153,7 @@ int main(int argc, char** argv) {
     assert(renderer.storage() == frontStorage);
     std::vector<uint16_t> crop(246 * 240, 0x1234);
     renderer.draw({crop.data() + 3, 240, 240, 246, 40, 0});
-    for (int y=0; y<240; ++y) {
+    for (int y = 0; y < 240; ++y) {
         auto row = crop.begin() + y * 246;
         assert(row[2] == 0x1234 && row[243] == 0x1234);
         assert(std::equal(row + 3, row + 243, pixels.begin() + y * 320 + 40));

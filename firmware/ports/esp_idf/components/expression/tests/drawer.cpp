@@ -221,9 +221,7 @@ static void testAvatarDrawer() {
     }
     assert(drawerRowCount(menu.snapshot()) == 17);
     std::vector<uint16_t> pixels(320 * 240);
-    auto draw = [&] {
-        drawDrawerOverlay({pixels.data(), 320, 240, 320, 0, 0}, menu.snapshot());
-    };
+    auto draw = [&] { drawDrawerOverlay({pixels.data(), 320, 240, 320, 0, 0}, menu.snapshot()); };
     auto tap = [&](int y) {
         menu.touchBegin(240, y);
         auto result = menu.touchEnd(240, y);

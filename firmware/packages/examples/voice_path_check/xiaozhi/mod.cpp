@@ -252,7 +252,7 @@ struct Route {
         detail::copy(handshake.data, url.text().data, url.text().size);
         detail::copy(handshake.data + url.text().size, headers.text().data, headers.text().size);
         auto status = detail::call(SC_WS_WORKER_OPEN, &handshake,
-                              sizeof(handshake.header) + url.text().size + headers.text().size);
+                                   sizeof(handshake.header) + url.text().size + headers.text().size);
         socketOpen = status.isOk();
         return status;
     }

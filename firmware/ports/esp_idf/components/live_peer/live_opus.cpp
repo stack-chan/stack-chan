@@ -63,9 +63,10 @@ int Opus::configure(unsigned rate, unsigned frameMs) {
     if (!status)
         status = esp_opus_dec_open(&dec, sizeof(dec), &decoder_);
     if (!status) {
-        int core=1;
+        int core = 1;
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
-        if (!frameMs) core=fixture::opusCore.load();
+        if (!frameMs)
+            core = fixture::opusCore.load();
 #endif
         jobs_ = xQueueCreate(2, sizeof(Job*));
         if (!jobs_ || xTaskCreatePinnedToCoreWithCaps(work, "live-opus", 40 * 1024, this, 8, &worker_, core,
@@ -103,25 +104,26 @@ int Opus::submit(Job& job, unsigned& produced) {
 }
 void Opus::work(void* arg) {
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
-    unsigned enc=0,dec=0,ne=0,nd=0;
+    unsigned enc = 0, dec = 0, ne = 0, nd = 0;
 #endif
     auto& codec = *static_cast<Opus*>(arg);
     for (;;) {
         Job* job{};
         if (xQueueReceive(codec.jobs_, &job, portMAX_DELAY) == pdTRUE) {
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
-            const auto started=esp_timer_get_time();
+            const auto started = esp_timer_get_time();
 #endif
             job->result = job->decode ? codec.decodeFrame(*job) : codec.encodeFrame(*job);
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
-            (job->decode ? dec : enc) += unsigned(esp_timer_get_time()-started);
+            (job->decode ? dec : enc) += unsigned(esp_timer_get_time() - started);
             ++(job->decode ? nd : ne);
 #endif
             xSemaphoreGive(job->finished);
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
-            if (ne>=33) {
-                ESP_LOGI("opus-time","core=%d enc=%u ne=%u dec=%u nd=%u",int(xPortGetCoreID()),enc,ne,dec,nd);
-                enc=dec=ne=nd=0;
+            if (ne >= 33) {
+                ESP_LOGI("opus-time", "core=%d enc=%u ne=%u dec=%u nd=%u", int(xPortGetCoreID()), enc, ne,
+                         dec, nd);
+                enc = dec = ne = nd = 0;
             }
 #endif
         }

@@ -1,7 +1,7 @@
-#include "stackchan/pipeline_slot.hpp"
 #include "controller.hpp"
 #include "stackchan/cascaded_conversation.hpp"
 #include "stackchan/openai_speech_tts.hpp"
+#include "stackchan/pipeline_slot.hpp"
 #include "stackchan/responses_model.hpp"
 #include "stackchan/tool_agent.hpp"
 #include "stackchan/whisper_stt.hpp"
@@ -136,7 +136,8 @@ struct Route {
     }
     static Status close(StackchanContext&) {
         auto result = pipeline.close();
-        if (conversation) conversation->~CascadedConversation();
+        if (conversation)
+            conversation->~CascadedConversation();
         conversation = nullptr;
         return result;
     }

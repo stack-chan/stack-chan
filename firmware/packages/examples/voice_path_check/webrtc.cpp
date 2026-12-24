@@ -42,7 +42,8 @@ struct WebRtc {
         return Status::err(SC_BUSY);
     }
     static Status close(StackchanContext&) {
-        if (!conversation.active()) return Status::ok({});
+        if (!conversation.active())
+            return Status::ok({});
         auto result = conversation.close();
         return result.isOk() ? pollClose() : result;
     }

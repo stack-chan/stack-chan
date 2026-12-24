@@ -75,8 +75,7 @@ struct Duplex::Device {
             const uint8_t volume[] = {uint8_t(steps << 4), 0x64};
             uint8_t actual[2]{};
             if (!M5.In_I2C.writeRegister(0x36, 0x0c, volume, 2, 400000) ||
-                !M5.In_I2C.readRegister(0x36, 0x0c, actual, 2, 400000) ||
-                actual[0] != volume[0])
+                !M5.In_I2C.readRegister(0x36, 0x0c, actual, 2, 400000) || actual[0] != volume[0])
                 return false;
         }
         gain = voice::coreS3DirectPcmGain(drive);
@@ -134,8 +133,8 @@ struct Duplex::Device {
         bool playing = false;
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
         unsigned frames = 0, gaps = 0, dropped = 0, gated = 0;
-        unsigned sound=0, inputSignal=0, shortResumes=0, emptyBlocks=100;
-        unsigned quietInput=0, speechBlocks=0, replyDelay=0;
+        unsigned sound = 0, inputSignal = 0, shortResumes = 0, emptyBlocks = 100;
+        unsigned quietInput = 0, speechBlocks = 0, replyDelay = 0;
 #endif
         while (!stopping.load()) {
             // Absorb packet jitter before starting playback. Bound the wait for a short tail.
@@ -190,38 +189,44 @@ struct Duplex::Device {
                 mic[i] = rxSamples[i * 2];
             constexpr uint32_t count = block;
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
-            fixture::replace(mic,count,gate);
-            if (audible && speechBlocks>=8) {
-                replyDelay=quietInput+1;
-                speechBlocks=0;
+            fixture::replace(mic, count, gate);
+            if (audible && speechBlocks >= 8) {
+                replyDelay = quietInput + 1;
+                speechBlocks = 0;
             }
-            sound+=audible;
+            sound += audible;
             if (received) {
-                shortResumes+=emptyBlocks>0 && emptyBlocks<30;
-                emptyBlocks=0;
-            } else if(emptyBlocks<100) ++emptyBlocks;
+                shortResumes += emptyBlocks > 0 && emptyBlocks < 30;
+                emptyBlocks = 0;
+            } else if (emptyBlocks < 100)
+                ++emptyBlocks;
             if (!gate) {
-                unsigned level=0;
-                for(uint32_t k=0;k<count;k++) level+=abs(int(mic[k]));
-                if (level>count*200) {
+                unsigned level = 0;
+                for (uint32_t k = 0; k < count; k++)
+                    level += abs(int(mic[k]));
+                if (level > count * 200) {
                     ++inputSignal;
                     ++speechBlocks;
-                    quietInput=0;
-                } else if (++quietInput>600) speechBlocks=0;
+                    quietInput = 0;
+                } else if (++quietInput > 600)
+                    speechBlocks = 0;
             }
 #endif
             if (gate)
                 std::fill_n(mic, count, 0);
-            queuedCaptureMs.store(xStreamBufferBytesAvailable(input)/32, std::memory_order_relaxed);
+            queuedCaptureMs.store(xStreamBufferBytesAvailable(input) / 32, std::memory_order_relaxed);
             size_t captureBytes = count * sizeof(int16_t);
             if (captureBytes && xStreamBufferSpacesAvailable(input) >= captureBytes)
                 xStreamBufferSend(input, mic, captureBytes, 0);
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
-            else if (captureBytes) ++dropped;
+            else if (captureBytes)
+                ++dropped;
             gated += gate;
             if (++frames == 100) {
-                ESP_LOGI("duplex-stat", "gaps=%u drops=%u gated=%u muted=%u sound=%u mic=%u resumes=%u delay10=%u", gaps, dropped, gated, unsigned(ampMuted), sound,inputSignal,shortResumes,replyDelay);
-                sound=inputSignal=shortResumes=replyDelay=0;
+                ESP_LOGI("duplex-stat",
+                         "gaps=%u drops=%u gated=%u muted=%u sound=%u mic=%u resumes=%u delay10=%u", gaps,
+                         dropped, gated, unsigned(ampMuted), sound, inputSignal, shortResumes, replyDelay);
+                sound = inputSignal = shortResumes = replyDelay = 0;
                 frames = gaps = dropped = gated = 0;
             }
 #endif
@@ -246,7 +251,7 @@ struct Duplex::Device {
             vStreamBufferDelete(input);
         if (output)
             vStreamBufferDelete(output);
-        queuedCaptureMs=0;
+        queuedCaptureMs = 0;
         heap_caps_free(buffers);
         if (codecs)
             M5.setCoreS3DuplexCodecs(false);

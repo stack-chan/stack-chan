@@ -1,7 +1,7 @@
-#include "socket_conversation.hpp"
 #include "agent_management.hpp"
 #include "openai.hpp"
 #include "presentation.hpp"
+#include "socket_conversation.hpp"
 #include "stackchan/drawer.hpp"
 #include "stackchan/json_view.hpp"
 #include "stackchan/preferences.hpp"

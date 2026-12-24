@@ -291,7 +291,8 @@ class Station final : public Port {
             if (bootChoice_.controlsRetry() && (awaitStart_ || stopping_))
                 return;
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
-            ESP_LOGW("netcheck","reason=%u",unsigned(static_cast<wifi_event_sta_disconnected_t*>(data)->reason));
+            ESP_LOGW("netcheck", "reason=%u",
+                     unsigned(static_cast<wifi_event_sta_disconnected_t*>(data)->reason));
 #endif
             *network_ = NetworkState::connecting;
             if (bootChoice_.controlsRetry()) {
@@ -416,7 +417,7 @@ class Station final : public Port {
         auto err = Store::load(saved);
         if (err == ESP_OK) {
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
-            ESP_LOGI("netcheck","configured=%u",unsigned(!saved.empty()));
+            ESP_LOGI("netcheck", "configured=%u", unsigned(!saved.empty()));
 #endif
             setup_.boot(saved);
             if (!route(saved))
@@ -593,13 +594,14 @@ void stackchan_wifi_fixture(bool enabled) {
 #endif
 
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
-bool testNetwork(const char* name,const char* password) {
+bool testNetwork(const char* name, const char* password) {
     stackchan::wifi::Credentials creds{};
-    if (!*name || strlen(name)>32 || strlen(password)<8 || strlen(password)>63) return false;
-    strcpy(creds.name,name);
-    strcpy(creds.password,password);
-    bool ok=station.temporaryNetwork(creds);
-    stackchan::wifi::wipe(&creds,sizeof(creds));
+    if (!*name || strlen(name) > 32 || strlen(password) < 8 || strlen(password) > 63)
+        return false;
+    strcpy(creds.name, name);
+    strcpy(creds.password, password);
+    bool ok = station.temporaryNetwork(creds);
+    stackchan::wifi::wipe(&creds, sizeof(creds));
     return ok;
 }
 #endif

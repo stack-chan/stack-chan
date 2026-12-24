@@ -1,7 +1,7 @@
 #include "stackchan_widgets.hpp"
+#include "stackchan/round_rect.hpp"
 #include "stackchan_password_keys.hpp"
 #include "stackchan_widget_font.hpp"
-#include "stackchan/round_rect.hpp"
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
@@ -16,15 +16,14 @@ namespace gfx = shapoco::gfx2d;
 struct Rect {
     int x{}, y{}, w{}, h{};
     bool empty() const { return w <= 0 || h <= 0; }
-    bool contains(int px, int py) const {
-        return px >= x && px < x + w && py >= y && py < y + h;
-    }
+    bool contains(int px, int py) const { return px >= x && px < x + w && py >= y && py < y + h; }
     Rect intersect(Rect b) const {
         const int l = std::max(x, b.x), t = std::max(y, b.y);
         return {l, t, std::min(x + w, b.x + b.w) - l, std::min(y + h, b.y + b.h) - t};
     }
     void include(Rect b) {
-        if (b.empty()) return;
+        if (b.empty())
+            return;
         if (empty()) {
             *this = b;
             return;
@@ -36,18 +35,21 @@ struct Rect {
 
 Surface clipped(Surface s, Rect rect) {
     auto a = rect.intersect({s.originX, s.originY, s.width, s.height});
-    if (a.empty()) return {};
+    if (a.empty())
+        return {};
     return {s.pixels + (a.y - s.originY) * s.stride + (a.x - s.originX), a.w, a.h, s.stride, a.x, a.y};
 }
 
 void fill(Surface s, Rect r, uint16_t color, uint8_t opacity = 255) {
-    gfx::Graphics2D target(gfx::makeSurface(gfx::PixelFormat::RGB565, s.width, s.height, s.pixels,
-                                           s.stride * sizeof(uint16_t)));
+    gfx::Graphics2D target(
+        gfx::makeSurface(gfx::PixelFormat::RGB565, s.width, s.height, s.pixels, s.stride * sizeof(uint16_t)));
     target.setOpacity(opacity);
     target.fillRect(r.x - s.originX, r.y - s.originY, r.w, r.h, gfx::rgb565ToColor(color));
 }
 
-int inset(uint16_t kind) { return kind == SC_WIDGET_SLIDER ? 12 : 8; }
+int inset(uint16_t kind) {
+    return kind == SC_WIDGET_SLIDER ? 12 : 8;
+}
 
 void drawSlider(Surface s, Rect r, uint16_t kind, int percent) {
     const bool seek = kind != SC_WIDGET_SLIDER;
@@ -57,7 +59,8 @@ void drawSlider(Surface s, Rect r, uint16_t kind, int percent) {
     const int x = r.x + margin;
     const int value = (width * percent + 50) / 100;
     fill(s, {x, y, width, 4}, seek ? 0xcebc : 0x4a8b);
-    if (value) fill(s, {x, y, value, 4}, seek ? 0x231d : 0x45fd);
+    if (value)
+        fill(s, {x, y, value, 4}, seek ? 0x231d : 0x45fd);
     if (seek)
         fill(s, {x + value - 4, y - 5, 8, 14}, kind == SC_WIDGET_SEEK ? 0x231d : 0x9517);
     else
@@ -77,8 +80,8 @@ void drawBox(Surface s, Rect r, const sc_widget& node, bool pressed) {
         fill(s, {r.x + r.w - border, r.y, border, r.h}, style.border);
     }
     const int left = style.left_aligned ? style.inset : border;
-    drawText(s, r.x + left, r.y, r.w - left - border, r.h, box.caption, style.foreground,
-             Font::widget, style.left_aligned);
+    drawText(s, r.x + left, r.y, r.w - left - border, r.h, box.caption, style.foreground, Font::widget,
+             style.left_aligned);
 }
 
 void drawLevel(Surface s, Rect r, const sc_widget& row) {
@@ -102,8 +105,8 @@ void drawButton(Surface s, Rect r, const sc_widget& node, bool pressed, bool ena
         color = 0x31a7;
     if (node.kind == SC_WIDGET_ACTION_BUTTON && r.w >= 12 && r.h >= 12) {
         for (int y = 0; y < s.height; ++y)
-            graphics::paintRoundRectSpan(s.pixels + y * s.stride, s.originX - r.x, s.originY + y - r.y,
-                                         r.w, r.h, s.width, color);
+            graphics::paintRoundRectSpan(s.pixels + y * s.stride, s.originX - r.x, s.originY + y - r.y, r.w,
+                                         r.h, s.width, color);
     } else if (node.kind != SC_WIDGET_PLAIN_BUTTON && node.kind != SC_WIDGET_ICON) {
         fill(s, r, color);
     }
@@ -176,7 +179,8 @@ struct Display::Projection {
         for (unsigned k = tree.count; k; --k) {
             unsigned i = order[k - 1];
             const auto& n = tree.nodes[i];
-            if (!visible[i].contains(x, y)) continue;
+            if (!visible[i].contains(x, y))
+                continue;
             if (sc_widget_is_slider(n.kind) || sc_widget_is_button(n.kind)) {
                 if ((tree.disabledButtons & (1u << i)) || (n.kind == SC_WIDGET_LEVEL_ROW && !n.color))
                     return nullptr;
@@ -188,13 +192,15 @@ struct Display::Projection {
 
     void paint(Surface band, unsigned i) const {
         const auto s = clipped(band, visible[i]);
-        if (!s.pixels) return;
+        if (!s.pixels)
+            return;
         const auto& n = tree.nodes[i];
         const auto r = bounds[i];
         const bool pressed = n.id == pressedButton && !(tree.disabledButtons & (1u << i));
         if (sc_widget_is_label(n.kind)) {
-            const Font font = n.kind == SC_WIDGET_BRAND_TEXT ? Font::brand :
-                              n.kind == SC_WIDGET_TEXT ? Font::widget : Font::settings;
+            const Font font = n.kind == SC_WIDGET_BRAND_TEXT ? Font::brand
+                              : n.kind == SC_WIDGET_TEXT     ? Font::widget
+                                                             : Font::settings;
             const bool wrap = n.kind == SC_WIDGET_PARAGRAPH;
             drawText(s, r.x, r.y - int(wrap), r.w, r.h + int(wrap), tree.text(i), n.color, font,
                      wrap || n.kind == SC_WIDGET_LEFT_TEXT, tree.lineHeights[i], wrap);
@@ -211,13 +217,14 @@ struct Display::Projection {
         } else if (n.kind == SC_WIDGET_IMAGE64) {
             if (thumbnail && n.id == tree.imageNode)
                 for (int y = 0; y < s.height; ++y)
-                    std::copy_n(&thumbnail->pixels[(s.originY + y - r.y) * 64 + s.originX - r.x],
-                                s.width, s.pixels + y * s.stride);
+                    std::copy_n(&thumbnail->pixels[(s.originY + y - r.y) * 64 + s.originX - r.x], s.width,
+                                s.pixels + y * s.stride);
         } else if (n.kind == SC_WIDGET_STENCIL) {
             for (unsigned j = 0; j < sizeof(n.text); j += sizeof(sc_widget_span)) {
                 sc_widget_span span;
                 std::memcpy(&span, n.text + j, sizeof(span));
-                if (!span.width) break;
+                if (!span.width)
+                    break;
                 fill(s, {r.x + span.x, r.y + span.y, span.width, span.height}, n.color);
             }
         } else {
@@ -411,9 +418,11 @@ bool Display::draw(expression::DrawerModel& model, const expression::DrawerSnaps
         bytes < 320 * sizeof(uint16_t))
         return false;
     const int top = screen.fullScreen ? 0 : 44;
-    if (!view_ || view_->launcher != launcher || view_->session != screen.mainSession || view_->originY != top) {
+    if (!view_ || view_->launcher != launcher || view_->session != screen.mainSession ||
+        view_->originY != top) {
         view_.reset(new (std::nothrow) Projection);
-        if (!view_) return false;
+        if (!view_)
+            return false;
         view_->launcher = launcher;
         view_->session = screen.mainSession;
         view_->originY = top;
@@ -448,7 +457,8 @@ bool Display::draw(expression::DrawerModel& model, const expression::DrawerSnaps
         }
         v.layout(changed);
         if (v.tree.imageNode && v.tree.imageRevision != v.thumbnailRevision) {
-            if (!v.thumbnail) v.thumbnail.reset(new (std::nothrow) thumbnail::Image);
+            if (!v.thumbnail)
+                v.thumbnail.reset(new (std::nothrow) thumbnail::Image);
             if (!v.thumbnail || !model.copyThumbnail(v.session, v.tree.imageRevision, *v.thumbnail))
                 return false;
             v.thumbnailRevision = v.tree.imageRevision;
@@ -458,7 +468,8 @@ bool Display::draw(expression::DrawerModel& model, const expression::DrawerSnaps
     if (v.keyNode && v.passwordKeys.tick())
         v.dirty.include(v.visible[v.keyNode - 1]);
     const auto area = v.dirty;
-    if (area.empty()) return true;
+    if (area.empty())
+        return true;
     const int rows = std::min<size_t>(area.h, bytes / (sizeof(uint16_t) * area.w));
     for (int y = area.y; y < area.y + area.h; y += rows) {
         Surface band{pixels, area.w, std::min(rows, area.y + area.h - y), area.w, area.x, y};
@@ -468,7 +479,8 @@ bool Display::draw(expression::DrawerModel& model, const expression::DrawerSnaps
                 v.paint(band, v.order[i]);
         }
         band.originY += top;
-        if (launcher) expression::drawDrawerBase(band, screen);
+        if (launcher)
+            expression::drawDrawerBase(band, screen);
         flush(output, band);
     }
     v.dirty = {};

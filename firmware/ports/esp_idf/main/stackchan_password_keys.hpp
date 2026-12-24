@@ -1,11 +1,11 @@
 #pragma once
+#include "stackchan/round_rect.hpp"
 #include "stackchan_password_icons.hpp"
 #include "stackchan_widget_font.hpp"
-#include "stackchan/round_rect.hpp"
-#include <shapoco/gfx2d/graphics2d.hpp>
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <shapoco/gfx2d/graphics2d.hpp>
 
 namespace stackchan::widgets {
 class PasswordKeys {
@@ -13,10 +13,7 @@ class PasswordKeys {
     static constexpr unsigned special = 29, none = 34;
     static constexpr int fieldHeight = 24;
     inline static constexpr char maps[3][30]{
-        "qwertyuiopasdfghjklzxcvbnm',.",
-        "QWERTYUIOPASDFGHJKLZXCVBNM\"<>",
-        "1234567890#$%&*()_@!?/\\;:=+-\""
-    };
+        "qwertyuiopasdfghjklzxcvbnm',.", "QWERTYUIOPASDFGHJKLZXCVBNM\"<>", "1234567890#$%&*()_@!?/\\;:=+-\""};
     struct Key {
         int16_t x, y, w, h;
     } keys_[34]{};
@@ -174,7 +171,7 @@ class PasswordKeys {
     void draw(expression::Surface s, int x, int y) const {
         namespace gfx = shapoco::gfx2d;
         gfx::Graphics2D g(gfx::makeSurface(gfx::PixelFormat::RGB565, s.width, s.height, s.pixels,
-                                          s.stride * sizeof(uint16_t)));
+                                           s.stride * sizeof(uint16_t)));
         auto rect = [&](int l, int t, int w, int h, uint16_t ink) {
             g.fillRect(l - s.originX, t - s.originY, w, h, gfx::rgb565ToColor(ink));
         };
@@ -230,7 +227,8 @@ class PasswordKeys {
                 dx = (r - l + 1) / 2 - 17;
                 dy = 10;
             }
-            for (int y = std::max<int>(0, s.originY - t - dy); y < std::min<int>(20, s.originY + s.height - t - dy); ++y)
+            for (int y = std::max<int>(0, s.originY - t - dy);
+                 y < std::min<int>(20, s.originY + s.height - t - dy); ++y)
                 for (int x = 0; x < w; ++x) {
                     const unsigned a4 = password_icons::alpha(u + x, y);
                     put(l + dx + x, t + dy + y, graphics::blendCorner(color, 0xffff, a4 * 2 + (a4 >> 3)));

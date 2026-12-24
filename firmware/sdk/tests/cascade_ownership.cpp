@@ -7,7 +7,7 @@ using namespace stackchan::voice;
 namespace {
 unsigned leases, releases, drains;
 CascadedConversation* active{};
-enum class CancelAt { none, open, read, drain } cancelAt{};
+enum class CancelAt : uint8_t { none, open, read, drain } cancelAt{};
 void cancel(CancelAt where) {
     if (cancelAt == where) {
         cancelAt = CancelAt::none;

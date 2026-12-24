@@ -136,15 +136,22 @@ class Reactions {
         const auto gesture = text(e, 9);
         result.nod = gesture.equals("nod");
         const auto hands = text(e, 10);
-        if (hands.equals("clap")) result.hand = "clap";
-        else if (hands.equals("think")) result.hand = "thinking";
-        else if (hands.equals("janken")) result.hand = "rock-paper-scissors";
-        else if (hands.equals("book")) result.prop = "read-book";
-        else if (hands.equals("guitar")) result.prop = "play-guitar";
-        else if (hands.equals("mug")) result.prop = "drink-mug";
-        else if (hands.equals("camera")) result.prop = "take-photo";
-        if (!result.changeExpression && !result.nod && !result.hand.size &&
-            !result.prop.size && !gesture.equals("none"))
+        if (hands.equals("clap"))
+            result.hand = "clap";
+        else if (hands.equals("think"))
+            result.hand = "thinking";
+        else if (hands.equals("janken"))
+            result.hand = "rock-paper-scissors";
+        else if (hands.equals("book"))
+            result.prop = "read-book";
+        else if (hands.equals("guitar"))
+            result.prop = "play-guitar";
+        else if (hands.equals("mug"))
+            result.prop = "drink-mug";
+        else if (hands.equals("camera"))
+            result.prop = "take-photo";
+        if (!result.changeExpression && !result.nod && !result.hand.size && !result.prop.size &&
+            !gesture.equals("none"))
             return {};
         d.lastEnd = fragment->end;
         d.lastSequence = fragment->sequence;

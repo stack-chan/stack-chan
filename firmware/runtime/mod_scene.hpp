@@ -10,6 +10,7 @@ namespace stackchan::scene_host {
 #include "../core/scene/scene.h"
 class ModScene {
     std::unique_ptr<sc_scene_engine> engine_;
+
   public:
     void reset() { engine_.reset(); }
     int32_t call(uint32_t op, void* data, uint32_t size, int64_t now) {
@@ -29,8 +30,8 @@ class ModScene {
             desc.event_count = p.count;
             for (unsigned i = 0; i < p.count; ++i) {
                 auto cue = p.cues[i];
-                if (cue.offset_ms >= p.duration_ms || (i && cue.offset_ms < p.cues[i-1].offset_ms)
-                    || cue.action > INT32_MAX)
+                if (cue.offset_ms >= p.duration_ms || (i && cue.offset_ms < p.cues[i - 1].offset_ms) ||
+                    cue.action > INT32_MAX)
                     return SC_INVALID;
                 desc.events[i] = {cue.offset_ms, 1, int32_t(cue.action)};
             }
@@ -60,4 +61,4 @@ class ModScene {
         return SC_INVALID;
     }
 };
-}
+} // namespace stackchan::scene_host

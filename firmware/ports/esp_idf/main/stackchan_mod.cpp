@@ -584,9 +584,11 @@ void renderTask(void* data) {
                 avatar.draw(surface);
             else expression::drawFaceDesign(surface, frame.design, frame.emotion, frame.leftEye * eyelid, frame.rightEye * eyelid,
                                  mouth, palette, motion);
-            if (!useAvatar || reaction < 0) expression::drawHandAnimation(surface,frame.hand.key(),ms-frame.hand.startMs,palette);
+            if (!useAvatar || reaction < 0)
+                expression::drawHandAnimation(surface, frame.hand.key(), ms - frame.hand.startMs, palette);
             expression::drawHandPose(surface, frame.trackedHands, palette);
-            if (!useAvatar || reaction < 0) expression::drawHandProp(surface,frame.prop.key(),ms-frame.prop.startMs,palette);
+            if (!useAvatar || reaction < 0)
+                expression::drawHandProp(surface, frame.prop.key(), ms - frame.prop.startMs, palette);
             expression::drawEmoticon(surface, frame.effect.key(), ms - frame.effect.startMs, frame.primary,
                                      frame.effectBounds);
             if (menu.screen == expression::ScreenKind::face)

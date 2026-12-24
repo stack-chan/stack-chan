@@ -1,4 +1,5 @@
 #pragma once
+#include "mod_scene.hpp"
 #include "stackchan/context.hpp"
 #include "stackchan/drawer_model.hpp"
 #include "stackchan/mod_loader.hpp"
@@ -6,7 +7,6 @@
 #include "stackchan_mod_http.hpp"
 #include "stackchan_mod_server.hpp"
 #include "stackchan_mp3.hpp"
-#include "mod_scene.hpp"
 #include <chrono>
 #include <memory>
 

@@ -1,5 +1,6 @@
 #include "cJSON.h"
 #include "stackchan/live_conversation.hpp"
+#include "stackchan/live_gain.hpp"
 #include <cassert>
 #include <cstring>
 #include <iostream>
@@ -117,6 +118,13 @@ const esp_peer_ops_t* esp_peer_get_default_impl() {
 }
 }
 int main() {
+    using stackchan::live::speakerDrive;
+    assert(speakerDrive(0).pcm == 0 && speakerDrive(10).attenuation == 6);
+    assert(speakerDrive(10).pcm > .794f && speakerDrive(10).pcm < .795f);
+    for (unsigned v = 1; v <= 100; ++v) {
+        auto a = speakerDrive(v - 1), b = speakerDrive(v);
+        assert(a.pcm < b.pcm && b.pcm <= 1 && a.attenuation >= b.attenuation);
+    }
     Observer events;
     Service http;
     Conversation c(http, events);

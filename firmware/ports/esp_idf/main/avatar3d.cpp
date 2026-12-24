@@ -26,17 +26,25 @@ template <class T> static void release(T*& value) {
 }
 
 int reactionScene(std::string_view hand, std::string_view prop) {
-    if (!hand.empty() && !prop.empty()) return -1;
+    if (!hand.empty() && !prop.empty())
+        return -1;
     if (prop.empty()) {
-        if (hand == "clap") return ui::Clap;
-        if (hand == "thinking") return ui::Think;
-        if (hand == "rock-paper-scissors") return ui::Janken;
+        if (hand == "clap")
+            return ui::Clap;
+        if (hand == "thinking")
+            return ui::Think;
+        if (hand == "rock-paper-scissors")
+            return ui::Janken;
         return -1;
     }
-    if (prop == "read-book") return ui::Book;
-    if (prop == "play-guitar") return ui::Guitar;
-    if (prop == "drink-mug") return ui::Mug;
-    if (prop == "take-photo") return ui::Camera;
+    if (prop == "read-book")
+        return ui::Book;
+    if (prop == "play-guitar")
+        return ui::Guitar;
+    if (prop == "drink-mug")
+        return ui::Mug;
+    if (prop == "take-photo")
+        return ui::Camera;
     return -1;
 }
 
@@ -73,7 +81,8 @@ struct Renderer::Frame {
             state.cycling = selected == ui::Reset;
             state.gesture = state.cycling ? ui::Frown : ui::Gesture(selected);
             state.gestureStart = in.now;
-            if (revisionChanged) state.controls = {};
+            if (revisionChanged)
+                state.controls = {};
             state.controls.manual = state.gesture != ui::Demo;
             hands = hands::Motion{};
         }
@@ -107,7 +116,8 @@ struct Renderer::Frame {
             pose.left *= .5f;
             pose.right *= .5f;
         }
-        if (reaction < 0) state.applyExpression(pose, in.now - state.gestureStart);
+        if (reaction < 0)
+            state.applyExpression(pose, in.now - state.gestureStart);
         if (in.speaking || in.mouth > 0)
             pose.mouth = in.mouth;
         const bool square = state.gesture != ui::None;

@@ -31,13 +31,22 @@ struct Host {
         auto& h = *static_cast<Host*>(raw);
         h.lastCall = op;
         switch (op) {
-        case SC_BALLOON_SHOW: h.balloon = true; break;
-        case SC_BALLOON_HIDE: h.balloon = false; break;
+        case SC_BALLOON_SHOW:
+            h.balloon = true;
+            break;
+        case SC_BALLOON_HIDE:
+            h.balloon = false;
+            break;
         case SC_SCENE_PLAY:
         case SC_SCENE_POLL:
-        case SC_SCENE_STOP: return h.scene.call(op, bytes, size, h.now);
-        case SC_PROP: h.prop.assign(reinterpret_cast<char*>(bytes), size); break;
-        case SC_HAND: h.hand.assign(reinterpret_cast<char*>(bytes), size); break;
+        case SC_SCENE_STOP:
+            return h.scene.call(op, bytes, size, h.now);
+        case SC_PROP:
+            h.prop.assign(reinterpret_cast<char*>(bytes), size);
+            break;
+        case SC_HAND:
+            h.hand.assign(reinterpret_cast<char*>(bytes), size);
+            break;
         case SC_LIVE_STATUS: {
             sc_live_status status{h.phase, 0, 0, 0};
             memcpy(bytes, &status, size);
@@ -96,14 +105,16 @@ int main(int argc, char** argv) {
     std::ifstream input(argv[1], std::ios::binary);
     std::vector<uint8_t> bytes{std::istreambuf_iterator<char>(input), {}};
     Host host;
-    sc_cue_plan bad{20,2,{{10,1},{5,2}}};
-    assert(host.scene.call(SC_SCENE_PLAY,&bad,sizeof(bad),0)==SC_INVALID);
-    sc_cue_plan valid{20,2,{{0,1},{10,2}}};
-    assert(host.scene.call(SC_SCENE_PLAY,&valid,sizeof(valid),0)==SC_OK);
+    sc_cue_plan bad{20, 2, {{10, 1}, {5, 2}}};
+    assert(host.scene.call(SC_SCENE_PLAY, &bad, sizeof(bad), 0) == SC_INVALID);
+    sc_cue_plan valid{20, 2, {{0, 1}, {10, 2}}};
+    assert(host.scene.call(SC_SCENE_PLAY, &valid, sizeof(valid), 0) == SC_OK);
     sc_cue_batch batch{};
-    assert(host.scene.call(SC_SCENE_POLL,&batch,sizeof(batch),0)==SC_OK && batch.count==1 && batch.actions[0]==1);
-    assert(host.scene.call(SC_SCENE_STOP,nullptr,0,4)==SC_OK);
-    assert(host.scene.call(SC_SCENE_POLL,&batch,sizeof(batch),12)==SC_OK && !batch.count && batch.next_ms==-1);
+    assert(host.scene.call(SC_SCENE_POLL, &batch, sizeof(batch), 0) == SC_OK && batch.count == 1 &&
+           batch.actions[0] == 1);
+    assert(host.scene.call(SC_SCENE_STOP, nullptr, 0, 4) == SC_OK);
+    assert(host.scene.call(SC_SCENE_POLL, &batch, sizeof(batch), 12) == SC_OK && !batch.count &&
+           batch.next_ms == -1);
     stackchan::mod_loader::Module guest;
     assert(bytes.size() > 20 && guest.open(bytes.data() + 20, bytes.size() - 20, Host::dispatch, &host));
     unsigned callCount{};
@@ -136,7 +147,8 @@ int main(int argc, char** argv) {
             std::string(
                 R"({"type":"decision.event","source_event_type":"session.input_transcript.delta","source_event_id":")") +
             id +
-            R"(","delegation_id":null,"trigger_id":"r","event":{"type":"decision.completed","decision":{"answers":[{"type":"choice","name":"expression","choice":"happy"},{"type":"choice","name":"gesture","choice":")" + gesture + R"("},{"type":"choice","name":"hands","choice":")" + hands + R"("}]}}})");
+            R"(","delegation_id":null,"trigger_id":"r","event":{"type":"decision.completed","decision":{"answers":[{"type":"choice","name":"expression","choice":"happy"},{"type":"choice","name":"gesture","choice":")" +
+            gesture + R"("},{"type":"choice","name":"hands","choice":")" + hands + R"("}]}}})");
         event(SC_TIMER);
         event(SC_TIMER);
     };

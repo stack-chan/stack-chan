@@ -405,12 +405,16 @@ int32_t InstalledMod::dispatch(void* self, uint32_t op, uint8_t* data, uint32_t 
 #endif
     const auto status = mod.call(op, data, size);
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
-    if (op == SC_SCENE_PLAY || op == SC_SCENE_STOP || op == SC_HAND || op == SC_PROP ||
-        op == SC_EMOTION || op == SC_TEMPORARY_MOTION) {
-        const char* action = op == SC_SCENE_PLAY ? "play" : op == SC_SCENE_STOP ? "stop" :
-            op == SC_HAND ? "hand" : op == SC_PROP ? "prop" : op == SC_EMOTION ? "face" : "neck";
-        hostLog(mod.platform_, LogLevel::info, "scene-test", "%s result=%d value=%u", action,
-                int(status), unsigned(size && op != SC_HAND && op != SC_PROP ? data[0] : size));
+    if (op == SC_SCENE_PLAY || op == SC_SCENE_STOP || op == SC_HAND || op == SC_PROP || op == SC_EMOTION ||
+        op == SC_TEMPORARY_MOTION) {
+        const char* action = op == SC_SCENE_PLAY   ? "play"
+                             : op == SC_SCENE_STOP ? "stop"
+                             : op == SC_HAND       ? "hand"
+                             : op == SC_PROP       ? "prop"
+                             : op == SC_EMOTION    ? "face"
+                                                   : "neck";
+        hostLog(mod.platform_, LogLevel::info, "scene-test", "%s result=%d value=%u", action, int(status),
+                unsigned(size && op != SC_HAND && op != SC_PROP ? data[0] : size));
     }
 #endif
 #if CONFIG_STACKCHAN_TRACE_PLAYBACK_RENDER
@@ -1131,8 +1135,10 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
     case SC_SCENE_PLAY:
     case SC_SCENE_POLL:
     case SC_SCENE_STOP:
-        return scene_.call(op, data, size, std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::steady_clock::now().time_since_epoch()).count());
+        return scene_.call(op, data, size,
+                           std::chrono::duration_cast<std::chrono::milliseconds>(
+                               std::chrono::steady_clock::now().time_since_epoch())
+                               .count());
     case SC_TEMPORARY_MOTION: {
         sc_temporary_motion cmd{};
         if (!read(data, size, cmd))

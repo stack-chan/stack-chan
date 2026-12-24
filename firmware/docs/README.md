@@ -32,6 +32,7 @@ This directory contains setup guides, Host API 9 MOD references, voice and TTS d
 
 - [Android USB Audio Dock protocol (Japanese)](./host/android-usb-audio.md)
 - [M5StackChan CoreS3 smoke checks](./host/m5stackchan-cores3-smoke.md)
+- [Interactive hardware testing](./host/hardware-test.md)
 - [Piu UI performance policy](./host/piu-performance-policy.md)
 - [CoreS3 SD files and shared GPIO35 guard](./host/sd-files.md)
 - [Image face and image avatar UI](./host/image-face.md)

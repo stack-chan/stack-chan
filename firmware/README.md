@@ -32,11 +32,14 @@ For a first trial, the [Stack-chan browser tools](https://stack-chan.github.io/s
 The standard firmware target is M5StackChan CoreS3.
 To change the source code, run these commands from the `firmware` directory:
 
+With Moddable SDK 10.5.0, run [`npm run setup:xsl`](docs/setup/getting-started.md) once after loading the SDK environment. It patches and rebuilds the SDK linker to accommodate the standard CoreS3 host.
+
 ```console
 npm i
 npm run setup
 npm run setup -- --device=esp32
 npm run doctor
+npm run setup:xsl
 npm run flash
 ```
 

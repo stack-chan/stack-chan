@@ -23,6 +23,12 @@ export function toLiveDecisionEvent(message) {
     !Array.isArray(answers)
   )
     return
+  const choices = []
+  for (let i = 0; i < answers.length; i++) {
+    const answer = answers[i]
+    if (answer?.type === 'choice' && typeof answer.name === 'string' && typeof answer.choice === 'string')
+      choices.push({ type: 'choice', name: answer.name, choice: answer.choice })
+  }
   return {
     type: 'decision.event',
     delegation_id,
@@ -31,13 +37,7 @@ export function toLiveDecisionEvent(message) {
     source_event_id,
     event: {
       type: 'decision.completed',
-      decision: {
-        answers: answers.flatMap((answer) =>
-          answer?.type === 'choice' && typeof answer.name === 'string' && typeof answer.choice === 'string'
-            ? [{ type: 'choice', name: answer.name, choice: answer.choice }]
-            : [],
-        ),
-      },
+      decision: { answers: choices },
     },
   }
 }
@@ -220,8 +220,8 @@ export function liveConversation(options, platform) {
         onTranscript(fragment) {
           if (scope.signal.aborted) return
           callback('onTranscript', fragment)
-          const id = `fragment_${++serial}`
           if (delegation.kind === 'client') {
+            const id = `fragment_${++serial}`
             const bounded = { ...fragment, id, delta: fragment.delta.slice(-8192) }
             fragments.push(bounded)
             chars += bounded.delta.length

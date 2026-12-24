@@ -2,6 +2,7 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { isDeepStrictEqual } from 'node:util'
 
 const root = fileURLToPath(new URL('../../', import.meta.url))
 const firmware = join(root, 'firmware')
@@ -21,6 +22,10 @@ const web = (script) => ['npm', '--prefix', '../web', 'run', script]
 const checks = {
   biome: [['npx', 'biome', 'ci', '.', '--error-on-warnings']],
   fast: [npm('test'), npm('check:legacy-names'), npm('check:architecture')],
+  hardwareTest: [
+    ['node', '--test', 'scripts/hardware-test.test.mjs', '../web/editor/esptool-installer.test.mjs'],
+    npm('test:hardware', '--', '--help'),
+  ],
   native: [npm('test:avatar-dsl:native'), npm('test:avatar-dsl:damage')],
   manifest: [npm('check:manifest')],
   xs: [npm('test:moddable')],
@@ -46,7 +51,7 @@ const sdkChecks = new Set([
   'gallery',
   'mod',
 ])
-const fullChecks = Object.keys(checks)
+const fullChecks = Object.keys(checks).filter((name) => name !== 'hardwareTest')
 
 export function parsePushUpdates(input) {
   return input
@@ -65,7 +70,17 @@ export function parsePushUpdates(input) {
 
 // Only known non-code paths are excluded. API, shared code, toolchain, workflow,
 // unknown paths and missing diff bases conservatively select the full suite.
-export function planChecks(paths, { full = false, hasManifest = () => false } = {}) {
+const hardwareTestPaths = new Set([
+  'firmware/scripts/hardware-test.mjs',
+  'firmware/scripts/hardware-test.test.mjs',
+  'firmware/docs/host/hardware-test.md',
+  'firmware/docs/host/hardware-test_ja.md',
+])
+
+export function planChecks(
+  paths,
+  { full = false, hasManifest = () => false, hardwarePackageOnly = false, hasHardwareTest = false } = {},
+) {
   const selected = new Set()
   const mods = new Set()
   const add = (...names) => {
@@ -80,6 +95,16 @@ export function planChecks(paths, { full = false, hasManifest = () => false } = 
       /^(?:case|schematics)\//.test(path) ||
       (/^docs\/.*\.md$/.test(path) && !/^docs\/(?:specs\/|operations\/visual-programming-)/.test(path))
     ) {
+      continue
+    }
+    if (
+      hasHardwareTest &&
+      (hardwareTestPaths.has(path) ||
+        (hardwarePackageOnly && path === 'firmware/package.json') ||
+        ((path === 'firmware/docs/README.md' || path === 'firmware/docs/README_ja.md') &&
+          paths.some((changed) => hardwareTestPaths.has(changed))))
+    ) {
+      add('biome', 'fast', 'hardwareTest')
       continue
     }
     if (path.startsWith('web/')) {
@@ -97,9 +122,11 @@ export function planChecks(paths, { full = false, hasManifest = () => false } = 
     }
     add(...fullChecks)
   }
+  if (hasHardwareTest && fullChecks.every((name) => selected.has(name))) add('hardwareTest')
   const order = [
     'biome',
     'fast',
+    'hardwareTest',
     'native',
     'manifest',
     'xs',
@@ -126,27 +153,198 @@ export function planChecks(paths, { full = false, hasManifest = () => false } = 
 }
 
 function git(...args) {
-  return execFileSync('git', args, { cwd: root, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 })
+  return execFileSync('git', args, {
+    cwd: root,
+    encoding: 'utf8',
+    maxBuffer: 32 * 1024 * 1024,
+    ...(args[0] === 'ls-remote' ? { timeout: 10000, stdio: ['ignore', 'pipe', 'ignore'] } : {}),
+  })
 }
 
-export function pushPaths(updates, runGit = git) {
+export function isHardwarePackageAddition(before, after) {
+  try {
+    const previous = JSON.parse(before)
+    const next = JSON.parse(after)
+    if (
+      Object.hasOwn(previous.scripts, 'test:hardware') ||
+      next.scripts['test:hardware'] !== 'node scripts/hardware-test.mjs' ||
+      typeof previous.scripts['test:unit'] !== 'string' ||
+      typeof next.scripts['test:unit'] !== 'string'
+    ) {
+      return false
+    }
+    const token = ' scripts/hardware-test.test.mjs'
+    if (previous.scripts['test:unit'].includes(token) || !next.scripts['test:unit'].includes(`${token} `)) {
+      return false
+    }
+    delete next.scripts['test:hardware']
+    next.scripts['test:unit'] = next.scripts['test:unit'].replace(`${token} `, ' ')
+    return isDeepStrictEqual(previous, next)
+  } catch {
+    return false
+  }
+}
+
+function githubRepository(remoteUrl) {
+  return /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+?)(?:\.git)?$/.exec(
+    remoteUrl ?? '',
+  )?.[1]
+}
+
+function githubApi(query) {
+  return JSON.parse(
+    execFileSync('gh', ['api', '--hostname', 'github.com', query], {
+      encoding: 'utf8',
+      timeout: 10000,
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }),
+  )
+}
+
+function githubPullRequests(repo, branch) {
+  const owner = repo.split('/')[0]
+  return githubApi(`repos/${repo}/pulls?state=open&head=${encodeURIComponent(`${owner}:${branch}`)}&per_page=2`)
+}
+
+const targetWorkflowJobs = {
+  'build.yml': [
+    'changes',
+    'test-fast',
+    'biome',
+    'test-moddable (0)',
+    'test-moddable (1)',
+    'test-smoke',
+    'web-visual',
+    'test',
+  ],
+  'bundle.yml': [
+    'Bundle web artifacts',
+    ...[...releases, 'm5stack_stopwatch'].map((target) => `Release build (${target})`),
+    'build',
+  ],
+}
+
+function githubTargetRun(repo, workflow, branch, sha) {
+  const query = `repos/${repo}/actions/workflows/${workflow}/runs?branch=${encodeURIComponent(branch)}&event=push&head_sha=${sha}&per_page=1`
+  const run = githubApi(query).workflow_runs?.[0]
+  if (
+    run?.status !== 'completed' ||
+    run.conclusion !== 'success' ||
+    !Number.isSafeInteger(run.id) ||
+    !Number.isSafeInteger(run.run_attempt)
+  )
+    return run
+  const jobs = githubApi(`repos/${repo}/actions/runs/${run.id}/attempts/${run.run_attempt}/jobs?per_page=100`).jobs
+  return { ...run, jobs }
+}
+
+export function verifiedPrScope(
+  update,
+  remoteUrl,
+  runGit = git,
+  getPullRequests = githubPullRequests,
+  getTargetRun = githubTargetRun,
+) {
+  const repo = githubRepository(remoteUrl)
+  const branch = update.remoteRef?.slice('refs/heads/'.length)
+  if (!repo || !branch || !update.remoteRef.startsWith('refs/heads/') || zero.test(update.remote)) return null
+  try {
+    if (!runGit('rev-list', '--merges', `${update.remote}..${update.local}`).trim()) return null
+    const prs = getPullRequests(repo, branch)
+    if (!Array.isArray(prs) || prs.length !== 1) return null
+    const [pr] = prs
+    const sameRepo = (name) => typeof name === 'string' && name.toLowerCase() === repo.toLowerCase()
+    if (
+      pr.state !== 'open' ||
+      !sameRepo(pr.head?.repo?.full_name) ||
+      !sameRepo(pr.base?.repo?.full_name) ||
+      pr.head.ref !== branch ||
+      pr.head.sha !== update.remote ||
+      !oid.test(pr.base.sha ?? '') ||
+      !['develop', 'main'].includes(pr.base.ref) ||
+      pr.base.ref === branch
+    ) {
+      return null
+    }
+    const target = `refs/heads/${pr.base.ref}`
+    runGit('check-ref-format', target)
+    const advertised = runGit('ls-remote', '--exit-code', remoteUrl, target).trim()
+    const [targetSha, advertisedRef] = advertised.split('\t')
+    if (!oid.test(targetSha ?? '') || advertisedRef !== target) return null
+    // GitHub's PR base SHA may lag the target ref. Require target history to contain it.
+    runGit('merge-base', '--is-ancestor', pr.base.sha, targetSha)
+    runGit('merge-base', '--is-ancestor', update.remote, update.local)
+    runGit('merge-base', '--is-ancestor', targetSha, update.local)
+    const oldBase = runGit('merge-base', update.remote, targetSha).trim()
+    if (!oid.test(oldBase) || oldBase === targetSha) return null
+    // Both hosted workflows must have validated the exact target before its changes are omitted.
+    for (const [workflow, requiredJobs] of Object.entries(targetWorkflowJobs)) {
+      const run = getTargetRun(repo, workflow, pr.base.ref, targetSha)
+      if (
+        !sameRepo(run?.repository?.full_name) ||
+        run.head_branch !== pr.base.ref ||
+        run.head_sha !== targetSha ||
+        run.event !== 'push' ||
+        run.status !== 'completed' ||
+        run.conclusion !== 'success' ||
+        !Array.isArray(run.jobs) ||
+        !requiredJobs.every((name) => {
+          const jobs = run.jobs.filter((job) => job.name === name)
+          return (
+            jobs.length === 1 &&
+            jobs[0].head_sha === targetSha &&
+            jobs[0].status === 'completed' &&
+            jobs[0].conclusion === 'success'
+          )
+        })
+      )
+        return null
+    }
+    return [
+      [oldBase, update.remote],
+      [targetSha, update.local],
+    ]
+  } catch {
+    return null
+  }
+}
+
+export function pushPaths(updates, runGit = git, { resolvePrScope } = {}) {
   const paths = new Set()
   let full = false
-  for (const { local, remote } of updates) {
+  let hardwarePackageOnly = true
+  for (const update of updates) {
+    const { local, remote } = update
     if (local === remote) continue
     if (zero.test(remote)) {
       full = true
       continue
     }
     try {
-      const diff = runGit('diff', '--no-renames', '--name-only', '-z', remote, local, '--')
-      for (const path of diff.split('\0').filter(Boolean)) paths.add(path)
+      // Include old PR changes too: a reversion relative to the base still needs verification.
+      const comparisons = resolvePrScope?.(update) ?? [[remote, local]]
+      for (const [before, after] of comparisons) {
+        const diff = runGit('diff', '--no-renames', '--name-only', '-z', before, after, '--')
+        for (const path of diff.split('\0').filter(Boolean)) {
+          paths.add(path)
+          if (path === 'firmware/package.json') {
+            hardwarePackageOnly &&= isHardwarePackageAddition(
+              runGit('show', `${before}:${path}`),
+              runGit('show', `${after}:${path}`),
+            )
+          }
+        }
+      }
     } catch {
       // The remote may advertise an object absent from a shallow/local clone.
       full = true
     }
   }
-  return { paths: [...paths], full }
+  return {
+    paths: [...paths],
+    full,
+    ...(paths.has('firmware/package.json') && hardwarePackageOnly && !full ? { hardwarePackageOnly: true } : {}),
+  }
 }
 
 function ensureCleanHead(updates) {
@@ -192,6 +390,8 @@ function main() {
   const args = process.argv.slice(2)
   const dryRun = args.includes('--dry-run')
   const mode = args.filter((arg) => arg !== '--dry-run')
+  const remoteUrl = mode[0] === '--hook' && mode.length === 3 ? mode.pop() : undefined
+  if (remoteUrl !== undefined) mode.pop()
   if (mode[0] === '--check' && mode.length === 2 && Object.hasOwn(checks, mode[1])) {
     const names = mode[1] === 'gallery' ? ['editor', 'wasm', 'web', 'gallery'] : [mode[1]]
     runPlan(
@@ -204,19 +404,39 @@ function main() {
     throw new Error('Usage: node firmware/scripts/preflight.mjs (--hook | --all | --check NAME) [--dry-run]')
   }
   let selection = { paths: [], full: true }
+  const scopedUpdates = []
   if (mode[0] === '--hook') {
     const updates = parsePushUpdates(readFileSync(0, 'utf8'))
     if (updates.length === 0) return
     ensureCleanHead(updates)
-    selection = pushPaths(updates)
+    selection = pushPaths(updates, git, {
+      resolvePrScope: (update) => {
+        const scope = verifiedPrScope(update, remoteUrl)
+        if (scope) {
+          scopedUpdates.push({ update, scope })
+          console.log(`[preflight] Verified PR target ${scope[1][0]} with hosted CI (including old PR changes)`)
+        }
+        return scope
+      },
+    })
   } else {
     ensureCleanHead([])
   }
   const plan = planChecks(selection.paths, {
     full: selection.full,
+    hardwarePackageOnly: selection.hardwarePackageOnly,
+    hasHardwareTest: ['hardware-test.mjs', 'hardware-test.test.mjs'].every((name) =>
+      existsSync(join(firmware, 'scripts', name)),
+    ),
     hasManifest: (mod) => existsSync(join(firmware, 'mods', 'examples', mod, 'manifest.json')),
   })
   runPlan(plan, { dryRun, local: true })
+  if (
+    !dryRun &&
+    scopedUpdates.some(({ update, scope }) => !isDeepStrictEqual(scope, verifiedPrScope(update, remoteUrl)))
+  ) {
+    throw new Error('Verified PR target or its CI changed during preflight; retry with the current target.')
+  }
   console.log(`[preflight] ${plan.length === 0 ? 'No applicable checks' : 'Complete'}`)
 }
 

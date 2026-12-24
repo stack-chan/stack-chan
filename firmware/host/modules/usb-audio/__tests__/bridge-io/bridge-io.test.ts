@@ -17,6 +17,8 @@ import {
 } from 'stackchan-usb-protocol'
 import { type USBSerialIO, type USBSerialOptions, USBSerialOutputFullError } from 'stackchan-usb-serial-types'
 import { assert, equal } from 'testing/assert'
+import TextDecoder from 'text/decoder'
+import Time from 'time'
 
 class FakeUSBSerial implements USBSerialIO {
   connected = true
@@ -161,7 +163,12 @@ function concatenate(...parts: Uint8Array[]): Uint8Array {
 }
 
 function startWithFakeSerial(
-  options: { speakerVolume?: number; createSpeakerOutput?: UsbAudioSpeakerOutputFactory } = {},
+  options: {
+    headPtt?: boolean
+    createMicrophoneInput?: UsbAudioMicrophoneInputFactory
+    speakerVolume?: number
+    createSpeakerOutput?: UsbAudioSpeakerOutputFactory
+  } = {},
 ): {
   bridge: UsbAudioBridgeControl
   serial: FakeUSBSerial
@@ -170,7 +177,8 @@ function startWithFakeSerial(
   let serial: FakeUSBSerial | undefined
   const bridge = startUsbAudioBridge({
     speakerVolume: options.speakerVolume,
-    createMicrophoneInput: unusedMicrophoneFactory,
+    headPtt: options.headPtt,
+    createMicrophoneInput: options.createMicrophoneInput ?? unusedMicrophoneFactory,
     createSpeakerOutput: options.createSpeakerOutput ?? unusedSpeakerFactory,
     createUSBSerial(options) {
       serial = new FakeUSBSerial(options)
@@ -182,6 +190,213 @@ function startWithFakeSerial(
   const transportStates: string[] = []
   bridge.setTransportStateHandler((state) => transportStates.push(state))
   return { bridge, serial, transportStates }
+}
+
+function testHeadPtt(): void {
+  const capabilities = STACKCHAN_CAPABILITIES | StackChanCapability.PTT
+  const legacy = startWithFakeSerial()
+  legacy.serial.enqueue(hello(capabilities))
+  legacy.serial.notifyReadable()
+  legacy.bridge.ptt('start', Time.ticks + 1)
+  equal(legacy.serial.writes.length, 1, 'PTT must be opt-in')
+  legacy.bridge.close()
+
+  let afterRelease: () => void
+  let closed = false
+
+  const { bridge, serial } = startWithFakeSerial({
+    headPtt: true,
+    createMicrophoneInput: (options) => ({
+      start() {
+        options.onStarted.call(this)
+        options.onReadable.call(this, Uint8Array.of(17, 23))
+        afterRelease = () => options.onReadable.call(this, new Uint8Array(640))
+      },
+      close() {
+        closed = true
+      },
+    }),
+  })
+  let ticks = Time.ticks + 1
+  const event = (index: number) => {
+    const frame = decodeStackChanFrame(serial.writes[index])
+    equal(frame.type, StackChanFrameType.EVENT, 'expected application EVENT')
+    return JSON.parse(new TextDecoder().decode(frame.payload))
+  }
+  for (const mask of [STACKCHAN_CAPABILITIES, capabilities & ~StackChanCapability.EVENT]) {
+    serial.enqueue(hello(mask))
+    serial.notifyReadable()
+    bridge.ptt('start', ++ticks)
+    bridge.ptt('finish', ++ticks)
+  }
+  equal(serial.writes.length, 2, 'without EVENT and PTT only ACKs are sent')
+  serial.enqueue(hello(capabilities))
+  serial.notifyReadable()
+  ticks = Time.ticks + 10
+  bridge.ptt('start', ++ticks)
+  bridge.ptt('start', ++ticks)
+  const first = event(3)
+  equal(first.schema, 'stackchan.event.v1', 'PTT schema')
+  equal(first.source, 'button', 'PTT source')
+  equal(first.type, 'ptt.start', 'press starts one turn')
+  assert(/^ptt-[a-f0-9]{8}-1$/.test(first.turnId), 'first turn uses a session nonce')
+  const micStart = encodeStackChanFrame({
+    type: StackChanFrameType.CONTROL,
+    flags: StackChanControl.MIC_START,
+    streamId: 3,
+    sequence: 1,
+    sampleRate: 16000,
+    payload: new Uint8Array(0),
+  })
+  serial.enqueue(micStart)
+  serial.notifyReadable()
+  serial.outputFull = true
+  const release = ++ticks
+  bridge.ptt('finish', release)
+  bridge.ptt('finish', release)
+  assert(closed, 'release stops capture while USB is full')
+  for (let i = 0; i < 32; i++) afterRelease()
+  serial.enqueue(
+    encodeStackChanFrame({
+      type: StackChanFrameType.CONTROL,
+      flags: StackChanControl.MIC_STOP,
+      streamId: 3,
+      sequence: 2,
+      sampleRate: 16000,
+      payload: new Uint8Array(0),
+    }),
+  )
+  serial.notifyReadable()
+  serial.outputFull = false
+  serial.notifyWritable()
+  const tail = decodeStackChanFrame(serial.writes[5])
+  equal(tail.type, StackChanFrameType.MICROPHONE_PCM, 'PCM precedes release')
+  equal(tail.payload.byteLength, 640, 'fixed PCM frame')
+  equal(tail.payload[1], 23, 'last sample survives')
+  equal(tail.payload[2], 0, 'padding is silent')
+  equal(event(6).type, 'ptt.finish', 'release commits')
+  equal(event(6).turnId, first.turnId, 'finish matches start')
+  equal(decodeStackChanFrame(serial.writes[7]).flags, StackChanControl.MIC_STOPPED, 'late stop is acknowledged')
+  bridge.ptt('start', ++ticks)
+  bridge.ptt('finish', release)
+  bridge.ptt('cancel', ++ticks)
+  bridge.ptt('finish', ++ticks)
+  equal(event(8).turnId, `${first.turnId.slice(0, -1)}2`, 'rapid press has a new id')
+  equal(event(9).type, 'ptt.cancel', 'slide cancels')
+  equal(event(9).turnId, event(8).turnId, 'cancel matches second turn')
+  equal(serial.writes.length, 10, 'duplicates and stale releases have no effect')
+  bridge.ptt('start', ++ticks)
+  serial.enqueue(hello(capabilities))
+  serial.notifyReadable()
+  bridge.ptt('finish', ++ticks)
+  equal(serial.writes.length, 12, 'a new HELLO invalidates a held turn')
+  serial.enqueue(micStart)
+  serial.notifyReadable()
+  ticks = Time.ticks + 20
+  bridge.ptt('start', ++ticks)
+  bridge.ptt('cancel', release)
+  bridge.ptt('finish', ++ticks)
+  equal(event(14).type, 'ptt.cancel', 'a turn without its own mic cannot commit unrelated audio')
+  bridge.ptt('start', ++ticks)
+  serial.notifyError()
+  bridge.ptt('finish', ++ticks)
+  equal(serial.writes.length, 16, 'disconnect invalidates a held turn')
+  bridge.close()
+}
+
+function testDetachedMicRetry(): void {
+  let starts = 0
+  const { bridge, serial } = startWithFakeSerial({
+    headPtt: true,
+    createMicrophoneInput: (options) => ({
+      start() {
+        starts++
+        options.onStarted.call(this)
+      },
+      close() {},
+    }),
+  })
+  const request = (streamId: number) => {
+    serial.enqueue(
+      encodeStackChanFrame({
+        type: StackChanFrameType.CONTROL,
+        flags: StackChanControl.MIC_START,
+        streamId,
+        sequence: 1,
+        sampleRate: 16000,
+        payload: new Uint8Array(0),
+      }),
+    )
+    serial.notifyReadable()
+  }
+  const capabilities = STACKCHAN_CAPABILITIES | StackChanCapability.PTT
+  serial.enqueue(hello(capabilities))
+  serial.notifyReadable()
+  let ticks = Time.ticks + 1
+  bridge.ptt('start', ++ticks)
+  serial.outputFull = true
+  request(3)
+  bridge.ptt('finish', ++ticks)
+  request(3)
+  serial.outputFull = false
+  serial.notifyWritable()
+  equal(starts, 1, 'replayed start must not reopen a detached microphone')
+  for (const index of [2, 4]) {
+    const ack = decodeStackChanFrame(serial.writes[index])
+    equal(ack.flags, StackChanControl.MIC_STARTED, 'both requests receive a start ACK')
+    equal(ack.streamId, 3, 'ACK identifies the released stream')
+  }
+  bridge.ptt('start', ++ticks)
+  request(4)
+  equal(starts, 2, 'a new stream can capture')
+  serial.enqueue(hello(capabilities))
+  serial.notifyReadable()
+  request(3)
+  equal(starts, 3, 'HELLO clears detached stream history')
+  bridge.close()
+}
+
+function testReleaseBeforeMicStarted(): void {
+  let lateStart: () => void
+  let closed = false
+  const { bridge, serial } = startWithFakeSerial({
+    headPtt: true,
+    createMicrophoneInput: (options) => ({
+      start() {
+        lateStart = () => {
+          options.onStarted.call(this)
+          options.onReadable.call(this, new Uint8Array(640))
+        }
+      },
+      close() {
+        closed = true
+      },
+    }),
+  })
+  serial.enqueue(hello(STACKCHAN_CAPABILITIES | StackChanCapability.PTT))
+  serial.notifyReadable()
+  let ticks = Time.ticks + 1
+  bridge.ptt('start', ++ticks)
+  serial.enqueue(
+    encodeStackChanFrame({
+      type: StackChanFrameType.CONTROL,
+      flags: StackChanControl.MIC_START,
+      streamId: 5,
+      sequence: 1,
+      sampleRate: 16000,
+      payload: new Uint8Array(0),
+    }),
+  )
+  serial.notifyReadable()
+  bridge.ptt('finish', ++ticks)
+  assert(closed, 'release closes the starting mic')
+  lateStart()
+  equal(serial.writes.length, 3, 'late callbacks cannot send MIC_STARTED or audio')
+  const event = (index: number) =>
+    JSON.parse(new TextDecoder().decode(decodeStackChanFrame(serial.writes[index]).payload))
+  equal(event(2).type, 'ptt.cancel', 'release before startup cancels')
+  equal(event(2).turnId, event(1).turnId, 'cancel matches the pending turn')
+  bridge.close()
 }
 
 function testDynamicSpeakerVolume(): void {
@@ -276,4 +491,7 @@ testOutputFullRetry()
 testFatalSerialError()
 testExtendedStatusWithoutPresentation()
 testDynamicSpeakerVolume()
+testHeadPtt()
+testReleaseBeforeMicStarted()
+testDetachedMicRetry()
 trace('@@STACKCHAN_TEST:PASS@@\n')

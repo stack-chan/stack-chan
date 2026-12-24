@@ -138,7 +138,13 @@ export function createStackchanContext(
     ['scservo', (param) => new SCServoDriver(param as ConstructorParameters<typeof SCServoDriver>[0])],
     [
       'm5stackchan',
-      (param) => new M5StackChanServoDriver(param as ConstructorParameters<typeof M5StackChanServoDriver>[0]),
+      (param) =>
+        new M5StackChanServoDriver({
+          ...(typeof param === 'object' && param !== null ? param : {}),
+          exchange: Modules.has('m5stackchan-scservo-exchange')
+            ? Modules.importNow('m5stackchan-scservo-exchange')
+            : undefined,
+        }),
     ],
     ['dynamixel', (param) => new DynamixelDriver(param as ConstructorParameters<typeof DynamixelDriver>[0])],
     ['pwm', (param) => new PWMServoDriver(param as ConstructorParameters<typeof PWMServoDriver>[0])],
@@ -180,6 +186,13 @@ export function createStackchanContext(
     ['small-face', (param) => createStackchanUI(new SmallFace(), asUIOptions(param))],
   ])
 
+  if (Modules.has('guruguru-face')) {
+    uiControllers.set('guruguru', (param) => {
+      const { createGuruguruFace } = Modules.importNow('guruguru-face', true) as { createGuruguruFace(): PiuContainer }
+      return createStackchanUI(createGuruguruFace(), asUIOptions(param))
+    })
+  }
+
   const errors: string[] = []
 
   // Servo Driver
@@ -195,7 +208,8 @@ export function createStackchanContext(
 
   // UI
   const uiPrefs = preferences.ui
-  const uiKey = uiPrefs.type ?? 'simple'
+  const configuredFace = uiPrefs.type ?? 'simple'
+  const uiKey = configuredFace === 'guruguru' && !uiControllers.has(configuredFace) ? 'simple' : configuredFace
   const UI = uiControllers.get(uiKey)
 
   if (!Driver || !UI) {

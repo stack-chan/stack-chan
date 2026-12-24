@@ -801,6 +801,33 @@ test('lazy TTS is not initialized by exclusive conversations or replacement', as
   assert.equal(attempts, 0)
 })
 
+test('closing the audio context cancels active lazy speech and closes the mouth', async () => {
+  installBareSpecifierPackages()
+  const { StackchanRuntimeAudio, lazySpeechPlayback } = await import('../runtime-audio.js')
+  const levels: number[] = []
+  let finish: ((error?: unknown) => void) | undefined
+  const lazy = lazySpeechPlayback(
+    (): SpeechPlayback => ({
+      stream(_text, _volume, callback) {
+        finish = callback
+        this.onPlayed?.(2000)
+      },
+      cancel() {
+        this.onDone?.()
+        finish?.(new Error('cancelled'))
+      },
+    }),
+  )
+  const runtime = new StackchanRuntimeAudio(
+    { speechPlayback: lazy },
+    { onMouthOpenChanged: (value) => levels.push(value) },
+  )
+  const speaking = runtime.say('first')
+  await runtime.close()
+  assert.equal((await speaking).success, false)
+  assert.deepEqual(levels, [1, 0])
+})
+
 test('lazy TTS initializes once and forwards current listeners', async () => {
   installBareSpecifierPackages()
   const { lazySpeechPlayback } = await import('../runtime-audio.js')

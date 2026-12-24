@@ -23,6 +23,7 @@ import {
   type Skin as PiuSkin,
   Skin,
 } from 'piu/MC'
+import { UI } from 'ui-theme'
 
 type FaceViewAnchors = {
   FACE?: FaceViewCustomFace
@@ -111,6 +112,13 @@ function measureFaceLayout(face: FaceViewCustomFace): FaceLayout {
   }
 }
 
+function faceViewportCoordinates(left: number, top: number): FaceViewBaseCoordinates {
+  return {
+    left: left + Math.floor((UI.faceViewport.width - UI.screenWidth) / 2),
+    top: top + Math.floor((UI.faceViewport.height - UI.screenHeight) / 2),
+  }
+}
+
 function readFaceBaseCoordinates(face: FaceViewCustomFace): FaceViewBaseCoordinates {
   const positioned = face as PositionedFace
   const coordinates = positioned.coordinates ?? {}
@@ -146,7 +154,9 @@ function resizeFaceRegion(region: DieRegion, visualLeft: number, visualTop: numb
 class FaceViewBehavior extends CommonViewBehavior {
   face: FaceViewCustomFace | null = null
   /** The face main component (FaceMainTemplate). Preserved across setMain swaps so the face can be restored. */
-  faceMain: PiuContainer | null = null
+  get faceMain(): PiuContainer | null {
+    return this.initialMain
+  }
   faceRegion: DieRegion | null = null
   faceDefaultCoordinates = new WeakMap<FaceViewCustomFace, FaceViewBaseCoordinates>()
   hands: PiuContent | null = null
@@ -165,7 +175,6 @@ class FaceViewBehavior extends CommonViewBehavior {
     if (!main) {
       throw new Error('[FaceView] missing MAIN container')
     }
-    this.faceMain = main
     if (!data.FACE || !data.EFFECTS || !data.FACE_REGION) {
       const missing: string[] = []
       if (!data.FACE) missing.push('FACE')
@@ -386,7 +395,8 @@ class FaceViewBehavior extends CommonViewBehavior {
   private getFaceDefaultCoordinates(face: FaceViewCustomFace): FaceViewBaseCoordinates {
     let coordinates = this.faceDefaultCoordinates.get(face)
     if (!coordinates) {
-      coordinates = readFaceBaseCoordinates(face)
+      const { left, top } = readFaceBaseCoordinates(face)
+      coordinates = faceViewportCoordinates(left, top)
       this.faceDefaultCoordinates.set(face, coordinates)
     }
     return coordinates
@@ -426,12 +436,13 @@ export const FaceMainTemplate: TemplateFunction<FaceViewParams, PiuContainer> = 
       $.FACE = face
     }
     const layout = measureFaceLayout(face)
+    const origin = faceViewportCoordinates(layout.left, layout.top)
     setFaceBaseCoordinates(face, layout.breathPad, layout.breathPad)
 
     const faceRegion = new Die($, {
       anchor: 'FACE_REGION',
-      left: layout.left - layout.breathPad,
-      top: layout.top - layout.breathPad,
+      left: origin.left - layout.breathPad,
+      top: origin.top - layout.breathPad,
       width: layout.width + layout.breathPad * 2,
       height: layout.height + layout.breathPad * 2,
       clip: true,
@@ -453,10 +464,7 @@ export const FaceMainTemplate: TemplateFunction<FaceViewParams, PiuContainer> = 
     const effects =
       $.effects ??
       new Container($, {
-        left: 0,
-        right: 0,
-        top: 0,
-        bottom: 0,
+        ...UI.safeArea,
         active: false,
         clip: false,
         anchor: 'EFFECTS',

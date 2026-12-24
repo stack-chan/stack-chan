@@ -68,7 +68,7 @@ async function captureCycle(cycle) {
   const started = Time.ticks
   try {
     trace(`capture-cycle ${cycle} starting\n`)
-    globalThis.amp.sampleRate = 48000
+    globalThis.amp.sampleRate = 16000
     heartbeat = Timer.repeat(() => {
       maximumGapMs = Math.max(maximumGapMs, Time.delta(previousTick, Time.ticks))
       previousTick = Time.ticks

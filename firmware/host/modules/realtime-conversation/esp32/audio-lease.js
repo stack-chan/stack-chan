@@ -11,6 +11,12 @@ class NativeAudio extends Native('xs_live_audio_lease_destructor') {
   setVolume(gain) {
     native('xs_live_audio_lease_volume').call(this, gain)
   }
+  stopCue() {
+    return native('xs_live_audio_lease_stop_cue').call(this)
+  }
+  cuePending() {
+    return native('xs_live_audio_lease_cue_pending').call(this)
+  }
   fence(discard) {
     native('xs_live_audio_lease_fence').call(this, discard)
   }
@@ -26,7 +32,7 @@ const handles = new WeakMap()
 const pcm = (sampleRate) => Object.freeze({ encoding: 'pcm_s16le', channels: 1, sampleRate })
 export const liveAudioRequirements = Object.freeze({
   input: [pcm(16000)],
-  output: [pcm(48000)],
+  output: [pcm(16000)],
   duplex: 'half',
   nativeBackend: 'gpt-live-webrtc',
 })
@@ -44,7 +50,7 @@ export function openRealtimeAudioLease({ budget, signal, onLevel }) {
   if (!amp) throw new Error('CoreS3 amplifier unavailable')
   let device
   try {
-    amp.sampleRate = 48000
+    amp.sampleRate = 16000
     device = new NativeAudio()
   } catch (error) {
     amp.sampleRate = 24000
@@ -54,17 +60,21 @@ export function openRealtimeAudioLease({ budget, signal, onLevel }) {
     generation = 0,
     segment,
     settlement,
+    closeTask,
+    cueAccepted = false,
     fenced = false,
     discarded = false
   let levelTimer
   try {
-    if (onLevel)
+    if (onLevel) {
+      const levels = {}
       levelTimer = Timer.repeat(() => {
         if (closed || signal?.aborted) return
-        const levels = native('xs_io_audio_levels')()
+        native('xs_io_audio_levels')(levels)
         onLevel({ direction: 'input', value: levels.micLevel / 32768 })
         onLevel({ direction: 'output', value: levels.outputIdleMs < 100 ? levels.referenceLevel / 32768 : 0 })
       }, 50)
+    }
   } catch (error) {
     device.close()
     amp.sampleRate = 24000
@@ -91,6 +101,14 @@ export function openRealtimeAudioLease({ budget, signal, onLevel }) {
     return settlement
   }
   const output = {
+    laneCount: 2,
+    tryPlayStopCue() {
+      if (closed || closeTask || fenced || !segment || !device.stopCue()) return false
+      cueAccepted = true
+      fenced = true
+      discarded = true
+      return true
+    },
     format: liveAudioRequirements.output[0],
     budget,
     begin(outputId, value) {
@@ -123,13 +141,23 @@ export function openRealtimeAudioLease({ budget, signal, onLevel }) {
     setVolume(gain) {
       device.setVolume(gain)
     },
-    async close() {
-      if (closed) return
-      if (levelTimer !== undefined) Timer.clear(levelTimer)
-      device.close()
-      amp.sampleRate = 24000
-      closed = true
-      handles.delete(input)
+    close() {
+      closeTask ??= Promise.resolve().then(async () => {
+        if (levelTimer !== undefined) Timer.clear(levelTimer)
+        try {
+          // Drain the optional cue after signaling, with room for the 265 ms cue and DMA tail.
+          if (cueAccepted) {
+            const deadline = Date.now() + 400
+            while (Date.now() < deadline && device.cuePending()) await new Promise((resolve) => Timer.set(resolve, 10))
+          }
+        } finally {
+          device.close()
+          amp.sampleRate = 24000
+          closed = true
+          handles.delete(input)
+        }
+      })
+      return closeTask
     },
   }
 }

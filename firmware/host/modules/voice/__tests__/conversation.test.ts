@@ -42,6 +42,7 @@ function makeLease() {
     samples.push(...bytes)
   })
   const output: PlaybackSink = {
+    laneCount: 1,
     ...sink,
     budget,
     begin(_id, epoch) {
@@ -76,7 +77,7 @@ function makeLease() {
   }
   return { lease, capture, samples, closes: () => closes }
 }
-function successfulAgent(): Agent {
+function successfulAgent(text = 'はい。'): Agent {
   return {
     async run({ input }) {
       assert.equal(input.at(-1)?.type, 'message')
@@ -84,7 +85,7 @@ function successfulAgent(): Agent {
         id: 'out',
         type: 'message',
         role: 'assistant',
-        content: [{ type: 'output_text', text: 'はい。' }],
+        content: [{ type: 'output_text', text }],
       }
       return { status: 'completed', response: { id: 'r', status: 'completed', output: [message] }, appended: [message] }
     },
@@ -97,13 +98,19 @@ function silentSpeech(spoken: string[]): TTS {
     capabilities: { input: 'segmented', output: 'streaming' },
     async open({ format }) {
       const source = createPcmSource(format)
+      let pending = ''
+      const flush = async () => {
+        if (pending) spoken.push(pending)
+        pending = ''
+      }
       return {
         output: source.output,
         async write(text) {
-          spoken.push(text)
+          pending += text
         },
-        async flush() {},
+        flush,
         async endInput() {
+          await flush()
           source.end()
         },
         async close() {
@@ -171,6 +178,44 @@ test('submitted turn receipt waits for playback and permits a second completed t
     )
   } finally {
     played.resolve()
+    await session.close({ mode: 'abort' })
+  }
+})
+
+test('buffered replies group sentences into bounded TTS requests with one playback receipt', async () => {
+  const device = makeLease()
+  const spoken: string[] = []
+  const first = 'こんにちは。今日は晴れです。'
+  const tail = `${'あ'.repeat(239)}😀またね。`
+  const conversation = createCascadedConversation({
+    agent: successfulAgent(first + tail),
+    tts: { ...silentSpeech(spoken), capabilities: { input: 'segmented', output: 'streaming', playback: 'buffered' } },
+    stt: {
+      async open() {
+        throw new Error('unused')
+      },
+    },
+    turnDetector: createPushToTalk().detector,
+    voice: '',
+  })
+  const scope = createVoiceScope()
+  const events: ConversationEvent[] = []
+  const session = await conversation.open({
+    ...scope,
+    media: device.lease,
+    history: [],
+    onEvent: (e) => events.push(e),
+  })
+  try {
+    const turn = await session.submit(
+      { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'hello' }] },
+      scope,
+    )
+    if (turn.completion !== 'playback') throw new Error('missing completion')
+    assert.equal((await turn.done).status, 'completed')
+    assert.deepEqual(spoken, [first, 'あ'.repeat(239), '😀またね。'])
+    assert.equal(events.filter((event) => event.type === 'output.playback').length, 1)
+  } finally {
     await session.close({ mode: 'abort' })
   }
 })
@@ -1781,6 +1826,45 @@ test('HTTP PCM drains the current notification immediately while the speaker has
   receiver.ready({ read: (target) => target.length }, 4608)
   assert.deepEqual(chunks, [2048, 2048, 512])
   receiver.done()
+})
+
+test('the end cue uses the second sink lane only while its exclusive lease is held', async () => {
+  for (const laneCount of [undefined, 1, 2]) {
+    const device = makeLease()
+    let cues = 0
+    Object.assign(device.lease.output, {
+      laneCount,
+      tryPlayStopCue() {
+        cues++
+        return true
+      },
+    })
+    const runtime = bindAudioRuntime({ acquireExclusive: () => () => {} }, async () => device.lease)
+    const pipeline = createConversationPipeline({
+      microphone: runtime.microphone,
+      speaker: runtime.speaker,
+      conversation: createCascadedConversation({
+        agent: successfulAgent(),
+        tts: silentSpeech([]),
+        stt: {
+          async open() {
+            throw new Error('unused')
+          },
+        },
+        turnDetector: createPushToTalk().detector,
+        voice: '',
+      }),
+      mediaBudget: budget,
+    })
+    assert.equal(pipeline.tryPlayStopCue?.(), false)
+    await pipeline.start()
+    assert.equal(pipeline.tryPlayStopCue?.(), laneCount === 2)
+    const closing = pipeline.close({ mode: 'abort' })
+    assert.equal(pipeline.tryPlayStopCue?.(), false)
+    await closing
+    assert.equal(cues, laneCount === 2 ? 1 : 0)
+    assert.equal(device.closes(), 1)
+  }
 })
 
 test('a restart-required interrupt releases the device before a replacement pipeline starts', async () => {

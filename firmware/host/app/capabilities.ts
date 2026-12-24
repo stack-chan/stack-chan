@@ -29,6 +29,7 @@ import type {
   PcmProducer,
   PipelineOptions,
   PushToTalkController,
+  TTS,
   Microphone as VoiceMicrophone,
   VoiceScope,
   VoiceSignal,
@@ -271,6 +272,9 @@ export type PreparedConversation = {
 }
 
 export type ConversationCapability = {
+  readonly GeminiSpeechTTS?: {
+    create(options: { apiKey: string; model?: string; instructions?: string }): Result<TTS, ModOperationError>
+  }
   readonly PushToTalk: { create(): Result<PushToTalkController, ModOperationError> }
   readonly CascadedConversation: {
     create(options: ConversationCreateOptions<CascadedOptions>): Result<PreparedConversation, ModOperationError>

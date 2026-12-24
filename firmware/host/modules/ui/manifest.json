@@ -57,10 +57,6 @@
     "piuView": "$(PIU)/MC/piuView"
   },
   "resources": {
-    "*-alpha-monochrome": [
-      "./components/hands/assets/hands-outer-mask",
-      "./components/hands/assets/hands-inner-mask"
-    ],
     "*-mask": [
       "./assets/images/microphone",
       "./assets/images/indicator",
@@ -87,6 +83,8 @@
     "esp32/m5stack": {
       "resources": {
         "*-mask": [
+          "./components/hands/assets/hands-outer-mask",
+          "./components/hands/assets/hands-inner-mask",
           "./assets/images/emoticon",
           "./assets/images/faces/deal-with-it/deal-with-it-eyes"
         ]
@@ -94,6 +92,10 @@
     },
     "...": {
       "resources": {
+        "*-alpha-monochrome": [
+          "./components/hands/assets/hands-outer-mask",
+          "./components/hands/assets/hands-inner-mask"
+        ],
         "*": [
           "./assets/images/emoticon",
           "./assets/images/faces/deal-with-it/deal-with-it-eyes"

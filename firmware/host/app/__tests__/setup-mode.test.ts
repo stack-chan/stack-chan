@@ -48,6 +48,7 @@ function installAliases(): void {
   for (const [name, path] of [
     ['settings-status', 'settings-status.js'],
     ['settings-view', '__tests__/fakes/settings-view.js'],
+    ['ui-theme', '__tests__/fakes/settings-view.js'],
     ['volume-preview', 'volume-preview.js'],
   ])
     writeAliasPackage(appRoot, name, resolve(appRoot, path))
@@ -83,6 +84,7 @@ async function setup() {
   timer.default.reset()
   network.resetNetworkManager()
   view.resetSettingsViews()
+  view.UI.safeInset = 0
   speaker.speakers.length = 0
   const contents: unknown[] = []
   const application = {
@@ -107,6 +109,18 @@ async function setup() {
     traces,
   }
 }
+
+test('settings uses the board safe area only on an inset screen', async () => {
+  for (const inset of [0, 74]) {
+    const { startSetupMode, application, contents, view } = await setup()
+    view.UI.safeInset = inset
+    view.UI.safeArea = { left: inset, right: inset, top: inset, bottom: inset }
+    const result = startSetupMode(application)
+    assert.deepEqual((contents[0] as { coordinates?: unknown }).coordinates, inset ? view.UI.safeArea : undefined)
+    view.lastContext?.actions.exit()
+    await result
+  }
+})
 
 for (const action of ['exit', 'boot'] as const) {
   test(`Settings survives BLE timer allocation failure and completes ${action} cleanup`, async () => {

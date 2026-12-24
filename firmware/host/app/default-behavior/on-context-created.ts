@@ -15,6 +15,7 @@ import { createJitomeFace, isJitomeFaceSupported } from 'jitome-face'
 import { localize } from 'localization'
 import config from 'mc/config'
 import { composeFeatures, defineMod, type ModFeature } from 'mod-kit'
+import Modules from 'modules'
 import { DealWithItFace } from 'parts/image/deal-with-it-face'
 import type { Container as PiuContainer, Content as PiuContent } from 'piu/MC'
 import type { Result } from 'stackchan-result'
@@ -56,7 +57,7 @@ const CAMERA_PREVIEW_CAPTURE_IMAGE_TYPE: CameraPreviewImageType =
   (config as { format?: string }).format === 'RGB565BE' ? 'rgb565be' : 'rgb565le'
 const SPEECH_SYNTHESIS_TEXT = 'こんにちわ。すたっくちゃんです。'
 
-type FaceMode = 'simple' | 'dog' | 'image' | 'jitome' | 'deal-with-it'
+type FaceMode = 'simple' | 'dog' | 'image' | 'jitome' | 'deal-with-it' | 'guruguru'
 
 type DefaultBehaviorFeatureError =
   | EmotionControlError
@@ -67,6 +68,7 @@ type DefaultBehaviorFeatureError =
 type DefaultBehaviorDeps = Readonly<{
   robot: StackchanContext
   options: StackchanAppBehaviorOption
+  lookAroundButton: boolean
   hideBalloonLater: (delay?: number) => void
 }>
 
@@ -81,6 +83,7 @@ const faceModeFeature: ModFeature<DefaultBehaviorDeps, DefaultBehaviorFeatureErr
   const faceModes: FaceMode[] = isJitomeFaceSupported()
     ? ['simple', 'dog', 'image', 'jitome', 'deal-with-it']
     : ['simple', 'dog', 'image', 'deal-with-it']
+  if (Modules.has('guruguru-face')) faceModes.push('guruguru')
   const configuredFace = options.config.ui.type
   let faceMode: FaceMode = faceModes.includes(configuredFace as FaceMode) ? (configuredFace as FaceMode) : 'simple'
 
@@ -90,6 +93,10 @@ const faceModeFeature: ModFeature<DefaultBehaviorDeps, DefaultBehaviorFeatureErr
     app?.distribute?.('onFaceMode', faceMode)
   }
   const createCurrentFace = () => {
+    if (faceMode === 'guruguru') {
+      const { createGuruguruFace } = Modules.importNow('guruguru-face', true) as { createGuruguruFace(): PiuContainer }
+      return createGuruguruFace()
+    }
     if (faceMode === 'deal-with-it') return new DealWithItFace({})
     if (faceMode === 'dog') return new DogFace({})
     if (faceMode === 'image') return new ImageFace({})
@@ -219,7 +226,7 @@ const cameraPreviewFeature = createCameraPreviewFeature<
 }))
 
 const motionAudioAndThemeFeature: ModFeature<DefaultBehaviorDeps, DefaultBehaviorFeatureError> = (
-  { robot, hideBalloonLater },
+  { robot, hideBalloonLater, lookAroundButton },
   scope,
 ) => {
   const poseForRotation = (rotation: typeof robot.motion.pose.body.rotation) => ({
@@ -453,7 +460,7 @@ const motionAudioAndThemeFeature: ModFeature<DefaultBehaviorDeps, DefaultBehavio
       if (!event.pressed) return
       applyColor(colorMode === 'light' ? 'dark' : 'light')
     }
-    if (buttonA != null) buttonA.subscribe(onButtonA)
+    if (buttonA != null && lookAroundButton) buttonA.subscribe(onButtonA)
     if (buttonB != null) buttonB.subscribe(onButtonB)
     if (buttonC != null) buttonC.subscribe(onButtonC)
   }
@@ -473,32 +480,41 @@ const DEFAULT_BEHAVIOR_FEATURES: readonly ModFeature<DefaultBehaviorDeps, Defaul
   motionAudioAndThemeFeature,
 ]
 
-const defaultContextBehavior = defineMod({
-  setup(robot, options) {
-    const scope = { own: robot.lifecycle.onClose }
-    const pendingBalloonTimers = new Set<ReturnType<typeof Timer.set>>()
-    let closed = false
-    const hideBalloonLater = (delay = 900) => {
-      if (closed) return
-      const handle = Timer.set(() => {
-        pendingBalloonTimers.delete(handle)
-        robot.ui.hideBalloon()
-      }, delay)
-      pendingBalloonTimers.add(handle)
+export function setupDefaultBehavior(
+  robot: StackchanContext,
+  options: StackchanAppBehaviorOption,
+  lookAroundButton = true,
+) {
+  const scope = { own: robot.lifecycle.onClose }
+  const pendingBalloonTimers = new Set<ReturnType<typeof Timer.set>>()
+  let closed = false
+  const hideBalloonLater = (delay = 900) => {
+    if (closed) return
+    const handle = Timer.set(() => {
+      pendingBalloonTimers.delete(handle)
+      robot.ui.hideBalloon()
+    }, delay)
+    pendingBalloonTimers.add(handle)
+  }
+  scope.own(() => {
+    closed = true
+    for (const handle of pendingBalloonTimers) {
+      Timer.clear(handle)
     }
-    scope.own(() => {
-      closed = true
-      for (const handle of pendingBalloonTimers) {
-        Timer.clear(handle)
-      }
-      pendingBalloonTimers.clear()
-    })
+    pendingBalloonTimers.clear()
+  })
 
-    return composeFeatures({ robot, options, hideBalloonLater }, scope, DEFAULT_BEHAVIOR_FEATURES, (error) => {
+  return composeFeatures(
+    { robot, options, lookAroundButton, hideBalloonLater },
+    scope,
+    DEFAULT_BEHAVIOR_FEATURES,
+    (error) => {
       trace(`[DefaultBehavior] feature ${error.feature} failed: ${error.reason}\n`)
-    })
-  },
-})
+    },
+  )
+}
+
+const defaultContextBehavior = defineMod({ setup: setupDefaultBehavior })
 
 export const onContextCreated: NonNullable<StackchanAppBehavior['onContextCreated']> = (robot, options) =>
   defaultContextBehavior.onContextCreated?.(robot, options)

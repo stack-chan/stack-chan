@@ -26,6 +26,7 @@ import {
   createScopedContext,
   createTorqueHolds,
   errorMessage,
+  scopeSpeechTTS,
 } from 'context-scope'
 import type { Emotion, FaceEyeKey, FaceThemeKey } from 'face-state'
 import { LocalPeerError, type LocalPeerSession } from 'local-peer-types'
@@ -43,7 +44,7 @@ import { StackchanRuntimeUI } from 'runtime-ui'
 import type { createRuntimeScene } from 'scene-runtime'
 import { type ScreenChangeListener, ScreenKind } from 'screen-coordinator'
 import type { SceneFactory } from 'stackchan/scene'
-import type { Conversation, InputItem, Microphone, Speaker } from 'stackchan/voice/contracts'
+import type { Conversation, InputItem, Microphone, Speaker, TTS } from 'stackchan/voice/contracts'
 import type { LiveOptions, TranscriptDecisionTrigger } from 'stackchan/voice/live-options'
 import { createPcmSink, createPcmSource } from 'stackchan/voice/media'
 import { createVoiceScope, deferred } from 'stackchan/voice/scope'
@@ -252,10 +253,19 @@ async function speechResult(operation: Promise<Maybe<string>>): Promise<Result<s
   }
 }
 
-const motionError = (cause: unknown): ModOperationError => ({
-  code: 'motion-failed',
-  message: errorMessage(cause, 'motion operation failed'),
-})
+const motionError = (cause: unknown): ModOperationError => {
+  const message = errorMessage(cause, 'motion operation failed')
+  if (
+    cause instanceof Error &&
+    'protocol' in cause &&
+    cause.protocol === 'scservo' &&
+    'timeoutMs' in cause &&
+    typeof cause.timeoutMs === 'number'
+  ) {
+    return { code: 'motion-failed', message, protocol: cause.protocol, timeoutMs: cause.timeoutMs }
+  }
+  return { code: 'motion-failed', message }
+}
 
 type HostControllerUI = RobotUI & {
   readonly isFaceForeground?: boolean
@@ -379,6 +389,11 @@ export class StackchanRuntimeContext implements StackchanContext {
         this.#sceneRuntime = create({
           getOverlayPort: () => this.#uiRuntime.ui,
           openSceneExpression: () => this.#uiRuntime.openSceneExpression(),
+          captureNeckOwnership: () => this.#motionController.captureNeckOwnership(),
+          playNeckSequence: (steps, durationMs, done) => {
+            if (this.#closed || this.#torquePending) return
+            return this.#motionController.playNeckSequence(steps, durationMs, done)
+          },
           withTemporaryTorque: (move, done) => {
             const acquire = () => {
               if (this.#closed) done(new MotionTorqueCanceled())
@@ -795,7 +810,9 @@ export class StackchanRuntimeContext implements StackchanContext {
                     if (result?.ok === true && 'value' in result) {
                       finish()
                     } else if (result?.ok === false && typeof result.error?.message === 'string') {
-                      finish(new Error(result.error.message))
+                      const { message, protocol, timeoutMs } = result.error
+                      const cause = new Error(message)
+                      finish(protocol === 'scservo' ? Object.assign(cause, { protocol, timeoutMs }) : cause)
                     } else {
                       fail(new Error('Temporary motion callback must return a Result'))
                     }
@@ -997,6 +1014,22 @@ export class StackchanRuntimeContext implements StackchanContext {
       }, 'conversation-failed')
     }
     const capability: ConversationCapability = {
+      GeminiSpeechTTS: {
+        create: (options) => {
+          if (this.#closed) return contextClosed()
+          const module = 'stackchan/voice/gemini-worker-tts'
+          if (!Modules.has(module)) return err({ code: 'unsupported', message: 'Gemini speech is unavailable' })
+          return attempt(() => {
+            const { apiKey, model, instructions } = options
+            if (typeof apiKey !== 'string' || !apiKey.trim()) throw new TypeError('Gemini API key is required')
+            const { GeminiSpeechTTS } = Modules.importNow(module, true) as {
+              GeminiSpeechTTS: { create(config: typeof options): TTS }
+            }
+            const tts = GeminiSpeechTTS.create({ apiKey: apiKey.trim(), model, instructions })
+            return scopeSpeechTTS(tts, this.#lifecycleCapability)
+          }, 'conversation-failed')
+        },
+      },
       PushToTalk: {
         create: () =>
           this.#closed ? contextClosed() : attempt(() => voice().PushToTalk.create(), 'conversation-failed'),

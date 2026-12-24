@@ -74,9 +74,9 @@ export default class Conversation {
     if (options.triggers !== undefined && !Array.isArray(options.triggers)) throw new TypeError('Invalid Live triggers')
     this.#key = options.apiKey
     this.#options = {
-      model: options.model ?? (this.#signaling ? undefined : 'gpt-live-1'),
+      model: options.model ?? (this.#signaling ? undefined : 'gpt-live-1.2'),
       instructions: options.instructions ?? '',
-      voice: options.voice ?? 'marin',
+      voice: options.voice ?? 'harema',
       delegation: options.delegation === undefined ? undefined : JSON.parse(JSON.stringify(options.delegation)),
       triggers: options.triggers?.length ? JSON.parse(JSON.stringify(options.triggers)) : undefined,
       onStateChanged: options.onStateChanged,

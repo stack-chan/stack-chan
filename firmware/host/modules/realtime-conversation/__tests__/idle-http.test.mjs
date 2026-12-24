@@ -264,3 +264,35 @@ test('failed IPC on a used Worker waits for its acknowledged work to finish', as
   f.idle()
   assert.equal(f.workers[0].terminated, 1)
 })
+
+test('overlapping sessions reuse the VM across idle periods and defer release until TLS closes', async () => {
+  const f = fixture()
+  const endFirst = f.fetch.retainWorker()
+  const endLast = f.fetch.retainWorker()
+  assert.equal(f.workers.length, 1)
+  const first = f.fetch('https://service.test/a')
+  f.respond(0)
+  await first
+  f.idle()
+  endFirst()
+  endFirst()
+  assert.equal(f.workers[0].terminated, 0)
+  const second = f.fetch('https://service.test/b')
+  endLast()
+  f.respond(1)
+  await second
+  assert.equal(f.workers[0].terminated, 0)
+  f.idle()
+  assert.equal(f.workers[0].terminated, 1)
+  assert.equal(f.workers.length, 1)
+})
+
+test('unused reservations release immediately and failed creation does not leak a holder', () => {
+  const f = fixture()
+  f.failCreation = true
+  assert.throws(() => f.fetch.retainWorker(), /allocation/)
+  f.failCreation = false
+  const release = f.fetch.retainWorker()
+  release()
+  assert.equal(f.workers[0].terminated, 1)
+})

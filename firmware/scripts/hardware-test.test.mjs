@@ -8,13 +8,13 @@ import { fileURLToPath } from 'node:url'
 
 const script = fileURLToPath(new URL('./hardware-test.mjs', import.meta.url))
 
-function fixture(t, cases) {
+function fixture(t, cases, sdk = '10.1.1') {
   const directory = mkdtempSync(join(tmpdir(), 'stackchan-hardware-test-'))
   t.after(() => rmSync(directory, { recursive: true, force: true }))
   const plan = join(directory, 'plan.json')
   const report = join(directory, 'report.json')
   const archive = join(directory, 'demo.xsa')
-  writeFileSync(plan, JSON.stringify({ sdk: '10.1.1', cases }))
+  writeFileSync(plan, JSON.stringify({ sdk, cases }))
   writeFileSync(archive, 'original')
   const cli = (command, ...args) =>
     spawnSync(process.execPath, [script, command, '--report', report, ...args], { encoding: 'utf8' })
@@ -79,7 +79,7 @@ test('rejects duplicate case IDs before creating a report', (t) => {
   assert.equal(existsSync(report), false)
 })
 
-function archiveFixture(withEntry) {
+function archiveFixture(withEntry, hostApiVersion) {
   const atom = (type, ...payload) => {
     const header = Buffer.alloc(8)
     header.writeUInt32BE(header.length + payload.reduce((length, buffer) => length + buffer.length, 0))
@@ -95,16 +95,25 @@ function archiveFixture(withEntry) {
     atom('IDEN'),
     atom('MAPS'),
     atom('MODS', ...(withEntry ? [atom('PATH', Buffer.from('miniapp\0')), atom('CODE', Buffer.from([1]))] : [])),
-    atom('RSRC'),
+    atom(
+      'RSRC',
+      ...(hostApiVersion === undefined
+        ? []
+        : [atom('PATH', Buffer.from('stackchan-host-api.txt\0')), atom('DATA', Buffer.from(String(hostApiVersion)))]),
+    ),
   )
 }
 
-test('installs the pinned archive through the serial adapter and advances only after a result', (t) => {
-  const { start, load, archive, report, cli } = fixture(t, [
-    { id: 'jump', instruction: 'Open JUMP', xsa: 'demo.xsa' },
-    { id: 'screen', instruction: 'See display' },
-  ])
-  const bytes = archiveFixture(true)
+function verifyInstall(t, sdk, hostApiVersion) {
+  const { start, load, archive, report, cli } = fixture(
+    t,
+    [
+      { id: 'jump', instruction: 'Open JUMP', xsa: 'demo.xsa' },
+      { id: 'screen', instruction: 'See display' },
+    ],
+    sdk,
+  )
+  const bytes = archiveFixture(true, hostApiVersion)
   writeFileSync(archive, bytes)
   assert.equal(start().status, 0)
 
@@ -129,7 +138,7 @@ test('installs the pinned archive through the serial adapter and advances only a
       }
       const header = Buffer.alloc(0x100)
       header.writeUInt32LE(0xabcd5432, 0x20)
-      header.write('10.1.1', 0x30)
+      header.write(process.env.FAKE_ESPTOOL_FIRMWARE, 0x30)
       header.write('xs_esp32', 0x50)
       writeFileSync(args.at(-1), args.includes('0x8000') ? table : header)
     } else {
@@ -160,7 +169,15 @@ test('installs the pinned archive through the serial adapter and advances only a
       '--confirm-port',
       'COM6',
     ],
-    { encoding: 'utf8', env: { ...process.env, FAKE_ESPTOOL_LOG: log, FAKE_ESPTOOL_ARCHIVE: bytes.toString('hex') } },
+    {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        FAKE_ESPTOOL_LOG: log,
+        FAKE_ESPTOOL_ARCHIVE: bytes.toString('hex'),
+        FAKE_ESPTOOL_FIRMWARE: hostApiVersion === undefined ? sdk : `${sdk}+stackchan.${hostApiVersion}`,
+      },
+    },
   )
   assert.equal(flashed.status, 0, flashed.stdout + flashed.stderr)
   assert.deepEqual(readFileSync(log, 'utf8').trim().split('\n'), [
@@ -169,10 +186,21 @@ test('installs the pinned archive through the serial adapter and advances only a
     'write-flash',
     'verify-flash',
   ])
-  assert.equal(load().cases[0].attempts.at(-1).status, 'verified')
+  const attempt = load().cases[0].attempts.at(-1)
+  assert.equal(attempt.status, 'verified')
+  assert.equal(attempt.firmware.moddableVersion, sdk)
+  assert.equal(attempt.firmware.hostApiVersion, hostApiVersion ?? 0)
   assert.equal(JSON.parse(cli('next').stdout).next.id, 'jump')
   assert.equal(cli('record', '--case', 'jump', '--result', 'pass').status, 0)
   assert.equal(JSON.parse(cli('next').stdout).next.id, 'screen')
+}
+
+test('installs the pinned archive through the serial adapter and advances only after a result', (t) => {
+  verifyInstall(t, '10.1.1')
+})
+
+test('installs and verifies a MOD for SDK 10.5.0 and Host API 9', (t) => {
+  verifyInstall(t, '10.5.0', 9)
 })
 
 test('rejects a report that claims a pass without a verified install', (t) => {

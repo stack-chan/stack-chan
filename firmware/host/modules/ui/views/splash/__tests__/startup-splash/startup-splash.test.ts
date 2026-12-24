@@ -1,5 +1,5 @@
 import { localize, setLocalizationLanguage } from 'localization'
-import type { Scroller, Text } from 'piu/MC'
+import type { Application, Container, Scroller, Text } from 'piu/MC'
 import { showStartupSplash, showWiFiConnectionStatus, showWiFiRecoveryChoice } from 'startup-splash'
 import { equal } from 'testing/assert'
 
@@ -12,7 +12,12 @@ const application = showStartupSplash({
   },
 })
 
-const column = application.first as unknown as {
+function splashColumn(app: Application) {
+  const first = app.first as Container
+  return first.next ? first : first.first
+}
+
+const column = splashColumn(application) as unknown as {
   first: {
     string: string
     next: Scroller
@@ -77,7 +82,7 @@ const selectionApplication = showStartupSplash({
     modsCount += 1
   },
 })
-const selectionColumn = selectionApplication.first as unknown as typeof column
+const selectionColumn = splashColumn(selectionApplication) as unknown as typeof column
 const modsButton = selectionColumn.next.first
 modsButton.behavior.onTouchBegan(modsButton, 0, 0, 0)
 modsButton.behavior.onTouchEnded(modsButton)
@@ -92,7 +97,7 @@ for (const [locale, expectedMessage] of [
 ] as const) {
   setLocalizationLanguage(locale)
   const localizedApplication = showStartupSplash()
-  const localizedColumn = localizedApplication.first as unknown as typeof column
+  const localizedColumn = splashColumn(localizedApplication) as unknown as typeof column
   const viewport = localizedColumn.first.next
   const text = viewport.first as Text
   const style = text.style
@@ -117,7 +122,7 @@ for (const [locale, expectedMessage] of [
   equal(text.height > 0 && text.height <= viewport.height, true, `${locale}: the longest DNS name fits without touch`)
   equal(viewport.y + viewport.height <= localizedColumn.next.y, true, `${locale}: keep recovery actions clear`)
 
-  showWiFiRecoveryChoice({ message: status, sntpHost: longHost.repeat(5) })
+  showWiFiRecoveryChoice({ message: status, sntpHost: longHost.repeat(8) })
   const overflow = text.height - viewport.height
   equal(overflow > 0, true, `${locale}: an oversized value exercises scrolling`)
   const drag = viewport.behavior as {

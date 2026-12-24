@@ -8,7 +8,7 @@ import {
   moddableOutputArguments,
 } from './build-output.mjs'
 import { validateCoreS3AudioBindings } from './core-s3-audio-bindings.mjs'
-import { prepareCoreS3IdfDependencies } from './idf-dependencies.mjs'
+import { prepareCoreS3IdfDependencies, prepareMuseSdk } from './idf-dependencies.mjs'
 import { coreS3SdkconfigSourceDirectory, prepareVersionSdkconfig } from './moddable-version.mjs'
 import { prepareWebRtcSolution } from './webrtc-solution.mjs'
 
@@ -60,6 +60,16 @@ export const firmwareBundleTargets = [
     sdkconfigSource: coreS3SdkconfigSourceDirectory,
     partitionSource: ['build', 'devices', 'esp32', 'targets', 'm5stack_cores3', 'sdkconfig', 'partitions.csv'],
     idfDependencyPlatform: 'm5stackchan_cores3',
+  },
+  {
+    name: 'm5stack_stopwatch',
+    bundleId: 'com.m5stack.stopwatch',
+    platform: 'esp32:./host/platforms/m5stack_stopwatch',
+    outputPlatform: 'm5stack_stopwatch',
+    idfDependencyPlatform: 'm5stack_stopwatch',
+    manifestPath: path.join(appDirectory, 'manifest_m5stack_stopwatch.json'),
+    sdkconfigSource: ['build', 'devices', 'esp32', 'targets', 'm5stopwatch', 'sdkconfig'],
+    partitionSource: ['build', 'devices', 'esp32', 'targets', 'm5stopwatch', 'sdkconfig', 'partitions.csv'],
   },
 ]
 
@@ -128,6 +138,7 @@ export function buildFirmwareBundleTarget(
     prepareCoreS3IdfDependencies({
       outputDirectory,
       platformName: target.idfDependencyPlatform,
+      museSdkDirectory: target.name === 'm5stack_stopwatch' ? prepareMuseSdk(outputDirectory) : undefined,
       applicationName: hostApplicationName,
       mode: 'release',
       realtime,

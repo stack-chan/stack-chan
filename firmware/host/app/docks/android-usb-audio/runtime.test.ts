@@ -33,6 +33,14 @@ test('MOD config may opt into USB audio without overriding host startup policy',
     enabled: true,
     autoStart: false,
   })
+  const touchMod = { usbAudio: { enabled: true, headPtt: true, autoStart: true } }
+  assert.deepEqual(resolveUsbAudioConfig(defaultConfig, touchMod), { enabled: true, autoStart: false, headPtt: true })
+  assert.equal(resolveUsbAudioConfig({ ...defaultConfig, headPtt: false }, touchMod)?.headPtt, false)
+  assert.equal(resolveUsbAudioConfig(defaultConfig, { usbAudio: { headPtt: true } })?.headPtt, undefined)
+  assert.equal(
+    resolveUsbAudioConfig(defaultConfig, { usbAudio: { enabled: true, headPtt: 'true' } })?.headPtt,
+    undefined,
+  )
   assert.deepEqual(resolveUsbAudioConfig(dedicatedConfig, { usbAudio: { enabled: false } }), dedicatedConfig)
   assert.equal(resolveUsbAudioConfig(undefined, { usbAudio: 'invalid' }), undefined)
   assert.deepEqual(resolveUsbAudioConfig(defaultConfig, { usbAudio: { enabled: 1 } }), defaultConfig)
@@ -92,6 +100,10 @@ class FakeBridge implements UsbAudioBridgeControl<number> {
   setEventHandler(): void {}
 
   setTransportStateHandler(): void {}
+
+  ptt(action: 'start' | 'finish' | 'cancel', ticks?: number): void {
+    this.events.push(`ptt:${action}:${ticks}`)
+  }
 
   sendEvent(): Promise<'queued'> {
     return Promise.resolve('queued')
@@ -228,6 +240,35 @@ function createHarness(config: UsbAudioConfig = {}, options: HarnessOptions = {}
     },
   }
 }
+
+test('opt-in head button follows Dock activation, including cancellation on close', () => {
+  const harness = createHarness({ autoStart: true, headPtt: true })
+  let notify: ((event: { gesture: string; ticks: number }) => void) | undefined
+  harness.runtime.onContextCreated({
+    input: {
+      touchPanel: {
+        subscribe(handler: typeof notify) {
+          notify = handler
+          return () => {
+            notify = undefined
+          }
+        },
+      },
+    },
+  } as unknown as StackchanContext)
+  assert.ok(notify)
+  notify({ gesture: 'press', ticks: 100 })
+  notify({ gesture: 'release', ticks: 150 })
+  notify({ gesture: 'press', ticks: 200 })
+  notify({ gesture: 'backwardSwipe', ticks: 250 })
+  notify({ gesture: 'press', ticks: 300 })
+  harness.runtime.close()
+  assert.equal(notify, undefined)
+  assert.deepEqual(
+    harness.events.filter((event) => event.startsWith('ptt:')),
+    ['ptt:start:100', 'ptt:finish:150', 'ptt:start:200', 'ptt:cancel:250', 'ptt:start:300', 'ptt:cancel:undefined'],
+  )
+})
 
 test('manual mode reserves the physical bridge before context attachment without activating a session', () => {
   const harness = createHarness({ autoStart: false })

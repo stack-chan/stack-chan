@@ -1,0 +1,16 @@
+{
+  "include": [
+    "$(MODDABLE)/examples/manifest_base.json",
+    "$(MODDABLE)/examples/manifest_piu.json",
+    "../../../manifest.json",
+    "../../../../testing/manifest.json",
+    "../mini-app/manifest.fixture.json"
+  ],
+  "modules": {
+    "main": "./mini-app-inset.test",
+    "mini-app-lifecycle": "../mini-app/mini-app.test"
+  },
+  "config": {
+    "screenSafeInset": 20
+  }
+}

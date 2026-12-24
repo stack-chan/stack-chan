@@ -51,6 +51,7 @@ const testModules = {
   'piu/Timeline': {},
   'piu/MC': { Container: TestContainer, Application: TestContainer },
   'face-view': { FaceView: TestContainer, FaceMainTemplate: TestContainer },
+  'ui-theme': { UI: { safeArea: { left: 0, right: 0, top: 0, bottom: 0 }, faceViewport: { width: 320, height: 240 } } },
   'mini-app-launcher': { MiniAppLauncher: TestContainer, createMiniAppViewport: (content: unknown) => content },
 }
 Object.assign(globalThis, { Behavior: TestBehavior, scopedContextTestModules: testModules })
@@ -139,7 +140,7 @@ function expectError(result: { ok: boolean; error?: { code: string } }, code: st
   assert.ok(!result.ok && result.error.code === code, `expected ${code}`)
 }
 
-function createMotionContext() {
+function createMotionContext(rotationFailure?: Error) {
   const torque: boolean[] = []
   const rotations: unknown[] = []
   const context = createContext(undefined, {
@@ -148,9 +149,9 @@ function createMotionContext() {
         torque.push(enabled)
         done?.()
       },
-      applyRotation(rotation: unknown, _time?: number, done?: () => void) {
+      applyRotation(rotation: unknown, _time?: number, done?: (cause?: unknown) => void) {
         rotations.push(rotation)
-        done?.()
+        done?.(rotationFailure)
       },
     },
   })
@@ -158,6 +159,17 @@ function createMotionContext() {
 }
 
 const leasePose = { rotation: { y: 0.1, p: 0, r: 0 } }
+
+test('a temporary move preserves SCServo timeout details after torque release', async () => {
+  const cause = Object.assign(new Error('missing ACK'), { protocol: 'scservo', timeoutMs: 3 })
+  const { context, torque } = createMotionContext(cause)
+  const result = await context.motion.withTemporaryTorque((setPose) => setPose(leasePose))
+  assert.deepEqual(torque, [true, false])
+  assert.ok(!result.ok)
+  assert.equal(result.error.protocol, 'scservo')
+  assert.equal(result.error.timeoutMs, 3)
+  await context.lifecycle.close()
+})
 
 test('await using releases temporary torque after applying a pose', async () => {
   const { context, torque, rotations } = createMotionContext()
@@ -597,6 +609,56 @@ for (const name of ['CascadedConversation', 'LiveConversation']) {
     assert.equal(provider.voice, 'updated through setter')
   })
 }
+
+test('a scoped MOD can pass host Gemini speech directly to CascadedConversation', async () => {
+  const root = createContext()
+  const scope = root.createScopedContext()
+  const { GeminiSpeechTTS, CascadedConversation } = scope.conversation
+  assert.ok(GeminiSpeechTTS)
+  resetModules({})
+  expectError(GeminiSpeechTTS.create({ apiKey: 'test' }), 'unsupported')
+  const signals: Array<{ aborted: boolean }> = []
+  const tts = {
+    capabilities: { input: 'segmented', output: 'streaming', playback: 'buffered' },
+    async open({ signal }) {
+      signals.push(signal)
+      return { async close() {} }
+    },
+  }
+  resetModules({
+    'stackchan/voice/gemini-worker-tts': { GeminiSpeechTTS: { create: () => tts } },
+    'stackchan/voice': { CascadedConversation: { create: (provider) => provider } },
+    'mod-conversation': {
+      async openModConversation({ conversation }) {
+        return { ok: true, value: { ...conversation, async close() {} } }
+      },
+    },
+  })
+  expectError(GeminiSpeechTTS.create({ apiKey: ' ' }), 'conversation-failed')
+  const speech = GeminiSpeechTTS.create({ apiKey: 'test' })
+  assert.ok(speech.ok)
+  const prepared = CascadedConversation.create({ provider: { tts: speech.value } })
+  assert.ok(prepared.ok)
+  const started = await prepared.value.start()
+  assert.ok(started.ok)
+  assert.equal(started.value.tts, speech.value)
+  assert.equal(speech.value.capabilities, tts.capabilities)
+  const options = {
+    signal: root.lifecycle.signal,
+    format: { encoding: 'pcm_s16le' as const, sampleRate: 24000, channels: 1 as const },
+    voice: 'Leda',
+  }
+  const open = await speech.value.open(options)
+  assert.equal(signals[0].aborted, false)
+  await scope.lifecycle.close()
+  assert.equal(signals[0].aborted, true)
+  assert.equal(root.lifecycle.signal.aborted, false)
+  await open.close()
+  await assert.rejects(speech.value.open(options), { code: 'cancelled' })
+  assert.equal(signals.length, 1)
+  expectError(GeminiSpeechTTS.create({ apiKey: 'test' }), 'context-closed')
+  await root.lifecycle.close()
+})
 
 test('CascadedConversation.create preserves callable STT adapters', async () => {
   captureConversation()

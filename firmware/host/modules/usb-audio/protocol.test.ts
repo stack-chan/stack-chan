@@ -6,6 +6,7 @@ import { USB_SERIAL_MAX_WRITE_BYTES } from './usb-serial-types.js'
 installUsbAudioTestAliases()
 
 const {
+  crc32,
   decodeStackChanFrame,
   encodeStackChanFrame,
   STACKCHAN_CAPABILITIES,
@@ -106,6 +107,29 @@ test('StackChan parser accepts fragmented and coalesced frames', () => {
   joined.set(first.slice(7))
   joined.set(second, first.byteLength - 7)
   assert.equal(parser.push(joined).length, 2)
+})
+
+test('fragmented long playback reuses one parser buffer without aliasing queued PCM', () => {
+  const buffers = new Set<ArrayBufferLike>()
+  const parser = new StackChanFrameParser((bytes, end) => {
+    buffers.add(bytes.buffer)
+    return crc32(bytes, end)
+  })
+  const payload = new Uint8Array(3840)
+  const frames = []
+  for (let sequence = 0; sequence < 512; sequence++) {
+    payload.fill(sequence & 255)
+    const wire = encodeStackChanFrame({ type: StackChanFrameType.SPEAKER_PCM, sequence, payload })
+    for (let offset = 0; offset < wire.length; offset += 64) {
+      frames.push(...parser.push(wire.subarray(offset, offset + 64)))
+    }
+  }
+  assert.equal(buffers.size, 1)
+  assert.equal(frames.length, 512)
+  for (const [index, frame] of frames.entries()) {
+    assert.equal(frame.sequence, index)
+    assert.deepEqual(frame.payload, payload.fill(index & 255))
+  }
 })
 
 test('StackChan parser resynchronizes after corrupt data', () => {

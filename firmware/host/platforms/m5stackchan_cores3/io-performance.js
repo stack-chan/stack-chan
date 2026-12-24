@@ -13,8 +13,8 @@ export default Object.freeze({
   stats() {
     return native('xs_io_stats')()
   },
-  levels() {
-    return native('xs_io_audio_levels')()
+  levels(target) {
+    return native('xs_io_audio_levels')(target)
   },
   setMainPriority(priority) {
     return native('xs_io_main_priority')(priority)

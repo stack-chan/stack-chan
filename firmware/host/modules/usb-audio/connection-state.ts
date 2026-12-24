@@ -1,3 +1,24 @@
+// Touch ticks wrap every 2^32 ms. Keep the comparison point within the
+// signed half-range even if a connected Dock is idle for several weeks.
+export class PttClock {
+  #last: number
+
+  constructor(ticks: number) {
+    this.#last = ticks
+  }
+
+  maintain(now: number): void {
+    const day = 86_400_000
+    if (((now - this.#last) | 0) > day) this.#last = now - day
+  }
+
+  accept(ticks: number): boolean {
+    if (((ticks - this.#last) | 0) <= 0) return false
+    this.#last = ticks
+    return true
+  }
+}
+
 export type UsbConnectionUpdate = {
   connected: boolean
   changed: boolean

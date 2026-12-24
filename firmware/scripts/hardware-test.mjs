@@ -256,7 +256,8 @@ const tally = (report) => {
 
 async function interactive(path) {
   if (!process.stdin.isTTY) throw new Error('Use start, next, flash and record without an interactive terminal')
-  const terminal = createInterface({ input: process.stdin, output: process.stdout })
+  const openTerminal = () => createInterface({ input: process.stdin, output: process.stdout })
+  let terminal = openTerminal()
   try {
     for (;;) {
       const report = loadReport(path)
@@ -279,7 +280,10 @@ async function interactive(path) {
           continue
         }
         if (answer !== report.port) continue
+        // Let Ctrl+C reach both the runner and esptool while the synchronous install is active.
+        terminal.close()
         const install = flash(path, entry.id, answer, lastInstall(entry) !== null)
+        terminal = openTerminal()
         if (install.status !== 'verified') {
           console.error(install.error)
           console.log('Inspect the device. Retry, fail, skip, or exit; no test result was recorded.')

@@ -20,7 +20,7 @@ function fixture(t, cases, sdk = '10.1.1') {
     spawnSync(process.execPath, [script, command, '--report', report, ...args], { encoding: 'utf8' })
   const start = () => cli('start', '--plan', plan, '--port', 'COM6')
   const load = () => JSON.parse(readFileSync(report, 'utf8'))
-  return { cli, start, load, archive, report }
+  return { cli, start, load, archive, report, plan, directory }
 }
 
 test('resumes the next case and preserves pass, fail, skip and notes', (t) => {
@@ -249,4 +249,150 @@ test('rejects a high-bit module atom instead of treating it as ASCII PATH', (t) 
   assert.equal(start().status, 0)
   assert.equal(cli('flash', '--case', 'jump', '--confirm-port', 'COM6').status, 1)
   assert.match(load().cases[0].attempts[0].error, /Invalid XS archive atom: expected PATH/)
+})
+
+test('interactive Ctrl+C interrupts a mocked write and leaves an unverified resumable report', {
+  skip: process.platform === 'win32' ? 'POSIX PTY regression' : false,
+}, (t) => {
+  const { cli, load, archive, report, plan, directory } = fixture(
+    t,
+    [
+      { id: 'jump', instruction: 'Open JUMP', xsa: 'demo.xsa' },
+      { id: 'jump2', instruction: 'Open JUMP again', xsa: 'demo.xsa' },
+    ],
+    '10.5.0',
+  )
+  writeFileSync(archive, archiveFixture(true, 9))
+  const port = `/dev/stackchan-test-interrupt-${process.pid}`
+  assert.equal(cli('start', '--plan', plan, '--port', port).status, 0)
+  const transport = join(directory, 'transport')
+  writeFileSync(
+    join(directory, 'esptool'),
+    String.raw`#!/usr/bin/env node
+const { appendFileSync, writeFileSync } = require('node:fs')
+const args = process.argv.slice(2)
+if (!args.includes(process.env.FAKE_PORT)) process.exit(2)
+const operation = args.find((arg) => ['read-flash', 'write-flash', 'verify-flash'].includes(arg))
+appendFileSync(process.env.FAKE_LOG, operation + '\n')
+if (operation === 'read-flash') {
+  const table = Buffer.alloc(0xc00, 0xff)
+  for (const [position, type, subtype, offset, size, label] of [[0, 0, 0, 0x10000, 0xf90000, 'factory'], [32, 0x40, 1, 0xfa0000, 0x40000, 'xs']]) {
+    table.writeUInt16LE(0x50aa, position)
+    table[position + 2] = type; table[position + 3] = subtype
+    table.writeUInt32LE(offset, position + 4); table.writeUInt32LE(size, position + 8); table.write(label, position + 12)
+  }
+  const header = Buffer.alloc(0x100)
+  header.writeUInt32LE(0xabcd5432, 0x20); header.write('10.5.0+stackchan.9', 0x30); header.write('xs_esp32', 0x50)
+  writeFileSync(args.at(-1), args.includes('0x8000') ? table : header)
+} else if (operation === 'write-flash') {
+  if (!process.env.FAKE_INTERRUPT) process.exit(0)
+  const interrupted = () => {
+    appendFileSync(process.env.FAKE_LOG, 'interrupted\n')
+    process.exit(130)
+  }
+  process.once('SIGINT', interrupted)
+  process.once('SIGHUP', interrupted)
+  console.log('MOCK_WRITE_STARTED')
+  setTimeout(() => process.exit(3), 30000)
+}
+`,
+    { mode: 0o700 },
+  )
+  const ptyDriver = String.raw`import os, pty, select, signal, sys, time
+pid, fd = pty.fork()
+if pid == 0:
+    os.execv(sys.argv[1], sys.argv[1:])
+reaped = False
+completed = False
+output = bytearray()
+deadline = time.monotonic() + 12
+interrupt = bool(os.environ.get('FAKE_INTERRUPT'))
+def expect(marker):
+    while marker not in output:
+        if time.monotonic() >= deadline: raise RuntimeError('Missing ' + str(marker))
+        if select.select([fd], [], [], 0.1)[0]: output.extend(os.read(fd, 4096))
+try:
+    expect(b'Type ' + os.environ['FAKE_PORT'].encode())
+    os.write(fd, os.environ['FAKE_PORT'].encode() + b'\n')
+    if interrupt:
+        expect(b'MOCK_WRITE_STARTED')
+        os.write(fd, b'\x03')
+    else:
+        expect(b'p=pass')
+        os.write(fd, b'p\n')
+        expect(b'Note (optional):')
+        os.write(fd, b'normal continuation\n')
+    while time.monotonic() < deadline:
+        ended, status = os.waitpid(pid, os.WNOHANG)
+        if ended:
+            reaped = True
+            expected = (-signal.SIGINT, 130) if interrupt else (0,)
+            assert os.waitstatus_to_exitcode(status) in expected, status
+            break
+        time.sleep(0.05)
+    assert reaped, 'Interactive runner did not stop'
+    if interrupt:
+        while time.monotonic() < deadline:
+            with open(os.environ['FAKE_LOG']) as log:
+                if 'interrupted' in log.read(): break
+            time.sleep(0.05)
+        else: raise RuntimeError('Ctrl+C did not terminate the mocked esptool')
+    completed = True
+finally:
+    if not completed:
+        try: os.killpg(pid, signal.SIGKILL)
+        except ProcessLookupError: pass
+    if not reaped:
+        os.waitpid(pid, 0)
+    os.close(fd)
+`
+  const env = {
+    ...process.env,
+    PATH: `${directory}:${process.env.PATH}`,
+    FAKE_PORT: port,
+    FAKE_LOG: transport,
+    FAKE_INTERRUPT: '1',
+  }
+  const interrupted = spawnSync('python3', ['-c', ptyDriver, process.execPath, script, 'run', '--report', report], {
+    encoding: 'utf8',
+    env,
+    timeout: 20000,
+  })
+  assert.equal(interrupted.status, 0, interrupted.stdout + interrupted.stderr)
+  assert.deepEqual(readFileSync(transport, 'utf8').trim().split('\n'), [
+    'read-flash',
+    'read-flash',
+    'write-flash',
+    'interrupted',
+  ])
+  assert.equal(load().cases[0].attempts[0].status, 'attempted')
+  assert.equal(load().cases[0].result, null)
+  assert.equal(JSON.parse(cli('next').stdout).next.id, 'jump')
+  // Only the fixture owns this lock and mocked transport; the PTY runner has terminated.
+  rmSync(`${report}.lock`, { force: true })
+  assert.match(cli('flash', '--case', 'jump', '--confirm-port', port).stderr, /--retry/)
+  const retried = spawnSync(
+    process.execPath,
+    [script, 'flash', '--report', report, '--case', 'jump', '--confirm-port', port, '--retry'],
+    {
+      encoding: 'utf8',
+      env: { ...env, FAKE_INTERRUPT: '' },
+    },
+  )
+  assert.equal(retried.status, 0, retried.stdout + retried.stderr)
+  assert.deepEqual(
+    load().cases[0].attempts.map((attempt) => attempt.status),
+    ['attempted', 'verified'],
+  )
+  assert.equal(cli('record', '--case', 'jump', '--result', 'pass').status, 0)
+  const continued = spawnSync('python3', ['-c', ptyDriver, process.execPath, script, 'run', '--report', report], {
+    encoding: 'utf8',
+    env: { ...env, FAKE_INTERRUPT: '' },
+    timeout: 20000,
+  })
+  assert.equal(continued.status, 0, continued.stdout + continued.stderr)
+  assert.equal(load().cases[1].attempts[0].status, 'verified')
+  assert.equal(load().cases[1].result.status, 'pass')
+  assert.equal(load().cases[1].result.note, 'normal continuation')
+  assert.equal(JSON.parse(cli('next').stdout).next, null)
 })

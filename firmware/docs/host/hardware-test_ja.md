@@ -12,3 +12,5 @@ npm run test:hardware -- run --report "$HOME/stackchan-hardware/k151-run.json"
 ```
 
 Codexなどから操作する場合は、[非対話コマンドの例](hardware-test.md#drive-the-same-plan-from-codex-or-another-script)の順に `start`、`next`、必要な場合だけ `flash`、`record` を使います。最後に `status` で集計できます。書き込み成功は動作の合格とは別です。例えば、音が聴こえたか確認できなければ、合格ではなく理由付きのスキップを記録します。
+
+書き込み中に Ctrl+C で中断した場合、未確認の書き込みとして記録が残ります。実機の状態を確認してから再試行してください。レポートと同じ場所に `.lock` が残っている場合は、実行中のランナーや `esptool` がいないことを確認したうえでロックファイルだけを削除します。

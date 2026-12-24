@@ -474,7 +474,7 @@ bool Display::draw(expression::DrawerModel& model, const expression::DrawerSnaps
     for (int y = area.y; y < area.y + area.h; y += rows) {
         Surface band{pixels, area.w, std::min(rows, area.y + area.h - y), area.w, area.x, y};
         if (!launcher) {
-            std::fill_n(pixels, band.width * band.height, 0xffff);
+            fill(band, {band.originX, band.originY, band.width, band.height}, 0xffff);
             for (unsigned i = 0; i < v.tree.count; ++i)
                 v.paint(band, v.order[i]);
         }

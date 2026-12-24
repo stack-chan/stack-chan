@@ -1,3 +1,4 @@
+#include "ui_spans.hpp"
 #ifdef STACKCHAN_SHAPOGFX_UI
 #include <shapoco/gfx2d/graphics2d.hpp>
 #endif
@@ -132,6 +133,7 @@ void rect(Surface s, int x, int y, int w, int h, uint16_t color) {
 
 void label(Surface s, int x, int y, std::string_view text, uint16_t ink = 0xffff,
            int textRight = right - 12) {
+    UiSpans spans(s);
     int y0 = std::max(0, s.originY - y), y1 = std::min(14, s.originY + s.height - y);
     if (y0 >= y1)
         return;
@@ -141,9 +143,8 @@ void label(Surface s, int x, int y, std::string_view text, uint16_t ink = 0xffff
         if (x + advance > textRight)
             break;
         for (int row = y0; row < std::min(y1, int(glyph.height)); ++row) {
-            for (int i = std::max(0, s.originX - x); i < std::min(advance, s.originX + s.width - x); ++i)
-                if (glyph.ink(i, row))
-                    s.pixels[(y + row - s.originY) * s.stride + x + i - s.originX] = ink;
+            spans.glyph(std::max(x, s.originX), std::min(x + advance, s.originX + s.width), y + row, ink,
+                        [&](int col) { return glyph.ink(col - x, row); });
         }
         x += advance;
     }

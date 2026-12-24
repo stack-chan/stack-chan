@@ -1,4 +1,4 @@
-"""Exercise the ordinary LVGL UI Playground and sample colors on a CoreS3 LCD."""
+"""Exercise the ordinary ShapoGFX UI Playground and sample colors on a CoreS3 LCD."""
 
 import argparse
 

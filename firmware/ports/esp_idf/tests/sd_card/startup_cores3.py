@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "hil"))
 from drawer_screen_cores3 import Console
 from settings_touch_geometry_cores3 import BG, PRESSED, SURFACE
 
-# Frame CRCs from the production guest and the native LVGL RGB565 renderer.
+# Frame CRCs from the production guest and the native ShapoGFX RGB565 renderer.
 FRAMES = {
     "empty": {0x069099D9: "en", 0xEA5B4706: "ja", 0xA1D47EF9: "zh-CN"},
     "unavailable": {0x6B78523E: "en", 0x2FC10311: "ja", 0xB178FAEA: "zh-CN"},

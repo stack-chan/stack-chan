@@ -1,0 +1,29 @@
+dependencies:
+  idf:
+    source:
+      type: idf
+    version: 6.1.0
+  m5stack/m5gfx:
+    component_hash: 41da6213540c5ee6428713d2f5f31a56216fe111f84b1595c575c5bf161f8c4e
+    dependencies: []
+    source:
+      registry_url: https://components.espressif.com/
+      type: service
+    version: 0.3.1
+  m5stack/m5unified:
+    component_hash: 220a495101cb7cebe4ad297f90306b0ad6bbd120d088cd436993d65c45022abb
+    dependencies:
+    - name: m5stack/m5gfx
+      registry_url: https://components.espressif.com
+      require: private
+      version: '>=0.3.1'
+    source:
+      registry_url: https://components.espressif.com/
+      type: service
+    version: 0.3.1
+direct_dependencies:
+- m5stack/m5gfx
+- m5stack/m5unified
+manifest_hash: 1182938f07015f51a59d788eed6f1681500540a1c16127f787f0ee02615c6f71
+target: esp32p4
+version: 3.0.0

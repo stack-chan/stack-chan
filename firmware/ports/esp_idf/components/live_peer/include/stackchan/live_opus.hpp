@@ -14,10 +14,10 @@ class Opus {
     int open();
     int openXiaozhi(unsigned rate, unsigned frameMs);
     void close();
-    // Capture exactly 20 ms of mono PCM16 at 16 kHz per packet.
-    int encode(const int16_t (&pcm)[320], uint8_t* packet, unsigned capacity, unsigned& length);
+    // Capture exactly 60 ms of mono PCM16 at 16 kHz per packet.
+    int encode(const int16_t (&pcm)[960], uint8_t* packet, unsigned capacity, unsigned& length);
     int encodeXiaozhi(const int16_t (&pcm)[960], uint8_t* packet, unsigned capacity, unsigned& length);
-    // Render mono PCM16 at 48 kHz. A 120 ms packet can produce 5760 samples.
+    // Render mono PCM16 at 16 kHz for WebRTC (1920 samples in 120 ms). Xiaozhi uses its negotiated rate.
     int decode(const uint8_t* packet, unsigned length, int16_t* pcm, unsigned capacity, unsigned& samples);
 
   private:

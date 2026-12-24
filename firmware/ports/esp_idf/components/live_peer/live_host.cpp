@@ -170,7 +170,7 @@ class Call final : public Events {
                 continue;
             }
             code = command();
-            int16_t pcm[320];
+            int16_t pcm[960];
             const bool captured = !code && duplex.read(pcm);
             if (captured) {
                 unsigned n{};
@@ -181,10 +181,10 @@ class Call final : public Events {
                     watermark(5);
                 if (!code && n)
                     code = peer.sendOpus(pts, packet, n);
-                pts += 20;
+                pts += 60;
             }
             level = duplex.referenceLevel();
-            // A tick costs 10 ms on CoreS3. Poll immediately after sending a 20 ms frame.
+            // A tick costs 10 ms on CoreS3. Poll immediately after sending a 60 ms frame.
             if (!captured || ++burst == 4) {
                 burst = 0;
                 vTaskDelay(1);
@@ -210,7 +210,7 @@ class Call final : public Events {
         auto result = peer.close();
         if (code)
             ESP_LOGW("live-session", "signaling=%u", unsigned(peer.signalStatus()));
-        ESP_LOGI("live-session", "capture=%u output=%u peak=%u code=%d http=%d", unsigned(pts / 20),
+        ESP_LOGI("live-session", "capture=%u output=%u peak=%u code=%d http=%d", unsigned(pts / 60),
                  unsigned(rendered), unsigned(peak), code, peer.httpStatus());
         if (usePower)
             esp_wifi_set_ps(priorPower);
@@ -270,7 +270,7 @@ class Call final : public Events {
         unsigned samples{};
         if (!rendered)
             watermark(2);
-        auto result = codec.decode(p, n, decoded, 5760, samples);
+        auto result = codec.decode(p, n, decoded, 1920, samples);
         if (!rendered)
             watermark(3);
         if (result || !duplex.write(decoded, samples)) {
@@ -346,7 +346,7 @@ class Call final : public Events {
     Duplex duplex;
     Opus codec;
     Conversation peer;
-    int16_t decoded[5760]{};
+    int16_t decoded[1920]{};
     uint8_t packet[1500]{};
     wifi_ps_type_t priorPower{};
     int64_t pendingUntil{};

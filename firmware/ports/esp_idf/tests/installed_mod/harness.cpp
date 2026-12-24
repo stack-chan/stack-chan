@@ -136,7 +136,6 @@ void ModHttpStream::close() {}
 void lightingContracts(InstalledMod&, stackchan::StackchanContext&);
 
 int main(int argc, char** argv) {
-#if STACKCHAN_TEST_WIDGET_RENDER
     if ((argc == 5 || argc == 7) && std::strcmp(argv[1], "--settings-frame") == 0) {
         extern void settingsFrame(const char*, const char*, const char*, int, int);
         settingsFrame(argv[2], argv[3], argv[4], argc == 7 ? std::atoi(argv[5]) : -1,
@@ -155,7 +154,6 @@ int main(int argc, char** argv) {
         launcherRenderContract();
         return 0;
     }
-#endif
     assert(argc >= 3 && argc <= 8);
     ExpressionState scene;
     std::atomic<NetworkState> network{NetworkState::skipped};
@@ -266,7 +264,6 @@ int main(int argc, char** argv) {
         drawerChoicesContract(mod, drawer);
         return 0;
     }
-#if STACKCHAN_TEST_WIDGET_RENDER
     if (argc == 3 && std::strcmp(argv[1], "--timeline-session") == 0) {
         select(argv[2]);
         assert(mod.start() == mod_loader::Installed::loaded);
@@ -274,7 +271,6 @@ int main(int argc, char** argv) {
         timelineGuestContract(mod, drawer);
         return 0;
     }
-#endif
     if (argc == 3 && std::strcmp(argv[1], "--playground") == 0) {
         select(argv[2]);
         assert(mod.start() == mod_loader::Installed::loaded);

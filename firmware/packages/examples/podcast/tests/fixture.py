@@ -34,7 +34,7 @@ def main():
     parser.add_argument(
         "--renderer",
         default=os.environ.get("STACKCHAN_MEDIA_RENDERER"),
-        help="installed_mod_test built with LVGL; compare four XS reference frames",
+        help="installed_mod_test built with ShapoGFX; compare four XS reference frames",
     )
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()

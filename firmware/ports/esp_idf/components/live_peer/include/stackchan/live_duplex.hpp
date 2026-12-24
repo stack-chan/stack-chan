@@ -1,8 +1,10 @@
 #pragma once
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 
 namespace stackchan::live {
+inline std::atomic<unsigned> queuedCaptureMs{};
 class Duplex {
   public:
     Duplex() = default;
@@ -13,7 +15,7 @@ class Duplex {
     bool start();
     void close();
     void mute(bool value);
-    bool read(int16_t (&pcm)[320]);
+    bool read(int16_t (&pcm)[960]);
     bool write(const int16_t* mono, size_t samples);
     unsigned referenceLevel() const;
     bool healthy() const;

@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 import re
+import runpy
 import shlex
 import shutil
 import subprocess
@@ -27,7 +28,12 @@ PACKAGES = FIRMWARE / "packages"
 CPP = {".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx"}
 HEADERS = {".h", ".hh", ".hpp", ".hxx"}
 # yxml is a vendored parser with an upstream license and retained source formatting.
-VENDORED = (PACKAGES / "examples/podcast/xml", CORE_AVDS / "vendor/freetype")
+AVATAR = ROOT / "examples/avatar3d"
+VENDORED = (
+    AVATAR / "main/vendor",
+    PACKAGES / "examples/podcast/xml",
+    CORE_AVDS / "vendor/freetype",
+)
 RUFF = "0.17.6"
 ESP_LLVM = "19.1.2"
 NECK_REGISTERS = ROOT / "tests/mimic_pair_hil/registers"
@@ -232,6 +238,8 @@ def is_guest(path):
 
 
 def is_hardware(path):
+    if path == AVATAR / "main/main.cpp":
+        return True
     if path == ROOT / "tests/sd_card/probe.cpp":
         return True
     if path.parent == NECK_REGISTERS:
@@ -286,6 +294,8 @@ def compile_flags(cwd, args, source):
 
 def hardware_command(path, database):
     source = ROOT / "components/robot_io/robot_io.cpp" if path.parent == NECK_REGISTERS else path
+    if path == AVATAR / "main/main.cpp":
+        source = ROOT / "main/stackchan_mod.cpp"
     if path == ROOT / "tests/sd_card/probe.cpp" and path not in database:
         source = TARGET / "stackchan_sd_card.cpp"
     if (path.is_relative_to(RUNTIME) or path.is_relative_to(TARGET)) and path.suffix in HEADERS:
@@ -342,6 +352,8 @@ def hardware_command(path, database):
     if "clang" not in Path(args[0]).name:
         raise RuntimeError("ESP-IDF compile database must use IDF_TOOLCHAIN=clang")
     flags = compile_flags(cwd, args, source)
+    if path == AVATAR / "main/main.cpp":
+        flags.insert(0, "-I" + str(AVATAR / "main/vendor"))
     if "-fno-exceptions" in flags:
         flags.append("-DRESULT_DISABLE_EXCEPTIONS")
     if source.suffix != ".c":
@@ -389,6 +401,13 @@ def portable_command(path):
             flags += ["-fno-rtti", "-fno-exceptions"]
     else:
         flags += host_target_flags()
+        if path.is_relative_to(AVATAR):
+            flags += [
+                "-I" + str(AVATAR / "main/vendor"),
+                "-DSHAPOGFX_FORMAT_RGB565=1",
+                "-DSHAPOGFX2D_LVGL_FONT=0",
+                "-DSHAPOGFX2D_TEXT_EFFECT=0",
+            ]
         paths = [
             ROOT / "main",
             RUNTIME,
@@ -484,6 +503,13 @@ def tidy_cpp(path, spans, tidy, database, native):
         *flags,
     ]
     with tempfile.TemporaryDirectory() as folder:
+        # Mirror the generated guest configuration without using device credentials.
+        voice = PACKAGES / "examples/voice_path_check"
+        if path == voice / "websocket/mod.cpp":
+            generate = runpy.run_path(str(voice / "websocket_settings.py"))["websocket_settings"]
+            settings = Path(folder) / "settings.hpp"
+            settings.write_text(generate({"specifier": "openAIRealtime", "apiKey": "fixture"}))
+            command.extend(["-include", str(settings)])
         if path.suffix in HEADERS:
             wrapper = Path(folder) / "header.cpp"
             includes = [path]

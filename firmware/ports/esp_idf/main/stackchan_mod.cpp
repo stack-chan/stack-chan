@@ -7,6 +7,7 @@
 #include "../target/stackchan_preference_ble.hpp"
 #include "../target/stackchan_units.hpp"
 #include "../target/stackchan_usb_dock.hpp"
+#include "avatar3d.hpp"
 #include "stackchan/balloon_model.hpp"
 #include "stackchan/chat_audioio_abi.h"
 #include "stackchan/context.hpp"
@@ -16,8 +17,10 @@
 #include "stackchan/robot_io_board.hpp"
 #include "stackchan/saccade.hpp"
 #include "stackchan/timezone.hpp"
+#if CONFIG_STACKCHAN_LIVE_PEER
+#include "stackchan/live_duplex.hpp"
+#endif
 #include "stackchan_clock_zone.hpp"
-#include "stackchan_drawer_view.hpp"
 #include "stackchan_face_button.hpp"
 #include "stackchan_task_badge.hpp"
 #include "stackchan_timelines.hpp"
@@ -36,8 +39,13 @@
 #include <nvs.h>
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
 #include "touch_console.hpp"
+#if CONFIG_STACKCHAN_LIVE_PEER
+#include "stackchan/usb_pcm.hpp"
+#endif
+#include "../examples/avatar3d/main/gestures.hpp"
 #include <esp_rom_crc.h>
 #include <fcntl.h>
+#include <freertos/idf_additions.h>
 #include <unistd.h>
 #endif
 
@@ -74,11 +82,17 @@ void consoleTask(void*) {
     char bytes[64];
     for (;;) {
         const auto n = stackchan::usb::readTouchConsole(bytes, sizeof(bytes));
-        for (int i = 0; i < n; ++i)
+        for (int i = 0; i < n; ++i) {
+#if CONFIG_STACKCHAN_LIVE_PEER
+            if (live::fixture::feed(bytes[i]))
+                continue;
+#endif
             if (parser.feed(bytes[i], command) && (modReady.load() || command.phase == TouchCommand::proof ||
                                                    command.phase == TouchCommand::watch))
                 xQueueSend(testCoordinates, &command, portMAX_DELAY);
-        if (n <= 0) vTaskDelay(pdMS_TO_TICKS(20));
+        }
+        if (n <= 0)
+            vTaskDelay(1);
     }
 }
 #endif
@@ -156,9 +170,13 @@ void renderTask(void* data) {
     auto wake = xTaskGetTickCount();
     bool pressed = false, waitForRelease = false;
     int lastX = 0, lastY = 0;
+    avatar3d::Renderer avatar;
+    bool faceTouch = false;
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
     std::time_t testUtc = 0;
     bool testPressed = false, releaseTap = false;
+    unsigned bench = 0, revision = 0, count = 0, drawUs = 0, totalUs = 0, slow = 0, mouths = 0, rendered = 0;
+    uint32_t since = 0, idle = 0;
     bool deferTap = false;
     InputEvent deferredTap{};
     int testX = 0, testY = 0;
@@ -180,7 +198,6 @@ void renderTask(void* data) {
     solidBands.fill(-1);
     static expression::DrawerSnapshot menu;
     widgets::Display widgetDisplay;
-    widgets::DrawerView drawerView;
     widgets::FaceButtonDisplay faceButtonDisplay;
     usb::TaskBadge taskBadge;
     usb::StatusBadge statusBadge;
@@ -206,6 +223,14 @@ void renderTask(void* data) {
     PlaybackRenderTrace trace;
 #endif
     for (;;) {
+#if CONFIG_STACKCHAN_LIVE_PEER
+        // Let the encoder drain the 200 ms queue before starting another frame.
+        // Never wait with the board bus held. Bound the pause for touch input.
+        for (int ticks = 0;
+             ticks < pdMS_TO_TICKS(150) && live::queuedCaptureMs.load(std::memory_order_relaxed) >= 80;
+             ++ticks)
+            vTaskDelay(1);
+#endif
         std::unique_lock bus(camera::boardBus());
         int x = lastX, y = lastY;
         const int64_t nowMs = esp_timer_get_time() / 1000;
@@ -231,7 +256,13 @@ void renderTask(void* data) {
             drawer.setStatus(local.hour, local.minute, batteryPercent);
             nextClockMs = nowMs + 1000;
         }
-        bool down = display.getTouch(&x, &y) != 0;
+        lgfx::touch_point_t points[2]{};
+        int contacts = display.getTouch(points, 2);
+        bool down = contacts != 0;
+        if (down) {
+            x = points[0].x;
+            y = points[0].y;
+        }
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
         bool proofRequested = false, refreshEdge = false;
         bool panelRequested = false;
@@ -243,7 +274,13 @@ void renderTask(void* data) {
             if (releaseTap) {
                 testPressed = releaseTap = false;
             } else if (xQueueReceive(testCoordinates, &command, 0) == pdTRUE) {
-                if (command.phase == TouchCommand::proof) {
+                if (command.phase == TouchCommand::bench) {
+                    bench = command.x;
+                    ++revision;
+                    since = 0;
+                    count = drawUs = totalUs = slow = mouths = rendered = 0;
+                    ESP_LOGI("avbench", "mode=%u", bench);
+                } else if (command.phase == TouchCommand::proof) {
                     proofRequested = true;
                 } else if (command.phase == TouchCommand::panel) {
                     panelRequested = true;
@@ -352,6 +389,7 @@ void renderTask(void* data) {
             } else {
                 widgetDisplay.beginScroll(x, y - widgetDisplay.originY());
                 const auto hit = drawer.touchBegin(x,y);
+                faceTouch = !hit.consumed;
                 InputEvent input{hit.event,hit.mainSession};
                 if (hit.event && xQueueSend(inputs, &input, 0) != pdTRUE)
                     ESP_LOGW("stackchan", "UI event queue full");
@@ -469,14 +507,30 @@ void renderTask(void* data) {
         expression::Palette avatarPalette{frame.primary,frame.secondary};
         const bool customReady = frame.avatar && frame.avatar->prepare(frame.emotion, frame.leftEye*eyelid,
             frame.rightEye*eyelid, mouth, avatarPalette, motion, ms-frame.avatarStart);
-        const bool drawerFrame = drawerView.update(menu);
+        const bool simpleFace = !customReady && frame.design == expression::FaceDesign::simple &&
+                                menu.screen == expression::ScreenKind::face;
+        bool turn = false;
+#if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
+        if (bench) {
+            constexpr int choices[] = {-1, -1, ui::None, ui::None, ui::Think, ui::Guitar};
+            menu.avatarScene = choices[bench];
+            menu.avatarRevision = 0x80000000u | revision;
+            turn = bench == 3;
+        }
+        const auto drawStart = esp_timer_get_time();
+#endif
+        const bool useAvatar =
+            simpleFace && avatar.prepare({menu.avatarScene, menu.avatarRevision, uint32_t(ms), frame.emotion,
+                                          frame.leftEye * eyelid, frame.rightEye * eyelid, mouth,
+                                          dockMouth >= 0 || playback.active || !frame.faceMotionEnabled,
+                                          motion, avatarPalette, turn},
+                                         {faceTouch && down && !menu.opened ? std::max(1, contacts) : 0, x, y,
+                                          points[1].x, points[1].y});
+#if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
+        const auto drawEnd = esp_timer_get_time();
+#endif
         display.startWrite();
-        auto composeDrawer = [&](expression::Surface band) {
-            if (drawerFrame)
-                drawerView.compose(band, menu);
-            else
-                expression::drawDrawerOverlay(band, menu);
-        };
+        auto composeDrawer = [&](expression::Surface band) { expression::drawDrawerOverlay(band, menu); };
         bool widgetFrame = false;
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
         const bool captureApproval = !approvalProofSession &&
@@ -520,6 +574,8 @@ void renderTask(void* data) {
             expression::Surface surface{pixels.data(), width, stripHeight, width, 0, y};
             expression::Palette palette{frame.primary,frame.secondary};
             if (customReady) frame.avatar->draw(surface);
+            else if (useAvatar)
+                avatar.draw(surface);
             else expression::drawFaceDesign(surface, frame.design, frame.emotion, frame.leftEye * eyelid, frame.rightEye * eyelid,
                                  mouth, palette, motion);
             expression::drawHandAnimation(surface,frame.hand.key(),ms-frame.hand.startMs,palette);
@@ -615,6 +671,37 @@ void renderTask(void* data) {
         }
         bus.unlock();
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
+        if (bench) {
+            const uint32_t end = esp_timer_get_time();
+            if (since) {
+                ++count;
+                mouths += mouth > .05f;
+                rendered += useAvatar;
+                drawUs += drawEnd - drawStart;
+                totalUs += end - uint32_t(drawStart);
+                slow += end - uint32_t(drawStart) > 40000;
+            }
+            if (!since || end - since >= 2000000) {
+                uint32_t idleNow = 0;
+#if configGENERATE_RUN_TIME_STATS
+                idleNow = ulTaskGetIdleRunTimeCounterForCore(0) + ulTaskGetIdleRunTimeCounterForCore(1);
+#endif
+                if (count)
+                    ESP_LOGI(
+                        "avbench",
+                        "m=%u us=%u n=%u av=%u mouth=%u draw=%u lcd=%u slow=%u idle=%u ram=%u ps=%u stack=%u",
+                        bench, unsigned(end - since), count, rendered, mouths, drawUs, totalUs, slow,
+                        unsigned(idleNow - idle),
+                        unsigned(heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)),
+                        unsigned(heap_caps_get_free_size(MALLOC_CAP_SPIRAM)),
+                        unsigned(uxTaskGetStackHighWaterMark(nullptr)));
+                idle = idleNow;
+                since = end;
+                count = drawUs = totalUs = slow = mouths = rendered = 0;
+            }
+        }
+#endif
+#if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
         if (edgeMode != 2) {
             const uint16_t probe = edgeMode == 0 ? 0x2125 : 0x07ff;
             const int edge = int(std::find(edgeRow.begin(), edgeRow.end(), probe) - edgeRow.begin());
@@ -650,9 +737,9 @@ void renderTask(void* data) {
                      motion.left.x, motion.left.y, motion.right.x, motion.right.y);
         }
         if (panelRequested)
-            ESP_LOGI("ui-panel", "crc=%08x pixels=%u edge=%d page=%d rows=%u scroll=%d lvgl=%d",
+            ESP_LOGI("ui-panel", "crc=%08x pixels=%u edge=%d page=%d rows=%u scroll=%d overlay=%d",
                      static_cast<unsigned>(proofCrc), panelPixels, menu.drawerEdge, menu.drawerPage,
-                     expression::drawerRowCount(menu), menu.scroll, int(drawerFrame));
+                     expression::drawerRowCount(menu), menu.scroll, int(menu.drawerEdge < width));
         if (watchX >= 0 && lastPixel != watchedPixel) {
             ESP_LOGI("ui-pixel", "presented x=%d y=%d rgb565=%04x", watchX, watchY, unsigned(watchedPixel));
             lastPixel = watchedPixel;
@@ -701,6 +788,7 @@ void renderTask(void* data) {
 }
 
 void stackchan_mod_start(board::Board& board) {
+    drawer.enableAvatar3d();
     stackchan_load_clock_zone();
     stackchan::unit::configure(board.kind()==board::BoardKind::M5Base);
     stackchan::ble::setPreferenceBoard(board.kind() == board::BoardKind::M5Base);
@@ -721,7 +809,12 @@ void stackchan_mod_start(board::Board& board) {
             drawer.setLocale(expression::normalizeLocale(language));
         nvs_close(uiPreferences);
     }
+    // Keep CPU-bound rendering off the live-peer and Opus core.
+#if CONFIG_STACKCHAN_LIVE_PEER
+    constexpr BaseType_t renderCore = 0;
+#else
     constexpr BaseType_t renderCore = portNUM_PROCESSORS > 1 ? 1 : 0;
+#endif
     if (xTaskCreatePinnedToCore(renderTask, "stackchan-render", 10240, &board, 2, nullptr, renderCore) != pdPASS) {
         ESP_LOGE("stackchan", "Display task creation failed");
         return;

@@ -1,4 +1,4 @@
-"""Check the LVGL drawer_screen MOD on a USB-connected CoreS3 with the touch console."""
+"""Check the ShapoGFX drawer_screen MOD on a USB-connected CoreS3 with the touch console."""
 
 import argparse
 import re

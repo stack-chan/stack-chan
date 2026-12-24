@@ -1,4 +1,4 @@
-"""Compare the default MOD's LVGL frames with the original Piu settings and k8x12 UI."""
+"""Compare the default MOD's ShapoGFX frames with the original Piu settings and k8x12 UI."""
 
 import subprocess
 import sys

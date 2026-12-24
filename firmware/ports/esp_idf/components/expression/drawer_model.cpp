@@ -1,6 +1,10 @@
-#include "stackchan/drawer_model.hpp"
+#ifdef STACKCHAN_SHAPOGFX_UI
+#include <shapoco/gfx2d/graphics2d.hpp>
+#endif
+#include "../../examples/avatar3d/main/gestures.hpp"
 #include "drawer_glyph.hpp"
 #include "stackchan/chat_audioio_abi.h"
+#include "stackchan/drawer_model.hpp"
 #include "stackchan/round_rect.hpp"
 #include <algorithm>
 #include <cmath>
@@ -9,6 +13,20 @@
 namespace stackchan::expression {
 namespace {
 constexpr int right = 320, height = 240, rowHeight = 44;
+constexpr int avatarPageAfterModSlots = std::tuple_size_v<decltype(DrawerSnapshot::items)>;
+struct AvatarChoice {
+    int scene;
+    std::string_view label;
+};
+constexpr AvatarChoice avatarChoices[]{
+    {-1, "Classic face"},   {ui::Reset, "Auto play"}, {ui::None, "3D face"},    {ui::Demo, "Hands demo"},
+    {ui::Clap, "Clap"},     {ui::Think, "Think"},     {ui::Janken, "Janken"},   {ui::Free, "Free hands"},
+    {ui::Frown, "Frown"},   {ui::Angry, "Angry"},     {ui::Worried, "Worried"}, {ui::Cry, "Cry"},
+    {ui::Love, "Love"},     {ui::Sleep, "Sleep"},     {ui::Mic, "Mic"},         {ui::Book, "Book"},
+    {ui::Guitar, "Guitar"}, {ui::Mug, "Mug"},         {ui::Bongo, "Bongo"},     {ui::DJ, "DJ"},
+    {ui::Keys, "Keys"},     {ui::Lever, "Levers"},    {ui::Wheel, "Wheel"},     {ui::Camera, "Camera"},
+    {ui::Whisk, "Whisk"},   {ui::Paint, "Paint"},     {ui::Water, "Water"},     {ui::Loupe, "Loupe"},
+};
 int maxDrawerScroll(const DrawerSnapshot& state) {
     int bottom = 0;
     for (unsigned row = 0; row < drawerRowCount(state); ++row)
@@ -96,6 +114,12 @@ bool normalizeTitle(char (&bytes)[129]) {
     return true;
 }
 void rect(Surface s, int x, int y, int w, int h, uint16_t color) {
+#ifdef STACKCHAN_SHAPOGFX_UI
+    namespace gfx = shapoco::gfx2d;
+    gfx::Graphics2D target(
+        gfx::makeSurface(gfx::PixelFormat::RGB565, s.width, s.height, s.pixels, s.stride * sizeof(uint16_t)));
+    target.fillRect(x - s.originX, y - s.originY, w, h, gfx::rgb565ToColor(color));
+#else
     int x0 = std::max(x, s.originX), x1 = std::min(x + w, s.originX + s.width);
     if (x0 >= x1)
         return;
@@ -103,6 +127,7 @@ void rect(Surface s, int x, int y, int w, int h, uint16_t color) {
         auto line = s.pixels + (i - s.originY) * s.stride;
         std::fill(line + (x0 - s.originX), line + (x1 - s.originX), color);
     }
+#endif
 }
 
 void label(Surface s, int x, int y, std::string_view text, uint16_t ink = 0xffff,
@@ -247,7 +272,7 @@ void drawScreen(Surface s, const DrawerSnapshot& state) {
     }
     label(s,48,15,hostMessage(state.locale,"miniApps.title"));
     if (!state.appCount) {
-        label(s, 12, 135, hostMessage(Locale::ja, "miniApps.empty"), 0xbe19);
+        label(s, 12, 136, hostMessage(Locale::ja, "miniApps.empty"), 0xbe19);
         return;
     }
     const int top = std::max(52,s.originY), bottom = std::min(height-8,s.originY+s.height);
@@ -261,16 +286,19 @@ void drawScreen(Surface s, const DrawerSnapshot& state) {
         rect(s,0,y,right,rowHeight,int(i)==state.listPressed ? pressed : surface);
         rect(s, 0, y + rowHeight - 1, right, 1, int(i) == state.listPressed ? border : pressed);
         drawDrawerIcon(s, miniAppIcon(state.apps[i].icon), {8, int16_t(y + 6)});
-        label(s, 42, y + 16, state.apps[i].title);
+        label(s, 42, y + 16, state.apps[i].title, 0xffff, 312);
     }
 }
 } // namespace
 
 unsigned drawerRowCount(const DrawerSnapshot& state) {
-    return state.drawerPage < 0 ? state.count : 1u + state.items[state.drawerPage].spec->count;
+    if (state.drawerPage == avatarPageAfterModSlots)
+        return 1 + std::size(avatarChoices);
+    return state.drawerPage < 0 ? state.count + state.avatarEnabled
+                                : 1u + state.items[state.drawerPage].spec->count;
 }
 int drawerRowHeight(const DrawerSnapshot& state, unsigned row) {
-    if (state.drawerPage < 0) {
+    if (state.drawerPage < 0 && row < state.count) {
         const auto& spec = state.items[row].spec;
         if (spec && spec->kind != SC_DRAWER_TOGGLE)
             return 52;
@@ -422,7 +450,7 @@ bool DrawerModel::removeDrawerButton(std::string_view key) {
             if (state_.drawerPage == int(i)) {
                 state_.drawerPage = -1;
                 state_.scroll = drawerRootScroll_;
-            } else if (state_.drawerPage > int(i))
+            } else if (state_.drawerPage != avatarPageAfterModSlots && state_.drawerPage > int(i))
                 --state_.drawerPage;
             std::move(state_.items.begin() + i + 1, state_.items.begin() + state_.count,
                       state_.items.begin() + i);
@@ -517,6 +545,14 @@ void DrawerModel::moveDrawer(bool open) {
     if (!drawerTimeline_ || !timelines.to(owner, drawerTimeline_, target, 180, SC_TIMELINE_QUAD_OUT))
         state_.drawerEdge = target;
 }
+void DrawerModel::enableAvatar3d() {
+    std::lock_guard guard(lock_);
+    if (!state_.avatarEnabled) {
+        state_.avatarEnabled = true;
+        state_.avatarScene = ui::None;
+        ++state_.avatarRevision;
+    }
+}
 void DrawerModel::openDrawer() {
     std::lock_guard guard(lock_);
     moveDrawer(true);
@@ -547,6 +583,7 @@ bool DrawerModel::registerMiniApp(const void *data, size_t size) {
     std::move_backward(insert,end,end+1);
     *insert = app;
     ++state_.appCount;
+    ++state_.appRevision;
     return true;
 }
 bool DrawerModel::unregisterMiniApp(std::string_view id) {
@@ -556,6 +593,7 @@ bool DrawerModel::unregisterMiniApp(std::string_view id) {
         if (state_.apps[i].handle == state_.activeHandle) returnToFace();
         std::move(state_.apps.begin()+i+1, state_.apps.begin()+state_.appCount, state_.apps.begin()+i);
         --state_.appCount;
+        ++state_.appRevision;
         if (!state_.appCount && state_.screen == ScreenKind::launcher) returnToFace();
         state_.listPressed = -1;
         state_.listScroll = std::min(state_.listScroll,std::max(0,int(state_.appCount)*rowHeight-180));
@@ -774,10 +812,21 @@ bool DrawerModel::setWidgetText(uint32_t session, uint16_t id, std::string text,
     ++state_.widgetRevision;
     return true;
 }
-bool DrawerModel::copyWidgets(uint32_t session, uint32_t revision, WidgetTree& out) const {
+bool DrawerModel::copyWidgets(uint32_t session, uint32_t revision, WidgetTree& out, uint16_t* changed) const {
     std::lock_guard guard(lock_);
     if (!widgets_ || session != state_.mainSession || revision != state_.widgetRevision)
         return false;
+    if (changed) {
+        static_assert(SC_WIDGET_LIMIT <= 16);
+        *changed = widgets_->disabledButtons ^ out.disabledButtons;
+        for (unsigned i = 0; i < widgets_->count; ++i) {
+            if (i >= out.count || std::memcmp(&widgets_->nodes[i], &out.nodes[i], sizeof(sc_widget)) ||
+                widgets_->extendedText[i] != out.extendedText[i] ||
+                widgets_->lineHeights[i] != out.lineHeights[i] ||
+                (widgets_->imageNode == i + 1 && widgets_->imageRevision != out.imageRevision))
+                *changed |= 1u << i;
+        }
+    }
     out = *widgets_;
     return true;
 }
@@ -942,6 +991,11 @@ void DrawerModel::reset() {
     std::lock_guard guard(lock_);
     state_.chatState = state_.chatMeter = state_.chatSpinner = 0;
     state_.count = state_.appCount = 0;
+    if (state_.avatarEnabled && state_.avatarScene != ui::None) {
+        state_.avatarScene = ui::None;
+        ++state_.avatarRevision;
+    }
+    ++state_.appRevision;
     state_.items = {};
     state_.drawerPage = -1;
     state_.pressed = -1;
@@ -1046,7 +1100,20 @@ void DrawerModel::touchMove(int x,int y) {
     moved(x,y);
 }
 void DrawerModel::activateDrawerRow(unsigned row, DrawerHit& hit) {
-    if (state_.drawerPage >= 0) {
+    if (state_.drawerPage == avatarPageAfterModSlots) {
+        if (row) {
+            state_.avatarScene = avatarChoices[row - 1].scene;
+            ++state_.avatarRevision;
+            moveDrawer(false);
+            reveal();
+        }
+        state_.drawerPage = -1;
+        state_.scroll = std::min(drawerRootScroll_, maxDrawerScroll(state_));
+    } else if (state_.drawerPage < 0 && state_.avatarEnabled && row == state_.count) {
+        drawerRootScroll_ = state_.scroll;
+        state_.drawerPage = avatarPageAfterModSlots;
+        state_.scroll = 0;
+    } else if (state_.drawerPage >= 0) {
         auto& item = state_.items[state_.drawerPage];
         if (row) {
             item.selected = int(row - 1);
@@ -1144,7 +1211,7 @@ void drawDrawer(Surface s, const DrawerSnapshot& state, uint16_t) {
     drawScreen(s, state);
     drawDrawerOverlay(s, state);
 }
-void drawDrawerOverlay(Surface s, const DrawerSnapshot& state) {
+void drawDrawerOverlay(Surface s, const DrawerSnapshot& state, bool showHeading) {
     const int left = state.drawerEdge;
     if (left >= right)
         return;
@@ -1173,6 +1240,18 @@ void drawDrawerOverlay(Surface s, const DrawerSnapshot& state) {
         bottom += drawerRowHeight(state, i);
         if (bottom <= s.originY || y >= s.originY + s.height)
             continue;
+        const bool scenes = state.drawerPage == avatarPageAfterModSlots;
+        if (scenes || (!submenu && state.avatarEnabled && i == state.count)) {
+            bool selected = scenes && avatarChoices[i - 1].scene == state.avatarScene;
+            if (selected || int(i) == state.pressed)
+                rect(s, left, y, right - left, bottom - y, pressed);
+            rect(s, left, bottom - 1, right - left, 1, selected ? border : pressed);
+            if (selected)
+                valueText(12, y + 16, avatarChoices[i - 1].label, true);
+            else
+                text(12, y + 16, scenes ? avatarChoices[i - 1].label : "3D Avatar  >");
+            continue;
+        }
         const auto& item = state.items[submenu ? unsigned(state.drawerPage) : i];
         const bool highlighted = submenu ? int(i - 1) == item.selected : int(i) == state.pressed;
         if (highlighted)
@@ -1210,6 +1289,10 @@ void drawDrawerOverlay(Surface s, const DrawerSnapshot& state) {
         rect(s, left, 0, right - left, heading, background);
         rect(s, left, heading - 1, right - left, 1, pressed);
         drawDrawerIcon(s, "back", {int16_t(left + 6), 6});
+        if (showHeading)
+            text(40, 15,
+                 state.drawerPage == avatarPageAfterModSlots ? "3D Avatar"
+                                                             : state.buttons[state.drawerPage].label);
     }
 }
 } // namespace stackchan::expression

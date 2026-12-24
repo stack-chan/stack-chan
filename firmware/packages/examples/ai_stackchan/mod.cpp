@@ -3,6 +3,7 @@
 #include "presentation.hpp"
 #include "speech.hpp"
 #include "stackchan/cascaded_conversation.hpp"
+#include "stackchan/pipeline_slot.hpp"
 
 namespace ai_stackchan {
 namespace defaults = default_behavior::app;
@@ -48,7 +49,6 @@ struct FaceUi {
     void happy() { ctx.face.setEmotion(Emotion::happy); }
 };
 class App {
-    using Pipeline = ConversationPipeline<CascadedConversation>;
     enum class Step : uint8_t {
         idle,
         opening,
@@ -72,8 +72,7 @@ class App {
     DialogueAgent agent_;
     char reply_[8192];
     CascadedConversation conversation_;
-    alignas(Pipeline) uint8_t storage_[sizeof(Pipeline)];
-    Pipeline* pipeline_{};
+    PipelineSlot<CascadedConversation> pipeline_;
     FaceUi ui_;
     Presentation<FaceUi> view_;
     Step step_{};
@@ -114,16 +113,8 @@ class App {
             a.view_.ended(generation, e.turnId);
     }
     Status closePipeline() {
-        Status status = Status::ok({});
-        if (pipeline_) {
-            auto closed = pipeline_->close({CloseOptions::Mode::abort});
-            if (closed.isErr())
-                status = Status::err(closed.error());
-            pipeline_->~Pipeline();
-            pipeline_ = nullptr;
-        }
         turn_ = 0;
-        return status;
+        return pipeline_.close();
     }
     void error(Text message) {
         closePipeline();
@@ -133,17 +124,15 @@ class App {
         ctx_.ui.showBalloon(message);
     }
     Status ensurePipeline() {
-        if (!pipeline_) {
-            pipeline_ = new (ResponsesPlacement{storage_}) Pipeline(Pipeline::create({ctx_.audio.microphone,
-                                                                                      ctx_.audio.speaker,
-                                                                                      conversation_,
-                                                                                      {250, 24000},
-                                                                                      true,
-                                                                                      {},
-                                                                                      {this, event}}));
-            return pipeline_->start();
-        }
-        return Status::ok({});
+        if (pipeline_)
+            return pipeline_->check();
+        return pipeline_.start({ctx_.audio.microphone,
+                                ctx_.audio.speaker,
+                                conversation_,
+                                {250, 24000},
+                                true,
+                                {},
+                                {this, event}});
     }
     Status record() {
         if (!held_) {

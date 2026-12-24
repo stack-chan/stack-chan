@@ -20,3 +20,24 @@ python tests/hil/appbar_cores3.py --port COM12
 ```
 
 検証用ホストバイナリの SHA-256 は `150a70cba934afc841f6e0a7bdc4a23108aa33a1c33042e2b8815d75a2baf401`。インストールした会話 MOD の配布ファイルは `0d4b6b926a220f988091371566f5a4ce3857d2a8d2eca58840013704a8ea336d`。
+
+## ShapoGFX への移行後の再確認
+
+`prepare.py` は `shapo-gfx.rev` の版を取得する。既存のチェックアウトを使う場合は、
+準備と CMake の両方で環境変数 `STACKCHAN_SHAPOGFX_SOURCE` にその絶対パスを指定する。
+顔の実験ブランチは不要。PC では `tests/installed_mod` をビルドし、
+`widget-projection`、`animation-timeline`、`settings-pixels` を実行する。
+
+AppBar、Drawer、アプリ一覧は `DrawerSnapshot` から転送用バンドに直接描く。Drawer 専用の
+160 × 240 × 2 バイトの PSRAM バッファは廃止した。実機で上表を再生するときは、
+`ui-panel` の `overlay=1` が Drawer 表示中を示す。サブメニューではスクロール後も
+見出しと戻るアイコンが固定されることを確認する。
+
+設定と MOD の画面では、親から順に各ノードの位置とクリップ範囲を求める。
+描画は子を手前に重ね、タッチは手前から同じ範囲を調べる。座標の原点は画面本体の左上で、
+全画面表示以外は LCD 転送時に AppBar の 44 px を加える。移動前後の領域をまとめて再描画する。
+
+文字は k8x12、設定用の字形、Drawer 用の字形を使い、連続した画素を ShapoGFX で塗る。
+キーボードは表示と入力でキーの矩形を共有する。USB 承認とパスワード確定の通知は
+LCD の `endWrite()` 後に行う。タイムラインは各区間の開始値と経過時間から計算する。
+LVGL のライブラリとヘッダーは不要。ShapoGFX のフォント互換機能も無効にしている。

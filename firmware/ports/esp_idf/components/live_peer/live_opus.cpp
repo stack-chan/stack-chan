@@ -3,9 +3,13 @@
 #include "esp_opus_enc.h"
 #include <esp_heap_caps.h>
 #include <freertos/idf_additions.h>
+#if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
+#include "stackchan/usb_pcm.hpp"
+#include <esp_timer.h>
+#endif
 namespace stackchan::live {
 int Opus::open() {
-    return configure(48000, 0);
+    return configure(16000, 0);
 }
 int Opus::openXiaozhi(unsigned rate, unsigned frameMs) {
     if ((rate != 8000 && rate != 12000 && rate != 16000 && rate != 24000 && rate != 48000) ||
@@ -20,21 +24,20 @@ int Opus::configure(unsigned rate, unsigned frameMs) {
     enc.sample_rate = 16000;
     enc.channel = 1;
     enc.bitrate = 24000;
-    enc.complexity = 2;
+    enc.complexity = 0;
+    enc.application_mode = ESP_OPUS_ENC_APPLICATION_AUDIO;
+    enc.enable_fec = false;
+    enc.enable_dtx = true;
     enc.enable_vbr = true;
+    enc.frame_duration = ESP_OPUS_ENC_FRAME_DURATION_60_MS;
     if (frameMs) {
-        enc.frame_duration = ESP_OPUS_ENC_FRAME_DURATION_60_MS;
-        enc.application_mode = ESP_OPUS_ENC_APPLICATION_AUDIO;
         enc.bitrate = ESP_OPUS_BITRATE_AUTO;
-        enc.complexity = 0;
-        enc.enable_fec = false;
-        enc.enable_dtx = true;
     }
     int status = esp_opus_enc_open(&enc, sizeof(enc), &encoder_);
     int bytes = 0;
     if (!status)
         status = esp_opus_enc_get_frame_size(encoder_, &bytes, &outputBytes_);
-    inputBytes_ = frameMs ? 1920 : 640;
+    inputBytes_ = 1920;
     if (!status && (bytes != inputBytes_ || (frameMs && (outputBytes_ <= 0 || outputBytes_ > 1275))))
         status = ESP_AUDIO_ERR_NOT_SUPPORT;
     esp_opus_dec_cfg_t dec = ESP_OPUS_DEC_CONFIG_DEFAULT();
@@ -60,8 +63,13 @@ int Opus::configure(unsigned rate, unsigned frameMs) {
     if (!status)
         status = esp_opus_dec_open(&dec, sizeof(dec), &decoder_);
     if (!status) {
+        int core = 1;
+#if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
+        if (!frameMs)
+            core = fixture::opusCore.load();
+#endif
         jobs_ = xQueueCreate(2, sizeof(Job*));
-        if (!jobs_ || xTaskCreatePinnedToCoreWithCaps(work, "live-opus", 40 * 1024, this, 8, &worker_, 1,
+        if (!jobs_ || xTaskCreatePinnedToCoreWithCaps(work, "live-opus", 40 * 1024, this, 8, &worker_, core,
                                                       MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS)
             status = ESP_AUDIO_ERR_MEM_LACK;
     }
@@ -69,7 +77,7 @@ int Opus::configure(unsigned rate, unsigned frameMs) {
         close();
     return status;
 }
-int Opus::encode(const int16_t (&pcm)[320], uint8_t* packet, unsigned cap, unsigned& n) {
+int Opus::encode(const int16_t (&pcm)[960], uint8_t* packet, unsigned cap, unsigned& n) {
     Job job{reinterpret_cast<const uint8_t*>(pcm), sizeof(pcm), packet, cap};
     return submit(job, n);
 }
@@ -95,12 +103,29 @@ int Opus::submit(Job& job, unsigned& produced) {
     return job.result;
 }
 void Opus::work(void* arg) {
+#if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
+    unsigned enc = 0, dec = 0, ne = 0, nd = 0;
+#endif
     auto& codec = *static_cast<Opus*>(arg);
     for (;;) {
         Job* job{};
         if (xQueueReceive(codec.jobs_, &job, portMAX_DELAY) == pdTRUE) {
+#if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
+            const auto started = esp_timer_get_time();
+#endif
             job->result = job->decode ? codec.decodeFrame(*job) : codec.encodeFrame(*job);
+#if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
+            (job->decode ? dec : enc) += unsigned(esp_timer_get_time() - started);
+            ++(job->decode ? nd : ne);
+#endif
             xSemaphoreGive(job->finished);
+#if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
+            if (ne >= 33) {
+                ESP_LOGI("opus-time", "core=%d enc=%u ne=%u dec=%u nd=%u", int(xPortGetCoreID()), enc, ne,
+                         dec, nd);
+                enc = dec = ne = nd = 0;
+            }
+#endif
         }
     }
 }

@@ -5,3 +5,5 @@ target_sources(${COMPONENT_LIB} PRIVATE "${avds}/avds-raster.c" "${avds}/avds-ra
 target_add_binary_data(${COMPONENT_LIB} "balloon.bin" BINARY)
 target_add_binary_data(${COMPONENT_LIB} "settings_font.bin" BINARY)
 target_add_binary_data(${COMPONENT_LIB} "task_indicator.bin" BINARY)
+
+include("${CMAKE_CURRENT_LIST_DIR}/../../shapo-ui.cmake")

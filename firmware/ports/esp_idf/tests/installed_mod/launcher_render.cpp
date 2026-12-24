@@ -106,5 +106,16 @@ void launcherRenderContract() {
     assert(frame() == 0xf8456046);
     wide.touchMove(100, 105);
     assert(!wide.touchEnd(100, 105).event);
-    assert(frame() == 0xaa307a4c);
+    const int offset = wide.snapshot().listScroll;
+    const auto scrolled = frame();
+    assert(scrolled == 0xaa307a4c);
+    // A replacement between two refreshes keeps the count unchanged.
+    assert(wide.unregisterMiniApp("app.6"));
+    sc_mini_app replacement{6, "app.6", "F 設定 2", SC_MINI_ICON_SETTINGS, 0};
+    assert(wide.registerMiniApp(&replacement, sizeof(replacement)));
+    wide.touchBegin(100, 228);
+    wide.touchMove(100, 105);
+    assert(!wide.touchEnd(100, 105).event);
+    assert(wide.snapshot().listScroll == offset);
+    assert(frame() != scrolled);
 }

@@ -193,15 +193,71 @@ static void testBackAfterScrolling() {
     menu.touchBegin(x, 206);
     assert(menu.touchEnd(x, 206).event == 0 && menu.snapshot().drawerPage == 6);
 
+    std::array<uint16_t, 160 * 44> heading{}, after{};
+    drawDrawerOverlay({heading.data(), 160, 44, 160, 160, 0}, menu.snapshot());
     scroll();
     assert(menu.snapshot().scroll > 44);
+    drawDrawerOverlay({after.data(), 160, 44, 160, 160, 0}, menu.snapshot());
+    assert(heading == after);
+    bool title = false;
+    for (int y = 0; y < 44; ++y)
+        title |= std::find(heading.begin() + y * 160 + 40, heading.begin() + (y + 1) * 160, 0xffff) !=
+                 heading.begin() + (y + 1) * 160;
+    assert(title);
     menu.touchBegin(x, 22);
     assert(menu.touchEnd(x, 22).event == 0);
     const auto state = menu.snapshot();
     assert(state.drawerPage == -1 && state.scroll == rootScroll && state.items[6].selected == 0);
 }
 
+static void testAvatarDrawer() {
+    DrawerModel menu;
+    menu.enableAvatar3d();
+    assert(menu.snapshot().avatarScene == 4);
+    for (unsigned i = 0; i < 16; ++i) {
+        sc_drawer_button button{i + 1, "row", "Row", ""};
+        button.key[3] = char('a' + i);
+        assert(menu.addDrawerButton(&button, sizeof(button)));
+    }
+    assert(drawerRowCount(menu.snapshot()) == 17);
+    std::vector<uint16_t> pixels(320 * 240);
+    auto draw = [&] { drawDrawerOverlay({pixels.data(), 320, 240, 320, 0, 0}, menu.snapshot()); };
+    auto tap = [&](int y) {
+        menu.touchBegin(240, y);
+        auto result = menu.touchEnd(240, y);
+        assert(!result.actionId && !result.event);
+    };
+    int now = 1000;
+    for (int scene : {26, 25, -1}) {
+        menu.tick(now);
+        menu.openDrawer();
+        projectDrawer(menu, 160, 160, now + 200);
+        now += 400;
+        for (int i = 0; i < 3; ++i) {
+            menu.touchBegin(240, 220);
+            menu.touchMove(240, 20);
+            menu.touchEnd(240, 20);
+        }
+        draw();
+        tap(220);
+        draw();
+        if (scene == 25) {
+            for (int i = 0; i < 7; ++i) {
+                menu.touchBegin(240, 220);
+                menu.touchMove(240, 20);
+                menu.touchEnd(240, 20);
+            }
+        }
+        tap(scene == 25 ? 220 : scene == 26 ? 110 : 66);
+        assert(!menu.snapshot().opened && menu.snapshot().avatarScene == scene);
+    }
+    assert(menu.snapshot().avatarRevision == 4);
+    menu.reset();
+    assert(menu.snapshot().avatarScene == 4);
+}
+
 int main() {
+    testAvatarDrawer();
     testBackAfterScrolling();
     test::faceBarPixels();
     DrawerModel kinds;

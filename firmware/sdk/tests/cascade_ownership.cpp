@@ -6,6 +6,14 @@ using namespace stackchan;
 using namespace stackchan::voice;
 namespace {
 unsigned leases, releases, drains;
+CascadedConversation* active{};
+enum class CancelAt : uint8_t { none, open, read, drain } cancelAt{};
+void cancel(CancelAt where) {
+    if (cancelAt == where) {
+        cancelAt = CancelAt::none;
+        assert(active->interrupt().isOk());
+    }
+}
 struct Capture : STT, Transcription, AudioSink {
     Callback<Transcript> callback{};
     unsigned closes{};
@@ -34,13 +42,19 @@ struct Model : Agent {
 struct Speech : TTS, Synthesis, AudioSource {
     unsigned closes{};
     Capabilities capabilities() const override { return {}; }
-    ProviderResult<Synthesis*> open(const Options&) override { return ProviderResult<Synthesis*>::ok(this); }
+    ProviderResult<Synthesis*> open(const Options&) override {
+        cancel(CancelAt::open);
+        return ProviderResult<Synthesis*>::ok(this);
+    }
     AudioSource& output() override { return *this; }
     PcmFormat format() const override { return {16000, 1}; }
     ProviderStatus write(Text) override { return ProviderStatus::ok({}); }
     ProviderStatus flush() override { return ProviderStatus::ok({}); }
     ProviderStatus endInput() override { return ProviderStatus::ok({}); }
-    ProviderResult<uint32_t> read(int16_t*, uint32_t) override { return ProviderResult<uint32_t>::ok(0); }
+    ProviderResult<uint32_t> read(int16_t*, uint32_t) override {
+        cancel(CancelAt::read);
+        return ProviderResult<uint32_t>::ok(0);
+    }
     void close() override { ++closes; }
 };
 } // namespace
@@ -49,8 +63,10 @@ extern "C" int32_t stackchan_call(uint32_t op, void*, uint32_t) {
         ++leases;
     if (op == SC_AUDIO_RELEASE)
         ++releases;
-    if (op == SC_AUDIO_DRAIN)
+    if (op == SC_AUDIO_DRAIN) {
         ++drains;
+        cancel(CancelAt::drain);
+    }
     return SC_OK;
 }
 int main() {
@@ -103,4 +119,33 @@ int main() {
     conversation.confirmPlayback(submission.id);
     assert(submission.done().value().status == TurnStatus::completed);
     assert(speech.closes == 1 && leases == 3 && releases == leases && transcripts == 1);
+
+    active = &conversation;
+    const CancelAt interruptions[] = {CancelAt::open, CancelAt::read, CancelAt::drain};
+    for (auto step : interruptions) {
+        auto pipeline = Pipeline::create(options);
+        assert(pipeline.start().isOk());
+        auto pending = pipeline.submit({Role::user, {&content, 1}}).value();
+        conversation.prepareAgent();
+        assert(conversation.collectAgent(pending.id).isOk());
+        const auto closes = speech.closes;
+        cancelAt = step;
+        auto opened = conversation.openReply("voice", {16000});
+        if (step == CancelAt::open)
+            assert(opened.isErr());
+        else {
+            assert(opened.isOk() && conversation.writeReply().isOk() && conversation.sealReply().isOk());
+            auto read = conversation.readReply(&sample, 1);
+            if (step == CancelAt::read)
+                assert(read.isErr());
+            else {
+                assert(read.isOk() && !read.value());
+                assert(conversation.drainTurn(pending.id).isErr());
+            }
+        }
+        assert(pending.done().value().status == TurnStatus::interrupted);
+        assert(!conversation.reply().size);
+        assert(pipeline.close().isOk());
+        assert(speech.closes == closes + 1 && leases == releases);
+    }
 }

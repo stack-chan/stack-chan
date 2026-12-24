@@ -44,11 +44,15 @@ struct DrawerSnapshot {
     std::array<sc_drawer_button, 16> buttons{};
     std::array<DrawerItemState, 16> items{};
     int drawerPage = -1;
+    bool avatarEnabled = false;
+    int avatarScene = -1;
+    uint32_t avatarRevision{};
     std::array<sc_mini_app, 8> apps{};
     sc_mini_app_view view{};
     MiniCanvas canvas;
     unsigned count = 0;
     unsigned appCount = 0;
+    uint32_t appRevision{};
     uint16_t activeHandle = 0;
     uint32_t mainSession = 0, widgetRevision = 0;
     Locale locale = Locale::ja;
@@ -121,7 +125,7 @@ class DrawerModel {
     bool removeFaceButton(uint32_t token);
     bool ownsFaceButton(uint32_t token) const;
     bool setScrollChildTop(const sc_widget_child_top& change);
-    bool copyWidgets(uint32_t session, uint32_t revision, WidgetTree& out) const;
+    bool copyWidgets(uint32_t session, uint32_t revision, WidgetTree& out, uint16_t* changed = nullptr) const;
     bool setThumbnail(uint32_t session, uint16_t id, const thumbnail::Image&);
     bool copyThumbnail(uint32_t session, uint32_t revision, thumbnail::Image&) const;
     bool setWidgetSlider(const sc_widget& node);
@@ -136,6 +140,7 @@ class DrawerModel {
     bool setDrawerButtonState(const sc_drawer_toggle& update);
     bool readDrawerSelection(sc_drawer_selection& result) const;
     bool removeDrawerButton(std::string_view key);
+    void enableAvatar3d();
     void openDrawer();
     void closeDrawer();
     void tick(uint64_t monotonicMs);
@@ -172,7 +177,7 @@ class DrawerModel {
     DrawerHit touchEnd(int x, int y);
 };
 void drawDrawerBase(Surface, const DrawerSnapshot&);
-void drawDrawerOverlay(Surface, const DrawerSnapshot&);
+void drawDrawerOverlay(Surface, const DrawerSnapshot&, bool showHeading = true);
 void drawDrawer(Surface surface, const DrawerSnapshot &state);
 void drawDrawer(Surface surface, const DrawerSnapshot& state, uint16_t background);
 } // namespace stackchan::expression

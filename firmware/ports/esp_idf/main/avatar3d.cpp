@@ -1,0 +1,184 @@
+#include "avatar3d.hpp"
+#include "../examples/avatar3d/main/hands.hpp"
+#include <cstdlib>
+#include <new>
+#ifdef ESP_PLATFORM
+#include <esp_heap_caps.h>
+#include <esp_log.h>
+#endif
+
+namespace stackchan::avatar3d {
+template <class T> static T* allocate() {
+#ifdef ESP_PLATFORM
+    void* memory = heap_caps_malloc(sizeof(T), MALLOC_CAP_8BIT | MALLOC_CAP_SPIRAM);
+#else
+    void* memory = std::malloc(sizeof(T));
+#endif
+    return memory ? new (memory) T : nullptr;
+}
+
+template <class T> static void release(T*& value) {
+    if (!value)
+        return;
+    value->~T();
+    std::free(value);
+    value = nullptr;
+}
+
+struct Layers {
+    uint8_t arena[460800];
+    face::Graphics3D graphics;
+};
+
+struct Renderer::Frame {
+    uint16_t facePixels[320 * 240];
+    face::Canvas canvas{facePixels, 320, 240};
+    Layers* layers = nullptr;
+    hands::Motion hands;
+    ui::MenuState state;
+    uint32_t revision = UINT32_MAX;
+    hands::HandTile<2> tile;
+    bool previousMono = false;
+
+    Frame() {
+        tile.init();
+        state.wideFace = true;
+        state.controls.manual = true;
+    }
+
+    ~Frame() { release(layers); }
+
+    bool render(const Input& in, Touch touch) {
+        const bool revisionChanged = revision != in.revision;
+        if (revisionChanged) {
+            revision = in.revision;
+            state.cycling = in.scene == ui::Reset;
+            state.gesture = state.cycling ? ui::Frown : ui::Gesture(in.scene);
+            state.gestureStart = in.now;
+            state.controls = {};
+            state.controls.manual = state.gesture != ui::Demo;
+            hands = hands::Motion{};
+        }
+        state.lastFrame = in.now;
+        state.advance(in.now);
+        const int x = (touch.x - 40) * 2, y = touch.y * 2;
+        bool grabbed = hands.handle(state, touch.count, x, y);
+        uint32_t controlTime = state.gesture == ui::Demo ? in.now - state.gestureStart : in.now;
+        auto pose = state.controls.update(controlTime, grabbed ? 0 : touch.count, x, y, (touch.x2 - 40) * 2,
+                                          touch.y2 * 2);
+        pose.y += -face::breath(controlTime % 12000) - in.motion.breathOffset;
+        for (int i = 0; i < 2; i++) {
+            auto gaze = i ? in.motion.right : in.motion.left;
+            pose.gazeX[i] = roundf(2 * std::clamp(gaze.x, -1.f, 1.f));
+            pose.gazeY[i] = roundf(2 * std::clamp(gaze.y, -1.f, 1.f));
+        }
+        if (in.turn) {
+            float angle = float((in.now - state.gestureStart) % 3600) * .00174532925f;
+            pose.yaw = .43f * sinf(angle);
+            pose.pitch = .25f * sinf(2 * angle);
+        }
+        pose.left = in.left;
+        pose.right = in.right;
+        pose.mouth = in.mouth;
+        pose.smile = in.emotion == Emotion::happy;
+        if (in.emotion == Emotion::angry || in.emotion == Emotion::sad || in.emotion == Emotion::doubtful) {
+            pose.brow = in.emotion == Emotion::angry ? 2 : in.emotion == Emotion::sad ? 3 : 1;
+            pose.strength = 1;
+        }
+        if (in.emotion == Emotion::sleepy) {
+            pose.left *= .5f;
+            pose.right *= .5f;
+        }
+        state.applyExpression(pose, in.now - state.gestureStart);
+        if (in.speaking || in.mouth > 0)
+            pose.mouth = in.mouth;
+        const bool square = state.gesture != ui::None;
+        bool rotated = pose.yaw || pose.pitch || pose.roll;
+        if (rotated) {
+            if (!layers)
+                layers = allocate<Layers>();
+            if (!layers)
+                return false;
+        } else if (revisionChanged)
+            release(layers);
+        if (rotated) {
+            layers->graphics.init(320, 240, layers->arena, sizeof(layers->arena));
+            canvas.renderer = &layers->graphics;
+        } else
+            canvas.renderer = nullptr;
+        // Clear only the previous and current face bounds on the monochrome path.
+        // A full draw initializes the 320x240 bounds and clears any prior palette.
+        const bool mono = in.palette.primary == 0xffff && in.palette.secondary == 0;
+        canvas.draw(pose, previousMono && mono && !rotated);
+        previousMono = mono && !square;
+        if (rotated) {
+            const auto stats = layers->graphics.getStats();
+            if (stats.triDropped || stats.spanDropped) {
+                canvas.renderer = nullptr;
+                canvas.draw(pose);
+            }
+        }
+        if (in.palette.primary != 0xffff || in.palette.secondary != 0)
+            for (auto& pixel : facePixels)
+                pixel = pixel ? in.palette.primary : in.palette.secondary;
+        if (!square)
+            return true;
+        // Rasterize the rig directly into the middle 240 columns of the face.
+        auto pixels = facePixels + 40;
+        for (auto& eye : canvas.eyeAnchor) {
+            eye.x = (eye.x - 40) * 2;
+            eye.y *= 2;
+        }
+        canvas.pixels = pixels;
+        scene::paint(canvas, state, in.palette.secondary, 240, 320);
+        canvas.pixels = facePixels;
+        hands.update(state, in.now);
+        for (int side : {1 - hands.front, hands.front}) {
+            auto h = hands.current[side];
+            if (!h.visible)
+                continue;
+            tile.draw(side, h, pixels, state, {}, nullptr, canvas.bookMask, 320);
+            const int left = (h.x + 1) / 2, top = (h.y + 1) / 2;
+            for (int j = 0; j < tile.size; j++)
+                std::copy_n(tile.color + j * tile.size, tile.size, pixels + (top + j) * 320 + left);
+        }
+        return true;
+    }
+};
+
+size_t Renderer::storage() const {
+    return frame ? sizeof(Frame) + (frame->layers ? sizeof(Layers) : 0) : 0;
+}
+
+Renderer::~Renderer() {
+    release(frame);
+}
+
+bool Renderer::prepare(const Input& in, Touch touch) {
+    if (in.scene < 0 || in.scene > ui::Reset) {
+        release(frame);
+        return false;
+    }
+    if (in.revision && failedRevision == in.revision)
+        return false;
+    if (!frame)
+        frame = allocate<Frame>();
+    if (frame && frame->render(in, touch))
+        return true;
+    release(frame);
+    failedRevision = in.revision;
+#ifdef ESP_PLATFORM
+    ESP_LOGW("avatar3d", "No PSRAM for scene, using classic face");
+#endif
+    return false;
+}
+
+void Renderer::draw(expression::Surface band) const {
+    for (int y = 0; y < band.height; y++) {
+        int row = band.originY + y;
+        auto dst = band.pixels + y * band.stride;
+        auto src = frame->facePixels + row * 320;
+        std::copy_n(src + band.originX, band.width, dst);
+    }
+}
+} // namespace stackchan::avatar3d

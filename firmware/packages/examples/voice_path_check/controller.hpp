@@ -32,6 +32,11 @@ template <class Route, Status (*PollClose)() = nullptr> class Controller {
         auto result = phase == Phase::network ? Status::ok({}) : Route::close(ctx);
         if constexpr (PollClose != nullptr) {
             if (result.isErr() && result.error() == SC_BUSY) {
+                auto clock = ctx.audio.speaker.runtime.timing();
+                if (clock.isErr())
+                    return finish(ctx, Status::err(clock.error()));
+                // Bound the wait for the worker, independently of the test duration.
+                deadline = clock.value().now_us + 10000000ULL;
                 phase = Phase::closing;
                 return pollLater(ctx);
             }
@@ -77,8 +82,11 @@ template <class Route, Status (*PollClose)() = nullptr> class Controller {
         if constexpr (PollClose != nullptr) {
             if (phase == Phase::closing) {
                 auto result = PollClose();
-                if (result.isErr() && result.error() == SC_BUSY)
-                    return pollLater(ctx);
+                if (result.isErr() && result.error() == SC_BUSY) {
+                    auto clock = ctx.audio.speaker.runtime.timing();
+                    if (clock.isOk() && clock.value().now_us < deadline)
+                        return pollLater(ctx);
+                }
                 return finish(ctx, result);
             }
         }

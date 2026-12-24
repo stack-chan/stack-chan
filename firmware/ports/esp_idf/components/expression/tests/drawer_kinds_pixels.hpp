@@ -8,7 +8,8 @@ inline uint32_t panelCrc(const DrawerSnapshot& state) {
     std::array<uint16_t, 160 * 8> band{};
     uint32_t crc = 0xffffffff;
     for (int y = 0; y < 240; y += 8) {
-        drawDrawerOverlay({band.data(), 160, 8, 160, 160, y}, state);
+        drawDrawerOverlay({band.data(), 160, 8, 160, 160, y}, state,
+                          false); // XS reference predates submenu headings.
         for (unsigned pixel : band) {
             for (unsigned byte : {pixel & 255, pixel >> 8}) {
                 crc ^= byte;

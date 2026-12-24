@@ -1,0 +1,35 @@
+#pragma once
+#include "stackchan/expression.hpp"
+
+namespace stackchan::avatar3d {
+struct Input {
+    int scene;
+    uint32_t revision;
+    uint32_t now;
+    Emotion emotion;
+    float left, right, mouth;
+    bool speaking;
+    expression::FaceMotion motion;
+    expression::Palette palette;
+    bool turn = false;
+};
+struct Touch {
+    int count, x, y, x2, y2;
+};
+
+// One owner, the display task. Prepare once, then composite into each LCD band.
+class Renderer {
+    struct Frame;
+    Frame* frame = nullptr;
+    uint32_t failedRevision = 0;
+
+  public:
+    Renderer() = default;
+    Renderer(const Renderer&) = delete;
+    Renderer& operator=(const Renderer&) = delete;
+    ~Renderer();
+    bool prepare(const Input&, Touch);
+    void draw(expression::Surface) const;
+    size_t storage() const;
+};
+} // namespace stackchan::avatar3d

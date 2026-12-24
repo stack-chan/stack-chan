@@ -23,7 +23,7 @@ def run(port):
                 c.send("panel 0 0")
                 match = c.wait(
                     r"ui-panel: crc=(\w+) pixels=(\d+) edge=(\d+) page=(-?\d+) rows=(\d+) "
-                    r"scroll=\d+ lvgl=1"
+                    r"scroll=\d+ overlay=1"
                 )
                 crc = match[1]
                 if (

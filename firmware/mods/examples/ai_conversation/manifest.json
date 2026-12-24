@@ -13,9 +13,9 @@
   },
   "config": {
     "openaiLive": {
-      "model": "gpt-live-1",
+      "model": "gpt-live-1.2",
       "backendModel": "gpt-6-luna",
-      "voice": "marin",
+      "voice": "harema",
       "instructions": "日本語で短く自然に会話してください。",
       "volume": 0.1
     }

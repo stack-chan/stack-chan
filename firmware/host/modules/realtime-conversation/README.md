@@ -61,7 +61,7 @@ A MOD opts in by calling `pipeline.start()`; no extra host profile or eager allo
 
 ## Custom signaling
 
-Pass either `apiKey` or `signaling`, never both. Direct OpenAI requests default the Live model to `gpt-live-1`; direct hosted delegation requires an explicit delegate model. A custom signaling adapter can own both models on its server: omitted models stay omitted, while explicitly supplied models are configuration hints for the adapter. This exception lives in the Live provider's options, not the shared Conversation or Delegation contracts.
+Pass either `apiKey` or `signaling`, never both. Direct OpenAI requests default the Live model to `gpt-live-1.2`; direct hosted delegation requires an explicit delegate model. A custom signaling adapter can own both models on its server: omitted models stay omitted, while explicitly supplied models are configuration hints for the adapter. This exception lives in the Live provider's options, not the shared Conversation or Delegation contracts.
 
 The adapter's `createSession({sdp, session, canStart, starting})` must check `canStart()` immediately before sending and call `starting()` when creation begins. It returns the provider response; `hangup({sessionId})` must finalize that same session, including a late response after local cancellation.
 

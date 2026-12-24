@@ -26,8 +26,25 @@ class CascadedConversation {
     uint32_t completedTurn_{}, interruptedTurn_{};
     bool advance(uint32_t event) { return sc_turn_apply(&turn_, turn_.generation, event); }
     void cancelTurn() {
-        if (advance(SC_TURN_INTERRUPT))
+        if (advance(SC_TURN_INTERRUPT)) {
             interruptedTurn_ = turn_.generation;
+            message_ = {};
+            reply_ = {};
+        }
+    }
+    void closeStreams() {
+        // Provider close callbacks may re-enter the session.
+        auto* speech = speech_;
+        auto* capture = capture_;
+        speech_ = nullptr;
+        capture_ = nullptr;
+        if (speech)
+            speech->close();
+        if (capture)
+            capture->close();
+    }
+    bool owns(uint32_t owner, uint32_t phase) const {
+        return opened_ && turn_.generation == owner && turn_.phase == phase;
     }
     Status abortTurn() {
         const bool playback = turn_.phase == SC_TURN_PLAYING || turn_.phase == SC_TURN_DRAINING;
@@ -76,6 +93,8 @@ class CascadedConversation {
     Status open(SessionOptions options) {
         if (opened_ || options.history.size > 8)
             return Status::err(SC_BUSY);
+        if (options.history.size && !options.history.data)
+            return Status::err(SC_INVALID);
         host_ = options;
         transcript_ = reply_ = {};
         message_ = {};
@@ -108,7 +127,11 @@ class CascadedConversation {
     Status appendSpeech(View<int16_t> audio) {
         if (!capture_ || turn_.phase != SC_TURN_CAPTURING)
             return Status::err(SC_BUSY);
-        return capture_->input().write(audio).mapErr([](Failure) { return SC_LIMIT; });
+        const auto owner = turn_.generation;
+        auto status = capture_->input().write(audio);
+        if (!owns(owner, SC_TURN_CAPTURING))
+            return Status::err(SC_BUSY);
+        return status.mapErr([](Failure) { return SC_LIMIT; });
     }
     void discardSpeech() {
         if (!capture_)
@@ -116,8 +139,8 @@ class CascadedConversation {
         cancelTurn();
         auto* previous = capture_;
         capture_ = nullptr;
-        previous->close();
         transcript_ = {};
+        previous->close();
     }
     Status finishInput() {
         return capture_ && advance(SC_TURN_END_SPEECH) ? Status::ok({}) : Status::err(SC_BUSY);
@@ -139,12 +162,16 @@ class CascadedConversation {
             return Result<Text>::err(SC_IO);
         }
         previous->close();
+        if (!owns(owner, SC_TURN_TRANSCRIBED))
+            return Result<Text>::err(SC_BUSY);
         return Result<Text>::ok(transcript_);
     }
     Result<ConversationSubmission> submit(const InputMessage &message) {
         using Accepted = Result<ConversationSubmission>;
         if (!opened_ || !message.content.size || message_.content.size)
             return Accepted::err(SC_BUSY);
+        if (!message.content.data)
+            return Accepted::err(SC_INVALID);
         if (message.content.size > 8)
             return Accepted::err(SC_LIMIT);
         if (!advance(SC_TURN_SUBMIT))
@@ -163,10 +190,10 @@ class CascadedConversation {
     }
     AgentRequest agentRequest() const { return {{items_, host_.history.size + 1}, {}, {}}; }
     Status collectAgent(uint32_t owner) {
-        if (turn_.generation != owner || turn_.phase != SC_TURN_THINKING)
+        if (!owns(owner, SC_TURN_THINKING))
             return Status::err(SC_BUSY);
         auto result = agent_.run(agentRequest(), {host_.scope, {}});
-        if (turn_.generation != owner || turn_.phase != SC_TURN_THINKING)
+        if (!owns(owner, SC_TURN_THINKING))
             return Status::err(SC_BUSY);
         if (result.status != AgentResult::Status::completed)
             return Status::err(SC_IO);
@@ -186,27 +213,41 @@ class CascadedConversation {
     Status openReply(Text voice, PcmFormat format) {
         if (!opened_ || !reply_.size || speech_ || turn_.phase != SC_TURN_SYNTHESIZING)
             return Status::err(SC_BUSY);
+        const auto owner = turn_.generation;
         auto opened = tts_.open({voice, format, host_.scope});
         if (opened.isErr())
             return Status::err(SC_IO);
+        if (!owns(owner, SC_TURN_SYNTHESIZING)) {
+            opened.value()->close();
+            return Status::err(SC_BUSY);
+        }
         speech_ = opened.value();
         return Status::ok({});
     }
     Status writeReply() {
-        if (!speech_)
+        if (!speech_ || turn_.phase != SC_TURN_SYNTHESIZING)
             return Status::err(SC_BUSY);
-        return speech_->write(reply_).isOk() ? Status::ok({}) : Status::err(SC_IO);
+        const auto owner = turn_.generation;
+        auto status = speech_->write(reply_);
+        if (!owns(owner, SC_TURN_SYNTHESIZING))
+            return Status::err(SC_BUSY);
+        return status.isOk() ? Status::ok({}) : Status::err(SC_IO);
     }
     Status sealReply() {
-        if (!speech_)
+        if (!speech_ || turn_.phase != SC_TURN_SYNTHESIZING)
             return Status::err(SC_BUSY);
-        return speech_->endInput().isOk() && advance(SC_TURN_PLAYBACK_BEGIN) ? Status::ok({})
-                                                                             : Status::err(SC_IO);
+        const auto owner = turn_.generation;
+        if (speech_->endInput().isErr())
+            return Status::err(SC_IO);
+        return sc_turn_apply(&turn_, owner, SC_TURN_PLAYBACK_BEGIN) ? Status::ok({}) : Status::err(SC_BUSY);
     }
     Result<uint32_t> readReply(int16_t *samples, uint32_t capacity) {
         if (!speech_ || turn_.phase != SC_TURN_PLAYING)
             return Result<uint32_t>::err(SC_BUSY);
+        const auto owner = turn_.generation;
         auto read = speech_->output().read(samples, capacity);
+        if (!owns(owner, SC_TURN_PLAYING))
+            return Result<uint32_t>::err(SC_BUSY);
         if (read.isErr())
             return Result<uint32_t>::err(SC_IO);
         if (!read.value())
@@ -214,15 +255,18 @@ class CascadedConversation {
         return Result<uint32_t>::ok(read.value());
     }
     Status drainTurn(uint32_t owner) {
-        if (!opened_ || turn_.generation != owner || turn_.phase != SC_TURN_DRAINING || !speech_)
+        if (!owns(owner, SC_TURN_DRAINING) || !speech_)
             return Status::err(SC_BUSY);
         auto result = host_.speaker.runtime.drainPlayback();
         if (result.isErr()) return result;
-        speech_->close();
-        speech_ = nullptr;
+        if (!owns(owner, SC_TURN_DRAINING))
+            return Status::err(SC_BUSY);
+        closeStreams();
+        if (!owns(owner, SC_TURN_DRAINING))
+            return Status::err(SC_BUSY);
         message_ = {};
         advance(SC_TURN_DRAINED);
-        completedTurn_ = turn_.generation;
+        completedTurn_ = owner;
         host_.onEvent({ConversationEvent::Type::turnEnded, turn_.generation});
         return Status::ok({});
     }
@@ -240,14 +284,7 @@ class CascadedConversation {
     void confirmPlayback() { confirmPlayback(turn_.generation); }
     Result<Interruption> interrupt() {
         const auto stopped = abortTurn();
-        if (speech_) {
-            speech_->close();
-            speech_ = nullptr;
-        }
-        if (capture_) {
-            capture_->close();
-            capture_ = nullptr;
-        }
+        closeStreams();
         return stopped.isErr() ? Result<Interruption>::err(stopped.error())
                                : Result<Interruption>::ok({false, true});
     }
@@ -256,14 +293,7 @@ class CascadedConversation {
         if (!sc_turn_can_begin(turn_.phase) &&
             (options.mode != CloseOptions::Mode::drain || turn_.phase != SC_TURN_DRAINING))
             stopped = abortTurn();
-        if (speech_) {
-            speech_->close();
-            speech_ = nullptr;
-        }
-        if (capture_) {
-            capture_->close();
-            capture_ = nullptr;
-        }
+        closeStreams();
         opened_ = inputEnabled_ = false;
         if (stopped.isErr())
             return Result<CloseResult>::err(stopped.error());

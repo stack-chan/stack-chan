@@ -149,6 +149,7 @@ class Call final : public Events {
         int code = peer.open(endpoint, std::move(key), std::move(session));
         watermark(1);
         ESP_LOGI("live-session", "peer=%d", code);
+        unsigned burst = 0;
         while (!code && !stop && !failed && !ended && duplex.healthy()) {
             if (esp_timer_get_time() > deadline && !started) {
                 failed = true;
@@ -170,7 +171,8 @@ class Call final : public Events {
             }
             code = command();
             int16_t pcm[320];
-            if (!code && duplex.read(pcm)) {
+            const bool captured = !code && duplex.read(pcm);
+            if (captured) {
                 unsigned n{};
                 if (!pts)
                     watermark(4);
@@ -182,7 +184,11 @@ class Call final : public Events {
                 pts += 20;
             }
             level = duplex.referenceLevel();
-            vTaskDelay(1);
+            // A tick costs 10 ms on CoreS3. Poll immediately after sending a 20 ms frame.
+            if (!captured || ++burst == 4) {
+                burst = 0;
+                vTaskDelay(1);
+            }
         }
         failed = failed || code || !duplex.healthy();
         phase = SC_LIVE_CLOSING;

@@ -72,6 +72,11 @@ failTimer=true;event(4,-5)
 assert.equal(balloons.at(-1),'Audio test: closed: remote state unknown')
 state=0;event(65537);event(4)
 assert.equal(opens,4)
+event(65538)
+time += 11000000n
+event(4)
+assert.equal(balloons.at(-1), 'Audio test: closed: remote state unknown')
+assert.equal(closes,4)
 if (process.argv[4]) {
   const replay=spawnSync(process.argv[4],[file],{input:Buffer.concat(trace),encoding:'utf8'})
   assert.equal(replay.status,0,replay.stderr)

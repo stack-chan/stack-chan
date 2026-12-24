@@ -65,6 +65,7 @@ struct SessionOptions {
     View<InputItem> history;
     Listener onEvent;
     Scope scope{};
+    bool microphoneMuted{};
 };
 struct Interruption {
 
@@ -95,16 +96,22 @@ template<class Provider> struct PipelineOptions {
     bool microphoneMuted{};
     View<InputItem> history{};
     Listener onEvent{};
+    bool abortOnClose{};
 };
+
+template<class Provider, class = void> inline constexpr bool providerOwnsAudio = false;
+template<class Provider>
+inline constexpr bool providerOwnsAudio<Provider, decltype(void(Provider::ownsAudio))> = Provider::ownsAudio;
 
 // The MOD owns the provider and the history for this single-use session.
 // A playback submission may be awaited while its provider is still open.
 template<class Provider> class ConversationPipeline {
-    enum class Phase { idle, starting, active, closed };
+    enum class Phase { idle, starting, active, closing, closed };
     PipelineOptions<Provider> options_;
     Phase phase_ = Phase::idle;
     bool leased_ = false;
     bool opened_ = false;
+    bool closeRequested_ = false;
     bool fatal_ = false;
     Scope scope_{};
     bool volumeSet_ = false;
@@ -114,7 +121,8 @@ template<class Provider> class ConversationPipeline {
     explicit ConversationPipeline(PipelineOptions<Provider> options) : options_(options) {}
     static void deliver(void* self, const ConversationEvent& event) {
         auto& pipeline = *static_cast<ConversationPipeline*>(self);
-        if (pipeline.phase_ == Phase::closed) return;
+        if ((pipeline.phase_ != Phase::active && pipeline.phase_ != Phase::starting) ||
+            pipeline.closeRequested_ || pipeline.fatal_ || pipeline.scope_.cancelled()) return;
         if (event.type == ConversationEvent::Type::error && event.fatal) pipeline.fatal_ = true;
         if (event.type == ConversationEvent::Type::inputLevel && pipeline.options_.microphoneMuted) {
             auto muted = event;
@@ -123,14 +131,14 @@ template<class Provider> class ConversationPipeline {
         } else pipeline.options_.onEvent(event);
     }
     Status applyMute(bool muted) {
+        if constexpr (providerOwnsAudio<Provider>) return options_.conversation.setInputEnabled(!muted);
         auto& runtime = options_.microphone.runtime;
-        if (muted) {
-            auto off = runtime.setInputEnabled(false);
-            if (off.isErr()) return off;
-            return options_.conversation.setInputEnabled(false);
-        }
-        auto on = options_.conversation.setInputEnabled(true);
-        if (on.isErr()) return on;
+        auto off = runtime.setInputEnabled(false);
+        if (off.isErr()) return off;
+        auto on = options_.conversation.setInputEnabled(!muted);
+        if (on.isErr() || muted) return on;
+        if (closeRequested_ || phase_ == Phase::closed || scope_.cancelled() || fatal_)
+            return Status::err(SC_IO);
         auto enabled = runtime.setInputEnabled(true);
         if (enabled.isErr()) options_.conversation.setInputEnabled(false);
         return enabled;
@@ -147,20 +155,31 @@ public:
         scope_ = scope;
         if (scope_.cancelled()) { close(); return Status::err(SC_UNAVAILABLE); }
         phase_ = Phase::starting;
-        auto result = options_.microphone.runtime.acquire(options_.mediaBudget);
-        if (result.isOk()) {
-            leased_ = true;
-            if (volumeSet_) result = options_.speaker.runtime.setVolume(volume_);
+        auto result = Status::ok({});
+        if constexpr (!providerOwnsAudio<Provider>) {
+            auto& runtime = options_.microphone.runtime;
+            result = runtime.acquire(options_.mediaBudget);
+            leased_ = result.isOk();
+            if (leased_ && options_.microphoneMuted) result = runtime.setInputEnabled(false);
+            if (result.isOk() && volumeSet_) result = options_.speaker.runtime.setVolume(volume_);
         }
-        if (result.isOk()) {
-            result = options_.conversation.open({options_.microphone, options_.speaker, options_.history, {this,deliver}, scope_});
+        if (result.isOk() && !scope_.cancelled() && !closeRequested_) {
+            result = options_.conversation.open({options_.microphone, options_.speaker, options_.history,
+                                                 {this,deliver}, scope_, options_.microphoneMuted});
             opened_ = result.isOk();
         }
-        if (result.isOk() && (fatal_ || scope_.cancelled())) result = Status::err(SC_IO);
-        if (result.isOk()) result = applyMute(options_.microphoneMuted);
-        if (result.isErr()) { close(); return result; }
+        if (opened_ && !fatal_ && !scope_.cancelled() && !closeRequested_)
+            result = applyMute(options_.microphoneMuted);
         phase_ = Phase::active;
-        return Status::ok({});
+        if (result.isErr()) { close(); return result; }
+        return check();
+    }
+    // Call from the MOD timer even when no input is being submitted.
+    Status check() {
+        if (phase_ != Phase::active) return Status::err(SC_BUSY);
+        if (!closeRequested_ && !fatal_ && !scope_.cancelled()) return Status::ok({});
+        auto stopped = close();
+        return Status::err(stopped.isErr() ? stopped.error() : SC_IO);
     }
     Result<ConversationSubmission> submit(const InputMessage& message, Scope scope = {}) {
         using Accepted = Result<ConversationSubmission>;
@@ -168,21 +187,31 @@ public:
         if (scope.cancelled()) return Accepted::err(SC_UNAVAILABLE);
         if (fatal_ || scope_.cancelled()) { close(); return Accepted::err(SC_IO); }
         auto caps = capabilities();
-        if (!(caps.inputRoles & (1u << static_cast<unsigned>(message.role)))) return Accepted::err(SC_UNAVAILABLE);
+        const auto role = static_cast<unsigned>(message.role);
+        if (message.content.size && !message.content.data) return Accepted::err(SC_INVALID);
+        if (role >= 8 || !(caps.inputRoles & (1u << role))) return Accepted::err(SC_UNAVAILABLE);
         for (uint32_t i=0; i<message.content.size; ++i) {
             if (message.content.data[i].type == InputContent::Type::text ? !caps.textInput : !caps.imageInput)
                 return Accepted::err(SC_UNAVAILABLE);
         }
-        return options_.conversation.submit(message);
+        auto accepted = options_.conversation.submit(message);
+        if (fatal_ || scope_.cancelled()) close();
+        return accepted;
     }
     Status setMicrophoneMuted(bool muted) {
-        if (phase_ == Phase::closed) return Status::err(SC_BUSY);
+        if (phase_ == Phase::closed || phase_ == Phase::closing) return Status::err(SC_BUSY);
+        if (phase_ == Phase::active) {
+            if (check().isErr()) return Status::err(SC_IO);
+            auto result = applyMute(muted);
+            if (result.isErr()) return result;
+        }
         options_.microphoneMuted = muted;
-        return phase_ == Phase::active ? applyMute(muted) : Status::ok({});
+        return Status::ok({});
     }
     Status setVolume(float gain) {
         if (!(gain >= 0 && gain <= 1)) return Status::err(SC_INVALID);
-        if (phase_ == Phase::closed) return Status::err(SC_BUSY);
+        if (phase_ == Phase::closed || phase_ == Phase::closing) return Status::err(SC_BUSY);
+        if constexpr (providerOwnsAudio<Provider>) return options_.conversation.setVolume(gain);
         volumeSet_ = true;
         volume_ = gain;
         return leased_ ? options_.speaker.runtime.setVolume(gain) : Status::ok({});
@@ -198,14 +227,23 @@ public:
     }
     Result<CloseResult> close(CloseOptions options = {}) {
         if (phase_ == Phase::closed) return closing_;
-        phase_ = Phase::closed;
+        // An open callback may request shutdown before open returns ownership.
+        if (phase_ == Phase::starting) {
+            closeRequested_ = true;
+            return Result<CloseResult>::err(SC_BUSY);
+        }
+        if (phase_ == Phase::closing) return Result<CloseResult>::err(SC_BUSY);
+        phase_ = Phase::closing;
         options_.onEvent({ConversationEvent::Type::inputLevel,0});
         options_.onEvent({ConversationEvent::Type::outputLevel,0});
         if (opened_) closing_ = options_.conversation.close(options);
         if (leased_ && closing_.isOk()) {
-            auto released = options_.microphone.runtime.release();
+            auto& audio = options_.microphone.runtime;
+            auto released = options_.abortOnClose && options.mode == CloseOptions::Mode::abort
+                ? audio.abortPlayback() : audio.release();
             if (released.isErr()) closing_ = Result<CloseResult>::err(released.error());
         }
+        phase_ = Phase::closed;
         return closing_;
     }
 };

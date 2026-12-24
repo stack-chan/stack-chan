@@ -19,6 +19,9 @@ for(const physical of [false,true]) {
     };
     function host(op,p,n) {
         const d=new DataView(guest.exports.memory.buffer,p,n), b=new Uint8Array(d.buffer,p,n);
+        // Finish boot before exercising IMU and PTT input subscriptions.
+        if(op===540) { d.setUint32(0,1,true); return 0; }
+        if(op===541) { d.setUint32(4,2,true); return 0; }
         if(op===474) return encodeModel(b);
         if(op===475) return decodeModel(b);
         if(op===90) {

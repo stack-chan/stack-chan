@@ -1,3 +1,4 @@
+#include "socket_conversation.hpp"
 #include "agent_management.hpp"
 #include "openai.hpp"
 #include "presentation.hpp"
@@ -30,7 +31,8 @@ unsigned pcmStart{}, pcmBytes{}, registered{}, callIndex{}, callBytes{}, silence
 voice::MonoPcm<48000 * submitMilliseconds / 1000> silence{24000, {}};
 bool waiting{};
 uint32_t deadline{}, nextLook{}, keepAliveAt{}, randomState = 7;
-bool following{}, socketOwned{}, audioOwned{};
+SocketConversation conversation;
+bool following{}, socketOwned{};
 template <size_t N>
 Text pref(const char* key, unsigned length, PreferenceBuffer<N>& out, Text fallback = {}) {
     auto status = Preference::get("chat", {key, length}, out);
@@ -62,7 +64,6 @@ void onChatState(sc_chat_ui_state state, uint32_t inputLevel = 0) {
     detail::write(SC_CHAT_UI, postedChatState);
 }
 Status shutdownChat(StackchanContext& ctx) {
-    auto& audio = ctx.audio.speaker.runtime;
     phase = Phase::offline;
     onChatState(SC_CHAT_UI_DISCONNECTED);
     batchOffset = batchSize = 0;
@@ -74,11 +75,7 @@ Status shutdownChat(StackchanContext& ctx) {
         websocket::close();
         socketOwned = false;
     }
-    if (audioOwned) {
-        audio.abortPlayback();
-        audio.release();
-        audioOwned = false;
-    }
+    conversation.close();
     screen.stop(ctx);
     return registered ? ctx.ui.setDrawerButtonState("toggleChat", false) : Status::ok({});
 }
@@ -91,6 +88,27 @@ Status openSocket(Text id) {
     auto modelName = pref("modelID", model, "gpt-realtime-mini");
     return worker.open(secret, modelName, id);
 #endif
+}
+Status connect() {
+    auto status = Status::ok({});
+    static PreferenceBuffer<128> selected;
+    Text id{};
+    if (worker.providerAgent()) {
+        id = worker.service == Service::hume ? pref("configID", selected) : pref("agentID", selected);
+        if (!id.size) {
+            PreferenceBuffer<1> permission;
+            auto fetched = Preference::get("chat", "replaceModdable", permission);
+            if (fetched.isOk() && permission.header.kind == SC_PREF_BOOL && permission.header.number == 1)
+                management.start(worker.service == Service::hume);
+            else
+                status = Status::err(SC_INVALID);
+        }
+    }
+    if (status.isOk() && !management.active()) {
+        status = openSocket(id);
+        socketOwned = status.isOk();
+    }
+    return status;
 }
 Status begin(StackchanContext& ctx) {
     static PreferenceBuffer<256> specifier;
@@ -107,36 +125,8 @@ Status begin(StackchanContext& ctx) {
         worker.service = Service::elevenLabs;
     else
         return Status::err(SC_UNAVAILABLE);
-    auto& audio = ctx.audio.speaker.runtime;
     const uint32_t bufferBytes = worker.rateOut() > 24000u ? worker.rateOut() : 24000u;
-    auto status = audio.acquire({2000, bufferBytes});
-    if (status.isErr()) {
-        ctx.ui.showBalloon("マイクを利用できません");
-        return status;
-    }
-    audioOwned = true;
-    status = audio.setVolume(.5f);
-    if (status.isOk())
-        status = audio.setInputEnabled(false);
-    if (status.isOk()) {
-        static PreferenceBuffer<128> selected;
-        Text id{};
-        if (worker.providerAgent()) {
-            id = worker.service == Service::hume ? pref("configID", selected) : pref("agentID", selected);
-            if (!id.size) {
-                PreferenceBuffer<1> permission;
-                auto fetched = Preference::get("chat", "replaceModdable", permission);
-                if (fetched.isOk() && permission.header.kind == SC_PREF_BOOL && permission.header.number == 1)
-                    management.start(worker.service == Service::hume);
-                else
-                    status = Status::err(SC_INVALID);
-            }
-        }
-        if (status.isOk() && !management.active()) {
-            status = openSocket(id);
-            socketOwned = status.isOk();
-        }
-    }
+    auto status = conversation.start(ctx, {2000, bufferBytes}, .5f, connect);
     if (status.isOk()) {
         uint32_t t = now(ctx);
         deadline = t + 30000;
@@ -146,8 +136,11 @@ Status begin(StackchanContext& ctx) {
         if (status.isOk())
             status = ctx.ui.setDrawerButtonState("toggleChat", true);
     }
-    if (status.isErr())
+    if (status.isErr()) {
         shutdownChat(ctx);
+        if (status.error() == SC_BUSY)
+            ctx.ui.showBalloon("マイクを利用できません");
+    }
     return status;
 }
 Status tool(StackchanContext& ctx, Text message) {
@@ -246,7 +239,6 @@ Status handle(StackchanContext& ctx) {
     return actionData(ctx, event.header.kind, 0, event.header.length);
 }
 Status actionData(StackchanContext& ctx, uint32_t kind, unsigned offset, unsigned length) {
-    auto& audio = ctx.audio.speaker.runtime;
     Text payload{reinterpret_cast<const char*>(event.bytes) + offset, length};
     switch (kind) {
     case SC_CHAT_REPLY:
@@ -276,7 +268,7 @@ Status actionData(StackchanContext& ctx, uint32_t kind, unsigned offset, unsigne
         onChatState(SC_CHAT_UI_SPEAKING);
         screen.closeMouth(ctx);
         screen.transcript(ctx, {}, true);
-        return audio.setInputEnabled(true);
+        return conversation.enableInput(true);
     case SC_CHAT_LISTEN:
         if (phase == Phase::speaker)
             return Status::ok({});
@@ -284,7 +276,7 @@ Status actionData(StackchanContext& ctx, uint32_t kind, unsigned offset, unsigne
         onChatState(SC_CHAT_UI_LISTENING);
         keepAliveAt = now(ctx) + 5000;
         screen.transcript(ctx, {}, true);
-        return audio.setInputEnabled(false);
+        return conversation.enableInput(false);
     case SC_CHAT_TEXT:
         return screen.transcript(ctx, payload, true);
     case SC_CHAT_TEXT_FINAL:
@@ -359,8 +351,7 @@ Status advance(StackchanContext& ctx, uint32_t t) {
             screen.outputLevel(0);
             return ctx.audio.speaker.write(silence, n);
         }
-        auto& audio = ctx.audio.speaker.runtime;
-        auto status = audio.drainPlayback();
+        auto status = ctx.audio.speaker.runtime.drainPlayback();
         if (status.isErr())
             return status;
         waiting = false;
@@ -368,7 +359,7 @@ Status advance(StackchanContext& ctx, uint32_t t) {
         phase = Phase::microphone;
         onChatState(SC_CHAT_UI_SPEAKING);
         screen.closeMouth(ctx);
-        return audio.setInputEnabled(true);
+        return conversation.enableInput(true);
     }
     if (callBytes) {
         auto array = JsonView::parse(reinterpret_cast<const char*>(event.bytes), callBytes);
@@ -416,7 +407,7 @@ Status advance(StackchanContext& ctx, uint32_t t) {
         }
         return status;
     }
-    if (phase == Phase::microphone) {
+    if (conversation.uploading()) {
         capture.sampleRate = worker.rateIn();
         auto status = ctx.audio.microphone.read(capture);
         if (status.isErr())

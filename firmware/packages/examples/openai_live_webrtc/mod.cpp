@@ -1,7 +1,7 @@
 #include "wake_listening.hpp"
 #include <stackchan/balloon.hpp>
 #include <stackchan/drawer.hpp>
-#include <stackchan/live.hpp>
+#include <stackchan/webrtc_conversation.hpp>
 #ifdef STACKCHAN_LIVE_DECISIONS
 #include "decision_mode.hpp"
 #endif
@@ -30,6 +30,9 @@ sc_live_status previous{};
 #ifdef STACKCHAN_LIVE_DECISIONS
 live::DecisionMode reactions;
 constexpr sc_live_subscribed_options subscribed{options, live::decisions};
+voice::LiveSession conversation{subscribed};
+#else
+voice::LiveSession conversation{options};
 #endif
 uint32_t mouth{};
 bool active(uint32_t state) {
@@ -50,17 +53,10 @@ Status wakeError(StackchanContext& ctx) {
     return ctx.ui.showBalloon(wake.faulted() ? Text("音声の解放を確認できません")
                                              : Text("ウェイクワードを開始できません"));
 }
-Status openSession() {
-#ifdef STACKCHAN_LIVE_DECISIONS
-    return live::open(subscribed);
-#else
-    return live::open(options);
-#endif
-}
 Status start(StackchanContext& ctx) {
     previous = {};
     mouth = 0;
-    if (live::status().isErr())
+    if (conversation.status().isErr())
         return ctx.ui.showBalloon("OpenAI WebRTC 対応ホストが必要です");
     auto configured = live::configured();
     auto network = ctx.connectivity.network();
@@ -106,7 +102,7 @@ Status render(StackchanContext& ctx, sc_live_status value) {
     return Status::ok({});
 }
 Status tick(StackchanContext& ctx) {
-    auto status = live::status();
+    auto status = conversation.status();
     if (status.isErr())
         return status.error() == SC_UNAVAILABLE ? Status::ok({}) : Status::err(status.error());
     auto drawn = render(ctx, status.value());
@@ -125,20 +121,20 @@ Status tick(StackchanContext& ctx) {
             else if (detected.value()) {
                 if (wake.close(ctx).isErr())
                     wakeError(ctx);
-                else if (openSession().isErr())
+                else if (conversation.start().isErr())
                     setWake(ctx, false);
             }
         }
         return ctx.lifecycle.schedule(wake.listening() ? 1 : 100);
     }
 #ifdef STACKCHAN_LIVE_DECISIONS
-    return ctx.lifecycle.schedule(reactions.tick(ctx, status.value().state == SC_LIVE_CONNECTED));
+    return ctx.lifecycle.schedule(reactions.tick(ctx, conversation.active() && status.value().state == SC_LIVE_CONNECTED));
 #else
     return ctx.lifecycle.schedule(100);
 #endif
 }
 Status choose(StackchanContext& ctx, uint16_t action) {
-    auto status = live::status();
+    auto status = conversation.status();
     if (status.isErr())
         return Status::err(status.error());
     const auto value = status.value();
@@ -149,12 +145,13 @@ Status choose(StackchanContext& ctx, uint16_t action) {
     }
     if (action == 1) {
         bool ending = active(value.state);
+        if (ending && !conversation.active()) return Status::ok({});
         if (hasWake) {
             auto released = ending ? setWake(ctx, false) : wake.close(ctx);
             if (released.isErr() || wake.faulted())
                 return ctx.ui.showBalloon("音声の解放を確認できません");
         }
-        auto changed = ending ? live::close() : openSession();
+        auto changed = ending ? conversation.close() : conversation.start();
         if (changed.isErr() && changed.error() == SC_BUSY)
             return Status::ok({});
         const uint32_t state = changed.isErr() ? SC_LIVE_FAILED
@@ -162,7 +159,7 @@ Status choose(StackchanContext& ctx, uint16_t action) {
                                                : SC_LIVE_CONNECTING;
         return render(ctx, {state, 0, 0, 0});
     } else if (action == 2 && value.state == SC_LIVE_CONNECTED && !value.pending_mute) {
-        live::mute(!value.muted);
+        conversation.mute(!value.muted);
     } else if (hasWake && action == 2 && !active(value.state) && wakeEnabled) {
         setWake(ctx, false);
     }
@@ -177,7 +174,7 @@ Status close(StackchanContext& ctx) {
         setWake(ctx, false);
         ctx.ui.removeDrawerButton(wakeKey);
     }
-    live::close();
+    conversation.close();
     ctx.ui.setFaceMotionEnabled(true);
     ctx.face.setMouthOpen(0);
     ctx.ui.removeDrawerButton(session);

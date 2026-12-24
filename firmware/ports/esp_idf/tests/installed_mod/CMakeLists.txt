@@ -42,6 +42,7 @@ target_sources(installed_mod_test PRIVATE "${firmware}/core/mod/package.cpp"
     "${firmware}/runtime/mod_slots.cpp" "${firmware}/runtime/installed_mod.cpp"
     "${root}/target/mod_partitions.cpp")
 target_include_directories(installed_mod_test PRIVATE "${root}/tests/stubs/esp_idf")
+target_sources(installed_mod_test PRIVATE "${firmware}/core/scene/scene.c")
 target_link_libraries(installed_mod_test PRIVATE jtts m3 ZLIB::ZLIB)
 if(MSVC)
     target_compile_options(installed_mod_test PRIVATE /UNDEBUG)
@@ -67,6 +68,7 @@ if(EXISTS "${STACKCHAN_WEBRTC_SOLUTION}/components/esp_peer/include/esp_peer.h" 
         "${components}/mod_loader/include" "${root}/.wasm3/source" "${STACKCHAN_LIVE_CJSON}")
     target_compile_features(live_decisions PRIVATE cxx_std_17)
     target_compile_options(live_decisions PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/UNDEBUG>" "$<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-UNDEBUG>")
+    target_sources(live_decisions PRIVATE "${firmware}/core/scene/scene.c")
     target_link_libraries(live_decisions PRIVATE m3)
     add_test(NAME package-live-decisions COMMAND "${Python3_EXECUTABLE}" "${root}/tools/mod.py" build
         "${firmware}/packages/examples/openai_live_webrtc/decisions/mod.cpp" -o "${CMAKE_CURRENT_BINARY_DIR}/live-decisions.scmod")

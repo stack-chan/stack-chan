@@ -308,6 +308,10 @@ class Call final : public Events {
         if (!stop && events && !type.empty()) {
             std::lock_guard lock(eventLock);
             events->offer(event.get(), type.data());
+#if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
+            if (type == "decision.event")
+                ESP_LOGI("live-session", "decision=1");
+#endif
         }
         if (type == "session.started" && !stop) {
             started =

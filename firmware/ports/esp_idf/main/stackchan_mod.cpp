@@ -519,14 +519,20 @@ void renderTask(void* data) {
         }
         const auto drawStart = esp_timer_get_time();
 #endif
+        const int reaction = avatar3d::reactionScene(frame.hand.key(), frame.prop.key());
         const bool useAvatar =
             simpleFace && avatar.prepare({menu.avatarScene, menu.avatarRevision, uint32_t(ms), frame.emotion,
                                           frame.leftEye * eyelid, frame.rightEye * eyelid, mouth,
                                           dockMouth >= 0 || playback.active || !frame.faceMotionEnabled,
-                                          motion, avatarPalette, turn},
+                                          motion, avatarPalette, turn, reaction},
                                          {faceTouch && down && !menu.opened ? std::max(1, contacts) : 0, x, y,
                                           points[1].x, points[1].y});
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
+        static int previousReaction = -1;
+        if (reaction != previousReaction) {
+            ESP_LOGI("scene-test", "rig=%d avatar=%d", reaction, int(useAvatar));
+            previousReaction = reaction;
+        }
         const auto drawEnd = esp_timer_get_time();
 #endif
         display.startWrite();
@@ -578,9 +584,11 @@ void renderTask(void* data) {
                 avatar.draw(surface);
             else expression::drawFaceDesign(surface, frame.design, frame.emotion, frame.leftEye * eyelid, frame.rightEye * eyelid,
                                  mouth, palette, motion);
-            expression::drawHandAnimation(surface,frame.hand.key(),ms-frame.hand.startMs,palette);
+            if (!useAvatar || reaction < 0)
+                expression::drawHandAnimation(surface, frame.hand.key(), ms - frame.hand.startMs, palette);
             expression::drawHandPose(surface, frame.trackedHands, palette);
-            expression::drawHandProp(surface,frame.prop.key(),ms-frame.prop.startMs,palette);
+            if (!useAvatar || reaction < 0)
+                expression::drawHandProp(surface, frame.prop.key(), ms - frame.prop.startMs, palette);
             expression::drawEmoticon(surface, frame.effect.key(), ms - frame.effect.startMs, frame.primary,
                                      frame.effectBounds);
             if (menu.screen == expression::ScreenKind::face)

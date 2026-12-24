@@ -1,5 +1,6 @@
 #include "stackchan/live_duplex.hpp"
 #include "stackchan/cores3_audio.hpp"
+#include "stackchan/live_gain.hpp"
 #include <M5Unified.h>
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
 #include "stackchan/usb_pcm.hpp"
@@ -63,22 +64,19 @@ struct Duplex::Device {
         codecs = M5.setCoreS3DuplexCodecs(true);
         if (!codecs)
             return false;
-        // Keep speech above the DAC noise floor. Each high-nibble step
-        // attenuates AW88298 output by 6 dB. Never boost PCM without readback.
-        unsigned steps = 0;
-        float drive = requested / 100.f;
-        while (drive > 0 && drive <= 0.5f && steps < 3) {
-            drive *= 1.9952623f;
-            ++steps;
-        }
-        if (steps) {
-            const uint8_t volume[] = {uint8_t(steps << 4), 0x64};
+        const auto drive = stackchan::live::speakerDrive(requested);
+        {
+            const uint8_t volume[] = {drive.attenuation, 0x64};
             uint8_t actual[2]{};
             if (!M5.In_I2C.writeRegister(0x36, 0x0c, volume, 2, 400000) ||
-                !M5.In_I2C.readRegister(0x36, 0x0c, actual, 2, 400000) || actual[0] != volume[0])
+                !M5.In_I2C.readRegister(0x36, 0x0c, actual, 2, 400000) || actual[0] != volume[0] ||
+                actual[1] != volume[1])
                 return false;
+#if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
+            ESP_LOGI("live-amp", "AW88298 0x0c=%02x%02x", actual[0], actual[1]);
+#endif
         }
-        gain = voice::coreS3DirectPcmGain(drive);
+        gain = voice::coreS3DirectPcmGain(drive.pcm);
         setupStage = 4;
         buffers =
             static_cast<Samples*>(heap_caps_calloc(1, sizeof(Samples), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));

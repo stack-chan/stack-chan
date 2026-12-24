@@ -27,6 +27,7 @@ constexpr Text messages[]{"OpenAI 会話を終了しました",
 constexpr sc_live_options options{"gpt-live-1.2", "gpt-6-luna", "harema",
                                   "日本語で短く自然に会話してください。", 10};
 sc_live_status previous{};
+uint64_t hideNoticeAt{};
 #ifdef STACKCHAN_LIVE_DECISIONS
 live::DecisionMode reactions;
 constexpr sc_live_subscribed_options subscribed{options, live::decisions};
@@ -55,6 +56,7 @@ Status wakeError(StackchanContext& ctx) {
 }
 Status start(StackchanContext& ctx) {
     previous = {};
+    hideNoticeAt = 0;
     mouth = 0;
     if (conversation.status().isErr())
         return ctx.ui.showBalloon("OpenAI WebRTC 対応ホストが必要です");
@@ -84,10 +86,21 @@ Status render(StackchanContext& ctx, sc_live_status value) {
 #endif
         ctx.ui.setFaceMotionEnabled(!active(value.state));
         ctx.ui.setDrawerButtonState(session, active(value.state));
+        hideNoticeAt = 0;
+        if (value.state == SC_LIVE_CONNECTED || value.state == SC_LIVE_IDLE) {
+            auto now = ctx.lifecycle.epochMilliseconds();
+            hideNoticeAt = now.isOk() ? now.value() + 1500 : 1;
+        }
         ctx.ui.showBalloon(hasWake && value.state == SC_LIVE_CONNECTED ? Text("話しかけてください")
                                                                        : messages[value.state]);
         if (hasWake && (value.state == SC_LIVE_FAILED || value.state == SC_LIVE_CONFIGURATION))
             setWake(ctx, false);
+    } else if (hideNoticeAt) {
+        auto now = ctx.lifecycle.epochMilliseconds();
+        if (now.isErr() || now.value() >= hideNoticeAt) {
+            ctx.ui.hideBalloon();
+            hideNoticeAt = 0;
+        }
     }
     if (value.state != previous.state || value.muted != previous.muted)
         ctx.ui.setDrawerButtonState(microphone, value.state == SC_LIVE_CONNECTED && value.muted);
@@ -172,6 +185,8 @@ Status close(StackchanContext& ctx) {
     reactions.reset(ctx, true);
 #endif
     ctx.lifecycle.cancelTimer();
+    ctx.ui.hideBalloon();
+    hideNoticeAt = 0;
     if (hasWake) {
         setWake(ctx, false);
         ctx.ui.removeDrawerButton(wakeKey);

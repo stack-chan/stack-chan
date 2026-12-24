@@ -223,14 +223,18 @@ inline void drawProp(Brush b,const Rig& r,Gesture g,uint16_t background) {
         // Sample the face before writing the lens. Row order runs away from
         // its centre so the magnification never samples an overwritten row.
         int cx=int(c.x),cy=int(c.y);
+        const int step=480/b.extent;
         uint16_t row[105];
         for(int s:{-1,1}) for(int dy=52;dy>=(s<0?1:0);--dy) {
+            if ((cy+s*dy)%step) continue;
             int span=int(sqrtf(52*52-dy*dy));
-            for(int x=-span;x<=span;x++) {
-                auto v=b.pixels[(cy+s*dy*2/3)*480+cx+x*2/3];
-                row[x+52]=v!=background?v:color(background?0xb9e8ed:0x123546);
+            int first=-span+(cx-span)%step;
+            int count=0;
+            for(int x=first;x<=span;x+=step) {
+                auto v=b.pixels[((cy+s*dy*2/3)/step)*b.stride+(cx+x*2/3)/step];
+                row[count++]=v!=background?v:color(background?0xb9e8ed:0x123546);
             }
-            std::copy_n(row+52-span,span*2+1,b.pixels+(cy+s*dy)*480+cx-span);
+            std::copy_n(row,count,b.pixels+((cy+s*dy)/step)*b.stride+(cx+first)/step);
         }
         ring(c,57,11,0x62839d); ring(c,52,4,0x63c78c);
         b.rod(c+V{-39,-13,0},c+V{-19,-36,0},6,0xb5faff);

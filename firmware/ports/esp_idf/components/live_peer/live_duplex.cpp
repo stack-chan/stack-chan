@@ -1,12 +1,14 @@
 #include "stackchan/live_duplex.hpp"
 #include "stackchan/cores3_audio.hpp"
 #include <M5Unified.h>
+#if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
+#include "stackchan/usb_pcm.hpp"
+#endif
 #include <algorithm>
 #include <atomic>
 #include <cstdlib>
 #include <cstring>
 #include <driver/i2s_std.h>
-#include <esp_ae_rate_cvt.h>
 #include <esp_heap_caps.h>
 #include <esp_log.h>
 #include <freertos/FreeRTOS.h>
@@ -17,17 +19,16 @@
 
 namespace stackchan::live {
 struct Duplex::Device {
-    static constexpr size_t block = 480;
+    static constexpr size_t block = 160; // 10 ms at 16 kHz
     i2s_chan_handle_t rx{}, tx{};
     TaskHandle_t task{};
     StaticStreamBuffer_t inControl{}, outControl{};
     StreamBufferHandle_t input{}, output{};
     struct Samples {
-        uint8_t input[6400 + 1], output[19200 + 1];
+        uint8_t input[6400 + 1], output[6400 + 1];
         int16_t tx[2 * block], rx[2 * block], mic[block];
     };
     Samples* buffers{};
-    esp_ae_rate_cvt_handle_t converter{};
     std::atomic<bool> stopping{}, muted{}, failed{};
     std::atomic<unsigned> reference{};
     m5::speaker_config_t speaker{};
@@ -50,22 +51,12 @@ struct Duplex::Device {
             microphone.pin_bck != speaker.pin_bck || microphone.pin_mck < 0 ||
             speaker.i2s_port != microphone.i2s_port || speaker.pin_data_out < 0 || microphone.pin_data_in < 0)
             return false;
-        esp_ae_rate_cvt_cfg_t rate{};
-        rate.src_rate = 48000;
-        rate.dest_rate = 16000;
-        rate.channel = 1;
-        rate.bits_per_sample = 16;
-        rate.complexity = 2;
-        rate.perf_type = ESP_AE_RATE_CVT_PERF_TYPE_SPEED;
-        setupStage = 2;
-        if (esp_ae_rate_cvt_open(&rate, &converter) != ESP_AE_ERR_OK)
-            return false;
         if (M5.Mic.isRunning())
             M5.Mic.end();
         if (M5.Speaker.isRunning())
             M5.Speaker.end();
         auto config = speaker;
-        config.sample_rate = 48000;
+        config.sample_rate = 16000;
         M5.Speaker.config(config);
         configured = true;
         setupStage = 3;
@@ -104,7 +95,7 @@ struct Duplex::Device {
         if (!input || !output || i2s_new_channel(&bus, &tx, &rx) != ESP_OK)
             return false;
         i2s_std_config_t wire{};
-        wire.clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(48000);
+        wire.clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(16000);
         wire.slot_cfg = I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO);
         wire.gpio_cfg.mclk = gpio_num_t(microphone.pin_mck);
         wire.gpio_cfg.bclk = gpio_num_t(speaker.pin_bck);
@@ -143,6 +134,8 @@ struct Duplex::Device {
         bool playing = false;
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
         unsigned frames = 0, gaps = 0, dropped = 0, gated = 0;
+        unsigned sound=0, inputSignal=0, shortResumes=0, emptyBlocks=100;
+        unsigned quietInput=0, speechBlocks=0, replyDelay=0;
 #endif
         while (!stopping.load()) {
             // Absorb packet jitter before starting playback. Bound the wait for a short tail.
@@ -194,23 +187,41 @@ struct Duplex::Device {
             }
             bool gate = muted.load() || silence < 50;
             for (size_t i = 0; i < block; ++i)
-                rxSamples[i] = rxSamples[i * 2];
-            uint32_t count = block;
-            if (esp_ae_rate_cvt_process(converter, rxSamples, block, mic, &count) != ESP_AE_ERR_OK ||
-                count > block) {
-                failed = true;
-                return;
+                mic[i] = rxSamples[i * 2];
+            constexpr uint32_t count = block;
+#if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
+            fixture::replace(mic,count,gate);
+            if (audible && speechBlocks>=8) {
+                replyDelay=quietInput+1;
+                speechBlocks=0;
             }
+            sound+=audible;
+            if (received) {
+                shortResumes+=emptyBlocks>0 && emptyBlocks<30;
+                emptyBlocks=0;
+            } else if(emptyBlocks<100) ++emptyBlocks;
+            if (!gate) {
+                unsigned level=0;
+                for(uint32_t k=0;k<count;k++) level+=abs(int(mic[k]));
+                if (level>count*200) {
+                    ++inputSignal;
+                    ++speechBlocks;
+                    quietInput=0;
+                } else if (++quietInput>600) speechBlocks=0;
+            }
+#endif
             if (gate)
                 std::fill_n(mic, count, 0);
+            queuedCaptureMs.store(xStreamBufferBytesAvailable(input)/32, std::memory_order_relaxed);
             size_t captureBytes = count * sizeof(int16_t);
             if (captureBytes && xStreamBufferSpacesAvailable(input) >= captureBytes)
                 xStreamBufferSend(input, mic, captureBytes, 0);
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
             else if (captureBytes) ++dropped;
             gated += gate;
-            if (++frames == 500) {
-                ESP_LOGI("duplex-stat", "gaps=%u drops=%u gated=%u muted=%u", gaps, dropped, gated, unsigned(ampMuted));
+            if (++frames == 100) {
+                ESP_LOGI("duplex-stat", "gaps=%u drops=%u gated=%u muted=%u sound=%u mic=%u resumes=%u delay10=%u", gaps, dropped, gated, unsigned(ampMuted), sound,inputSignal,shortResumes,replyDelay);
+                sound=inputSignal=shortResumes=replyDelay=0;
                 frames = gaps = dropped = gated = 0;
             }
 #endif
@@ -235,9 +246,8 @@ struct Duplex::Device {
             vStreamBufferDelete(input);
         if (output)
             vStreamBufferDelete(output);
+        queuedCaptureMs=0;
         heap_caps_free(buffers);
-        if (converter)
-            esp_ae_rate_cvt_close(converter);
         if (codecs)
             M5.setCoreS3DuplexCodecs(false);
         if (configured)
@@ -277,16 +287,16 @@ void Duplex::mute(bool value) {
     if (device_)
         device_->muted = value;
 }
-bool Duplex::read(int16_t (&pcm)[320]) {
+bool Duplex::read(int16_t (&pcm)[960]) {
     if (!device_ || xStreamBufferBytesAvailable(device_->input) < sizeof(pcm))
         return false;
     auto read = xStreamBufferReceive(device_->input, pcm, sizeof(pcm), 0);
     if (device_->muted.load())
-        std::fill_n(pcm, 320, 0);
+        std::fill_n(pcm, 960, 0);
     return read == sizeof(pcm);
 }
 bool Duplex::write(const int16_t* mono, size_t samples) {
-    if (!device_ || !mono || samples > 5760)
+    if (!device_ || !mono || samples > 1920)
         return false;
     auto bytes = samples * sizeof(int16_t);
     return xStreamBufferSpacesAvailable(device_->output) >= bytes &&

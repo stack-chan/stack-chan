@@ -11,6 +11,7 @@ struct Input {
     bool speaking;
     expression::FaceMotion motion;
     expression::Palette palette;
+    bool turn = false;
 };
 struct Touch {
     int count, x, y, x2, y2;

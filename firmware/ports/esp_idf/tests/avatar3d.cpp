@@ -44,6 +44,7 @@ int main(int argc, char** argv) {
     input.mouth = 0;
     render();
     auto front = pixels;
+    const auto frontStorage = renderer.storage();
     printf("Front storage %zu bytes\n", renderer.storage());
     render({1, 140, 120});
     render({1, 204, 160});
@@ -148,6 +149,15 @@ int main(int argc, char** argv) {
     input.scene = ui::Free;
     ++input.revision;
     render();
+    // Direct drawing must not allocate the rotation arena for unrotated hands.
+    assert(renderer.storage() == frontStorage);
+    std::vector<uint16_t> crop(246 * 240, 0x1234);
+    renderer.draw({crop.data() + 3, 240, 240, 246, 40, 0});
+    for (int y=0; y<240; ++y) {
+        auto row = crop.begin() + y * 246;
+        assert(row[2] == 0x1234 && row[243] == 0x1234);
+        assert(std::equal(row + 3, row + 243, pixels.begin() + y * 320 + 40));
+    }
     auto resting = pixels;
     render({1, 85, 200});
     render({1, 130, 180});
@@ -155,6 +165,14 @@ int main(int argc, char** argv) {
     assert(pixels != resting);
     assert(std::count_if(pixels.begin() + 165 * 320, pixels.begin() + 195 * 320,
                          [](uint16_t v) { return v != 0; }) > 200);
+    // No hand or prop pixels may survive the transition to a clean face.
+    input.scene = ui::None;
+    ++input.revision;
+    render();
+    avatar3d::Renderer clean;
+    assert(clean.prepare(input, {}));
+    clean.draw({reference.data(), 320, 240, 320});
+    assert(pixels == reference);
     input.scene = ui::Demo;
     ++input.revision;
     render();

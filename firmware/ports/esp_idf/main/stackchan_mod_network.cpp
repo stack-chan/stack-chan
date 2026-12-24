@@ -290,6 +290,9 @@ class Station final : public Port {
         } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED && !desired_.empty()) {
             if (bootChoice_.controlsRetry() && (awaitStart_ || stopping_))
                 return;
+#if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
+            ESP_LOGW("netcheck","reason=%u",unsigned(static_cast<wifi_event_sta_disconnected_t*>(data)->reason));
+#endif
             *network_ = NetworkState::connecting;
             if (bootChoice_.controlsRetry()) {
                 const auto reason = static_cast<wifi_event_sta_disconnected_t*>(data)->reason;
@@ -358,6 +361,12 @@ class Station final : public Port {
     bool save(const Credentials& value) override { return Store::save(value); }
 
   public:
+#if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
+    bool temporaryNetwork(const Credentials& creds) {
+        std::lock_guard guard(lock_);
+        return network_ && !setup_.active() && !bootChoice_.active() && route(creds);
+    }
+#endif
     bool peerRadio(bool acquire) {
         std::unique_lock guard(lock_);
         if (!acquire) {
@@ -406,6 +415,9 @@ class Station final : public Port {
         Credentials saved{};
         auto err = Store::load(saved);
         if (err == ESP_OK) {
+#if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
+            ESP_LOGI("netcheck","configured=%u",unsigned(!saved.empty()));
+#endif
             setup_.boot(saved);
             if (!route(saved))
                 err = ESP_FAIL;
@@ -577,5 +589,17 @@ void stackchan_wifi_close() {
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
 void stackchan_wifi_fixture(bool enabled) {
     station.fixture(enabled);
+}
+#endif
+
+#if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
+bool testNetwork(const char* name,const char* password) {
+    stackchan::wifi::Credentials creds{};
+    if (!*name || strlen(name)>32 || strlen(password)<8 || strlen(password)>63) return false;
+    strcpy(creds.name,name);
+    strcpy(creds.password,password);
+    bool ok=station.temporaryNetwork(creds);
+    stackchan::wifi::wipe(&creds,sizeof(creds));
+    return ok;
 }
 #endif

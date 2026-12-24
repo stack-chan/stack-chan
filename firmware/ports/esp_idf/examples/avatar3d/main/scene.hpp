@@ -14,15 +14,21 @@ inline uint16_t color(unsigned c) {
 struct Brush {
     uint16_t* pixels;
     face::BookMask* mask=nullptr;
+    int extent=480, stride=480;
     void poly(const V* vertex,int count,unsigned c) {
         Point q[32];
         float low=480,high=0;
         for(int i=0;i<count;i++) {
             q[i]=project(vertex[i]);
+            // Match the even sample centers of the original 480-unit rig.
+            if (extent==240) {
+                q[i].x=q[i].x*.5f+.25f;
+                q[i].y=q[i].y*.5f+.25f;
+            }
             low=std::min(low,q[i].y);
             high=std::max(high,q[i].y);
         }
-        for(int y=std::max(0,int(ceilf(low-.5f)));y<480 && y+.5f<high;y++) {
+        for(int y=std::max(0,int(ceilf(low-.5f)));y<extent && y+.5f<high;y++) {
             float a=480,b=0;
             for(int i=0,j=count-1;i<count;j=i++) {
                 auto p=q[i],r=q[j];
@@ -30,12 +36,12 @@ struct Brush {
                 float x=p.x+(r.x-p.x)*(y+.5f-p.y)/(r.y-p.y);
                 a=std::min(a,x); b=std::max(b,x);
             }
-            int x=std::max(0,int(ceilf(a-.5f))),end=std::min(480,int(ceilf(b-.5f)));
+            int x=std::max(0,int(ceilf(a-.5f))),end=std::min(extent,int(ceilf(b-.5f)));
             if(mask) for(int u=x;u<end;u++) {
                 mask->top[u]=std::min(mask->top[u],uint16_t(y));
                 mask->bottom[u]=std::max(mask->bottom[u],uint16_t(y));
             }
-            if(x<end) std::fill(pixels+480*y+x,pixels+480*y+end,color(c));
+            if(x<end) std::fill(pixels+stride*y+x,pixels+stride*y+end,color(c));
         }
     }
     void quad(V a,V b,V c,V d,unsigned ink) {
@@ -402,10 +408,10 @@ inline face::Rect bounds(Gesture g) {
     if(g>=Angry && g<=Sleep) return {30,12,450,360};
     return {480,480,0,0};
 }
-inline void paint(face::Canvas& canvas,const MenuState& m,uint16_t background=0) {
+inline void paint(face::Canvas& canvas,const MenuState& m,uint16_t background=0,int extent=480,int stride=480) {
     auto g=m.gesture;
     if(g<Angry) return;
-    Brush b{canvas.pixels};
+    Brush b{canvas.pixels,nullptr,extent,stride};
     Rig r(m.lastFrame-m.gestureStart,m.wideFace);
     float a=r.phase,spin=.55f*sinf(2*a),pulse=1+.11f*sinf(3*a);
     if(g==Book) {
@@ -415,7 +421,7 @@ inline void paint(face::Canvas& canvas,const MenuState& m,uint16_t background=0)
     }
     if(g>=Mic) drawProp(b,r,g,background);
     if(g==Lever) for(int side:{0,1}) lever(b,r,side);
-    if(g>=Mic) accents(Brush{canvas.pixels},r,g);
+    if(g>=Mic) accents(Brush{canvas.pixels,nullptr,extent,stride},r,g);
     if(g==DJ || g==Keys || g==Mic || g==Guitar || g==Bongo) {
         if(g==DJ) deck(b,r);
         if(g==Keys) keyboard(b,r);

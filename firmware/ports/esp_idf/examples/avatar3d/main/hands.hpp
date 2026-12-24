@@ -18,7 +18,10 @@ constexpr Pose poses[]={
 };
 
 // One reusable tile. The face and UI backing store never contains hand pixels.
-struct Tile {
+template<int step>
+struct HandTile {
+    static_assert(step==1 || step==2);
+    static constexpr int size=hands::size/step;
     uint16_t color[size*size];
     uint8_t depth[size*size];
     uint16_t palette[256];
@@ -28,7 +31,7 @@ struct Tile {
             palette[i]=ui::rgb(((117+138*i/255)<<16)|((137+118*i/255)<<8)|(184+71*i/255));
     }
     void put(int i,float z,V n) {
-        int d=int(128+z*1.8f);
+        int d=int(128+z*step*1.8f);
         if(d<=depth[i]) return;
         depth[i]=uint8_t(d);
         float shade=.64f-.15f*n.x-.24f*n.y+.34f*n.z;
@@ -81,7 +84,7 @@ struct Tile {
     }
 
     void draw(int side,const Placement& hand,const uint16_t* background,const ui::MenuState& menu,
-              const Placement& back,const uint16_t* cache,const face::BookMask& bookMask) {
+              const Placement& back,const uint16_t* cache,const face::BookMask& bookMask,int stride=480) {
         std::fill_n(depth,size*size,0);
         float yaw=hand.yaw,pitch=hand.pitch,roll=hand.roll;
         auto m=mat4f::rotation(roll,{0,0,1})*mat4f::rotation(pitch,{1,0,0})*mat4f::rotation(yaw,{0,1,0});
@@ -89,9 +92,12 @@ struct Tile {
             auto q=m.transformDir(p);
             return V{side?q.x:-q.x,-q.y,q.z};
         };
-        constexpr float scale=1.31f;
+        constexpr float scale=1.31f/step;
+        const int left=(hand.x+step-1)/step, top=(hand.y+step-1)/step;
+        const float cx=0.5f*size-(left*step-hand.x)/float(step);
+        const float cy=0.5f*size-(top*step-hand.y)/float(step);
         auto project=[&](V p) {
-            return rotate(p)*scale+V{68,68,0};
+            return rotate(p)*scale+V{cx,cy,0};
         };
         palm(project({1,-11,0}),rotate({0,0,1}),scale);
         const auto& a=poses[hand.from];
@@ -112,20 +118,22 @@ struct Tile {
             }
         }
         // Screen-space contour. A drawer occludes the hand, including while sliding.
-        int clip=menu.panel==ui::Drawer ? menu.left+menu.offset()-hand.x : size;
-        int bar=menu.panel==ui::Bar ? 88-menu.offset()-hand.y : 0;
+        int clip=menu.panel==ui::Drawer ? (menu.left+menu.offset()+step-1)/step-left : size;
+        int bar=menu.panel==ui::Bar ? (88-menu.offset()+step-1)/step-top : 0;
         int dim=int(menu.reveal*13);
         for(int y=0;y<size;y++) {
-            const auto* row=background+(hand.y+y)*480+hand.x;
+            const auto* row=background+(top+y)*stride+left;
             for(int x=0;x<size;x++) {
                 int i=y*size+x;
-                bool behindBook=menu.gesture==ui::Book && !side && bookMask.covers(hand.x+x,hand.y+y);
+                bool behindBook=menu.gesture==ui::Book && !side && bookMask.covers(left+x,top+y);
                 if(x>=clip || y<bar || behindBook) { color[i]=row[x]; continue; }
                 if(!depth[i]) {
-                    bool edge=x>=4 && x<size-4 && y>=4 && y<size-4 &&
-                        (depth[i-4] || depth[i+4] || depth[i-4*size] || depth[i+4*size] ||
-                         depth[i-3*size-3] || depth[i-3*size+3] || depth[i+3*size-3] || depth[i+3*size+3]);
-                    int bx=x+hand.x-back.x,by=y+hand.y-back.y;
+                    constexpr int radius=4/step, diagonal=3/step;
+                    bool edge=x>=radius && x<size-radius && y>=radius && y<size-radius &&
+                        (depth[i-radius] || depth[i+radius] || depth[i-radius*size] || depth[i+radius*size] ||
+                         depth[i-diagonal*size-diagonal] || depth[i-diagonal*size+diagonal] ||
+                         depth[i+diagonal*size-diagonal] || depth[i+diagonal*size+diagonal]);
+                    int bx=x+left-(back.x+step-1)/step,by=y+top-(back.y+step-1)/step;
                     bool overlap=back.visible && unsigned(bx)<size && unsigned(by)<size;
                     color[i]=edge ? ui::rgb(0x171d37) : (overlap?cache[by*size+bx]:row[x]);
                 } else {
@@ -137,4 +145,5 @@ struct Tile {
         }
     }
 };
+using Tile=HandTile<1>;
 }

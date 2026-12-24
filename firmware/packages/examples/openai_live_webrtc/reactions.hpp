@@ -54,11 +54,24 @@ class Reactions {
             return 1;
         return -1;
     }
+    // Bound interpreter work for long UTF-8 event IDs even when the guest
+    // toolchain implements variable-length memcmp one byte at a time.
+    static bool sameId(const char* stored, Key id) {
+        unsigned pos = 0;
+        while (id.size - pos >= sizeof(uint64_t)) {
+            uint64_t a, b;
+            __builtin_memcpy(&a, stored + pos, sizeof(a));
+            __builtin_memcpy(&b, id.data + pos, sizeof(b));
+            if (a != b)
+                return false;
+            pos += sizeof(a);
+        }
+        return !__builtin_memcmp(stored + pos, id.data + pos, id.size - pos);
+    }
     static Fragment* find(Direction& d, Key id) {
         for (unsigned i = 0; i < 64 && i < d.next; ++i) {
             auto& e = d.entries[i];
-            if (e.fingerprint == id.fingerprint && e.bytes == id.size &&
-                !__builtin_memcmp(e.id, id.data, id.size))
+            if (e.fingerprint == id.fingerprint && e.bytes == id.size && sameId(e.id, id))
                 return &e;
         }
         return nullptr;

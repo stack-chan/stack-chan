@@ -7,6 +7,7 @@
 #include "../target/stackchan_units.hpp"
 #include "../target/stackchan_usb_dock.hpp"
 #include "avatar3d.hpp"
+#include "band_update.hpp"
 #include "cores3_lcd.hpp"
 #include "stackchan/balloon_model.hpp"
 #include "stackchan/board_bus.hpp"
@@ -189,8 +190,7 @@ void renderTask(void* data) {
     bool lastAppBar = false, lastDrawer = false;
     std::array<char, 41> lastTitle{};
 #endif
-    std::array<int32_t, (height + rows - 1) / rows> solidBands;
-    solidBands.fill(-1);
+    std::array<stackchan::BandUpdate, (height + rows - 1) / rows> updates{};
     static expression::DrawerSnapshot menu;
     widgets::Display widgetDisplay;
     widgets::FaceButtonDisplay faceButtonDisplay;
@@ -569,11 +569,12 @@ void renderTask(void* data) {
         } else if (widgetDisplay.active())
             widgetDisplay.reset();
         if (widgetFrame)
-            solidBands.fill(-1);
+            updates.fill({});
         const int endY = widgetFrame ? widgetDisplay.originY() : height;
         for (int y = 0; y < endY; y += rows) {
             const int stripHeight = std::min(rows, endY - y);
-            pixels.fill(frame.secondary);
+            if (!useAvatar || customReady)
+                pixels.fill(frame.secondary);
             expression::Surface surface{pixels.data(), width, stripHeight, width, 0, y};
             expression::Palette palette{frame.primary,frame.secondary};
             if (customReady) frame.avatar->draw(surface);
@@ -648,13 +649,14 @@ void renderTask(void* data) {
             forceTransfer = proofRequested || panelRequested || edgeMode != 2 ||
                             (watchY >= y && watchY < y + stripHeight);
 #endif
-            auto& previous = solidBands[y / rows];
-            const bool solid =
-                !widgetFrame && std::all_of(pixels.begin(), pixels.begin() + width * stripHeight,
-                                            [&](uint16_t pixel) { return pixel == frame.secondary; });
-            if (forceTransfer || !solid || previous != frame.secondary)
+            if (widgetFrame) {
                 transfer.write(surface);
-            previous = solid ? int32_t(frame.secondary) : -1;
+                continue;
+            }
+            const auto area =
+                updates[y / rows].pack(pixels.data(), width, stripHeight, frame.secondary, forceTransfer);
+            if (area.w)
+                transfer.write({pixels.data(), area.w, area.h, area.w, area.x, y + area.y});
         }
         transfer.finish();
         if (widgetFrame)

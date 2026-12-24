@@ -1,5 +1,6 @@
 #include "../main/avatar3d.hpp"
 #include "../examples/avatar3d/main/gestures.hpp"
+#include "../main/band_update.hpp"
 #include "stackchan/drawer_model.hpp"
 #include <algorithm>
 #include <cassert>
@@ -115,9 +116,23 @@ int main(int argc, char** argv) {
     input.revision = menu.avatarRevision;
     FILE* movie = moviePath ? fopen(moviePath, "wb") : nullptr;
     assert(argc == 1 || movie);
+    BandUpdate updates[8]{};
+    auto lcd = pixels, packed = pixels;
+    long sent = 0, baseline = 0;
     for (int tick = 0; tick < (ui::Reset - ui::Frown) * 60; tick++) {
         input.now = 800 + tick * 40;
         render();
+        packed = pixels;
+        for (int row = 0; row < 240; row += 30) {
+            auto* src = packed.data() + 320 * row;
+            const auto area = updates[row / 30].pack(src, 320, 30, 0, false);
+            sent += area.w * area.h;
+            if (area.w)
+                baseline += 320 * 30;
+            for (int y = 0; y < area.h; ++y)
+                std::copy_n(src + area.w * y, area.w, lcd.data() + 320 * (row + area.y + y) + area.x);
+        }
+        assert(lcd == pixels);
         if (tick % 60 == 30) {
             const auto& actual = pixels;
             renderer.draw({reference.data(), 320, 240, 320});
@@ -126,6 +141,7 @@ int main(int argc, char** argv) {
         if (movie && tick >= (ui::Mic - ui::Frown) * 60)
             assert(fwrite(pixels.data(), 2, pixels.size(), movie) == pixels.size());
     }
+    printf("LCD pixels %ld versus %ld band pixels\n", sent, baseline);
     if (movie)
         fclose(movie);
     printf("Scene storage %zu bytes\n", renderer.storage());

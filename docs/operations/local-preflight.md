@@ -13,13 +13,26 @@ The hook validates the checked-out commit against the remote OID supplied by Git
 Commit or stash work first. Pushing a different checked-out commit is rejected;
 use its own clean worktree. New branches and unavailable remote OIDs use the
 full suite, as do shared firmware/API changes and unclassified paths. Existing
-branches use their actual remote-to-local tree diff, including deletions.
+branches use their actual remote-to-local tree diff, including deletions. When
+an existing same-repository GitHub PR has merged its verified current target,
+preflight may instead include both the old PR’s changes and the updated PR’s
+changes, excluding only changes already on the target. It verifies the open PR’s
+head with the push’s old OID and the target’s advertised OID, and checks that
+both are ancestors of the local head. The current target must also contain the
+PR’s recorded base SHA (which GitHub may lag). If GitHub CLI or any evidence is unavailable, it uses the original remote-to-local
+diff. No target branch is guessed; forks, new branches and unverifiable ancestry
+retain the previous conservative behavior.
 Branch deletions and tag pushes do not run this hook. GitHub CI remains required.
 
 - Web source: web types, tests, editor artifact verification and build.
 - Web tooling: also WASM build and visual browser checks.
 - Standalone example MOD: firmware checks, XS tests, package tests, targeted MOD
   build, gallery generation and web verification.
+- Standalone hardware test CLI and its tests/docs (when the CLI and its test
+  are present): pinned Biome, fast Node checks, the hardware-test and installer
+  mock tests, and CLI help. The only `firmware/package.json` exception is adding
+  the exact `test:hardware` script and registering its test without other
+  changes; dependency changes select full checks.
 - Shared firmware, API, workflow or unknown changes: the full suite, including
   both Linux smokes, native AVDS, WASM and all six release targets.
 

@@ -2,6 +2,7 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { isDeepStrictEqual } from 'node:util'
 
 const root = fileURLToPath(new URL('../../', import.meta.url))
 const firmware = join(root, 'firmware')
@@ -21,6 +22,10 @@ const web = (script) => ['npm', '--prefix', '../web', 'run', script]
 const checks = {
   biome: [['npx', 'biome', 'ci', '.', '--error-on-warnings']],
   fast: [npm('test'), npm('check:legacy-names'), npm('check:architecture')],
+  hardwareTest: [
+    ['node', '--test', 'scripts/hardware-test.test.mjs', '../web/editor/esptool-installer.test.mjs'],
+    npm('test:hardware', '--', '--help'),
+  ],
   native: [npm('test:avatar-dsl:native'), npm('test:avatar-dsl:damage')],
   manifest: [npm('check:manifest')],
   xs: [npm('test:moddable')],
@@ -46,7 +51,7 @@ const sdkChecks = new Set([
   'gallery',
   'mod',
 ])
-const fullChecks = Object.keys(checks)
+const fullChecks = Object.keys(checks).filter((name) => name !== 'hardwareTest')
 
 export function parsePushUpdates(input) {
   return input
@@ -65,7 +70,17 @@ export function parsePushUpdates(input) {
 
 // Only known non-code paths are excluded. API, shared code, toolchain, workflow,
 // unknown paths and missing diff bases conservatively select the full suite.
-export function planChecks(paths, { full = false, hasManifest = () => false } = {}) {
+const hardwareTestPaths = new Set([
+  'firmware/scripts/hardware-test.mjs',
+  'firmware/scripts/hardware-test.test.mjs',
+  'firmware/docs/host/hardware-test.md',
+  'firmware/docs/host/hardware-test_ja.md',
+])
+
+export function planChecks(
+  paths,
+  { full = false, hasManifest = () => false, hardwarePackageOnly = false, hasHardwareTest = false } = {},
+) {
   const selected = new Set()
   const mods = new Set()
   const add = (...names) => {
@@ -80,6 +95,16 @@ export function planChecks(paths, { full = false, hasManifest = () => false } = 
       /^(?:case|schematics)\//.test(path) ||
       (/^docs\/.*\.md$/.test(path) && !/^docs\/(?:specs\/|operations\/visual-programming-)/.test(path))
     ) {
+      continue
+    }
+    if (
+      hasHardwareTest &&
+      (hardwareTestPaths.has(path) ||
+        (hardwarePackageOnly && path === 'firmware/package.json') ||
+        ((path === 'firmware/docs/README.md' || path === 'firmware/docs/README_ja.md') &&
+          paths.some((changed) => hardwareTestPaths.has(changed))))
+    ) {
+      add('biome', 'fast', 'hardwareTest')
       continue
     }
     if (path.startsWith('web/')) {
@@ -100,6 +125,7 @@ export function planChecks(paths, { full = false, hasManifest = () => false } = 
   const order = [
     'biome',
     'fast',
+    'hardwareTest',
     'native',
     'manifest',
     'xs',
@@ -126,27 +152,134 @@ export function planChecks(paths, { full = false, hasManifest = () => false } = 
 }
 
 function git(...args) {
-  return execFileSync('git', args, { cwd: root, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 })
+  return execFileSync('git', args, {
+    cwd: root,
+    encoding: 'utf8',
+    maxBuffer: 32 * 1024 * 1024,
+    ...(args[0] === 'ls-remote' ? { timeout: 10000, stdio: ['ignore', 'pipe', 'ignore'] } : {}),
+  })
 }
 
-export function pushPaths(updates, runGit = git) {
+export function isHardwarePackageAddition(before, after) {
+  try {
+    const previous = JSON.parse(before)
+    const next = JSON.parse(after)
+    if (
+      Object.hasOwn(previous.scripts, 'test:hardware') ||
+      next.scripts['test:hardware'] !== 'node scripts/hardware-test.mjs' ||
+      typeof previous.scripts['test:unit'] !== 'string' ||
+      typeof next.scripts['test:unit'] !== 'string'
+    ) {
+      return false
+    }
+    const token = ' scripts/hardware-test.test.mjs'
+    if (previous.scripts['test:unit'].includes(token) || !next.scripts['test:unit'].includes(`${token} `)) {
+      return false
+    }
+    delete next.scripts['test:hardware']
+    next.scripts['test:unit'] = next.scripts['test:unit'].replace(`${token} `, ' ')
+    return isDeepStrictEqual(previous, next)
+  } catch {
+    return false
+  }
+}
+
+function githubRepository(remoteUrl) {
+  return /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+?)(?:\.git)?$/.exec(
+    remoteUrl ?? '',
+  )?.[1]
+}
+
+function githubPullRequests(repo, branch) {
+  const owner = repo.split('/')[0]
+  const query = `repos/${repo}/pulls?state=open&head=${encodeURIComponent(`${owner}:${branch}`)}&per_page=2`
+  return JSON.parse(
+    execFileSync('gh', ['api', '--hostname', 'github.com', query], {
+      encoding: 'utf8',
+      timeout: 10000,
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }),
+  )
+}
+
+export function verifiedPrScope(update, remoteUrl, runGit = git, getPullRequests = githubPullRequests) {
+  const repo = githubRepository(remoteUrl)
+  const branch = update.remoteRef?.slice('refs/heads/'.length)
+  if (!repo || !branch || !update.remoteRef.startsWith('refs/heads/') || zero.test(update.remote)) return null
+  try {
+    if (!runGit('rev-list', '--merges', `${update.remote}..${update.local}`).trim()) return null
+    const prs = getPullRequests(repo, branch)
+    if (!Array.isArray(prs) || prs.length !== 1) return null
+    const [pr] = prs
+    const sameRepo = (name) => typeof name === 'string' && name.toLowerCase() === repo.toLowerCase()
+    if (
+      pr.state !== 'open' ||
+      !sameRepo(pr.head?.repo?.full_name) ||
+      !sameRepo(pr.base?.repo?.full_name) ||
+      pr.head.ref !== branch ||
+      pr.head.sha !== update.remote ||
+      !oid.test(pr.base.sha ?? '') ||
+      !pr.base.ref ||
+      pr.base.ref === branch
+    ) {
+      return null
+    }
+    const target = `refs/heads/${pr.base.ref}`
+    runGit('check-ref-format', target)
+    const advertised = runGit('ls-remote', '--exit-code', remoteUrl, target).trim()
+    const [targetSha, advertisedRef] = advertised.split('\t')
+    if (!oid.test(targetSha ?? '') || advertisedRef !== target) return null
+    // GitHub's PR base SHA may lag the target ref. Require target history to contain it.
+    runGit('merge-base', '--is-ancestor', pr.base.sha, targetSha)
+    runGit('merge-base', '--is-ancestor', update.remote, update.local)
+    runGit('merge-base', '--is-ancestor', targetSha, update.local)
+    const oldBase = runGit('merge-base', update.remote, targetSha).trim()
+    if (!oid.test(oldBase) || oldBase === targetSha) return null
+    return [
+      [oldBase, update.remote],
+      [targetSha, update.local],
+    ]
+  } catch {
+    return null
+  }
+}
+
+export function pushPaths(updates, runGit = git, { resolvePrScope } = {}) {
   const paths = new Set()
   let full = false
-  for (const { local, remote } of updates) {
+  let hardwarePackageOnly = true
+  for (const update of updates) {
+    const { local, remote } = update
     if (local === remote) continue
     if (zero.test(remote)) {
       full = true
       continue
     }
     try {
-      const diff = runGit('diff', '--no-renames', '--name-only', '-z', remote, local, '--')
-      for (const path of diff.split('\0').filter(Boolean)) paths.add(path)
+      // Include old PR changes too: a reversion relative to the base still needs verification.
+      const comparisons = resolvePrScope?.(update) ?? [[remote, local]]
+      for (const [before, after] of comparisons) {
+        const diff = runGit('diff', '--no-renames', '--name-only', '-z', before, after, '--')
+        for (const path of diff.split('\0').filter(Boolean)) {
+          paths.add(path)
+          if (path === 'firmware/package.json') {
+            hardwarePackageOnly &&= isHardwarePackageAddition(
+              runGit('show', `${before}:${path}`),
+              runGit('show', `${after}:${path}`),
+            )
+          }
+        }
+      }
     } catch {
       // The remote may advertise an object absent from a shallow/local clone.
       full = true
     }
   }
-  return { paths: [...paths], full }
+  return {
+    paths: [...paths],
+    full,
+    ...(paths.has('firmware/package.json') && hardwarePackageOnly && !full ? { hardwarePackageOnly: true } : {}),
+  }
 }
 
 function ensureCleanHead(updates) {
@@ -192,6 +325,8 @@ function main() {
   const args = process.argv.slice(2)
   const dryRun = args.includes('--dry-run')
   const mode = args.filter((arg) => arg !== '--dry-run')
+  const remoteUrl = mode[0] === '--hook' && mode.length === 3 ? mode.pop() : undefined
+  if (remoteUrl !== undefined) mode.pop()
   if (mode[0] === '--check' && mode.length === 2 && Object.hasOwn(checks, mode[1])) {
     const names = mode[1] === 'gallery' ? ['editor', 'wasm', 'web', 'gallery'] : [mode[1]]
     runPlan(
@@ -208,12 +343,22 @@ function main() {
     const updates = parsePushUpdates(readFileSync(0, 'utf8'))
     if (updates.length === 0) return
     ensureCleanHead(updates)
-    selection = pushPaths(updates)
+    selection = pushPaths(updates, git, {
+      resolvePrScope: (update) => {
+        const scope = verifiedPrScope(update, remoteUrl)
+        if (scope) console.log(`[preflight] Verified PR target ${scope[1][0]} (including old PR changes)`)
+        return scope
+      },
+    })
   } else {
     ensureCleanHead([])
   }
   const plan = planChecks(selection.paths, {
     full: selection.full,
+    hardwarePackageOnly: selection.hardwarePackageOnly,
+    hasHardwareTest: ['hardware-test.mjs', 'hardware-test.test.mjs'].every((name) =>
+      existsSync(join(firmware, 'scripts', name)),
+    ),
     hasManifest: (mod) => existsSync(join(firmware, 'mods', 'examples', mod, 'manifest.json')),
   })
   runPlan(plan, { dryRun, local: true })

@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { test } from 'node:test'
-import { parsePushUpdates, planChecks, pushPaths } from '../preflight.mjs'
+import { isHardwarePackageAddition, parsePushUpdates, planChecks, pushPaths, verifiedPrScope } from '../preflight.mjs'
 
 const names = (paths, options) => planChecks(paths, options).map(({ name }) => name)
 const local = 'a'.repeat(40)
@@ -89,4 +93,172 @@ test('gallery staging follows fresh editor tools, WASM and web build in full and
       previous = index
     }
   }
+})
+
+const hardwarePaths = [
+  'firmware/scripts/hardware-test.mjs',
+  'firmware/scripts/hardware-test.test.mjs',
+  'firmware/docs/host/hardware-test.md',
+  'firmware/docs/README.md',
+  'firmware/package.json',
+]
+const hardwareOptions = { hasHardwareTest: true, hardwarePackageOnly: true }
+const originalPackage = {
+  name: 'firmware',
+  scripts: { 'test:unit': 'node --test test.mjs other.mjs', 'test:build': 'build' },
+  dependencies: { some: '1.0.0' },
+}
+const hardwarePackage = {
+  ...originalPackage,
+  scripts: {
+    ...originalPackage.scripts,
+    'test:unit': 'node --test test.mjs scripts/hardware-test.test.mjs other.mjs',
+    'test:hardware': 'node scripts/hardware-test.mjs',
+  },
+}
+const encode = (value) => JSON.stringify(value)
+
+test('standalone hardware test CLI addition runs fast and targeted regression checks without SDK', () => {
+  assert.deepEqual(names(hardwarePaths, hardwareOptions), ['biome', 'fast', 'hardwareTest'])
+  assert.deepEqual(planChecks(hardwarePaths, hardwareOptions).find(({ name }) => name === 'hardwareTest').commands, [
+    ['node', '--test', 'scripts/hardware-test.test.mjs', '../web/editor/esptool-installer.test.mjs'],
+    ['npm', 'run', 'test:hardware', '--', '--help'],
+  ])
+  for (const options of [{}, { hasHardwareTest: true }]) assert.ok(names(hardwarePaths, options).includes('release'))
+  for (const path of ['firmware/host/app/runtime-context.ts', 'firmware/package-lock.json', 'unknown/path']) {
+    assert.ok(names([...hardwarePaths, path], hardwareOptions).includes('release'))
+  }
+  assert.ok(names(hardwarePaths, { ...hardwareOptions, full: true }).includes('release'))
+})
+
+test('package exception allows only the exact standalone hardware script and unit-test registration', () => {
+  assert.equal(isHardwarePackageAddition(encode(originalPackage), encode(hardwarePackage)), true)
+  const variants = [
+    { ...hardwarePackage, dependencies: { some: '2.0.0' } },
+    { ...hardwarePackage, scripts: { ...hardwarePackage.scripts, 'test:build': 'changed' } },
+    { ...hardwarePackage, scripts: { ...hardwarePackage.scripts, 'test:hardware': 'other' } },
+    { ...hardwarePackage, scripts: { ...hardwarePackage.scripts, 'test:unit': originalPackage.scripts['test:unit'] } },
+    {
+      ...hardwarePackage,
+      scripts: { ...hardwarePackage.scripts, 'test:unit': 'node --test scripts/hardware-test.test.mjs other.mjs' },
+    },
+  ]
+  for (const changed of variants)
+    assert.equal(isHardwarePackageAddition(encode(originalPackage), encode(changed)), false)
+  assert.equal(isHardwarePackageAddition('bad json', encode(hardwarePackage)), false)
+})
+
+test('verified PR target excludes target-parent changes but retains old PR changes including reverts', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'preflight-verified-scope-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const run = (...args) =>
+    execFileSync('git', args, { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
+  const set = (file, body) => {
+    mkdirSync(join(dir, file, '..'), { recursive: true })
+    writeFileSync(join(dir, file), body)
+  }
+  const commit = (message) => {
+    run('add', '.')
+    run('commit', '-qm', message)
+    return run('rev-parse', 'HEAD').trim()
+  }
+  run('init', '-q', '-b', 'develop')
+  run('config', 'user.name', 'Preflight Test')
+  run('config', 'user.email', 'preflight@example.invalid')
+  run('config', 'commit.gpgsign', 'false')
+  // Isolate fixture commits from local hooks.
+  run('config', 'core.hooksPath', join(dir, 'no-hooks'))
+  set('firmware/package.json', encode(originalPackage))
+  set('firmware/host/target-only.ts', 'base')
+  set('firmware/host/reverted.ts', 'base')
+  const base = commit('base')
+  run('checkout', '-qb', 'topic')
+  set('firmware/package.json', encode(hardwarePackage))
+  set('firmware/scripts/hardware-test.mjs', 'export {}')
+  set('firmware/scripts/hardware-test.test.mjs', 'export {}')
+  set('firmware/host/reverted.ts', 'old PR change')
+  const oldHead = commit('old PR')
+  run('checkout', '-q', 'develop')
+  set('firmware/host/target-only.ts', 'merged develop')
+  const target = commit('target advanced')
+  run('checkout', '-q', 'topic')
+  run('merge', '--no-edit', 'develop')
+  set('firmware/host/reverted.ts', 'base')
+  const head = commit('revert old PR path')
+  const update = { local: head, remote: oldHead, remoteRef: 'refs/heads/topic' }
+  const url = 'https://github.com/stack-chan/stack-chan.git'
+  const candidate = {
+    state: 'open',
+    head: { sha: oldHead, ref: 'topic', repo: { full_name: 'stack-chan/stack-chan' } },
+    base: { sha: target, ref: 'develop', repo: { full_name: 'stack-chan/stack-chan' } },
+  }
+  const remoteRun = (...args) => {
+    if (args[0] === 'ls-remote') {
+      assert.deepEqual(args, ['ls-remote', '--exit-code', url, 'refs/heads/develop'])
+      return `${target}\trefs/heads/develop\n`
+    }
+    return run(...args)
+  }
+  const resolve = (ref) =>
+    verifiedPrScope(ref, url, remoteRun, (repo, branch) => {
+      assert.equal(repo, 'stack-chan/stack-chan')
+      assert.equal(branch, 'topic')
+      return [candidate]
+    })
+  assert.deepEqual(
+    verifiedPrScope(update, url, remoteRun, () => [
+      {
+        ...candidate,
+        base: { ...candidate.base, sha: base },
+      },
+    ]),
+    [
+      [base, oldHead],
+      [target, head],
+    ],
+  )
+  assert.deepEqual(resolve(update), [
+    [base, oldHead],
+    [target, head],
+  ])
+  const scoped = pushPaths([update], remoteRun, { resolvePrScope: resolve })
+  assert.ok(!scoped.paths.includes('firmware/host/target-only.ts'))
+  assert.ok(scoped.paths.includes('firmware/host/reverted.ts'))
+  assert.equal(scoped.hardwarePackageOnly, true)
+  assert.ok(names(scoped.paths, { ...hardwareOptions, ...scoped }).includes('release'))
+  const original = pushPaths([update], remoteRun)
+  assert.ok(original.paths.includes('firmware/host/target-only.ts'))
+
+  const rejected = [
+    [],
+    [candidate, candidate],
+    [{ ...candidate, state: 'closed' }],
+    [{ ...candidate, head: { ...candidate.head, sha: target } }],
+    [{ ...candidate, head: { ...candidate.head, repo: { full_name: 'other/repo' } } }],
+    [{ ...candidate, base: { ...candidate.base, repo: { full_name: 'other/repo' } } }],
+    [{ ...candidate, base: { ...candidate.base, sha: oldHead } }],
+  ]
+  for (const prs of rejected)
+    assert.equal(
+      verifiedPrScope(update, url, remoteRun, () => prs),
+      null,
+    )
+  assert.equal(
+    verifiedPrScope(update, 'https://example.invalid/stack-chan/stack-chan', remoteRun, () => [candidate]),
+    null,
+  )
+  assert.equal(
+    verifiedPrScope(
+      update,
+      url,
+      (...args) => (args[0] === 'ls-remote' ? `${base}\trefs/heads/develop` : run(...args)),
+      () => [candidate],
+    ),
+    null,
+  )
+  assert.equal(
+    verifiedPrScope({ ...update, local: target }, url, remoteRun, () => [candidate]),
+    null,
+  )
+  assert.deepEqual(pushPaths([update], remoteRun, { resolvePrScope: () => null }), original)
 })

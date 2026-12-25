@@ -189,7 +189,7 @@ test('wakeword UI builds keep the CoreS3 defaults and realtime settings through 
     const profile = JSON.parse(readFileSync(path.join(firmwareDirectory, 'host/app', profileName), 'utf8'))
     const profilePath = path.join(fixture.firmware, 'host/app', profileName)
     const wrapperPath = path.join(fixture.firmware, 'host/app/manifest_wrapped_profile.json')
-    const customKey = 'CONFIG_ESPTOOLPY_FLASHMODE_DIO'
+    const customKey = 'CONFIG_SPIRAM_IGNORE_NOTFOUND'
     const realtimeConfig = {
       CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL: '1024',
       CONFIG_SPIRAM_MALLOC_RESERVE_INTERNAL: '98304',
@@ -700,7 +700,7 @@ writeFileSync(process.env.STACKCHAN_TEST_COMMAND_LOG, JSON.stringify({
     }
     const standard = run(fixture.normalManifest)
     assert.match(standard.sdkconfig, /^CONFIG_SPIRAM_SPEED_40M=y$/m)
-    assert.match(standard.sdkconfig, /^CONFIG_ESPTOOLPY_FLASHMODE_DIO=y$/m)
+    assert.match(standard.sdkconfig, /^CONFIG_ESPTOOLPY_FLASHMODE_QIO=y$/m)
     const optional = run(manifest)
     assert.doesNotMatch(optional.sdkconfig, /^CONFIG_(SPIRAM_SPEED_(?:40M|80M)|ESPTOOLPY_FLASHMODE_(?:DIO|QIO))=/m)
     assert.equal(

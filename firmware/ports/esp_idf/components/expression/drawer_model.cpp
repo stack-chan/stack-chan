@@ -1089,9 +1089,10 @@ void DrawerModel::moved(int x,int y) {
         state_.pressedBarButton = FaceBarButton::none;
         state_.pressed = state_.listPressed = -1;
     }
-    if (std::abs(y-downY_) < 8) return;
-    if (downTarget_ == Target::drawer && state_.opened && downX_ >= state_.drawerEdge)
+    if (downTarget_ == Target::drawer && state_.opened && downX_ >= state_.drawerEdge && dragged_)
         state_.scroll = std::clamp(scrollStart_ + downY_ - y, 0, maxDrawerScroll(state_));
+    if (std::abs(y - downY_) < 8)
+        return;
     if (downTarget_ == Target::launcher && downY_ >= 52 && downY_ < height - 8 &&
         std::abs(y - downY_) > tolerance && state_.screen == ScreenKind::launcher)
         state_.listScroll = std::clamp(scrollStart_+downY_-y,0,std::max(0,int(state_.appCount)*rowHeight-180));
@@ -1099,6 +1100,17 @@ void DrawerModel::moved(int x,int y) {
 void DrawerModel::touchMove(int x,int y) {
     std::lock_guard guard(lock_);
     moved(x,y);
+}
+bool DrawerModel::moveOpenDrawer(int x, int y, DrawerSnapshot& shown) {
+    std::lock_guard guard(lock_);
+    if (!touching_ || downTarget_ != Target::drawer || !state_.opened || state_.drawerEdge != drawerOpenX ||
+        downX_ < drawerOpenX || !shown.opened || shown.drawerEdge != drawerOpenX ||
+        shown.screen != ScreenKind::face || state_.screen != ScreenKind::face ||
+        shown.drawerPage != state_.drawerPage || shown.count != state_.count)
+        return false;
+    moved(x, y);
+    shown = state_;
+    return true;
 }
 void DrawerModel::activateDrawerRow(unsigned row, DrawerHit& hit) {
     if (state_.drawerPage == avatarPageAfterModSlots) {

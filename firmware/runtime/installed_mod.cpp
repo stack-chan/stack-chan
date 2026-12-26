@@ -74,7 +74,8 @@ void hostLog(const ModPlatform& target, LogLevel level, const char* tag, const c
 }
 
 #if CONFIG_STACKCHAN_TRACE_PLAYBACK_RENDER
-int64_t readUs{}, writeUs{}, transferStartUs{};
+int64_t readUs{}, writeUs{}, transferStartUs{}, koeStartUs{}, koeReadUs{};
+uint32_t koeReads{}, koeSamples{};
 int64_t nowUs() {
     return std::chrono::duration_cast<std::chrono::microseconds>(
                std::chrono::steady_clock::now().time_since_epoch())
@@ -809,13 +810,25 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
     case SC_INPUT_TEST_COUNTS:
         return ctx_.inputDevices ? ctx_.inputDevices->call(op, data, size) : SC_UNAVAILABLE;
     case SC_KOE_READ24:
-        return koe_.read24(data, size);
+    case SC_KOE_READ: {
+#if CONFIG_STACKCHAN_TRACE_PLAYBACK_RENDER
+        MeasureCall measure{koeReadUs};
+#endif
+        const auto result = op == SC_KOE_READ24 ? koe_.read24(data, size) : koe_.read(data, size);
+#if CONFIG_STACKCHAN_TRACE_PLAYBACK_RENDER
+        ++koeReads;
+        if (result > 0)
+            koeSamples += unsigned(result);
+#endif
+        return result;
+    }
     case SC_KOE_TEXT:
-        return koe_.start(data, size, true);
-    case SC_KOE_START:
-        return koe_.start(data, size);
-    case SC_KOE_READ:
-        return koe_.read(data, size);
+    case SC_KOE_START: {
+#if CONFIG_STACKCHAN_TRACE_PLAYBACK_RENDER
+        MeasureCall measure{koeStartUs};
+#endif
+        return koe_.start(data, size, op == SC_KOE_TEXT);
+    }
     case SC_KOE_CLOSE:
         if (size)
             return SC_INVALID;
@@ -1134,7 +1147,8 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
         auto code = audioChannels_.acquireRaw({budget.milliseconds, budget.bytes});
 #if CONFIG_STACKCHAN_TRACE_PLAYBACK_RENDER
         if (code == SC_OK) {
-            readUs = writeUs = 0;
+            readUs = writeUs = koeStartUs = koeReadUs = 0;
+            koeReads = koeSamples = 0;
             transferStartUs = nowUs();
         }
 #endif
@@ -1182,11 +1196,12 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
         const auto measured = audio.playbackStats();
         hostLog(platform_, LogLevel::info, "voice-render",
                 "lease_us=%lld read_us=%lld write_us=%lld drain_us=%lld submitted=%u output=%u peak=%u "
-                "underruns=%u",
+                "underruns=%u koe_start_us=%lld koe_read_us=%lld koe_reads=%u koe_samples=%u",
                 static_cast<long long>(nowUs() - transferStartUs), static_cast<long long>(readUs),
                 static_cast<long long>(writeUs), static_cast<long long>(nowUs() - drainStart),
                 unsigned(measured.submittedFrames), unsigned(measured.outputFrames),
-                unsigned(measured.peakLevelQ15), unsigned(measured.underruns));
+                unsigned(measured.peakLevelQ15), unsigned(measured.underruns),
+                static_cast<long long>(koeStartUs), static_cast<long long>(koeReadUs), koeReads, koeSamples);
 #endif
         return result;
     }

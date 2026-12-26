@@ -252,6 +252,14 @@ int main(int argc, char** argv) {
         assert(workers == 3);
         return 0;
     }
+    if (argc == 3 && std::strcmp(argv[1], "--startup-frame") == 0) {
+        select(argv[2]);
+        assert(mod.start() == mod_loader::Installed::loaded);
+        extern void startupFrameContract(expression::DrawerModel&);
+        startupFrameContract(drawer);
+        mod.close();
+        return 0;
+    }
     if (argc == 3 && std::strcmp(argv[1], "--scene-pose") == 0) {
         ModPlatform platform{};
         platform.log = [](int, const char* tag, const char* msg) {

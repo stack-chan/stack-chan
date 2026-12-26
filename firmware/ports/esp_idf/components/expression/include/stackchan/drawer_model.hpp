@@ -174,6 +174,8 @@ class DrawerModel {
     void snapshot(DrawerSnapshot& out) const;
     DrawerHit touchBegin(int x, int y);
     void touchMove(int x, int y);
+    // Update a drag already captured by a fully open drawer between face frames.
+    bool moveOpenDrawer(int x, int y, DrawerSnapshot& shown);
     DrawerHit touchEnd(int x, int y);
 };
 void drawDrawerBase(Surface, const DrawerSnapshot&);

@@ -158,6 +158,8 @@ void inputTask(void* data) {
 }
 
 void renderTask(void* data) {
+    // Both the first MOD screen and the recovery message are ready after start().
+    ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
     auto& board = *static_cast<board::Board*>(data);
     board::TouchFrame touch;
     int batteryPercent = -1;
@@ -168,11 +170,20 @@ void renderTask(void* data) {
     int lastX = 0, lastY = 0;
     avatar3d::Renderer avatar;
     bool faceTouch = false;
+    bool intermediate = false;
+    auto pace = [&](unsigned milliseconds) {
+        if (!xTaskDelayUntil(&wake, pdMS_TO_TICKS(milliseconds))) {
+            vTaskDelay(1);
+            wake = xTaskGetTickCount();
+        }
+    };
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
     std::time_t testUtc = 0;
     bool testPressed = false, releaseTap = false;
     unsigned bench = 0, revision = 0, count = 0, drawUs = 0, totalUs = 0, slow = 0, mouths = 0, rendered = 0;
     uint32_t since = 0, idle = 0;
+    unsigned scrollTrace = 0;
+    uint32_t scrollStart = 0, scrollFrames = 0, scrollUpdates = 0;
     bool deferTap = false;
     InputEvent deferredTap{};
     int testX = 0, testY = 0;
@@ -246,6 +257,9 @@ void renderTask(void* data) {
             drawer.setStatus(local.hour, local.minute, batteryPercent);
             nextClockMs = nowMs + 1000;
         }
+#if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
+        const auto captureUs = esp_timer_get_time();
+#endif
         {
             std::lock_guard lock(board::i2cBus());
             board::readTouch(touch);
@@ -258,6 +272,18 @@ void renderTask(void* data) {
             y = points[0].y;
         }
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
+        const auto sampleUs = esp_timer_get_time();
+        const auto previousScroll = menu.scroll;
+        auto traceScroll = [&](int64_t applied, int64_t lcdUs, bool full) {
+            if (!scrollTrace || !menu.opened || previousScroll == menu.scroll)
+                return;
+            const auto complete = esp_timer_get_time();
+            ++scrollUpdates;
+            ESP_LOGI("ui-scroll", "t_us=%u read_us=%u apply_us=%u render_us=%u lcd_us=%u full=%u scroll=%d",
+                     unsigned(uint32_t(complete) - scrollStart), unsigned(sampleUs - captureUs),
+                     unsigned(applied - sampleUs), unsigned(complete - applied - lcdUs), unsigned(lcdUs),
+                     unsigned(full), menu.scroll);
+        };
         bool proofRequested = false, refreshEdge = false;
         bool panelRequested = false;
         unsigned panelPixels = 0;
@@ -268,7 +294,16 @@ void renderTask(void* data) {
             if (releaseTap) {
                 testPressed = releaseTap = false;
             } else if (xQueueReceive(testCoordinates, &command, 0) == pdTRUE) {
-                if (command.phase == TouchCommand::bench) {
+                if (command.phase == TouchCommand::scrollTrace) {
+                    if (scrollTrace)
+                        ESP_LOGI("ui-scroll", "mode=%u updates=%u span_us=%u frames=%u", scrollTrace,
+                                 unsigned(scrollUpdates), unsigned(uint32_t(sampleUs) - scrollStart),
+                                 unsigned(scrollFrames));
+                    scrollTrace = command.x;
+                    scrollUpdates = scrollFrames = 0;
+                    scrollStart = uint32_t(sampleUs);
+                    ESP_LOGI("ui-scroll", "enabled=%u", scrollTrace);
+                } else if (command.phase == TouchCommand::bench) {
                     bench = command.x;
                     ++revision;
                     since = 0;
@@ -368,6 +403,48 @@ void renderTask(void* data) {
             waitForRelease = false;
         if (waitForRelease)
             down = false;
+        // At most one intermediate pointer sample per face frame. Release,
+        // page changes and full-frame probes always use the normal path.
+        const int oldScroll = menu.scroll, oldPressed = menu.pressed;
+        bool tryDrawer = intermediate && down && pressed;
+        intermediate = false;
+#if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
+        tryDrawer &= scrollTrace != 2 && !proofRequested && !panelRequested && edgeMode == 2 && watchY < 0;
+#endif
+        if (tryDrawer && drawer.moveOpenDrawer(x, y, menu) &&
+            (oldScroll != menu.scroll || oldPressed != menu.pressed)) {
+            lastX = x;
+            lastY = y;
+#if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
+            const auto applied = esp_timer_get_time();
+            int64_t lcdUs = 0;
+#endif
+            constexpr int left = expression::drawerOpenX, panelWidth = width - left;
+            constexpr int panelRows = width * rows / panelWidth;
+            lcd::Frame partial;
+            for (int top = 0; top < height; top += panelRows) {
+                expression::Surface band{pixels.data(), panelWidth, std::min(panelRows, height - top),
+                                         panelWidth,    left,       top};
+                expression::drawDrawerOverlay(band, menu);
+#if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
+                const auto begin = esp_timer_get_time();
+#endif
+                partial.write(band);
+#if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
+                lcdUs += esp_timer_get_time() - begin;
+#endif
+            }
+#if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
+            const auto finish = esp_timer_get_time();
+#endif
+            partial.finish();
+#if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
+            lcdUs += esp_timer_get_time() - finish;
+            traceScroll(applied, lcdUs, false);
+#endif
+            pace(20);
+            continue;
+        }
         uint16_t keyConfirm = 0;
         if (down) {
             lastX = x;
@@ -452,6 +529,9 @@ void renderTask(void* data) {
             deferTap = false;
 #endif
         pressed = down;
+#if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
+        const auto applied = esp_timer_get_time();
+#endif
         auto frame = scene.snapshot();
         drawer.snapshot(menu);
         faceButtonDisplay.update(menu);
@@ -533,6 +613,18 @@ void renderTask(void* data) {
         const auto drawEnd = esp_timer_get_time();
 #endif
         lcd::Frame transfer;
+#if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
+        int64_t lcdUs = 0;
+#endif
+        auto writeBand = [&](expression::Surface band) {
+#if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
+            const auto begin = esp_timer_get_time();
+#endif
+            transfer.write(band);
+#if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
+            lcdUs += esp_timer_get_time() - begin;
+#endif
+        };
         auto composeDrawer = [&](expression::Surface band) { expression::drawDrawerOverlay(band, menu); };
         bool widgetFrame = false;
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
@@ -562,7 +654,7 @@ void renderTask(void* data) {
                     watchY < band.originY + band.height)
                     watchedPixel = band.pixels[(watchY - band.originY) * band.stride + watchX - band.originX];
 #endif
-                transfer.write(band);
+                writeBand(band);
             };
             widgetFrame =
                 widgetDisplay.draw(drawer, menu, pixels.data(), sizeof(pixels), force, flushWidgets);
@@ -576,25 +668,30 @@ void renderTask(void* data) {
             if (!useAvatar || customReady)
                 pixels.fill(frame.secondary);
             expression::Surface surface{pixels.data(), width, stripHeight, width, 0, y};
+            auto faceBand = surface;
+            if (!customReady && menu.screen == expression::ScreenKind::face && menu.opened &&
+                menu.drawerEdge == expression::drawerOpenX)
+                faceBand.width = expression::drawerOpenX;
             expression::Palette palette{frame.primary,frame.secondary};
             if (customReady) frame.avatar->draw(surface);
             else if (useAvatar)
-                avatar.draw(surface);
-            else expression::drawFaceDesign(surface, frame.design, frame.emotion, frame.leftEye * eyelid, frame.rightEye * eyelid,
-                                 mouth, palette, motion);
+                avatar.draw(faceBand);
+            else
+                expression::drawFaceDesign(faceBand, frame.design, frame.emotion, frame.leftEye * eyelid,
+                                           frame.rightEye * eyelid, mouth, palette, motion);
             if (!useAvatar || reaction < 0)
-                expression::drawHandAnimation(surface, frame.hand.key(), ms - frame.hand.startMs, palette);
+                expression::drawHandAnimation(faceBand, frame.hand.key(), ms - frame.hand.startMs, palette);
             if (!useAvatar)
-                expression::drawHandPose(surface, frame.trackedHands, palette);
+                expression::drawHandPose(faceBand, frame.trackedHands, palette);
             if (!useAvatar || reaction < 0)
-                expression::drawHandProp(surface, frame.prop.key(), ms - frame.prop.startMs, palette);
+                expression::drawHandProp(faceBand, frame.prop.key(), ms - frame.prop.startMs, palette);
             if (!useAvatar || effect < 0)
-                expression::drawEmoticon(surface, frame.effect.key(), ms - frame.effect.startMs,
+                expression::drawEmoticon(faceBand, frame.effect.key(), ms - frame.effect.startMs,
                                          frame.primary, frame.effectBounds);
             if (menu.screen == expression::ScreenKind::face)
-                expression::drawBalloon(surface, balloonFrame, palette);
+                expression::drawBalloon(faceBand, balloonFrame, palette);
             if (menu.screen == expression::ScreenKind::face && captionFrame)
-                expression::drawBalloon(surface, *captionFrame, palette);
+                expression::drawBalloon(faceBand, *captionFrame, palette);
             faceButtonDisplay.compose(surface, menu.faceButton);
             taskBadge.draw(surface, ms);
             statusBadge.draw(surface, ms);
@@ -650,15 +747,24 @@ void renderTask(void* data) {
                             (watchY >= y && watchY < y + stripHeight);
 #endif
             if (widgetFrame) {
-                transfer.write(surface);
+                writeBand(surface);
                 continue;
             }
             const auto area =
                 updates[y / rows].pack(pixels.data(), width, stripHeight, frame.secondary, forceTransfer);
             if (area.w)
-                transfer.write({pixels.data(), area.w, area.h, area.w, area.x, y + area.y});
+                writeBand({pixels.data(), area.w, area.h, area.w, area.x, y + area.y});
         }
+#if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
+        const auto finish = esp_timer_get_time();
+#endif
         transfer.finish();
+#if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
+        lcdUs += esp_timer_get_time() - finish;
+        if (scrollTrace)
+            ++scrollFrames;
+        traceScroll(applied, lcdUs, true);
+#endif
         if (widgetFrame)
             stackchan::usb::approvalFrame(menu.mainSession, menu.widgetRevision);
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
@@ -787,10 +893,12 @@ void renderTask(void* data) {
         trace.presented(tracePlayback,
                         motion.breathOffset, eyelid, mouth, frame.hand.key() == "clap");
 #endif
-        if (!xTaskDelayUntil(&wake, pdMS_TO_TICKS(40))) {
-            vTaskDelay(1);
-            wake = xTaskGetTickCount();
-        }
+        intermediate = down && menu.opened && menu.drawerEdge == expression::drawerOpenX &&
+                       lastX >= expression::drawerOpenX;
+#if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
+        intermediate &= scrollTrace != 2;
+#endif
+        pace(intermediate ? 20 : 40);
     }
 }
 }
@@ -823,7 +931,10 @@ void stackchan_mod_start(board::Board& board) {
 #else
     constexpr BaseType_t renderCore = portNUM_PROCESSORS > 1 ? 1 : 0;
 #endif
-    if (xTaskCreatePinnedToCore(renderTask, "stackchan-render", 10240, &board, 2, nullptr, renderCore) != pdPASS) {
+    constexpr UBaseType_t interactivePriority = 2;
+    TaskHandle_t renderer{};
+    if (xTaskCreatePinnedToCore(renderTask, "stackchan-render", 10240, &board, interactivePriority, &renderer,
+                                renderCore) != pdPASS) {
         ESP_LOGE("stackchan", "Display task creation failed");
         return;
     }
@@ -846,6 +957,9 @@ void stackchan_mod_start(board::Board& board) {
     context.camera = &camera::device(board::profile_for(board.kind()).has_camera);
     static InstalledMod installed(context, espIdfModPlatform());
     modReady.store(installed.start() == mod_loader::Installed::loaded);
+    // MOD timers and the renderer share the main core on CoreS3. Give both a time slice.
+    vTaskPrioritySet(nullptr, interactivePriority);
+    xTaskNotifyGive(renderer);
     for (;;) {
         InputEvent event{};
         installed.fireTimer();

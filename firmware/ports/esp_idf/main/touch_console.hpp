@@ -19,6 +19,7 @@ struct TouchCommand {
         zone,
         wifiFixture,
         bench,
+        scrollTrace,
         panel
     } phase;
     int x, y;
@@ -49,6 +50,8 @@ private:
         else if (!std::strcmp(verb, "down")) command.phase = TouchCommand::down;
         else if (!std::strcmp(verb, "move")) command.phase = TouchCommand::move;
         else if (!std::strcmp(verb, "up")) command.phase = TouchCommand::up;
+        else if (!std::strcmp(verb, "scrl") && x <= 2 && !y)
+            command.phase = TouchCommand::scrollTrace;
         else if (!std::strcmp(verb, "bench") && x <= 5 && !y)
             command.phase = TouchCommand::bench;
         else if (!std::strcmp(verb, "watch")) command.phase = TouchCommand::watch;

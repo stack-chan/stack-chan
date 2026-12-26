@@ -1,10 +1,76 @@
 #include "installed_mod.hpp"
 #include "stackchan/drawer_model.hpp"
 #include <cassert>
+#include <cstdio>
 #include <cstring>
+#include <vector>
 
 using namespace stackchan;
+
+static void drawerIntermediateContract() {
+    expression::DrawerModel model;
+    std::array<sc_drawer_button, 12> buttons{};
+    for (unsigned i = 0; i < buttons.size(); ++i) {
+        buttons[i].action_id = i + 1;
+        std::snprintf(buttons[i].key, sizeof(buttons[i].key), "row%u", i);
+        std::snprintf(buttons[i].label, sizeof(buttons[i].label), "Row %u", i);
+    }
+    assert(model.setDrawerButtons(buttons.data(), sizeof(buttons)));
+    model.openDrawer();
+    animation::Command cmd;
+    for (unsigned slot = 0; slot < model.timelines.capacity; ++slot) {
+        if (!model.timelines.snapshot(slot, cmd) || cmd.owner != animation::Owner::host)
+            continue;
+        auto values = cmd.values;
+        values[0] = expression::drawerOpenX;
+        assert(model.timelines.publish(slot, cmd, values, false));
+    }
+    model.tick(180);
+    auto shown = model.snapshot();
+    assert(shown.opened && shown.drawerEdge == expression::drawerOpenX);
+    assert(!model.moveOpenDrawer(210, 30, shown));
+    model.touchBegin(210, 160);
+    assert(model.moveOpenDrawer(210, 60, shown) && shown.scroll == 100);
+    assert(model.moveOpenDrawer(210, 158, shown) && shown.scroll == 2);
+    assert(model.moveOpenDrawer(210, 160, shown) && shown.scroll == 0);
+    assert(model.moveOpenDrawer(210, 70, shown) && shown.scroll == 90);
+    constexpr int left = expression::drawerOpenX, panelWidth = 320 - left;
+    std::vector<uint16_t> full(320 * 240, 0xffff), partial(panelWidth * 240, 0xffff);
+    expression::drawDrawerOverlay({full.data(), 320, 240, 320, 0, 0}, shown);
+    for (int top = 0; top < 240; top += 60)
+        expression::drawDrawerOverlay(
+            {partial.data() + top * panelWidth, panelWidth, 60, panelWidth, left, top}, shown);
+    for (int y = 0; y < 240; ++y)
+        assert(std::equal(partial.begin() + y * panelWidth, partial.begin() + (y + 1) * panelWidth,
+                          full.begin() + y * 320 + left));
+    std::vector<uint16_t> clipped(320 * 240);
+    for (unsigned design = 0; design <= unsigned(expression::FaceDesign::imageAvatar); ++design) {
+        std::fill(full.begin(), full.end(), 0);
+        std::fill(clipped.begin(), clipped.end(), 0);
+        const expression::Surface whole{full.data(), 320, 240, 320}, visible{clipped.data(), left, 240, 320},
+            composite{clipped.data(), 320, 240, 320};
+        auto draw = [&](expression::Surface face) {
+            expression::drawFaceDesign(face, expression::FaceDesign(design), Emotion::happy, .8f, .6f, .4f);
+            expression::drawHandAnimation(face, "clap", 300);
+            expression::drawHandProp(face, "guitar", 300);
+            expression::drawEmoticon(face, "heart", 300);
+        };
+        draw(whole);
+        draw(visible);
+        expression::drawDrawerBase(whole, shown);
+        expression::drawDrawerBase(composite, shown);
+        expression::drawDrawerOverlay(whole, shown);
+        expression::drawDrawerOverlay(composite, shown);
+        assert(full == clipped);
+    }
+    const auto released = model.touchEnd(210, 70);
+    assert(!released.event && !released.actionId);
+    assert(!model.moveOpenDrawer(210, 80, shown));
+    model.closeDrawer();
+    assert(!model.moveOpenDrawer(210, 80, shown));
+}
 void drawerChoicesContract(InstalledMod& mod, expression::DrawerModel& drawer) {
+    drawerIntermediateContract();
     static_assert(sizeof(sc_drawer_button) == 116);
     struct {
         sc_drawer_item item;

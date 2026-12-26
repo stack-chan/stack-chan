@@ -69,6 +69,24 @@ void settingsFrame(const char* path, const char* locale, const char* output, int
     assert(file.good());
 }
 
+void startupFrameContract(expression::DrawerModel& model) {
+    widgets::Display display;
+    std::array<uint16_t, 320 * 30> scratch{};
+    std::array<uint16_t, 320 * 240> lcd{};
+    auto flush = [&](expression::Surface band) {
+        for (int y = 0; y < band.height; ++y)
+            std::copy_n(band.pixels + y * band.stride, band.width,
+                        lcd.data() + (band.originY + y) * 320 + band.originX);
+    };
+    assert(display.draw(model, model.snapshot(), scratch.data(), sizeof(scratch), true, flush));
+    assert(display.originY() == 0);
+    const auto background = lcd.front();
+    assert(background != 0 && lcd.back() == background);
+    const auto brandBegin = lcd.begin() + 66 * 320, brandEnd = lcd.begin() + 108 * 320;
+    assert(std::all_of(lcd.begin(), brandBegin, [=](uint16_t pixel) { return pixel == background; }));
+    assert(std::any_of(brandBegin, brandEnd, [=](uint16_t pixel) { return pixel != background; }));
+}
+
 static void approvalScreenContract() {
     expression::DrawerModel model;
     widgets::Display display;

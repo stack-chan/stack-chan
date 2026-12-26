@@ -451,7 +451,7 @@ Status splash() {
     startup.reset(StartupMenu::Page::splash);
     auto result = show(Screen::splash, {});
     if (result.isOk())
-        result = mounted.schedule(1);
+        result = startup.firstSplash(mounted);
     return result.isErr() ? result : schedule(3000);
 }
 Status managerPage() {
@@ -887,7 +887,7 @@ Status tick(StackchanContext& ctx) {
             servingPreferences = preferenceBle::open().isOk();
     } else if (restoreSplash) {
         restoreSplash = false;
-        return splash();
+        return checkStartup(splash());
     }
     if (!booted) {
         if (screen != Screen::settings && screen != Screen::languages && screen != Screen::volume &&

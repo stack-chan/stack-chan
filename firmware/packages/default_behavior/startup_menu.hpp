@@ -65,29 +65,35 @@ struct StartupMenu : SettingsHeader {
                    ? Status::err(text.error())
                    : node(v.leftLabel(handle, {42, 0, int16_t(bounds.width - 44), 44}, text.value()));
     }
-    Status splash(MainScreenHandle v) {
+    Status splashStep(MainScreenHandle v) {
         if (step >= 7)
             return Status::ok({});
         unsigned n = step++;
-        Status s = Status::ok({});
         if (n == 0)
-            s = node(v.screenBackground(0x1082));
-        else if (n == 1) {
+            return node(v.screenBackground(0x1082));
+        if (n == 1) {
             constexpr Text brand{"Stack-chan[・＿・]"};
             constexpr WidgetRect area{0, 66, 320, 42};
             auto label = v.brandLabel({}, area, brand);
             if (label.isErr() && (label.error() == SC_INVALID || label.error() == SC_UNAVAILABLE))
                 label = v.label({}, area, brand, 0xffff);
-            s = node(label);
-        } else if (n == 2) {
+            return node(label);
+        }
+        if (n == 2) {
             auto text = strings.localize("splash.starting", caption);
-            s = text.isErr() ? Status::err(text.error())
-                             : node(v.leftLabel({}, {12, 108, 296, 12}, text.value(), 0xbe19));
-        } else if (n < 5)
-            s = action(v, n - 3, left, {8, 184, 148, 44}, "apps", "mods.title");
-        else
-            s = action(v, n - 5, right, {164, 184, 148, 44}, "settings", "settings.title");
+            return text.isErr() ? Status::err(text.error())
+                                : node(v.leftLabel({}, {12, 108, 296, 12}, text.value(), 0xbe19));
+        }
+        if (n < 5)
+            return action(v, n - 3, left, {8, 184, 148, 44}, "apps", "mods.title");
+        return action(v, n - 5, right, {164, 184, 148, 44}, "settings", "settings.title");
+    }
+    Status splash(MainScreenHandle v) {
+        auto s = splashStep(v);
         return s.isErr() || step == 7 ? s : v.schedule(1);
+    }
+    Status firstSplash(MainScreenHandle v) {
+        return splashStep(v).andThen([&](Unit) { return splash(v); });
     }
     Status failure(MainScreenHandle v, bool network) {
         const unsigned n = step++;

@@ -17,12 +17,13 @@ FormantFrame silent_frame(float f0) {
     return s;
 }
 
-void add_cv_segments(Consonant c, Vowel v, bool palatalized, bool devoiced, float mora_ms, float f0,
-                     float prenasal_zero_hz, std::vector<Segment>& out) {
-    FormantFrame vowel = vowel_frame(v, palatalized);
+void add_cv_segments(const Mora& mora, float mora_ms, float f0, float prenasal_zero_hz,
+                     std::vector<Segment>& out) {
+    const auto c = mora.c;
+    FormantFrame vowel = vowel_frame(mora.v, mora.palatalized);
     vowel.f0_hz = f0;
 
-    if (devoiced) {
+    if (mora.devoiced) {
         vowel.voicing = 0.0f;
         vowel.frication = 0.35f;
         vowel.a1 *= 0.55f;
@@ -52,9 +53,9 @@ void add_cv_segments(Consonant c, Vowel v, bool palatalized, bool devoiced, floa
         return;
     }
 
-    FormantFrame burst = consonant_burst(c, v);
+    FormantFrame burst = consonant_burst(c, mora.v);
     burst.f0_hz = f0;
-    if (palatalized && !is_nasal(c)) {
+    if (mora.palatalized && !is_nasal(c)) {
         burst.f2 += 200.0f;
     }
 
@@ -156,7 +157,7 @@ void build_segments(std::span<const Mora> moras, std::vector<Segment>& out, floa
             if (i + 1 < moras.size() && moras[i + 1].kind == MoraKind::MoraicN) {
                 prenasal_zero_hz = moraic_n_frame(i + 1).nasal_zero_hz;
             }
-            add_cv_segments(m.c, m.v, m.palatalized, m.devoiced, mora_ms, f0, prenasal_zero_hz, out);
+            add_cv_segments(m, mora_ms, f0, prenasal_zero_hz, out);
             break;
         }
         case MoraKind::MoraicN: {

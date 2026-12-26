@@ -19,8 +19,8 @@ struct Options {
 // The PCM span is valid only during the callback. Returning false stops synthesis.
 using PcmSink = std::function<bool(std::span<const std::int16_t>)>;
 
-// Render one clause at a time, including the pause before the next clause.
-// Returns false for an unreadable input or when the sink stops early.
-bool synthesize_stream(std::u32string_view kana, const PcmSink& sink, const Options& options);
+enum class StreamResult : std::uint8_t { Complete, InvalidKana, OutOfMemory, Cancelled };
+
+StreamResult synthesize_stream(std::u32string_view kana, const PcmSink& sink, const Options& options);
 
 } // namespace stackchan::jtts

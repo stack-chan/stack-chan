@@ -69,7 +69,7 @@ FormantFrame vowel_frame(Vowel v, bool palatalized);
 FormantFrame nasal_frame(Consonant c);
 FormantFrame consonant_burst(Consonant c, Vowel next_v);
 
-void render_segments(std::span<const Segment> segs, std::vector<std::int16_t>& out, float sample_rate_hz,
+void render_segments(std::span<const Segment> segs, std::span<std::int16_t> out, float sample_rate_hz,
                      float formant_scale);
 
 } // namespace stackchan::jtts::internal

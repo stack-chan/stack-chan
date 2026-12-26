@@ -9,8 +9,9 @@
 
 namespace stackchan::jtts::internal {
 
-void render_segments(std::span<const Segment> segs, std::vector<std::int16_t>& out, float fs, float fscale) {
+void render_segments(std::span<const Segment> segs, std::span<std::int16_t> out, float fs, float fscale) {
     using namespace dsp;
+    auto next = out.begin();
     Resonator c1, c2, c3, c4, c5, np;
     AntiResonator nz;
     Biquad p1, p2, p3;
@@ -120,7 +121,7 @@ void render_segments(std::span<const Segment> segs, std::vector<std::int16_t>& o
                 }
 
                 float y = (voiced + fric) * 0.6f;
-                out.push_back(to_i16(y));
+                *next++ = to_i16(y);
             }
             k += n;
         }

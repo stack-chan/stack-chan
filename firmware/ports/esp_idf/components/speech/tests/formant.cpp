@@ -3,10 +3,19 @@
 
 #include <algorithm>
 #include <cassert>
+#include <new>
 #include <vector>
 
 using namespace stackchan;
 using namespace voice;
+
+static bool denyLargeBuffers;
+
+void* operator new[](std::size_t bytes, const std::nothrow_t&) noexcept {
+    if (denyLargeBuffers && bytes > 32 * 1024)
+        return nullptr;
+    return ::operator new[](bytes);
+}
 
 struct SpeakerDevice : voice::test::Runtime {
     size_t calls = 0;
@@ -74,6 +83,10 @@ void checkClauses() {
 int main() {
     checkClauses();
     SpeakerDevice dev;
+    denyLargeBuffers = true;
+    const auto exhausted = speech::say({dev}, "あいうえおかきくけこさしすせそたちつてとなにぬね");
+    assert(exhausted == Status(Failure::resource_exhausted) && dev.leases == 0 && dev.calls == 0);
+    denyLargeBuffers = false;
     assert(std::holds_alternative<std::monostate>(speech::say({dev}, "こんにちは。")));
     assert(dev.calls > 1 && dev.leases == 0);
     assert(std::any_of(dev.pcm.begin(), dev.pcm.end(), [](int16_t sample) { return sample != 0; }));

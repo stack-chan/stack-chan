@@ -3,6 +3,9 @@
 #include "jtts/jtts.hpp"
 #include "internal.hpp"
 
+#include <algorithm>
+#include <memory>
+#include <new>
 #include <vector>
 
 namespace stackchan::jtts {
@@ -50,7 +53,7 @@ std::vector<std::u32string_view> split_clauses(std::u32string_view text) {
 }
 } // namespace
 
-bool synthesize_stream(std::u32string_view kana, const PcmSink& sink, const Options& options) {
+StreamResult synthesize_stream(std::u32string_view kana, const PcmSink& sink, const Options& options) {
     const float rate = static_cast<float>(options.sample_rate_hz);
     const float f0 = options.voice == Voice::Female ? 210.0f : 130.0f;
     const float scale = options.voice == Voice::Female ? 1.17f : 1.0f;
@@ -71,14 +74,16 @@ bool synthesize_stream(std::u32string_view kana, const PcmSink& sink, const Opti
         std::size_t samples = pause;
         for (const auto& segment : segments)
             samples += segment.samples(rate);
-        std::vector<std::int16_t> pcm;
-        pcm.reserve(samples);
-        internal::render_segments(segments, pcm, rate, scale);
-        pcm.resize(pcm.size() + pause, 0);
+        std::unique_ptr<std::int16_t[]> storage{new (std::nothrow) std::int16_t[samples]};
+        if (!storage)
+            return StreamResult::OutOfMemory;
+        const std::span pcm{storage.get(), samples};
+        internal::render_segments(segments, pcm.first(samples - pause), rate, scale);
+        std::fill_n(pcm.last(pause).begin(), pause, 0);
         if (!sink(pcm))
-            return false;
+            return StreamResult::Cancelled;
         emitted = true;
     }
-    return emitted;
+    return emitted ? StreamResult::Complete : StreamResult::InvalidKana;
 }
 } // namespace stackchan::jtts

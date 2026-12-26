@@ -83,7 +83,9 @@ class FormantSession final : public Synthesis, private AudioSource {
                 },
                 synth_);
             if (auto* error = std::get_if<Failure>(&delivered)) return fail(*error);
-            if (!rendered)
+            if (rendered == jtts::StreamResult::OutOfMemory)
+                return fail(Failure::resource_exhausted);
+            if (rendered != jtts::StreamResult::Complete)
                 return fail(Failure::unsupported_capability);
             offset += size;
         }

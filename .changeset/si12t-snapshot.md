@@ -2,4 +2,4 @@
 'stack-chan': patch
 ---
 
-Reuse unchanged head touch readings on M5StackChan CoreS3 to reduce allocations during polling.
+Avoid allocating raw head touch readings during Si12T polling and avoid copying raw samples for gesture notifications.

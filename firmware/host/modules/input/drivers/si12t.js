@@ -1,7 +1,4 @@
-// Board variant of Moddable modules/drivers/sensors/si12t/si12t.js (5ecb509).
-// Only the three-channel sampling path differs from the upstream driver.
-// The three head electrodes share one register. Reuse an immutable snapshot
-// until the readings change so a retained sample never changes under a caller.
+// Adapted from Moddable modules/drivers/sensors/si12t/si12t.js (5ecb509).
 import Timer from 'timer'
 
 const SENSITIVITY_REGISTERS = Uint8Array.of(0x02, 0x03, 0x04, 0x05, 0x06)
@@ -32,8 +29,6 @@ class Si12T {
   #sensitivityType = TYPE_LOW
   #sensitivityLevel = LEVEL_0
   #channels = 3
-  #headSample
-  #headBits = -1
 
   constructor(options) {
     const {
@@ -153,16 +148,14 @@ class Si12T {
   }
 
   sample() {
+    const points = []
+    this.sampleInto(points)
+    return points
+  }
+
+  sampleInto(points) {
     const channels = this.#channels
-    if (channels === 3) {
-      const bits = this.#io.readUint8(REG_OUTPUT1) & 0x3f
-      if (bits !== this.#headBits) {
-        this.#headSample = Object.freeze([bits & 3, (bits >> 2) & 3, bits >> 4])
-        this.#headBits = bits
-      }
-      return this.#headSample
-    }
-    const points = new Array(channels)
+    points.length = channels
     const count = Math.ceil(channels / 4)
 
     for (let i = 0; i < count; i++) {
@@ -172,8 +165,6 @@ class Si12T {
 
       for (let j = 0; j < limit; j++) points[offset + j] = (value >> (j * 2)) & 0x03
     }
-
-    return points
   }
 
   static {

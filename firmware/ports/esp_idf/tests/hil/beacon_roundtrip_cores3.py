@@ -12,10 +12,11 @@ from beacon_pair_cores3 import pair
 def trial(args):
     tests = Path(__file__).resolve().parents[1]
     sys.path[:0] = [str(tests / "mimic_pair_hil"), str(tests.parent / "tools")]
-    import firmware
     import mod
     import run as preserve
     from transport import Rom, dpapi
+
+    import firmware
 
     if args.first.casefold() == args.second.casefold():
         raise ValueError("Choose two different devices")
@@ -80,7 +81,7 @@ def trial(args):
                         raise RuntimeError(f"{dev.port} did not boot its {role} MOD")
                 faults.extend(pair(devices[sender].port, devices[receiver].port, check_audio=True))
             if faults:
-                raise AssertionError(f"Greeting playback faults: {faults}")
+                raise AssertionError(f"Beacon trial faults: {faults}")
         finally:
             preserve.recover(devices, backups, firmware, mod)
 

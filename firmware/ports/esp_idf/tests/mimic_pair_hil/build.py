@@ -15,9 +15,7 @@ HERE = Path(__file__).resolve().parent
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
-        "--source", type=Path, required=True, help="Checkout root with the mDNS patch applied"
-    )
+    parser.add_argument("--source", type=Path, required=True, help="Prepared checkout root")
     parser.add_argument("--work", type=Path, required=True, help="Empty private build directory")
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
@@ -26,6 +24,7 @@ def main():
         raise SystemExit("Use a new build directory outside the checkout")
     clone = work / "src"
     clone.mkdir(parents=True)
+    dependencies = (".expected", ".wasm3", ".dr_libs", ".webrtc", ".shapo-gfx", "LovyanHAL")
     for name in (
         "firmware/abi",
         "firmware/core",
@@ -48,14 +47,14 @@ def main():
                 "__pycache__",
                 "managed_components",
                 ".upstream",
-                ".wasm3",
-                ".dr_libs",
+                *dependencies,
+                "dependencies.lock",
                 "sdkconfig",
                 "sdkconfig.old",
             ),
         )
     root = clone / "firmware/ports/esp_idf"
-    for name in ("managed_components", ".upstream", ".wasm3", ".dr_libs"):
+    for name in dependencies:
         (root / name).symlink_to(
             (src / "firmware/ports/esp_idf" / name).resolve(), target_is_directory=True
         )
@@ -96,9 +95,7 @@ def main():
             and line.split("=", 1)[1] != '""'
         ):
             raise SystemExit("Expected a credential-free image")
-    subprocess.run(
-        ["cmake", "--build", build, "--target", "app", "--parallel", "8"], cwd=root, check=True
-    )
+    subprocess.run(["cmake", "--build", build, "--target", "app"], cwd=root, check=True)
     out.mkdir(parents=True, exist_ok=True)
     for filename, local in (
         ("host.bin", "stack-chan-host.bin"),

@@ -1,10 +1,8 @@
 #include "../../../runtime/stackchan_inputs.hpp"
-#include "../../../runtime/stackchan_camera.hpp"
 #include "input_gestures.hpp"
-#include <M5Unified.h>
+#include "stackchan/board_bus.hpp"
 #include <array>
 #include <board/board.hpp>
-#include <board/si12t_touch.hpp>
 #include <cstring>
 #include <mutex>
 
@@ -12,7 +10,7 @@ namespace stackchan::input {
 namespace {
 class Device final : public Port {
     static constexpr unsigned capacity = 32;
-    board::Si12tTouch* panel_;
+    board::Board& board_;
     sc_input_caps caps_{};
     std::mutex mutex_;
     sc_panel_config config_{50,3,0,3};
@@ -45,34 +43,27 @@ class Device final : public Port {
         return true;
     }
     void samplePanel(uint32_t ticks) {
-        std::array<uint8_t,3> registers{};
-        if (!m5::In_I2C.readRegister(panel_->address(), 0x10, registers.data(),
-                                     (config_.channels + 3) / 4, panel_->kI2cFreq)) return;
+        if (!board_.readPanel(sample_.channels, config_.channels))
+            return;
         ++counts_.panel;
         sample_.count = config_.channels;
-        for (unsigned i = 0; i < sample_.count; ++i)
-            sample_.channels[i] = (registers[i / 4] >> (2 * (i % 4))) & 3;
         append(gestures_.update(sample_, ticks));
     }
-    bool sensitivity(unsigned type, unsigned level) {
-        const uint8_t value = ((type << 3) | level) * 0x11;
-        for (uint8_t reg = 0x02; reg <= 0x06; ++reg)
-            if (!m5::In_I2C.writeRegister8(panel_->address(), reg, value, panel_->kI2cFreq)) return false;
-        return true;
-    }
-public:
-    explicit Device(board::Board& board) : panel_(board.touch_sensor()) {
-        if (board.kind() == board::BoardKind::M5Base || board.kind() == board::BoardKind::TakaoBase) {
-            caps_.sources |= SC_BUTTON;
-            caps_.buttons = 1u << SC_BUTTON_POWER;
-        }
-        if (panel_) caps_.sources |= SC_TOUCH_PANEL;
-        if (M5.Imu.isEnabled()) caps_.sources |= SC_IMU;
+
+  public:
+    explicit Device(board::Board& board) : board_(board) {
+        caps_.sources = SC_BUTTON;
+        caps_.buttons = 1u << SC_BUTTON_POWER;
+        if (board_.hasTouchPanel())
+            caps_.sources |= SC_TOUCH_PANEL;
+        if (board_.hasImu())
+            caps_.sources |= SC_IMU;
     }
     void reset() override {
-        std::lock_guard bus(camera::boardBus());
+        std::lock_guard bus(board::i2cBus());
         std::lock_guard lock(mutex_);
-        if (panel_ && (config_.sensitivity_type || config_.sensitivity_level != 3)) sensitivity(0,3);
+        if (board_.hasTouchPanel() && (config_.sensitivity_type || config_.sensitivity_level != 3))
+            board_.setSensitivity(0, 3);
         config_ = {50,3,0,3};
         sample_ = {};
         gestures_ = {};
@@ -91,29 +82,29 @@ public:
         wake_ = false;
     }
     bool poll(uint32_t ticks) override {
-        std::lock_guard bus(camera::boardBus());
+        std::lock_guard bus(board::i2cBus());
         std::lock_guard lock(mutex_);
         if ((caps_.sources & SC_BUTTON) && due(ticks, nextPower_, 100)) {
-            const bool down = M5.Power.getKeyState() != 0;
-            ++counts_.buttons;
-            if (down != powerDown_) {
-                powerDown_ = down;
+            const auto down = board_.powerKey();
+            if (down)
+                ++counts_.buttons;
+            if (down && *down != powerDown_) {
+                powerDown_ = *down;
                 sc_input_event event{};
                 event.kind = SC_BUTTON;
                 event.code = SC_BUTTON_POWER;
                 event.ticks = ticks;
-                event.pressed = down;
+                event.pressed = *down;
                 append(event);
             }
         }
-        if (panel_ && (running_ & SC_TOUCH_PANEL) && due(ticks, nextPanel_, config_.interval_ms))
+        if (board_.hasTouchPanel() && (running_ & SC_TOUCH_PANEL) &&
+            due(ticks, nextPanel_, config_.interval_ms))
             samplePanel(ticks);
         if ((running_ & SC_IMU) && due(ticks, nextImu_, 100)) {
-            float x, y, z;
-            if (M5.Imu.getAccel(&x, &y, &z)) {
+            if (auto a = board_.acceleration()) {
                 ++counts_.imu;
-                constexpr float gravity = 9.80665f;
-                append(motions_.update(z * gravity, x * gravity, y * gravity, ticks));
+                append(motions_.update(a->x, a->y, a->z, ticks));
             }
         }
         if (!count_ || wake_) return false;
@@ -123,15 +114,16 @@ public:
     sc_status call(unsigned op, uint8_t* data, uint32_t size) override {
         if (op == SC_INPUT_CONFIGURE_PANEL) {
             if (size != sizeof(sc_panel_config)) return SC_INVALID;
-            if (!panel_) return SC_UNAVAILABLE;
+            if (!board_.hasTouchPanel())
+                return SC_UNAVAILABLE;
             sc_panel_config cfg{};
             std::memcpy(&cfg, data, size);
             if (!cfg.channels || cfg.channels > 12 || !cfg.interval_ms || cfg.interval_ms > INT32_MAX ||
                 cfg.sensitivity_type > 1 || cfg.sensitivity_level > 7) return SC_INVALID;
-            std::lock_guard bus(camera::boardBus());
+            std::lock_guard bus(board::i2cBus());
             std::lock_guard lock(mutex_);
-            if (!sensitivity(cfg.sensitivity_type, cfg.sensitivity_level)) {
-                sensitivity(config_.sensitivity_type, config_.sensitivity_level);
+            if (!board_.setSensitivity(cfg.sensitivity_type, cfg.sensitivity_level)) {
+                board_.setSensitivity(config_.sensitivity_type, config_.sensitivity_level);
                 return SC_IO;
             }
             config_ = cfg;
@@ -154,7 +146,8 @@ public:
             return SC_OK;
         case SC_INPUT_PANEL_SAMPLE:
             if (size != sizeof(sample_)) return SC_INVALID;
-            if (!panel_) return SC_UNAVAILABLE;
+            if (!board_.hasTouchPanel())
+                return SC_UNAVAILABLE;
             std::memcpy(data,&sample_,size);
             return SC_OK;
         case SC_INPUT_NEXT: {

@@ -8,11 +8,11 @@ Drawer の **Start test** で接続し、サーバーのhello後に録音を開�
 
 ### 実機試験
 
-ホストと独立したLinuxのlibopusで上りを復号し、下りのテスト音を符号化する。実マイクから受け取ったパケットはメモリ上で解析し、サンプル数とピークのみ出力する。対向にはPythonの `websockets` パッケージが必要。下記のパスは `stackchan-idf` を基準にしている。
+ホストと独立したLinuxのlibopusで上りを復号し、下りのテスト音を符号化する。実マイクから受け取ったパケットはメモリ上で解析し、サンプル数とピークのみ出力する。対向にはPythonの `websockets` パッケージが必要。下記のパスは `firmware/ports/esp_idf` を基準にしている。
 
 ```sh
 ctest --test-dir <installed-mod-build> -R xiaozhi-wasm3 --output-on-failure
-python packages/examples/voice_path_check/build.py tests/xiaozhi/fixture.json -o xiaozhi.scmod
+python ../../packages/examples/voice_path_check/build.py tests/xiaozhi/fixture.json -o xiaozhi.scmod
 python tests/xiaozhi/fixture.py --bind 192.168.4.30 --port 18560
 ```
 

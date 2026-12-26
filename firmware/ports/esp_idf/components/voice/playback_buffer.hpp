@@ -9,7 +9,6 @@
 #include <new>
 
 namespace stackchan::voice {
-// Slots remain borrowed by M5Unified while they are in its two-entry playback queue.
 class PlaybackBuffer {
 public:
     struct Block { const int16_t* samples; size_t count; };
@@ -58,4 +57,4 @@ private:
     std::unique_ptr<int16_t[]> storage_;
     size_t slots_{}, width_{}, head_{}, pending_{}, tail_{}, partial_{};
 };
-}
+} // namespace stackchan::voice

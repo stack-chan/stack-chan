@@ -6,6 +6,10 @@ ESP-IDF、Linux、Moddableで、姿勢補間、表情の時間変化、会話タ
 
 ESP-IDF と Moddable は[共通の AVDS エンジンとレンダラ](../../core/expression/avds/)をビルドする。[ロボットI/O](components/robot_io/include/stackchan/robot_io.hpp)には姿勢を扱う `Motion` と `Pose`、保守操作の `ServoMaintenance` があり、[サーボ通信](components/robot_io/servo_drivers.hpp)は `Wire` を介する。基板からデバイスを開く `open(board::Board&)` は[基板組み立て用ヘッダ](components/robot_io/include/stackchan/robot_io_board.hpp)へ分離し、ターゲットの起動入口から利用する。
 
+CoreS3 ホストでは [board](components/board/cores3.cpp) が LovyanHAL の CoreS3 を初期化する。LCD とタッチはボードから得たハンドルを使う。SPI2 は LCD と SD、I²C0 は電源、内蔵センサー、タッチ、音声コーデック、カメラ制御で共用する。カメラが接続中のバスを I²C エラーの復旧処理で破棄しないよう、ESP-IDF の I²C0 を board が所有し、LovyanHAL と esp32-camera が借用する。外付けユニット用の I²C は M5Base で必要になったときだけ開く。
+
+[録音と再生](components/voice/cores3_stream.cpp)は LovyanHAL の I²S を使う。音声処理が I²C を占有するのはコーデックの設定時だけで、PCM 転送中はタッチや電源の読み取りを進められる。[画面転送と実測値](docs/avatar3d.md)も参照。
+
 ## 依存の向きと配置
 
 | 配置案 | 責務 |

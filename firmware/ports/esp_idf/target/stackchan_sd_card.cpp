@@ -5,7 +5,6 @@
 #include <dirent.h>
 #include <sys/stat.h>
 #ifdef ESP_PLATFORM
-#include "M5Unified.h"
 #include "driver/gpio.h"
 #include "driver/sdspi_host.h"
 #include "esp_rom_gpio.h"
@@ -22,11 +21,10 @@ constexpr char mountPoint[] = "/sdcard";
 constexpr char directory[] = "/sdcard/mods";
 std::mutex cardMutex;
 class Bus {
-    std::lock_guard<std::mutex> guard_{board::peripheralBus()};
+    std::lock_guard<std::mutex> guard_{board::spiBus()};
 
   public:
     Bus() {
-        M5.Display.waitDMA();
         esp_rom_gpio_connect_in_signal(GPIO_NUM_35, FSPIQ_IN_IDX, false);
         gpio_set_direction(GPIO_NUM_35, GPIO_MODE_INPUT);
     }
@@ -38,10 +36,6 @@ class Card {
 
   public:
     bool open() {
-        const auto board = M5.getBoard();
-        if (board != m5::board_t::board_M5StackCoreS3 && board != m5::board_t::board_M5StackCoreS3SE &&
-            board != m5::board_t::board_M5StackChan)
-            return false;
         Bus bus;
         sdmmc_host_t host = SDSPI_HOST_DEFAULT();
         host.slot = SPI2_HOST;

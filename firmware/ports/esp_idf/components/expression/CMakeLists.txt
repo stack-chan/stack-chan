@@ -7,3 +7,4 @@ target_add_binary_data(${COMPONENT_LIB} "settings_font.bin" BINARY)
 target_add_binary_data(${COMPONENT_LIB} "task_indicator.bin" BINARY)
 
 include("${CMAKE_CURRENT_LIST_DIR}/../../shapo-ui.cmake")
+configure_file("${STACKCHAN_SHAPOGFX_SOURCE}/LICENSE" "${CMAKE_BINARY_DIR}/stackchan-licenses/ShapoGFX.txt" COPYONLY)

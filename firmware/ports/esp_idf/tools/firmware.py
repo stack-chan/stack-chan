@@ -199,6 +199,17 @@ def checked(images):
     return table
 
 
+def release_notices(source):
+    notices = [path.read_bytes() for path in sorted((source / "stackchan-licenses").glob("*.txt"))]
+    wakenet = source / "esp-idf/stackchan_wakenet/assets/esp-sr-2.4.7-LICENSE.txt"
+    if wakenet.is_file():
+        notices.append(wakenet.read_bytes())
+    comment = b"\n\n".join(notices)
+    if len(comment) > 65535:
+        raise ValueError("release notices exceed the ZIP comment limit")
+    return comment
+
+
 def package_release(args):
     source = args.build_dir
     paths = (
@@ -215,9 +226,7 @@ def package_release(args):
     with tempfile.TemporaryDirectory(dir=args.output.parent) as work:
         tmp = Path(work) / "release.zip"
         with zipfile.ZipFile(tmp, "w", compression=zipfile.ZIP_DEFLATED) as bundle:
-            notice = source / "esp-idf/stackchan_wakenet/assets/esp-sr-2.4.7-LICENSE.txt"
-            if notice.is_file():
-                bundle.comment = notice.read_bytes()
+            bundle.comment = release_notices(source)
             for name, data in images.items():
                 bundle.writestr(name, data)
             bundle.writestr("manifest.json", json.dumps({"format": 1, "sha256": hashes}, indent=2))

@@ -19,31 +19,29 @@ C++ ホストの simple 顔は3Dで起動する。1本指のドラッグで回�
 
 ## CoreS3 の LCD 転送
 
-顔とウィジェットの描画結果を [LovyanHAL v2](https://github.com/lovyan03/LovyanHAL/tree/1991959ad58d0d6f9873b172175873d53ba5d1c0) の `EspLcdDisplay` に渡す。
-[cores3_lcd.cpp](../main/cores3_lcd.cpp) は ILI9342 の転送範囲を指定し、ESP-IDF の `esp_lcd` で RGB565 を上位バイトから送る。
-転送が終わるまでバッファを保持し、元のバイト順に戻してから描画側に返す。
+[描画タスク](../main/stackchan_mod.cpp)は ShapoGFX で顔やウィジェットを描き、変更のある矩形を [LCD 転送処理](../main/cores3_lcd.cpp)に渡す。
+転送処理は [LovyanHAL v2 の StripSession](https://github.com/lovyan03/LovyanHAL/blob/1991959ad58d0d6f9873b172175873d53ba5d1c0/src/lhal/v2/hal/display/strip_session.hpp) から最大10行のバッファを借り、RGB565 を上位バイトから送る順にコピーする。バッファは3面あり、送信中も次の帯を描ける。描画元のバイト順は変わらない。最後の転送が完了してから、表示完了を通知する。
 
-M5Unified が初期化した SPI2 を再利用する。LCD の D/C と SD カードの MISO は GPIO35 を共有するので、
-LCD 転送と SD アクセスは `board::peripheralBus()` で排他する。パネルの初期化とタッチ入力には引き続き M5GFX を使う。
+[CoreS3 の回路図](https://m5stack.oss-cn-shenzhen.aliyuncs.com/resource/docs/datasheet/core/K128%20CoreS3/Sch_M5_CoreS3_v1.0.pdf#page=1)のとおり、LCD の D/C と SD カードの MISO は GPIO35 を共有する。
+[ESP-IDF の SPI 共用手順](https://docs.espressif.com/projects/esp-idf/en/v5.5.2/esp32s3/api-reference/peripherals/sdspi_share.html)に従い、起動時は液晶を使う前に SD へ CMD0 を送る。
+描画中は最初の転送から最終転送の完了まで `board::spiBus()` を保持する。[SD アクセス](../target/stackchan_sd_card.cpp)も同じロックを取り、GPIO35 を入力に切り替える。タッチ、電源管理、センサーは独立した I²C を使える。
 
-### CoreS3 での転送方式の比較
+### オレンジ機での計測
 
-ESP-IDF 5.5.2、ShapoGFX v1.32.0、`CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE=y`、`CONFIG_STACKCHAN_SERVO_DRIVER="none"` で計測した。
-simple 顔で起動し、USB シリアルから `bench 1 0` ～ `bench 5 0` を順に送る。各モードで `proof 0 0` を1回送り、
-最初の約2秒の `avbench` 集計から fps を求めた。終了時は `bench 0 0` に戻す。
+CoreS3、M5Base、ESP-IDF 5.5.2、ShapoGFX v1.32.0 で測定した。`CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE=y`、`CONFIG_STACKCHAN_SERVO_DRIVER="none"` を設定する。
+起動ログの `LovyanHAL CoreS3 RGB565 SPI pipeline` と MOD の ready を確認し、USB シリアルから `bench 1 0` ～ `bench 5 0` を順に送る。各モードで `proof 0 0` を1回送り、最初の約2秒の集計を除外する。続く5回の `avbench` の各行から `n × 1,000,000 / us` で fps を求めた。終了時は `bench 0 0` に戻す。
 
-| モード | M5GFX (6c862b62f) | LovyanHAL v2 |
-| --- | ---: | ---: |
-| 1 従来顔 | 24.96 | 24.82 |
-| 2 3D 正面 | 24.70 | 24.62 |
-| 3 回転 | 20.27 | 19.47 |
-| 4 考える | 19.44 | 16.44 |
-| 5 ギター | 13.28 | 12.00 |
+| モード | 中央値 (fps) | 最小〜最大 (fps) | 計測フレーム数 |
+| --- | ---: | ---: | ---: |
+| 1 従来顔 | 25.00 | 24.95〜25.06 | 252 |
+| 2 3D 正面 | 25.00 | 24.94〜25.05 | 253 |
+| 3 回転 | 20.71 | 20.36〜21.00 | 210 |
+| 4 考える | 19.87 | 17.26〜20.00 | 193 |
+| 5 ギター | 13.19 | 13.13〜13.42 | 135 |
 
-各条件1回の参考値。描画と LCD 転送を含み、SPI 単体の速度は測定していない。
-LovyanHAL ではモード2〜5の全147フレームで3D描画が有効だった。
-Drawer の開閉と `panel 0 0` の転送元バッファ（38,400画素、`overlay=1`）を確認した。
-液晶の目視確認と SD カードとの同時利用は未検証。
+これは描画、LCD 転送、フレーム間の待機を含むホストの実測値。モード2〜5では計791フレームすべてが3D描画だった。USB からドラッグと Drawer の開閉を入力し、`panel 0 0` で転送元の38,400画素と `overlay=1` を確認した。画面の目視、指での操作、SD カードからの読出しは未確認。
+
+別の単独試験では、同じアニメーションを320×240で全画面描画し、30行ごとに待つ場合と最後に一度だけ待つ場合を交互に比較した。初回を除く12フレームの平均所要時間を各条件5回計測した。中央値は「考える」で75.46 ms から53.95 ms、「ギター」で88.47 ms から66.99 ms に短縮した。全試行で描画元の CRC32 はシーンごとに一致した。この試験には CRC の計算時間が含まれ、通常ホストのフレーム間待機は含まれない。
 
 ## 再現手順
 

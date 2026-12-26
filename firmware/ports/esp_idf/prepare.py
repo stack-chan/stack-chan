@@ -4,9 +4,7 @@ import os
 import subprocess
 from pathlib import Path
 
-BASE = Path(__file__).resolve().parent / ".upstream"
-URL = "https://github.com/ciniml/stackchan-idf.git"
-REVISION = "34ad86d375646e47e25594df9b9308fdca0512dc"
+ROOT = Path(__file__).resolve().parent
 
 
 def git(directory, *args, **kwargs):
@@ -30,7 +28,7 @@ def apply_patch(directory, patch):
 
 
 def prepare():
-    webrtc = BASE.parent / ".webrtc"
+    webrtc = ROOT / ".webrtc"
     revision = "c8650846b512e6e1375e5f78c1c41619b8d645eb"
     webrtc.mkdir(exist_ok=True)
     if not (webrtc / ".git").is_dir():
@@ -52,37 +50,32 @@ def prepare():
     git(webrtc, "checkout", "--detach", revision, check=True)
     if not os.environ.get("STACKCHAN_SHAPOGFX_SOURCE"):
         checkout(
-            BASE.parent / ".shapo-gfx",
+            ROOT / ".shapo-gfx",
             "https://github.com/shapoco/shapo-gfx.git",
-            (BASE.parent / "shapo-gfx.rev").read_text().strip(),
+            (ROOT / "shapo-gfx.rev").read_text().strip(),
         )
+    lovyan_hal = ROOT / "LovyanHAL"
     checkout(
-        BASE.parent / "LovyanHAL",
+        lovyan_hal,
         "https://github.com/lovyan03/LovyanHAL.git",
         "1991959ad58d0d6f9873b172175873d53ba5d1c0",
     )
-    wasm3 = BASE.parent / ".wasm3"
+    apply_patch(lovyan_hal, ROOT / "components/board/cores3-shared-buses.patch")
+    wasm3 = ROOT / ".wasm3"
     checkout(
         wasm3, "https://github.com/wasm3/wasm3.git", "28ecb9af6d2040e474a70f7cb7f43666740141fb"
     )
-    apply_patch(wasm3, BASE.parent / "components/mod_loader/wasm3-dispatch.patch")
+    apply_patch(wasm3, ROOT / "components/mod_loader/wasm3-dispatch.patch")
     checkout(
-        BASE.parent / ".dr_libs",
+        ROOT / ".dr_libs",
         "https://github.com/mackron/dr_libs.git",
         "dfbebc36e7a17a0f9511798c1bd77d96f0e74413",
     )
-    checkout(BASE, URL, REVISION)
-    git(BASE, "submodule", "update", "--init", "--depth=1", check=True)
-    unified = BASE / "components/M5Unified"
-    patches = (
-        BASE / "patches/m5unified.patch",
-        BASE.parent / "components/voice/m5unified-mic-timeout.patch",
-        BASE.parent / "components/voice/m5unified-mic-capture.patch",
-        BASE.parent / "components/voice/m5unified-speaker-meter.patch",
-        BASE.parent / "components/voice/m5unified-duplex-codecs.patch",
+    checkout(
+        ROOT / ".expected",
+        "https://github.com/TartanLlama/expected.git",
+        "1770e3559f2f6ea4a5fb4f577ad22aeb30fbd8e4",
     )
-    for patch in patches:
-        apply_patch(unified, patch)
 
 
 if __name__ == "__main__":

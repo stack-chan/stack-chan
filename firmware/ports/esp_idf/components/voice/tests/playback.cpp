@@ -1,12 +1,73 @@
 #include "../playback_buffer.hpp"
 #include "../playback_meter.hpp"
+#include "../playback_pcm.hpp"
 
 #include <cassert>
 #include <vector>
 
 using namespace stackchan::voice;
 
+namespace {
+std::vector<int16_t> render(uint32_t rate, const std::vector<int16_t>& source, size_t chunk) {
+    PlaybackPcm pcm(rate);
+    std::vector<int16_t> output;
+    auto submit = [&](int16_t* samples, size_t frames) {
+        assert(frames > 0 && frames <= PlaybackPcm::blockFrames);
+        output.insert(output.end(), samples, samples + frames);
+        return success();
+    };
+    for (size_t i = 0; i < source.size(); i += chunk)
+        assert(pcm.render(source.data() + i, std::min(source.size() - i, chunk), false, submit) == success());
+    assert(pcm.render(nullptr, 0, true, submit) == success());
+    return output;
+}
+
+void testPcm() {
+    std::vector<int16_t> source{INT16_MIN, INT16_MAX, 0, 1, -2, 3};
+    for (int i = 0; i < 1500; ++i)
+        source.push_back(int16_t(i * 37 - 26000));
+    for (uint32_t rate : {8000, 11025, 12347, 16000, 22050, 24000, 32000, 44100, 47999, 48000}) {
+        auto samples = render(rate, source, 13);
+        assert(samples == render(rate, source, 1));
+        assert(samples == render(rate, source, source.size()));
+        assert(samples.size() == (source.size() * PlaybackPcm::rate + rate - 1) / rate);
+        for (size_t i = 0; i < samples.size(); ++i) {
+            const size_t index = i * rate / PlaybackPcm::rate;
+            const int part = (i * rate) % PlaybackPcm::rate;
+            const int right = source[std::min(index + 1, source.size() - 1)];
+            const int expected =
+                (source[index] * (PlaybackPcm::rate - part) + right * part) / PlaybackPcm::rate;
+            assert(samples[i] == expected);
+        }
+        assert(samples.back() == source.back());
+        auto one = render(rate, {73}, 1);
+        assert(one.size() == (PlaybackPcm::rate + rate - 1) / rate);
+        for (auto sample : one)
+            assert(sample == 73);
+    }
+    PlaybackPcm pcm(8000);
+    int calls = 0;
+    auto fail = [&](int16_t*, size_t) -> Status {
+        ++calls;
+        return Failure::deadline_exceeded;
+    };
+    assert(pcm.render(source.data(), source.size(), false, fail) == Status(Failure::deadline_exceeded));
+    assert(calls == 1);
+
+    int16_t full[4]{INT16_MIN, INT16_MAX}, quarter[4]{INT16_MIN, INT16_MAX};
+    PlaybackPcm::mix(full, 2, coreS3SpeakerVolume(255, 100));
+    PlaybackPcm::mix(quarter, 2, coreS3SpeakerVolume(255, 25));
+    assert(full[0] == full[1] && full[2] == full[3] && full[2] > 16000 && full[2] < 16400);
+    assert(quarter[0] == quarter[1] && quarter[2] == quarter[3]);
+    assert(std::abs(quarter[0] * 4 - full[0]) <= 140);
+    PlaybackPcm::mix(full, 2, 0);
+    for (auto sample : full)
+        assert(sample == 0);
+}
+} // namespace
+
 int main() {
+    testPcm();
     PlaybackBuffer ring;
     assert(ring.open(32));
     int16_t input[75];

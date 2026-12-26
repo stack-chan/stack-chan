@@ -6,12 +6,13 @@
 
 ### ビルド
 
-mDNS 対応を取り込んだリポジトリで ESP-IDF 5.5.2 と wasm32 用 clang++ を有効にし、リポジトリのルートから実行する。`--work` はリポジトリ外の新規ディレクトリを指定する。生成するホストはこの実機試験専用である。
+ESP-IDF 5.5.2 と wasm32 用 clang++ を有効にし、リポジトリのルートから実行する。`--work` はリポジトリ外の新規ディレクトリを指定する。生成するホストはこの実機試験専用である。
 
 ```bash
-testdir=stackchan-idf/tests/mimic_pair_hil
+testdir=firmware/ports/esp_idf/tests/mimic_pair_hil
+python3 firmware/ports/esp_idf/prepare.py
 python3 "$testdir/build.py" --source "$PWD" --work "$HOME/.cache/mimic-hil-build" --out "$HOME/.cache/mimic-hil-bundle"
-python3 "$testdir/test_run.py" stackchan-idf/tools
+python3 "$testdir/test_run.py" firmware/ports/esp_idf/tools
 g++ -std=c++17 "$testdir/test_guard.cpp" -o "$HOME/.cache/mimic-hil-build/test-guard"
 "$HOME/.cache/mimic-hil-build/test-guard"
 ```
@@ -21,11 +22,11 @@ g++ -std=c++17 "$testdir/test_guard.cpp" -o "$HOME/.cache/mimic-hil-build/test-g
 例では送信側が COM12、受信側が COM6。Windows で pyserial と esptool が使える Python を選び、ビルドした `bundle` を指定する。受信側の首と配線が自由に動く状態で実行する。試験中のタッチは不要。
 
 ```powershell
-$runner = 'stackchan-idf/tests/mimic_pair_hil/run.py'
+$runner = 'firmware/ports/esp_idf/tests/mimic_pair_hil/run.py'
 $bundle = 'C:/path/to/mimic-hil-bundle'
 $backup = Join-Path $env:LOCALAPPDATA ("StackchanHIL/" + [guid]::NewGuid())
-$common = @('--tools','stackchan-idf/tools','--sender','COM12','--receiver','COM6','--backup',$backup)
-python $runner run @common --bundle $bundle --conversation stackchan-idf/build/packages/lan-dialogue-core-fixed.scmod
+$common = @('--tools','firmware/ports/esp_idf/tools','--sender','COM12','--receiver','COM6','--backup',$backup)
+python $runner run @common --bundle $bundle --conversation firmware/ports/esp_idf/build/packages/lan-dialogue-core-fixed.scmod
 ```
 
 書き込み前に2台ともパーティション表が一致することを確認し、各機体の MAC、元の採用スロットと世代、アプリ・両 MOD・NVS・PHY・音声辞書を個別に保存する。`$backup` には設定値を含むのでローカルの利用者専用ディレクトリに置く。試験では非採用スロットとアプリ領域だけを交換する。終了時は各バックアップを同じ MAC の機体と照合して復元し、6領域の SHA-256 と元のスロット・世代の ready を確認する。NVS などの保護領域に変化があれば復元後も試験失敗として記録する。

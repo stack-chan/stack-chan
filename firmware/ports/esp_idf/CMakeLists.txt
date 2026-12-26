@@ -10,19 +10,11 @@ set(IDF_TARGET esp32s3 CACHE STRING "M5Stack CoreS3 target")
 if(NOT IDF_TARGET STREQUAL "esp32s3")
     message(FATAL_ERROR "The CoreS3 host requires IDF_TARGET=esp32s3")
 endif()
-set(base "${CMAKE_CURRENT_SOURCE_DIR}/.upstream")
-if(NOT EXISTS "${base}/components/M5Unified/src/M5Unified.h")
+if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/.expected/include/tl/expected.hpp"
+        OR NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/LovyanHAL/CMakeLists.txt")
     message(FATAL_ERROR "Run python prepare.py from firmware/ports/esp_idf before configuring")
 endif()
-set(EXTRA_COMPONENT_DIRS
-    "${CMAKE_CURRENT_SOURCE_DIR}/LovyanHAL"
-    "${base}/components/M5Unified"
-    "${base}/components/tl_expected"
-    "${base}/components/board"
-    "${base}/components/scs_servo"
-    "${base}/components/jtts"
-    "${base}/components/hts_engine"
-    "${base}/components/saanotts")
+set(EXTRA_COMPONENT_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/LovyanHAL")
 option(STACKCHAN_ENABLE_WEBRTC "Enable ESP WebRTC live_peer support" ON)
 option(STACKCHAN_ENABLE_WAKENET "Enable WakeNet wakeword detector" ON)
 if(STACKCHAN_ENABLE_WEBRTC)
@@ -43,4 +35,8 @@ if(NOT STACKCHAN_ENABLE_WAKENET)
 endif()
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 project(stack-chan-host)
+configure_file("LovyanHAL/LICENSE" "stackchan-licenses/LovyanHAL.txt" COPYONLY)
+foreach(notice IN ITEMS BSL-1.0 Bosch M5Stack)
+    configure_file("components/board/LICENSE-${notice}" "stackchan-licenses/${notice}.txt" COPYONLY)
+endforeach()
 esptool_py_flash_to_partition(flash voice_dict "${CMAKE_CURRENT_SOURCE_DIR}/../../vendor/stackchan-voice/data/stackchan-ja.aqd")

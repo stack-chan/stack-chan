@@ -1,9 +1,9 @@
 """Exercise default MOD Wi-Fi settings with an isolated WPA test AP, restoring NVS in memory.
 
 Build the temporary ESP32-S3 application from the ESP-IDF 5.5 environment:
-    idf.py -C stackchan-idf/tests/fixtures/wifi_softap -B /tmp/sc-wifi-ap -DIDF_TARGET=esp32s3 build
+    idf.py -C firmware/ports/esp_idf/tests/fixtures/wifi_softap -B /tmp/sc-wifi-ap -DIDF_TARGET=esp32s3 build
 Run the test from the repository with pyserial and esptool 5 installed:
-    python stackchan-idf/tests/hil/settings_wifi_cores3.py --port COM12 --ap-port COM6 --ap-image /tmp/sc-wifi-ap/stackchan_wifi_fixture.bin
+    python firmware/ports/esp_idf/tests/hil/settings_wifi_cores3.py --port COM12 --ap-port COM6 --ap-image /tmp/sc-wifi-ap/stackchan_wifi_fixture.bin
 """
 
 import argparse

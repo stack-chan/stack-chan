@@ -1,6 +1,6 @@
 # ESP-IDF 版の lint と format
 
-`stackchan-idf` から実行する。C/C++ の書式には clang-format、静的解析には clang-tidy、Python の lint と書式には Ruff を使う。GitHub Actions は ESP-IDF 5.5.2 の公式コンテナで同じ設定とコマンドを実行する。
+`firmware/ports/esp_idf` から実行する。C/C++ の書式には clang-format、静的解析には clang-tidy、Python の lint と書式には Ruff を使う。GitHub Actions は ESP-IDF 5.5.2 の公式コンテナで同じ設定とコマンドを実行する。
 
 ## 初回準備
 
@@ -36,4 +36,4 @@ CI の pull request は分岐点、push は直前のコミットを基準にす�
 
 対象は Git 管理下の C/C++ ソース・ヘッダーと Python。ダウンロードした依存関係、ビルド生成物、取り込んだままの yxml、データテーブル形式の `.inc` は対象外。AVDS などリポジトリ側で改変した C/C++ 実装は対象に含む。
 
-CoreS3 の解析では、例外を無効にしたコンパイル時に M5GFX の `RESULT_DISABLE_EXCEPTIONS` を選ぶ。依存する scs_servo が未設定の UART を列挙型の値 −1 で表すため、Clang の `enum-constexpr-conversion` は解析を中断するエラーから警告に切り替える。プロジェクトの対象行で発生した警告は clang-tidy がエラーとして扱う。
+CI は `python tests/host_components.py build/quality` で ESP-IDF の生成したコンポーネント一覧を検査する。ボード、音声合成、サーボ通信の参照元と LovyanHAL への依存を確認し、旧チェックアウトや M5Unified、M5GFX が混入したら失敗する。

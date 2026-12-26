@@ -17,16 +17,22 @@ python prepare.py
 idf.py build
 ```
 
-初回の `prepare.py` は固定リビジョンのボードサポート、ShapoGFX、LovyanHAL v2、wasm3 を取得し、M5Unified と wasm3 にパッチを適用する。Xtensa では wasm3 が連続する命令を4個ずつ実行してループへ戻るため、長い関数でも直列の命令数に比例してネイティブスタックが増えない。関数の呼び出しには16 KiBの上限を適用する。ホストの出力は `build/stack-chan-host.bin`。
+初回の `prepare.py` は ShapoGFX、LovyanHAL v2、wasm3、ESP WebRTC、dr_libs、tl::expected を固定リビジョンで取得する。CoreS3 のボード制御、サーボ通信、フォルマント音声合成はこのリポジトリに含まれる。以前の環境から切り替える場合は `python prepare.py` の後に `idf.py reconfigure` を実行し、古いコンポーネントの参照を更新する。
+
+ShapoGFX が顔とウィジェットを描画し、LovyanHAL の [CoreS3 ボード実装](components/board/cores3.cpp) が LCD とタッチを初期化する。[LCD 転送](docs/avatar3d.md) と SD カードは SPI2 を共有する。電源、センサー、音声コーデックは共通の I²C バスを使い、音声の入出力は LovyanHAL の I²S を使う。
+
+`prepare.py` は LovyanHAL の CoreS3 に[バス共有用の変更](components/board/cores3-shared-buses.patch)を適用する。GC0308 のカメラドライバーと LovyanHAL が同じ I²C コントローラーを借り、起動時は SD カードを SPI モードに切り替えるコマンドを LCD の初期化前に送る。
+
+`prepare.py` は wasm3 に実行用パッチを適用する。Xtensa では wasm3 が連続する命令を4個ずつ実行してループへ戻るため、長い関数でも直列の命令数に比例してネイティブスタックが増えない。関数の呼び出しには16 KiBの上限を適用する。ホストの出力は `build/stack-chan-host.bin`。
 
 WebRTC 有効時は、音声の入出力と TLS 通信に必要な内部 RAM を確保するため、512 バイトを超える通常のメモリ割り当てでは PSRAM を優先する。この設定は同じホスト上のすべての MOD に適用される。既存の `sdkconfig` を使う場合は、`idf.py menuconfig` で `SPIRAM_MALLOC_ALWAYSINTERNAL` を検索して `512` に設定し、ホストを再ビルドする。
 
 ## 初回セットアップとホスト更新
 
-配布 ZIP にブートローダー、パーティション表、ホスト、音声辞書、標準 MOD を同梱する。標準 MOD はほかの MOD と同じ SDK とビルドコマンドで作成する。
+配布 ZIP にブートローダー、パーティション表、ホスト、音声辞書、標準 MOD を同梱する。ボードや描画ライブラリのライセンスは ZIP のコメントに含める。標準 MOD はほかの MOD と同じ SDK とビルドコマンドで作成する。
 
 ```sh
-python tools/mod.py build packages/default_behavior/mod.cpp -o build/packages/default-behavior.scmod
+python tools/mod.py build ../../packages/default_behavior/mod.cpp -o build/packages/default-behavior.scmod
 python tools/firmware.py package --build-dir build --default-mod build/packages/default-behavior.scmod -o build/stackchan-cores3.zip
 ```
 
@@ -49,8 +55,8 @@ Wi-Fi は保存済みの `stackchan_cfg/wifi_ssid` と `wifi_pass`、次に Modd
 ビルドには wasm32 対応の clang++ と wasm-ld を使う。`--compiler` でコンパイラのパスを指定できる。
 
 ```sh
-python tools/mod.py build packages/examples/hand_props/mod.cpp -o build/packages/examples/hand_props.scmod
-python tools/mod.py build packages/probes/voice_echo/mod.cpp -o build/packages/probes/voice_echo.scmod
+python tools/mod.py build ../../packages/examples/hand_props/mod.cpp -o build/packages/examples/hand_props.scmod
+python tools/mod.py build ../../packages/probes/voice_echo/mod.cpp -o build/packages/probes/voice_echo.scmod
 python tools/mod.py install build/packages/probes/voice_echo.scmod --port PORT
 ```
 
@@ -95,8 +101,8 @@ C++ ホスト内の音声型は `components/voice/include/stackchan/audio_runtim
 `packages/probes/render_while_receiving` は実機向けの通信試験。PC と CoreS3 を同じ LAN につなぐ。PC の LAN アドレスに合わせて MOD をビルドし、検証サーバーを別の端末で起動してからインストールする。
 
 ```sh
-python packages/probes/render_while_receiving/probe.py build --origin http://192.168.1.20:4242 -o build/packages/render.scmod
-python packages/probes/render_while_receiving/probe.py serve --bind 192.168.1.20 --port 4242
+python ../../packages/probes/render_while_receiving/probe.py build --origin http://192.168.1.20:4242 -o build/packages/render.scmod
+python ../../packages/probes/render_while_receiving/probe.py serve --bind 192.168.1.20 --port 4242
 python tools/mod.py install build/packages/render.scmod --port PORT
 ```
 
@@ -114,7 +120,8 @@ python tools/mod.py install build/packages/render.scmod --port PORT
 
 ## 移植元
 
-- ボードサポートと音声合成は [ciniml/stackchan-idf の固定リビジョン](https://github.com/ciniml/stackchan-idf/tree/34ad86d375646e47e25594df9b9308fdca0512dc)。
+- [ボード](components/board/NOTICE.md)、[SCS サーボ通信](components/scs_servo/PROVENANCE.md)、[日本語音声合成](components/jtts/PROVENANCE.md) は ciniml/stackchan-idf から必要な処理を移植した。ビルド時に移植元のチェックアウトは不要。バイナリ配布時には [BMI270 のライセンス](components/board/LICENSE-Bosch) を同梱する。
+- [音声コーデックの設定](components/voice/cores3_stream.cpp) は M5Stack の実装を参考にした。[ライセンス](components/voice/LICENSE-M5Stack)を参照。
 - 新音声 I/F、手と小物、MOD のライフサイクルは [feat/mod-hand-prop-gestures](https://github.com/stack-chan/stack-chan/tree/c8fc50f1f53cf8df222bc977b4f468d64071687c)。このリビジョンは [DDD・ROP の変更](https://github.com/stack-chan/stack-chan/tree/58d4225af19a4c282cb677c08a299371048065bb) と [音声ストリーミングの変更](https://github.com/stack-chan/stack-chan/tree/36fa67d16f4d46b800409f70865c89407e0086b7) を含む。
 - 追加の表情エフェクトは [effect-refresh](https://github.com/stack-chan/stack-chan/tree/b994b06ca4279bc69daeba40fe60b1b082f9b672)。
 

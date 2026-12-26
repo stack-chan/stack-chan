@@ -1,9 +1,19 @@
 #pragma once
 
 #include "stackchan/expression.hpp"
+#include <mutex>
 
 namespace stackchan::lcd {
-// Render task only, with board::peripheralBus() locked.
 void begin();
-void write(expression::Surface band);
+
+class Frame {
+  public:
+    Frame();
+    ~Frame();
+    void write(expression::Surface band);
+    void finish();
+
+  private:
+    std::unique_lock<std::mutex> bus_;
+};
 } // namespace stackchan::lcd

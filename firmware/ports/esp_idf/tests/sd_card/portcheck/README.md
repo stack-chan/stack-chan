@@ -7,7 +7,7 @@ The seed and cleanup firmware accept USB console commands for one file, `/mods/P
 Run the following with ESP-IDF 5.5.2 and a wasm32 C++ toolchain on PATH. Set `CHECKOUT` to a disposable copy of the full repository, `FIXTURE` to this directory, and `OUT` to an existing output directory outside the build. Prepare the dependencies as for a regular CoreS3 build. Use an sdkconfig with the USB touch console, FAT long filenames and the servo driver set to `none`. Both images and the ordinary host must use the same partition table.
 
 ```sh
-cd "$CHECKOUT/stackchan-idf"
+cd "$CHECKOUT/firmware/ports/esp_idf"
 python3 tools/mod.py build tests/fixtures/balloon_gallery/mod.cpp -o "$OUT/PortCheck20261201.scmod"
 python3 "$FIXTURE/contract.py" "$OUT/PortCheck20261201.scmod"
 for mode in seed cleanup; do

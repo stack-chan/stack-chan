@@ -8,10 +8,10 @@ The native test covers the retry intervals, connection and clock deadlines, and 
 
 In a separate checkout, apply `tests/startup_wifi/fixture.patch` from the repository root using its full repository-relative path. Build a host with the touch console enabled, the servo driver set to `none` and `CONFIG_STACKCHAN_BOOT_SNTP_SERVER` set to the Windows computer's LAN IPv4 address. The fixture injects three missing-access-point results in RAM after each reset. The retry group uses the real radio and the stored station configuration. The clock peer listens on UDP port 19123 so Windows Time can continue using its normal port.
 
-Build the normal default-behavior package from the same source. From `stackchan-idf`, run:
+Build the normal default-behavior package from the same source. From `firmware/ports/esp_idf`, run:
 
 ```sh
-python packages/examples/voice_path_check/tests/trial.py --port COM12 --check-wifi --table partition-table.bin \
+python ../../packages/examples/voice_path_check/tests/trial.py --port COM12 --check-wifi --table partition-table.bin \
   --original-host original.bin --original-mod original.scmod --host fixture.bin \
   --sdkconfig fixture.sdkconfig --package default-behavior.scmod -- \
   tests/startup_wifi/cores3.py --bind <pc-ip> --device <robot-ip>

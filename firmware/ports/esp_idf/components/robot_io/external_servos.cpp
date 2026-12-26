@@ -181,6 +181,7 @@ public:
             xTaskNotifyGive(task_);
         return ok;
     }
+    bool sceneUsesSamples() const override { return config_.driver == Driver::pwm; }
     bool setPose(Pose p, double seconds) override {
         std::lock_guard lock(lock_);
         if (config_.driver != Driver::pwm)

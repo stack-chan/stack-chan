@@ -21,6 +21,7 @@
 #include <esp_system.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
+#include <new>
 
 int32_t stackchan_wifi_call(uint32_t, uint8_t*, uint32_t, const char*, size_t);
 void stackchan_wifi_close();
@@ -105,5 +106,26 @@ ModPlatform espIdfModPlatform() {
         [](size_t bytes) -> void* { return heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT); },
         [](void* ptr) { heap_caps_free(ptr); },
         esp_rom_crc32_le,
+        [](void (*run)(void*), void* argument) {
+            struct Work {
+                void (*run)(void*);
+                void* argument;
+            };
+            auto job = new (std::nothrow) Work{run, argument};
+            if (!job)
+                return false;
+            if (xTaskCreate(
+                    [](void* opaque) {
+                        auto work = static_cast<Work*>(opaque);
+                        const auto task = *work;
+                        delete work;
+                        task.run(task.argument);
+                        vTaskDelete(nullptr);
+                    },
+                    "mod-audio", 8192, job, 2, nullptr) == pdPASS)
+                return true;
+            delete job;
+            return false;
+        },
     };
 }

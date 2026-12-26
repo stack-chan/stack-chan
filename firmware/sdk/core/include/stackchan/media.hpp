@@ -24,13 +24,14 @@ class MediaPlayer {
     Http http_;
     Get get_;
     voice::Speaker speaker_;
+    AudioLease media_;
     Http::Request<2048> request_{};
     Http::Chunk<SC_MEDIA_CHUNK> input_{};
     char url_[2048];
     uint32_t length_{};
     Mode mode_ = Mode::finite;
     State state_ = State::idle;
-    bool reconnect_{}, httpOpen_{}, decoder_{}, leased_{};
+    bool reconnect_{}, httpOpen_{}, decoder_{}, leased_{}, channelled_{}, interrupted_{};
     double position_{}, duration_{}, seekTo_{}, decoded_{};
     float volume_ = 1;
     LivePrebuffer* prebuffer_{};
@@ -49,15 +50,27 @@ class MediaPlayer {
         return releaseSpeaker();
     }
     Status releaseSpeaker() {
+        interrupted_ = false;
         if (!leased_) return Status::ok({});
         leased_ = false;
-        return speaker_.runtime.release();
+        return channelled_ ? media_.close() : speaker_.runtime.release();
     }
     Status acquireSpeaker() {
-        auto got = speaker_.runtime.acquire({250, 16384});
-        if (got.isErr()) return got;
+        const auto channel = AudioLease::open(AudioChannel::media);
+        channelled_ = channel.isOk();
+        if (!channelled_ && channel.error() != SC_UNAVAILABLE)
+            return Status::err(channel.error());
+        if (channelled_)
+            media_ = channel.value();
+        constexpr sc_budget budget{250, 16384};
+        auto got = channelled_ ? media_.startMedia(budget) : speaker_.runtime.acquire(budget);
+        if (got.isErr()) {
+            if (channelled_)
+                media_.close();
+            return got;
+        }
         leased_ = true;
-        return speaker_.runtime.setVolume(volume_);
+        return setVolume(volume_);
     }
     Status prime() {
         auto chunk = http_.read(input_);
@@ -112,6 +125,7 @@ public:
         : url_{}, prebuffer_(&buffer), bufferedMode_(mode) {}
     MediaPlayer(const MediaPlayer&) = delete;
     State state() const { return state_; }
+    bool interrupted() const { return interrupted_; }
     Progress progress() const { return {position_, duration_, true, mode_ == Mode::finite && length_ != 0}; }
     Status open(Source source, float volume = 1) {
         if (length_) return Status::err(SC_BUSY);
@@ -130,7 +144,9 @@ public:
     Status setVolume(float volume) {
         if (!(volume >= 0 && volume <= 1)) return Status::err(SC_INVALID);
         volume_ = volume;
-        return leased_ ? speaker_.runtime.setVolume(volume) : Status::ok({});
+        if (!leased_)
+            return Status::ok({});
+        return channelled_ ? media_.setMediaGain(volume) : speaker_.runtime.setVolume(volume);
     }
     Status stop() {
         auto done = release();
@@ -177,6 +193,14 @@ public:
             return Next::ok(1);
         }
         if (state_ != State::buffering && state_ != State::playing) return Next::ok(0);
+        if (channelled_) {
+            const auto paused = media_.mediaPaused();
+            if (paused.isErr())
+                return fail(paused.error());
+            interrupted_ = paused.value();
+            if (interrupted_)
+                return Next::ok(20);
+        }
         if (priming_) {
             const auto primed = prime();
             return primed.isErr() ? fail(primed.error()) : Next::ok(1);

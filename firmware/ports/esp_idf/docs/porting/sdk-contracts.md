@@ -49,6 +49,25 @@ On unload, [InstalledMod::release](../../../../runtime/installed_mod.cpp) drops 
 | [rfid](https://github.com/stack-chan/stack-chan/blob/c8fc50f1/firmware/mods/examples/rfid/mod.js) | `robot.ui.showBalloon`, `Timer.clear`, `Timer.repeat`, `robot.ui.drawer.addDrawerButton` | [rfid](../../../../packages/examples/rfid/mod.cpp) `Rfid::open`, `Rfid::sample`, `Rfid::readNDEF`, `Rfid::writeTestURI`, `Rfid::close` | Reader polling and explicit write action | `Timer.clear`, `previous.close`, `robot.ui.drawer.removeDrawerButton` | `stop` → `ctx.lifecycle.cancelTimer`, `Rfid::close` | [test.mjs](../../../../packages/examples/rfid/test.mjs) |
 | [web_radio](https://github.com/stack-chan/stack-chan/blob/c8fc50f1/firmware/mods/examples/web_radio/mod.ts) | `mod-kit`, `web-radio-adapters`, `web-radio-config`, `web-radio-workflow` | [web_radio](../../../../packages/examples/web_radio/mod.cpp) `media::MediaPlayer::open`, `media::MediaPlayer::pump`, `media::MediaPlayer::stop` | Station selection and active stream | `app.stop` | `close` → `ctx.ui.hideBalloon`, `player.stop` | [podcast_radio_cores3.py](../../tests/hil/podcast_radio_cores3.py) |
 
+## Audio channels
+
+`ctx.audio.acquire(AudioChannel::speech)` creates a speech lease. `startSay(text)` returns a playback ID
+when the host accepts local formant speech. `Mod::onSpeechEnded` reports the same ID and a completed, cancelled,
+or failed result on the MOD event thread, after the output lease is released. Use that callback to close a
+turn’s scope, rather than polling for silence. `abort()` requests cancellation; `close()` also discards future
+notifications for that lease. Unloading cancels playback and waits for the worker before loading another MOD.
+The existing `ctx.conversation.say()` is still synchronous.
+
+A speech turn pauses `media::MediaPlayer` after it drains already-queued audio. While paused, the player
+stops decoding and reading. The host resumes the same MP3 decoder and HTTP response at the next frame, with
+the current volume. If the server disconnects, the existing source failure or live reconnect rules still
+apply. An explicit stop or pause during speech prevents automatic resumption.
+
+CoreS3 still has a single PCM output path. `AudioChannel::sfx` accepts a tone of up to 250 ms and briefly
+pauses media, but cannot interrupt active speech. An occupied foreground channel returns `SC_BUSY`.
+Raw PCM/voice providers still use their existing exclusive lease; this API does not mix or preempt those
+sessions. Older hosts continue to use the exclusive media path.
+
 ## Independently verifiable follow-ups
 
 1. **Settings BLE session (standard MOD).** The original setup screen owns a PreferenceServer. The [ported screen](../../../../packages/default_behavior/behavior.hpp) opens, polls and closes [preferenceBle](../../../../sdk/core/include/stackchan/preference_ble.hpp). The [service](../../target/stackchan_preference_ble.cpp) binds fragments to a connection and discards pending work when the connection changes. [Device evidence](preference-ble.md) covers split writes, disconnect, notification, display and persistence. The earlier outstanding GATT note in [port status](port-status.md) predates this run. The [guest harness](../../../../packages/default_behavior/wasm3_test.cpp) returns SC_UNAVAILABLE on open. The [receiver regression](../../tests/installed_mod/preference_receiver.cpp) establishes only that a reused connection ID cannot complete the previous session’s fragment after reconnect. Both open and connect reset receiver state, so the test also passes if its explicit close is removed. Separate PR acceptance criterion: with a successful fake service, leave settings with a partial write, reopen, and observe one close per acquired service and no write from the previous session. This belongs to standard settings, outside the 42 examples; the existing ABI already supports it.

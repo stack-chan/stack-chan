@@ -105,6 +105,6 @@ if (rop) {
         return 0;
     });
     assert.equal(run(3),0);
-    assert.deepEqual(calls,["second","nested","first","late","nested","first"]);
+    assert.deepEqual(calls,["second","nested","first","late","nested","first","value second","value first"]);
 }
 console.log("Compiled WASM guest lifecycle, hand props, voice pipeline playback/failure/cleanup, and HTTP wire contract passed.");

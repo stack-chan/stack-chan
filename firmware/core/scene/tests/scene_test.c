@@ -59,8 +59,11 @@ static void test_validation(void) {
 
     sc_scene_init(&eng);
 
+    assert(sc_scene_validate(NULL) == 0);
+
     /* Invalid lane */
     d = make_desc(1u, SC_RES_NECK, 500u, 99u, SC_POLICY_REPLACE);
+    assert(sc_scene_validate(&d) == 0);
     assert(sc_scene_start(&eng, &d, 0) == 0u);
 
     /* Invalid policy */
@@ -454,6 +457,138 @@ static void test_events_and_looping(void) {
     assert(out.next_delay_ms == 200);
 }
 
+static void assert_end(const struct sc_scene_step_out* out, uint8_t index, uint32_t id, uint8_t reason) {
+    assert(index < out->ended_count);
+    assert(out->ended[index].scene_id == id);
+    assert(out->ended[index].reason == reason);
+}
+
+static void test_end_reasons_and_markers(void) {
+    struct sc_scene_engine eng;
+    struct sc_scene_step_out out;
+    struct sc_scene_desc ongoing = make_desc(1u, SC_RES_AUDIO, 0u, SC_LANE_ACTIVITY, SC_POLICY_REPLACE);
+    struct sc_scene_desc ending = make_desc(2u, SC_RES_AUDIO, 10u, SC_LANE_REACTION, SC_POLICY_REPLACE);
+
+    sc_scene_init(&eng);
+    add_event(&ongoing, 10u, 2u, 7);
+    add_event(&ending, 10u, 2u, -5);
+    assert(sc_scene_validate(&ending) == 1);
+    uint32_t replaced = sc_scene_start(&eng, &ongoing, 0);
+    uint32_t completed = sc_scene_start(&eng, &ending, 0);
+    uint32_t cancelled = sc_scene_start(&eng, &ongoing, 0);
+
+    assert(replaced != 0u && completed != 0u && cancelled != 0u);
+    assert(sc_scene_cancel(&eng, replaced) == 0);
+    assert(sc_scene_cancel_owner(&eng, 1u) == 1u);
+    assert(sc_scene_cancel_owner(&eng, 1u) == 0u);
+    sc_scene_step(&eng, 10, &out);
+
+    assert(out.event_count == 1u);
+    assert(out.events[0].scene_id == completed && out.events[0].offset_ms == 10u);
+    assert(out.events[0].kind == 2u && out.events[0].payload == -5);
+    assert(out.ended_count == 3u);
+    assert_end(&out, 0u, replaced, SC_SCENE_END_REPLACED);
+    assert_end(&out, 1u, cancelled, SC_SCENE_END_CANCELLED);
+    assert_end(&out, 2u, completed, SC_SCENE_END_COMPLETED);
+    assert(sc_scene_cancel(&eng, completed) == 0);
+    sc_scene_step(&eng, 10, &out);
+    assert(out.event_count == 0u && out.ended_count == 0u);
+}
+
+static void test_terminal_capacity_limits_admission_not_cancellation(void) {
+    struct sc_scene_engine eng;
+    struct sc_scene_step_out out;
+    struct sc_scene_desc d = make_desc(1u, SC_RES_AUDIO, 100u, SC_LANE_ACTIVITY, SC_POLICY_REPLACE);
+    uint32_t ids[SC_SCENE_MAX_ACTIVE];
+
+    sc_scene_init(&eng);
+    for (int i = 0; i < SC_SCENE_MAX_ACTIVE; ++i) {
+        ids[i] = sc_scene_start(&eng, &d, i);
+        assert(ids[i] != 0u);
+    }
+    assert(sc_scene_start(&eng, &d, SC_SCENE_MAX_ACTIVE) == 0u);
+    assert(sc_scene_cancel(&eng, ids[SC_SCENE_MAX_ACTIVE - 1]) == 1);
+    assert(sc_scene_start(&eng, &d, SC_SCENE_MAX_ACTIVE) == 0u);
+    sc_scene_step(&eng, SC_SCENE_MAX_ACTIVE, &out);
+    assert(out.ended_count == SC_SCENE_MAX_ACTIVE);
+    for (uint8_t i = 0u; i < SC_SCENE_MAX_ACTIVE - 1; ++i)
+        assert_end(&out, i, ids[i], SC_SCENE_END_REPLACED);
+    assert_end(&out, SC_SCENE_MAX_ACTIVE - 1, ids[SC_SCENE_MAX_ACTIVE - 1], SC_SCENE_END_CANCELLED);
+
+    for (int i = 0; i < SC_SCENE_MAX_ACTIVE; ++i) {
+        d.resource_mask = 1u << i;
+        ids[i] = sc_scene_start(&eng, &d, 10);
+        assert(ids[i] != 0u);
+    }
+    assert(sc_scene_start(&eng, &d, 10) == 0u);
+    assert(sc_scene_cancel_owner(&eng, 1u) == SC_SCENE_MAX_ACTIVE);
+    sc_scene_step(&eng, 10, &out);
+    assert(out.ended_count == SC_SCENE_MAX_ACTIVE);
+    for (uint8_t i = 0u; i < SC_SCENE_MAX_ACTIVE; ++i)
+        assert_end(&out, i, ids[i], SC_SCENE_END_CANCELLED);
+    sc_scene_step(&eng, 10, &out);
+    assert(out.ended_count == 0u);
+}
+
+static void test_concurrent_loop_marker_batches(void) {
+    struct sc_scene_engine eng;
+    struct sc_scene_step_out out;
+    struct sc_scene_desc d = make_desc(1u, 0u, 10u, SC_LANE_ACTIVITY, SC_POLICY_REPLACE);
+    uint32_t ids[SC_SCENE_MAX_ACTIVE];
+
+    sc_scene_init(&eng);
+    d.loop = 1u;
+    for (uint8_t i = 0u; i < SC_SCENE_MAX_EVENTS; ++i)
+        add_event(&d, i + 1u, i, -((int32_t)i));
+    for (int i = 0; i < SC_SCENE_MAX_ACTIVE; ++i) {
+        ids[i] = sc_scene_start(&eng, &d, 0);
+        assert(ids[i] != 0u);
+    }
+    sc_scene_step(&eng, 0, &out);
+    assert(out.event_count == 0u);
+    sc_scene_step(&eng, 19, &out);
+    assert(out.event_count == 2 * SC_SCENE_MAX_ACTIVE * SC_SCENE_MAX_EVENTS);
+    assert(out.ended_count == 0u);
+    for (int i = 0; i < SC_SCENE_MAX_ACTIVE; ++i) {
+        for (int j = 0; j < 2 * SC_SCENE_MAX_EVENTS; ++j) {
+            const struct sc_scene_event_fired* fired = &out.events[i * 2 * SC_SCENE_MAX_EVENTS + j];
+            assert(fired->scene_id == ids[i]);
+            assert(fired->offset_ms == (uint32_t)(j % SC_SCENE_MAX_EVENTS) + 1u);
+            assert(fired->kind == j % SC_SCENE_MAX_EVENTS);
+            assert(fired->payload == -(j % SC_SCENE_MAX_EVENTS));
+        }
+    }
+    sc_scene_step(&eng, 19, &out);
+    assert(out.event_count == 0u);
+}
+
+static void test_wrapped_ids_keep_recency_and_pending_notifications_distinct(void) {
+    struct sc_scene_engine eng;
+    struct sc_scene_step_out out;
+    struct sc_scene_desc d = make_desc(1u, SC_RES_NECK, 0u, SC_LANE_ACTIVITY, SC_POLICY_REPLACE);
+
+    sc_scene_init(&eng);
+    add_seg(&d, 0u, 0u, 0u, SC_TRACK_POS_ABS, SC_CURVE_STEP, 0.0f);
+    assert(sc_scene_start(&eng, &d, 0) == 1u);
+    d.resource_mask = SC_RES_EFFECT;
+    uint32_t cancelled = sc_scene_start(&eng, &d, 0);
+    assert(cancelled == 2u && sc_scene_cancel(&eng, cancelled) == 1);
+
+    eng.next_scene_id = UINT32_MAX - 1u;
+    d.resource_mask = SC_RES_HANDS;
+    assert(sc_scene_start(&eng, &d, 0) == UINT32_MAX);
+    d.resource_mask = SC_RES_EXPRESSION;
+    d.segments[0].value = 1.0f;
+    uint32_t newest = sc_scene_start(&eng, &d, 0);
+    assert(newest == 3u);
+
+    sc_scene_step(&eng, 0, &out);
+    assert(out.ended_count == 1u);
+    assert_end(&out, 0u, cancelled, SC_SCENE_END_CANCELLED);
+    assert(out.samples[0].scene_id == newest);
+    assert(near_f(out.samples[0].value, 1.0f, 1e-5f));
+}
+
 static void test_hsv_to_rgb(void) {
     uint8_t r = 0u;
     uint8_t g = 0u;
@@ -700,7 +835,33 @@ static void test_velocity_stops_at_scene_or_segment_end(void) {
     }
 }
 
+static void test_admission_multi_replace_and_reset(void) {
+    struct sc_scene_engine eng;
+    struct sc_scene_step_out out;
+    struct sc_scene_desc a = make_desc(1u, SC_RES_NECK, 100u, SC_LANE_ACTIVITY, SC_POLICY_REPLACE);
+    struct sc_scene_desc b = make_desc(1u, SC_RES_LIGHT, 100u, SC_LANE_ACTIVITY, SC_POLICY_REPLACE);
+    struct sc_scene_desc both =
+        make_desc(1u, SC_RES_NECK | SC_RES_LIGHT, 100u, SC_LANE_ACTIVITY, SC_POLICY_REJECT);
+    sc_scene_init(&eng);
+    assert(sc_scene_can_start(&eng, &a));
+    uint32_t ai = sc_scene_start(&eng, &a, 0);
+    uint32_t bi = sc_scene_start(&eng, &b, 0);
+    assert(ai && bi && !sc_scene_can_start(&eng, &both));
+    both.policy = SC_POLICY_REPLACE;
+    assert(sc_scene_can_start(&eng, &both));
+    assert(sc_scene_start(&eng, &both, 0));
+    sc_scene_step(&eng, 0, &out);
+    assert(out.ended_count == 2);
+    assert(out.ended[0].scene_id == ai && out.ended[0].reason == SC_SCENE_END_REPLACED);
+    assert(out.ended[1].scene_id == bi && out.ended[1].reason == SC_SCENE_END_REPLACED);
+    assert(sc_scene_cancel_owner(&eng, 1u) == 1u);
+    sc_scene_reset(&eng);
+    sc_scene_step(&eng, 0, &out);
+    assert(out.ended_count == 0 && sc_scene_can_start(&eng, &both));
+}
+
 int main(void) {
+    test_admission_multi_replace_and_reset();
     test_position_boundary_is_independent_of_sampling();
     test_velocity_stops_at_scene_or_segment_end();
     test_validation();
@@ -710,6 +871,10 @@ int main(void) {
     test_multiturn_pos_rel_and_pos_abs();
     test_velocity_infinite_and_anti_unwinding();
     test_events_and_looping();
+    test_end_reasons_and_markers();
+    test_terminal_capacity_limits_admission_not_cancellation();
+    test_concurrent_loop_marker_batches();
+    test_wrapped_ids_keep_recency_and_pending_notifications_distinct();
     test_hsv_to_rgb();
     test_light_fade_hue_circle();
     test_light_patterns();

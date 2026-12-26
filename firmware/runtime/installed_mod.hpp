@@ -1,5 +1,6 @@
 #pragma once
-#include "mod_scene.hpp"
+#include "audio_channels.hpp"
+#include "installed_scene.hpp"
 #include "stackchan/context.hpp"
 #include "stackchan/drawer_model.hpp"
 #include "stackchan/mod_loader.hpp"
@@ -35,9 +36,8 @@ struct ModPlatform {
     int32_t (*preferenceCall)(uint32_t, uint8_t*, uint32_t){};
     bool (*usbApprovalTap)(uint32_t, uint32_t){};
     void (*usbCloseDock)(bool){};
-    int32_t (*usbRemoteCall)(stackchan::voice::AudioRuntime&, stackchan::expression::DrawerModel*, uint32_t,
-                             uint8_t*, uint32_t){};
-    int32_t (*usbStartDock)(stackchan::voice::AudioRuntime&){};
+    int32_t (*usbRemoteCall)(uint32_t, uint8_t*, uint32_t){};
+    int32_t (*usbStartDock)(ModAudioChannels::DockPort, bool remote, stackchan::expression::DrawerModel*){};
     int32_t (*usbPollDock)(){};
     int32_t (*sampleTemperature)(void*, uint32_t){};
     void (*log)(int, const char*, const char*){};
@@ -45,11 +45,14 @@ struct ModPlatform {
     void* (*allocDecoder)(size_t){};
     void (*freeDecoder)(void*){};
     uint32_t (*crc32)(uint32_t, const uint8_t*, uint32_t){};
+    ModAudioChannels::StartWorker startAudioWorker{};
 };
 class InstalledMod {
   public:
     explicit InstalledMod(stackchan::StackchanContext& context, ModPlatform platform = {})
-        : ctx_(context), platform_(platform), mp3_(platform.allocDecoder, platform.freeDecoder) {}
+        : ctx_(context), platform_(platform),
+          audioChannels_(context.audio.speaker.runtime, stackchan::speech::render, platform.startAudioWorker),
+          mp3_(platform.allocDecoder, platform.freeDecoder) {}
     ~InstalledMod() { close(); }
     stackchan::mod_loader::Installed start();
     void touchEnded(uint32_t event = SC_TOUCH_ENDED, uint32_t mainSession = 0);
@@ -78,9 +81,10 @@ class InstalledMod {
     ModHttpStream http_;
     ModHttpStream secondaryHttp_;
     ModServer server_;
-    stackchan::scene_host::ModScene scene_;
     std::unique_ptr<int16_t[]> pcmScratch_;
     size_t pcmCapacity_{};
+    ModAudioChannels audioChannels_;
+    std::optional<sc_audio_end> speechEnded_;
     KoeSynth koe_;
     ModMp3 mp3_;
     std::optional<std::chrono::steady_clock::time_point> timer_;
@@ -90,11 +94,17 @@ class InstalledMod {
     std::optional<std::chrono::steady_clock::time_point> widgetTimer_;
     uint32_t motionInterval_{};
     std::optional<std::chrono::steady_clock::time_point> motionTimer_;
+    std::optional<std::chrono::steady_clock::time_point> sceneTimer_;
+    std::unique_ptr<InstalledScene> scene_;
+    std::optional<sc_scene_notice> sceneNotice_;
+    uint32_t sceneOwner_{};
+    void scheduleScene();
+    void fireScene();
     bool motionTick_{};
     stackchan::expression::DrawerModel::CanvasCallback* callbackCanvas_{};
     bool disposeRequested_{}, disposingApp_{};
-    bool available_{}, active_{}, closeRequested_{}, audioOwned_{}, torqueOwned_{}, poseOwned_{},
-        lightsOwned_{}, lightsTrace_{};
+    bool available_{}, active_{}, closeRequested_{}, torqueOwned_{}, poseOwned_{}, lightsOwned_{},
+        directLightsActive_{}, lightsTrace_{};
 #if CONFIG_STACKCHAN_TRACE_PLAYBACK_RENDER
     bool sawCapture_{}, traceDialogue_{};
     uint32_t timerSerial_{};

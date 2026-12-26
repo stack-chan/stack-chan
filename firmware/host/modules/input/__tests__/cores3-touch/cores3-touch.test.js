@@ -6,6 +6,7 @@ let high = 1
 let closed = 0
 let touched = false
 let afterRead
+let deferRead
 let afterRelease
 let pinReads = 0
 const ports = []
@@ -32,9 +33,15 @@ class Bus {
   }
 
   readBuffer(_register, data, done) {
-    data[0] = touched ? 1 : 0
-    done()
-    afterRead?.()
+    const complete = () => {
+      data[0] = touched ? 1 : 0
+      done()
+      afterRead?.()
+    }
+    if (!deferRead) return complete()
+    const hold = deferRead
+    deferRead = undefined
+    hold(complete)
   }
 
   close() {}
@@ -117,6 +124,28 @@ async function run() {
   const afterMiss = pinReads
   for (let i = 0; i < 3; i++) await nextRead()
   equal(pinReads - afterMiss, 3, 'a missed contact restores polling on every tick')
+
+  // Start a read during release debounce and complete it after the release event.
+  high = 0
+  touched = true
+  await nextRead()
+  const afterLow = pinReads
+  touched = false
+  const release = nextRelease()
+  await nextRead()
+  const complete = await new Promise((resolve) => {
+    deferRead = resolve
+  })
+  equal(await release, afterLow, 'the pending read started without sampling GPIO21')
+  touched = true
+  complete()
+  equal(phases.at(-1), 'began', 'the delayed result starts a new contact')
+  touched = false
+  await nextRelease()
+  await nextRead()
+  const afterDelay = pinReads
+  for (let i = 0; i < 3; i++) await nextRead()
+  equal(pinReads - afterDelay, 3, 'a delayed read cannot reuse an earlier low hint')
 
   screen.close()
   equal(closed, 1, 'closing the driver releases its pin')

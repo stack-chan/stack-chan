@@ -31,7 +31,6 @@ class FT6206 {
   #interrupt
   #expander
   #hintConfirmed = false
-  #lowAtRead = false
   #skippedIdle = false
   #timer
 
@@ -189,7 +188,7 @@ class FT6206 {
     this.#releaseTimer = undefined
   }
 
-  #onData(error) {
+  #onData(error, lowAtRead) {
     const io = this.#io
     if (!io) return
     if (error) {
@@ -210,7 +209,7 @@ class FT6206 {
     this.#clearPendingRelease()
     // Require a real contact with GPIO21 low before skipping idle reads.
     // A contact found on a high fallback read revokes that confirmation.
-    if (io.none) this.#hintConfirmed = this.#lowAtRead
+    if (io.none) this.#hintConfirmed = lowAtRead
     delete io.none
     io.activeTouch = true
 
@@ -263,17 +262,10 @@ class FT6206 {
     this.#expander = undefined
   }
 
-  #shouldPollIdle() {
-    if (!this.#interrupt) return true
+  #readIdleHint() {
+    if (!this.#interrupt) return false
     try {
-      this.#lowAtRead = !this.#interrupt.read()
-      if (!this.#lowAtRead) {
-        if (!this.#hintConfirmed) return true
-        // Skip at most one idle tick, even if GPIO21 misses a transition.
-        this.#skippedIdle = !this.#skippedIdle
-        return !this.#skippedIdle
-      }
-      this.#skippedIdle = false
+      if (this.#interrupt.read()) return false
       // INTN is shared. Acknowledge both AW9523B input ports before sampling
       // the FT6336 so a new contact during acknowledgement is still seen.
       this.#expander.readUint8(0x00)
@@ -284,14 +276,20 @@ class FT6206 {
     }
     this.#closeInterrupt()
     trace('[m5stackchan-cores3] Touch hint failed or stayed low, continuing touch polling\n')
-    return true
+    return false
   }
 
   #doSample() {
-    // none becomes true only after release debounce has finished.
-    if (this.#io.none && !this.#shouldPollIdle()) return
+    // Release debounce can expire during the async read. Only use this read's hint.
+    const idle = this.#io.none === true
+    const lowAtRead = idle && this.#readIdleHint()
+    if (idle && this.#interrupt && this.#hintConfirmed && !lowAtRead && !this.#skippedIdle) {
+      this.#skippedIdle = true
+      return
+    }
+    this.#skippedIdle = false
     if (this.#timer) Timer.schedule(this.#timer)
-    this.#io.readBuffer(REG_TOUCHES, this.#io.buffer, (error) => this.#onData(error))
+    this.#io.readBuffer(REG_TOUCHES, this.#io.buffer, (error) => this.#onData(error, lowAtRead))
   }
 
   get configuration() {

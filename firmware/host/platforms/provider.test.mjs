@@ -50,6 +50,12 @@ async function loadDevice(board) {
     await module.link(link)
     await module.evaluate()
   }
+  for (const key of manifest.preload ?? []) {
+    if (!key.startsWith('config/')) continue
+    const module = await sourceModule(key, path.join(folder, `${manifest.modules[key]}.js`))
+    await module.link(link)
+    await module.evaluate()
+  }
   const lockdown = await sourceModule('lockdown/device', path.join(sdk, 'modules/embedded/system/lockdowndevice.js'))
   await lockdown.link(link)
   await lockdown.evaluate()
@@ -117,6 +123,14 @@ for (const board of ['m5stackchan_cores3', 'stackchan_rt', 'takao_core2_sg90']) 
       assert.equal(touch.options.sensor.hz, 400_000)
       assert.equal(touch.configuration.active, false)
       assert.equal(touch.configuration.timeout, 10)
+      assert.equal(touch.options.interrupt, undefined, 'no expander means ordinary polling')
+      const expander = new device.io.SMBus({ ...device.i2c.internal, address: 0x58 })
+      new device.io.SMBus({ ...device.i2c.default, address: 0x58 })
+      new device.io.SMBus({ ...device.i2c.internal, address: 0x34 })
+      const { interrupt } = new device.sensor.Touch().options
+      assert.equal(interrupt.expander, expander, 'reuse the internal expander opened by SDK setup')
+      assert.equal(interrupt.io, device.io.Digital)
+      assert.equal(interrupt.mode, device.io.Digital.Input)
       const panel = new device.sensor.TouchPanel({ channels: 3, sensitivityLevel: 3 })
       assert.equal(panel.options.sensor.port, context.cameraPort)
       assert.equal(panel.options.sensor.io, device.io.SMBus)

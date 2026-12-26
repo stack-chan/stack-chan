@@ -28,10 +28,14 @@ class FT6206 {
   #onError
   #onSample
   #releaseTimer
+  #interrupt
+  #expander
+  #hintConfirmed = false
+  #skippedIdle = false
   #timer
 
   constructor(options) {
-    const { sensor, reset, onSample, target, onError } = options
+    const { sensor, reset, interrupt, onSample, target, onError } = options
     const io = new sensor.io.Async({
       hz: 400_000,
       address: ADDRESS,
@@ -79,12 +83,7 @@ class FT6206 {
           io.writeUint8(REG_TIMEOUT, timeout, () => {
             // INT_MODE 0x00 = polling. GPIO21 edge interrupts are unreliable on
             // CoreS3, so touch is sampled on a timer instead of waiting on IRQ.
-            io.writeUint8(REG_INT_MODE, 0x00, () => {
-              trace(
-                `[m5stackchan-cores3] Touch polling ready idle=${idleIntervalMs}ms active=${activeIntervalMs}ms releaseDebounce=${releaseDebounceMs}ms\n`,
-              )
-              this.#timer = Timer.set(() => this.#doSample(), 0, idleIntervalMs)
-            })
+            io.writeUint8(REG_INT_MODE, 0x00, () => this.#startPolling(interrupt))
           })
         })
       })
@@ -105,6 +104,7 @@ class FT6206 {
   }
 
   close(callback) {
+    this.#closeInterrupt()
     this.#io?.reset?.close()
     this.#io?.close((error) => callback?.(error))
     this.#io = undefined
@@ -188,9 +188,11 @@ class FT6206 {
     this.#releaseTimer = undefined
   }
 
-  #onData(error) {
+  #onData(error, lowAtRead) {
     const io = this.#io
+    if (!io) return
     if (error) {
+      this.#hintConfirmed = false
       this.#onError?.(error)
       if (this.#timer) Timer.schedule(this.#timer, idleIntervalMs, idleIntervalMs)
       return
@@ -205,6 +207,9 @@ class FT6206 {
     }
 
     this.#clearPendingRelease()
+    // Require a real contact with GPIO21 low before skipping idle reads.
+    // A contact found on a high fallback read revokes that confirmation.
+    if (io.none) this.#hintConfirmed = lowAtRead
     delete io.none
     io.activeTouch = true
 
@@ -235,9 +240,56 @@ class FT6206 {
     this.#onSample?.()
   }
 
+  #startPolling(interrupt) {
+    if (!this.#io) return
+    if (interrupt) {
+      try {
+        this.#interrupt = new interrupt.io({ pin: interrupt.pin, mode: interrupt.mode })
+        this.#expander = interrupt.expander
+      } catch {
+        trace('[m5stackchan-cores3] GPIO21 unavailable, continuing touch polling\n')
+      }
+    }
+    trace(
+      `[m5stackchan-cores3] Touch polling ready idle=${idleIntervalMs}ms active=${activeIntervalMs}ms releaseDebounce=${releaseDebounceMs}ms hint=${Boolean(this.#interrupt)}\n`,
+    )
+    this.#timer = Timer.set(() => this.#doSample(), 0, idleIntervalMs)
+  }
+
+  #closeInterrupt() {
+    this.#interrupt?.close()
+    this.#interrupt = undefined
+    this.#expander = undefined
+  }
+
+  #readIdleHint() {
+    if (!this.#interrupt) return false
+    try {
+      if (this.#interrupt.read()) return false
+      // INTN is shared. Acknowledge both AW9523B input ports before sampling
+      // the FT6336 so a new contact during acknowledgement is still seen.
+      this.#expander.readUint8(0x00)
+      this.#expander.readUint8(0x01)
+      if (this.#interrupt.read()) return true
+    } catch {
+      // Ignore hint failures so that the pending controller read still runs.
+    }
+    this.#closeInterrupt()
+    trace('[m5stackchan-cores3] Touch hint failed or stayed low, continuing touch polling\n')
+    return false
+  }
+
   #doSample() {
+    // Release debounce can expire during the async read. Only use this read's hint.
+    const idle = this.#io.none === true
+    const lowAtRead = idle && this.#readIdleHint()
+    if (idle && this.#interrupt && this.#hintConfirmed && !lowAtRead && !this.#skippedIdle) {
+      this.#skippedIdle = true
+      return
+    }
+    this.#skippedIdle = false
     if (this.#timer) Timer.schedule(this.#timer)
-    this.#io.readBuffer(REG_TOUCHES, this.#io.buffer, (error) => this.#onData(error))
+    this.#io.readBuffer(REG_TOUCHES, this.#io.buffer, (error) => this.#onData(error, lowAtRead))
   }
 
   get configuration() {

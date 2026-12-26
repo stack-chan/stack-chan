@@ -56,54 +56,78 @@ equal(reopened.content('readout').content('count').string, 'Count 0', 'reopening
 
 {
   const trail = reopened.content('surface').behavior
-  const row = Math.floor(pad.height / 2)
-  const damage = new Uint8Array(pad.width)
+  const { width, height } = pad
+  const damage = new Uint8Array(width * height)
+  const palette = new Map()
+  let frame
+
+  function paint(target, value, x = 0, y = 0, w = width, h = height) {
+    const left = Math.max(0, x)
+    const right = Math.min(width, x + w)
+    if (left >= right) return
+    for (let row = Math.max(0, y); row < Math.min(height, y + h); row++) {
+      target.fill(value, row * width + left, row * width + right)
+    }
+  }
+
   const port = {
     x: pad.x,
     y: pad.y,
-    invalidate(left = 0, top = 0, width = pad.width, height = pad.height) {
-      if (top <= row && row < top + height) damage.fill(1, Math.max(0, left), left + width)
+    invalidate(...bounds) {
+      paint(damage, 1, ...bounds)
+    },
+    fillColor(color, ...bounds) {
+      if (!palette.has(color)) palette.set(color, palette.size + 1)
+      paint(frame, palette.get(color), ...bounds)
     },
   }
-  function drawRow() {
-    const pixels = new Array(pad.width)
-    trail.onDraw({
-      fillColor(color, left, top, width, height) {
-        if (top <= row && row < top + height) pixels.fill(color, Math.max(0, left), left + width)
-      },
-    })
-    return pixels
+
+  function render(message) {
+    const previous = frame
+    frame = new Uint8Array(width * height)
+    trail.onDraw(port)
+    if (previous) {
+      assert(
+        frame.every((color, i) => color === previous[i] || damage[i]),
+        message,
+      )
+    }
+    damage.fill(0)
+    return frame
   }
 
+  const row = Math.floor(height / 2)
   const start = 20
-  const step = 8
+  const step = 7
+  const first = row * width + start
   const lineY = pad.y + row
-  trail.onTouchBegan(port, 0, pad.x + start, lineY - 32)
-  trail.onTouchEnded(port, 0, pad.x + start, lineY - 32)
-  const background = drawRow()
+  const endX = pad.x + width - start
+  const newY = lineY + 32
+  trail.onTouchBegan(port, 0, endX, newY)
+  const isolated = render()
+  trail.onTouchEnded(port, 0, endX, newY)
+  render('repaint the released marker')
 
   trail.onTouchBegan(port, 0, pad.x + start, lineY)
   for (let i = 1; i < 32; i++) trail.onTouchMoved(port, 0, pad.x + start + step * i, lineY)
-  const before = drawRow()
-  assert(before[start] !== background[start], 'keep all 32 positions until the next move')
+  const before = render('redraw the trail and clear the previous marker')
+  assert(before[first] !== isolated[first], 'keep all 32 positions until the next move')
 
-  damage.fill(0)
-  const endX = pad.x + start + step * 32
   trail.onTouchMoved(port, 0, endX, lineY)
-  const after = drawRow()
-  equal(after[start], background[start], 'the 33rd position removes the oldest dot')
-  assert(after[start + step] !== background[start + step], 'the second dot stays visible')
-  assert(
-    after.every((color, i) => color === before[i] || damage[i]),
-    'repaint the dropped dot and both crosshairs',
-  )
+  const after = render('repaint the dropped dot and both crosshairs')
+  equal(after[first], isolated[first], 'the 33rd position removes the oldest dot')
+  assert(after[first + step] !== isolated[first + step], 'the second dot stays visible')
 
   trail.onTouchEnded(port, 0, endX, lineY)
-  trail.onTouchBegan(port, 0, endX, lineY + 32)
+  render('repaint the last marker after dragging')
+  trail.onTouchBegan(port, 0, endX, newY)
+  const reset = render('repaint the previous trail and the new marker')
   assert(
-    drawRow().every((color, i) => color === background[i]),
+    reset.every((color, i) => color === isolated[i]),
     'a new press clears the previous trail',
   )
+  trail.onTouchCancelled(port, 0)
+  render('repaint the cancelled marker')
 }
 
 trace('@@STACKCHAN_TEST:PASS@@\n')

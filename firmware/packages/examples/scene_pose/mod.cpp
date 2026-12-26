@@ -22,7 +22,7 @@ Status play(StackchanContext&) {
     wave.hands[0].curl[3] = .6f;
     animation.keys[2] = start;
     animation.keys[2].ms = 1600;
-    return scene::play(animation);
+    return scene::animate(animation);
 }
 Status close(StackchanContext&) {
     return scene::stop();

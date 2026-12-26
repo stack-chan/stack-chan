@@ -9,7 +9,9 @@ inline Status play(const sc_cue_plan& plan) {
 }
 // Start visual keys and action cues together. Replaces the previous scene.
 inline Status animate(const sc_animation& animation) {
-    return detail::write(SC_SCENE_ANIMATE, animation);
+    // The host reads this packet synchronously. Passing it by value makes
+    // Wasm3 spend most of the event budget copying the 912-byte track.
+    return detail::call(SC_SCENE_ANIMATE, const_cast<sc_animation*>(&animation), sizeof(animation));
 }
 inline Result<sc_cue_batch> poll() {
     return detail::read<sc_cue_batch>(SC_SCENE_POLL);

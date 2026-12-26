@@ -50,6 +50,12 @@ else()
 endif()
 
 enable_testing()
+add_test(NAME package-scene-pose COMMAND "${Python3_EXECUTABLE}" "${root}/tools/mod.py" build
+    "${firmware}/packages/examples/scene_pose/mod.cpp" -o "${CMAKE_CURRENT_BINARY_DIR}/scene-pose.scmod")
+set_tests_properties(package-scene-pose PROPERTIES FIXTURES_SETUP scene_pose_package)
+add_test(NAME installed-scene-pose COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/run.py"
+    "$<TARGET_FILE:installed_mod_test>" --scene-pose "${CMAKE_CURRENT_BINARY_DIR}/scene-pose.scmod")
+set_tests_properties(installed-scene-pose PROPERTIES FIXTURES_REQUIRED scene_pose_package)
 add_test(NAME package-scene-tap COMMAND "${Python3_EXECUTABLE}" "${root}/tools/mod.py" build --std c++20
     "${firmware}/packages/probes/scene_tap/mod.cpp" -o "${CMAKE_CURRENT_BINARY_DIR}/scene-tap.scmod")
 set_tests_properties(package-scene-tap PROPERTIES FIXTURES_SETUP scene_tap_package)

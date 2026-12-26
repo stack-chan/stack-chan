@@ -252,6 +252,23 @@ int main(int argc, char** argv) {
         assert(workers == 3);
         return 0;
     }
+    if (argc == 3 && std::strcmp(argv[1], "--scene-pose") == 0) {
+        ModPlatform platform{};
+        platform.log = [](int, const char* tag, const char* msg) {
+            std::fprintf(stderr, "%s %s\n", tag, msg);
+        };
+        InstalledMod test(context, platform);
+        select(argv[2]);
+        assert(test.start() == mod_loader::Installed::loaded);
+        auto track = scene.snapshot().visual;
+        sc_visual_key pose{};
+        assert(track && track->sample(track->start + 800, pose) && pose.hands[0].y == 132);
+        test.touchEnded();
+        assert(scene.snapshot().visual && scene.snapshot().visual != track);
+        test.close();
+        assert(!scene.snapshot().visual);
+        return 0;
+    }
     const bool sceneTap = argc == 3 && std::strcmp(argv[1], "--scene-tap") == 0;
     if (sceneTap || (argc == 3 && std::strcmp(argv[1], "--scene-events") == 0)) {
         extern void sceneMotionContract(StackchanContext&);

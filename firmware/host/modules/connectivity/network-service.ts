@@ -1,5 +1,6 @@
 import WiFi from 'ecma-wifi'
 import config from 'mc/config'
+import Modules from 'modules'
 import { initializeWiFiPowerPolicy, reapplyWiFiPowerPolicy } from 'network-power'
 import {
   NetworkConnectionState,
@@ -8,6 +9,8 @@ import {
 } from 'network-state'
 import Time from 'time'
 import Timer from 'timer'
+
+type WiFiAuthObserver = { begin(): void; timedOut(): boolean }
 
 type NtpClient = { getTime(callback: (error: unknown, time?: number) => void): void; close(): void }
 declare const device: { network: { ntp: { client: { io: new (options: object) => NtpClient } } } }
@@ -23,6 +26,7 @@ export type NetworkServiceOptions = {
   ssid?: string
   password?: string
   connectionTimeoutMs?: number
+  observeBootAuthentication?: boolean
   reconnectDelayMs?: number
   onStateChanged?: NetworkStateChanged
 }
@@ -34,6 +38,7 @@ export class NetworkService {
   #reconnectDelayMs: number
   #stateMachine = new NetworkConnectionStateMachine({ maxScans: MAX_SCANS })
   #wifi: WiFi
+  #authObserver?: WiFiAuthObserver
   #connectionTimeout
   #reconnectTimer
   #closed = false
@@ -55,6 +60,9 @@ export class NetworkService {
         this.#handleWiFiChanged(property)
       },
     })
+    if (options.observeBootAuthentication && Modules.has('wifi-auth-observer')) {
+      this.#authObserver = Modules.importNow('wifi-auth-observer') as WiFiAuthObserver
+    }
     // Initialize the shared policy after the driver, preserving active leases.
     try {
       initializeWiFiPowerPolicy()
@@ -122,6 +130,7 @@ export class NetworkService {
     this.#startConnectionTimeout()
     try {
       reapplyWiFiPowerPolicy()
+      this.#authObserver?.begin()
       this.#wifi.connect(createWiFiConnectOptions(this.#ssid, this.#password))
     } catch (error) {
       this.#fail(String(error))
@@ -148,7 +157,7 @@ export class NetworkService {
         if (found) return
         const state = this.#transition({ type: 'scan-finished' })
         if (state === NetworkConnectionState.FAILED) {
-          const message = `Access point "${this.#ssid}" not found`
+          const message = 'Access point not found'
           trace(`${message}\n`)
           this.#handleError(message)
           return
@@ -169,7 +178,7 @@ export class NetworkService {
       return
     }
     if (connection >= 400) {
-      trace(`Connected to: ${this.#wifi.SSID}\n`)
+      trace('Wi-Fi associated\n')
       return
     }
     if (connection <= 200) {
@@ -180,7 +189,7 @@ export class NetworkService {
       if (this.#stateMachine.connectionEstablished) {
         this.#scheduleReconnect()
       } else {
-        this.#handleError?.('connection failed')
+        this.#handleError?.(this.#authObserver?.timedOut() ? 'authentication response timeout' : 'connection failed')
       }
     }
   }

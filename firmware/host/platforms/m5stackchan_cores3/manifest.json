@@ -17,13 +17,18 @@
     "axp2101-power-capture": "../../modules/power/platforms/axp2101-power-capture",
     "~": "$(MODULES)/drivers/sensors/ft6206/ft6206_async",
     "embedded:sensor/Touch/FT6x06": "./host/ft6206_async_m5stackchan",
+    "config/m5stackchan-touch": "./host/touch-config",
     "setup/m5stackchan-power": "./setup-target",
     "stackchan-sdcard": "./sd-card",
     "mod-files": "../../app/mod-files",
     "stackchan-sdroot": "./sd-root",
     "sdk-board-provider": "$(BUILD)/devices/esp32/targets/m5stack_cores3/host/provider"
   },
-  "preload": ["embedded:sensor/Touch/Si12T", "axp2101-power-capture"],
+  "preload": [
+    "embedded:sensor/Touch/Si12T",
+    "axp2101-power-capture",
+    "config/m5stackchan-touch"
+  ],
   "config": {
     "screen": "m5stackchan-screen",
     "driver": {

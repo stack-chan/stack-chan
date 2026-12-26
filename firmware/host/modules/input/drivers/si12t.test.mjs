@@ -28,11 +28,11 @@ test('writes all 64 combinations into the caller buffer with one register read p
   })
   const sample = []
   for (bits = 0; bits < 64; bits++) {
-    driver.sampleInto(sample)
+    assert.equal(driver.sample(sample), sample)
     const expected = [bits % 4, Math.floor(bits / 4) % 4, Math.floor(bits / 16)]
     assert.deepEqual(sample, expected)
     bits += 192
-    driver.sampleInto(sample)
+    assert.equal(driver.sample(sample), sample)
     bits -= 192
     assert.deepEqual(sample, expected)
   }
@@ -49,13 +49,15 @@ test('recovers after a failed read and honors channel reconfiguration', () => {
   fail = true
   assert.throws(() => driver.sample(), /bus/)
   fail = false
-  assert.deepEqual(driver.sample(), before)
+  const fresh = driver.sample()
+  assert.deepEqual(fresh, before)
+  assert.notEqual(fresh, before)
   const sample = [99, 99]
   driver.configure({ channels: 5 })
-  driver.sampleInto(sample)
+  assert.equal(driver.sample(sample), sample)
   assert.deepEqual(sample, [0, 1, 2, 3, 3])
   driver.configure({ channels: 3 })
-  driver.sampleInto(sample)
+  assert.equal(driver.sample(sample), sample)
   assert.deepEqual(sample, [0, 1, 2])
   assert.deepEqual(before, [0, 1, 2])
 })

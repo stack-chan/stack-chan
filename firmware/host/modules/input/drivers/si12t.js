@@ -147,13 +147,7 @@ class Si12T {
     }
   }
 
-  sample() {
-    const points = []
-    this.sampleInto(points)
-    return points
-  }
-
-  sampleInto(points) {
+  sample(points = []) {
     const channels = this.#channels
     points.length = channels
     const count = Math.ceil(channels / 4)
@@ -165,6 +159,7 @@ class Si12T {
 
       for (let j = 0; j < limit; j++) points[offset + j] = (value >> (j * 2)) & 0x03
     }
+    return points
   }
 
   static {

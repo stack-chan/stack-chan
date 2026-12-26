@@ -47,15 +47,12 @@ function assertPressAndRelease(events: TouchPanelInputEvent[], label: string): v
   equal(events[1].gesture, 'release', `${label} should receive release second`)
 }
 
-class IntoTouchPanelDriver extends FakeTouchPanelDriver {
+class BufferedTouchPanelDriver extends FakeTouchPanelDriver {
   readonly buffers = new Set<number[]>()
-  #queue: (number[] | null)[] = []
+  #queue: (number[] | null | { fallback: number[] })[] = []
 
-  sample(): never {
-    throw new Error('sampleInto must be preferred')
-  }
-
-  sampleInto(target: number[]): void {
+  sample(target?: number[]): number[] {
+    assert(target, 'the caller should supply a reusable buffer')
     this.sampleCount++
     this.buffers.add(target)
     const sample = this.#queue.shift()
@@ -63,21 +60,25 @@ class IntoTouchPanelDriver extends FakeTouchPanelDriver {
       target[0] = 99
       throw new Error('injected partial read')
     }
-    if (!sample) return
+    if (!sample) return target
+    if (!Array.isArray(sample)) return sample.fallback
     target.length = sample.length
     for (let index = 0; index < sample.length; index++) target[index] = sample[index]
+    return target
   }
 
-  queueInto(...samples: (number[] | null)[]): void {
+  queueBuffered(...samples: (number[] | null | { fallback: number[] })[]): void {
     this.#queue.push(...samples)
   }
 }
 
 async function testBorrowedSamples(): Promise<void> {
-  const panel = new TouchPanel(IntoTouchPanelDriver, { interval: 10 })
+  const panel = new TouchPanel(BufferedTouchPanelDriver, { interval: 10 })
   const driver = FakeTouchPanelDriver.current
-  if (!(driver instanceof IntoTouchPanelDriver)) throw new Error('TouchPanel should instantiate its buffered driver')
-  driver.queueInto([0, 1, 0], null, [0, 1, 0], [0, 0, 0])
+  if (!(driver instanceof BufferedTouchPanelDriver))
+    throw new Error('TouchPanel should instantiate its buffered driver')
+  const fallback = [0, 1, 0]
+  driver.queueBuffered([0, 1, 0], null, { fallback }, [0, 0, 0])
   const events: TouchPanelInputEvent[] = []
   let retained: readonly number[] = []
   panel.subscribe((event) => {
@@ -93,6 +94,7 @@ async function testBorrowedSamples(): Promise<void> {
   equal(panel.sample.join(','), '0,0,0', 'sample should show the latest reading')
   equal(retained.join(','), '0,1,0', 'retained samples must survive later reads')
   equal(driver.buffers.size, 2, 'polling should reuse the same two buffers')
+  equal(fallback.join(','), '0,1,0', 'a driver-owned result must not become a writable buffer')
 }
 
 async function runTest(): Promise<void> {

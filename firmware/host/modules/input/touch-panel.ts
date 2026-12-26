@@ -11,8 +11,7 @@ import {
 } from 'touch-panel-gesture'
 
 type TouchPanelDriver = {
-  sample: () => TouchPanelSample
-  sampleInto?: (target: TouchPanelSample) => void
+  sample: (points?: TouchPanelSample) => TouchPanelSample
   readGesture?: () => Pick<TouchPanelGesture, 'type' | 'tap'> | undefined
   configure?: (options: unknown) => void
   close?: () => void
@@ -36,6 +35,7 @@ export default class TouchPanel {
   #sampleErrorReported = false
   #lastSample: TouchPanelSample = []
   #sampleBuffer: TouchPanelSample = []
+  #publishedBuffer: TouchPanelSample = []
   #snapshot: readonly number[] | undefined
   onEvent?: (event: TouchPanelInputEvent) => void
 
@@ -52,16 +52,15 @@ export default class TouchPanel {
   }
 
   #sample(): TouchPanelSample {
-    if (this.#driver.sampleInto) {
-      this.#driver.sampleInto(this.#sampleBuffer)
-      const previous = this.#lastSample
-      this.#lastSample = this.#sampleBuffer
+    const sample = this.#driver.sample(this.#sampleBuffer)
+    if (sample === this.#sampleBuffer) {
+      const previous = this.#publishedBuffer
+      this.#publishedBuffer = this.#sampleBuffer
       this.#sampleBuffer = previous
-      this.#snapshot = undefined
-    } else {
-      this.#lastSample = this.#driver.sample()
     }
-    return this.#lastSample
+    this.#snapshot = undefined
+    this.#lastSample = sample
+    return sample
   }
 
   configure(options: TouchPanelOptions): void {
@@ -76,7 +75,7 @@ export default class TouchPanel {
   }
 
   get sample(): readonly number[] {
-    if (!this.#driver.sampleInto) return this.#lastSample
+    if (this.#lastSample !== this.#publishedBuffer) return this.#lastSample
     this.#snapshot ??= Object.freeze(this.#lastSample.slice())
     return this.#snapshot
   }

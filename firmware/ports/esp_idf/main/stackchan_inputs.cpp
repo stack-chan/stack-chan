@@ -5,6 +5,10 @@
 #include <board/board.hpp>
 #include <cstring>
 #include <mutex>
+#if CONFIG_STACKCHAN_TEST_INPUT_CAPTURE
+#include "esp_log.h"
+#include "esp_timer.h"
+#endif
 
 namespace stackchan::input {
 namespace {
@@ -19,6 +23,9 @@ class Device final : public Port {
     MotionRecognizer motions_;
     std::array<sc_input_event, capacity> events_{};
     unsigned count_{}, head_{}, interests_{}, running_{SC_TOUCH_PANEL};
+#if CONFIG_STACKCHAN_TEST_INPUT_CAPTURE
+    bool capture_{};
+#endif
     bool wake_{}, powerDown_{};
     sc_input_counts counts_{};
     uint32_t nextPower_{}, nextPanel_{}, nextImu_{};
@@ -47,6 +54,11 @@ class Device final : public Port {
             return;
         ++counts_.panel;
         sample_.count = config_.channels;
+#if CONFIG_STACKCHAN_TEST_INPUT_CAPTURE
+        if (capture_)
+            ESP_LOGI("physical-input", "panel %u %u %u %u", unsigned(ticks), sample_.channels[0],
+                     sample_.channels[1], sample_.channels[2]);
+#endif
         append(gestures_.update(sample_, ticks));
     }
 
@@ -68,6 +80,9 @@ class Device final : public Port {
         sample_ = {};
         gestures_ = {};
         motions_ = {};
+#if CONFIG_STACKCHAN_TEST_INPUT_CAPTURE
+        capture_ = false;
+#endif
         running_ = SC_TOUCH_PANEL;
         interests_ = count_ = head_ = 0;
         wake_ = powerDown_ = false;
@@ -104,6 +119,11 @@ class Device final : public Port {
         if ((running_ & SC_IMU) && due(ticks, nextImu_, 100)) {
             if (auto a = board_.acceleration()) {
                 ++counts_.imu;
+#if CONFIG_STACKCHAN_TEST_INPUT_CAPTURE
+                if (capture_)
+                    ESP_LOGI("physical-input", "accel %u %.9g %.9g %.9g", unsigned(ticks), double(a->x),
+                             double(a->y), double(a->z));
+#endif
                 append(motions_.update(a->x, a->y, a->z, ticks));
             }
         }
@@ -122,6 +142,10 @@ class Device final : public Port {
                 cfg.sensitivity_type > 1 || cfg.sensitivity_level > 7) return SC_INVALID;
             std::lock_guard bus(board::i2cBus());
             std::lock_guard lock(mutex_);
+#if CONFIG_STACKCHAN_TEST_INPUT_CAPTURE
+            if (capture_ && cfg.channels != 3)
+                return SC_INVALID;
+#endif
             if (!board_.setSensitivity(cfg.sensitivity_type, cfg.sensitivity_level)) {
                 board_.setSensitivity(config_.sensitivity_type, config_.sensitivity_level);
                 return SC_IO;
@@ -132,6 +156,40 @@ class Device final : public Port {
         }
         std::lock_guard lock(mutex_);
         switch (op) {
+#if CONFIG_STACKCHAN_TEST_INPUT_CAPTURE
+        case SC_INPUT_TEST_CAPTURE: {
+            uint32_t enable;
+            if (size != sizeof(enable))
+                return SC_INVALID;
+            std::memcpy(&enable, data, size);
+            if (enable > 1 || (enable && config_.channels != 3))
+                return SC_INVALID;
+            capture_ = enable;
+            if (capture_) {
+                gestures_ = {};
+                motions_ = {};
+                forget(SC_TOUCH_PANEL);
+                forget(SC_IMU);
+            }
+            ESP_LOGI("physical-input", "%s", capture_ ? "begin" : "end");
+            return SC_OK;
+        }
+        case SC_INPUT_TEST_DELIVERED: {
+            if (!capture_ || size != sizeof(sc_input_event))
+                return SC_INVALID;
+            sc_input_event e;
+            std::memcpy(&e, data, size);
+            ESP_LOGI("physical-input", "event %u %u %u %u %u %u %d %d %u %lld", unsigned(e.ticks),
+                     unsigned(e.kind), unsigned(e.code), unsigned(e.has_tap), unsigned(e.duration_ms),
+                     unsigned(e.max_movement), int(e.tap_position), int(e.position), unsigned(e.intensity),
+                     static_cast<long long>(esp_timer_get_time() / 1000));
+            return SC_OK;
+        }
+#else
+        case SC_INPUT_TEST_CAPTURE:
+        case SC_INPUT_TEST_DELIVERED:
+            return SC_UNAVAILABLE;
+#endif
         case SC_INPUT_TEST_COUNTS:
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
             if (size != sizeof(counts_)) return SC_INVALID;

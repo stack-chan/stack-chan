@@ -1,0 +1,21 @@
+--- a/firmware/host/modules/input/imu.ts
++++ b/firmware/host/modules/input/imu.ts
+@@ -59,6 +59,10 @@
+         }
+         return
+       }
++      if ((globalThis as { captureInput?: boolean }).captureInput && sample.accelerometer) {
++        const { x, y, z } = sample.accelerometer
++        trace(`physical-input: accel ${ticks} ${x} ${y} ${z}\n`)
++      }
+       const motion = this.#recognizer.update(sample, ticks)
+       if (motion) this.onEvent?.(createIMUInputEvent(motion.type, ticks))
+     }, this.#interval)
+--- a/firmware/host/modules/input/touch-panel.ts
++++ b/firmware/host/modules/input/touch-panel.ts
+@@ -92,3 +92,5 @@
++      if ((globalThis as { captureInput?: boolean }).captureInput)
++        trace(`physical-input: panel ${ticks} ${sample.slice(0, 3).join(' ')}\n`)
+       const gesture = this.#recognizer.update(sample, ticks)
+       if (gesture) {
+         const intensity = Math.max(sample[0] ?? 0, sample[1] ?? 0, sample[2] ?? 0)

@@ -809,6 +809,8 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
     case SC_INPUT_PANEL_SAMPLE:
     case SC_INPUT_NEXT:
     case SC_INPUT_TEST_COUNTS:
+    case SC_INPUT_TEST_CAPTURE:
+    case SC_INPUT_TEST_DELIVERED:
         return ctx_.inputDevices ? ctx_.inputDevices->call(op, data, size) : SC_UNAVAILABLE;
     case SC_KOE_READ24:
     case SC_KOE_READ: {

@@ -42,11 +42,11 @@ class ArtworkSelection {
             return 0;
         if (!job_) {
             auto url = pp::feed.artwork(candidate_);
-            if (!url) {
+            if (!url.bytes) {
                 next();
                 return candidate_ ? 1 : 0;
             }
-            auto result = job_.start(request_, stringText(url));
+            auto result = job_.start(request_, {url.bytes, url.size});
             if (result.isErr() && result.error() != SC_BUSY)
                 next();
         } else {

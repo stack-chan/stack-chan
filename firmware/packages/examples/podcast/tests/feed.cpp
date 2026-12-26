@@ -36,8 +36,9 @@ int main() {
         assert(feed.push(reinterpret_cast<const uint8_t*>(&byte), 1));
     assert(feed.finish() && feed.count == 2);
     assert(std::string(feed.items[0].url.bytes) == "https://feed.example/shows/a.mp3");
-    assert(std::string(feed.artwork(feed.items[0].artwork)) == "https://feed.example/shows/picture.jpg");
-    assert(std::string(feed.artwork(feed.channelArtwork)) == "https://feed.example/channel.jpg");
+    assert(std::string(feed.artwork(feed.items[0].artwork).bytes) ==
+           "https://feed.example/shows/picture.jpg");
+    assert(std::string(feed.artwork(feed.channelArtwork).bytes) == "https://feed.example/channel.jpg");
     assert(feed.items[1].artwork == feed.channelArtwork);
     assert(parse(feed, start + item + end) && !feed.channelArtwork && !feed.items[0].artwork);
 }

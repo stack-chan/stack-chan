@@ -27,11 +27,12 @@ SDK = FIRMWARE / "sdk"
 PACKAGES = FIRMWARE / "packages"
 CPP = {".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx"}
 HEADERS = {".h", ".hh", ".hpp", ".hxx"}
-# yxml is a vendored parser with an upstream license and retained source formatting.
+# Vendored parsers and QR generation retain their upstream licenses and formatting.
 AVATAR = ROOT / "examples/avatar3d"
 VENDORED = (
     AVATAR / "main/vendor",
     PACKAGES / "examples/podcast/xml",
+    PACKAGES / "examples/stackchan_ai_client/vendor",
     CORE_AVDS / "vendor/freetype",
 )
 RUFF = "0.17.6"

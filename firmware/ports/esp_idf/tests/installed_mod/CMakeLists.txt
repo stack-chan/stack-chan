@@ -687,3 +687,25 @@ add_verify_test(voice
     SOURCES "${components}/voice/voice.cpp" "${components}/voice/tests/voice.cpp")
 
 add_test(NAME layout-invariants COMMAND "${Python3_EXECUTABLE}" "${root}/tools/check_layout.py")
+
+set(ai_client "${firmware}/packages/examples/stackchan_ai_client")
+set(ai_client_package "${CMAKE_CURRENT_BINARY_DIR}/stackchan-ai-client.scmod")
+add_executable(registration_qr_test "${ai_client}/tests/registration_qr.cpp" "${components}/mod_loader/mod_loader.cpp")
+target_compile_features(registration_qr_test PRIVATE cxx_std_20)
+target_include_directories(registration_qr_test PRIVATE "${components}/mod_loader/include" "${firmware}/abi/include" "${firmware}/sdk/core/include" "${root}/.wasm3/source")
+target_link_libraries(registration_qr_test PRIVATE m3)
+add_test(NAME package-stackchan-ai-client COMMAND "${Python3_EXECUTABLE}" "${root}/tools/mod.py" build
+    "${ai_client}/mod.cpp" "${ai_client}/transport.cpp" -o "${ai_client_package}")
+set_tests_properties(package-stackchan-ai-client PROPERTIES FIXTURES_SETUP ai_client_guest)
+add_test(NAME registration-qr COMMAND registration_qr_test "${ai_client_package}")
+set_tests_properties(registration-qr PROPERTIES FIXTURES_REQUIRED ai_client_guest)
+
+if(UNIX AND HTTP_SERVICE_NODE)
+    add_executable(ai_client_wasm3 "${ai_client}/tests/wasm3_bridge.cpp" "${components}/mod_loader/mod_loader.cpp")
+    target_compile_features(ai_client_wasm3 PRIVATE cxx_std_20)
+    target_include_directories(ai_client_wasm3 PRIVATE "${firmware}/runtime" "${firmware}/core/include" "${components}/mod_loader/include" "${firmware}/abi/include" "${firmware}/sdk/core/include" "${root}/.wasm3/source")
+    target_link_libraries(ai_client_wasm3 PRIVATE m3)
+    add_test(NAME ai-client-wasm3 COMMAND "${Python3_EXECUTABLE}" "${ai_client}/tests/wasm3_bridge.py"
+        $<TARGET_FILE:ai_client_wasm3> "${HTTP_SERVICE_NODE}" "${ai_client_package}")
+    set_tests_properties(ai-client-wasm3 PROPERTIES FIXTURES_REQUIRED ai_client_guest TIMEOUT 90)
+endif()

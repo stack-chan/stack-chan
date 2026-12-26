@@ -179,6 +179,13 @@ int main(int argc, char** argv) {
     }
     static unsigned targetReleases;
     InstalledMod mod(context, {nullptr, [] { ++targetReleases; }});
+    if (argc == 3 &&
+        (!std::strcmp(argv[1], "--dynamixel-release") || !std::strcmp(argv[1], "--dynamixel-partial"))) {
+        select(argv[2]);
+        extern void dynamixelRelease(InstalledMod&, StackchanContext&, bool);
+        dynamixelRelease(mod, context, !std::strcmp(argv[1], "--dynamixel-partial"));
+        return 0;
+    }
     if (argc == 3 && std::strcmp(argv[1], "--audio-channels") == 0) {
         using namespace std::chrono_literals;
         audio.outputRate = 24000;

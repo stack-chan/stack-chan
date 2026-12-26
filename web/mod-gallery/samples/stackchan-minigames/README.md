@@ -1,7 +1,7 @@
-# Stack-chan Mini Games Gallery package
+# Mini App Showcase Gallery package
 
-The Mini App Showcase registers JUMP, CATCH, and UI Playground from one MOD.
+One MOD registers JUMP, CATCH, UI Playground, and Touch Check. Open **Apps > Touch Check** and tap or drag to see the touch coordinates and trail.
 
-`miniapp/` is the browser-visible copy of `firmware/mods/examples/stackchan_minigames/` build inputs. The Gallery test requires its manifest, generated source, documentation, sprites, and license to stay byte-for-byte identical.
+The Gallery copies the manifest, generated `miniapp.ts`, READMEs, sprites, and license from `firmware/mods/examples/stackchan_minigames/` into `miniapp/` during staging.
 
-Build the showcase archive from the firmware example using the instructions in [miniapp/README.md](miniapp/README.md).
+For controls and build instructions, see the firmware example in [English](https://github.com/stack-chan/stack-chan/blob/develop/firmware/mods/examples/stackchan_minigames/README.md) or [日本語](https://github.com/stack-chan/stack-chan/blob/develop/firmware/mods/examples/stackchan_minigames/README_ja.md).

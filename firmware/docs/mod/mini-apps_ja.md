@@ -74,11 +74,12 @@ export default defineMod({
 ## 外部 archive の形式
 
 外部ミニアプリは、archive の `miniapp` module から定義の配列を default export します。
-[ミニアプリショーケース](../../mods/examples/stackchan_minigames/)はJUMP、CATCH、UI Playgroundを1つのMODに収録しています。
+[ミニアプリショーケース](../../mods/examples/stackchan_minigames/README_ja.md)は、4本のミニアプリを1つの `miniapp` モジュールにまとめ、MOD Gallery で1パッケージとして配布します。
 
-[JUMPサンプル](../../mods/examples/stackchan_minigames/mini_app_sample/)は、単一の`Port`でｽﾀｯｸﾁｬﾝのジャンプゲームを描画します。
-[CATCHサンプル](../../mods/examples/stackchan_minigames/stackchan_catch/)は、固定ポーズを切り替えながら最大2個を連続投入する落下物ゲームを描画します。
-[ミニゲーム集サンプル](../../mods/examples/stackchan_minigames/)は、JUMPとCATCHを単一の`miniapp`モジュールへ合成し、1つのarchiveから2定義を登録します。MOD Galleryではこのミニゲーム集を1パッケージとして配布します。
+- [JUMP](../../mods/examples/stackchan_minigames/mini_app_sample/) は、1つの `Port` でｽﾀｯｸﾁｬﾝのジャンプゲームを描画します。
+- [CATCH](../../mods/examples/stackchan_minigames/stackchan_catch/) は、固定ポーズを切り替えながら、最大2個のアイテムが続けて落ちてくるゲームを描画します。
+- [UI Playground](../../mods/examples/stackchan_minigames/mini_app_ui_sample/) では、選択肢、ヘルプ、通知を試せます。
+- [Touch Check](../../mods/examples/stackchan_minigames/touch_check/miniapp.ts) は、タップやドラッグの画面座標と軌跡を表示します。
 
 ```ts
 import type { MiniAppDefinition } from 'capabilities'

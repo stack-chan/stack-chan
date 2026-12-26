@@ -1,4 +1,4 @@
-import type { Container as PiuContainer, Content as PiuContent, Port as PiuPort } from 'piu/MC'
+import type { Container as PiuContainer, Content as PiuContent, Label as PiuLabel, Port as PiuPort } from 'piu/MC'
 import Timer from 'timer'
 
 type SmokeContext = {
@@ -48,11 +48,11 @@ function wait(milliseconds: number): Promise<void> {
   return new Promise((resolve) => Timer.set(() => resolve(), milliseconds))
 }
 
-function tap(content: PiuContent, x = 1): void {
+function tap(content: PiuContent, x = 1, y = 1): void {
   const behavior = content.behavior as TapBehavior | undefined
   assert(behavior?.onTouchEnded, 'target is not a tappable Piu control')
-  behavior.onTouchBegan?.(content, 0, x, 1)
-  behavior.onTouchEnded(content, 0, x, 1)
+  behavior.onTouchBegan?.(content, 0, x, y)
+  behavior.onTouchEnded(content, 0, x, y)
 }
 
 function topOf(content: PiuContainer): number {
@@ -141,6 +141,17 @@ export async function runMiniAppSmoke(context: SmokeContext): Promise<void> {
   tap(forest)
   assert(noticeArea?.content('notice')?.visible, 'choosing a theme must show a notification')
   tap(exit)
+  await checkExit()
+
+  const check = await launch('sample.touch-check', 'Touch Check')
+  const surface = check.content('surface') as PiuPort | undefined
+  const readout = check.content('readout') as PiuContainer | undefined
+  assert(surface?.active && readout, 'Touch Check must mount an active surface with a readout')
+  const y = surface.y + surface.height - 1
+  tap(surface, surface.x + 1, y)
+  const yValue = readout.content('y') as PiuLabel
+  assert(yValue.string === `Y ${y}`, 'Touch Check must report screen coordinates through the readout')
+  tap(backButton)
   await checkExit()
   trace('[MiniApp Lin Smoke] mini-app interactions ok\n')
 }

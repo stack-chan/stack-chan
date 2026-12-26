@@ -50,6 +50,19 @@ else()
 endif()
 
 enable_testing()
+target_sources(installed_mod_test PRIVATE websocket_release.cpp
+    "${root}/target/stackchan_websocket.cpp")
+target_include_directories(installed_mod_test BEFORE PRIVATE ../websocket_connections/ports)
+find_package(Threads REQUIRED)
+target_link_libraries(installed_mod_test PRIVATE Threads::Threads)
+set(websocket_guest "${CMAKE_CURRENT_BINARY_DIR}/websocket-lifecycle.scmod")
+add_test(NAME package-websocket-lifecycle COMMAND "${Python3_EXECUTABLE}" "${root}/tools/mod.py" build
+    "${CMAKE_CURRENT_LIST_DIR}/websocket_lifecycle_mod.cpp" -o "${websocket_guest}")
+set_tests_properties(package-websocket-lifecycle PROPERTIES FIXTURES_SETUP websocket_lifecycle)
+add_test(NAME installed-websocket-lifecycle COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/run.py"
+    "$<TARGET_FILE:installed_mod_test>" --websocket-lifecycle "${websocket_guest}")
+set_tests_properties(installed-websocket-lifecycle PROPERTIES FIXTURES_REQUIRED websocket_lifecycle)
+add_subdirectory(../websocket_connections websocket_connections)
 add_test(NAME package-scene-pose COMMAND "${Python3_EXECUTABLE}" "${root}/tools/mod.py" build
     "${firmware}/packages/examples/scene_pose/mod.cpp" -o "${CMAKE_CURRENT_BINARY_DIR}/scene-pose.scmod")
 set_tests_properties(package-scene-pose PROPERTIES FIXTURES_SETUP scene_pose_package)

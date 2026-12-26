@@ -17,16 +17,16 @@ CONFIG_SPIRAM=y
 CONFIG_SPIRAM_MODE_OCT=n
 CONFIG_SPIRAM_MODE_QUAD=y
 CONFIG_SPIRAM_SPEED_120M=n
-CONFIG_SPIRAM_SPEED_80M=n
-CONFIG_SPIRAM_SPEED_40M=y
+CONFIG_SPIRAM_SPEED_80M=y
+CONFIG_SPIRAM_SPEED_40M=n
 CONFIG_SPIRAM_TYPE_AUTO=y
 CONFIG_SPIRAM_IGNORE_NOTFOUND=y
 CONFIG_SPIRAM_USE_MALLOC=y
 CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=16384
 
 # Keep the camera DMA bounce buffer below the contiguous internal-RAM block
-# available after the Stack-chan host has started. Direct PSRAM DMA corrupts
-# RGB565 frames when it competes with the CoreS3 display on the 40 MHz PSRAM.
+# available after the Stack-chan host has started. Direct PSRAM DMA corrupted
+# RGB565 frames during concurrent display updates with 40 MHz PSRAM.
 CONFIG_CAMERA_DMA_BUFFER_SIZE_MAX=16384
 
 CONFIG_AUDIO_DECODER_MP3_SUPPORT=y

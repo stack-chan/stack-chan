@@ -77,10 +77,13 @@ void testStartup() {
     assert(!takao->batteryPercent());
     assert(takao->set_servo_power(true) && !hw.servoRaised);
 
-    hw = {};
-    hw.registers[axp][0x00] = 0x20; // USB, no battery
-    hw.registers[axp][0x36] = 0x12; // TS > 2 V
-    assert(Board::begin() && !(hw.registers[aw][0x02] & 2));
+    for (uint8_t outputs : {0x05, 0x07}) {
+        hw = {};
+        hw.registers[aw][0x02] = outputs;
+        hw.registers[axp][0x00] = 0x20; // USB, no battery
+        hw.registers[axp][0x36] = 0x12; // TS > 2 V
+        assert(Board::begin() && hw.registers[aw][0x02] == 0x05);
+    }
 }
 
 void testImu() {

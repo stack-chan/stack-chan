@@ -20,10 +20,11 @@ std::optional<uint16_t> readBigEndian(uint8_t address, uint8_t reg) {
     return uint16_t((bytes[0] << 8) | bytes[1]);
 }
 
-bool enableBusPower() {
+bool configureBusPower() {
     uint8_t status;
     if (!readRegister(axp2101, 0x00, &status, 1))
         return false;
+    bool inhibit = false;
     // Preserve the CoreS3 external supply interlock. With USB power and no battery,
     // a TS reading above 2 V inhibits the 5 V bus output (0.5 mV/count, 14-bit ADC).
     if ((status & (batteryPresent | vbusGood)) == vbusGood) {
@@ -31,11 +32,13 @@ bool enableBusPower() {
         if (!raw)
             return false;
         const unsigned ts = *raw & 0x3fff;
-        if (ts > 4000 && ts < 16375)
-            return true;
+        inhibit = ts > 4000 && ts < 16375;
     }
+    // The AW9523 output latch can retain BUS_EN across an ESP reset.
+    constexpr uint8_t busEnable = 0x02;
     uint8_t outputs;
-    return readRegister(aw9523, 0x02, &outputs, 1) && writeRegister8(aw9523, 0x02, outputs | 0x02);
+    return readRegister(aw9523, 0x02, &outputs, 1) &&
+           writeRegister8(aw9523, 0x02, inhibit ? outputs & ~busEnable : outputs | busEnable);
 }
 
 unsigned batteryFromVoltage(float volts) {
@@ -71,7 +74,7 @@ bool beginPower() {
            writeRegister8(axp2101, 0x69, 0x11) && // charge indicator
            writeRegister8(axp2101, 0x10, 0x30) && // PMU common configuration
            writeRegister8(axp2101, 0x30, 0x0f) && // voltage ADCs
-           enableBusPower();
+           configureBusPower();
 }
 
 bool beginIna226() {

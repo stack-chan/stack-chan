@@ -200,11 +200,15 @@ def checked(images):
 
 
 def release_notices(source):
-    notices = [path.read_bytes() for path in sorted((source / "stackchan-licenses").glob("*.txt"))]
+    licenses = source / "stackchan-licenses"
+    notices = {path.stem: path.read_bytes() for path in sorted(licenses.glob("*.txt"))}
+    for component in ("BSL-1.0", "Bosch", "LovyanHAL", "M5Stack", "ShapoGFX"):
+        if not notices.get(component, b"").strip():
+            raise ValueError(f"missing or empty release notice for {component} in {licenses}")
     wakenet = source / "esp-idf/stackchan_wakenet/assets/esp-sr-2.4.7-LICENSE.txt"
     if wakenet.is_file():
-        notices.append(wakenet.read_bytes())
-    comment = b"\n\n".join(notices)
+        notices["WakeNet"] = wakenet.read_bytes()
+    comment = b"\n\n".join(notices.values())
     if len(comment) > 65535:
         raise ValueError("release notices exceed the ZIP comment limit")
     return comment

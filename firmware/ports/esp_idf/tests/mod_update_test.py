@@ -127,7 +127,22 @@ class UpdateTest(unittest.TestCase):
             args = argparse.Namespace(
                 build_dir=work, default_mod=files[0], dictionary=dictionary, output=release
             )
+            licenses = work / "stackchan-licenses"
+            licenses.mkdir()
+            for component in ("BSL-1.0", "LovyanHAL", "M5Stack", "ShapoGFX"):
+                (licenses / f"{component}.txt").write_text(f"{component} redistribution notice")
+            bosch = licenses / "Bosch.txt"
+            for missing in (True, False):
+                if not missing:
+                    bosch.write_bytes(b"  \n")
+                with self.assertRaisesRegex(ValueError, "Bosch"):
+                    firmware.package_release(args)
+                self.assertFalse(release.exists())
+            bosch.write_bytes(b"Bosch redistribution notice")
             firmware.package_release(args)
+            with zipfile.ZipFile(release, "a") as archive:
+                self.assertIn(bosch.read_bytes(), archive.comment)
+                archive.comment = b""  # An older release still supports host updates.
             images, table = firmware.load_release(release)
             device = MemoryDevice()
             firmware.flash_release(device, images, table, True)
@@ -139,10 +154,6 @@ class UpdateTest(unittest.TestCase):
             notice = work / "esp-idf/stackchan_wakenet/assets/esp-sr-2.4.7-LICENSE.txt"
             notice.parent.mkdir(parents=True)
             notice.write_bytes(b"WakeNet redistribution notice")
-            licenses = work / "stackchan-licenses"
-            licenses.mkdir()
-            for component in ("Bosch", "LovyanHAL"):
-                (licenses / f"{component}.txt").write_text(f"{component} redistribution notice")
             (work / "stack-chan-host.bin").write_bytes(b"\xe9second")
             args.output = newer
             firmware.package_release(args)

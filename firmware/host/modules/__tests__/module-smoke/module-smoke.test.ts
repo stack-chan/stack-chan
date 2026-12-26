@@ -47,7 +47,13 @@ const onDone = () => {
 void new LocalPlayback({ onPlayed, onDone })
 trace('smoke: speech-playback-local\n')
 
-void new ElevenLabsPlayback({ token, onPlayed, onDone })
+const elevenLabs = new ElevenLabsPlayback({ token, onPlayed, onDone })
+equal(elevenLabs.model, 'eleven_flash_v2_5')
+equal(elevenLabs.voice, 'WQP7cQUF5aAS6Axh5yaa')
+equal(elevenLabs.format, 'mp3_44100_64')
+const customElevenLabs = new ElevenLabsPlayback({ token, model: 'custom-model', voice: 'custom-voice' })
+equal(customElevenLabs.model, 'custom-model')
+equal(customElevenLabs.voice, 'custom-voice')
 trace('smoke: speech-playback-elevenlabs\n')
 
 void new OpenAIPlayback({ token, onPlayed, onDone })

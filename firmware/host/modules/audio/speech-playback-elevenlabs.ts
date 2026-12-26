@@ -45,8 +45,8 @@ export class SpeechPlayback {
     this.token = props.token
     this.latency = props.latency ?? 2
     this.format = props.format ?? 'mp3_44100_64'
-    this.model = props.model ?? 'eleven_monolingual_v1'
-    this.voice = props.voice ?? 'AZnzlk1XvdvUeBnXmlld'
+    this.model = props.model ?? 'eleven_flash_v2_5'
+    this.voice = props.voice ?? 'WQP7cQUF5aAS6Axh5yaa'
     this.voice_settings = props.voice_settings
     this.volume = props.volume ?? 0.5
   }

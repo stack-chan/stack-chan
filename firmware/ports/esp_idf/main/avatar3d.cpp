@@ -75,11 +75,21 @@ struct Renderer::Frame {
     ui::MenuState state;
     uint32_t revision = UINT32_MAX;
     int reaction = -1;
-    hands::HandTile<2> tile;
+    struct HandLayer {
+        hands::HandTile<2> tile;
+        hands::Placement last{};
+        // Integer-pixel translation preserves coverage. Half-pixel changes do not.
+        bool matches(const hands::Placement& h) const {
+            return last.visible && !((last.x ^ h.x) & 1) && !((last.y ^ h.y) & 1) && last.yaw == h.yaw &&
+                   last.pitch == h.pitch && last.roll == h.roll && last.from == h.from && last.to == h.to &&
+                   last.mix == h.mix;
+        }
+    } handLayers[2];
     bool previousMono = false;
 
     Frame() {
-        tile.init();
+        for (auto& layer : handLayers)
+            layer.tile.init();
         state.wideFace = true;
         state.controls.manual = true;
     }
@@ -164,8 +174,8 @@ struct Renderer::Frame {
         // Clear only the previous and current face bounds on the monochrome path.
         // A full draw initializes the 320x240 bounds and clears any prior palette.
         const bool mono = in.palette.primary == 0xffff && in.palette.secondary == 0;
-        canvas.draw(pose, previousMono && mono && !rotated);
-        previousMono = mono && !square;
+        canvas.draw(pose, previousMono && mono);
+        previousMono = mono && state.gesture < ui::Angry && in.effect < 0;
         if (rotated) {
             const auto stats = layers->graphics.getStats();
             if (stats.triDropped || stats.spanDropped) {
@@ -221,14 +231,34 @@ struct Renderer::Frame {
             }
             if (!h.visible)
                 continue;
-            tile.draw(side, h, pixels, state, {}, nullptr, canvas.bookMask, 320, 40, curls);
+            auto& layer = handLayers[side];
+            auto& tile = layer.tile;
+            const bool dynamic = curls || state.gesture == ui::Demo;
+            if (dynamic || !layer.matches(h)) {
+                tile.draw<true>(side, h, nullptr, state, {}, nullptr, canvas.bookMask, 320, 40, curls);
+                layer.last = h;
+                layer.last.visible = !dynamic;
+            }
             const int left = (h.x + (h.x > 0)) / 2, top = (h.y + (h.y > 0)) / 2;
             const int begin = std::max(0, -40 - left), end = std::min(tile.size, 280 - left);
             if (end <= begin)
                 continue;
-            for (int j = std::max(0, -top); j < std::min(tile.size, 240 - top); j++)
-                std::copy_n(tile.color + j * tile.size + begin, end - begin,
-                            facePixels + (top + j) * 320 + (40 + left + begin));
+            const int first = std::max(0, -top), last = std::min(tile.size, 240 - top);
+            if (first >= last)
+                continue;
+            canvas.previous =
+                canvas.previous.united({40 + left + begin, top + first, 40 + left + end, top + last});
+            const bool behindBook = state.gesture == ui::Book && !side;
+            for (int j = first; j < last; ++j) {
+                auto* dst = facePixels + (top + j) * 320 + (40 + left + begin);
+                auto* src = tile.color + j * tile.size;
+                for (int x = begin; x < end; ++x) {
+                    const auto color = src[x];
+                    if (color && !(behindBook && unsigned(left + x) < 480 &&
+                                   canvas.bookMask.covers(left + x, top + j)))
+                        dst[x - begin] = color;
+                }
+            }
         }
         return true;
     }

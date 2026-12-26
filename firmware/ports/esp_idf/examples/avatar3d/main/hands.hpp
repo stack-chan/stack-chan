@@ -93,6 +93,7 @@ template <int step> struct HandTile {
             }
     }
 
+    template <bool isolated = false>
     void draw(int side, const Placement& hand, const uint16_t* background, const ui::MenuState& menu,
               const Placement& back, const uint16_t* cache, const face::BookMask& bookMask, int stride = 480,
               int margin = 0, const float* curls = nullptr) {
@@ -133,13 +134,15 @@ template <int step> struct HandTile {
         int bar = menu.panel == ui::Bar ? (88 - menu.offset() + step - 1) / step - top : 0;
         int dim = int(menu.reveal * 13);
         for (int y = 0; y < size; y++) {
-            if (unsigned(top + y) >= 480 / step)
+            if (!isolated && unsigned(top + y) >= 480 / step)
                 continue;
-            const auto* row = background - margin + (top + y) * stride;
-            for (int x = std::max(0, -margin - left); x < std::min(size, stride - margin - left); x++) {
+            const auto* row = isolated ? nullptr : background - margin + (top + y) * stride;
+            for (int x = isolated ? 0 : std::max(0, -margin - left);
+                 x < (isolated ? size : std::min(size, stride - margin - left)); x++) {
                 int i = y * size + x;
-                bool behindBook = menu.gesture == ui::Book && !side && bookMask.covers(left + x, top + y);
-                if (x >= clip || y < bar || behindBook) {
+                bool behindBook =
+                    !isolated && menu.gesture == ui::Book && !side && bookMask.covers(left + x, top + y);
+                if (!isolated && (x >= clip || y < bar || behindBook)) {
                     color[i] = row[left + margin + x];
                     continue;
                 }
@@ -153,8 +156,10 @@ template <int step> struct HandTile {
                          depth[i + diagonal * size + diagonal]);
                     int bx = x + left - (back.x + step - 1) / step, by = y + top - (back.y + step - 1) / step;
                     bool overlap = back.visible && unsigned(bx) < size && unsigned(by) < size;
-                    color[i] =
-                        edge ? ui::rgb(0x171d37) : (overlap ? cache[by * size + bx] : row[left + margin + x]);
+                    color[i] = edge ? ui::rgb(0x171d37)
+                                    : (isolated  ? 0
+                                       : overlap ? cache[by * size + bx]
+                                                 : row[left + margin + x]);
                 } else {
                     if (x > 0 && y > 0 && (depth[i - 1] > depth[i] + 15 || depth[i - size] > depth[i] + 15))
                         color[i] = ui::rgb(0x62769d);

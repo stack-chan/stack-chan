@@ -223,6 +223,21 @@ int main(int argc, char** argv) {
         render();
         assert(pixels != reference);
     }
+    // The previous tiles were clipped at opposite corners. Reuse them over
+    // moving eyes, then compare with a full, uncached render.
+    input.tracked.left->position = {90, 96};
+    input.tracked.right->position = {230, 96};
+    for (float opening : {0.f, .5f, 1.f}) {
+        auto saved = input.left;
+        input.left = opening;
+        render();
+        avatar3d::Renderer fresh;
+        assert(fresh.prepare(input, {}));
+        std::vector<uint16_t> expected(pixels.size());
+        fresh.draw({expected.data(), 320, 240, 320});
+        assert(pixels == expected);
+        input.left = saved;
+    }
     input.tracked = {};
     VisualTrack track{};
     auto& a = track.animation;

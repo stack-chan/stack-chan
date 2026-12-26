@@ -8,6 +8,7 @@
 #include "../target/stackchan_units.hpp"
 #include "../target/stackchan_usb_dock.hpp"
 #include "avatar3d.hpp"
+#include "cores3_lcd.hpp"
 #include "stackchan/balloon_model.hpp"
 #include "stackchan/chat_audioio_abi.h"
 #include "stackchan/context.hpp"
@@ -166,7 +167,11 @@ void renderTask(void* data) {
     const bool hasAxp = M5.Power.getType() == m5::Power_Class::pmic_axp2101;
     int batteryPercent = -1;
     int64_t nextBatteryMs = 0, nextClockMs = 0;
-    display.setSwapBytes(true);
+    {
+        std::lock_guard lock(camera::boardBus());
+        display.waitDMA();
+        lcd::begin();
+    }
     auto wake = xTaskGetTickCount();
     bool pressed = false, waitForRelease = false;
     int lastX = 0, lastY = 0;
@@ -535,7 +540,6 @@ void renderTask(void* data) {
         }
         const auto drawEnd = esp_timer_get_time();
 #endif
-        display.startWrite();
         auto composeDrawer = [&](expression::Surface band) { expression::drawDrawerOverlay(band, menu); };
         bool widgetFrame = false;
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
@@ -565,7 +569,7 @@ void renderTask(void* data) {
                     watchY < band.originY + band.height)
                     watchedPixel = band.pixels[(watchY - band.originY) * band.stride + watchX - band.originX];
 #endif
-                display.pushImage(band.originX, band.originY, band.width, band.height, band.pixels);
+                lcd::write(band);
             };
             widgetFrame =
                 widgetDisplay.draw(drawer, menu, pixels.data(), sizeof(pixels), force, flushWidgets);
@@ -654,10 +658,9 @@ void renderTask(void* data) {
                 !widgetFrame && std::all_of(pixels.begin(), pixels.begin() + width * stripHeight,
                                             [&](uint16_t pixel) { return pixel == frame.secondary; });
             if (forceTransfer || !solid || previous != frame.secondary)
-                display.pushImage(0, y, width, stripHeight, pixels.data());
+                lcd::write(surface);
             previous = solid ? int32_t(frame.secondary) : -1;
         }
-        display.endWrite();
         if (widgetFrame)
             stackchan::usb::approvalFrame(menu.mainSession, menu.widgetRevision);
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE

@@ -15,6 +15,7 @@ if(NOT EXISTS "${base}/components/M5Unified/src/M5Unified.h")
     message(FATAL_ERROR "Run python prepare.py from firmware/ports/esp_idf before configuring")
 endif()
 set(EXTRA_COMPONENT_DIRS
+    "${CMAKE_CURRENT_SOURCE_DIR}/LovyanHAL"
     "${base}/components/M5Unified"
     "${base}/components/tl_expected"
     "${base}/components/board"

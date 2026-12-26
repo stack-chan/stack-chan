@@ -56,6 +56,11 @@ def prepare():
             "https://github.com/shapoco/shapo-gfx.git",
             (BASE.parent / "shapo-gfx.rev").read_text().strip(),
         )
+    checkout(
+        BASE.parent / "LovyanHAL",
+        "https://github.com/lovyan03/LovyanHAL.git",
+        "1991959ad58d0d6f9873b172175873d53ba5d1c0",
+    )
     wasm3 = BASE.parent / ".wasm3"
     checkout(
         wasm3, "https://github.com/wasm3/wasm3.git", "28ecb9af6d2040e474a70f7cb7f43666740141fb"

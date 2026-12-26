@@ -17,6 +17,34 @@ C++ ホストの simple 顔は3Dで起動する。1本指のドラッグで回�
 
 正面表示では顔用の領域だけを確保する。回転や手の表示で初めて追加領域を確保し、三角形描画の作業領域を道具の合成に再利用する。Classic face で両方を解放する。PSRAM を確保できない場合は従来の顔で描画し、次の選択時に再試行する。
 
+## CoreS3 の LCD 転送
+
+顔とウィジェットの描画結果を [LovyanHAL v2](https://github.com/lovyan03/LovyanHAL/tree/1991959ad58d0d6f9873b172175873d53ba5d1c0) の `EspLcdDisplay` に渡す。
+[cores3_lcd.cpp](../main/cores3_lcd.cpp) は ILI9342 の転送範囲を指定し、ESP-IDF の `esp_lcd` で RGB565 を上位バイトから送る。
+転送が終わるまでバッファを保持し、元のバイト順に戻してから描画側に返す。
+
+M5Unified が初期化した SPI2 を再利用する。LCD の D/C と SD カードの MISO は GPIO35 を共有するので、
+LCD 転送と SD アクセスは `board::peripheralBus()` で排他する。パネルの初期化とタッチ入力には引き続き M5GFX を使う。
+
+### CoreS3 での転送方式の比較
+
+ESP-IDF 5.5.2、ShapoGFX v1.32.0、`CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE=y`、`CONFIG_STACKCHAN_SERVO_DRIVER="none"` で計測した。
+simple 顔で起動し、USB シリアルから `bench 1 0` ～ `bench 5 0` を順に送る。各モードで `proof 0 0` を1回送り、
+最初の約2秒の `avbench` 集計から fps を求めた。終了時は `bench 0 0` に戻す。
+
+| モード | M5GFX (6c862b62f) | LovyanHAL v2 |
+| --- | ---: | ---: |
+| 1 従来顔 | 24.96 | 24.82 |
+| 2 3D 正面 | 24.70 | 24.62 |
+| 3 回転 | 20.27 | 19.47 |
+| 4 考える | 19.44 | 16.44 |
+| 5 ギター | 13.28 | 12.00 |
+
+各条件1回の参考値。描画と LCD 転送を含み、SPI 単体の速度は測定していない。
+LovyanHAL ではモード2〜5の全147フレームで3D描画が有効だった。
+Drawer の開閉と `panel 0 0` の転送元バッファ（38,400画素、`overlay=1`）を確認した。
+液晶の目視確認と SD カードとの同時利用は未検証。
+
 ## 再現手順
 
 ホストのビルドは [README](../README.md) に従う。PCでは Python 3、C++20 対応の g++、FFmpeg を用意する。prepare.py で取得した ShapoGFX を使う。別のチェックアウトを指定する場合は STACKCHAN_SHAPOGFX_SOURCE に shapo-gfx.rev と同じリビジョンのディレクトリを設定する。

@@ -1,13 +1,13 @@
 """Exercise Android USB media protocol v2 against the host test peer or COM12."""
 import argparse
-from collections import deque
 import json
 import math
-from pathlib import Path
 import struct
 import subprocess
 import time
 import zlib
+from collections import deque
+from pathlib import Path
 
 HEADER = struct.Struct("<HBBHHIII")
 U32 = struct.Struct("<I")
@@ -136,6 +136,26 @@ def verify(peer):
                 peer.simulated("caption-count")
                 assert peer.buffer == b"\x10"
                 peer.buffer.clear()
+    if peer.sim:
+        # Interrupt audible PCM, then deliver a delayed abort during the next stream.
+        def expect_visible_caption(text):
+            peer.simulated("caption")
+            assert bytes(peer.buffer) == text
+            peer.buffer.clear()
+
+        for stream, label in ((41, b"before interruption"), (42, b"after resuming")):
+            peer.write(frame(flags=32, stream=stream, rate=16000))
+            assert peer.receive(0, 33)[0] == stream
+            peer.write(frame(flags=37, stream=stream, rate=16000, data=label))
+            peer.write(frame(2, 0, stream, 0, 16000, pcm))
+            assert peer.receive(0, 33)[0] == stream
+            expect_visible_caption(label)
+            peer.write(frame(flags=36, stream=41, rate=16000))
+            expect_visible_caption(b"" if stream == 41 else label)
+        peer.write(frame(flags=34, stream=42, rate=16000))
+        assert peer.receive(0, 35)[0] == 42
+        expect_visible_caption(b"")
+        print("Speaker abort cleared caption; resumed stream survived delayed abort")
     peer.write(frame(flags=32,stream=1,rate=24000))
     peer.receive(0,33)
     vector = json.loads(

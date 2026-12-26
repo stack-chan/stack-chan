@@ -48,6 +48,15 @@ struct TextMetrics {
   int height = 0;       // line box height + lineAdvance per further line
   int ascent = 0;       // top of the line box to the baseline
   int lineAdvance = 0;  // baseline to baseline
+  // The ink: the bounding box of the glyphs' bitmaps, which is what shows.
+  // A line box is often taller than its glyphs (a font converted from a
+  // TTF keeps room for accents and descenders), so text is centered or
+  // fitted by this box. Relative to the position the text is drawn at (the
+  // x and y of drawString() / drawChar()), with the text alignment of the
+  // state applied; without the outline and the shadow. All 0 when no glyph
+  // has pixels.
+  int inkX = 0, inkY = 0;
+  int inkWidth = 0, inkHeight = 0;
 };
 
 // The same measured on the target: in target pixels along the text's own
@@ -58,6 +67,16 @@ struct TextMetricsF {
   float height = 0.0f;
   float ascent = 0.0f;
   float lineAdvance = 0.0f;
+  float inkX = 0.0f, inkY = 0.0f;
+  float inkWidth = 0.0f, inkHeight = 0.0f;
+};
+
+// Where the lines of a string go relative to the x it is drawn at
+// (setTextAlign())
+enum class TextAlign : uint8_t {
+  LEFT,    // they start there
+  CENTER,  // they are centered on it (a pixel to the left when odd)
+  RIGHT,   // they end there
 };
 
 // The shape of a text outline (setTextOutline()): the offsets (dx, dy) of
@@ -79,6 +98,7 @@ struct TextState {
   uint8_t outlineWidth = 1;  // 1 .. 3 glyph pixels
   OutlineShape outlineShape = OutlineShape::ROUND;
   int8_t shadowX = 1, shadowY = 1;  // -4 .. 4 glyph pixels
+  TextAlign align = TextAlign::LEFT;  // of drawString()
   int cursorX = 0, cursorY = 0;  // top-left of the next glyph's line box
   int lineStartX = 0;            // x to return to after '\n'
   int16_t ascent = 0;            // top of the line box to the baseline
@@ -535,6 +555,13 @@ class Graphics2D {
   // none), offset by (dx, dy) pixels of the glyphs (-4 .. 4), under the
   // outline
   void setTextShadow(Color color, int dx = 1, int dy = 1);
+  // How drawString() places each line of a string about the x it is given
+  // (of the first line: the cursor; of the lines after a '\n': where the
+  // first one was given). drawChar() is not affected. The cursor is left at
+  // the end of the text as drawn, so only a LEFT string continues where
+  // another ended.
+  void setTextAlign(TextAlign align) { state_.text.align = align; }
+  TextAlign textAlign() const { return state_.text.align; }
   // No outline, no shadow
   void clearTextEffects() {
     state_.text.outline = state_.text.shadow = Colors::TRANSPARENT;
@@ -559,7 +586,8 @@ class Graphics2D {
     drawString(str);
   }
   // Size of one glyph (zero width if the font lacks it) and of a text
-  // (widest line; '\n' starts a line). Zero without a font. charMetrics()
+  // (widest line; '\n' starts a line), with the box of their ink (see
+  // TextMetrics). Zero without a font. charMetrics()
   // and textMetrics() measure in the coordinates of the drawing calls,
   // integer only; the device versions measure on the target, which takes
   // float math (software float on a core without an FPU). `next` is as in

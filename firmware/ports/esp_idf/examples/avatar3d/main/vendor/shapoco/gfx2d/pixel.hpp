@@ -263,6 +263,113 @@ static inline uint16_t addSaturateRgb565(uint16_t dst, uint16_t src) {
   return addSaturateRgb565(dst, src >> 11, (src >> 5) & 63u, src & 31u);
 }
 
+// bswap16() of both halves of a word
+static inline uint32_t bswap16x2(uint32_t v) {
+  return ((v & 0x00FF00FFu) << 8) | ((v >> 8) & 0x00FF00FFu);
+}
+
+// Blend one color over n pixels, or add it to them, with the results of
+// blendAlphaRgb565() and addSaturateRgb565(). SWAP: the pixels are stored
+// byte-swapped (the color is native). Two pixels at a time, read and written
+// as one word, from about 8 pixels on; below that the setup costs more than
+// it saves.
+template <bool SWAP>
+static inline void blendRowRgb565(uint16_t *dst, int n, uint16_t src,
+                                  uint32_t alpha64) {
+  auto one = [&](uint16_t *p) {
+    const uint16_t d = SWAP ? bswap16(*p) : *p;
+    const uint16_t v = blendAlphaRgb565(d, src, alpha64);
+    *p = SWAP ? bswap16(v) : v;
+  };
+  const bool odd = (alpha64 & 1u) != 0;
+  if (n < (odd ? 16 : 8)) {
+    for (; n > 0; n--) one(dst++);
+    return;
+  }
+  if ((uintptr_t)dst & 2u) {
+    one(dst++);
+    n--;
+  }
+  uint32_t *p = (uint32_t *)dst;
+  uint32_t *const end = p + (n >> 1);
+  const uint32_t s = ((uint32_t)src << 16) | src;
+  if (!odd) {
+    // An even weight is one of 5 bits, whose products leave room for three
+    // fields in a multiply: G R B of the upper, lower and lower pixel, and
+    // R B G of the upper, upper and lower one (shifted down by 5)
+    constexpr uint32_t MA = 0x07E0F81Fu, MB = 0xF81F07E0u;
+    const uint32_t a = alpha64 >> 1, ia = 32u - a;
+    const uint32_t sa = (s & MA) * a, sb = ((s & MB) >> 5) * a;
+    for (; p < end; p++) {
+      const uint32_t d = SWAP ? bswap16x2(*p) : *p;
+      const uint32_t v = ((((d & MA) * ia + sa) >> 5) & MA) |
+                         ((((d & MB) >> 5) * ia + sb) & MB);
+      *p = SWAP ? bswap16x2(v) : v;
+    }
+  } else {
+    // 6 bits: a multiply for a channel of both pixels, taken from where it is
+    // stored and put back there
+    const uint32_t ia = 64u - alpha64;
+    const uint32_t sr = ((s >> 11) & 0x001F001Fu) * alpha64;
+    const uint32_t sg = ((s >> 5) & 0x003F003Fu) * alpha64;
+    const uint32_t sb = (s & 0x001F001Fu) * alpha64;
+    for (; p < end; p++) {
+      const uint32_t d = *p;
+      if constexpr (SWAP) {
+        const uint32_t r = ((d >> 3) & 0x001F001Fu) * ia + sr;
+        const uint32_t g =
+            (((d & 0x00070007u) << 3) | ((d >> 13) & 0x00070007u)) * ia + sg;
+        const uint32_t b = ((d >> 8) & 0x001F001Fu) * ia + sb;
+        *p = ((r >> 3) & 0x00F800F8u) | ((b << 2) & 0x1F001F00u) |
+             ((g >> 9) & 0x00070007u) | ((g << 7) & 0xE000E000u);
+      } else {
+        const uint32_t r = ((d >> 11) & 0x001F001Fu) * ia + sr;
+        const uint32_t g = ((d >> 5) & 0x003F003Fu) * ia + sg;
+        const uint32_t b = (d & 0x001F001Fu) * ia + sb;
+        *p = ((r << 5) & 0xF800F800u) | ((g >> 1) & 0x07E007E0u) |
+             ((b >> 6) & 0x001F001Fu);
+      }
+    }
+  }
+  if (n & 1) one((uint16_t *)p);
+}
+
+template <bool SWAP>
+static inline void addRowRgb565(uint16_t *dst, int n, uint16_t src) {
+  const uint32_t r5 = src >> 11, g6 = (src >> 5) & 63u, b5 = src & 31u;
+  auto one = [&](uint16_t *p) {
+    const uint16_t d = SWAP ? bswap16(*p) : *p;
+    const uint16_t v = addSaturateRgb565(d, r5, g6, b5);
+    *p = SWAP ? bswap16(v) : v;
+  };
+  if (n < 8) {
+    for (; n > 0; n--) one(dst++);
+    return;
+  }
+  if ((uintptr_t)dst & 2u) {
+    one(dst++);
+    n--;
+  }
+  uint32_t *p = (uint32_t *)dst;
+  uint32_t *const end = p + (n >> 1);
+  // All six fields in one addition: the bits below the top bit of each field
+  // cannot carry out of it, and the carries out of the top bits, worked out
+  // beside it, fill the fields that overflowed
+  constexpr uint32_t TOP5 = 0x80108010u, TOP6 = 0x04000400u, TOP = TOP5 | TOP6;
+  const uint32_t s = ((uint32_t)src << 16) | src;
+  const uint32_t sLow = s & ~TOP, sTop = s & TOP;
+  for (; p < end; p++) {
+    const uint32_t d = SWAP ? bswap16x2(*p) : *p;
+    const uint32_t t = (d & ~TOP) + sLow;
+    const uint32_t carry = (d & sTop) | ((d | sTop) & t);
+    const uint32_t c5 = carry & TOP5, c6 = carry & TOP6;
+    const uint32_t full = c5 | (c5 - (c5 >> 4)) | c6 | (c6 - (c6 >> 5));
+    const uint32_t v = (t ^ ((d ^ sTop) & TOP)) | full;
+    *p = SWAP ? bswap16x2(v) : v;
+  }
+  if (n & 1) one((uint16_t *)p);
+}
+
 // ---------------------------------------------------------------------------
 // RGB444 (native 0x0RGB)
 

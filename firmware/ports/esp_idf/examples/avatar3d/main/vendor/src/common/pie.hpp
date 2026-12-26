@@ -217,8 +217,8 @@ static inline void loadSrc32(const uint32_t *&s) {
 }
 static inline void loadSrc32Aligned(const uint32_t *b) {
   const uint32_t * sp = b;
-  PIE_ASM(PIE_IN(PIE_RS, "s") PIE_OP("vld.128.ip q0, " PIE_RS ", 16") PIE_OP("vld.128.ip q2, " PIE_RS ", 0"),
-          : [s] "r"(sp) : PIE_CLOBBER);
+  PIE_ASM(PIE_IN(PIE_RS, "s") PIE_OP("vld.128.ip q0, " PIE_RS ", 16") PIE_OP("vld.128.ip q2, " PIE_RS ", 0") PIE_OUT(PIE_RS, "s"),
+          [s] "+r"(sp) : : PIE_CLOBBER);
 }
 
 // Store lanes [lo, hi) of `b` into the target block `dst` (GCC would

@@ -5,6 +5,7 @@
 // Fonts are in fonts.hpp (GFXfont) and lvfonts.hpp (LVGL), and the
 // heap-allocating Surface helper in surface_alloc.hpp; all are optional.
 
+#include "shapoco/gfx2d/compressed.hpp"
 #include "shapoco/gfx2d/config.hpp"
 #include "shapoco/gfx2d/graphics2d.hpp"
 #include "shapoco/gfx2d/math2d.hpp"

@@ -52,7 +52,7 @@ with tempfile.TemporaryDirectory() as work:
                 expression / f"{name}.cpp"
                 for name in ["expression", "drawer_model", "localization", "mini_canvas"]
             ),
-            gfx / "src/gfx3d/gfx3d.cpp",
+            *sorted((gfx / "src/gfx3d").glob("*.cpp")),
             *sorted((gfx / "src/gfx2d").glob("*.cpp")),
             "-o",
             exe,

@@ -23,4 +23,4 @@ bash movie.sh
 
 通常顔と笑顔を ../../components/expression の実装と画素比較し、操作リプレイで差分描画を検証する。成功すると scenes.mp4 に連続再生の様子を保存する。動画が不要なら bash preview.sh でも同じテストを実行できる。日本語ラベルは生成済み。変更する場合のみ Windows 上で Python と Pillow、游ゴシック Bold を用意し python labels.py を実行する。
 
-CoreP4X 用には ESP-IDF 6.1 の環境で idf.py build を実行する。M5Unified と M5GFX は 0.3.1。main/vendor には ShapoGFX の描画ソースと MIT ライセンスを同梱した。通常のホストとは別の ESP-IDF アプリとしてビルドする。
+CoreP4X 用には ESP-IDF 6.1 の環境で idf.py build を実行する。M5Unified と M5GFX は 0.3.1。main/vendor には ShapoGFX v1.32.0 の描画ソースと MIT ライセンスを同梱した。通常のホストとは別の ESP-IDF アプリとしてビルドする。

@@ -51,7 +51,27 @@ StreamStatus Graphics3D::stepStream(int ctx, void *user) {
     default: break;
   }
   if (stream_.underlay) stream_.underlay(user, strip);
-  render(ctx, strip.x, strip.y, strip.target.width, strip.target.height, strip.target);
+  DepthOutput depth;
+  const DepthOutput *dp = nullptr;
+  if (ctx >= 0 && ctx < 4 && stream_.depth[ctx]) {
+    const int m = std::max((int)stream_.depthMargin, 0);
+    depth.pixels = stream_.depth[ctx];
+    depth.stride = strip.target.width;
+    depth.x = strip.x;
+    depth.y = (int16_t)(strip.y - m);
+    depth.rows = (int16_t)(strip.target.height + 2 * m);
+    depth.scale = stream_.depthScale;
+    dp = &depth;
+    // Margin rows beyond the screen hold nothing
+    for (int r = 0; r < depth.rows; r++) {
+      const int sy = depth.y + r;
+      if (sy >= 0 && sy < screenH_) continue;
+      std::fill(depth.pixels + (size_t)r * depth.stride,
+                depth.pixels + (size_t)(r + 1) * depth.stride, (uint16_t)0xFFFF);
+    }
+  }
+  render(ctx, strip.x, strip.y, strip.target.width, strip.target.height,
+         strip.target, 0, 0, dp);
   if (stream_.overlay) stream_.overlay(user, strip);
   stream_.queue->commit(strip);
   return StreamStatus::DREW;

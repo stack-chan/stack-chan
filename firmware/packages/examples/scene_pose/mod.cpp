@@ -28,5 +28,5 @@ Status close(StackchanContext&) {
     return scene::stop();
 }
 constexpr Mod mod{nullptr, play, play, close};
-}
+} // namespace
 STACKCHAN_MOD(mod)

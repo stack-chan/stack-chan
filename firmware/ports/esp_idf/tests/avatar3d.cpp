@@ -207,7 +207,8 @@ int main(int argc, char** argv) {
                      "type-keyboard", "pilot-joysticks", "turn-wheel", "take-photo", "whisk-bowl",
                      "paint-brush", "water-plant", "use-magnifier"}) {
         input.reaction = avatar3d::reactionScene({}, key);
-        assert(input.reaction == expectedProp++);
+        assert(input.reaction == expectedProp);
+        ++expectedProp;
         render();
     }
     input.reaction = -1;

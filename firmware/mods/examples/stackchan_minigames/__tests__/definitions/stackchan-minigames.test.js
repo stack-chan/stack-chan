@@ -51,6 +51,59 @@ touch.onTouchBegan(pad, 0, x + 101, pad.y, 114)
 equal(count.string, 'Count 2', 'a repeat at the same point counts again')
 touch.onTouchCancelled(pad, 0)
 equal(phase.string, 'CANCEL', 'distinguish cancellation from release')
-equal(check.create(context).content('readout').content('count').string, 'Count 0', 'reopening starts a new check')
+const reopened = check.create(context)
+equal(reopened.content('readout').content('count').string, 'Count 0', 'reopening starts a new check')
+
+{
+  const trail = reopened.content('surface').behavior
+  const row = Math.floor(pad.height / 2)
+  const damage = new Uint8Array(pad.width)
+  const port = {
+    x: pad.x,
+    y: pad.y,
+    invalidate(left = 0, top = 0, width = pad.width, height = pad.height) {
+      if (top <= row && row < top + height) damage.fill(1, Math.max(0, left), left + width)
+    },
+  }
+  function drawRow() {
+    const pixels = new Array(pad.width)
+    trail.onDraw({
+      fillColor(color, left, top, width, height) {
+        if (top <= row && row < top + height) pixels.fill(color, Math.max(0, left), left + width)
+      },
+    })
+    return pixels
+  }
+
+  const start = 20
+  const step = 8
+  const lineY = pad.y + row
+  trail.onTouchBegan(port, 0, pad.x + start, lineY - 32)
+  trail.onTouchEnded(port, 0, pad.x + start, lineY - 32)
+  const background = drawRow()
+
+  trail.onTouchBegan(port, 0, pad.x + start, lineY)
+  for (let i = 1; i < 32; i++) trail.onTouchMoved(port, 0, pad.x + start + step * i, lineY)
+  const before = drawRow()
+  assert(before[start] !== background[start], 'keep all 32 positions until the next move')
+
+  damage.fill(0)
+  const endX = pad.x + start + step * 32
+  trail.onTouchMoved(port, 0, endX, lineY)
+  const after = drawRow()
+  equal(after[start], background[start], 'the 33rd position removes the oldest dot')
+  assert(after[start + step] !== background[start + step], 'the second dot stays visible')
+  assert(
+    after.every((color, i) => color === before[i] || damage[i]),
+    'repaint the dropped dot and both crosshairs',
+  )
+
+  trail.onTouchEnded(port, 0, endX, lineY)
+  trail.onTouchBegan(port, 0, endX, lineY + 32)
+  assert(
+    drawRow().every((color, i) => color === background[i]),
+    'a new press clears the previous trail',
+  )
+}
 
 trace('@@STACKCHAN_TEST:PASS@@\n')

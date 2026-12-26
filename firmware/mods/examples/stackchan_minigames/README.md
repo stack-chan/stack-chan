@@ -9,7 +9,7 @@ This sample registers four mini apps from one archive. Use **Back** in the AppBa
 
 ## Touch Check
 
-On the face screen, tap the four-square Apps icon at the top right and choose **Touch Check**. Tap or drag with one finger anywhere below the AppBar. The crosshair follows your finger. The readout shows the touch state (`DOWN`, `MOVE`, `UP`, or `CANCEL`) and screen coordinates (`X`, `Y`). It switches between the top and bottom edges as your finger approaches it.
+If the controls are hidden, tap the face to show them. Tap the four-square Apps icon at the top right and choose **Touch Check**. Tap or drag with one finger anywhere below the AppBar. The crosshair follows your finger. The readout shows the touch state (`DOWN`, `MOVE`, `UP`, or `CANCEL`) and screen coordinates (`X`, `Y`). It switches between the top and bottom edges as your finger approaches it.
 
 Each new contact increments `Count` once and starts a new trail. The trail shows the last 32 positions, skipping consecutive repeats. Tap **Back** and reopen Touch Check to clear the trail and reset the count.
 

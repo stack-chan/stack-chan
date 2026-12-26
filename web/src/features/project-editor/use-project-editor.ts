@@ -346,6 +346,8 @@ export function useProjectEditor() {
     [persistProject, recalculate]
   )
 
+  const getProjectId = useCallback(() => projectRef.current?.id, [])
+
   const onWorkspaceReady = useCallback((controller: BlocklyWorkspaceController | null) => {
     workspaceRef.current = controller
   }, [])
@@ -754,6 +756,7 @@ export function useProjectEditor() {
     faceAssets,
     onWorkspaceChange,
     onWorkspaceReady,
+    getProjectId,
     setName: (name: string) => updateProject({ name } as Partial<VisualProject>),
     setTarget: (target: string) => {
       updateProject({ target } as Partial<VisualProject>)

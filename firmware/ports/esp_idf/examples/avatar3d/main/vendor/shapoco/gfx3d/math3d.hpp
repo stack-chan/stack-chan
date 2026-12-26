@@ -172,6 +172,51 @@ struct mat4f {
     return r;
   }
 
+  // The inverse matrix (general 4x4, by cofactors); the identity when the
+  // matrix is singular.
+  mat4f inverse() const {
+    const float *a = m;
+    mat4f r;
+    float *o = r.m;
+    o[0] = a[5] * a[10] * a[15] - a[5] * a[11] * a[14] - a[9] * a[6] * a[15] +
+           a[9] * a[7] * a[14] + a[13] * a[6] * a[11] - a[13] * a[7] * a[10];
+    o[4] = -a[4] * a[10] * a[15] + a[4] * a[11] * a[14] + a[8] * a[6] * a[15] -
+           a[8] * a[7] * a[14] - a[12] * a[6] * a[11] + a[12] * a[7] * a[10];
+    o[8] = a[4] * a[9] * a[15] - a[4] * a[11] * a[13] - a[8] * a[5] * a[15] +
+           a[8] * a[7] * a[13] + a[12] * a[5] * a[11] - a[12] * a[7] * a[9];
+    o[12] = -a[4] * a[9] * a[14] + a[4] * a[10] * a[13] + a[8] * a[5] * a[14] -
+            a[8] * a[6] * a[13] - a[12] * a[5] * a[10] + a[12] * a[6] * a[9];
+    o[1] = -a[1] * a[10] * a[15] + a[1] * a[11] * a[14] + a[9] * a[2] * a[15] -
+           a[9] * a[3] * a[14] - a[13] * a[2] * a[11] + a[13] * a[3] * a[10];
+    o[5] = a[0] * a[10] * a[15] - a[0] * a[11] * a[14] - a[8] * a[2] * a[15] +
+           a[8] * a[3] * a[14] + a[12] * a[2] * a[11] - a[12] * a[3] * a[10];
+    o[9] = -a[0] * a[9] * a[15] + a[0] * a[11] * a[13] + a[8] * a[1] * a[15] -
+           a[8] * a[3] * a[13] - a[12] * a[1] * a[11] + a[12] * a[3] * a[9];
+    o[13] = a[0] * a[9] * a[14] - a[0] * a[10] * a[13] - a[8] * a[1] * a[14] +
+            a[8] * a[2] * a[13] + a[12] * a[1] * a[10] - a[12] * a[2] * a[9];
+    o[2] = a[1] * a[6] * a[15] - a[1] * a[7] * a[14] - a[5] * a[2] * a[15] +
+           a[5] * a[3] * a[14] + a[13] * a[2] * a[7] - a[13] * a[3] * a[6];
+    o[6] = -a[0] * a[6] * a[15] + a[0] * a[7] * a[14] + a[4] * a[2] * a[15] -
+           a[4] * a[3] * a[14] - a[12] * a[2] * a[7] + a[12] * a[3] * a[6];
+    o[10] = a[0] * a[5] * a[15] - a[0] * a[7] * a[13] - a[4] * a[1] * a[15] +
+            a[4] * a[3] * a[13] + a[12] * a[1] * a[7] - a[12] * a[3] * a[5];
+    o[14] = -a[0] * a[5] * a[14] + a[0] * a[6] * a[13] + a[4] * a[1] * a[14] -
+            a[4] * a[2] * a[13] - a[12] * a[1] * a[6] + a[12] * a[2] * a[5];
+    o[3] = -a[1] * a[6] * a[11] + a[1] * a[7] * a[10] + a[5] * a[2] * a[11] -
+           a[5] * a[3] * a[10] - a[9] * a[2] * a[7] + a[9] * a[3] * a[6];
+    o[7] = a[0] * a[6] * a[11] - a[0] * a[7] * a[10] - a[4] * a[2] * a[11] +
+           a[4] * a[3] * a[10] + a[8] * a[2] * a[7] - a[8] * a[3] * a[6];
+    o[11] = -a[0] * a[5] * a[11] + a[0] * a[7] * a[9] + a[4] * a[1] * a[11] -
+            a[4] * a[3] * a[9] - a[8] * a[1] * a[7] + a[8] * a[3] * a[5];
+    o[15] = a[0] * a[5] * a[10] - a[0] * a[6] * a[9] - a[4] * a[1] * a[10] +
+            a[4] * a[2] * a[9] + a[8] * a[1] * a[6] - a[8] * a[2] * a[5];
+    const float det = a[0] * o[0] + a[1] * o[4] + a[2] * o[8] + a[3] * o[12];
+    if (det == 0.0f || det != det) return identity();
+    const float k = 1.0f / det;
+    for (int i = 0; i < 16; i++) o[i] *= k;
+    return r;
+  }
+
   // Transform a point (w = 1 assumed, no perspective divide).
   vec3f transformPoint(const vec3f &v) const {
     return {
@@ -211,9 +256,60 @@ static inline bool projectToScreen(const mat4f &viewProj, const vec3f &p, int w,
   return true;
 }
 
+// The inverse of projectToScreen(): the ray through the screen position (x,
+// y) for viewProj and a screen of w x h pixels, its origin on the near plane
+// and its unit direction, in the space viewProj maps from (the world, for
+// projection x view). For finding what a tap points at. False when viewProj
+// cannot be inverted.
+static inline bool screenToRay(const mat4f &viewProj, float x, float y, int w,
+                               int h, vec3f &origin, vec3f &dir) {
+  if (w <= 0 || h <= 0) return false;
+  const mat4f inv = viewProj.inverse();
+  const float nx = x / (float)w * 2.0f - 1.0f, ny = 1.0f - y / (float)h * 2.0f;
+  float wn, wf;
+  const vec3f n = inv.transformPoint4({nx, ny, -1.0f}, wn);
+  const vec3f f = inv.transformPoint4({nx, ny, 1.0f}, wf);
+  if (!(std::fabs(wn) > 1e-20f) || !(std::fabs(wf) > 1e-20f)) return false;
+  origin = n * (1.0f / wn);
+  dir = normalize(f * (1.0f / wf) - origin);
+  return dir.x != 0.0f || dir.y != 0.0f || dir.z != 0.0f;
+}
+
 // ---------------------------------------------------------------------------
 // Environment maps (MaterialFlags::ENV_MAP)
 //
+// The map holds every direction of the world (+Y up) in the equirectangular
+// projection (longitude and latitude): straight up is the whole top edge, the
+// horizon the middle row, straight down the whole bottom edge. +X is at the
+// center (u = 0.5), +Z at u = 0.75, -X at the left and right edges, which
+// meet, and -Z at u = 0.25: what three.js and Blender use for such pictures. A
+// texture twice as wide as high has square texels at the horizon; any
+// width and height that are powers of two will do.
+//
+// SHAPOGFX3D_ENV_MAP_DISC=1 selects the projection of the versions up to 1.31
+// instead. DEPRECATED: it is there for the maps made for them and will be
+// removed. It must have the same value for the library and the application.
+#ifndef SHAPOGFX3D_ENV_MAP_DISC
+#define SHAPOGFX3D_ENV_MAP_DISC 0
+#endif
+
+#if !SHAPOGFX3D_ENV_MAP_DISC
+// Texture coordinates (0..1) of the unit direction d
+static inline vec2f envMapUV(const vec3f &d) {
+  return {0.5f + std::atan2(d.z, d.x) * 0.159154943f,
+          std::acos(clampf(d.y, -1.0f, 1.0f)) * 0.318309886f};
+}
+
+// Unit direction of the texture coordinates (u, v): the inverse of
+// envMapUV(). A map of W x H texels is filled by looking at the environment
+// in the direction of each texel's center, ((i + 0.5) / W, (j + 0.5) / H).
+static inline vec3f envMapDir(float u, float v) {
+  const float azimuth = (u - 0.5f) * 6.28318531f, polar = v * 3.14159265f;
+  const float s = std::sin(polar);
+  return {s * std::cos(azimuth), std::cos(polar), s * std::sin(azimuth)};
+}
+
+#else  // SHAPOGFX3D_ENV_MAP_DISC (deprecated)
 // The map holds every direction of the world (+Y up) in the disc inscribed in
 // the texture: straight down at the center, the horizon on the circle of
 // radius 0.354 (= sqrt(2) / 4), straight up on the rim, +X to the right and
@@ -239,6 +335,7 @@ static inline vec3f envMapDir(float u, float v) {
   const float k = 2.0f * std::sqrt(1.0f - r2);
   return {x * k, 2.0f * r2 - 1.0f, z * k};
 }
+#endif
 
 }  // namespace shapoco::gfx3d
 

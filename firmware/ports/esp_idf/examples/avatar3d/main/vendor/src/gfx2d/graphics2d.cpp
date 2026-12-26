@@ -1160,6 +1160,56 @@ static int peekCodePoint(const char *p) {
   return nextCodePoint(p);
 }
 
+// The box of a glyph's bitmap relative to the pen (x) and the top of the
+// line box (y); false when the font lacks the glyph or it has no pixels
+static bool glyphBox(const TextState &t, int code, Rect &box) {
+  if (const GFXfont *f = t.font.gfx()) {
+    if (code < f->first || code > f->last) return false;
+    const GFXglyph &gl = f->glyph[code - f->first];
+    box = {gl.xOffset, t.ascent + gl.yOffset, gl.width, gl.height};
+    return gl.width != 0 && gl.height != 0;
+  }
+  if (const lv_font_t *f = t.font.lvgl()) {
+    lvfont::Glyph gl;
+    if (code <= 0 || !lvfont::find(f, (uint32_t)code, gl)) return false;
+    box = {gl.g->ofs_x, t.ascent - (gl.g->box_h + gl.g->ofs_y), gl.g->box_w, gl.g->box_h};
+    return gl.g->box_w != 0 && gl.g->box_h != 0;
+  }
+  return false;
+}
+
+// Advance width of the line that starts at p
+static int lineWidth(const TextState &t, const char *p) {
+  int w = 0;
+  while (*p && *p != '\n') {
+    const int code = nextCodePoint(p);
+    w += advanceOf(t, code, peekCodePoint(p));
+  }
+  return w;
+}
+
+// Where the line that starts at p begins, relative to the x it is drawn at
+static int alignOffset(const TextState &t, const char *p) {
+  if (t.align == TextAlign::LEFT) return 0;
+  const int w = lineWidth(t, p);
+  return t.align == TextAlign::CENTER ? -(w / 2) - (w & 1) : -w;
+}
+
+// The ink box of a metrics grown by a glyph's box at (x, y)
+static void addInk(TextMetrics &m, bool &any, const Rect &box, int x, int y) {
+  const int l = x + box.x, t = y + box.y, r = l + box.width, b = t + box.height;
+  if (!any) {
+    m.inkX = l, m.inkY = t, m.inkWidth = box.width, m.inkHeight = box.height;
+    any = true;
+    return;
+  }
+  const int right = std::max(m.inkX + m.inkWidth, r), bottom = std::max(m.inkY + m.inkHeight, b);
+  m.inkX = std::min(m.inkX, l);
+  m.inkY = std::min(m.inkY, t);
+  m.inkWidth = right - m.inkX;
+  m.inkHeight = bottom - m.inkY;
+}
+
 // Metrics on the target: scaled by the lengths of the transform's axes
 static TextMetricsF onTarget(const Graphics2D &g, const TextMetrics &i) {
   const affine2f &x = g.transform();
@@ -1170,12 +1220,19 @@ static TextMetricsF onTarget(const Graphics2D &g, const TextMetrics &i) {
   m.height = (float)i.height * sy;
   m.ascent = (float)i.ascent * sy;
   m.lineAdvance = (float)i.lineAdvance * sy;
+  m.inkX = (float)i.inkX * sx;
+  m.inkY = (float)i.inkY * sy;
+  m.inkWidth = (float)i.inkWidth * sx;
+  m.inkHeight = (float)i.inkHeight * sy;
   return m;
 }
 
 TextMetrics Graphics2D::charMetrics(int code, int next) const {
   TextMetrics m = lineMetrics(*this);
   m.width = advanceOf(state_.text, code, next);
+  Rect box;
+  bool any = false;
+  if (glyphBox(state_.text, code, box)) addInk(m, any, box, 0, 0);
   return m;
 }
 
@@ -1192,13 +1249,20 @@ TextMetrics Graphics2D::textMetrics(const char *str) const {
   const TextState &t = state_.text;
   if (!t.font) return m;
   int best = 0, w = 0, lines = 1;
-  for (const char *p = str ? str : ""; *p;) {
+  const char *p = str ? str : "";
+  int x0 = alignOffset(t, p), y = 0;
+  bool any = false;
+  while (*p) {
     const int code = nextCodePoint(p);
     if (code == '\n') {
       best = std::max(best, w);
       w = 0;
       lines++;
+      x0 = alignOffset(t, p);
+      y += m.lineAdvance;
     } else {
+      Rect box;
+      if (glyphBox(t, code, box)) addInk(m, any, box, x0 + w, y);
       w += advanceOf(t, code, peekCodePoint(p));
     }
   }
@@ -1350,10 +1414,11 @@ void Graphics2D::drawString(const char *str) {
     const int bottom = startY + G2Impl::offsetY(*this) + (lines - 1) * lineAdvance + t.lineHeight + margin;
     const Rect clip = clipRect();
     if (bottom <= clip.y || top >= clip.bottom()) {
+      t.cursorX = startX + alignOffset(t, str);
       for (const char *p = str; *p;) {
         const int code = nextCodePoint(p);
         if (code == '\n') {
-          t.cursorX = t.lineStartX;
+          t.cursorX = t.lineStartX + alignOffset(t, p);
           t.cursorY += lineAdvance;
         } else {
           t.cursorX += advanceOf(t, code, peekCodePoint(p));
@@ -1364,11 +1429,11 @@ void Graphics2D::drawString(const char *str) {
   }
   for (int i = 0; i < n; i++) {
     // Every layer from the start of the string, the cursor where it ends
-    t.cursorX = startX, t.cursorY = startY;
+    t.cursorX = startX + alignOffset(t, str), t.cursorY = startY;
     for (const char *p = str; *p;) {
       const int code = nextCodePoint(p);
       if (code == '\n') {
-        t.cursorX = t.lineStartX;
+        t.cursorX = t.lineStartX + alignOffset(t, p);
         t.cursorY += lineAdvance;
       } else {
         t.cursorX += G2Impl::drawGlyphLayer(*this, t.cursorX, t.cursorY, code, peekCodePoint(p), layers[i]);

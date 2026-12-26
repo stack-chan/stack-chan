@@ -1364,7 +1364,7 @@ void strokeDevice(Graphics2D &g, const vg::Path &path, Color c, LineCap cap) {
       if (closed && n > 2) tl.segment(prev.x, prev.y, first.x, first.y, true, true);
       n = 0;
     }
-  } lines = {{G2Impl::raster(g), sink}};
+  } lines = {{G2Impl::raster(g), sink, {}, {}}};
   walkPath(path, 1.0f, 1.0f, lines);
 }
 

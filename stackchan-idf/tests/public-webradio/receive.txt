@@ -1,0 +1,14 @@
+1 200 audio/mpeg
+attempt=1 elapsed=5.063 total=240567
+attempt=1 elapsed=10.014 total=320070
+attempt=1 elapsed=15.006 total=399710
+attempt=1 elapsed=20.156 total=483694
+attempt=1 elapsed=25.039 total=560394
+attempt=1 elapsed=30.150 total=642637
+2 200 audio/mpeg
+attempt=2 elapsed=5.016 total=242686
+attempt=2 elapsed=10.004 total=322189
+attempt=2 elapsed=15.010 total=401824
+attempt=2 elapsed=20.067 total=482912
+attempt=2 elapsed=25.077 total=562053
+attempt=2 elapsed=30.051 total=641508

@@ -1,0 +1,72 @@
+2026-12-01T12:58:24.6483051+09:00
+HTTP/1.1 403 Forbidden
+Connection: Close
+Access-Control-Allow-Origin: *
+Access-Control-Allow-Headers: *
+Access-Control-Allow-Methods: GET, POST, PUT, DELETE, OPTIONS
+Date: Tue, 01 Dec 2026 03:58:25 GMT
+Content-Type: text/html
+Content-Length: 0
+
+url=http://ice2.somafm.com/groovesalad-128-mp3 status=403 redirects=0 first_byte_s=0.526071 total_s=0.526228 bytes=0 speed_Bps=0
+curl_exit=0
+2026-12-01T12:58:28.2336350+09:00
+HTTP/1.1 403 Forbidden
+Connection: Close
+Access-Control-Allow-Origin: *
+Access-Control-Allow-Headers: *
+Access-Control-Allow-Methods: GET, POST, PUT, DELETE, OPTIONS
+Date: Tue, 01 Dec 2026 03:58:28 GMT
+Content-Type: text/html
+Content-Length: 0
+
+url=http://ice2.somafm.com/groovesalad-128-mp3 status=403 redirects=0 first_byte_s=0.382279 total_s=0.382435 bytes=0 speed_Bps=0
+curl_exit=0
+HTTP/1.1 200 OK
+Server: openresty/1.17.8.2
+Date: Tue, 01 Dec 2026 03:58:40 GMT
+Content-Type: audio/mpeg
+Connection: close
+Pragma: no-cache
+Expires: Tue, 01 Dec 2026 03:58:39 GMT
+Cache-Control: no-cache
+Vary: Origin
+icy-br: 128
+ice-audio-info: channels=2;samplerate=44100;bitrate=128
+icy-description: DJ-mixed blend of modern and classic rock, electronica, world music, and more. Always 100% commercial-free
+icy-genre: Eclectic
+icy-name: Radio Paradise (128k mp3)
+icy-pub: 1
+icy-url: https://radioparadise.com
+
+curl: (28) Operation timed out after 10003 milliseconds with 306245 bytes received
+url=http://stream-tx1.radioparadise.com/mp3-128 status=200 redirects=0 total_s=10.003662 bytes=306245
+HTTP/1.1 403 Forbidden
+Connection: Close
+Access-Control-Allow-Origin: *
+Access-Control-Allow-Headers: *
+Access-Control-Allow-Methods: GET, POST, PUT, DELETE, OPTIONS
+Date: Tue, 01 Dec 2026 03:58:50 GMT
+Content-Type: text/html
+Content-Length: 0
+
+url=https://ice2.somafm.com/groovesalad-128-mp3 status=403 redirects=0 total_s=0.848122 bytes=0
+HTTP/1.1 200 OK
+Server: openresty/1.17.8.2
+Date: Tue, 01 Dec 2026 03:58:51 GMT
+Content-Type: audio/mpeg
+Connection: close
+Pragma: no-cache
+Expires: Tue, 01 Dec 2026 03:58:50 GMT
+Cache-Control: no-cache
+Vary: Origin
+icy-br: 128
+ice-audio-info: channels=2;samplerate=44100;bitrate=128
+icy-description: DJ-mixed blend of modern and classic rock, electronica, world music, and more. Always 100% commercial-free
+icy-genre: Eclectic
+icy-name: Radio Paradise (128k mp3)
+icy-pub: 1
+icy-url: https://radioparadise.com
+
+curl: (28) Operation timed out after 10013 milliseconds with 298244 bytes received
+url=https://stream.radioparadise.com/mp3-128 status=200 redirects=0 total_s=10.013561 bytes=298244

@@ -5,7 +5,6 @@
 #include <algorithm>
 
 namespace stackchan::voice {
-// feed/silence run on the M5Unified speaker task. Stop it before begin/end.
 // Mixer blocks are timestamped after I2S accepts them. The hardware may still
 // hold every DMA descriptor plus the current mixer block.
 class PlaybackMeter {
@@ -29,7 +28,7 @@ public:
         const int64_t duration = (int64_t(frames) * 1000000 + sampleRate - 1) / sampleRate;
         const int64_t backlog = (int64_t(backlogFrames_) * 1000000 + sampleRate - 1) / sampleRate;
         // If all previously accepted samples must have played, DMA auto-clear
-        // can have made a gap even if M5 never wrote its own silence block.
+        // can have made a gap even without an explicit silence block.
         if (latestEndUs_ >= 0 && now > latestEndUs_ && (drySinceUs_ < 0 || latestEndUs_ < drySinceUs_))
             drySinceUs_ = latestEndUs_;
         if (drySinceUs_ >= 0) {
@@ -77,4 +76,4 @@ private:
     uint32_t backlogFrames_ = 0;
     int64_t drySinceUs_ = -1, latestEndUs_ = -1;
 };
-}
+} // namespace stackchan::voice

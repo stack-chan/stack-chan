@@ -1,6 +1,6 @@
 # Test the HTTP MODs on a CoreS3
 
-Install one MOD at a time on a CoreS3 with Wi-Fi, the Stack-chan voice dictionary and the HTTP-enabled C++ host. Run the following commands from `stackchan-idf`. Replace BOARD and PC with their private LAN IPv4 addresses. The speaker will play Japanese text. The tests use expressions, the speaker and Wi-Fi. The tests leave the microphone and servo idle.
+Install one MOD at a time on a CoreS3 with Wi-Fi, the Stack-chan voice dictionary and the HTTP-enabled C++ host. Run the following commands from `firmware/ports/esp_idf`. Replace BOARD and PC with their private LAN IPv4 addresses. The speaker will play Japanese text. The tests use expressions, the speaker and Wi-Fi. The tests leave the microphone and servo idle.
 
 * Install the ordinary MCP MOD and configure its `mcp.token` string preference. Supply the same token to the test process using the `STACKCHAN_MCP_TOKEN` environment variable. Run `python tests/http_server/device.py mcp --board BOARD`. This checks health, authentication, initialization, tool discovery, facial expression and speech.
 * Install the ordinary AI MOD and run `python tests/http_server/device.py ai --board BOARD`. This checks the root, face, speech and reserved administration routes. This mode sends no chat request.

@@ -7,7 +7,7 @@ M5Base の Feetech 実機を使う。診断ホストを `CONFIG_STACKCHAN_SERVO_
 診断ホストは最初に電源制御の書込み結果を記録する。続いて両IDのPINGと現在位置READの結果を記録してから通常のトルク操作に進む。yaw のトルクONが失敗すると pitch のトルクONは送信を省き、両軸のトルクOFF、電源OFFの結果を個別に記録する。PY32書込みのACKは電圧測定とは別である。`Timeout` は期限内にトランザクションが完了しなかったことを示す。配線や電源の故障箇所はこの結果だけでは特定できない。
 
 ```sh
-cd stackchan-idf
+cd firmware/ports/esp_idf
 python tools/mod.py build tests/neck_follow/mod.cpp -o neck-follow.scmod
 python tests/neck_follow/run.py --port COM12 --package neck-follow.scmod --output neck-follow-run
 ```

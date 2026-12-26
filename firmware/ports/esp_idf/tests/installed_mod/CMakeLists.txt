@@ -525,11 +525,12 @@ target_compile_definitions(monologue_reference PRIVATE STACKCHAN_TEST_DICTIONARY
 add_test(NAME monologue-reference COMMAND monologue_reference "${CMAKE_CURRENT_BINARY_DIR}/monologue-reference.tsv")
 
 set(neck_probe "${root}/tests/mimic_pair_hil/registers")
-set(scs_component "${root}/.upstream/components/scs_servo")
-set(scs_stub "${scs_component}/test/host/idf_stub")
+set(scs_component "${components}/scs_servo")
+add_subdirectory("${scs_component}/tests" scs-tests)
+set(scs_stub "${scs_component}/tests/idf_stub")
 add_executable(neck_registers_test "${neck_probe}/native_test.cpp" "${scs_stub}/fake_uart.cpp" "${scs_component}/scs_bus.cpp")
 target_compile_features(neck_registers_test PRIVATE cxx_std_20)
-target_include_directories(neck_registers_test PRIVATE "${scs_stub}" "${scs_component}/include" "${root}/.upstream/components/tl_expected/expected/include")
+target_include_directories(neck_registers_test PRIVATE "${scs_stub}" "${scs_component}/include" "${root}/.expected/include")
 if(MSVC)
     target_compile_options(neck_registers_test PRIVATE /UNDEBUG)
 else()
@@ -548,6 +549,18 @@ endif()
 add_test(NAME preference-receiver COMMAND preference_receiver_test)
 
 find_package(Threads REQUIRED)
+set(lhal "${root}/LovyanHAL/src")
+add_executable(lcd_transfer "${root}/tests/lcd/transfer.cpp" "${root}/main/cores3_lcd.cpp"
+    "${lhal}/lovyan_hal/v2/core.cpp" "${lhal}/lovyan_hal/v2/peripherals.cpp")
+target_compile_features(lcd_transfer PRIVATE cxx_std_20)
+target_include_directories(lcd_transfer PRIVATE "${root}/main" "${root}/tests/stubs/esp_idf"
+    "${components}/board/include" "${expression}/include")
+target_include_directories(lcd_transfer SYSTEM PRIVATE "${lhal}")
+target_link_libraries(lcd_transfer PRIVATE Threads::Threads)
+target_compile_options(lcd_transfer PRIVATE "$<IF:$<CXX_COMPILER_ID:MSVC>,/UNDEBUG,-UNDEBUG>")
+add_test(NAME lcd-transfer COMMAND lcd_transfer)
+set_tests_properties(lcd-transfer PROPERTIES TIMEOUT 15)
+
 file(GLOB verify_component_dirs LIST_DIRECTORIES true "${components}/*")
 set(verify_component_includes)
 foreach(dir IN LISTS verify_component_dirs)
@@ -556,7 +569,7 @@ foreach(dir IN LISTS verify_component_dirs)
     endif()
 endforeach()
 list(SORT verify_component_includes)
-set(verify_common_includes "${firmware}/abi/include" "${firmware}/core/include" ${verify_component_includes})
+set(verify_common_includes "${firmware}/abi/include" "${firmware}/core" "${firmware}/core/include" ${verify_component_includes})
 
 function(add_verify_test name)
     cmake_parse_arguments(ARG "" "" "SOURCES;INCLUDES;OPTIONS" ${ARGN})
@@ -568,7 +581,8 @@ function(add_verify_test name)
     if(MSVC)
         target_compile_options(${target} PRIVATE /UNDEBUG)
     else()
-        target_compile_options(${target} PRIVATE -Wall -Wextra -Werror -fno-exceptions -fno-rtti -UNDEBUG ${ARG_OPTIONS})
+        target_compile_options(${target} PRIVATE -Wall -Wextra -Werror -UNDEBUG
+            "$<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions;-fno-rtti>" ${ARG_OPTIONS})
     endif()
     add_test(NAME ${target} COMMAND ${target})
 endfunction()
@@ -581,17 +595,23 @@ add_verify_test(rfid_type2
     SOURCES "${firmware}/packages/examples/rfid/protocol_test.cpp")
 add_verify_test(unitv2_gaze
     INCLUDES "${firmware}/sdk/core/include"
-    SOURCES "${firmware}/packages/examples/face_tracker/tracking_test.cpp")
+    SOURCES "${firmware}/core/motion/gaze.c" "${firmware}/packages/examples/face_tracker/tracking_test.cpp")
 add_verify_test(camera_pixels
     SOURCES "${firmware}/packages/probes/camera_check/pixels_test.cpp")
 add_verify_test(camera_port_capture
     INCLUDES "${root}/tests/camera_port" "${firmware}/runtime"
-        "${root}/.upstream/components/board/include" "${root}/.upstream/components/tl_expected/expected/include"
-    SOURCES "${root}/tests/camera_port/capture.cpp" "${root}/main/stackchan_camera.cpp")
+        "${root}/.expected/include"
+    SOURCES "${root}/tests/camera_port/capture.cpp" "${root}/main/stackchan_camera.cpp"
+        "${components}/board/camera_gc0308.cpp")
+add_verify_test(board_peripherals
+    INCLUDES "${components}/board/tests/stubs" "${root}/.expected/include"
+    SOURCES "${components}/board/tests/peripherals.cpp" "${components}/board/board.cpp"
+        "${components}/board/bmi270.cpp" "${components}/board/power.cpp" "${components}/board/py32.cpp"
+        "${root}/main/stackchan_inputs.cpp" "${firmware}/core/input/gestures.c")
 target_compile_definitions(verify_camera_port_capture PRIVATE
     CONFIG_STACKCHAN_CAMERA_ENABLED=1 CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE=1)
 add_verify_test(input_gestures
-    SOURCES "${firmware}/packages/probes/input_check/gestures_test.cpp")
+    SOURCES "${firmware}/core/input/gestures.c" "${firmware}/packages/probes/input_check/gestures_test.cpp")
 add_verify_test(scservo_calibration_example
     INCLUDES "${firmware}/sdk/core/include"
     OPTIONS -Wno-attributes -Wno-missing-field-initializers

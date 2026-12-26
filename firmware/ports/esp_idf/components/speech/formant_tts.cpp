@@ -1,11 +1,12 @@
 #include "stackchan/speech.hpp"
 
 #include "jtts/jtts.hpp"
-#include "../../.upstream/main/utf8.hpp"
+#include "jtts/utf8.hpp"
 
 #include <algorithm>
 #include <new>
 #include <optional>
+#include <span>
 
 namespace stackchan::voice {
 Status AudioSource::connect(PcmFormat destination, MediaBudget budget, Consumer consume) {
@@ -40,13 +41,10 @@ namespace stackchan::speech {
 using namespace voice;
 namespace {
 class FormantSession final : public Synthesis, private AudioSource {
-public:
+  public:
     FormantSession(SynthesisOptions options, jtts::Voice voice)
-        : AudioSource(options.format), aborted_(std::move(options.aborted)) {
-        synth_.engine = jtts::Engine::Formant;
-        synth_.sample_rate_hz = options.format.sampleRate;
-        synth_.voice = voice;
-    }
+        : AudioSource(options.format), synth_{options.format.sampleRate, voice},
+          aborted_(std::move(options.aborted)) {}
     AudioSource& output() override { return *this; }
     Status write(std::string_view text) override {
         if (failure_) return *failure_;
@@ -63,7 +61,7 @@ public:
         if (flushing_) return Failure::device_busy;
         if (pending_.empty()) return success();
         if (!connected()) return Failure::unsupported_capability;
-        auto kana = app::decode_utf8(pending_);
+        auto kana = jtts::decode_utf8(pending_);
         pending_.clear();
         if (kana.empty()) return fail(Failure::unsupported_capability);
 
@@ -77,13 +75,18 @@ public:
             if (size < kana.size() - offset && pause != part.npos) size = pause + 1;
             if (cancelled()) return fail(Failure::cancelled);
             Status delivered = success();
-            auto rendered = jtts::synthesize_stream(part.substr(0, size), [&](jtts::SynthChunk&& chunk) {
-                delivered = cancelled() ? Status(Failure::cancelled) : offer(chunk.pcm.data(), chunk.pcm.size());
-                return std::holds_alternative<std::monostate>(delivered);
-            }, synth_);
+            auto rendered = jtts::synthesize_stream(
+                part.substr(0, size),
+                [&](std::span<const int16_t> pcm) {
+                    delivered = cancelled() ? Status(Failure::cancelled) : offer(pcm.data(), pcm.size());
+                    return std::holds_alternative<std::monostate>(delivered);
+                },
+                synth_);
             if (auto* error = std::get_if<Failure>(&delivered)) return fail(*error);
-            if (!rendered) return fail(rendered.error() == jtts::Error::OutOfMemory
-                ? Failure::resource_exhausted : Failure::unsupported_capability);
+            if (rendered == jtts::StreamResult::OutOfMemory)
+                return fail(Failure::resource_exhausted);
+            if (rendered != jtts::StreamResult::Complete)
+                return fail(Failure::unsupported_capability);
             offset += size;
         }
         flushing_ = false;

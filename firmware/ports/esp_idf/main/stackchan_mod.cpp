@@ -2,13 +2,14 @@
 #include "../../../runtime/installed_mod.hpp"
 #include "../../../runtime/stackchan_camera.hpp"
 #include "../../../runtime/stackchan_inputs.hpp"
-#include "../.upstream/main/battery.hpp"
 #include "../target/mod_platform.hpp"
 #include "../target/stackchan_preference_ble.hpp"
 #include "../target/stackchan_units.hpp"
 #include "../target/stackchan_usb_dock.hpp"
 #include "avatar3d.hpp"
+#include "cores3_lcd.hpp"
 #include "stackchan/balloon_model.hpp"
+#include "stackchan/board_bus.hpp"
 #include "stackchan/chat_audioio_abi.h"
 #include "stackchan/context.hpp"
 #include "stackchan/cores3_audio.hpp"
@@ -25,8 +26,8 @@
 #include "stackchan_task_badge.hpp"
 #include "stackchan_timelines.hpp"
 #include "stackchan_widgets.hpp"
-#include <M5Unified.h>
 #include <board/board.hpp>
+#include <board/cores3.hpp>
 #include <cmath>
 #include <ctime>
 #include <esp_heap_caps.h>
@@ -157,16 +158,10 @@ void inputTask(void* data) {
 
 void renderTask(void* data) {
     auto& board = *static_cast<board::Board*>(data);
-    auto& display = board.display();
-    app::BatteryMonitor battery;
-    const bool hasBattery = [&] {
-        std::lock_guard lock(camera::boardBus());
-        return board.has_battery() && battery.begin();
-    }();
-    const bool hasAxp = M5.Power.getType() == m5::Power_Class::pmic_axp2101;
+    board::TouchFrame touch;
     int batteryPercent = -1;
     int64_t nextBatteryMs = 0, nextClockMs = 0;
-    display.setSwapBytes(true);
+    lcd::begin();
     auto wake = xTaskGetTickCount();
     bool pressed = false, waitForRelease = false;
     int lastX = 0, lastY = 0;
@@ -231,20 +226,15 @@ void renderTask(void* data) {
              ++ticks)
             vTaskDelay(1);
 #endif
-        std::unique_lock bus(camera::boardBus());
         int x = lastX, y = lastY;
         const int64_t nowMs = esp_timer_get_time() / 1000;
         timelineRenderer.tick(drawer, uint32_t(nowMs));
         drawer.tick(nowMs);
         if (nowMs >= nextClockMs) {
-            if ((hasAxp || hasBattery) && nowMs >= nextBatteryMs) {
-                if (hasAxp) {
-                    batteryPercent = M5.Power.Axp2101.getBatState() ? M5.Power.Axp2101.getBatteryLevel() : -1;
-                } else {
-                    const auto reading = battery.read();
-                    batteryPercent = reading && std::isfinite(reading->voltage) && reading->voltage > 0
-                        ? app::battery_percent_from_voltage(reading->voltage) : -1;
-                }
+            if (nowMs >= nextBatteryMs) {
+                std::lock_guard lock(board::i2cBus());
+                const auto level = board.batteryPercent();
+                batteryPercent = level ? int(*level) : -1;
                 nextBatteryMs = nowMs + 60000;
             }
             auto now = std::time(nullptr);
@@ -256,8 +246,12 @@ void renderTask(void* data) {
             drawer.setStatus(local.hour, local.minute, batteryPercent);
             nextClockMs = nowMs + 1000;
         }
-        lgfx::touch_point_t points[2]{};
-        int contacts = display.getTouch(points, 2);
+        {
+            std::lock_guard lock(board::i2cBus());
+            board::readTouch(touch);
+        }
+        const auto& points = touch.points;
+        int contacts = touch.count;
         bool down = contacts != 0;
         if (down) {
             x = points[0].x;
@@ -535,7 +529,7 @@ void renderTask(void* data) {
         }
         const auto drawEnd = esp_timer_get_time();
 #endif
-        display.startWrite();
+        lcd::Frame transfer;
         auto composeDrawer = [&](expression::Surface band) { expression::drawDrawerOverlay(band, menu); };
         bool widgetFrame = false;
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
@@ -565,7 +559,7 @@ void renderTask(void* data) {
                     watchY < band.originY + band.height)
                     watchedPixel = band.pixels[(watchY - band.originY) * band.stride + watchX - band.originX];
 #endif
-                display.pushImage(band.originX, band.originY, band.width, band.height, band.pixels);
+                transfer.write(band);
             };
             widgetFrame =
                 widgetDisplay.draw(drawer, menu, pixels.data(), sizeof(pixels), force, flushWidgets);
@@ -654,10 +648,10 @@ void renderTask(void* data) {
                 !widgetFrame && std::all_of(pixels.begin(), pixels.begin() + width * stripHeight,
                                             [&](uint16_t pixel) { return pixel == frame.secondary; });
             if (forceTransfer || !solid || previous != frame.secondary)
-                display.pushImage(0, y, width, stripHeight, pixels.data());
+                transfer.write(surface);
             previous = solid ? int32_t(frame.secondary) : -1;
         }
-        display.endWrite();
+        transfer.finish();
         if (widgetFrame)
             stackchan::usb::approvalFrame(menu.mainSession, menu.widgetRevision);
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
@@ -677,7 +671,6 @@ void renderTask(void* data) {
             if (xQueueSend(inputs, &input, 0) == pdTRUE)
                 widgetDisplay.acknowledgePasswordSubmit();
         }
-        bus.unlock();
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
         if (bench) {
             const uint32_t end = esp_timer_get_time();
@@ -839,7 +832,7 @@ void stackchan_mod_start(board::Board& board) {
     context.drawer = &drawer;
     context.gaze = &motion::gazeController(scene,hardware.motion);
     auto& devices = input::device(board);
-    if (xTaskCreate(inputTask, "stackchan-input", 4096, &devices, 1, nullptr) == pdPASS)
+    if (xTaskCreate(inputTask, "stackchan-input", 5120, &devices, 1, nullptr) == pdPASS)
         context.inputDevices = &devices;
     else ESP_LOGE("stackchan", "Input task allocation failed");
     context.balloon = &balloon;

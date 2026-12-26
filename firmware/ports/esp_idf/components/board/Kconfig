@@ -1,0 +1,56 @@
+# SPDX-FileCopyrightText: 2026 Kenta IDA <fuga@fugafuga.org>
+# SPDX-License-Identifier: BSL-1.0
+
+menu "Stack-chan board"
+
+    config STACKCHAN_CAMERA_ENABLED
+        bool "Enable GC0308 DVP camera driver (CoreS3 only)"
+        default n
+        help
+            Capture from the M5 base camera using esp32-camera. SCCB uses the
+            existing internal CoreS3 I2C controller on GPIO12 and GPIO11.
+
+    if STACKCHAN_CAMERA_ENABLED
+
+        comment "GC0308 DVP pinmap (CoreS3 mainboard defaults)"
+
+        config STACKCHAN_CAMERA_PIN_PCLK
+            int "PCLK GPIO"
+            default 45
+
+        config STACKCHAN_CAMERA_PIN_VSYNC
+            int "VSYNC GPIO"
+            default 46
+
+        config STACKCHAN_CAMERA_PIN_HREF
+            int "HREF GPIO"
+            default 38
+
+        config STACKCHAN_CAMERA_PIN_D0
+            int "D0 (Y2) GPIO"
+            default 39
+        config STACKCHAN_CAMERA_PIN_D1
+            int "D1 (Y3) GPIO"
+            default 40
+        config STACKCHAN_CAMERA_PIN_D2
+            int "D2 (Y4) GPIO"
+            default 41
+        config STACKCHAN_CAMERA_PIN_D3
+            int "D3 (Y5) GPIO"
+            default 42
+        config STACKCHAN_CAMERA_PIN_D4
+            int "D4 (Y6) GPIO"
+            default 15
+        config STACKCHAN_CAMERA_PIN_D5
+            int "D5 (Y7) GPIO"
+            default 16
+        config STACKCHAN_CAMERA_PIN_D6
+            int "D6 (Y8) GPIO"
+            default 48
+        config STACKCHAN_CAMERA_PIN_D7
+            int "D7 (Y9) GPIO"
+            default 47
+
+    endif
+
+endmenu

@@ -127,7 +127,22 @@ class UpdateTest(unittest.TestCase):
             args = argparse.Namespace(
                 build_dir=work, default_mod=files[0], dictionary=dictionary, output=release
             )
+            licenses = work / "stackchan-licenses"
+            licenses.mkdir()
+            for component in ("BSL-1.0", "LovyanHAL", "M5Stack", "ShapoGFX"):
+                (licenses / f"{component}.txt").write_text(f"{component} redistribution notice")
+            bosch = licenses / "Bosch.txt"
+            for missing in (True, False):
+                if not missing:
+                    bosch.write_bytes(b"  \n")
+                with self.assertRaisesRegex(ValueError, "Bosch"):
+                    firmware.package_release(args)
+                self.assertFalse(release.exists())
+            bosch.write_bytes(b"Bosch redistribution notice")
             firmware.package_release(args)
+            with zipfile.ZipFile(release, "a") as archive:
+                self.assertIn(bosch.read_bytes(), archive.comment)
+                archive.comment = b""  # An older release still supports host updates.
             images, table = firmware.load_release(release)
             device = MemoryDevice()
             firmware.flash_release(device, images, table, True)
@@ -143,7 +158,14 @@ class UpdateTest(unittest.TestCase):
             args.output = newer
             firmware.package_release(args)
             with zipfile.ZipFile(newer) as archive:
-                self.assertEqual(archive.comment, notice.read_bytes())
+                self.assertIn(notice.read_bytes(), archive.comment)
+                for license_file in licenses.glob("*.txt"):
+                    self.assertIn(license_file.read_bytes(), archive.comment)
+            oversized = licenses / "extra.txt"
+            oversized.write_bytes(b"x" * 65536)
+            with self.assertRaises(ValueError):
+                firmware.package_release(args)
+            oversized.unlink()
             hardware = argparse.Namespace(
                 release=release,
                 update_release=newer,

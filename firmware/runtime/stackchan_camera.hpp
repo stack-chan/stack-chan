@@ -1,6 +1,5 @@
 #pragma once
 #include "stackchan/mod_abi.h"
-#include <mutex>
 
 namespace stackchan::camera {
 class Port {
@@ -15,6 +14,5 @@ public:
 protected:
     ~Port() = default;
 };
-std::mutex& boardBus();
 Port& device(bool present);
 }

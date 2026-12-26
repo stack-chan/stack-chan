@@ -20,8 +20,8 @@ export ESBMC="$dir/release/bin/esbmc"
 ```
 
 ```sh
-bash stackchan-idf/tests/formal/verify.sh check
-bash stackchan-idf/tests/formal/verify.sh controls
+bash firmware/ports/esp_idf/tests/formal/verify.sh check
+bash firmware/ports/esp_idf/tests/formal/verify.sh controls
 ```
 
 The first command runs the production checks and native replay. Exit 0 means all properties passed. A solver error or disagreement with the native replay requires investigation. Both commands print a fresh evidence directory with full logs. Set `TMPDIR` to an existing persistent directory to retain evidence across OS restarts.
@@ -34,12 +34,12 @@ The original resource checks come from `65c1d4fb`. The screen check was exercise
 
 | Check | Production code under test | Scope and observable property |
 |---|---|---|
-| Audio preview | `stackchan-idf/packages/default_behavior/volume_settings.hpp` (`slide`, `timeout`, `start`, `close`) and the SDK audio wrappers in `sdk/core/include/stackchan/mod.hpp` under `stackchan-idf` | One conversation owns audio. Initial preview acquisition must attempt and fail. Up to three further timeout, slider or exit decisions may follow before closing. Conversation microphone read must still succeed and no foreign gain change or release may have been sent. |
-| Camera frame | `stackchan-idf/sdk/core/include/stackchan/mod.hpp`, `Camera::capture` and `Frame::close` | One captured token. The first release may succeed or fail before taking effect. Failure must retain the token for one retry. After success, closing again must send no release. |
+| Audio preview | `firmware/packages/default_behavior/volume_settings.hpp` (`slide`, `timeout`, `start`, `close`) and the SDK audio wrappers in `firmware/sdk/core/include/stackchan/mod.hpp` | One conversation owns audio. Initial preview acquisition must attempt and fail. Up to three further timeout, slider or exit decisions may follow before closing. Conversation microphone read must still succeed and no foreign gain change or release may have been sent. |
+| Camera frame | `firmware/sdk/core/include/stackchan/mod.hpp`, `Camera::capture` and `Frame::close` | One captured token. The first release may succeed or fail before taking effect. Failure must retain the token for one retry. After success, closing again must send no release. |
 | Scope rollback | Same SDK header, `ModScope<1>::acquire`, `own`, `close` | Two attempted acquisitions, one slot. A failed acquisition leaves no extra live resource, preserves the earlier lease, and repeated close does not release it twice. |
 | Closed scope | Same functions | Close before or during the second acquisition. Starting on a closed scope must skip the open callback. A successful result must refer to a live lease. Closing the scope from the callback must roll back the new lease exactly once. The native replay uses a file-opening callback on Linux. |
-| RFID overwrite | `host/drivers/rfid/type2.hpp`, `writeTestUri` | A writable Type 2 tag starts with one text record. Any one four-byte page write can fail before taking effect or lose its acknowledgment after taking effect. Readers can see the old record, an empty NDEF, or the complete URI. A retry with working I/O must publish the complete URI. The model assumes atomic page writes. |
-| Replacement screen | `host/runtime/main_event.hpp` routes the same owner-tagged events as `InstalledMod::touchEnded`. SDK `setMain`, `close`, `dispatch` and `setText` run their production implementations. | Close and reopen, retry one failed open, then deliver three touch, button or timer events from either session. A current-screen query or text write can fail. Stale events must leave the new callbacks and text unchanged. Current events must reach the correct callback, including when its write fails. |
+| RFID overwrite | `firmware/drivers/rfid/type2.hpp`, `writeTestUri` | A writable Type 2 tag starts with one text record. Any one four-byte page write can fail before taking effect or lose its acknowledgment after taking effect. Readers can see the old record, an empty NDEF, or the complete URI. A retry with working I/O must publish the complete URI. The model assumes atomic page writes. |
+| Replacement screen | `firmware/runtime/main_event.hpp` routes the same owner-tagged events as `InstalledMod::touchEnded`. SDK `setMain`, `close`, `dispatch` and `setText` run their production implementations. | Close and reopen, retry one failed open, then deliver three touch, button or timer events from either session. A current-screen query or text write can fail. Stale events must leave the new callbacks and text unchanged. Current events must reach the correct callback, including when its write fails. |
 
 ESBMC checks serialized calls. The loop unwind bounds are 330 for the audio guest and 4 for the camera and scope harnesses. The audio and camera harnesses substitute the host ABI at `stackchan_call`; the capacity and closed-scope checks execute the SDK scope itself with user-provided resource callbacks. These checks do not establish FreeRTOS interleaving safety, driver timing, or recovery from a device failure that takes effect before returning an error.
 
@@ -53,8 +53,8 @@ The original Moddable MOD scope exposes `own(cleanup)`. C++ preserves late clean
 
 ## Review after changes
 
-Inspect the first violated assertion and its preceding operations. In particular, confirm ownership, callback order, and the outcome of each host operation. Compare the harness boundary with `host/runtime/installed_mod.cpp`, `stackchan-idf/main/stackchan_camera.cpp` and `stackchan-idf/components/voice/cores3_audio.cpp` before interpreting a simulated failure as a board failure. The controls remove the audio close guard, clear a camera token on failed close, and omit cleanup after scope registration fails. If a mutation anchor or expected assertion changes, review the change and exercise an equivalent defect.
+Inspect the first violated assertion and its preceding operations. In particular, confirm ownership, callback order, and the outcome of each host operation. Compare the harness boundary with `firmware/runtime/installed_mod.cpp`, `firmware/ports/esp_idf/main/stackchan_camera.cpp` and `firmware/ports/esp_idf/components/voice/cores3_audio.cpp` before interpreting a simulated failure as a board failure. The controls remove the audio close guard, clear a camera token on failed close, and omit cleanup after scope registration fails. If a mutation anchor or expected assertion changes, review the change and exercise an equivalent defect.
 
 Use `/maintain-formal-verification-skill` when the covered code changes. Advance the sync commit after confirming the modeled boundaries and rerunning the production checks, native replay and negative controls.
 
-The two screen controls independently allow a stale touch or stale timeout through the host event router. Each must produce its own named callback violation.
+The four screen controls let a stale touch, timeout, pixel scroll or slider release reach the host event router independently. Each must produce its own named callback violation.

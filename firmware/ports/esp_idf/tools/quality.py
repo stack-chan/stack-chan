@@ -354,10 +354,6 @@ def hardware_command(path, database):
     flags = compile_flags(cwd, args, source)
     if path == AVATAR / "main/main.cpp":
         flags.insert(0, "-I" + str(AVATAR / "main/vendor"))
-    if "-fno-exceptions" in flags:
-        flags.append("-DRESULT_DISABLE_EXCEPTIONS")
-    if source.suffix != ".c":
-        flags.append("-Wno-error=enum-constexpr-conversion")
     if path.suffix in HEADERS:
         flags += ["-x", "c" if source.suffix == ".c" and path.suffix == ".h" else "c++"]
     return cwd, flags

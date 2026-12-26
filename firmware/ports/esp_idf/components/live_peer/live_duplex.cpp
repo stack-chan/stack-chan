@@ -1,7 +1,7 @@
 #include "stackchan/live_duplex.hpp"
+#include "cores3_stream.hpp"
 #include "stackchan/cores3_audio.hpp"
 #include "stackchan/live_gain.hpp"
-#include <M5Unified.h>
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
 #include "stackchan/usb_pcm.hpp"
 #endif
@@ -9,7 +9,6 @@
 #include <atomic>
 #include <cstdlib>
 #include <cstring>
-#include <driver/i2s_std.h>
 #include <esp_heap_caps.h>
 #include <esp_log.h>
 #include <freertos/FreeRTOS.h>
@@ -21,7 +20,7 @@
 namespace stackchan::live {
 struct Duplex::Device {
     static constexpr size_t block = 160; // 10 ms at 16 kHz
-    i2s_chan_handle_t rx{}, tx{};
+    voice::CoreS3Stream stream;
     TaskHandle_t task{};
     StaticStreamBuffer_t inControl{}, outControl{};
     StreamBufferHandle_t input{}, output{};
@@ -32,9 +31,8 @@ struct Duplex::Device {
     Samples* buffers{};
     std::atomic<bool> stopping{}, muted{}, failed{};
     std::atomic<unsigned> reference{};
-    m5::speaker_config_t speaker{};
     unsigned gain{}, requested{};
-    bool leased{}, codecs{}, enabledRx{}, enabledTx{}, configured{};
+    bool leased{};
     unsigned setupStage{};
     bool reserve(unsigned volume, unsigned budgetMs, unsigned budgetBytes) {
         auto& runtime = voice::coreS3Audio();
@@ -46,87 +44,34 @@ struct Duplex::Device {
     }
     bool setup() {
         setupStage = 1;
-        speaker = M5.Speaker.config();
-        auto microphone = M5.Mic.config();
-        if (speaker.pin_bck != 34 || speaker.pin_ws != microphone.pin_ws ||
-            microphone.pin_bck != speaker.pin_bck || microphone.pin_mck < 0 ||
-            speaker.i2s_port != microphone.i2s_port || speaker.pin_data_out < 0 || microphone.pin_data_in < 0)
+        const auto drive = speakerDrive(requested);
+        if (!stream.open(voice::CoreS3Stream::Mode::duplex, 16000, drive.attenuation))
             return false;
-        if (M5.Mic.isRunning())
-            M5.Mic.end();
-        if (M5.Speaker.isRunning())
-            M5.Speaker.end();
-        auto config = speaker;
-        config.sample_rate = 16000;
-        M5.Speaker.config(config);
-        configured = true;
-        setupStage = 3;
-        codecs = M5.setCoreS3DuplexCodecs(true);
-        if (!codecs)
-            return false;
-        const auto drive = stackchan::live::speakerDrive(requested);
-        {
-            const uint8_t volume[] = {drive.attenuation, 0x64};
-            uint8_t actual[2]{};
-            if (!M5.In_I2C.writeRegister(0x36, 0x0c, volume, 2, 400000) ||
-                !M5.In_I2C.readRegister(0x36, 0x0c, actual, 2, 400000) || actual[0] != volume[0] ||
-                actual[1] != volume[1])
-                return false;
-#if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
-            ESP_LOGI("live-amp", "AW88298 0x0c=%02x%02x", actual[0], actual[1]);
-#endif
-        }
         gain = voice::coreS3DirectPcmGain(drive.pcm);
-        setupStage = 4;
+        setupStage = 2;
         buffers =
             static_cast<Samples*>(heap_caps_calloc(1, sizeof(Samples), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
         if (!buffers)
             return false;
         input = xStreamBufferCreateStatic(sizeof(buffers->input), 1, buffers->input, &inControl);
         output = xStreamBufferCreateStatic(sizeof(buffers->output), 1, buffers->output, &outControl);
-        i2s_chan_config_t bus = I2S_CHANNEL_DEFAULT_CONFIG(speaker.i2s_port, I2S_ROLE_MASTER);
-        bus.dma_desc_num = 3;
-        bus.dma_frame_num = block;
-        bus.auto_clear = true;
-        setupStage = 5;
-        if (!input || !output || i2s_new_channel(&bus, &tx, &rx) != ESP_OK)
+        if (!input || !output)
             return false;
-        i2s_std_config_t wire{};
-        wire.clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(16000);
-        wire.slot_cfg = I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO);
-        wire.gpio_cfg.mclk = gpio_num_t(microphone.pin_mck);
-        wire.gpio_cfg.bclk = gpio_num_t(speaker.pin_bck);
-        wire.gpio_cfg.ws = gpio_num_t(speaker.pin_ws);
-        wire.gpio_cfg.dout = gpio_num_t(speaker.pin_data_out);
-        wire.gpio_cfg.din = gpio_num_t(microphone.pin_data_in);
-        setupStage = 6;
-        if (i2s_channel_init_std_mode(rx, &wire) != ESP_OK || i2s_channel_init_std_mode(tx, &wire) != ESP_OK)
-            return false;
-        setupStage = 7;
-        enabledRx = i2s_channel_enable(rx) == ESP_OK;
-        enabledTx = enabledRx && i2s_channel_enable(tx) == ESP_OK;
-        setupStage = 8;
-        return enabledTx &&
-               xTaskCreatePinnedToCoreWithCaps(
+        setupStage = 3;
+        return xTaskCreatePinnedToCoreWithCaps(
                    [](void* raw) {
                        auto* self = static_cast<Device*>(raw);
                        self->pump();
                        vTaskSuspend(nullptr);
                    },
-                   "live-i2s", 4096, this, 18, &task, 0, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) == pdPASS;
-    }
-    // CoreS3 AW88298 SYSCTRL2. Preserve M5Unified's boost current setting
-    // and toggle only HMUTE. Keep the shared I2S clocks and ADC running.
-    static bool speakerMute(bool mute) {
-        const uint8_t data[] = {0, uint8_t(mute ? 0x18 : 0x08)};
-        return M5.In_I2C.writeRegister(0x36, 0x05, data, sizeof(data), 400000);
+                   "live-i2s", 6144, this, 18, &task, 0, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) == pdPASS;
     }
     void pump() {
         auto& txSamples = buffers->tx;
         auto& rxSamples = buffers->rx;
         auto& mic = buffers->mic;
         unsigned silence = 50;
-        bool ampMuted = speakerMute(true);
+        bool ampMuted = true;
         unsigned priming = 0;
         bool playing = false;
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
@@ -165,20 +110,17 @@ struct Duplex::Device {
             // DMA also plays silence during a network gap.
             else if (silence < 50)
                 ++silence;
-            // Wait past the three queued DMA blocks and ordinary speech pauses.
             const bool quiet = silence >= 20;
             if (quiet != ampMuted && (audible || quiet)) {
-                if (!speakerMute(quiet)) {
+                if (!stream.mute(quiet)) {
                     failed = true;
                     return;
                 }
                 ampMuted = quiet;
             }
-            size_t n{};
-            if (i2s_channel_write(tx, txSamples, sizeof(txSamples), &n, 200) != ESP_OK ||
-                n != sizeof(txSamples) ||
-                i2s_channel_read(rx, rxSamples, sizeof(rxSamples), &n, 200) != ESP_OK ||
-                n != sizeof(rxSamples)) {
+            size_t accepted{};
+            if (std::holds_alternative<voice::Failure>(stream.write(txSamples, block, accepted)) ||
+                std::holds_alternative<voice::Failure>(stream.read(rxSamples, block))) {
                 failed = true;
                 return;
             }
@@ -237,24 +179,13 @@ struct Duplex::Device {
                 vTaskDelay(1);
             vTaskDeleteWithCaps(task);
         }
-        if (enabledRx)
-            i2s_channel_disable(rx);
-        if (enabledTx)
-            i2s_channel_disable(tx);
-        if (rx)
-            i2s_del_channel(rx);
-        if (tx)
-            i2s_del_channel(tx);
+        stream.close();
         if (input)
             vStreamBufferDelete(input);
         if (output)
             vStreamBufferDelete(output);
         queuedCaptureMs = 0;
         heap_caps_free(buffers);
-        if (codecs)
-            M5.setCoreS3DuplexCodecs(false);
-        if (configured)
-            M5.Speaker.config(speaker);
         if (leased)
             voice::coreS3Audio().release();
     }
@@ -277,6 +208,7 @@ bool Duplex::start() {
     if (device_->setup())
         return true;
     ESP_LOGW("live-session", "duplex_stage=%u", device_->setupStage);
+    close();
     return false;
 }
 void Duplex::close() {
@@ -291,7 +223,7 @@ void Duplex::mute(bool value) {
         device_->muted = value;
 }
 bool Duplex::read(int16_t (&pcm)[960]) {
-    if (!device_ || xStreamBufferBytesAvailable(device_->input) < sizeof(pcm))
+    if (!device_ || !device_->input || xStreamBufferBytesAvailable(device_->input) < sizeof(pcm))
         return false;
     auto read = xStreamBufferReceive(device_->input, pcm, sizeof(pcm), 0);
     if (device_->muted.load())
@@ -299,7 +231,7 @@ bool Duplex::read(int16_t (&pcm)[960]) {
     return read == sizeof(pcm);
 }
 bool Duplex::write(const int16_t* mono, size_t samples) {
-    if (!device_ || !mono || samples > 1920)
+    if (!device_ || !device_->output || !mono || samples > 1920)
         return false;
     auto bytes = samples * sizeof(int16_t);
     return xStreamBufferSpacesAvailable(device_->output) >= bytes &&

@@ -1,7 +1,6 @@
 #include "../../../runtime/stackchan_camera.hpp"
 #include "camera_pixels.hpp"
 #include "stackchan/board_bus.hpp"
-#include <M5Unified.h>
 #include <board/camera_gc0308.hpp>
 #include <esp_heap_caps.h>
 #include <esp_log.h>
@@ -19,11 +18,13 @@ namespace {
 constexpr char logTag[] = "camera-port";
 
 sc_status mapError(CameraError e) {
-    switch(e) {
-        case CameraError::LowMemory: return SC_LIMIT;
-        case CameraError::NotSupported: return SC_UNAVAILABLE;
-        case CameraError::BadArgument: return SC_INVALID;
-        default: return SC_IO;
+    switch (e) {
+    case CameraError::LowMemory:
+        return SC_LIMIT;
+    case CameraError::NotSupported:
+        return SC_UNAVAILABLE;
+    default:
+        return SC_IO;
     }
 }
 using Buffer = std::unique_ptr<uint8_t, decltype(&heap_caps_free)>;
@@ -52,26 +53,18 @@ struct Jpeg {
     }
 };
 class Device final : public Port {
+    // Frame waits use DVP/DMA and can take seconds. Only sensor configuration needs the shared I2C lock.
+    mutable std::mutex session_;
     bool present_, pattern_{};
     CameraGc0308 sensor_;
     std::optional<CameraFrame> frame_;
     Jpeg jpeg_;
     sc_camera_options requested_{};
     uint32_t sequence_{}, token_{}, length_{};
-    bool busNeedsRestore_{};
 
-    sc_status restoreBus() {
-        if (busNeedsRestore_ && !m5::In_I2C.begin()) {
-            ESP_LOGW(logTag, "%s", "failed to restore internal I2C");
-            return SC_IO;
-        }
-        busNeedsRestore_ = false;
-        return SC_OK;
-    }
     sc_status endSensor() {
         auto ended = sensor_.end();
-        auto restored = restoreBus();
-        return ended ? restored : mapError(ended.error());
+        return ended ? SC_OK : mapError(ended.error());
     }
 
     void dropFrame() {
@@ -126,15 +119,13 @@ class Device final : public Port {
         }
         if (token_)
             return SC_BUSY;
+        std::lock_guard bus(board::i2cBus());
         if (auto ended = endSensor(); ended != SC_OK)
             return ended;
-        busNeedsRestore_ = true;
-        auto opened =
-            sensor_.begin(CameraPixelFormat::Rgb565, large ? CameraFrameSize::Vga : CameraFrameSize::Qvga);
+        auto opened = sensor_.begin(large ? CameraFrameSize::Vga : CameraFrameSize::Qvga);
         if (!opened) {
             ESP_LOGW(logTag, "start failed: sensor error=%d", int(opened.error()));
-            auto restored = restoreBus();
-            return restored == SC_OK ? mapError(opened.error()) : restored;
+            return mapError(opened.error());
         }
         if (pattern_) {
             auto enabled = sensor_.set_colorbar(true);
@@ -158,37 +149,34 @@ class Device final : public Port {
 #endif
     }
     sc_status start(sc_camera_options options) override {
-        std::lock_guard lock(boardBus());
+        std::lock_guard lock(session_);
         bool openedNow = false;
         return startLocked(options, openedNow);
     }
     sc_status capture(sc_camera_frame& result) override {
+        std::lock_guard lock(session_);
         if (token_)
             return SC_BUSY;
-        {
-            std::lock_guard lock(boardBus());
-            bool openedNow = false;
-            const auto opened = startLocked(result.options, openedNow);
-            if (opened != SC_OK)
-                return opened;
+        bool openedNow = false;
+        const auto opened = startLocked(result.options, openedNow);
+        if (opened != SC_OK)
+            return opened;
 
-            // 色バーを設定した直後や既存セッションでは、変更前のフレームがキューに残りうる
-            const int reads = openedNow && !pattern_ ? 1 : 3;
-            for (int i = 0; i < reads; ++i) {
-                auto f = sensor_.capture();
-                if (!f) {
-                    ESP_LOGW(logTag, "capture failed: read=%d/%d sensor error=%d", i + 1, reads,
-                             int(f.error()));
-                    return mapError(f.error());
+        // 色バーを設定した直後や既存セッションでは、変更前のフレームがキューに残りうる
+        const int reads = openedNow && !pattern_ ? 1 : 3;
+        for (int i = 0; i < reads; ++i) {
+            auto f = sensor_.capture();
+            if (!f) {
+                ESP_LOGW(logTag, "capture failed: read=%d/%d sensor error=%d", i + 1, reads, int(f.error()));
+                return mapError(f.error());
+            }
+            if (i == reads - 1) {
+                if (!f->data() || f->size() < f->width() * f->height() * 2) {
+                    ESP_LOGW(logTag, "invalid RGB565 frame: %ux%u bytes=%u", unsigned(f->width()),
+                             unsigned(f->height()), unsigned(f->size()));
+                    return SC_IO;
                 }
-                if (i == reads - 1) {
-                    if (!f->data() || f->size() < f->width() * f->height() * 2) {
-                        ESP_LOGW(logTag, "invalid RGB565 frame: %ux%u bytes=%u", unsigned(f->width()),
-                                 unsigned(f->height()), unsigned(f->size()));
-                        return SC_IO;
-                    }
-                    frame_.emplace(std::move(*f));
-                }
+                frame_.emplace(std::move(*f));
             }
         }
         length_ = uint32_t(requested_.width)*requested_.height*2;
@@ -202,6 +190,7 @@ class Device final : public Port {
         return SC_OK;
     }
     sc_status read(sc_camera_read& r, uint8_t* dst) const override {
+        std::lock_guard lock(session_);
         if (!token_ || r.token != token_ || r.offset > length_) return SC_INVALID;
         r.length = std::min(r.length,length_-r.offset);
         if (r.length) {
@@ -211,13 +200,15 @@ class Device final : public Port {
         return SC_OK;
     }
     sc_status release(uint32_t token) override {
+        std::lock_guard lock(session_);
         if (!token_ || token_ != token) return SC_INVALID;
         dropFrame();
         return SC_OK;
     }
     sc_status stop() override {
+        std::lock_guard lock(session_);
         dropFrame();
-        std::lock_guard lock(boardBus());
+        std::lock_guard bus(board::i2cBus());
         sc_status status = SC_OK;
         if (pattern_ && sensor_.initialised()) {
             auto cleared = sensor_.set_colorbar(false);
@@ -229,7 +220,10 @@ class Device final : public Port {
     }
     sc_status testPattern(bool enabled) override {
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
-        std::lock_guard lock(boardBus());
+        if (!available())
+            return SC_UNAVAILABLE;
+        std::lock_guard lock(session_);
+        std::lock_guard bus(board::i2cBus());
         if (sensor_.initialised()) {
             auto r = sensor_.set_colorbar(enabled);
             if (!r) return mapError(r.error());
@@ -237,11 +231,11 @@ class Device final : public Port {
         pattern_ = enabled;
         return SC_OK;
 #else
+        (void)enabled;
         return SC_UNAVAILABLE;
 #endif
     }
 };
-}
-std::mutex& boardBus() { return board::peripheralBus(); }
+} // namespace
 Port& device(bool present) { static Device device(present); return device; }
 }

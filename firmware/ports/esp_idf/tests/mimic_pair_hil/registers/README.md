@@ -4,18 +4,18 @@
 
 ## ビルドとネイティブ試験
 
-Linux で `stackchan-idf` の `python prepare.py` を済ませる。ESP-IDF 5.5.2 の環境で、以下を `stackchan-idf` から実行する。それぞれの `--work` にまだ存在しないディレクトリを指定する。
+Linux で `firmware/ports/esp_idf` の `python prepare.py` を済ませる。ESP-IDF 5.5.2 の環境で、以下を `firmware/ports/esp_idf` から実行する。それぞれの `--work` にまだ存在しないディレクトリを指定する。
 
 ```sh
 python tests/mimic_pair_hil/registers/build.py --native --work /tmp/neck-register-test
 python tests/mimic_pair_hil/registers/build.py --work /tmp/neck-register-firmware
 ```
 
-ネイティブ試験は upstream の実際の `ScsBus` と模擬 UART を使用し、送信バイト列、チェックサム、複数バイトの読値、短い応答・無応答時の停止を検査する。ファームの出力は `/tmp/neck-register-firmware/build/stackchan-neck-read.bin`。
+ネイティブ試験は[ホストの ScsBus](../../../components/scs_servo/scs_bus.cpp) と模擬 UART を使用し、送信バイト列、チェックサム、複数バイトの読値、短い応答・無応答時の停止を検査する。ファームの出力は `/tmp/neck-register-firmware/build/stackchan-neck-read.bin`。
 
 ## 実機測定と復元
 
-Windows で pyserial と esptool を使用する。対象機が通常の C++ MOD で起動できることを確認し、生成したファームを Windows から読める場所に置く。`--backup` は新規ディレクトリを指定する。次の例は Windows の `stackchan-idf` ディレクトリから実行する。
+Windows で pyserial と esptool を使用する。対象機が通常の C++ MOD で起動できることを確認し、生成したファームを Windows から読める場所に置く。`--backup` は新規ディレクトリを指定する。次の例は Windows の `firmware/ports/esp_idf` ディレクトリから実行する。
 
 ```powershell
 $tool = 'tests/mimic_pair_hil/registers/device.py'

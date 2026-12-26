@@ -1,37 +1,31 @@
-diff --git a/host/runtime/installed_mod.cpp b/host/runtime/installed_mod.cpp
---- a/host/runtime/installed_mod.cpp
-+++ b/host/runtime/installed_mod.cpp
-@@ -4,6 +4,7 @@
- #include "stackchan_camera.hpp"
- #include "stackchan_inputs.hpp"
- #include <cstdio>
-+extern "C" void stackchan_mimic_ready(const char*,uint32_t);
+diff --git a/firmware/runtime/installed_mod.cpp b/firmware/runtime/installed_mod.cpp
+--- a/firmware/runtime/installed_mod.cpp
++++ b/firmware/runtime/installed_mod.cpp
+@@ -42,6 +42,7 @@
+ #include <string_view>
+ #include <thread>
 
++extern "C" void stackchan_mimic_ready(const char*, uint32_t);
  using namespace stackchan;
  namespace {
-@@ -51,6 +52,7 @@
-             return why;
-         }
+ // Ready, reject and recovery are installer records even when a MOD silences the ESP logger.
+@@ -141,6 +142,7 @@
          mod.active_ = true;
-+        stackchan_mimic_ready(slot,generation);
+         mod.activeSlot_ = std::string_view(slot) == "mod_b" ? 1U : 0U;
+         mod.bootGeneration_ = generation;
++        stackchan_mimic_ready(slot, generation);
          bootRecord(mod.platform_, "mod-boot: ready slot=%s generation=%lu\n", slot,
                     static_cast<unsigned long>(generation));
          return nullptr;
-diff --git a/host/targets/esp_idf/stackchan_dnssd.cpp b/host/targets/esp_idf/stackchan_dnssd.cpp
---- a/host/targets/esp_idf/stackchan_dnssd.cpp
-+++ b/host/targets/esp_idf/stackchan_dnssd.cpp
-@@ -1,12 +1,37 @@
- #include "stackchan_dnssd.hpp"
-+#include "../../../stackchan-idf/tests/mimic_pair/radio.hpp"
- #include "stackchan/mod_abi.h"
- #include "mdns_socket.hpp"
- #include <cstring>
- #include <esp_netif.h>
- #include <esp_random.h>
-+#include <esp_rom_crc.h>
+diff --git a/firmware/ports/esp_idf/target/stackchan_dnssd.cpp b/firmware/ports/esp_idf/target/stackchan_dnssd.cpp
+--- a/firmware/ports/esp_idf/target/stackchan_dnssd.cpp
++++ b/firmware/ports/esp_idf/target/stackchan_dnssd.cpp
+@@ -7,6 +7,31 @@
  #include <esp_timer.h>
  #include <memory>
  #include <new>
++#include "../tests/mimic_pair/radio.hpp"
++#include <esp_rom_crc.h>
 +#include <atomic>
 +namespace {
 +std::atomic_uint32_t hilGeneration{0};
@@ -102,10 +96,10 @@ diff --git a/host/targets/esp_idf/stackchan_dnssd.cpp b/host/targets/esp_idf/sta
          std::memcpy(data, &s, size);
          return SC_OK;
      default:
-diff --git a/stackchan-idf/components/robot_io/robot_io.cpp b/stackchan-idf/components/robot_io/robot_io.cpp
---- a/stackchan-idf/components/robot_io/robot_io.cpp
-+++ b/stackchan-idf/components/robot_io/robot_io.cpp
-@@ -13,6 +13,7 @@
+diff --git a/firmware/ports/esp_idf/components/robot_io/robot_io.cpp b/firmware/ports/esp_idf/components/robot_io/robot_io.cpp
+--- a/firmware/ports/esp_idf/components/robot_io/robot_io.cpp
++++ b/firmware/ports/esp_idf/components/robot_io/robot_io.cpp
+@@ -11,6 +11,7 @@
  #include <freertos/task.h>
  #include <mutex>
  #include <scs_servo/scs_servo.hpp>
@@ -113,15 +107,15 @@ diff --git a/stackchan-idf/components/robot_io/robot_io.cpp b/stackchan-idf/comp
 
  namespace stackchan::robot_io {
  namespace {
-@@ -61,6 +62,7 @@
+@@ -59,6 +60,7 @@
      BaseAxes axes_;
      std::mutex lock_;
      bool powered_ = false;
 +    bool measured_{};
 
      bool power(bool on) {
-         std::lock_guard bus(board::peripheralBus());
-@@ -100,17 +102,9 @@
+         std::lock_guard bus(board::i2cBus());
+@@ -98,17 +100,9 @@
          : board_(board), bus_(std::move(bus)), yaw_(bus_, scs_servo::kYawId),
            pitch_(bus_, scs_servo::kPitchId), axes_(axes) {}
      bool setTorque(bool enabled) override {
@@ -142,7 +136,7 @@ diff --git a/stackchan-idf/components/robot_io/robot_io.cpp b/stackchan-idf/comp
              return true;
          auto yawOff = torque(yaw_, scs_servo::kYawId, false);
          auto pitchOff = torque(pitch_, scs_servo::kPitchId, false);
-@@ -123,6 +117,7 @@
+@@ -121,6 +115,7 @@
          return !enabled && released;
      }
      bool setPose(Pose pose, double seconds) override {
@@ -150,7 +144,7 @@ diff --git a/stackchan-idf/components/robot_io/robot_io.cpp b/stackchan-idf/comp
          auto goal = goalFor(pose, seconds, axes_);
          if (!goal)
              return false;
-@@ -132,8 +127,9 @@
+@@ -130,8 +125,9 @@
  #if CONFIG_STACKCHAN_TEST_NECK_TRACE
          const auto begin = esp_timer_get_time();
  #endif
@@ -162,19 +156,21 @@ diff --git a/stackchan-idf/components/robot_io/robot_io.cpp b/stackchan-idf/comp
  #if CONFIG_STACKCHAN_TEST_NECK_TRACE
          ESP_LOGI("neck-hil", "goal t=%lld,%lld rad=%.8f,%.8f raw=%u,%u ms=%u ok=%d", begin,
                   esp_timer_get_time(), pose.rotation.y, pose.rotation.p, unsigned(goal->yaw),
-@@ -334,7 +330,7 @@
+@@ -323,9 +319,7 @@
  #endif
              }
          } else if (settings.enabled) {
--            result.motion = servo::openExternal(config);
+-            const auto external = servo::openExternal(config);
+-            result.motion = external.motion;
+-            result.servoMaintenance = external.servoMaintenance;
 +            ESP_LOGW("mimic-hil", "external motion unavailable in this fixture");
          }
          if (!result.motion) ESP_LOGW("stackchan", "Selected servo driver unavailable");
          if (board.kind() != board::BoardKind::M5Base) return result;
-diff --git a/stackchan-idf/main/stackchan_mod.cpp b/stackchan-idf/main/stackchan_mod.cpp
---- a/stackchan-idf/main/stackchan_mod.cpp
-+++ b/stackchan-idf/main/stackchan_mod.cpp
-@@ -57,6 +57,7 @@
+diff --git a/firmware/ports/esp_idf/main/stackchan_mod.cpp b/firmware/ports/esp_idf/main/stackchan_mod.cpp
+--- a/firmware/ports/esp_idf/main/stackchan_mod.cpp
++++ b/firmware/ports/esp_idf/main/stackchan_mod.cpp
+@@ -72,6 +72,7 @@
 
  #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
  QueueHandle_t testCoordinates;
@@ -182,49 +178,54 @@ diff --git a/stackchan-idf/main/stackchan_mod.cpp b/stackchan-idf/main/stackchan
  void consoleTask(void*) {
      const int flags = fcntl(STDIN_FILENO, F_GETFL);
      if (flags < 0 || fcntl(STDIN_FILENO, F_SETFL, flags | O_NONBLOCK) < 0) {
-@@ -69,9 +70,12 @@
-     for (;;) {
-         const auto n = stackchan::usb::readTouchConsole(bytes, sizeof(bytes));
-         for (int i = 0; i < n; ++i)
+@@ -88,9 +89,13 @@
+             if (live::fixture::feed(bytes[i]))
+                 continue;
+ #endif
 -            if (parser.feed(bytes[i], command) && (modReady.load() || command.phase == TouchCommand::proof ||
 -                                                   command.phase == TouchCommand::watch))
 -                xQueueSend(testCoordinates, &command, portMAX_DELAY);
 +            if (parser.feed(bytes[i], command)) {
-+                if(command.phase == TouchCommand::watch && command.x==319 && command.y==239)
++                if (command.phase == TouchCommand::watch && command.x == 319 && command.y == 239)
 +                    stackchan_mimic_arm();
-+                else if (modReady.load() || command.phase==TouchCommand::proof || command.phase==TouchCommand::watch)
++                else if (modReady.load() || command.phase == TouchCommand::proof ||
++                         command.phase == TouchCommand::watch)
 +                    xQueueSend(testCoordinates, &command, portMAX_DELAY);
 +            }
-         if (n <= 0) vTaskDelay(pdMS_TO_TICKS(20));
+         }
+         if (n <= 0)
+             vTaskDelay(1);
+diff --git a/firmware/ports/esp_idf/main/stackchan_mod_network.cpp b/firmware/ports/esp_idf/main/stackchan_mod_network.cpp
+--- a/firmware/ports/esp_idf/main/stackchan_mod_network.cpp
++++ b/firmware/ports/esp_idf/main/stackchan_mod_network.cpp
+@@ -410,21 +410,8 @@
+         wipe(&value, sizeof(value));
+         return saved;
      }
- }
-diff --git a/stackchan-idf/main/stackchan_mod_network.cpp b/stackchan-idf/main/stackchan_mod_network.cpp
---- a/stackchan-idf/main/stackchan_mod_network.cpp
-+++ b/stackchan-idf/main/stackchan_mod_network.cpp
-@@ -262,17 +262,8 @@
-         return true;
-     }
-     esp_err_t boot(std::atomic<NetworkState>& network) {
+-    esp_err_t boot(std::atomic<NetworkState>& network) {
 -        std::lock_guard guard(lock_);
 -        network_ = &network;
 -        Credentials saved{};
 -        auto err = Store::load(saved);
 -        if (err == ESP_OK) {
+-#if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
+-            ESP_LOGI("netcheck", "configured=%u", unsigned(!saved.empty()));
+-#endif
 -            setup_.boot(saved);
 -            if (!route(saved))
 -                err = ESP_FAIL;
 -        }
 -        wipe(&saved, sizeof(saved));
 -        return err;
-+        (void)network;
++    esp_err_t boot(std::atomic<NetworkState>&) {
 +        return ESP_OK;
      }
      int32_t call(uint32_t op, uint8_t* data, unsigned size, const char* password, size_t length) {
          std::lock_guard guard(lock_);
-diff --git a/stackchan-idf/tests/mimic_pair/radio.hpp b/stackchan-idf/tests/mimic_pair/radio.hpp
+diff --git a/firmware/ports/esp_idf/tests/mimic_pair/radio.hpp b/firmware/ports/esp_idf/tests/mimic_pair/radio.hpp
 new file mode 100644
 --- /dev/null
-+++ b/stackchan-idf/tests/mimic_pair/radio.hpp
++++ b/firmware/ports/esp_idf/tests/mimic_pair/radio.hpp
 @@ -0,0 +1,55 @@
 +#pragma once
 +#include "session_key.hpp"

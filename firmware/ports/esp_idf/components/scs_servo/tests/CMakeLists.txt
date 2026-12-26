@@ -1,0 +1,13 @@
+cmake_minimum_required(VERSION 3.22)
+project(stackchan_scs_test LANGUAGES CXX)
+
+add_executable(scs_servo_test protocol.cpp idf_stub/fake_uart.cpp ../scs_bus.cpp ../scs_servo.cpp)
+target_compile_features(scs_servo_test PRIVATE cxx_std_20)
+target_include_directories(scs_servo_test PRIVATE idf_stub ../include ../../../.expected/include)
+if(MSVC)
+    target_compile_options(scs_servo_test PRIVATE /UNDEBUG)
+else()
+    target_compile_options(scs_servo_test PRIVATE -UNDEBUG)
+endif()
+enable_testing()
+add_test(NAME scs-servo-protocol COMMAND scs_servo_test)

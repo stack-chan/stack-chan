@@ -4,7 +4,8 @@
 #include "stackchan/board_bus.hpp"
 #include "stackchan/mod_abi.h"
 #include "stackchan_units.hpp"
-#include <M5Unified.h>
+#include <algorithm>
+#include <board/i2c.hpp>
 #include <esp_log.h>
 #include <esp_timer.h>
 #include <freertos/FreeRTOS.h>
@@ -15,15 +16,12 @@ namespace {
 class InternalBus final : public RadioBus {
   public:
     bool write(uint8_t prefix, const uint8_t* bytes, size_t size) override {
-        std::lock_guard lock(board::peripheralBus());
-        if (!M5.In_I2C.start(0x50, false, 400000))
-            return false;
-        bool sent = M5.In_I2C.write(prefix) && (!size || M5.In_I2C.write(bytes, size));
-        return M5.In_I2C.stop() && sent;
+        std::lock_guard lock(board::i2cBus());
+        return board::writeRegister(0x50, prefix, bytes, size);
     }
     bool read(uint8_t prefix, uint8_t* bytes, size_t size) override {
-        std::lock_guard lock(board::peripheralBus());
-        return M5.In_I2C.readRegister(0x50, prefix, bytes, size, 400000);
+        std::lock_guard lock(board::i2cBus());
+        return board::readRegister(0x50, prefix, bytes, size);
     }
     void delay(unsigned ms) override { vTaskDelay(std::max<TickType_t>(1, pdMS_TO_TICKS(ms))); }
     int64_t now() override { return esp_timer_get_time() / 1000; }

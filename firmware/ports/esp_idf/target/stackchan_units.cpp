@@ -2,7 +2,7 @@
 #include "sht3x_protocol.hpp"
 #include "stackchan/board_bus.hpp"
 #include "stackchan/mod_abi.h"
-#include <M5Unified.h>
+#include <board/i2c.hpp>
 #include <cstring>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
@@ -12,20 +12,14 @@ namespace stackchan::unit {
 namespace {
 bool enabled;
 class GroveBus {
-    bool ready_{};
-public:
-    bool write(uint8_t address,const uint8_t* bytes,size_t length) {
-        std::lock_guard lock(board::peripheralBus());
-        if(!ready_) ready_=M5.Ex_I2C.isEnabled() && M5.Ex_I2C.begin();
-        if(!ready_ || !M5.Ex_I2C.start(address,false,400000)) return false;
-        bool sent=M5.Ex_I2C.write(bytes,length);
-        return M5.Ex_I2C.stop() && sent;
+  public:
+    bool write(uint8_t address, const uint8_t* bytes, size_t length) {
+        std::lock_guard lock(board::i2cBus());
+        return board::groveWrite(address, bytes, length);
     }
-    bool read(uint8_t address,uint8_t* bytes,size_t length) {
-        std::lock_guard lock(board::peripheralBus());
-        if(!ready_ || !M5.Ex_I2C.start(address,true,400000)) return false;
-        bool received=M5.Ex_I2C.read(bytes,length,true);
-        return M5.Ex_I2C.stop() && received;
+    bool read(uint8_t address, uint8_t* bytes, size_t length) {
+        std::lock_guard lock(board::i2cBus());
+        return board::groveRead(address, bytes, length);
     }
 } grove;
 }

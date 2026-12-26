@@ -1,8 +1,8 @@
 # Live WebRTC on CoreS3
 
-The standard host provides WebRTC to exchangeable MODs. In the ESP-IDF shell, run `python prepare.py` and `idf.py build` in `stackchan-idf`. Preparation fetches the source branch’s pinned Espressif peer and applies the CoreS3 codec-power patch. The normal firmware setup and update bundles use this host. A host update preserves the installed MOD and the saved preferences.
+The standard host provides WebRTC to exchangeable MODs. In the ESP-IDF shell, run `python prepare.py` and `idf.py build` in `firmware/ports/esp_idf`. Preparation fetches the pinned Espressif peer. The voice component configures the CoreS3 codecs over the shared I²C bus and opens a 16 kHz duplex stream through LovyanHAL. The normal firmware setup and update bundles use this host. A host update preserves the installed MOD and the saved preferences.
 
-Build the guest with `python tools/mod.py build packages/examples/openai_live_webrtc/mod.cpp -o build/openai-live.scmod`, and install the resulting package through the usual MOD installer. Choose **OpenAI 会話** in the Drawer to start or stop. **マイクミュート** changes the input state after the server acknowledges the command. The local microphone stays gated while either mute operation is pending.
+Build the guest with `python tools/mod.py build ../../packages/examples/openai_live_webrtc/mod.cpp -o build/openai-live.scmod`, and install the resulting package through the usual MOD installer. Choose **OpenAI 会話** in the Drawer to start or stop. **マイクミュート** changes the input state after the server acknowledges the command. The local microphone stays gated while either mute operation is pending.
 
 The production worker reads the existing `ai/token` preference and uses the source branch’s HTTPS Live sessions endpoint. The guest selects the model, voice, instructions, hosted Responses model and volume. The device handles the SDP, ordered `oai-events` channel, Opus encoding and decoding, and a single duplex CoreS3 audio lease. The optional wake-word entry is available in the source JS host when WakeNet is present. This C++ guest currently exposes the two manual entries.
 

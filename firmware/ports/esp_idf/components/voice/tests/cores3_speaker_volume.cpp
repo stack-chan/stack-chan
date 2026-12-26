@@ -15,7 +15,6 @@ int main() {
             const auto setting = coreS3SpeakerVolume(requested, percent);
             assert(setting >= previous && setting <= requested);
             previous = setting;
-            // M5Unified squares master volume when producing PCM.
             const int fullScale = requested * requested;
             const int pcmLevel = setting * setting;
             assert(std::abs(pcmLevel - fullScale * percent / 100.0) <= requested);

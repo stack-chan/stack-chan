@@ -3,10 +3,8 @@
 #include "geometry.hpp"
 #include "stackchan/board_bus.hpp"
 #include "stackchan/robot_io_board.hpp"
-#include <M5Unified.h>
 #include <board/board.hpp>
-#include <board/io_expander_py32.hpp>
-#include <board/led_strip.hpp>
+#include <board/py32.hpp>
 #include <esp_log.h>
 #include <esp_timer.h>
 #include <freertos/FreeRTOS.h>
@@ -63,7 +61,7 @@ class BaseMotion final : public Motion {
     bool powered_ = false;
 
     bool power(bool on) {
-        std::lock_guard bus(board::peripheralBus());
+        std::lock_guard bus(board::i2cBus());
         const auto result = board_.set_servo_power(on);
 #if CONFIG_STACKCHAN_TEST_NECK_TRACE
         ESP_LOGI("neck-hil", "power on=%d py32_write=%s error=%d", on, result ? "ack" : "failed",
@@ -179,8 +177,7 @@ struct Rgb {
 };
 enum class LightMode { steady, timed, blink, rainbow };
 class HeadLighting final : public Lighting {
-    board::Py32Expander expander_;
-    board::Py32LedStrip strip_;
+    board::HeadLeds strip_;
     std::mutex lock_;
     TaskHandle_t task_ = nullptr;
     LightMode mode_ = LightMode::steady;
@@ -197,15 +194,16 @@ class HeadLighting final : public Lighting {
 #endif
     bool show(bool enabled) {
         uint16_t first = 0;
-        std::lock_guard bus(board::peripheralBus());
+        std::lock_guard bus(board::i2cBus());
         for (int i = range_.start; i < range_.end; ++i) {
             Rgb rgb = mode_ == LightMode::rainbow ? rainbowColors[(i + phase_) % 6]
                       : enabled                   ? color_
                                                   : Rgb{};
             strip_.set(i, rgb.r, rgb.g, rgb.b);
-            if (i == range_.start) first = board::Py32Expander::rgb565(rgb.r, rgb.g, rgb.b);
+            if (i == range_.start)
+                first = board::HeadLeds::rgb565(rgb.r, rgb.g, rgb.b);
         }
-        const bool refreshed = bool(strip_.show());
+        const bool refreshed = strip_.show();
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
         if (trace_ && refreshed)
             ESP_LOGI("led-proof", "mode=%u phase=%d first=%04x start=%d end=%d",
@@ -261,26 +259,17 @@ class HeadLighting final : public Lighting {
     }
 
   public:
-    explicit HeadLighting(board::Py32Expander expander) : expander_(expander), strip_(expander_, 12) {}
     bool begin() {
-        // The shipped M5 base routes "head" to PY32 pin 13; Board::led_strip() drives the optional cat ears.
-        constexpr uint8_t driveHigh = 0x14, pin = 13;
-        uint8_t drive{};
-        std::unique_lock bus(board::peripheralBus());
-        auto &i2c = m5::In_I2C;
-        if (!expander_.set_direction(pin, true) || !expander_.set_pull_up(pin, true) ||
-            !i2c.readRegister(expander_.address(), driveHigh, &drive, 1, expander_.kI2cFreq) ||
-            !i2c.writeRegister8(expander_.address(), driveHigh, drive & ~(1u << (pin - 8)),
-                                expander_.kI2cFreq) ||
-            !expander_.set_led_count(12))
+        std::unique_lock bus(board::i2cBus());
+        if (!strip_.begin())
             return false;
         bus.unlock();
         vTaskDelay(pdMS_TO_TICKS(200));
         bus.lock();
         if (!strip_.show())
             return false;
-        return xTaskCreate([](void *p) { static_cast<HeadLighting *>(p)->run(); }, "stackchan-led", 3072,
-                           this, 2, &task_) == pdPASS;
+        return xTaskCreate([](void* p) { static_cast<HeadLighting*>(p)->run(); }, "stackchan-led", 5120, this,
+                           2, &task_) == pdPASS;
     }
     bool enableTrace(bool enabled) override {
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
@@ -340,15 +329,9 @@ Capabilities open(board::Board &board) {
         }
         if (!result.motion) ESP_LOGW("stackchan", "Selected servo driver unavailable");
         if (board.kind() != board::BoardKind::M5Base) return result;
-        auto expander = [] {
-            std::lock_guard bus(board::peripheralBus());
-            return board::Py32Expander::probe();
-        }();
-        if (expander) {
-            static HeadLighting lights(*expander);
-            if (lights.begin())
-                result.lighting = &lights;
-        }
+        static HeadLighting lights;
+        if (lights.begin())
+            result.lighting = &lights;
         return result;
     }();
     return caps;

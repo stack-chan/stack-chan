@@ -1,5 +1,6 @@
 #include "stackchan/balloon_model.hpp"
 #include "ui_glyph.hpp"
+#include "ui_spans.hpp"
 #include <algorithm>
 #include <cstring>
 #include <string_view>
@@ -145,17 +146,30 @@ void drawBalloon(Surface s, const BalloonLayout& b, Palette colors) {
     const int x0 = std::max(b.x, s.originX), x1 = std::min(b.x + b.width, s.originX + s.width);
     const int y0 = std::max(b.y, s.originY), y1 = std::min(b.y + b.height, s.originY + s.height);
     if (x0 >= x1 || y0 >= y1) return;
+    UiSpans spans(s);
     const bool up = b.tail == SC_BALLOON_TOP_LEFT || b.tail == SC_BALLOON_TOP_RIGHT;
     const bool right = b.tail == SC_BALLOON_BOTTOM_RIGHT || b.tail == SC_BALLOON_TOP_RIGHT;
     for (int y = y0; y < y1; ++y) {
         int sy = up ? 25 + slice(y - b.y, b.height, 15, 12, 28) : slice(y - b.y, b.height, 12, 12, 25);
         auto* dst = s.pixels + (y - s.originY) * s.stride;
+        int solid = x0;
         for (int x = x0; x < x1; ++x) {
             int sx = (right ? 204 : 0) + slice(x - b.x, b.width, 24, 24, 204);
             const uint8_t pair = _binary_balloon_bin_start[(408 * sy + sx) / 2];
-            auto& pixel = dst[x - s.originX];
-            pixel = blend(pixel, colors.primary, (sx & 1) ? pair & 15 : pair >> 4);
+            const unsigned alpha = (sx & 1) ? pair & 15 : pair >> 4;
+            if (alpha == 15)
+                continue;
+            if (x > solid)
+                spans.span(solid, y, x - solid, colors.primary);
+            solid = x + 1;
+            // Preserve the original 4-bit coverage rounding at translucent edges.
+            if (alpha) {
+                auto& pixel = dst[x - s.originX];
+                pixel = blend(pixel, colors.primary, alpha);
+            }
         }
+        if (x1 > solid)
+            spans.span(solid, y, x1 - solid, colors.primary);
     }
     const int textEnd = b.x + b.width - padX;
     const uint16_t ink = colors.primary == colors.secondary ? 0 : colors.secondary;
@@ -172,9 +186,8 @@ void drawBalloon(Surface s, const BalloonLayout& b, Palette colors) {
             const int end = std::min({x + glyph[2], x1, textEnd});
             for (int y = std::max(y0, int(line.y)); y < std::min({y1, line.y + lineH, b.y+b.height-padY}); ++y) {
                 const uint8_t bits = glyph[3 + y - line.y];
-                for (int col = std::max(x0, x); col < end; ++col)
-                    if (bits & (0x80 >> (col-x)))
-                        s.pixels[(y-s.originY)*s.stride+col-s.originX] = ink;
+                spans.glyph(std::max(x0, x), end, y, ink,
+                            [&](int col) { return bits & (0x80 >> (col - x)); });
             }
             x += glyph[2];
         }

@@ -7,6 +7,7 @@
 #include "../target/stackchan_units.hpp"
 #include "../target/stackchan_usb_dock.hpp"
 #include "avatar3d.hpp"
+#include "band_update.hpp"
 #include "cores3_lcd.hpp"
 #include "stackchan/balloon_model.hpp"
 #include "stackchan/board_bus.hpp"
@@ -189,8 +190,7 @@ void renderTask(void* data) {
     bool lastAppBar = false, lastDrawer = false;
     std::array<char, 41> lastTitle{};
 #endif
-    std::array<int32_t, (height + rows - 1) / rows> solidBands;
-    solidBands.fill(-1);
+    std::array<stackchan::BandUpdate, (height + rows - 1) / rows> updates{};
     static expression::DrawerSnapshot menu;
     widgets::Display widgetDisplay;
     widgets::FaceButtonDisplay faceButtonDisplay;
@@ -514,11 +514,14 @@ void renderTask(void* data) {
         const auto drawStart = esp_timer_get_time();
 #endif
         const int reaction = avatar3d::reactionScene(frame.hand.key(), frame.prop.key());
+        const int effect = frame.effectBounds ? -1 : avatar3d::effectScene(frame.effect.key());
         const bool useAvatar =
             simpleFace && avatar.prepare({menu.avatarScene, menu.avatarRevision, uint32_t(ms), frame.emotion,
                                           frame.leftEye * eyelid, frame.rightEye * eyelid, mouth,
                                           dockMouth >= 0 || playback.active || !frame.faceMotionEnabled,
-                                          motion, avatarPalette, turn, reaction},
+                                          motion, avatarPalette, turn, reaction, frame.trackedHands, effect,
+                                          uint32_t(frame.effect.startMs), frame.visual.get(),
+                                          frame.visual ? VisualTrack::now() : 0},
                                          {faceTouch && down && !menu.opened ? std::max(1, contacts) : 0, x, y,
                                           points[1].x, points[1].y});
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
@@ -566,11 +569,12 @@ void renderTask(void* data) {
         } else if (widgetDisplay.active())
             widgetDisplay.reset();
         if (widgetFrame)
-            solidBands.fill(-1);
+            updates.fill({});
         const int endY = widgetFrame ? widgetDisplay.originY() : height;
         for (int y = 0; y < endY; y += rows) {
             const int stripHeight = std::min(rows, endY - y);
-            pixels.fill(frame.secondary);
+            if (!useAvatar || customReady)
+                pixels.fill(frame.secondary);
             expression::Surface surface{pixels.data(), width, stripHeight, width, 0, y};
             expression::Palette palette{frame.primary,frame.secondary};
             if (customReady) frame.avatar->draw(surface);
@@ -580,11 +584,13 @@ void renderTask(void* data) {
                                  mouth, palette, motion);
             if (!useAvatar || reaction < 0)
                 expression::drawHandAnimation(surface, frame.hand.key(), ms - frame.hand.startMs, palette);
-            expression::drawHandPose(surface, frame.trackedHands, palette);
+            if (!useAvatar)
+                expression::drawHandPose(surface, frame.trackedHands, palette);
             if (!useAvatar || reaction < 0)
                 expression::drawHandProp(surface, frame.prop.key(), ms - frame.prop.startMs, palette);
-            expression::drawEmoticon(surface, frame.effect.key(), ms - frame.effect.startMs, frame.primary,
-                                     frame.effectBounds);
+            if (!useAvatar || effect < 0)
+                expression::drawEmoticon(surface, frame.effect.key(), ms - frame.effect.startMs,
+                                         frame.primary, frame.effectBounds);
             if (menu.screen == expression::ScreenKind::face)
                 expression::drawBalloon(surface, balloonFrame, palette);
             if (menu.screen == expression::ScreenKind::face && captionFrame)
@@ -643,13 +649,14 @@ void renderTask(void* data) {
             forceTransfer = proofRequested || panelRequested || edgeMode != 2 ||
                             (watchY >= y && watchY < y + stripHeight);
 #endif
-            auto& previous = solidBands[y / rows];
-            const bool solid =
-                !widgetFrame && std::all_of(pixels.begin(), pixels.begin() + width * stripHeight,
-                                            [&](uint16_t pixel) { return pixel == frame.secondary; });
-            if (forceTransfer || !solid || previous != frame.secondary)
+            if (widgetFrame) {
                 transfer.write(surface);
-            previous = solid ? int32_t(frame.secondary) : -1;
+                continue;
+            }
+            const auto area =
+                updates[y / rows].pack(pixels.data(), width, stripHeight, frame.secondary, forceTransfer);
+            if (area.w)
+                transfer.write({pixels.data(), area.w, area.h, area.w, area.x, y + area.y});
         }
         transfer.finish();
         if (widgetFrame)

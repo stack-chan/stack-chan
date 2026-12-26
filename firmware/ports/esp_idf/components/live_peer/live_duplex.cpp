@@ -26,8 +26,9 @@ struct Duplex::Device {
     StreamBufferHandle_t input{}, output{};
     struct Samples {
         uint8_t input[6400 + 1], output[6400 + 1];
-        int16_t tx[2 * block], rx[2 * block], mic[block];
     };
+    // Device lives in internal RAM. Only the long queues need PSRAM.
+    int16_t txBlock[2 * block], rxBlock[2 * block], micBlock[block];
     Samples* buffers{};
     std::atomic<bool> stopping{}, muted{}, failed{};
     std::atomic<unsigned> reference{};
@@ -67,9 +68,9 @@ struct Duplex::Device {
                    "live-i2s", 6144, this, 18, &task, 0, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) == pdPASS;
     }
     void pump() {
-        auto& txSamples = buffers->tx;
-        auto& rxSamples = buffers->rx;
-        auto& mic = buffers->mic;
+        auto& txSamples = txBlock;
+        auto& rxSamples = rxBlock;
+        auto& mic = micBlock;
         unsigned silence = 50;
         bool ampMuted = true;
         unsigned priming = 0;
@@ -95,10 +96,10 @@ struct Duplex::Device {
 #endif
             }
             size_t received = bytes / sizeof(int16_t);
-            std::fill(txSamples + received, txSamples + block, 0);
+            std::fill(txSamples + 2 * received, txSamples + 2 * block, 0);
             unsigned sum = 0;
             bool audible = false;
-            for (size_t i = block; i-- > 0;) {
+            for (size_t i = received; i-- > 0;) {
                 audible |= abs(txSamples[i]) > 32;
                 const auto scaled = int16_t(int32_t(txSamples[i]) * gain / 255);
                 txSamples[2 * i] = txSamples[2 * i + 1] = scaled;

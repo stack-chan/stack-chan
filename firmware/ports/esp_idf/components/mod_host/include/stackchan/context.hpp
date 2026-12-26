@@ -34,7 +34,9 @@ struct MotionPose {
     Emotion emotion;
     uint16_t primary, secondary;
 };
+struct VisualTrack;
 struct Frame {
+    std::shared_ptr<const VisualTrack> visual;
     uint16_t primary = 0xffff, secondary = 0;
     float leftEye = 1, rightEye = 1, mouth = 0;
     Emotion emotion = Emotion::neutral;
@@ -128,6 +130,10 @@ public:
         motionPose_.reset();
     }
     void applyMotion(MotionPose pose) { std::lock_guard guard(mutex_); motionPose_=pose; }
+    void setVisual(std::shared_ptr<const VisualTrack> track) {
+        std::lock_guard guard(mutex_);
+        frame_.visual = std::move(track);
+    }
     void setHandPose(expression::HandPairState hands) {
         std::lock_guard guard(mutex_);
         frame_.trackedHands = hands;

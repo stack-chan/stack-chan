@@ -1,5 +1,6 @@
 #include "../main/avatar3d.hpp"
 #include "../examples/avatar3d/main/gestures.hpp"
+#include "../main/band_update.hpp"
 #include "stackchan/drawer_model.hpp"
 #include <algorithm>
 #include <cassert>
@@ -115,9 +116,23 @@ int main(int argc, char** argv) {
     input.revision = menu.avatarRevision;
     FILE* movie = moviePath ? fopen(moviePath, "wb") : nullptr;
     assert(argc == 1 || movie);
+    BandUpdate updates[8]{};
+    auto lcd = pixels, packed = pixels;
+    long sent = 0, baseline = 0;
     for (int tick = 0; tick < (ui::Reset - ui::Frown) * 60; tick++) {
         input.now = 800 + tick * 40;
         render();
+        packed = pixels;
+        for (int row = 0; row < 240; row += 30) {
+            auto* src = packed.data() + 320 * row;
+            const auto area = updates[row / 30].pack(src, 320, 30, 0, false);
+            sent += area.w * area.h;
+            if (area.w)
+                baseline += 320 * 30;
+            for (int y = 0; y < area.h; ++y)
+                std::copy_n(src + area.w * y, area.w, lcd.data() + 320 * (row + area.y + y) + area.x);
+        }
+        assert(lcd == pixels);
         if (tick % 60 == 30) {
             const auto& actual = pixels;
             renderer.draw({reference.data(), 320, 240, 320});
@@ -126,6 +141,7 @@ int main(int argc, char** argv) {
         if (movie && tick >= (ui::Mic - ui::Frown) * 60)
             assert(fwrite(pixels.data(), 2, pixels.size(), movie) == pixels.size());
     }
+    printf("LCD pixels %ld versus %ld band pixels\n", sent, baseline);
     if (movie)
         fclose(movie);
     printf("Scene storage %zu bytes\n", renderer.storage());
@@ -186,6 +202,69 @@ int main(int argc, char** argv) {
     assert(clean.prepare(input, {}));
     clean.draw({reference.data(), 320, 240, 320});
     assert(pixels == reference);
+    int expectedProp = ui::Mic;
+    for (auto key : {"sing", "read-book", "play-guitar", "drink-mug", "play-bongos", "scratch-record",
+                     "type-keyboard", "pilot-joysticks", "turn-wheel", "take-photo", "whisk-bowl",
+                     "paint-brush", "water-plant", "use-magnifier"}) {
+        input.reaction = avatar3d::reactionScene({}, key);
+        assert(input.reaction == expectedProp);
+        ++expectedProp;
+        render();
+    }
+    input.reaction = -1;
+    for (auto key : {"heart", "angry", "tear", "sweat", "sleepy"}) {
+        input.effect = avatar3d::effectScene(key);
+        assert(input.effect >= 0);
+        render();
+    }
+    input.effect = -1;
+    for (int i = 0; i < 5; i++) {
+        input.tracked.left = expression::HandState{expression::HandShape(i), {0, 0}, .2f};
+        input.tracked.right = expression::HandState{expression::HandShape(i), {319, 239}, -.3f};
+        render();
+        assert(pixels != reference);
+    }
+    // The previous tiles were clipped at opposite corners. Reuse them over
+    // moving eyes, then compare with a full, uncached render.
+    input.tracked.left->position = {90, 96};
+    input.tracked.right->position = {230, 96};
+    for (float opening : {0.f, .5f, 1.f}) {
+        auto saved = input.left;
+        input.left = opening;
+        render();
+        avatar3d::Renderer fresh;
+        assert(fresh.prepare(input, {}));
+        std::vector<uint16_t> expected(pixels.size());
+        fresh.draw({expected.data(), 320, 240, 320});
+        assert(pixels == expected);
+        input.left = saved;
+    }
+    input.tracked = {};
+    VisualTrack track{};
+    auto& a = track.animation;
+    a.plan = {1000, 1, {{0, 1}}};
+    a.count = 2;
+    a.hands_mask = 1;
+    a.keys[0].scale = 1;
+    a.keys[1].scale = 1.2f;
+    a.keys[1].ms = 800;
+    a.keys[1].yaw = .6f;
+    a.keys[1].hands[0].x = 200;
+    a.keys[1].hands[0].y = 160;
+    a.keys[1].hands[0].curl[2] = 1;
+    assert(track.valid());
+    sc_visual_key key{};
+    assert(track.sample(400, key) && key.yaw == .3f && key.hands[0].curl[2] == .5f);
+    input.visual = &track;
+    input.clockMs = 400;
+    render();
+    assert(pixels != reference);
+    input.clockMs = 1000;
+    render();
+    assert(pixels == reference);
+    input.visual = nullptr;
+    a.keys[1].scale = NAN;
+    assert(!track.valid());
     input.scene = ui::Demo;
     ++input.revision;
     render();

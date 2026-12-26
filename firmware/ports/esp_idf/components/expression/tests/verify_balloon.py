@@ -1,4 +1,5 @@
 """Check the rendered Japanese text against the original font and all skin pixels against the source mask."""
+import os
 import struct
 import subprocess
 import tempfile
@@ -20,6 +21,22 @@ def asset(path):
     return subprocess.check_output(["git", "show", f"{ref}:{rel}"], cwd=repo)
 
 
+gfx_args = []
+if os.environ.get("STACKCHAN_SHAPOGFX_SOURCE"):
+    gfx = Path(os.environ["STACKCHAN_SHAPOGFX_SOURCE"])
+    gfx_args = [
+        "-I",
+        gfx / "include",
+        "-DSTACKCHAN_SHAPOGFX_UI=1",
+        "-DSHAPOGFX_FORMAT_RGB565=1",
+        "-DSHAPOGFX2D_LVGL_FONT=0",
+        "-DSHAPOGFX2D_TEXT_EFFECT=0",
+        "-DSHAPOGFX2D_TRANSFORM=0",
+        "-DSHAPOGFX2D_ANTIALIAS=0",
+        "-DSHAPOGFX2D_RIG=0",
+        *sorted((gfx / "src/gfx2d").glob("*.cpp")),
+    ]
+
 with tempfile.TemporaryDirectory() as tmp:
     tmp = Path(tmp)
     asm = tmp/"assets.S"
@@ -30,6 +47,7 @@ with tempfile.TemporaryDirectory() as tmp:
         [
             "g++",
             "-std=c++17",
+            *gfx_args,
             "-Wall",
             "-Wextra",
             "-O2",

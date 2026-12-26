@@ -10,6 +10,8 @@
 #include "esp_crt_bundle.h"
 #include "esp_log.h"
 #include "mbedtls/x509.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/queue.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -18,7 +20,15 @@
  * Each posted event owns another reference, following local-peer-radio.c.
  */
 typedef struct {
+  uint8_t type;
+  uint16_t size;
+  uint8_t *data;
+} VoicePacket;
+
+typedef struct {
   xsMachine *the;
+  QueueHandle_t voiceQueue;
+  int mediaStream;
   xsSlot object;
   esp_websocket_client_handle_t ws;
   MuseNoise *noise;
@@ -65,6 +75,18 @@ static void post(MuseRecord *r, uint8_t type, size_t size) {
     type = 3;
     size = 0;
   }
+  // A websocket callback can hold the same lock needed by send/stop on XS.
+  // Never wait for space on the shared XS message queue during a live call.
+  if (r->voiceQueue) {
+    VoicePacket packet = { type, (uint16_t)size, size ? malloc(size) : NULL };
+    if (!size || packet.data) {
+      if (size) memcpy(packet.data, r->rx.payload, size);
+      if (xQueueSend(r->voiceQueue, &packet, 0) == pdTRUE) return;
+      free(packet.data);
+    }
+    __atomic_store_n(&r->life.failed, 1, __ATOMIC_SEQ_CST);
+    return;
+  }
   if (!muse_event_hold(&r->life)) { __atomic_store_n(&r->failure_reason, 20, __ATOMIC_SEQ_CST); return; }
   // modMessagePostToMachine copies bytes, never retains the SDK event buffer.
   if (modMessagePostToMachine(r->the, r->rx.payload, (uint16_t)size, type == 1 ? deliver_connected : type == 2 ? deliver_data : deliver_failed, r)) {
@@ -97,6 +119,8 @@ static void event(void *refcon, esp_event_base_t base, int32_t id, void *payload
       else if (error->esp_tls_stack_err) reason = 2;
       else if (error->esp_ws_handshake_status_code == 401) reason = 3;
       else if (error->esp_ws_handshake_status_code == 403) reason = 4;
+      else if (r->voiceQueue && error->esp_ws_handshake_status_code >= 502 &&
+               error->esp_ws_handshake_status_code <= 504) reason = 13;
       else if (error->esp_ws_handshake_status_code >= 400) reason = 5;
       else if (error->error_type == WEBSOCKET_ERROR_TYPE_HANDSHAKE) reason = 6;
       else if (error->error_type == WEBSOCKET_ERROR_TYPE_TCP_TRANSPORT) reason = 7;
@@ -123,6 +147,11 @@ static void museShutdown(MuseRecord *r) {
     esp_websocket_client_destroy(r->ws);
     r->ws = NULL;
   }
+  if (r->voiceQueue) {
+    VoicePacket packet;
+    while (xQueueReceive(r->voiceQueue, &packet, 0) == pdTRUE) free(packet.data);
+    vQueueDelete(r->voiceQueue);
+  }
   muse_noise_delete(r->noise);
   r->noise = NULL;
   volatile char *secret = r->authorization;
@@ -130,13 +159,16 @@ static void museShutdown(MuseRecord *r) {
   release(r);
 }
 void xs_muse_destructor(void *data) { museShutdown(data); }
-static MuseRecord *get(xsMachine *the) {
-  MuseRecord *r = xsmcGetHostDataValidate(xsThis, xs_muse_destructor);
+static MuseRecord *getTransport(xsMachine *the, xsSlot slot) {
+  MuseRecord *r = xsmcGetHostDataValidate(slot, xs_muse_destructor);
   if (!r || __atomic_load_n(&r->life.closed, __ATOMIC_SEQ_CST) ||
       __atomic_load_n(&r->life.failed, __ATOMIC_SEQ_CST)) xsUnknownError("Muse connection unavailable");
   return r;
 }
-void muse_transport_initialize_diagnostic(xsMachine *the, const char *host, const char *vm, const char *token, const char *app,MuseTransportStage *stage) {
+static MuseRecord *get(xsMachine *the) {
+  return getTransport(the, xsThis);
+}
+void muse_transport_initialize_diagnostic(xsMachine *the, const char *host, const char *vm, const char *token, const char *app,MuseTransportStage *stage, bool polled) {
   if(stage)*stage=MUSE_TRANSPORT_CONFIGURATION;
   if (!host || !vm || !token || !app || strlen(host) > 253 || strlen(vm) > 128 || strlen(token) > 2048 || strlen(app) > 64)
     xsRangeError("invalid Muse configuration");
@@ -153,6 +185,13 @@ void muse_transport_initialize_diagnostic(xsMachine *the, const char *host, cons
   MuseRecord *r = calloc(1, sizeof(MuseRecord));
   if (!r) xsUnknownError("Muse allocation failed");
   r->the = the; r->object = xsThis; r->life.references = 1;
+  if (polled) {
+    r->voiceQueue = xQueueCreate(MUSE_PENDING_MAX, sizeof(VoicePacket));
+    if (!r->voiceQueue) {
+      free(r);
+      xsUnknownError("Muse queue allocation failed");
+    }
+  }
   snprintf(r->uri, sizeof(r->uri), "wss://%s/v1/noise?vm_id=%s%s%s", host, vm, app[0] ? "&app_id=" : "", app);
   snprintf(r->authorization, sizeof(r->authorization), "Authorization: Bearer %s\r\n", token);
   if(stage)*stage=MUSE_TRANSPORT_NOISE;
@@ -163,7 +202,8 @@ void muse_transport_initialize_diagnostic(xsMachine *the, const char *host, cons
   config.crt_bundle_attach = esp_crt_bundle_attach;
   config.disable_auto_reconnect = true;
   config.network_timeout_ms = 5000;
-  config.buffer_size = 2048;
+  // A 40 ms voice append plus framing must fit one WebSocket send.
+  config.buffer_size = polled ? 4096 : 2048;
   config.task_stack = 6144;
   if (r->noise) {
     if(stage)*stage=MUSE_TRANSPORT_WEBSOCKET;
@@ -190,7 +230,7 @@ void muse_transport_initialize_diagnostic(xsMachine *the, const char *host, cons
   if(stage)*stage=MUSE_TRANSPORT_NONE;
 }
 void muse_transport_initialize(xsMachine *the,const char *host,const char *vm,const char *token,const char *app) {
-  muse_transport_initialize_diagnostic(the,host,vm,token,app,NULL);
+  muse_transport_initialize_diagnostic(the,host,vm,token,app,NULL,false);
 }
 void xs_muse_constructor(xsMachine *the) {
   char host[254], vm[129], token[2049] = {0}, app[65] = {0};
@@ -217,7 +257,7 @@ void xs_muse_close(xsMachine *the) {
   museShutdown(r);
 }
 static void museSend(xsMachine *the, MuseRecord *r, const uint8_t *data, int size) {
-  if (size < 0 || esp_websocket_client_send_bin(r->ws, (const char *)data, size, pdMS_TO_TICKS(1000)) != size)
+  if (size < 0 || esp_websocket_client_send_bin(r->ws, (const char *)data, size, pdMS_TO_TICKS(r->voiceQueue ? 3000 : 1000)) != size)
     xsUnknownError("Muse send failed");
 }
 static void flush(xsMachine *the, MuseRecord *r) {
@@ -225,6 +265,13 @@ static void flush(xsMachine *the, MuseRecord *r) {
   int size;
   while ((size = muse_noise_next(r->noise, &data)) > 0) museSend(the, r, data, size);
   if (size < 0) xsUnknownError("Muse encode failed");
+}
+// The append line lives in the call's native buffer through this synchronous send.
+void muse_transport_send_voice(xsMachine *the, xsSlot slot, const char *line, size_t size) {
+  MuseRecord *r = getTransport(the, slot);
+  if (muse_noise_body_chunk(r->noise, r->mediaStream, (const uint8_t *)line, size, 0))
+    xsUnknownError("Muse voice chunk failed");
+  flush(the, r);
 }
 void xs_muse_start(xsMachine *the) {
   MuseRecord *r = get(the); const uint8_t *data;
@@ -255,12 +302,36 @@ void xs_muse_tts_request(xsMachine *the) {
   if (muse_noise_tts_request(r->noise, xsmcToInteger(xsArg(0)), id, xsmcToBoolean(xsArg(2)))) xsUnknownError("Muse TTS request failed");
   flush(the, r);
 }
+void xs_muse_poll_voice(xsMachine *the) {
+  MuseRecord *r = get(the);
+  VoicePacket packet;
+  if (!r->voiceQueue) xsUnknownError("Muse voice queue unavailable");
+  if (xQueueReceive(r->voiceQueue, &packet, 0) != pdTRUE) return;
+  xsTry {
+    if (packet.type == 2) xsmcSetArrayBuffer(xsResult, packet.data, packet.size);
+    else if (packet.type == 3 && packet.size == 1 && packet.data[0] == 13)
+      xsmcSetInteger(xsResult, 4); // transient gateway failure during WebSocket upgrade
+    else xsmcSetInteger(xsResult, packet.type);
+  }
+  xsCatch {
+    free(packet.data);
+    xsThrow(xsException);
+  }
+  free(packet.data);
+}
 void xs_muse_receive(xsMachine *the) {
   MuseRecord *r = get(the); void *data; xsUnsignedValue size; MuseFrame frame;
   xsmcGetBufferReadable(xsArg(0), &data, &size);
   int result = muse_noise_receive(r->noise, data, size, &frame);
   if (result < 0) xsUnknownError("Muse decode failed");
   if (!result) return;
+  // Consume the borrowed media body before the next Noise operation. Chat
+  // and the separate end-call stream still return owned frame objects.
+  if (xsmcArgc == 2 && frame.stream == r->mediaStream) {
+    muse_ptt_receive(the, xsArg(1), frame.kind == 2 ? frame.status : 0,
+                     frame.body, frame.size, frame.end, frame.kind == 4);
+    return;
+  }
   xsmcVars(1);
   xsmcSetNewObject(xsResult);
   xsmcSetInteger(xsVar(0), frame.stream); xsmcSet(xsResult, xsID("stream"), xsVar(0));
@@ -274,7 +345,8 @@ void xs_muse_voice_request(xsMachine *the) {
   MuseRecord *r = get(the); void *data; xsUnsignedValue size; char id[40];
   xsmcToStringBuffer(xsArg(1), id, sizeof(id));
   xsmcGetBufferReadable(xsArg(2), &data, &size);
-  if (muse_noise_voice_request(r->noise, xsmcToInteger(xsArg(0)), id, data, size)) xsUnknownError("Muse voice request failed");
+  r->mediaStream = xsmcToInteger(xsArg(0));
+  if (muse_noise_voice_request(r->noise, r->mediaStream, id, data, size)) xsUnknownError("Muse voice request failed");
   flush(the, r);
 }
 void xs_muse_end_call(xsMachine *the) {

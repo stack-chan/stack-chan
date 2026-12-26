@@ -699,7 +699,7 @@ writeFileSync(process.env.STACKCHAN_TEST_COMMAND_LOG, JSON.stringify({
       return JSON.parse(readFileSync(fixture.commandLog, 'utf8'))
     }
     const standard = run(fixture.normalManifest)
-    assert.match(standard.sdkconfig, /^CONFIG_SPIRAM_SPEED_40M=y$/m)
+    assert.match(standard.sdkconfig, /^CONFIG_SPIRAM_SPEED_80M=y$/m)
     assert.match(standard.sdkconfig, /^CONFIG_ESPTOOLPY_FLASHMODE_DIO=y$/m)
     const optional = run(manifest)
     assert.doesNotMatch(optional.sdkconfig, /^CONFIG_(SPIRAM_SPEED_(?:40M|80M)|ESPTOOLPY_FLASHMODE_(?:DIO|QIO))=/m)

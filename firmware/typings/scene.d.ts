@@ -6,6 +6,7 @@ export type {
   SceneError,
   SceneFactory,
   SceneObject,
+  SceneObjectLayer,
   SceneStatus,
   Timeline,
 } from '../host/modules/scene/scene'

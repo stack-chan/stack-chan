@@ -886,3 +886,22 @@ test('unsupported or mixed timelines use ordinary scene playback', async () => {
     assert.ok((await playing).ok)
   }
 })
+
+test('takes a snapshot of layered texture regions and rejects malformed layers', async () => {
+  const { runtime, visits } = setup()
+  const layer = { texture: 'hands.png', sourceX: 96, sourceY: 48, color: 'primary' as const }
+  const object = { x: 0, y: 0, width: 32, height: 24, layers: [layer] }
+  const created = runtime.create({ object })
+  assert.ok(created.ok)
+  layer.sourceX = 0
+  object.layers.length = 0
+  assert.ok((await created.value.start()).ok)
+  assert.equal(visits[0].frame.object?.layers?.[0].sourceX, 96)
+  await created.value.stop()
+  for (const layers of [[], [null], [{ ...layer, sourceX: -1 }], [{ ...layer, color: 'red' }]]) {
+    assert.deepEqual(runtime.create({ object: { ...object, layers } } as unknown as Frame), {
+      ok: false,
+      error: { code: 'invalid-timeline' },
+    })
+  }
+})

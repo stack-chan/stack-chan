@@ -23,6 +23,11 @@ const sceneOutCmdTrackId = native('xs_sc_scene_out_cmd_track_id')
 const sceneOutCmdSceneId = native('xs_sc_scene_out_cmd_scene_id')
 const sceneOutCmdRemainingMs = native('xs_sc_scene_out_cmd_remaining_ms')
 const sceneOutCmdValue = native('xs_sc_scene_out_cmd_value')
+const sceneOutEventSceneId = native('xs_sc_scene_out_event_scene_id')
+const sceneOutEventOffset = native('xs_sc_scene_out_event_offset_ms')
+const sceneOutEndedCount = native('xs_sc_scene_out_ended_count')
+const sceneOutEndedSceneId = native('xs_sc_scene_out_ended_scene_id')
+const sceneOutEndedReason = native('xs_sc_scene_out_ended_reason')
 const sceneOutEventKind = native('xs_sc_scene_out_event_kind')
 const sceneOutEventPayload = native('xs_sc_scene_out_event_payload')
 const sceneOutLightActive = native('xs_sc_scene_out_light_active')
@@ -37,11 +42,15 @@ const sceneOutLightHue = native('xs_sc_scene_out_light_hue')
 const RES_NECK = 1 << 0
 const RES_EXPRESSION = 1 << 1
 const RES_LIGHT = 1 << 4
+const RES_AUDIO = 1 << 5
 const LANE_IDLE = 0
 const LANE_ACTIVITY = 1
 const LANE_REACTION = 2
 const POLICY_REPLACE = 0
 const POLICY_REJECT = 1
+const END_COMPLETED = 0
+const END_CANCELLED = 1
+const END_REPLACED = 2
 const MODE_POS_ABS = 0
 const MODE_POS_REL = 1
 const MODE_VELOCITY = 2
@@ -87,7 +96,10 @@ assert(sceneOutCmdSceneId(out, 1) === reactId && sceneOutCmdRemainingMs(out, 1) 
 
 // Step at t=125ms: event fires, cosine(0.25) ~ 0.1464
 sceneStep(eng, out, 125)
-assert(sceneOutEventCount(out) === 1 && sceneOutEventKind(out, 0) === 7 && sceneOutEventPayload(out, 0) === 42, 'event fired')
+assert(
+  sceneOutEventCount(out) === 1 && sceneOutEventKind(out, 0) === 7 && sceneOutEventPayload(out, 0) === 42,
+  'event fired',
+)
 assert(Math.abs(sceneOutSampleValue(out, 0) - 0.1464466) < 1e-4, 'cosine 0.25')
 assert(sceneOutSampleSceneId(out, 0) === actId, 'neck still owned by activity')
 assert(sceneOutSampleSceneId(out, 2) === reactId, 'expr owned by reaction')
@@ -125,12 +137,36 @@ assert(sceneDescAddLightStep(desc, 0, 0, 0, LIGHT_SOLID, CURVE_STEP, HUE_SHORTES
 assert(sceneDescAddLightStep(desc, 100, 400, 0, LIGHT_FADE, CURVE_LINEAR, HUE_SHORTEST, 10, 1, 1) === 1, 'add fade')
 const lightId = sceneStart(eng, desc, 0)
 assert(sceneStep(eng, out, 0) === 100, 'next_delay to light step')
-assert(sceneOutLightActive(out) === 1 && sceneOutLightChanged(out) === 1 && sceneOutLightSceneId(out) === lightId, 'light active')
+assert(
+  sceneOutLightActive(out) === 1 && sceneOutLightChanged(out) === 1 && sceneOutLightSceneId(out) === lightId,
+  'light active',
+)
 sceneStep(eng, out, 100)
 assert(sceneOutLightPattern(out) === LIGHT_FADE && sceneOutLightChanged(out) === 1, 'fade entered')
 sceneStep(eng, out, 300)
 assert(sceneOutLightChanged(out) === 0, 'fade steady')
 assert(Math.abs(sceneOutLightHue(out)) < 1e-2, 'hue passes through 0')
 assert(sceneOutLightR(out) === 255 && sceneOutLightG(out) === 0 && sceneOutLightB(out) === 0, 'red at midpoint')
+
+sceneReset(eng)
+sceneDescInit(desc, 1, RES_AUDIO, 0, LANE_IDLE, POLICY_REPLACE, 0)
+assert(sceneDescAddEvent(desc, 100, 7, 1) === 1, 'add marker for replaced scene')
+const replacedId = sceneStart(eng, desc, 0)
+const cancelledId = sceneStart(eng, desc, 0)
+assert(sceneCancelOwner(eng, 1) === 1, 'cancel only the replacement')
+sceneDescInit(desc, 2, RES_AUDIO, 100, LANE_REACTION, POLICY_REPLACE, 0)
+assert(sceneDescAddEvent(desc, 100, 7, -1) === 1, 'add final marker')
+const completedId = sceneStart(eng, desc, 0)
+
+sceneStep(eng, out, 100)
+assert(sceneOutEventCount(out) === 1, 'discard cancelled and replaced markers')
+assert(sceneOutEventSceneId(out, 0) === completedId, 'marker has the matching scene id')
+assert(sceneOutEventOffset(out, 0) === 100 && sceneOutEventPayload(out, 0) === -1, 'final marker data')
+assert(sceneOutEndedCount(out) === 3, 'all three scenes ended')
+assert(sceneOutEndedSceneId(out, 0) === replacedId && sceneOutEndedReason(out, 0) === END_REPLACED, 'replaced')
+assert(sceneOutEndedSceneId(out, 1) === cancelledId && sceneOutEndedReason(out, 1) === END_CANCELLED, 'cancelled')
+assert(sceneOutEndedSceneId(out, 2) === completedId && sceneOutEndedReason(out, 2) === END_COMPLETED, 'completed')
+sceneStep(eng, out, 100)
+assert(sceneOutEventCount(out) === 0 && sceneOutEndedCount(out) === 0, 'deliver only once')
 
 trace('ok\n')

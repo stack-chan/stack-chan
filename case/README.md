@@ -5,7 +5,7 @@
 ![case](./docs/images/case.jpg)
 ![case_inside](./docs/images/case_inside.jpg)
 
-Currently the [case data](https://a360.co/3gcw960) is developed with Fusion360.
+Open the [SolidCraft designs](./solidcraft/README.md) to edit the official v0 and v1 cases and battery backpacks. The [original Fusion design](https://a360.co/3gcw960) remains available.
 
 ## The case is transitioning to the new specification (v1.0)
 
@@ -13,7 +13,7 @@ We are making a new case with improved compatibility.
 
 - Case v0 (this document)
   - PCB: [`v0.2.1`](https://github.com/stack-chan/stack-chan/tree/v0.2.1/schematics)
-  - Servo motors: RX30X, SCS0009, SG90
+  - Servo motors: RS30X, SCS0009, SG90
 - [Case v1.0](./v1/dynamixel.md)
   - PCB: [`v1.0`](../schematics/)
   - Servo motors: XL330 (more to be added over time)
@@ -22,7 +22,7 @@ __For the case with the latest specifications, please refer to the [Stack-chan c
 
 ## Editing
 
-You can import and edit STEP files in each directory using any CAD software.
+Edit the part's `.sc` file, update its parent assemblies, then [export STEP, STL and the distribution ZIP](./solidcraft/README.md#export-step-stl-and-zip). The existing STEP files remain available for exchange.
 
 ## 3D Printing
 

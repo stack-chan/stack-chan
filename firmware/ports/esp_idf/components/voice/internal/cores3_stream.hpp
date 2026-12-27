@@ -24,6 +24,7 @@ class CoreS3Stream {
     class DuplexSession {
       public:
         static constexpr size_t frames = 160;
+        static constexpr size_t dmaFrames = 3 * frames;
         using Block = int16_t[2 * frames];
         explicit DuplexSession(const CoreS3Stream& stream);
         bool exchange(const Block& output, Block& input);

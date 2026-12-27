@@ -75,6 +75,8 @@ struct Duplex::Device {
     }
     void pump() {
         Session io(stream);
+        // The DMA ring can still hold mic input from before session.started.
+        size_t discardBlocks = Session::dmaFrames / block;
         auto& txSamples = txBlock;
         auto& rxSamples = rxBlock;
         auto& mic = micBlock;
@@ -127,7 +129,11 @@ struct Duplex::Device {
                 }
                 ampMuted = quiet;
             }
-            const bool capture = capturing.load(std::memory_order_relaxed);
+            bool capture = capturing.load(std::memory_order_relaxed);
+            if (capture && discardBlocks) {
+                --discardBlocks;
+                capture = false;
+            }
             if (!io.exchange(txSamples, rxSamples)) {
                 failed = true;
                 return;

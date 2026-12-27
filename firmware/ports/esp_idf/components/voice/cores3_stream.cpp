@@ -106,14 +106,16 @@ bool CoreS3Stream::open(Mode mode, uint32_t rate, uint8_t attenuation) {
     const bool input = mode != Mode::playback;
     const bool output = mode != Mode::capture;
     // Use whole 120-frame DMA descriptors. Duplex keeps a 30 ms ring in each direction.
+    const auto txFrames = input ? DuplexSession::dmaFrames : playbackDmaFrames;
+    const auto rxFrames = output ? DuplexSession::dmaFrames : CaptureSequence::dmaFrames(rate);
     const auto pins = lhal::v2::i2s::BusConfig{}
                           .setPinMclk(0)
                           .setPinBclk(34)
                           .setPinWs(33)
                           .setPinDout(output ? 13 : -1)
                           .setPinDin(input ? 14 : -1)
-                          .setTxBufferSize((input ? 480 : playbackDmaFrames) * frameBytes)
-                          .setRxBufferSize((output ? 480 : CaptureSequence::dmaFrames(rate)) * frameBytes);
+                          .setTxBufferSize(txFrames * frameBytes)
+                          .setRxBufferSize(rxFrames * frameBytes);
     auto bus = lhal::v2::DefaultHal.I2S.acquire(pins);
     if (!bus.has_value())
         return false;

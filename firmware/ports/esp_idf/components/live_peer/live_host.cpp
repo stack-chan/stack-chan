@@ -150,13 +150,16 @@ class Call final : public Events {
         watermark(1);
         ESP_LOGI("live-session", "peer=%d", code);
         unsigned burst = 0;
-        while (!code && !stop && !failed && !ended && duplex.healthy()) {
+        auto streaming = [&] { return !code && !stop && !failed && !ended && duplex.healthy(); };
+        while (streaming()) {
             if (esp_timer_get_time() > deadline && !started) {
                 failed = true;
                 break;
             }
             code = peer.poll();
-            if (!stop && !code && !mediaStarted && !peer.sessionId().empty()) {
+            if (!streaming())
+                break;
+            if (!mediaStarted && !peer.sessionId().empty()) {
                 if (!duplex.start() || (code = codec.open()) != 0) {
                     ESP_LOGW("live-session", "media_start=%d internal=%u", code,
                              unsigned(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL)));
@@ -165,7 +168,7 @@ class Call final : public Events {
                 }
                 mediaStarted = true;
             }
-            if (code || !started) {
+            if (!started) {
                 vTaskDelay(1);
                 continue;
             }
@@ -179,7 +182,9 @@ class Call final : public Events {
                 code = codec.encode(pcm, packet, sizeof(packet), n);
                 if (!pts)
                     watermark(5);
-                if (!code && n)
+                if (!streaming())
+                    break;
+                if (n)
                     code = peer.sendOpus(pts, packet, n);
                 pts += 60;
             }

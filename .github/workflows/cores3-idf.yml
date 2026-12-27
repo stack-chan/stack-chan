@@ -1,0 +1,62 @@
+name: CoreS3 C++ host
+
+on:
+  pull_request:
+    paths:
+      - "firmware/abi/**"
+      - "firmware/core/**"
+      - "firmware/drivers/**"
+      - "firmware/runtime/**"
+      - "firmware/sdk/**"
+      - "firmware/packages/default_behavior/**"
+      - "firmware/packages/examples/hello_balloon/**"
+      - "firmware/ports/esp_idf/**"
+      - "firmware/vendor/stackchan-voice/**"
+      - ".github/workflows/cores3-idf.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  cores3-host:
+    runs-on: ubuntu-24.04
+    container: espressif/idf:v6.1
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - working-directory: firmware/ports/esp_idf
+        shell: bash
+        run: |
+          source "$IDF_PATH/export.sh"
+          python prepare.py
+          idf.py build
+          python tests/host_components.py build
+          python tests/avatar3d.py
+      - name: Package and test the SDK and host
+        working-directory: firmware/ports/esp_idf
+        shell: bash
+        run: |
+          source "$IDF_PATH/export.sh"
+          apt-get update -qq
+          apt-get install -y --no-install-recommends clang lld
+          python tools/mod.py export-sdk -o build/dist/mod-sdk.zip
+          python tools/mod.py build ../../packages/default_behavior/mod.cpp -o build/default.scmod
+          python tools/firmware.py package --default-mod build/default.scmod -o build/dist/cores3-host.zip
+          python ../../sdk/tests/standalone.py build/dist
+          cd build/dist
+          sha256sum *.zip > SHA256SUMS
+          sha256sum --check SHA256SUMS
+          mkdir licenses
+          cp ../../../../drivers/rfid/COPYING* ../../../../core/expression/avds/vendor/freetype/FTL.TXT licenses/
+      - uses: actions/upload-artifact@v7
+        with:
+          name: stack-chan-cores3-cpp
+          path: firmware/ports/esp_idf/build/dist/
+          if-no-files-found: error

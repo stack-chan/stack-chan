@@ -1,0 +1,55 @@
+name: SolidCraft cases
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "case/solidcraft/**"
+      - ".github/workflows/solidcraft.yml"
+  push:
+    branches: [develop, main]
+    paths:
+      - "case/solidcraft/**"
+      - ".github/workflows/solidcraft.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    env:
+      PYTHONUTF8: "1"
+      OPENBLAS_NUM_THREADS: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: "3.14.7"
+      - name: Install the pinned CLI and geometry checks
+        shell: pwsh
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP cli.zip
+          $dir = Join-Path $env:RUNNER_TEMP solidcraft
+          $url = "https://github.com/tangency-labs/solidcraft/releases/download/v0.61.0/solidcraft-cli-0.61.0-windows-x64.zip"
+          curl.exe --fail --silent --show-error --location --retry 4 --retry-all-errors --connect-timeout 30 --max-time 360 --output $zip $url
+          if ($LASTEXITCODE -ne 0) { throw "SolidCraft download failed" }
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne "944c7eee0ad29456fb73ec24211cb47a2ac99c3ed774192ed609409f66dcfd17") {
+            throw "SolidCraft archive checksum mismatch"
+          }
+          Expand-Archive $zip $dir
+          "SOLIDCRAFT_CLI=$dir\solidcraft-cli-0.61.0-windows-x64\solidcraft-cli.exe" >> $env:GITHUB_ENV
+          python -m pip install --only-binary=:all: -r case/solidcraft/requirements.txt
+      - name: Check failure handling and child edits
+        run: python case/solidcraft/test_build.py
+      - name: Recompute, export and verify
+        run: python case/solidcraft/build.py --out stack-chan-cases.zip
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: stack-chan-cases
+          path: stack-chan-cases.zip
+          if-no-files-found: error
+          compression-level: 0

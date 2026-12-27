@@ -8,7 +8,7 @@
     "./scservo-manifest.json"
   ],
   "modules": {
-    "*": ["./*", "./internal/*"],
+    "*": ["./*", "./internal/*", "../../../../../core/motion/neck_trajectory"],
     "protocols/*": "./protocols/*"
   },
   "preload": [

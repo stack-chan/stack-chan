@@ -99,6 +99,14 @@ jobs:
         run: |
           node --test scripts/lib/preflight.test.mjs
           bash scripts/lib/preflight-hook.test.sh
+      - name: Test native neck trajectory and conversation turns
+        working-directory: ./firmware/core
+        run: |
+          c++ -std=c++17 -Wall -Wextra -Werror motion/neck_trajectory.cpp motion/tests/targets.cpp -o "$RUNNER_TEMP/targets"
+          "$RUNNER_TEMP/targets"
+          cc -std=c11 -Wall -Wextra -Werror -c conversation/tests/turn_test.c -o "$RUNNER_TEMP/turn.o"
+          c++ -std=c++17 -Wall -Wextra -Werror conversation/turn.cpp "$RUNNER_TEMP/turn.o" -o "$RUNNER_TEMP/turn"
+          "$RUNNER_TEMP/turn"
       - name: Verify native AVDS engine and sanitizers
         working-directory: ./firmware/ports/moddable
         run: npm run test:avatar-dsl:native && AVDS_SANITIZE=1 npm run test:avatar-dsl:native

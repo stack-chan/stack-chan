@@ -10,7 +10,7 @@ const firmwareRoot = fileURLToPath(new URL('../..', import.meta.url))
 const pass = '@@STACKCHAN_TEST:PASS@@'
 const fail = '@@STACKCHAN_TEST:FAIL@@'
 
-function runnerFixture(simulatorSource, buildSource = '') {
+function runnerFixture(simulatorSource, buildSource = '', { holdWrapperOnTerm = false } = {}) {
   const root = mkdtempSync(join(firmwareRoot, '.module-runner-fixture-'))
   const sdk = join(root, 'sdk')
   const bin = join(root, 'bin')
@@ -38,8 +38,10 @@ net.createServer(socket => socket.on('data', bytes => process.stdout.write(bytes
     `
 if (process.argv.includes('--version')) process.exit(0);
 const {spawn} = require('node:child_process');
+const fs = require('node:fs');
+fs.writeFileSync(process.env.STACKCHAN_FIXTURE_WRAPPER_PID, String(process.pid));
 const child = spawn(process.argv[3], process.argv.slice(4), {stdio:'inherit'});
-child.on('exit', (code, signal) => process.exit(code ?? 1));
+${holdWrapperOnTerm ? "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000);" : "child.on('exit', (code, signal) => process.exit(code ?? 1));"}
 `,
   )
   executable(
@@ -88,6 +90,7 @@ const socket = net.connect(+process.env.XSBUG_PORT, process.env.XSBUG_HOST, () =
           STACKCHAN_MODULE_TEST_BUILD_TIMEOUT_MS: '1000',
           STACKCHAN_MODULE_TEST_LOG_DIR: join(root, 'logs'),
           STACKCHAN_FIXTURE_PID: join(root, 'pid'),
+          STACKCHAN_FIXTURE_WRAPPER_PID: join(root, 'wrapper-pid'),
           ...extra,
         },
         encoding: 'utf8',
@@ -95,10 +98,13 @@ const socket = net.connect(+process.env.XSBUG_PORT, process.env.XSBUG_HOST, () =
       })
     },
     close() {
-      if (existsSync(join(root, 'pid'))) {
-        try {
-          process.kill(Number(readFileSync(join(root, 'pid'), 'utf8')), 'SIGKILL')
-        } catch {}
+      for (const pidFile of ['pid', 'wrapper-pid']) {
+        if (existsSync(join(root, pidFile))) {
+          try {
+            const pid = Number(readFileSync(join(root, pidFile), 'utf8'))
+            if (readFileSync(`/proc/${pid}/cmdline`, 'utf8').includes(root)) process.kill(pid, 'SIGKILL')
+          } catch {}
+        }
       }
       for (const manifest of manifests) {
         const name = manifest.split('/').at(-2)
@@ -156,6 +162,40 @@ test(
     }
   },
 )
+
+test('wrapper SIGKILL from another process before owned escalation is not PASS', linuxOnly, () => {
+  const f = runnerFixture(
+    `process.on('SIGTERM', () => {
+      setTimeout(() => {
+        process.kill(Number(fs.readFileSync(process.env.STACKCHAN_FIXTURE_WRAPPER_PID, 'utf8')), 'SIGKILL');
+        process.exit(0);
+      }, 50);
+    });
+    socket.write('${pass}\\n');`,
+    '',
+    { holdWrapperOnTerm: true },
+  )
+  try {
+    const result = f.run()
+    assert.equal(result.status, 1, result.stdout + result.stderr)
+    assert.match(result.stdout + result.stderr, /mcsim exit: code=null signal=SIGKILL/)
+  } finally {
+    f.close()
+  }
+})
+
+test('wrapper SIGKILL after owned escalation preserves PASS', linuxOnly, () => {
+  const f = runnerFixture(`process.on('SIGTERM', () => {});socket.write('${pass}\\n');`, '', {
+    holdWrapperOnTerm: true,
+  })
+  try {
+    const result = f.run()
+    assert.equal(result.status, 0, result.stdout + result.stderr)
+    assert.match(result.stdout + result.stderr, /All Moddable test manifests passed/)
+  } finally {
+    f.close()
+  }
+})
 
 test('runtime timeout reaps a TERM-resistant simulator before returning', linuxOnly, () => {
   const f = runnerFixture("process.on('SIGTERM', () => {});setInterval(() => {}, 1000);")

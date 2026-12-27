@@ -279,13 +279,16 @@ async function runSimulator({ binDir, port, logServer, display, configHome }) {
       settled = true
       clearTimeout(timeout)
       clearInterval(poll)
-      await stopProcessGroup(child)
+      const requestedChildEscalation = await stopProcessGroup(child)
       // Output can arrive while the owned process group is shutting down.
       if (result.status === 'ok') {
         if (logServer.getError()) result = { status: 'debugger-error', message: logServer.getError() }
         else if (fatalFailurePattern.test(logServer.getLog())) result = { status: 'failure-marker' }
         else if (moduleTestResult(logServer.getLog()) === 'fail') result = { status: 'test-failed' }
-        else if (child.exitCode !== null || !['SIGTERM', 'SIGKILL'].includes(child.signalCode)) {
+        else if (
+          child.exitCode !== null ||
+          (child.signalCode !== 'SIGTERM' && !(child.signalCode === 'SIGKILL' && requestedChildEscalation))
+        ) {
           result = {
             status: 'exit',
             code: child.exitCode,

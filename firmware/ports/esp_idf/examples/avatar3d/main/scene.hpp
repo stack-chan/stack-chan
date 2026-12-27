@@ -15,10 +15,18 @@ inline Point project(V p) {
 inline uint16_t color(unsigned c) {
     return ((c >> 8) & 0xf800) | ((c >> 5) & 0x7e0) | ((c >> 3) & 31);
 }
+struct InkRow {
+    int16_t left = 480, right = 0;
+    void include(int start, int end) {
+        left = std::min<int>(left, start);
+        right = std::max<int>(right, end);
+    }
+};
 struct Brush {
     uint16_t* pixels;
     face::BookMask* mask = nullptr;
     int extent = 480, stride = 480;
+    InkRow* ink = nullptr;
     void poly(const V* vertex, int count, unsigned c) {
         Point q[32];
         float low = 480, high = 0;
@@ -48,8 +56,11 @@ struct Brush {
                     mask->top[u] = std::min(mask->top[u], uint16_t(y));
                     mask->bottom[u] = std::max(mask->bottom[u], uint16_t(y));
                 }
-            if (x < end)
+            if (x < end) {
                 std::fill(pixels + stride * y + x, pixels + stride * y + end, color(c));
+                if (ink)
+                    ink[y].include(x, end);
+            }
         }
     }
     void quad(V a, V b, V c, V d, unsigned ink) {
@@ -461,11 +472,11 @@ inline face::Rect bounds(Gesture g) {
     return {480, 480, 0, 0};
 }
 inline void paint(face::Canvas& canvas, const MenuState& m, uint16_t background = 0, int extent = 480,
-                  int stride = 480) {
+                  int stride = 480, InkRow* ink = nullptr) {
     auto g = m.gesture;
     if (g < Angry)
         return;
-    Brush b{canvas.pixels, nullptr, extent, stride};
+    Brush b{canvas.pixels, nullptr, extent, stride, ink};
     Rig r(m.lastFrame - m.gestureStart, m.wideFace);
     float a = r.phase, spin = .55f * sinf(2 * a), pulse = 1 + .11f * sinf(3 * a);
     if (g == Book) {
@@ -479,7 +490,7 @@ inline void paint(face::Canvas& canvas, const MenuState& m, uint16_t background 
         for (int side : {0, 1})
             lever(b, r, side);
     if (g >= Mic)
-        accents(Brush{canvas.pixels, nullptr, extent, stride}, r, g);
+        accents(Brush{canvas.pixels, nullptr, extent, stride, ink}, r, g);
     if (g == DJ || g == Keys || g == Mic || g == Guitar || g == Bongo) {
         if (g == DJ)
             deck(b, r);

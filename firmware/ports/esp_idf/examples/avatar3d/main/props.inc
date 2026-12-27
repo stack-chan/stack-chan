@@ -234,7 +234,9 @@ inline void drawProp(Brush b,const Rig& r,Gesture g,uint16_t background) {
                 auto v=b.pixels[((cy+s*dy*2/3)/step)*b.stride+(cx+x*2/3)/step];
                 row[count++]=v!=background?v:color(background?0xb9e8ed:0x123546);
             }
-            std::copy_n(row,count,b.pixels+((cy+s*dy)/step)*b.stride+(cx+first)/step);
+            const int y=(cy+s*dy)/step,left=(cx+first)/step;
+            std::copy_n(row,count,b.pixels+y*b.stride+left);
+            if (b.ink) b.ink[y].include(left,left+count);
         }
         ring(c,57,11,0x62839d); ring(c,52,4,0x63c78c);
         b.rod(c+V{-39,-13,0},c+V{-19,-36,0},6,0xb5faff);

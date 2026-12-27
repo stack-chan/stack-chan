@@ -170,13 +170,6 @@ void renderTask(void* data) {
     int lastX = 0, lastY = 0;
     avatar3d::Renderer avatar;
     bool faceTouch = false;
-    bool intermediate = false;
-    auto pace = [&](unsigned milliseconds) {
-        if (!xTaskDelayUntil(&wake, pdMS_TO_TICKS(milliseconds))) {
-            vTaskDelay(1);
-            wake = xTaskGetTickCount();
-        }
-    };
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
     std::time_t testUtc = 0;
     bool testPressed = false, releaseTap = false;
@@ -230,7 +223,7 @@ void renderTask(void* data) {
 #endif
     for (;;) {
 #if CONFIG_STACKCHAN_LIVE_PEER
-        // Let the encoder drain the 200 ms queue before starting another frame.
+        // Let the encoder drain pending input before starting another frame.
         // Never wait with the board bus held. Bound the pause for touch input.
         for (int ticks = 0;
              ticks < pdMS_TO_TICKS(150) && live::queuedCaptureMs.load(std::memory_order_relaxed) >= 80;
@@ -403,18 +396,13 @@ void renderTask(void* data) {
             waitForRelease = false;
         if (waitForRelease)
             down = false;
-        // At most one intermediate pointer sample per face frame. Release,
-        // page changes and full-frame probes always use the normal path.
-        const int oldScroll = menu.scroll, oldPressed = menu.pressed;
-        bool tryDrawer = intermediate && down && pressed;
-        intermediate = false;
+        bool tryDrawer = down && pressed && menu.opened;
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
         tryDrawer &= scrollTrace != 2 && !proofRequested && !panelRequested && edgeMode == 2 && watchY < 0;
 #endif
-        if (tryDrawer && drawer.moveOpenDrawer(x, y, menu) &&
-            (oldScroll != menu.scroll || oldPressed != menu.pressed)) {
-            lastX = x;
-            lastY = y;
+        const auto move = tryDrawer ? drawer.moveOpenDrawer(x, y, menu) : expression::DrawerMove::ignored;
+        const bool splitFrame = move != expression::DrawerMove::ignored;
+        if (move == expression::DrawerMove::changed) {
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
             const auto applied = esp_timer_get_time();
             int64_t lcdUs = 0;
@@ -442,15 +430,14 @@ void renderTask(void* data) {
             lcdUs += esp_timer_get_time() - finish;
             traceScroll(applied, lcdUs, false);
 #endif
-            pace(20);
-            continue;
         }
         uint16_t keyConfirm = 0;
         if (down) {
             lastX = x;
             lastY = y;
             if (pressed) {
-                drawer.touchMove(x, y);
+                if (!splitFrame)
+                    drawer.touchMove(x, y);
                 const int delta = widgetDisplay.moveScroll(x, y - widgetDisplay.originY());
                 if (delta) {
                     InputEvent input{widgetDisplay.scrollEvent(delta), widgetDisplay.session()};
@@ -533,7 +520,8 @@ void renderTask(void* data) {
         const auto applied = esp_timer_get_time();
 #endif
         auto frame = scene.snapshot();
-        drawer.snapshot(menu);
+        if (!splitFrame)
+            drawer.snapshot(menu);
         faceButtonDisplay.update(menu);
         balloon.snapshot(balloonRevision, balloonFrame);
         const bool captionVisible = usb::captionVisible();
@@ -584,11 +572,13 @@ void renderTask(void* data) {
         const bool simpleFace = !customReady && frame.design == expression::FaceDesign::simple &&
                                 menu.screen == expression::ScreenKind::face;
         bool turn = false;
+        int avatarScene = menu.avatarScene;
+        uint32_t avatarRevision = menu.avatarRevision;
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
         if (bench) {
             constexpr int choices[] = {-1, -1, ui::None, ui::None, ui::Think, ui::Guitar};
-            menu.avatarScene = choices[bench];
-            menu.avatarRevision = 0x80000000u | revision;
+            avatarScene = choices[bench];
+            avatarRevision = 0x80000000u | revision;
             turn = bench == 3;
         }
         const auto drawStart = esp_timer_get_time();
@@ -596,7 +586,7 @@ void renderTask(void* data) {
         const int reaction = avatar3d::reactionScene(frame.hand.key(), frame.prop.key());
         const int effect = frame.effectBounds ? -1 : avatar3d::effectScene(frame.effect.key());
         const bool useAvatar =
-            simpleFace && avatar.prepare({menu.avatarScene, menu.avatarRevision, uint32_t(ms), frame.emotion,
+            simpleFace && avatar.prepare({avatarScene, avatarRevision, uint32_t(ms), frame.emotion,
                                           frame.leftEye * eyelid, frame.rightEye * eyelid, mouth,
                                           dockMouth >= 0 || playback.active || !frame.faceMotionEnabled,
                                           motion, avatarPalette, turn, reaction, frame.trackedHands, effect,
@@ -696,7 +686,8 @@ void renderTask(void* data) {
             taskBadge.draw(surface, ms);
             statusBadge.draw(surface, ms);
             expression::drawDrawerBase(surface, menu);
-            composeDrawer(surface);
+            if (!splitFrame)
+                composeDrawer(surface);
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
             if (badgeFrame >= 0)
                 for (int row = std::max(y, 8); row < std::min(y + stripHeight, 36); ++row)
@@ -750,10 +741,12 @@ void renderTask(void* data) {
                 writeBand(surface);
                 continue;
             }
-            const auto area =
-                updates[y / rows].pack(pixels.data(), width, stripHeight, frame.secondary, forceTransfer);
+            if (splitFrame)
+                surface.width = expression::drawerOpenX;
+            const auto area = updates[y / rows].changed(surface, frame.secondary, forceTransfer);
             if (area.w)
-                writeBand({pixels.data(), area.w, area.h, area.w, area.x, y + area.y});
+                writeBand({pixels.data() + area.y * width + area.x, area.w, area.h, width, area.x,
+                           y + area.y});
         }
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
         const auto finish = esp_timer_get_time();
@@ -763,7 +756,8 @@ void renderTask(void* data) {
         lcdUs += esp_timer_get_time() - finish;
         if (scrollTrace)
             ++scrollFrames;
-        traceScroll(applied, lcdUs, true);
+        if (!splitFrame)
+            traceScroll(applied, lcdUs, true);
 #endif
         if (widgetFrame)
             stackchan::usb::approvalFrame(menu.mainSession, menu.widgetRevision);
@@ -893,12 +887,10 @@ void renderTask(void* data) {
         trace.presented(tracePlayback,
                         motion.breathOffset, eyelid, mouth, frame.hand.key() == "clap");
 #endif
-        intermediate = down && menu.opened && menu.drawerEdge == expression::drawerOpenX &&
-                       lastX >= expression::drawerOpenX;
-#if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
-        intermediate &= scrollTrace != 2;
-#endif
-        pace(intermediate ? 20 : 40);
+        if (!xTaskDelayUntil(&wake, pdMS_TO_TICKS(40))) {
+            vTaskDelay(1);
+            wake = xTaskGetTickCount();
+        }
     }
 }
 }

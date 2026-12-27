@@ -15,6 +15,7 @@
 
 namespace stackchan::expression {
 enum class ScreenKind { face, launcher, app, main };
+enum class DrawerMove { ignored, unchanged, changed };
 enum class FaceBarButton : uint8_t { none, apps, menu };
 struct WidgetTree {
     std::array<sc_widget, SC_WIDGET_LIMIT> nodes{};
@@ -174,8 +175,8 @@ class DrawerModel {
     void snapshot(DrawerSnapshot& out) const;
     DrawerHit touchBegin(int x, int y);
     void touchMove(int x, int y);
-    // Update a drag already captured by a fully open drawer between face frames.
-    bool moveOpenDrawer(int x, int y, DrawerSnapshot& shown);
+    // Capture one snapshot for both halves of a frame during a drawer drag.
+    DrawerMove moveOpenDrawer(int x, int y, DrawerSnapshot& shown);
     DrawerHit touchEnd(int x, int y);
 };
 void drawDrawerBase(Surface, const DrawerSnapshot&);

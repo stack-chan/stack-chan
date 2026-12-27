@@ -38,7 +38,7 @@ def summarize(path):
             print(
                 f"  {name}_us p50={median(values):g} p95={p95} range={min(values)}..{max(values)}"
             )
-        print(f"  panel_only_updates={sum(not u['full'] for u in updates)}")
+        print(f"  panel_first_updates={sum(not u['full'] for u in updates)}")
         updates.clear()
     if updates:
         raise ValueError(f"{path}: missing capture summary")

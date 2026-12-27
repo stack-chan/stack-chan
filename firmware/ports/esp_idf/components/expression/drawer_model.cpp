@@ -1101,16 +1101,21 @@ void DrawerModel::touchMove(int x,int y) {
     std::lock_guard guard(lock_);
     moved(x,y);
 }
-bool DrawerModel::moveOpenDrawer(int x, int y, DrawerSnapshot& shown) {
+DrawerMove DrawerModel::moveOpenDrawer(int x, int y, DrawerSnapshot& shown) {
     std::lock_guard guard(lock_);
     if (!touching_ || downTarget_ != Target::drawer || !state_.opened || state_.drawerEdge != drawerOpenX ||
         downX_ < drawerOpenX || !shown.opened || shown.drawerEdge != drawerOpenX ||
         shown.screen != ScreenKind::face || state_.screen != ScreenKind::face ||
         shown.drawerPage != state_.drawerPage || shown.count != state_.count)
-        return false;
+        return DrawerMove::ignored;
     moved(x, y);
+    const bool changed = shown.scroll != state_.scroll || shown.pressed != state_.pressed ||
+                         shown.avatarEnabled != state_.avatarEnabled ||
+                         shown.avatarScene != state_.avatarScene || shown.items != state_.items ||
+                         std::memcmp(shown.buttons.data(), state_.buttons.data(),
+                                     state_.count * sizeof(sc_drawer_button)) != 0;
     shown = state_;
-    return true;
+    return changed ? DrawerMove::changed : DrawerMove::unchanged;
 }
 void DrawerModel::activateDrawerRow(unsigned row, DrawerHit& hit) {
     if (state_.drawerPage == avatarPageAfterModSlots) {

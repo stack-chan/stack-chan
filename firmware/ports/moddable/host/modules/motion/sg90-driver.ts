@@ -5,7 +5,9 @@ import {
   type MotionResultCallback,
   motionDurationSecondsToMilliseconds,
 } from 'motion-controller'
+import { neckTargetRad } from 'neck-trajectory'
 import type { Maybe, Rotation } from 'stackchan-util'
+import Time from 'time'
 import Timer from 'timer'
 
 const INTERVAL = 16.5
@@ -35,10 +37,6 @@ class Servo {
   }
 }
 
-function easeInOutSine(ratio) {
-  return -(Math.cos(Math.PI * ratio) - 1) / 2
-}
-
 type PWMServoDriverProps = {
   pwmPan?: number
   pwmTilt?: number
@@ -48,12 +46,11 @@ type PWMServoDriverProps = {
 export class PWMServoDriver {
   _pan
   _tilt
-  _panRef
-  _tiltRef
   _driveHandler
-  _range
   _offsetPan
   _offsetTilt
+  #yaw = 0
+  #pitch = 0
   #rotation: Rotation = { y: 0, p: 0, r: 0 }
   #rotationResult: Maybe<Rotation> = { success: true, value: this.#rotation }
 
@@ -70,12 +67,6 @@ export class PWMServoDriver {
       min: 500,
       max: 2400,
     })
-    this._panRef = {
-      current: 0,
-    }
-    this._tiltRef = {
-      current: 0,
-    }
     this._offsetPan = param.offsetPan ?? 0
     this._offsetTilt = param.offsetTilt ?? 0
   }
@@ -93,35 +84,33 @@ export class PWMServoDriver {
       Timer.clear(this._driveHandler)
       this._driveHandler = null
     }
-    const startPan = this._panRef.current
-    const startTilt = this._tiltRef.current
-    const diffPan = (rotation.y * 180) / Math.PI - startPan
-    const diffTilt = (rotation.p * 180) / Math.PI - startTilt
-    let cnt = 0
-    const numFrame = motionDurationSecondsToMilliseconds(time) / INTERVAL
+    const startPan = this.#yaw
+    const startTilt = this.#pitch
+    const { y: pan, p: tilt } = rotation
+    const started = Time.ticks
+    const duration = motionDurationSecondsToMilliseconds(time) * 1000
     this._driveHandler = Timer.repeat(() => {
-      if (cnt >= numFrame) {
+      const elapsed = Time.delta(started) * 1000
+      if (elapsed >= duration) {
         Timer.clear(this._driveHandler)
         this._driveHandler = null
       }
-      const ratio = easeInOutSine(cnt / numFrame)
-      const p = startPan + diffPan * ratio
-      const t = startTilt + diffTilt * ratio
+      this.#yaw = neckTargetRad(startPan, pan, elapsed, duration)
+      this.#pitch = neckTargetRad(startTilt, tilt, elapsed, duration)
+      const p = (this.#yaw * 180) / Math.PI
+      const t = (this.#pitch * 180) / Math.PI
       const writingPan = Math.max(Math.min(p + 90, 170), 10) + this._offsetPan
       const writingTilt = Math.max(Math.min(t + 90, 100), 65) + this._offsetTilt
       this._pan.write(writingPan)
       this._tilt.write(writingTilt)
-      this._panRef.current = p
-      this._tiltRef.current = t
-      cnt += 1
     }, INTERVAL)
     callback?.()
   }
 
   getRotation(callback: MotionResultCallback<Maybe<Rotation>>): void {
-    this.#rotation.y = (Math.PI * this._panRef.current) / 180
-    this.#rotation.p = (Math.PI * this._tiltRef.current) / 180
-    this.#rotation.r = 0.0
+    this.#rotation.y = this.#yaw
+    this.#rotation.p = this.#pitch
+    this.#rotation.r = 0
     callback(this.#rotationResult)
   }
 }

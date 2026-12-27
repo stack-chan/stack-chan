@@ -4,7 +4,7 @@ namespace {
 using namespace stackchan;
 LocalPeerSession session{};
 StackchanContext* robot{};
-uint64_t lastReceived{};
+uint64_t lastReceived{}, retryAt{};
 bool received{}, torque{}, posePending{};
 int shownEmotion = -1;
 tracking::Update pending;
@@ -39,6 +39,7 @@ void message(const sc_peer_message& m, void*) {
 }
 void reset(StackchanContext& ctx) {
     received = ctx.motion.setTorque(false).isErr();
+    retryAt = 0;
     posePending = torque = false;
     pending = {};
     if (shownEmotion != 0) {
@@ -68,11 +69,15 @@ Status tick(StackchanContext& ctx) {
     if (received) {
         auto clock = ctx.audio.speaker.runtime.timing();
         if (clock.isErr() || clock.value().now_us < lastReceived ||
-            clock.value().now_us - lastReceived >= 1000000)
+            clock.value().now_us - lastReceived >= 1000000) {
             reset(ctx);
-        else {
-            if (!torque)
+            if (received)
+                return ctx.lifecycle.schedule(5000);
+        } else {
+            if (!torque && clock.value().now_us >= retryAt) {
                 torque = ctx.motion.setTorque(true).isOk();
+                retryAt = clock.value().now_us + 5000000;
+            }
             if (torque && posePending && ctx.motion.setPose({pending.yaw, pending.pitch, 0, .12f}).isOk())
                 posePending = false;
             if (pending.emotion >= 0) {

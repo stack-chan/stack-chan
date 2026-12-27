@@ -12,10 +12,9 @@ constexpr sc_live_field paths[]{{"type"},
                                 {"delegation_id"},
                                 {"event.type"},
                                 {"event.decision.answers", "type", "choice", "name", "expression", "choice"},
-                                {"event.decision.answers", "type", "choice", "name", "gesture", "choice"},
                                 {"event.decision.answers", "type", "choice", "name", "hands", "choice"}};
 struct Reaction {
-    bool changeExpression{}, nod{};
+    bool changeExpression{};
     Emotion emotion{};
     Text hand{}, prop{};
 };
@@ -133,9 +132,7 @@ class Reactions {
             return {};
         Reaction result{};
         result.changeExpression = expression(text(e, 8), result.emotion);
-        const auto gesture = text(e, 9);
-        result.nod = gesture.equals("nod");
-        const auto hands = text(e, 10);
+        const auto hands = text(e, 9);
         if (hands.equals("clap"))
             result.hand = "clap";
         else if (hands.equals("think"))
@@ -150,8 +147,7 @@ class Reactions {
             result.prop = "drink-mug";
         else if (hands.equals("camera"))
             result.prop = "take-photo";
-        if (!result.changeExpression && !result.nod && !result.hand.size && !result.prop.size &&
-            !gesture.equals("none"))
+        if (!result.changeExpression && !result.hand.size && !result.prop.size)
             return {};
         d.lastEnd = fragment->end;
         d.lastSequence = fragment->sequence;

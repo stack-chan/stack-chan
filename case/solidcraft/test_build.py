@@ -9,6 +9,7 @@ from pathlib import Path
 import numpy as np
 
 import build
+from compare import public_steps
 from geometry import check_step, check_stl, volumes
 
 
@@ -20,10 +21,7 @@ class CaseBuild(unittest.TestCase):
 
     def test_design_inventory(self):
         graph = build.dependencies(build.ROOT, build.PUBLIC)
-        for source in build.ROOT.parent.glob("*/*.step"):
-            if source.parent.name in ("backpack", "v1") or source.parent.name.startswith("case_"):
-                path = source.relative_to(build.ROOT.parent).with_suffix(".sc")
-                self.assertIn(build.GEAR if path.stem == "gear_XL330_narrow" else path, graph)
+        self.assertEqual(len(public_steps(build.ROOT.parent)), 21)
         for case in build.CASES:
             self.assertEqual(len(graph[Path(case + ".sc")]), 5, case)
         for assembly, count in {
@@ -32,6 +30,16 @@ class CaseBuild(unittest.TestCase):
             "case_RS30X/case.sc": 3, "case_SG90/case.sc": 3, "case_SCS0009/case.sc": 3,
         }.items():
             self.assertEqual(len(graph[Path(assembly)]), count, assembly)
+
+    def test_missing_reference_step(self):
+        with self.assertRaisesRegex(ValueError, "Missing"):
+            public_steps(self.folder)
+        for path in public_steps(build.ROOT.parent):
+            if path.name != "gear_XL330_narrow.step":
+                (self.folder / path.parent).mkdir(exist_ok=True)
+                (self.folder / path).touch()
+        with self.assertRaisesRegex(ValueError, "gear_XL330_narrow"):
+            public_steps(self.folder)
 
     def test_missing_link(self):
         shutil.copyfile(build.ROOT / "v1/feet.sc", self.folder / "feet.sc")

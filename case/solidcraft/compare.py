@@ -20,6 +20,7 @@ from OCP.TopExp import TopExp_Explorer
 from OCP.TopLoc import TopLoc_Location
 from OCP.TopoDS import TopoDS, TopoDS_Iterator
 
+import build
 from geometry import bounds, read_step, require, volume
 
 
@@ -30,7 +31,20 @@ def children(shape):
         it.Next()
 
 
+def public_steps(case):
+    graph = build.dependencies(build.ROOT, build.PUBLIC)
+    expected = {path.with_suffix(".step") for key, links in graph.items()
+                if not links and key.parts[0] != "avatar2" for path, _ in build.variants(key)}
+    actual = {p.relative_to(case) for p in case.glob("*/*.step")
+              if p.parent.name in ("v1", "backpack") or p.parent.name.startswith("case_")}
+    require(expected == actual and len(expected) == 21,
+            f"Expected 21 public STEP files. Missing: {expected - actual}, unexpected: {actual - expected}")
+    return sorted(expected)
+
+
 def references(avatar):
+    case = build.ROOT.parent
+    paths = public_steps(case)
     if avatar:
         digest = hashlib.sha256(avatar.read_bytes()).hexdigest()
         require(digest == "66799480fea738db0b158981d3b0a1cb5c23fc47213b50037201336676445449",
@@ -39,10 +53,8 @@ def references(avatar):
         bracket = list(children(parts[8]))[2]
         for name, part in [("feet", parts[2]), ("bracket_rs30x", bracket), ("shell2", parts[9])]:
             yield f"avatar2/{name}.step", part.Located(TopLoc_Location())
-    case = Path(__file__).resolve().parents[1]
-    for path in sorted(case.glob("*/*.step")):
-        if path.parent.name in ("v1", "backpack") or path.parent.name.startswith("case_"):
-            yield path.relative_to(case).as_posix(), read_step(path)
+    for path in paths:
+        yield path.as_posix(), read_step(case / path)
 
 
 def entities(shape, kind):

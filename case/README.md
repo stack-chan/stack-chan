@@ -22,7 +22,7 @@ __For the case with the latest specifications, please refer to the [Stack-chan c
 
 ## Editing
 
-Edit the part's `.sc` file, update its parent assemblies, then [regenerate STEP and STL](./solidcraft/README.md). The existing STEP files remain available for exchange.
+Edit the part's `.sc` file, update its parent assemblies, then [export STEP, STL and the distribution ZIP](./solidcraft/README.md#export-step-stl-and-zip). The existing STEP files remain available for exchange.
 
 ## 3D Printing
 

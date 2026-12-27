@@ -21,7 +21,15 @@ Open a machine assembly in SolidCraft 0.61.0 and keep the folder tree intact. Ed
 - 保存後に子から順に **Update Links** を実行します。底板なら `feet_bottom.sc` → `feet.sc` → `case.sc` → `XL330.sc` の順です。表示していない構成のリンクも更新します。
 - `avatar2/avatar2.sc` は電装品を含む照合用です。`references/` とともに移行時の照合にのみ使用し、リポジトリと ZIP には含めていません。部品、組立、参照品の区別は[検証記録](verification.md)を参照してください。
 
-## STEP・STL・ZIP を作る
+## Export STEP, STL and ZIP
+
+On Windows x64, install Python 3.14.7 and [SolidCraft CLI 0.61.0](https://github.com/tangency-labs/solidcraft/releases/tag/v0.61.0). Add the folder containing `solidcraft-cli.exe` to `PATH` or set `$env:SOLIDCRAFT_CLI` to its absolute executable path. Run the PowerShell commands below from the repository root.
+
+If the build reports stale links, save your edits and run **Update Links** from the innermost assembly outwards, including inactive configurations. To update all parents from the CLI, append `--refresh` to the last command. This writes the parent files. Review their changes alongside the edited parts, then rerun the tests and build without `--refresh`.
+
+Extract `stack-chan-cases.zip` with its folders intact. Open the editable assemblies in `solidcraft/`. The `assemblies/` folder contains STEP files with backpacks. The model and `backpack/` folders contain STEP and printable STL files.
+
+### STEP・STL・ZIP を作る
 
 リポジトリのルートで実行します。Windows x64、Python 3.14.7、[SolidCraft CLI 0.61.0](https://github.com/tangency-labs/solidcraft/releases/tag/v0.61.0) を使用します。CLI は PATH に置くか、`SOLIDCRAFT_CLI` に実行ファイルの絶対パスを設定します。
 

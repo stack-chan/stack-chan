@@ -126,7 +126,7 @@ public:
         motionPose_.reset();
         measuring_ = false;
     }
-    void setSceneOverlay(SceneOverlay scene) {
+    void setSceneOverlay(const SceneOverlay& scene) {
         std::lock_guard guard(mutex_);
         scene_ = scene;
     }

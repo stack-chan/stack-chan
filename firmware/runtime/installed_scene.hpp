@@ -21,9 +21,12 @@ class InstalledScene : private stackchan::scene_host::ModScene {
     void tick(int64_t now);
     std::optional<sc_scene_notice> next();
     int32_t delay() const { return delay_; }
-    bool owns(uint32_t mask) const;
+    // Cancellation frees the scene slot before the next tick releases its hardware.
+    bool ownsNeck() const { return temporary_; }
+    bool ownsLight() const { return light_ || active(SC_SCENE_WIRE_LIGHT); }
 
   private:
+    bool active(uint32_t mask) const;
     struct Entry {
         uint32_t id{};
         uint8_t lane{};

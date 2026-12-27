@@ -526,7 +526,7 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
     uint32_t value{};
     float gain{};
     auto& audio = ctx_.audio.speaker.runtime;
-    if (scene_ && scene_->owns(SC_SCENE_WIRE_NECK)) {
+    if (scene_ && scene_->ownsNeck()) {
         switch (op) {
         case SC_TORQUE:
         case SC_POSE:
@@ -540,8 +540,8 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
             break;
         }
     }
-    if (scene_ && scene_->owns(SC_SCENE_WIRE_LIGHT) &&
-        (op == SC_LIGHT_ON || op == SC_LIGHT_OFF || op == SC_LIGHT_BLINK || op == SC_LIGHT_RAINBOW))
+    if ((op == SC_LIGHT_ON || op == SC_LIGHT_OFF || op == SC_LIGHT_BLINK || op == SC_LIGHT_RAINBOW) &&
+        scene_ && scene_->ownsLight())
         return SC_BUSY;
     if (op == SC_SCENE_START || op == SC_SCENE_START_VISUAL || op == SC_SCENE_PLAY ||
         op == SC_SCENE_ANIMATE) {
@@ -847,7 +847,7 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
     case SC_REMOTE_START:
     case SC_REMOTE_STOP:
     case SC_REMOTE_STATUS:
-        return platform_.usbRemoteCall ? platform_.usbRemoteCall(op, data, size) : SC_UNAVAILABLE;
+        return platform_.usbRemoteCall ? platform_.usbRemoteCall(op, data, size) : int32_t(SC_UNAVAILABLE);
     case SC_REMOTE_ACTIVATE:
     case SC_USB_DOCK_START: {
         if (!platform_.usbStartDock)

@@ -185,18 +185,12 @@ class Device final : public Port {
                      static_cast<long long>(esp_timer_get_time() / 1000));
             return SC_OK;
         }
-#else
-        case SC_INPUT_TEST_CAPTURE:
-        case SC_INPUT_TEST_DELIVERED:
-            return SC_UNAVAILABLE;
 #endif
-        case SC_INPUT_TEST_COUNTS:
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
+        case SC_INPUT_TEST_COUNTS:
             if (size != sizeof(counts_)) return SC_INVALID;
             std::memcpy(data, &counts_, size);
             return SC_OK;
-#else
-            return SC_UNAVAILABLE;
 #endif
         case SC_INPUT_CAPS:
             if (size != sizeof(caps_)) return SC_INVALID;
@@ -234,7 +228,8 @@ class Device final : public Port {
             else { mask &= ~command.source; forget(command.source); }
             return SC_OK;
         }
-        default: return SC_INVALID;
+        default:
+            return op >= SC_INPUT_TEST_COUNTS && op <= SC_INPUT_TEST_DELIVERED ? SC_UNAVAILABLE : SC_INVALID;
         }
     }
 };

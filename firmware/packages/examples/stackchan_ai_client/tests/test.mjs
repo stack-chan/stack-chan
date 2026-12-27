@@ -131,6 +131,14 @@ hub.start(lost)
 hub.end(lost)
 host.until(() => acks().length === beforeNew + 1, 'fresh session plays reused ID')
 assert.equal(host.writes, beforeLoss + 960)
+const beforeOverlap = hub.ticketId
+hub.start(attempt(2))
+host.until(() => host.ownsAudio, 'active playback before a stale start')
+hub.start(lost)
+hub.end(attempt(2))
+host.until(() => acks().length > beforeNew + 1 || (hub.ticketId > beforeOverlap && hub.channels.has('ensemble')),
+  'reconnect after overlap')
+assert.equal(acks().length, beforeNew + 1, 'overlapping streams cannot be acknowledged as played')
 hub.start(attempt(6))
 host.until(() => host.ownsAudio, 'active audio before token revocation')
 hub.valid = false

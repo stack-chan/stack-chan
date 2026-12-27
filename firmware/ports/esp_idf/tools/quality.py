@@ -379,7 +379,13 @@ def portable_command(path):
     rel = path.relative_to(ROOT if path.is_relative_to(ROOT) else FIRMWARE)
     guest = is_guest(path)
     c = path.suffix == ".c"
-    standard = "c11" if c else "c++20" if guest or path.is_relative_to(SDK) else "c++17"
+    scene_builder = path in (
+        SDK / "core/include/stackchan/scene.hpp",
+        SDK / "tests/scene.cpp",
+        PACKAGES / "probes/scene_tap/mod.cpp",
+        ROOT / "tests/installed_mod/scene_mod.cpp",
+    )
+    standard = "c11" if c else "c++20" if scene_builder else "c++17"
     flags = [f"-std={standard}", "-x", "c" if c else "c++"]
     if guest:
         # Check the freestanding guest ABI including the opt-in C++20 SDK.
@@ -419,7 +425,7 @@ def portable_command(path):
         components = sorted((ROOT / "components").glob("*/include"))
         if rel.parts[:2] == ("tests", "http_server"):
             paths.insert(0, ROOT / "tests/http_server/ports")
-        shared = [CORE / "include", ABI / "include"]
+        shared = [CORE / "include", CORE, ABI / "include"]
         sdk = [SDK / "core/include", SDK / "providers/include"]
         include_sdk = (
             path.is_relative_to(SDK) or path.is_relative_to(PACKAGES) or "tests" in rel.parts

@@ -2,7 +2,7 @@
 
 namespace {
 using namespace stackchan;
-enum Demo : unsigned { wink, clap, idea, guitar, count };
+enum Demo : uint8_t { wink, clap, idea, guitar, count };
 constexpr Text names[]{"1/4  Wink", "2/4  Clap", "3/4  Idea", "4/4  Guitar"};
 constexpr unsigned duration[]{1650, 2050, 2950, 2950};
 SceneHandle current;

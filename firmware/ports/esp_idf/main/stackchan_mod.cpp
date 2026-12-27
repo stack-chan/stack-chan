@@ -732,8 +732,8 @@ void renderTask(void* data) {
                 surface.width = expression::drawerOpenX;
             const auto area = updates[y / rows].changed(surface, frame.secondary, forceTransfer);
             if (area.w)
-                writeBand({pixels.data() + area.y * width + area.x, area.w, area.h, width, area.x,
-                           y + area.y});
+                writeBand(
+                    {pixels.data() + area.y * width + area.x, area.w, area.h, width, area.x, y + area.y});
         }
         finishTransfer();
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE

@@ -1021,8 +1021,8 @@ bool DrawerSnapshot::sameDrawerContent(const DrawerSnapshot& other) const {
 DrawerUpdate DrawerModel::snapshot(DrawerSnapshot& shown) const {
     std::lock_guard guard(lock_);
     auto update = DrawerUpdate::full;
-    if (touching_ && downTarget_ == Target::drawer && downX_ >= drawerOpenX &&
-        shown.opened && state_.opened && shown.drawerEdge == drawerOpenX && state_.drawerEdge == drawerOpenX &&
+    if (touching_ && downTarget_ == Target::drawer && downX_ >= drawerOpenX && shown.opened &&
+        state_.opened && shown.drawerEdge == drawerOpenX && state_.drawerEdge == drawerOpenX &&
         shown.screen == ScreenKind::face && state_.screen == ScreenKind::face)
         update = shown.sameDrawerContent(state_) ? DrawerUpdate::faceOnly : DrawerUpdate::panelFirst;
     shown = state_;

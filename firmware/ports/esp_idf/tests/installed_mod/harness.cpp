@@ -240,9 +240,9 @@ int main(int argc, char** argv) {
         test.touchEnded();
         assert(scene.snapshot().emotion == Emotion::sleepy && test.timerDelayMs());
         await(Emotion::happy);
-        assert(audio.writes && !audio.outputSamples.empty() && !audio.leases && audio.released == 5);
+        assert(conversation.writes && conversation.released == 2 && !conversation.leases);
+        assert(audio.writes && !audio.outputSamples.empty() && !audio.leases && audio.released == 7);
         assert(activations == 2 && remoteActivations == 1 && !dock);
-        assert(conversation.writes && conversation.released == 1 && !conversation.leases);
 
         audio.holdWriting = true;
         audio.writeStarted = false;
@@ -253,11 +253,11 @@ int main(int argc, char** argv) {
         test.touchEnded();
         audio.holdWriting = false;
         await(Emotion::sad);
-        assert(!audio.leases && audio.released == 6 && audio.aborted == 1);
+        assert(!audio.leases && audio.released == 8 && audio.aborted == 1);
 
         test.touchEnded();
         test.close();
-        assert(!test.timerDelayMs() && !audio.leases && audio.released == 7);
+        assert(!test.timerDelayMs() && !audio.leases && audio.released == 9);
         assert(test.start() == mod_loader::Installed::loaded);
         test.fireTimer();
         assert(scene.snapshot().emotion == Emotion::neutral);
@@ -336,6 +336,9 @@ int main(int argc, char** argv) {
             assert(fade.delay() > 0 && fade.delay() <= 20);
             fade.tick(t + 150);
             assert(lights.red == 255 && fade.delay() > 700);
+            assert(fade.cancel(request.id, 1) && fade.ownsLight());
+            fade.tick(t + 151);
+            assert(!fade.ownsLight() && !lights.red);
         }
         audio.outputRate = 24000;
         ModPlatform platform{};

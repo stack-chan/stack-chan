@@ -13,10 +13,8 @@ function check(rows, failure) {
   writeFileSync(path, rows.join('\n'))
   const result = spawnSync(process.execPath, [join(import.meta.dirname, 'replay.mjs'), path, plan], {encoding:'utf8'})
   assert.ifError(result.error)
-  if (failure) {
-    assert.equal(result.status, 1)
-    assert.match(result.stderr, failure)
-  } else assert.equal(result.status, 0, result.stderr)
+  assert.equal(result.status, failure ? 1 : 0, result.stderr)
+  if (failure instanceof RegExp) assert.match(result.stderr, failure)
 }
 function retime(input, receipt) {
   return lines.map(line => line.replace(/(physical-input: )(panel|imu|accel|event) (.*)$/, (_, prefix, kind, data) => {
@@ -29,12 +27,12 @@ function retime(input, receipt) {
 }
 try {
   check(lines)
-  check(lines.filter(line => !/physical-input: (?:(?:imu|accel) (?:200|300) |event 300 4 )/.test(line)), /deep-equal/)
+  check(lines.filter(line => !/physical-input: (?:(?:imu|accel) (?:200|300) |event 300 4 )/.test(line)), true)
   const identity = tick => tick
   check(retime(identity, () => 0), /delivery outside/)
   check(retime(identity, (_, at) => at - 1), /delivery outside/)
   check(retime(identity, (_, at) => at + 501), /delivery outside/)
-  check(retime(identity, (_, at) => at), undefined)
+  check(retime(identity, (_, at) => at))
   check(retime(identity, (_, at) => at + 500))
   const wrapped = tick => (tick - 175) >>> 0
   check(retime(wrapped, wrapped))

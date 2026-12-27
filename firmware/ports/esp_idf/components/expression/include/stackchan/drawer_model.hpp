@@ -15,7 +15,7 @@
 
 namespace stackchan::expression {
 enum class ScreenKind { face, launcher, app, main };
-enum class DrawerUpdate { full, panelFirst, faceOnly };
+enum class DrawerUpdate : uint8_t { full, panelFirst, faceOnly };
 enum class FaceBarButton : uint8_t { none, apps, menu };
 struct WidgetTree {
     std::array<sc_widget, SC_WIDGET_LIMIT> nodes{};

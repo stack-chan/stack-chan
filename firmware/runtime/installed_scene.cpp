@@ -139,7 +139,7 @@ InstalledScene::~InstalledScene() {
     context_.ui.setSceneOverlay({});
 }
 
-bool InstalledScene::owns(uint32_t mask) const {
+bool InstalledScene::active(uint32_t mask) const {
     return std::any_of(std::begin(engine_.slots), std::end(engine_.slots),
                        [mask](const auto& slot) { return slot.active && (slot.desc.resource_mask & mask); });
 }
@@ -267,7 +267,7 @@ void InstalledScene::stopMotion(bool cancelled) {
 void InstalledScene::refreshMotion() {
     if (!temporary_)
         return;
-    const bool neckActive = owns(SC_RES_NECK);
+    const bool neckActive = active(SC_RES_NECK);
     auto goal = pose_;
     bool update = false;
     bool naturalEnd = false;

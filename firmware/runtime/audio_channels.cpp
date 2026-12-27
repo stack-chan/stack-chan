@@ -134,12 +134,20 @@ uint32_t ModAudioChannels::id() {
     return lastId_;
 }
 
-sc_status ModAudioChannels::suspendMedia() {
-    if (!mediaPlaying())
-        return SC_OK;
-    media_->error = status(media_->output->finish(false));
-    media_->output.reset();
-    return media_->error;
+sc_status ModAudioChannels::acquireTransient(Runtime& runtime, std::optional<OutputLease>& lease) {
+    if (mediaPlaying()) {
+        media_->error = status(media_->output->finish(false));
+        media_->output.reset();
+        if (media_->error != SC_OK)
+            return media_->error;
+    }
+    auto output = acquireOutput(Use::transient, speechBudget, runtime);
+    if (const auto* failure = std::get_if<Failure>(&output)) {
+        restoreMedia();
+        return status(*failure);
+    }
+    lease.emplace(std::get<OutputLease>(std::move(output)));
+    return SC_OK;
 }
 
 void ModAudioChannels::restoreMedia() {
@@ -168,16 +176,9 @@ sc_status ModAudioChannels::stopMedia(bool discard) {
 sc_status ModAudioChannels::say(Speaker legacy, std::string_view text) {
     if (!permits(Use::transient))
         return SC_BUSY;
-    if (const auto paused = suspendMedia(); paused != SC_OK)
-        return paused;
-    // Keep the legacy Conversation speaker when there is no channel to
-    // interrupt. With media reserved, speech uses the shared channel output.
-    auto output = acquireOutput(Use::transient, speechBudget, media_ ? runtime_ : legacy.runtime);
-    auto* lease = std::get_if<OutputLease>(&output);
-    if (!lease) {
-        restoreMedia();
-        return status(std::get<Failure>(output));
-    }
+    std::optional<OutputLease> lease;
+    if (const auto result = acquireTransient(legacy.runtime, lease); result != SC_OK)
+        return result;
     const auto rendered = status(render_({lease->runtime()}, text, {}));
     const auto released = status(lease->finish(false));
     restoreMedia();
@@ -187,15 +188,8 @@ sc_status ModAudioChannels::say(Speaker legacy, std::string_view text) {
 sc_status ModAudioChannels::start(Job& job) {
     if (!startWorker_)
         return SC_UNAVAILABLE;
-    if (const auto paused = suspendMedia(); paused != SC_OK)
-        return paused;
-    auto output = acquireOutput(Use::transient, speechBudget);
-    auto* lease = std::get_if<OutputLease>(&output);
-    if (!lease) {
-        restoreMedia();
-        return status(std::get<Failure>(output));
-    }
-    job.output.emplace(std::move(*lease));
+    if (const auto result = acquireTransient(runtime_, job.output); result != SC_OK)
+        return result;
     if (!startWorker_([](void* data) { run(*static_cast<Job*>(data)); }, &job)) {
         job.output->finish(true);
         restoreMedia();

@@ -77,10 +77,10 @@ void sceneMotionContract(StackchanContext& context) {
         replacement.segments[0].track = SC_SCENE_PITCH;
         assert(scene.start(replacement, 1) == SC_BUSY && !replacement.id && motion.commands == 1);
         assert(!scene.cancel(native.id, 99));
-        assert(scene.owns(SC_SCENE_WIRE_NECK));
-        assert(scene.cancel(native.id, 1));
+        assert(scene.ownsNeck());
+        assert(scene.cancel(native.id, 1) && scene.ownsNeck());
         scene.tick(t + 620);
-        assert(!motion.leased && scene.next()->kind == SC_SCENE_CANCELLED);
+        assert(!scene.ownsNeck() && !motion.leased && scene.next()->kind == SC_SCENE_CANCELLED);
     }
     {
         InstalledScene scene(context);

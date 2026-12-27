@@ -97,7 +97,7 @@ class ModAudioChannels {
     static void run(Job& job);
     static Status playTone(const Job& job);
     uint32_t id();
-    sc_status suspendMedia();
+    sc_status acquireTransient(Runtime& runtime, std::optional<OutputLease>& lease);
     void restoreMedia();
     sc_status start(Job& job);
     bool permits(Use use) const;

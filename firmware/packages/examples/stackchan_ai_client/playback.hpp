@@ -183,12 +183,10 @@ class Playback {
                 !equal(event.field("sampleRate").raw(), "24000") ||
                 !equal(event.field("frameDurationMs").raw(), "20"))
                 return false;
-            if (id.sequence <= stoppedThrough_) {
-                receiving_ = false;
-                return true;
-            }
             if (active_.sequence)
-                return false;
+                return false; // Binary frames carry no ID to distinguish overlapping deliveries.
+            if (id.sequence <= stoppedThrough_)
+                return true;
             stackchan::detail::copy(&active_, &id, sizeof(id));
             receiving_ = true;
             codecOwned_ = stackchan::opus::open(24000, 20).isOk();

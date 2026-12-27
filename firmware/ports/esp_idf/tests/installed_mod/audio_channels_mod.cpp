@@ -8,7 +8,10 @@ uint32_t speaking{};
 bool checkedTransport{};
 
 Status verifyDock(StackchanContext& ctx) {
-    if (ctx.conversation.say("こんにちは").isErr())
+    auto media = ctx.audio.acquire(AudioChannel::media);
+    if (ctx.conversation.say("こんにちは").isErr() || media.isErr() ||
+        media.value().startMedia({40, 2048}).isErr() || ctx.conversation.say("こんにちは").isErr() ||
+        media.value().close().isErr())
         return Status::err(SC_IO);
     constexpr uint32_t operations[]{SC_USB_DOCK_START, SC_REMOTE_ACTIVATE};
     for (const auto op : operations) {

@@ -7,16 +7,7 @@
 
 using namespace stackchan;
 
-static void drawerDragContract() {
-    using expression::DrawerUpdate;
-    expression::DrawerModel model;
-    std::array<sc_drawer_button, 12> buttons{};
-    for (unsigned i = 0; i < buttons.size(); ++i) {
-        buttons[i].action_id = i + 1;
-        std::snprintf(buttons[i].key, sizeof(buttons[i].key), "row%u", i);
-        std::snprintf(buttons[i].label, sizeof(buttons[i].label), "Row %u", i);
-    }
-    assert(model.setDrawerButtons(buttons.data(), sizeof(buttons)));
+static void openDrawer(expression::DrawerModel& model) {
     model.openDrawer();
     animation::Command cmd;
     for (unsigned slot = 0; slot < model.timelines.capacity; ++slot) {
@@ -27,8 +18,22 @@ static void drawerDragContract() {
         assert(model.timelines.publish(slot, cmd, values, false));
     }
     model.tick(180);
+    assert(model.snapshot().drawerEdge == expression::drawerOpenX);
+}
+
+static void drawerDragContract() {
+    using expression::DrawerUpdate;
+    expression::DrawerModel model;
+    std::array<sc_drawer_button, 12> buttons{};
+    for (unsigned i = 0; i < buttons.size(); ++i) {
+        buttons[i].action_id = i + 1;
+        std::snprintf(buttons[i].key, sizeof(buttons[i].key), "row%u", i);
+        std::snprintf(buttons[i].label, sizeof(buttons[i].label), "Row %u", i);
+    }
+    assert(model.setDrawerButtons(buttons.data(), sizeof(buttons)));
+    openDrawer(model);
     auto shown = model.snapshot();
-    assert(shown.opened && shown.drawerEdge == expression::drawerOpenX);
+    assert(shown.opened);
     assert(model.snapshot(shown) == DrawerUpdate::full);
     model.touchBegin(210, 160);
     for (int offset : {100, 2, 0, 90}) {
@@ -88,20 +93,6 @@ void drawerChoicesContract(InstalledMod& mod, expression::DrawerModel& drawer) {
     assert(drawer.addDrawerItem(&invalid, sizeof(invalid) - 1) == SC_INVALID);
     assert(!std::strcmp(drawer.snapshot().buttons[0].label, "Face"));
     assert(drawer.snapshot().count == 3);
-    auto begin = [&] {
-        drawer.openDrawer();
-        animation::Command cmd;
-        for (unsigned slot = 0; slot < drawer.timelines.capacity; ++slot) {
-            if (!drawer.timelines.snapshot(slot, cmd) || cmd.owner != animation::Owner::host)
-                continue;
-            auto values = cmd.values;
-            values[0] = expression::drawerOpenX;
-            assert(drawer.timelines.publish(slot, cmd, values, false));
-            drawer.tick(180);
-            return;
-        }
-        assert(false);
-    };
     auto tap = [&](int y) {
         drawer.touchBegin(210, y);
         return drawer.touchEnd(210, y);
@@ -113,7 +104,7 @@ void drawerChoicesContract(InstalledMod& mod, expression::DrawerModel& drawer) {
     auto log = [&](const char* value) {
         assert(std::strcmp(drawer.snapshot().buttons[2].label, value) == 0);
     };
-    begin();
+    openDrawer(drawer);
     const auto first = choose(60);
     const auto second = choose(110);
     assert(first != second && drawer.snapshot().items[0].selected == 1);

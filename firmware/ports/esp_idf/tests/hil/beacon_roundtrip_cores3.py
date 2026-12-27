@@ -12,11 +12,10 @@ from beacon_pair_cores3 import pair
 def trial(args):
     tests = Path(__file__).resolve().parents[1]
     sys.path[:0] = [str(tests / "mimic_pair_hil"), str(tests.parent / "tools")]
+    import firmware
     import mod
     import run as preserve
     from transport import Rom, dpapi
-
-    import firmware
 
     if args.first.casefold() == args.second.casefold():
         raise ValueError("Choose two different devices")

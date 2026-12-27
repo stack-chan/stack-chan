@@ -26,11 +26,11 @@ node firmware/packages/probes/input_check/capture_test.mjs original.log press,re
 
 On PC the compiled Wasm guest received four callbacks from six mock samples. The patched original polling modules and capture MOD, run with simulated timers and drivers, produced three callbacks from eight samples. Removing the tap release callback caused replay to fail.
 
-For an IDF host capture build, from stackchan-idf in an ESP-IDF 5.5 shell:
+For an IDF host capture build, from `firmware/ports/esp_idf` in an ESP-IDF 5.5 shell:
 
 ```sh
 python prepare.py
-idf.py -B build-input-capture -DSDKCONFIG=build-input-capture/sdkconfig '-DSDKCONFIG_DEFAULTS=sdkconfig.defaults;packages/input_capture/sdkconfig.defaults' build
+idf.py -B build/input-capture -DSDKCONFIG=build/input-capture/sdkconfig '-DSDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.beacon.defaults;../../packages/probes/input_capture/sdkconfig.defaults' build
 ```
 
 Pair that host with input-capture.scmod. The standard configuration omits the recording code. In a separate original c8fc50f1 worktree apply `git apply /absolute/path/to/input_capture/original/samples.patch` and copy original/mod.js and original/manifest.json into firmware/mods/input-capture/. Build the original CoreS3 host with trace enabled and select this MOD. Install only in the assigned window with servos disabled. Each guest records for 60 seconds from startup. Begin upright and untouched and allow one quiet second before the end for event delivery.

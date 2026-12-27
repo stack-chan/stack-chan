@@ -26,7 +26,7 @@ Status toggle(StackchanContext& ctx, uint16_t action) {
 }
 Status close(StackchanContext& ctx) {
     auto players = closePlayers(ctx);
-    auto released = controls.stop(ctx);
+    auto released = controls.close(ctx);
     return players.isErr() ? players : released;
 }
 constexpr Mod mod{.onContextCreated = setup,

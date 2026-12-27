@@ -82,6 +82,7 @@ class Controls {
         }
         return Status::err(SC_INVALID);
     }
+    Status close(StackchanContext& ctx) { return nextLookUs_ ? stop(ctx) : Status::ok({}); }
     Status stop(StackchanContext& ctx) {
         nextLookUs_ = 0;
         ctx.motion.lookAway();
@@ -92,8 +93,9 @@ class Controls {
         if (nextLookUs_)
             return stop(ctx);
         auto status = ctx.motion.setTorque(true);
-        if (status.isOk())
-            status = look(ctx);
+        if (status.isErr())
+            return status;
+        status = look(ctx);
         if (status.isOk())
             status = ctx.ui.setDrawerButtonState("media:look-around", true);
         if (status.isOk())

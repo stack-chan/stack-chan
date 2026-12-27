@@ -6,8 +6,7 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "local_peer/ble_record.hpp"
-#include "mbedtls/md.h"
-#include "mbedtls/sha256.h"
+#include "peer_crypto.hpp"
 #include "peer_endpoint.hpp"
 #include "stackchan_nus.hpp"
 #include <atomic>
@@ -70,8 +69,7 @@ class Nus final : public Endpoint, public ble::Listener {
         std::memcpy(bytes, r.source.data(), 6);
         std::memcpy(bytes + 6, r.destination.data(), 6);
         std::memcpy(bytes + 12, r.payload, r.length);
-        const auto* md = mbedtls_md_info_from_type(MBEDTLS_MD_SHA256);
-        return md && !mbedtls_md_hmac(md, key_, sizeof(key_), bytes, 12 + r.length, out);
+        return hmacSha256(key_, bytes, 12 + r.length, out);
     }
     void receive(Incoming& packet) {
         auto& r = packet.record;
@@ -178,9 +176,9 @@ class Nus final : public Endpoint, public ble::Listener {
             constexpr size_t prefix = sizeof("stackchan-local-peer-auth-v1:") - 1;
             static_assert(prefix + sizeof(o.key) <= sizeof(buf));
             std::memcpy(buf + prefix, o.key, std::strlen(o.key) + 1);
-            int err = mbedtls_sha256(reinterpret_cast<const uint8_t*>(buf), std::strlen(buf), key_, 0);
+            bool ok = sha256(reinterpret_cast<const uint8_t*>(buf), std::strlen(buf), key_);
             explicit_bzero(buf, sizeof(buf));
-            if (err)
+            if (!ok)
                 return SC_PEER_TRANSPORT;
         }
         incoming_ = xQueueCreate(12, sizeof(Incoming));

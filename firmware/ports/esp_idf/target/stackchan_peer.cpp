@@ -10,8 +10,7 @@
 #include "freertos/queue.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
-#include "mbedtls/md.h"
-#include "mbedtls/sha256.h"
+#include "peer_crypto.hpp"
 #include "peer_endpoint.hpp"
 #include <algorithm>
 #include <atomic>
@@ -47,9 +46,9 @@ bool derive(const char* domain, const char* pass, uint8_t (&out)[32]) {
     size_t prefix = std::strlen(domain), length = std::strlen(pass);
     std::memcpy(input, domain, prefix);
     std::memcpy(input + prefix, pass, length);
-    int error = mbedtls_sha256(input, prefix + length, out, 0);
+    bool ok = sha256(input, prefix + length, out);
     explicit_bzero(input, sizeof(input));
-    return !error;
+    return ok;
 }
 class EspNow final : public Endpoint {
     uint8_t lmk_[32]{}, auth_[32]{};
@@ -65,8 +64,7 @@ class EspNow final : public Endpoint {
         std::memcpy(message, from.data(), 6);
         std::memcpy(message + 6, to.data(), 6);
         std::memcpy(message + 12, bytes, n);
-        auto md = mbedtls_md_info_from_type(MBEDTLS_MD_SHA256);
-        return md && !mbedtls_md_hmac(md, auth_, sizeof(auth_), message, 12 + n, out);
+        return hmacSha256(auth_, message, 12 + n, out);
     }
     void work() {
         Packet p;

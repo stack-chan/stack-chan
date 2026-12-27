@@ -20,7 +20,7 @@ struct Decoder {
     Image& image;
     unsigned w{}, h{}, fitW{}, fitH{}, left{}, top{}, received{}, tail{};
     bool eof{}, invalid{};
-    uint8_t skip[512];
+    uint8_t skip[512]{};
 };
 InputSize read(JDEC* jpeg, uint8_t* to, InputSize requested) {
     auto& d = *static_cast<Decoder*>(jpeg->device);

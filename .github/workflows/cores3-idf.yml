@@ -18,7 +18,7 @@ permissions:
 jobs:
   cores3-host:
     runs-on: ubuntu-24.04
-    container: espressif/idf:v5.5.2
+    container: espressif/idf:v6.1
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7

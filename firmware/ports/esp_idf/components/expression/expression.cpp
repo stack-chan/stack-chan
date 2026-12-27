@@ -5,8 +5,8 @@
 #include <cmath>
 
 namespace stackchan::expression {
-namespace {
 extern "C" const uint8_t _binary_sprites_bin_start[];
+namespace {
 constexpr auto spriteData=_binary_sprites_bin_start;
 
 struct Sprite {

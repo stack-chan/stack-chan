@@ -4,8 +4,8 @@
 #include <cmath>
 
 namespace stackchan::expression {
-namespace {
 extern "C" const uint8_t _binary_face_masks_bin_start[];
+namespace {
 struct XY {
     float x, y;
 };

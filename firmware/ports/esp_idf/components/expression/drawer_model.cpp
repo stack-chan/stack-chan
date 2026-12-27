@@ -12,6 +12,7 @@
 #include <cstring>
 
 namespace stackchan::expression {
+extern "C" const uint8_t _binary_task_indicator_bin_start[];
 namespace {
 constexpr int right = 320, height = 240, rowHeight = 44;
 constexpr int avatarPageAfterModSlots = std::tuple_size_v<decltype(DrawerSnapshot::items)>;
@@ -170,7 +171,6 @@ void contentText(Surface s, std::string_view text) {
     }
 }
 
-extern "C" const uint8_t _binary_task_indicator_bin_start[];
 void drawChatIndicator(Surface surface, const DrawerSnapshot& state) {
     if (state.chatState != SC_CHAT_UI_CONNECTING || !state.appBarVisible)
         return;

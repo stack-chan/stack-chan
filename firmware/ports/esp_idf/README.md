@@ -4,7 +4,7 @@ CoreS3 の LCD、タッチ、音声と通信を扱い、ShapoGFX で顔と手を
 
 ## ビルドと確認
 
-Linux の ESP-IDF 5.5.2 環境で Git、Node.js 22、C++20 対応の g++ を用意し、リポジトリのルートから実行します。
+Linux の ESP-IDF 6.1 環境で Git、Node.js 22、C++20 対応の g++ を用意し、リポジトリのルートから実行します。
 
 ```sh
 cd firmware/ports/esp_idf

@@ -18,6 +18,9 @@ def main():
         with ZipFile(package) as sdk:
             sdk.extractall(work)
         local = work / "ports/esp_idf/tools/mod.py"
+        for cli, unavailable in [(local, "export-sdk"), (local.with_name("firmware.py"), "package")]:
+            help_text = subprocess.check_output([sys.executable, cli, "--help"], text=True)
+            assert unavailable not in help_text
         sample = work / "packages/examples/hello_balloon/mod.cpp"
         compare_builds(work, (tool, local), sample)
         sys.path.insert(0, str(local.parent))

@@ -309,16 +309,17 @@ def deploy(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="action", required=True)
-    pack = commands.add_parser("package")
-    pack.add_argument("--build-dir", type=Path, default=mod.ROOT / "build")
-    pack.add_argument("--default-mod", type=Path, required=True)
-    pack.add_argument(
-        "--dictionary",
-        type=Path,
-        default=mod.FIRMWARE / "vendor/stackchan-voice/data/stackchan-ja.aqd",
-    )
-    pack.add_argument("-o", "--output", type=Path, required=True)
-    pack.set_defaults(run=package_release)
+    if (mod.ROOT / "CMakeLists.txt").is_file():
+        pack = commands.add_parser("package")
+        pack.add_argument("--build-dir", type=Path, default=mod.ROOT / "build")
+        pack.add_argument("--default-mod", type=Path, required=True)
+        pack.add_argument(
+            "--dictionary",
+            type=Path,
+            default=mod.FIRMWARE / "vendor/stackchan-voice/data/stackchan-ja.aqd",
+        )
+        pack.add_argument("-o", "--output", type=Path, required=True)
+        pack.set_defaults(run=package_release)
     for name in ("setup", "update"):
         cmd = commands.add_parser(name)
         cmd.add_argument("release", type=Path)

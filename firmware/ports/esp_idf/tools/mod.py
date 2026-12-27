@@ -214,11 +214,12 @@ def export_sdk(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     actions = parser.add_subparsers(required=True)
-    sdk = actions.add_parser(
-        "export-sdk", help="Package the standalone MOD build and install tools"
-    )
-    sdk.add_argument("-o", "--output", required=True, type=Path)
-    sdk.set_defaults(run=export_sdk)
+    if (ROOT / "CMakeLists.txt").is_file():
+        sdk = actions.add_parser(
+            "export-sdk", help="Package the standalone MOD build and install tools"
+        )
+        sdk.add_argument("-o", "--output", required=True, type=Path)
+        sdk.set_defaults(run=export_sdk)
     compile_mod = actions.add_parser("build")
     compile_mod.add_argument("source", type=Path, nargs="+")
     compile_mod.add_argument("-o", "--output", required=True, type=Path)

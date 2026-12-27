@@ -471,12 +471,10 @@ inline face::Rect bounds(Gesture g) {
         return {30, 12, 450, 360};
     return {480, 480, 0, 0};
 }
-inline void paint(face::Canvas& canvas, const MenuState& m, uint16_t background = 0, int extent = 480,
-                  int stride = 480, InkRow* ink = nullptr) {
+inline void paint(face::Canvas& canvas, const MenuState& m, Brush b, uint16_t background) {
     auto g = m.gesture;
     if (g < Angry)
         return;
-    Brush b{canvas.pixels, nullptr, extent, stride, ink};
     Rig r(m.lastFrame - m.gestureStart, m.wideFace);
     float a = r.phase, spin = .55f * sinf(2 * a), pulse = 1 + .11f * sinf(3 * a);
     if (g == Book) {
@@ -489,8 +487,10 @@ inline void paint(face::Canvas& canvas, const MenuState& m, uint16_t background 
     if (g == Lever)
         for (int side : {0, 1})
             lever(b, r, side);
-    if (g >= Mic)
-        accents(Brush{canvas.pixels, nullptr, extent, stride, ink}, r, g);
+    if (g >= Mic) {
+        b.mask = nullptr;
+        accents(b, r, g);
+    }
     if (g == DJ || g == Keys || g == Mic || g == Guitar || g == Bongo) {
         if (g == DJ)
             deck(b, r);
@@ -525,5 +525,9 @@ inline void paint(face::Canvas& canvas, const MenuState& m, uint16_t background 
                    0xb8baff, 0x625bb3}
                 .draw(g);
     }
+}
+inline void paint(face::Canvas& canvas, const MenuState& m, uint16_t background = 0, int extent = 480,
+                  int stride = 480) {
+    paint(canvas, m, Brush{canvas.pixels, nullptr, extent, stride}, background);
 }
 } // namespace scene

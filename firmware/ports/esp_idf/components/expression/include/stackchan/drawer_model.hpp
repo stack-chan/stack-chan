@@ -67,6 +67,7 @@ struct DrawerSnapshot {
     sc_face_button faceButton{};
     bool faceButtonPressed{};
     bool fullScreen = false;
+    bool sameDrawerContent(const DrawerSnapshot& other) const;
 };
 unsigned drawerRowCount(const DrawerSnapshot& state);
 int drawerRowHeight(const DrawerSnapshot& state, unsigned row);

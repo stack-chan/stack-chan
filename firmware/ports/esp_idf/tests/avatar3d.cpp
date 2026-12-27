@@ -23,22 +23,27 @@ static void splitDrawerTransfer() {
     constexpr int width = 320, rows = 30, visible = drawerOpenX;
     std::vector<uint16_t> screen(width * rows, 0x2125), source(width * rows);
     BandUpdate update;
+    int previousWidth = 0;
+    uint16_t covered = screen.front();
     for (int step = 0; step < 7; ++step) {
-        const int columns = step == 5 ? width : visible;
+        const bool force = step == 4, fullWidth = step == 5;
+        const int columns = fullWidth ? width : visible;
         std::fill(source.begin(), source.end(), 0);
         for (int y = 0; y < rows; ++y) {
             auto row = source.data() + y * width;
-            std::fill(row + visible, row + width, step == 5 ? 0 : 0xbeef);
+            std::fill(row + visible, row + width, fullWidth ? 0 : 0xbeef);
             if (step != 3)
-                std::fill(row + 7 * step, row + (step == 4 ? visible : 54 + 5 * step), uint16_t(y + 1));
+                std::fill(row + 7 * step, row + (force ? visible : 54 + 5 * step), uint16_t(y + 1));
         }
         const Surface band{source.data(), columns, rows, width};
-        auto box = update.changed(band, 0, step == 4);
+        auto box = update.changed(band, 0, force);
         assert(box.x + box.w <= columns);
-        if (step >= 5)
+        if (force || columns != previousWidth)
             assert(box.w == columns && box.h == rows);
         copyArea(screen.data(), band, box);
-        const uint16_t covered = step < 5 ? 0x2125 : 0;
+        previousWidth = columns;
+        if (fullWidth)
+            covered = 0;
         for (int y = 0; y < rows; ++y)
             for (int x = 0; x < width; ++x)
                 assert(screen[y * width + x] == (x < columns ? source[y * width + x] : covered));

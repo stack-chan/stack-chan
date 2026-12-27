@@ -202,23 +202,20 @@ struct Renderer::Frame {
         if (!square)
             return true;
         // Rasterize the rig directly into the middle 240 columns of the face.
-        auto pixels = facePixels + 40;
+        const scene::Brush brush{facePixels + 40, nullptr, 240, 320, mono ? overlay : nullptr};
         for (auto& eye : canvas.eyeAnchor) {
             eye.x = (eye.x - 40) * 2;
             eye.y *= 2;
         }
-        canvas.pixels = pixels;
-        auto* ink = mono ? overlay : nullptr;
-        scene::paint(canvas, state, in.palette.secondary, 240, 320, ink);
+        scene::paint(canvas, state, brush, in.palette.secondary);
         if (in.effect >= 0 && in.effect != state.gesture) {
             ui::MenuState fx{};
             fx.gesture = ui::Gesture(in.effect);
             fx.gestureStart = in.effectStart;
             fx.lastFrame = in.now;
             fx.wideFace = true;
-            scene::paint(canvas, fx, in.palette.secondary, 240, 320, ink);
+            scene::paint(canvas, fx, brush, in.palette.secondary);
         }
-        canvas.pixels = facePixels;
         hands.update(state, in.now);
         for (int side : {1 - hands.front, hands.front}) {
             auto h = hands.current[side];
@@ -262,8 +259,8 @@ struct Renderer::Frame {
                 continue;
             const bool behindBook = state.gesture == ui::Book && !side;
             for (int j = first; j < last; ++j) {
-                if (ink)
-                    ink[top + j].include(left + begin, left + end);
+                if (brush.ink)
+                    brush.ink[top + j].include(left + begin, left + end);
                 auto* dst = facePixels + (top + j) * 320 + (40 + left + begin);
                 auto* src = tile.color + j * tile.size;
                 for (int x = begin; x < end; ++x) {

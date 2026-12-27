@@ -1101,6 +1101,12 @@ void DrawerModel::touchMove(int x,int y) {
     std::lock_guard guard(lock_);
     moved(x,y);
 }
+bool DrawerSnapshot::sameDrawerContent(const DrawerSnapshot& other) const {
+    return drawerPage == other.drawerPage && count == other.count && scroll == other.scroll &&
+           pressed == other.pressed && avatarEnabled == other.avatarEnabled &&
+           avatarScene == other.avatarScene && items == other.items &&
+           std::memcmp(buttons.data(), other.buttons.data(), count * sizeof(sc_drawer_button)) == 0;
+}
 DrawerMove DrawerModel::moveOpenDrawer(int x, int y, DrawerSnapshot& shown) {
     std::lock_guard guard(lock_);
     if (!touching_ || downTarget_ != Target::drawer || !state_.opened || state_.drawerEdge != drawerOpenX ||
@@ -1109,11 +1115,7 @@ DrawerMove DrawerModel::moveOpenDrawer(int x, int y, DrawerSnapshot& shown) {
         shown.drawerPage != state_.drawerPage || shown.count != state_.count)
         return DrawerMove::ignored;
     moved(x, y);
-    const bool changed = shown.scroll != state_.scroll || shown.pressed != state_.pressed ||
-                         shown.avatarEnabled != state_.avatarEnabled ||
-                         shown.avatarScene != state_.avatarScene || shown.items != state_.items ||
-                         std::memcmp(shown.buttons.data(), state_.buttons.data(),
-                                     state_.count * sizeof(sc_drawer_button)) != 0;
+    const bool changed = !shown.sameDrawerContent(state_);
     shown = state_;
     return changed ? DrawerMove::changed : DrawerMove::unchanged;
 }

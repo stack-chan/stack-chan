@@ -34,7 +34,7 @@ class DrawerOptionRef {
         if (value_ && value_->references.fetch_sub(1, std::memory_order_acq_rel) == 1)
             delete value_;
     }
-    bool operator==(const DrawerOptionRef&) const = default;
+    bool operator==(const DrawerOptionRef& other) const { return value_ == other.value_; }
     explicit operator bool() const { return value_ != nullptr; }
     const DrawerOptions* operator->() const { return value_; }
 };
@@ -42,6 +42,8 @@ struct DrawerItemState {
     DrawerOptionRef spec;
     int selected = -1;
     bool active{};
-    bool operator==(const DrawerItemState&) const = default;
+    bool operator==(const DrawerItemState& other) const {
+        return spec == other.spec && selected == other.selected && active == other.active;
+    }
 };
 } // namespace stackchan::expression

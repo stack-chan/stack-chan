@@ -287,11 +287,8 @@ class WifiSettings {
         if (page_ == Page::password) {
             if (!keyboard_.id || (tap.id != keyboard_.id && tap.id != primary_.id))
                 return Action::stay;
-            auto r = service_.connect(selectedAp_.revision, selected_, keyboard_);
-            if (r.isErr()) {
-                v.schedule(1);
-                return Action::stay;
-            }
+            // A failed route also invalidates the scan revision. Remount to fetch fresh rows.
+            service_.connect(selectedAp_.revision, selected_, keyboard_);
             page_ = Page::list;
             selectedAp_ = {};
             return Action::remount;

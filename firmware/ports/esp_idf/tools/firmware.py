@@ -103,6 +103,8 @@ def device_lock(port):
 
 
 class Device:
+    hold_in_rom = False
+
     def __init__(self, port):
         self.port = port
         self.temp = None
@@ -127,6 +129,8 @@ class Device:
                 self.port,
                 "--baud",
                 baud,
+                "--after",
+                "no-reset" if self.hold_in_rom else "hard-reset",
                 *args,
             ]
             result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
@@ -177,6 +181,7 @@ class Device:
             path.write_bytes(data)
             args.extend([hex(offset), str(path)])
         self.command("write-flash", *args)
+        self.hold_in_rom = False
         self.command("verify-flash", *args)
 
     def write(self, offset, data):
@@ -280,7 +285,9 @@ def flash_release(device, images, table, initial):
     part = table["voice_dict"]
     stored = device.read(part.offset, part.size)
     if not stored.startswith(dictionary):
-        if stored != b"\xff" * part.size:
+        # Resume only a matching prefix followed entirely by erased flash.
+        prefix = stored.rstrip(b"\xff")
+        if prefix and (blank or len(prefix) < SECTOR or not dictionary.startswith(prefix)):
             raise ValueError(
                 "existing voice dictionary differs from the release; setup will preserve it"
             )

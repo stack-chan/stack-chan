@@ -59,7 +59,7 @@ class Reactions {
     }
     bool following() const { return following_; }
     void toggleFollow(StackchanContext& ctx) {
-        if (servoTest_ || petMotion_)
+        if (preparePet_ || servoTest_ || petMotion_)
             return;
         if (ctx.motion.setTorque(!following_).isErr()) {
             ctx.ui.showBalloon("servo error");
@@ -71,7 +71,7 @@ class Reactions {
         feedback_ = following_ ? Text("looking") : Text("look away");
     }
     void servo(StackchanContext& ctx, uint32_t now) {
-        if (servoTest_ || petMotion_)
+        if (preparePet_ || servoTest_ || petMotion_)
             return;
         following_ = false;
         ctx.motion.lookAway();
@@ -209,6 +209,7 @@ class Reactions {
         ctx.motion.lookAway();
         release(ctx);
         following_ = servoTest_ = petMotion_ = false;
+        preparePet_ = 0;
         imuAt_ = petAt_ = 0;
     }
 };

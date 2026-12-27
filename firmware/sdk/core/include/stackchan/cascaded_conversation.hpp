@@ -289,10 +289,15 @@ class CascadedConversation {
                                : Result<Interruption>::ok({false, true});
     }
     Result<CloseResult> close(CloseOptions options) {
-        auto stopped = Status::ok({});
-        if (!sc_turn_can_begin(turn_.phase) &&
-            (options.mode != CloseOptions::Mode::drain || turn_.phase != SC_TURN_DRAINING))
-            stopped = abortTurn();
+        if (options.timeoutMs) return Result<CloseResult>::err(SC_INVALID);
+        if (options.mode == CloseOptions::Mode::drain && !sc_turn_can_begin(turn_.phase)) {
+            // The caller owns readReply and must consume PCM through EOF before closing.
+            if (turn_.phase != SC_TURN_DRAINING)
+                return Result<CloseResult>::err(SC_BUSY);
+            auto drained = drainTurn();
+            if (drained.isErr()) return Result<CloseResult>::err(drained.error());
+        }
+        auto stopped = sc_turn_can_begin(turn_.phase) ? Status::ok({}) : abortTurn();
         closeStreams();
         opened_ = inputEnabled_ = false;
         if (stopped.isErr())

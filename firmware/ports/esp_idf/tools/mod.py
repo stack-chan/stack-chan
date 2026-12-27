@@ -175,13 +175,23 @@ def update_slot(generations, active):
 
 def install_on_device(device, wasm):
     slots = device.slots()
-    generations = [inspect_slot(device.read, slot.offset) for slot in slots]
-    # Initialization can reject a newer guest whose stored package is checksum-valid.
+
+    def inspect():
+        return [inspect_slot(device.read, slot.offset) for slot in slots]
+
+    generations = inspect()
     active = boot_selection(device.port) if all(generations) else None
     index, generation = update_slot(generations, active)
+    # Stop the SD installer before validating the snapshot and keep it stopped through the write.
+    device.hold_in_rom = True
+    if device.slots() != slots or inspect() != generations:
+        raise ValueError("MOD slots changed. Reboot and retry installation.")
     device.write(slots[index].offset, package(wasm, generation))
-    print(f"Installed {slots[index].name}, generation {generation}.")
-    return slots[index].name, generation
+    expected = slots[index].name, generation
+    if boot_selection(device.port) != expected:
+        raise RuntimeError("MOD written but the host did not select it on boot")
+    print(f"Booted {slots[index].name}, generation {generation}.")
+    return expected
 
 
 def install(args):

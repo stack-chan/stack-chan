@@ -103,15 +103,17 @@ class ToolAgent final : public Agent {
         if (stage_ == Stage::accept) {
             cursor_ = count_;
             const bool incomplete = response_.status == ModelResponse::Status::incomplete;
-            bool calls = false;
+            unsigned calls = 0;
             for (unsigned i = 0; i < response_.output.size; ++i) {
                 const auto& out = response_.output.data[i];
                 if (!incomplete || out.type == OutputItem::Type::message)
                     append(out);
-                if (overflow_)
-                    return finish({limit_, {}});
                 if (!incomplete && out.type == OutputItem::Type::functionCall)
-                    calls = true;
+                    ++calls;
+                if (overflow_ || calls > MaxItems - count_) {
+                    count_ = cursor_;
+                    return finish({limit_, added()});
+                }
             }
             if (!calls)
                 return finish({response_, added()});
@@ -148,7 +150,7 @@ class ToolAgent final : public Agent {
         }
         add(FunctionOutput{call.callId, output});
         if (overflow_)
-            return finish({limit_, {}});
+            return finish({limit_, added()});
         return false;
     }
     AgentResult result() const { return result_; }

@@ -250,6 +250,8 @@ public:
     }
     Result<CloseResult> close(CloseOptions options = {}) {
         if (phase_ == Phase::closed) return closing_;
+        // Synchronous audio drivers cannot promise a bounded drain.
+        if (options.timeoutMs) return Result<CloseResult>::err(SC_INVALID);
         // An open callback may request shutdown before open returns ownership.
         if (phase_ == Phase::starting) {
             closeRequested_ = true;
@@ -261,6 +263,10 @@ public:
         options_.onEvent({ConversationEvent::Type::inputLevel,0});
         options_.onEvent({ConversationEvent::Type::outputLevel,0});
         if (opened_) closing_ = options_.conversation.close(options);
+        if (closing_.isErr() && closing_.error() == SC_BUSY && options.mode == CloseOptions::Mode::drain) {
+            phase_ = Phase::active;
+            return closing_;
+        }
         if (leased_ && closing_.isOk()) {
             auto& audio = options_.microphone.runtime;
             auto released = options_.abortOnClose && options.mode == CloseOptions::Mode::abort

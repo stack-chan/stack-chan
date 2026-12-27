@@ -4,7 +4,6 @@
 #include "motion.hpp"
 #include "settings.hpp"
 #include "stackchan/mod.hpp"
-#include "stackchan/preference_ble.hpp"
 #include "stackchan/preferences.hpp"
 #include "startup_menu.hpp"
 #include "volume_settings.hpp"
@@ -97,12 +96,6 @@ Scheduler scheduler{};
 Status schedule(uint32_t delay) { return scheduler ? scheduler(delay) : robot->lifecycle.schedule(delay); }
 
 Screen screen;
-bool servingPreferences;
-void stopServingPreferences() {
-    if (servingPreferences)
-        preferenceBle::close();
-    servingPreferences = false;
-}
 unsigned language;
 MainScreenHandle mounted;
 SettingsRows settingsRows;
@@ -252,7 +245,6 @@ void closed(void*) {
         openSettings = true;
         schedule(1);
     } else if (previous == Screen::settings) {
-        stopServingPreferences();
         restoreSplash = true;
         schedule(1);
     }
@@ -731,7 +723,6 @@ Status networkBoot() {
     return schedule(100);
 }
 Status beginBoot() {
-    stopServingPreferences();
     if (booted)
         return Status::ok({});
     dismiss();
@@ -883,8 +874,6 @@ Status tick(StackchanContext& ctx) {
         auto page = settings(false);
         if (page.isErr())
             return page;
-        if (!servingPreferences)
-            servingPreferences = preferenceBle::open().isOk();
     } else if (restoreSplash) {
         restoreSplash = false;
         return checkStartup(splash());
@@ -893,34 +882,7 @@ Status tick(StackchanContext& ctx) {
         if (screen != Screen::settings && screen != Screen::languages && screen != Screen::volume &&
             screen != Screen::timezones && screen != Screen::wifi)
             return checkStartup(networkBoot());
-        if (!servingPreferences)
-            return Status::ok({});
-        auto update = preferenceBle::poll();
-        if (update.isErr()) {
-            stopServingPreferences();
-            return Status::ok({});
-        }
-        auto flags = update.value().changes;
-        if (flags & SC_PREF_LANGUAGE_CHANGED) {
-            PreferenceBuffer<32> pref;
-            if (Preference::get("ui", "language", pref).isOk() && pref.header.kind == SC_PREF_TEXT &&
-                ctx.i18n.setLocalizationLanguage(pref.text()).isOk()) {
-                auto locale = ctx.i18n.locale();
-                if (locale.isOk())
-                    language = unsigned(locale.value());
-            }
-        }
-        if ((flags & SC_PREF_LANGUAGE_CHANGED) && (screen == Screen::settings || screen == Screen::languages))
-            settings(screen == Screen::languages);
-        else if ((flags & (SC_PREF_LANGUAGE_CHANGED | SC_PREF_VOLUME_CHANGED)) && screen == Screen::volume) {
-            if (show(Screen::volume, {}).isOk())
-                mounted.schedule(1);
-        } else if ((flags & (SC_PREF_LANGUAGE_CHANGED | SC_PREF_TIMEZONE_CHANGED)) && screen == Screen::timezones) {
-            if (show(Screen::timezones, {}).isOk())
-                zones.open(mounted);
-        } else if ((flags & SC_PREF_LANGUAGE_CHANGED) && screen == Screen::wifi)
-            wifiPage();
-        return schedule(50);
+        return Status::ok({});
     }
     if (initStep)
         return checkStartup(initialize());
@@ -935,7 +897,6 @@ Status close(StackchanContext& ctx) {
         ctx.input.button.power.onEvent(nullptr);
     releaseChoice();
     bootWifi.close();
-    stopServingPreferences();
     wifiSettings.close();
     releasePreview();
     ctx.lifecycle.cancelTimer();

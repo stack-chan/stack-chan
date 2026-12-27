@@ -4,6 +4,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from unittest.mock import patch
 from zipfile import ZipFile
 
 FIRMWARE = Path(__file__).resolve().parents[2]
@@ -31,6 +32,8 @@ def main():
         flash = bytearray(b"\xff" * (16 << 20))
 
         class Board:
+            port = "mock"
+
             def read(self, offset, length):
                 return bytes(flash[offset : offset + length])
 
@@ -46,8 +49,22 @@ def main():
 
         device = Board()
         firmware.flash_release(device, images, table, True)
+        dictionary = table["voice_dict"].offset
+        before = flash.copy()
+        device.write(dictionary + 8192, b"\xff" * (len(images["stackchan-ja.aqd"]) - 8192))
+        firmware.flash_release(device, images, table, True)
+        assert flash == before
+        device.write(dictionary, b"other")
+        try:
+            firmware.flash_release(device, images, table, True)
+        except ValueError:
+            assert device.read(dictionary, 5) == b"other"
+        else:
+            raise AssertionError("setup accepted an unrelated dictionary")
+        flash[:] = before
         wasm, _ = mod.unpack((work / "guest.scmod").read_bytes())
-        installed = mod.install_on_device(device, wasm)
+        with patch.object(mod, "boot_selection", return_value=("mod_b", 2)):
+            installed = mod.install_on_device(device, wasm)
         assert installed == ("mod_b", 2)
         assert [mod.inspect_slot(device.read, slot.offset) for slot in device.slots()] == [1, 2]
         assert mod.update_slot([1, 2], ("mod_a", 1)) == (1, 3)

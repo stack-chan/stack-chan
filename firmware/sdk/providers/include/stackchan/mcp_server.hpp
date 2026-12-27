@@ -21,11 +21,12 @@ template <unsigned MaxTools> class MCPServerService {
     };
     StoredTool tools_[MaxTools]{};
     unsigned count_{};
-    Buffer<8192> output;
+    static constexpr unsigned responseBytes = 8192;
+    Buffer<responseBytes> output;
     Buffer<2048> message;
     Buffer<64> method;
     PreferenceBuffer<256> preference;
-    Buffer<256> configured;
+    Buffer<248> configured; // 255 bytes less "Bearer "
     Text trim(Text t) {
         auto space = [](char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n'; };
         while (t.size && space(*t.data)) {
@@ -55,6 +56,16 @@ template <unsigned MaxTools> class MCPServerService {
         return !diff;
     }
 
+    void describe(MCPTool tool) {
+        output.append(R"({"name":)");
+        output.quote(tool.name);
+        output.append(R"(,"description":)");
+        output.quote(tool.description);
+        output.append(R"(,"inputSchema":)");
+        output.append(tool.inputSchema);
+        output.byte('}');
+    }
+
   public:
     void configureToken(Text token = {}) {
         token = trim(token);
@@ -76,14 +87,23 @@ template <unsigned MaxTools> class MCPServerService {
             tool.inputSchema.data[0] != '{' ||
             !WebJson::parse(tool.inputSchema.data, tool.inputSchema.size).data())
             return false;
-        for (unsigned i = 0; i < count_; ++i)
-            if (equal(tools_[i].view().name, tool.name)) {
-                tools_[i].assign(tool);
-                return true;
-            }
-        if (count_ == MaxTools)
+        unsigned slot = 0;
+        while (slot < count_ && !equal(tools_[slot].view().name, tool.name))
+            ++slot;
+        if (slot == MaxTools)
             return false;
-        tools_[count_++].assign(tool);
+        // Check the escaped list in the existing output buffer before committing a replacement.
+        output.clear();
+        for (unsigned i = 0; i < count_; ++i)
+            if (i != slot)
+                describe(tools_[i].view());
+        describe(tool);
+        // Reserve 128 bytes for the request ID and 64 for the JSON-RPC envelope.
+        if (!output.good() || output.text().size + 192 + count_ > responseBytes)
+            return false;
+        tools_[slot].assign(tool);
+        if (slot == count_)
+            ++count_;
         return true;
     }
     bool removeTool(Text name) {
@@ -102,10 +122,6 @@ template <unsigned MaxTools> class MCPServerService {
     }
     static Response health(StackchanContext&, const Request&) {
         return Response::object(R"({"status":"ok"})");
-    }
-    static Response parseError() {
-        return Response::object(
-            R"({"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"Parse error"}})");
     }
     Response rpc(StackchanContext& ctx, const Request& req) {
         if (!authorized(req.authorization))
@@ -140,14 +156,7 @@ template <unsigned MaxTools> class MCPServerService {
             for (unsigned i = 0; i < count_; ++i) {
                 if (i)
                     output.byte(',');
-                const auto tool = tools_[i].view();
-                output.append(R"({"name":)");
-                output.quote(tool.name);
-                output.append(R"(,"description":)");
-                output.quote(tool.description);
-                output.append(R"(,"inputSchema":)");
-                output.append(tool.inputSchema);
-                output.byte('}');
+                describe(tools_[i].view());
             }
             output.append("]}}");
         } else if (equal(method.text(), "tools/call")) {
@@ -155,12 +164,12 @@ template <unsigned MaxTools> class MCPServerService {
             auto args = params.field("arguments");
             message.clear();
             if (!method.decode(params.field("name")))
-                return parseError();
+                return error("-32602", "Invalid tool name");
             unsigned i = 0;
             while (i < count_ && !equal(tools_[i].view().name, method.text()))
                 ++i;
             if (i == count_)
-                return parseError();
+                return error("-32602", "Invalid tool name");
             tools_[i].handler(ctx, args, message);
             if (!message.good())
                 return Response::object("{}", 500);

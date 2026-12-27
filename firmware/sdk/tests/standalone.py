@@ -23,7 +23,10 @@ def main():
             help_text = subprocess.check_output([sys.executable, cli, "--help"], text=True)
             assert unavailable not in help_text
         sample = work / "packages/examples/hello_balloon/mod.cpp"
-        compare_builds(work, (tool, local), sample)
+        for source in sorted((FIRMWARE / "packages/examples").glob("*/mod.cpp")):
+            entry = work / source.relative_to(FIRMWARE)
+            options = [] if entry == sample else ["--std", "c++20"]
+            compare_builds(work, (tool, local), entry, *options)
         sys.path.insert(0, str(local.parent))
         import firmware
         import mod

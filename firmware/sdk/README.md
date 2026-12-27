@@ -23,3 +23,31 @@ Moddable 版からの直接更新は対象外です。パーティションが�
 ## 会話の終了
 
 CascadedConversation の再生を最後まで流す場合は `readReply` が0を返すまでPCMを読み、`close({CloseOptions::Mode::drain})` を呼びます。読み取り中は `SC_BUSY` が返り、読み取りを継続できます。同期ドライバーは時間制限を保証できないため、`timeoutMs` に0以外を指定すると `SC_INVALID` を返します。
+
+## C++ MODのサンプル
+
+SDKの展開先で、使いたいディレクトリの `mod.cpp` を1つ指定します。リポジトリでは `firmware` が起点です。
+
+```sh
+python3 ports/esp_idf/tools/mod.py build packages/examples/ai_conversation/mod.cpp --std c++20 -o ai.scmod
+```
+
+`hello_balloon` はC++17用の入門例です。以下はModdable版の17種類を基準に整理したC++20用の例です。MODをインストールすると現在のMODが切り替わるので、先に初期MODで接続設定を済ませてください。
+
+| ディレクトリ | 操作・対応範囲 |
+|---|---|
+| ai_conversation | Drawerの「AI 会話」で「押して話す」か「Live WebRTC」を選択。変更は再起動後。前者はボタンAまたは画面ボタンで最長6秒、後者は「OpenAI 会話」で開始。Decisionsで表情や手、道具を表示。外部API利用料が発生し得ます |
+| media_player | ミニアプリからPodcastとWeb Radioを選択。再生にネット接続が必要 |
+| stackchan_minigames | JumpとCatchを登録。UIサンプルとTouch Checkは未移植 |
+| pose_sync | DrawerでStop、Leader、Followerを選択。初期状態はStop。Local Peerで首の角度を100msごとに送信。信頼できる端末だけの環境で使用。挨拶表示は未移植 |
+| dock_bridge | USB Dockとの会話をDrawerまたは頭部の前後スワイプで開始・停止 |
+| avatar-dsl / image_avatar_lite | 顔の定義と画像を使う例 |
+| calibration / setup_rs30x | 首の校正とRS30xの動作確認。後者はボタンAで回転 |
+| dynamixel | タップでID 1・2の位置取得とLED切替。自動運転や動作モード変更は行いません |
+| m5stackchan_smoke | Drawerから首と頭部LEDの動作確認を開始 |
+| mediapipe_ble / mcp | BLEでの追従とMCPサーバーの例。信頼できる環境で使用 |
+| rfid / unit_temperature | 対応する外付けユニットが必要 |
+
+首を使う例は機体の原点・可動範囲を確認してから使ってください。会話のうなずきやメディアの視線操作でも首が動くことがあります。
+
+`dock_rtc` のHub経由のWebRTC接続と `muse_conversation` のペアリング・会話は、このSDKに対応する接続機能がないため未収録です。USBの `dock_bridge` とは接続方式が異なります。

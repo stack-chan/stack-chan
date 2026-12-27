@@ -16,7 +16,7 @@ set(embedded "${CMAKE_CURRENT_BINARY_DIR}/embedded_assets.c")
 add_custom_command(OUTPUT "${embedded}"
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/embed.py" "${embedded}" ${assets}
     DEPENDS ${assets} "${CMAKE_CURRENT_LIST_DIR}/embed.py" VERBATIM)
-add_executable(installed_mod_test "${firmware}/runtime/stackchan_mp3.cpp" "${root}/main/stackchan_dictionary.cpp" "${firmware}/vendor/stackchan-voice/src/aqk2r_compat.c" "${firmware}/vendor/stackchan-voice/src/aq_synth.c" "${embedded}" "${expression}/drawer_model.cpp" "${expression}/localization.cpp" "${expression}/mini_canvas.cpp" "${expression}/expression.cpp" "${expression}/face_design.cpp" harness.cpp lighting.cpp
+add_executable(installed_mod_test "${firmware}/runtime/stackchan_mp3.cpp" "${root}/main/stackchan_dictionary.cpp" "${firmware}/vendor/stackchan-voice/src/aqk2r_compat.c" "${firmware}/vendor/stackchan-voice/src/aq_synth.c" "${embedded}" "${expression}/drawer_model.cpp" "${expression}/localization.cpp" "${expression}/mini_canvas.cpp" "${expression}/expression.cpp" "${expression}/face_design.cpp" harness.cpp lighting.cpp scene_motion.cpp
     "${components}/mod_loader/mod_loader.cpp" "${components}/voice/voice.cpp"
     "${components}/speech/formant_tts.cpp")
 target_compile_definitions(installed_mod_test PRIVATE STACKCHAN_TEST_DICTIONARY="${firmware}/vendor/stackchan-voice/data/stackchan-ja.aqd")
@@ -29,7 +29,7 @@ target_include_directories(installed_mod_test PRIVATE "${root}/.dr_libs" "${firm
     "${firmware}/runtime" "${root}/target"
     "${components}/mod_loader/include" "${components}/mod_host/include" "${components}/voice/include"
     "${components}/speech/include" "${components}/expression/include" "${components}/robot_io/include"
-    "${firmware}/abi/include" "${firmware}/core/include")
+    "${firmware}/abi/include" "${firmware}/core" "${firmware}/core/include")
 target_compile_definitions(m3 PRIVATE d_m3UseDispatchLoop=1 d_m3HasGasMetering=1 d_m3MaxLinearMemoryPages=8 d_m3MaxNativeStack=16384)
 if(MINGW AND CMAKE_C_COMPILER_ID STREQUAL "GNU" AND CMAKE_C_COMPILER_VERSION MATCHES "^16[.]1[.]")
     # MinGW GCC 16.1 crashes in wasm3 op_If_s when exporting the default MOD's
@@ -39,10 +39,9 @@ elseif(CMAKE_C_COMPILER_ID MATCHES "^(GNU|Clang|AppleClang)$")
     target_compile_options(m3 PRIVATE -O2 -foptimize-sibling-calls)
 endif()
 target_sources(installed_mod_test PRIVATE "${firmware}/core/mod/package.cpp"
-    "${firmware}/runtime/mod_slots.cpp" "${firmware}/runtime/installed_mod.cpp"
+    "${firmware}/runtime/mod_slots.cpp" "${firmware}/runtime/installed_mod.cpp" "${firmware}/runtime/audio_channels.cpp" "${firmware}/runtime/installed_scene.cpp" "${firmware}/core/scene/scene.c"
     "${root}/target/mod_partitions.cpp")
 target_include_directories(installed_mod_test PRIVATE "${root}/tests/stubs/esp_idf")
-target_sources(installed_mod_test PRIVATE "${firmware}/core/scene/scene.c")
 target_link_libraries(installed_mod_test PRIVATE jtts m3 ZLIB::ZLIB)
 if(MSVC)
     target_compile_options(installed_mod_test PRIVATE /UNDEBUG)
@@ -51,6 +50,36 @@ else()
 endif()
 
 enable_testing()
+target_sources(installed_mod_test PRIVATE websocket_release.cpp
+    "${root}/target/stackchan_websocket.cpp")
+target_include_directories(installed_mod_test BEFORE PRIVATE ../websocket_connections/ports)
+set(websocket_guest "${CMAKE_CURRENT_BINARY_DIR}/websocket-lifecycle.scmod")
+add_test(NAME package-websocket-lifecycle COMMAND "${Python3_EXECUTABLE}" "${root}/tools/mod.py" build
+    "${CMAKE_CURRENT_LIST_DIR}/websocket_lifecycle_mod.cpp" -o "${websocket_guest}")
+set_tests_properties(package-websocket-lifecycle PROPERTIES FIXTURES_SETUP websocket_lifecycle)
+add_test(NAME installed-websocket-lifecycle COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/run.py"
+    "$<TARGET_FILE:installed_mod_test>" --websocket-lifecycle "${websocket_guest}")
+set_tests_properties(installed-websocket-lifecycle PROPERTIES FIXTURES_REQUIRED websocket_lifecycle)
+add_subdirectory(../websocket_connections websocket_connections)
+add_test(NAME package-scene-pose COMMAND "${Python3_EXECUTABLE}" "${root}/tools/mod.py" build
+    "${firmware}/packages/examples/scene_pose/mod.cpp" -o "${CMAKE_CURRENT_BINARY_DIR}/scene-pose.scmod")
+set_tests_properties(package-scene-pose PROPERTIES FIXTURES_SETUP scene_pose_package)
+add_test(NAME installed-scene-pose COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/run.py"
+    "$<TARGET_FILE:installed_mod_test>" --scene-pose "${CMAKE_CURRENT_BINARY_DIR}/scene-pose.scmod")
+set_tests_properties(installed-scene-pose PROPERTIES FIXTURES_REQUIRED scene_pose_package)
+add_test(NAME package-scene-tap COMMAND "${Python3_EXECUTABLE}" "${root}/tools/mod.py" build --std c++20
+    "${firmware}/packages/probes/scene_tap/mod.cpp" -o "${CMAKE_CURRENT_BINARY_DIR}/scene-tap.scmod")
+set_tests_properties(package-scene-tap PROPERTIES FIXTURES_SETUP scene_tap_package)
+add_test(NAME installed-scene-tap COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/run.py"
+    "$<TARGET_FILE:installed_mod_test>" --scene-tap "${CMAKE_CURRENT_BINARY_DIR}/scene-tap.scmod")
+set_tests_properties(installed-scene-tap PROPERTIES FIXTURES_REQUIRED scene_tap_package)
+add_test(NAME package-scene-events COMMAND "${Python3_EXECUTABLE}" "${root}/tools/mod.py" build --std c++20
+    "${CMAKE_CURRENT_LIST_DIR}/scene_mod.cpp" -o "${CMAKE_CURRENT_BINARY_DIR}/scene-events.scmod")
+set_tests_properties(package-scene-events PROPERTIES FIXTURES_SETUP scene_events_package)
+add_test(NAME installed-scene-events COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/run.py"
+    "$<TARGET_FILE:installed_mod_test>" --scene-events "${CMAKE_CURRENT_BINARY_DIR}/scene-events.scmod")
+set_tests_properties(installed-scene-events PROPERTIES FIXTURES_REQUIRED scene_events_package)
+
 set(STACKCHAN_WEBRTC_SOLUTION "${root}/.webrtc" CACHE PATH "ESP WebRTC solution used by the device")
 set(STACKCHAN_LIVE_CJSON "$ENV{IDF_PATH}/components/json/cJSON" CACHE PATH "cJSON source used for the native signaling test")
 if(EXISTS "${STACKCHAN_WEBRTC_SOLUTION}/components/esp_peer/include/esp_peer.h" AND EXISTS "${STACKCHAN_LIVE_CJSON}/cJSON.c")
@@ -118,7 +147,15 @@ add_executable(beacon_lifecycle "${root}/tests/beacon_lifecycle.cpp")
 add_executable(beacon_guests "${root}/tests/beacon_guests.cpp" "${components}/mod_loader/mod_loader.cpp")
 target_include_directories(beacon_guests PRIVATE "${components}/mod_loader/include" "${root}/.wasm3/source")
 target_link_libraries(beacon_guests PRIVATE m3)
-foreach(target beacon_packet beacon_lifecycle beacon_guests)
+add_executable(beacon_speech "${root}/tests/beacon_speech.cpp" "${components}/mod_loader/mod_loader.cpp"
+    "${components}/speech/formant_tts.cpp" "${components}/voice/voice.cpp")
+target_include_directories(beacon_speech PRIVATE "${components}/mod_loader/include"
+    "${components}/speech/include" "${components}/voice/include" "${root}/.wasm3/source" "${firmware}/abi/include" "${firmware}/core/include")
+target_link_libraries(beacon_speech PRIVATE m3 jtts)
+target_compile_features(beacon_speech PRIVATE cxx_std_20)
+add_test(NAME beacon-speech COMMAND beacon_speech "${CMAKE_CURRENT_BINARY_DIR}/beacon_scanner.scmod")
+set_tests_properties(beacon-speech PROPERTIES FIXTURES_REQUIRED beacon_scanner)
+foreach(target beacon_packet beacon_lifecycle beacon_guests beacon_speech)
     target_include_directories(${target} PRIVATE "${firmware}/abi/include")
     target_compile_features(${target} PRIVATE cxx_std_17)
     if(MSVC)
@@ -244,6 +281,13 @@ if(HTTP_SERVICE_NODE)
 endif()
 
 
+add_test(NAME package-audio-channels COMMAND "${Python3_EXECUTABLE}" "${root}/tools/mod.py" build
+    "${CMAKE_CURRENT_LIST_DIR}/audio_channels_mod.cpp" -o "${CMAKE_CURRENT_BINARY_DIR}/audio-channels.scmod")
+set_tests_properties(package-audio-channels PROPERTIES FIXTURES_SETUP audio_channels_package)
+add_test(NAME installed-mod-audio-channels COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/run.py"
+    $<TARGET_FILE:installed_mod_test> --audio-channels "${CMAKE_CURRENT_BINARY_DIR}/audio-channels.scmod")
+set_tests_properties(installed-mod-audio-channels PROPERTIES FIXTURES_REQUIRED audio_channels_package)
+
 add_test(NAME installed-mod-boot-slots COMMAND "${Python3_EXECUTABLE}"
     "${CMAKE_CURRENT_LIST_DIR}/boot_slots.py" "$<TARGET_FILE:installed_mod_test>")
 
@@ -286,6 +330,9 @@ target_sources(installed_mod_test PRIVATE launcher_render.cpp timeline_render.cp
 add_test(NAME timeline-mod COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/widget_sessions.py" "$<TARGET_FILE:installed_mod_test>" --timeline)
 add_test(NAME animation-timeline COMMAND installed_mod_test --timeline-render)
 add_test(NAME widget-projection COMMAND installed_mod_test --widget-render)
+add_test(NAME startup-first-frame COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/run.py"
+    "$<TARGET_FILE:installed_mod_test>" --startup-frame "${default_package}")
+set_tests_properties(startup-first-frame PROPERTIES FIXTURES_REQUIRED default_package)
 add_test(NAME settings-pixels COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/settings_pixels.py"
     "$<TARGET_FILE:default_behavior_test>" "$<TARGET_FILE:installed_mod_test>" "${default_package}")
 set_tests_properties(settings-pixels PROPERTIES FIXTURES_REQUIRED default_package)
@@ -399,6 +446,15 @@ function(servo_example target package)
 endfunction()
 servo_example(rs30x setup_rs30x)
 servo_example(dynamixel dynamixel)
+target_sources(installed_mod_test PRIVATE dynamixel_release.cpp
+    "${components}/robot_io/servo_drivers.cpp" "${components}/robot_io/servo_packets.cpp"
+    "${firmware}/core/motion/neck_trajectory.cpp")
+target_compile_definitions(installed_mod_test PRIVATE DYNAMIXEL_ORACLE="${firmware}/packages/examples/dynamixel/original_uart.txt")
+foreach(mode release partial)
+    add_test(NAME dynamixel-installed-${mode} COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/run.py"
+        $<TARGET_FILE:installed_mod_test> --dynamixel-${mode} "${CMAKE_CURRENT_BINARY_DIR}/dynamixel.scmod")
+    set_tests_properties(dynamixel-installed-${mode} PROPERTIES FIXTURES_REQUIRED dynamixel_package)
+endforeach()
 add_test(NAME package-dynamixel-baud COMMAND "${Python3_EXECUTABLE}" "${root}/tools/mod.py" build
     "${firmware}/packages/examples/dynamixel/tests/change_baud.cpp" -o "${CMAKE_CURRENT_BINARY_DIR}/test-dynamixel-baud.scmod")
 set_tests_properties(package-dynamixel-baud PROPERTIES FIXTURES_SETUP dxl_baud_package)
@@ -561,6 +617,8 @@ target_compile_options(lcd_transfer PRIVATE "$<IF:$<CXX_COMPILER_ID:MSVC>,/UNDEB
 add_test(NAME lcd-transfer COMMAND lcd_transfer)
 set_tests_properties(lcd-transfer PROPERTIES TIMEOUT 15)
 
+
+target_link_libraries(installed_mod_test PRIVATE Threads::Threads)
 file(GLOB verify_component_dirs LIST_DIRECTORIES true "${components}/*")
 set(verify_component_includes)
 foreach(dir IN LISTS verify_component_dirs)
@@ -644,3 +702,25 @@ add_verify_test(voice
     SOURCES "${components}/voice/voice.cpp" "${components}/voice/tests/voice.cpp")
 
 add_test(NAME layout-invariants COMMAND "${Python3_EXECUTABLE}" "${root}/tools/check_layout.py")
+
+set(ai_client "${firmware}/packages/examples/stackchan_ai_client")
+set(ai_client_package "${CMAKE_CURRENT_BINARY_DIR}/stackchan-ai-client.scmod")
+add_executable(registration_qr_test "${ai_client}/tests/registration_qr.cpp" "${components}/mod_loader/mod_loader.cpp")
+target_compile_features(registration_qr_test PRIVATE cxx_std_20)
+target_include_directories(registration_qr_test PRIVATE "${components}/mod_loader/include" "${firmware}/abi/include" "${firmware}/sdk/core/include" "${root}/.wasm3/source")
+target_link_libraries(registration_qr_test PRIVATE m3)
+add_test(NAME package-stackchan-ai-client COMMAND "${Python3_EXECUTABLE}" "${root}/tools/mod.py" build
+    "${ai_client}/mod.cpp" "${ai_client}/transport.cpp" -o "${ai_client_package}")
+set_tests_properties(package-stackchan-ai-client PROPERTIES FIXTURES_SETUP ai_client_guest)
+add_test(NAME registration-qr COMMAND registration_qr_test "${ai_client_package}")
+set_tests_properties(registration-qr PROPERTIES FIXTURES_REQUIRED ai_client_guest)
+
+if(UNIX AND HTTP_SERVICE_NODE)
+    add_executable(ai_client_wasm3 "${ai_client}/tests/wasm3_bridge.cpp" "${components}/mod_loader/mod_loader.cpp")
+    target_compile_features(ai_client_wasm3 PRIVATE cxx_std_20)
+    target_include_directories(ai_client_wasm3 PRIVATE "${firmware}/runtime" "${firmware}/core/include" "${components}/mod_loader/include" "${firmware}/abi/include" "${firmware}/sdk/core/include" "${root}/.wasm3/source")
+    target_link_libraries(ai_client_wasm3 PRIVATE m3)
+    add_test(NAME ai-client-wasm3 COMMAND "${Python3_EXECUTABLE}" "${ai_client}/tests/wasm3_bridge.py"
+        $<TARGET_FILE:ai_client_wasm3> "${HTTP_SERVICE_NODE}" "${ai_client_package}")
+    set_tests_properties(ai-client-wasm3 PROPERTIES FIXTURES_REQUIRED ai_client_guest TIMEOUT 90)
+endif()

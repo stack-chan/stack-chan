@@ -7,6 +7,7 @@ namespace stackchan {
 struct VisualTrack {
     sc_animation animation{};
     int64_t start{};
+    bool loop{};
     static int64_t now() {
         using namespace std::chrono;
         return duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
@@ -35,9 +36,12 @@ struct VisualTrack {
     }
     bool sample(int64_t at, sc_visual_key& out) const {
         const auto& a = animation;
-        if (at < start || at - start >= a.plan.duration_ms || !a.count)
+        if (at < start || !a.plan.duration_ms || !a.count)
             return false;
-        auto t = uint32_t(at - start);
+        const auto elapsed = at - start;
+        if (!loop && elapsed >= a.plan.duration_ms)
+            return false;
+        const auto t = uint32_t(elapsed % a.plan.duration_ms);
         unsigned i = 0;
         while (i + 1 < a.count && a.keys[i + 1].ms <= t)
             ++i;

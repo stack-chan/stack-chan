@@ -1,4 +1,4 @@
-"""Rebuild a cascade MOD outside the checkout using only the exported SDK and sample sources."""
+"""Rebuild C++17 and C++20 MODs outside the checkout using only the exported SDK."""
 
 import subprocess
 import sys
@@ -30,12 +30,32 @@ def main():
             " : stackchan::Status::err(SC_BUSY);\n}\n"
             "constexpr stackchan::Mod mod{launch};\nSTACKCHAN_MOD(mod)\n"
         )
-        outputs = []
-        for builder in (tool, local):
-            target = work / "guest.scmod"
-            subprocess.run([sys.executable, builder, "build", source, "-o", target], check=True)
-            outputs.append(target.read_bytes())
-        assert outputs[0] == outputs[1]
+        compare_builds(work, (tool, local), source)
+        scene = work / "scene.cpp"
+        scene.write_text(
+            '#include "stackchan/scene.hpp"\n'
+            "using namespace stackchan;\n"
+            "Status launch() {\n"
+            "    SceneBuilder<SC_RES_HANDS> scene({500});\n"
+            '    return scene.addHand(0, "open").andThen([&] { return scene.build(); })\n'
+            "        .andThen([](const SceneDesc& desc) {\n"
+            "            return desc.native().event_count == 1 ? Status::ok({}) : Status::err(SC_IO);\n"
+            "        });\n"
+            "}\n"
+            "constexpr Mod mod{launch};\nSTACKCHAN_MOD(mod)\n"
+        )
+        compare_builds(work, (tool, local), scene, "--std", "c++20")
+
+
+def compare_builds(work, builders, source, *options):
+    outputs = []
+    for builder in builders:
+        target = work / "guest.scmod"
+        subprocess.run(
+            [sys.executable, builder, "build", source, *options, "-o", target], check=True
+        )
+        outputs.append(target.read_bytes())
+    assert outputs[0] == outputs[1]
 
 
 if __name__ == "__main__":

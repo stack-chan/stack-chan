@@ -66,6 +66,10 @@ extern "C" {
 int esp_peer_open(esp_peer_cfg_t* c, const esp_peer_ops_t*, esp_peer_handle_t* h) {
     assert(c->audio_info.codec == ESP_PEER_AUDIO_CODEC_OPUS && c->audio_dir == ESP_PEER_MEDIA_DIR_SEND_RECV &&
            c->manual_ch_create);
+    assert(c->extra_cfg && c->extra_size == sizeof(esp_peer_default_cfg_t));
+    const auto& defaults = *static_cast<const esp_peer_default_cfg_t*>(c->extra_cfg);
+    // Zero selects the SDK's 100 ms wait. Capture needs a turn every 60 ms, including encode time.
+    assert(defaults.agent_recv_timeout > 0 && defaults.agent_recv_timeout <= 30);
     cfg = *c;
     *h = &cfg;
     round_ = 0;

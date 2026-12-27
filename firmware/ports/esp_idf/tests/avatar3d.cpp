@@ -12,7 +12,35 @@
 using namespace stackchan;
 using namespace stackchan::expression;
 
+static void copyArea(uint16_t* target, const Surface& band, BandUpdate::Area area) {
+    for (int y = area.y; y < area.y + area.h; ++y) {
+        const int offset = y * band.stride + area.x;
+        std::copy_n(band.pixels + offset, area.w, target + offset);
+    }
+}
+
+static void splitDrawerTransfer() {
+    // Only the left half belongs to this transfer. The other half already holds the menu.
+    uint16_t pixels[] = {1, 2, 9, 9, 3, 4, 9, 9};
+    uint16_t screen[] = {0, 0, 7, 7, 0, 0, 7, 7};
+    BandUpdate update;
+    Surface band{pixels, 2, 2, 4};
+    copyArea(screen, band, update.changed(band, 0, false));
+    assert(screen[0] == 1 && screen[2] == 7 && screen[5] == 4 && screen[7] == 7);
+    std::fill_n(pixels, 8, 0);
+    copyArea(screen, band, update.changed(band, 0, false));
+    assert(screen[0] == 0 && screen[5] == 0 && screen[7] == 7);
+    assert(!update.changed(band, 0, false).w);
+    assert(update.changed(band, 0, true).w == 2);
+    band.width = 4;
+    copyArea(screen, band, update.changed(band, 0, false));
+    assert(std::equal(pixels, pixels + 8, screen));
+    band.width = 2;
+    assert(update.changed(band, 0, false).w == 2);
+}
+
 int main(int argc, char** argv) {
+    splitDrawerTransfer();
     avatar3d::Renderer renderer;
     DrawerModel drawer;
     drawer.enableAvatar3d();
@@ -117,20 +145,18 @@ int main(int argc, char** argv) {
     FILE* movie = moviePath ? fopen(moviePath, "wb") : nullptr;
     assert(argc == 1 || movie);
     BandUpdate updates[8]{};
-    auto lcd = pixels, packed = pixels;
+    auto lcd = pixels;
     long sent = 0, baseline = 0;
     for (int tick = 0; tick < (ui::Reset - ui::Frown) * 60; tick++) {
         input.now = 800 + tick * 40;
         render();
-        packed = pixels;
         for (int row = 0; row < 240; row += 30) {
-            auto* src = packed.data() + 320 * row;
-            const auto area = updates[row / 30].pack(src, 320, 30, 0, false);
+            const Surface band{pixels.data() + 320 * row, 320, 30, 320};
+            const auto area = updates[row / 30].changed(band, 0, false);
             sent += area.w * area.h;
             if (area.w)
                 baseline += 320 * 30;
-            for (int y = 0; y < area.h; ++y)
-                std::copy_n(src + area.w * y, area.w, lcd.data() + 320 * (row + area.y + y) + area.x);
+            copyArea(lcd.data() + row * 320, band, area);
         }
         assert(lcd == pixels);
         if (tick % 60 == 30) {
@@ -202,6 +228,13 @@ int main(int argc, char** argv) {
     assert(clean.prepare(input, {}));
     clean.draw({reference.data(), 320, 240, 320});
     assert(pixels == reference);
+    auto compareFresh = [&] {
+        avatar3d::Renderer fresh;
+        assert(fresh.prepare(input, {}));
+        std::vector<uint16_t> expected(pixels.size());
+        fresh.draw({expected.data(), 320, 240, 320});
+        assert(pixels == expected);
+    };
     int expectedProp = ui::Mic;
     for (auto key : {"sing", "read-book", "play-guitar", "drink-mug", "play-bongos", "scratch-record",
                      "type-keyboard", "pilot-joysticks", "turn-wheel", "take-photo", "whisk-bowl",
@@ -210,18 +243,21 @@ int main(int argc, char** argv) {
         assert(input.reaction == expectedProp);
         ++expectedProp;
         render();
+        compareFresh();
     }
     input.reaction = -1;
     for (auto key : {"heart", "angry", "tear", "sweat", "sleepy"}) {
         input.effect = avatar3d::effectScene(key);
         assert(input.effect >= 0);
         render();
+        compareFresh();
     }
     input.effect = -1;
     for (int i = 0; i < 5; i++) {
         input.tracked.left = expression::HandState{expression::HandShape(i), {0, 0}, .2f};
         input.tracked.right = expression::HandState{expression::HandShape(i), {319, 239}, -.3f};
         render();
+        compareFresh();
         assert(pixels != reference);
     }
     // The previous tiles were clipped at opposite corners. Reuse them over
@@ -232,11 +268,7 @@ int main(int argc, char** argv) {
         auto saved = input.left;
         input.left = opening;
         render();
-        avatar3d::Renderer fresh;
-        assert(fresh.prepare(input, {}));
-        std::vector<uint16_t> expected(pixels.size());
-        fresh.draw({expected.data(), 320, 240, 320});
-        assert(pixels == expected);
+        compareFresh();
         input.left = saved;
     }
     input.tracked = {};

@@ -85,6 +85,9 @@ struct Renderer::Frame {
                    last.mix == h.mix;
         }
     } handLayers[2];
+    // Object coordinates start 40 pixels inside the 320-pixel surface.
+    scene::InkRow overlay[240];
+    bool hasOverlay = false;
     bool previousMono = false;
 
     Frame() {
@@ -164,18 +167,27 @@ struct Renderer::Frame {
                 layers = allocate<Layers>();
             if (!layers)
                 return false;
-        } else if (revisionChanged)
-            release(layers);
-        if (rotated) {
             layers->graphics.init(320, 240, layers->arena, sizeof(layers->arena));
             canvas.renderer = &layers->graphics;
-        } else
+        } else {
+            if (revisionChanged)
+                release(layers);
             canvas.renderer = nullptr;
+        }
         // Clear only the previous and current face bounds on the monochrome path.
         // A full draw initializes the 320x240 bounds and clears any prior palette.
         const bool mono = in.palette.primary == 0xffff && in.palette.secondary == 0;
+        if (hasOverlay) {
+            for (int y = 0; y < 240; ++y) {
+                auto& row = overlay[y];
+                if (mono && row.left < row.right)
+                    std::fill_n(facePixels + y * 320 + (40 + row.left), row.right - row.left, 0);
+                row = {};
+            }
+        }
+        hasOverlay = mono && square;
         canvas.draw(pose, previousMono && mono);
-        previousMono = mono && state.gesture < ui::Angry && in.effect < 0;
+        previousMono = mono;
         if (rotated) {
             const auto stats = layers->graphics.getStats();
             if (stats.triDropped || stats.spanDropped) {
@@ -183,28 +195,26 @@ struct Renderer::Frame {
                 canvas.draw(pose);
             }
         }
-        if (in.palette.primary != 0xffff || in.palette.secondary != 0)
+        if (!mono)
             for (auto& pixel : facePixels)
                 pixel = pixel ? in.palette.primary : in.palette.secondary;
         if (!square)
             return true;
         // Rasterize the rig directly into the middle 240 columns of the face.
-        auto pixels = facePixels + 40;
+        auto* ink = mono ? overlay : nullptr;
         for (auto& eye : canvas.eyeAnchor) {
             eye.x = (eye.x - 40) * 2;
             eye.y *= 2;
         }
-        canvas.pixels = pixels;
-        scene::paint(canvas, state, in.palette.secondary, 240, 320);
+        scene::paint(canvas, state, in.palette.secondary, ink);
         if (in.effect >= 0 && in.effect != state.gesture) {
             ui::MenuState fx{};
             fx.gesture = ui::Gesture(in.effect);
             fx.gestureStart = in.effectStart;
             fx.lastFrame = in.now;
             fx.wideFace = true;
-            scene::paint(canvas, fx, in.palette.secondary, 240, 320);
+            scene::paint(canvas, fx, in.palette.secondary, ink);
         }
-        canvas.pixels = facePixels;
         hands.update(state, in.now);
         for (int side : {1 - hands.front, hands.front}) {
             auto h = hands.current[side];
@@ -246,10 +256,10 @@ struct Renderer::Frame {
             const int first = std::max(0, -top), last = std::min(tile.size, 240 - top);
             if (first >= last)
                 continue;
-            canvas.previous =
-                canvas.previous.united({40 + left + begin, top + first, 40 + left + end, top + last});
             const bool behindBook = state.gesture == ui::Book && !side;
             for (int j = first; j < last; ++j) {
+                if (ink)
+                    ink[top + j].include(left + begin, left + end);
                 auto* dst = facePixels + (top + j) * 320 + (40 + left + begin);
                 auto* src = tile.color + j * tile.size;
                 for (int x = begin; x < end; ++x) {
@@ -292,11 +302,19 @@ bool Renderer::prepare(const Input& in, Touch touch) {
 }
 
 void Renderer::draw(expression::Surface band) const {
-    for (int y = 0; y < band.height; y++) {
-        int row = band.originY + y;
-        auto dst = band.pixels + y * band.stride;
-        auto src = frame->facePixels + row * 320;
-        std::copy_n(src + band.originX, band.width, dst);
+    const auto bounds = frame->canvas.previous;
+    for (int y = 0; y < band.height; ++y) {
+        auto* dst = band.pixels + y * band.stride;
+        if (frame->previousMono)
+            std::fill_n(dst, band.width, 0);
+        const int row = band.originY + y;
+        auto ink = frame->overlay[row];
+        if (row >= bounds.y && row < bounds.b)
+            ink.include(bounds.x - 40, bounds.r - 40);
+        const int left = std::max(band.originX, 40 + ink.left);
+        const int right = std::min(band.originX + band.width, 40 + ink.right);
+        if (left < right)
+            std::copy_n(frame->facePixels + row * 320 + left, right - left, dst + (left - band.originX));
     }
 }
 } // namespace stackchan::avatar3d

@@ -1012,9 +1012,21 @@ void DrawerModel::reset() {
     clockStarted_ = false;
     returnToFace();
 }
-void DrawerModel::snapshot(DrawerSnapshot& out) const {
+bool DrawerSnapshot::sameDrawerContent(const DrawerSnapshot& other) const {
+    return drawerPage == other.drawerPage && count == other.count && scroll == other.scroll &&
+           pressed == other.pressed && avatarEnabled == other.avatarEnabled &&
+           avatarScene == other.avatarScene && items == other.items &&
+           std::memcmp(buttons.data(), other.buttons.data(), count * sizeof(sc_drawer_button)) == 0;
+}
+DrawerUpdate DrawerModel::snapshot(DrawerSnapshot& shown) const {
     std::lock_guard guard(lock_);
-    out = state_;
+    auto update = DrawerUpdate::full;
+    if (touching_ && downTarget_ == Target::drawer && downX_ >= drawerOpenX && shown.opened &&
+        state_.opened && shown.drawerEdge == drawerOpenX && state_.drawerEdge == drawerOpenX &&
+        shown.screen == ScreenKind::face && state_.screen == ScreenKind::face)
+        update = shown.sameDrawerContent(state_) ? DrawerUpdate::faceOnly : DrawerUpdate::panelFirst;
+    shown = state_;
+    return update;
 }
 DrawerSnapshot DrawerModel::snapshot() const {
     std::lock_guard guard(lock_);
@@ -1089,9 +1101,10 @@ void DrawerModel::moved(int x,int y) {
         state_.pressedBarButton = FaceBarButton::none;
         state_.pressed = state_.listPressed = -1;
     }
-    if (std::abs(y-downY_) < 8) return;
-    if (downTarget_ == Target::drawer && state_.opened && downX_ >= state_.drawerEdge)
+    if (downTarget_ == Target::drawer && state_.opened && downX_ >= state_.drawerEdge && dragged_)
         state_.scroll = std::clamp(scrollStart_ + downY_ - y, 0, maxDrawerScroll(state_));
+    if (std::abs(y - downY_) < 8)
+        return;
     if (downTarget_ == Target::launcher && downY_ >= 52 && downY_ < height - 8 &&
         std::abs(y - downY_) > tolerance && state_.screen == ScreenKind::launcher)
         state_.listScroll = std::clamp(scrollStart_+downY_-y,0,std::max(0,int(state_.appCount)*rowHeight-180));

@@ -49,5 +49,6 @@ class FormantTTS final : public voice::TTS {
 public:
     voice::Outcome<std::unique_ptr<voice::Synthesis>> open(voice::SynthesisOptions options = {}) override;
 };
+voice::Status render(voice::Speaker speaker, std::string_view kana, const std::function<bool()>& aborted);
 voice::Status say(voice::Speaker speaker, std::string_view kana);
 }

@@ -9,7 +9,7 @@ const text=x=>decode.decode(x);
 for(const physical of [false,true]) {
     let guest, now=100, pending, terminal, audio=false, motion=false, registered=false, menu=false;
     let emotion=0, button, output=0, transcripts=0, answers=0, speech=0, inputOn=false, reports=[];
-    let frame=false, observed=0;
+    let frame=false, observed=0, widgets=0;
     const emotions=[], menus=[], leases=[];
     const transcript=[];
     const words=(...values)=>{
@@ -43,8 +43,13 @@ for(const physical of [false,true]) {
         else if(op===125 && button) { d.setUint32(0,button.imu?4:1,true); d.setUint32(4,button.imu?1:0,true); d.setUint32(20,Number(Boolean(button.pressed)),true); button=undefined; }
         else if(op===470) { assert.ok(!physical); d.setUint32(0,1,true); registered=true; }
         else if(op===471) { assert.ok(registered); registered=false; }
-        else if(op===150) d.setUint16(0,1,true);
-        else if(op===28) {
+        else if(op===150) { d.setUint16(0,1,true); widgets=0; }
+        else if(op===370) {
+            assert.equal(d.getUint32(0,true),1);
+            assert.equal(d.getUint16(4,true),0);
+            assert.ok(d.getUint16(6,true)<=widgets && widgets<16);
+            d.setUint16(4,++widgets,true);
+        } else if(op===28) {
             const names=text(b);
             if(names.includes('ai-end-conversation')) menu=true;
             menus.push(names);

@@ -20,6 +20,12 @@ void second(void* p) {
     ctx.scope.own(nested, &ctx.ui);
 }
 
+struct EffectLease {
+    UI* ui;
+    Text key;
+    Status close() const { return ui->addEffect(key); }
+};
+
 Status run(StackchanContext& ctx) {
     Scope scope;
     Context cleanup{scope, ctx.ui};
@@ -46,7 +52,20 @@ Status run(StackchanContext& ctx) {
     limited.own(first,&ctx.ui);
     auto overflow = limited.acquire([&]{ return Acquired::ok(&ctx.ui); },nested,mapError);
     limited.close();
-    return overflow.isErr() && overflow.error() == DomainError::full ? Status::ok({}) : Status::err(SC_IO);
+    if (!overflow.isErr() || overflow.error() != DomainError::full)
+        return Status::err(SC_IO);
+
+    Scope typed;
+    EffectLease firstValue{}, secondValue{};
+    auto acquired = withResourceScope(typed, [&](Scope& active) {
+        return active.acquire(firstValue, [&] { return Result<EffectLease>::ok({&ctx.ui, "value first"}); })
+            .andThen([&] {
+                return active.acquire(secondValue,
+                                      [&] { return Result<EffectLease>::ok({&ctx.ui, "value second"}); });
+            })
+            .andThen([] { return Status::err(SC_IO); });
+    });
+    return acquired.error() == SC_IO ? Status::ok({}) : Status::err(SC_IO);
 }
 constexpr Mod mod{nullptr,run,nullptr,nullptr};
 }

@@ -13,7 +13,8 @@ uint8_t* bytes(std::string_view data) {
 int Peer::start(const esp_peer_ops_t* driver) {
     if (handle_)
         return ESP_PEER_ERR_WRONG_STATE;
-    defaults_.agent_recv_timeout = 500;
+    // The same worker must encode a 60 ms microphone packet even when the peer sends no audio.
+    defaults_.agent_recv_timeout = 20;
     defaults_.rtp_cfg.audio_recv_jitter.cache_size = 32768;
     defaults_.rtp_cfg.send_pool_size = 32768;
     defaults_.rtp_cfg.send_queue_num = 64;

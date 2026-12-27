@@ -106,25 +106,30 @@ bool CoreS3Stream::open(Mode mode, uint32_t rate, uint8_t attenuation) {
     const bool input = mode != Mode::playback;
     const bool output = mode != Mode::capture;
     // Use whole 120-frame DMA descriptors. Duplex keeps a 30 ms ring in each direction.
+    const auto txFrames = input ? DuplexSession::dmaFrames : playbackDmaFrames;
+    const auto rxFrames = output ? DuplexSession::dmaFrames : CaptureSequence::dmaFrames(rate);
     const auto pins = lhal::v2::i2s::BusConfig{}
                           .setPinMclk(0)
                           .setPinBclk(34)
                           .setPinWs(33)
                           .setPinDout(output ? 13 : -1)
                           .setPinDin(input ? 14 : -1)
-                          .setTxBufferSize((input ? 480 : playbackDmaFrames) * frameBytes)
-                          .setRxBufferSize((output ? 480 : CaptureSequence::dmaFrames(rate)) * frameBytes);
+                          .setTxBufferSize(txFrames * frameBytes)
+                          .setRxBufferSize(rxFrames * frameBytes);
     auto bus = lhal::v2::DefaultHal.I2S.acquire(pins);
     if (!bus.has_value())
         return false;
     bus_ = *bus;
     const auto wait = lhal::v2::bus::WaitFor::ms(timeoutMs);
+    // IDF applies the timeout per DMA descriptor. A 160-frame duplex block
+    // can span three 120-frame descriptors when it begins mid-buffer.
+    const auto ioWait = mode == Mode::duplex ? lhal::v2::bus::WaitFor::ms(timeoutMs / 3) : wait;
     config_.setSampleRateHz(rate)
         .setChannels(2)
         .setBitsPerSample(16)
         .setLockWait(wait)
-        .setWriteTimeout(wait)
-        .setReadTimeout(wait);
+        .setWriteTimeout(ioWait)
+        .setReadTimeout(ioWait);
     // LovyanHAL allocates the wired channels on the first access. Do it here so
     // setup failures release all resources before returning the lease.
     auto startClocks = [&]() {
@@ -179,6 +184,21 @@ Status CoreS3Stream::write(const int16_t* stereo, size_t frames, size_t& accepte
     });
     accepted = done / frameBytes;
     return result;
+}
+
+CoreS3Stream::DuplexSession::DuplexSession(const CoreS3Stream& stream)
+    : io_(stream.bus_, stream.config_),
+      active_(stream.input_ && stream.output_ && io_.beginAccess().has_value()) {
+}
+
+bool CoreS3Stream::DuplexSession::exchange(const Block& output, Block& input) {
+    if (!active_)
+        return false;
+    const auto sent = io_.tx().write(reinterpret_cast<const uint8_t*>(output), sizeof(output));
+    if (!sent.has_value() || *sent != sizeof(output))
+        return false;
+    const auto received = io_.rx().read(reinterpret_cast<uint8_t*>(input), sizeof(input));
+    return received.has_value() && *received == sizeof(input);
 }
 
 bool CoreS3Stream::close() {

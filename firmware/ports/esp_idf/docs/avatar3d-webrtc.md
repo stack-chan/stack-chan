@@ -11,6 +11,8 @@ Upload one mono PCM16 WAV at 16 kHz, at most 10 seconds, before connecting. Veri
 
 With a separate serial terminal, send bench N 0 on a line. Choose 1 for classic, 2 for 3D front, 3 for rotation, 4 for Think, 5 for Guitar, and 0 to restore the normal scene. Release the port before using the Python tool.
 
+Each `duplex-stat` covers 100 blocks of 10 ms. `drops` counts lost input blocks, `gaps` playback refills including silence, and `unmuted_gaps` refills with the amplifier on. `delay10` estimates the response delay in 10 ms units. See [Drawer timing](../tests/hil/drawer_scroll.md) for the separate panel transfer.
+
 ## CoreS3 sample run
 
 One run per scene with the same 3.2 second synthetic question. The baseline uses Wi-Fi without a call. Both versions use 60 ms Opus transmission and a 25 fps target.

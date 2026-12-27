@@ -1,4 +1,5 @@
 #pragma once
+#include "stackchan/expression.hpp"
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
@@ -10,19 +11,36 @@ struct BandUpdate {
     };
     Area prior{};
     int32_t background = -1;
+    int priorWidth = 0, priorHeight = 0;
+
+    static bool blank(const uint16_t* p, uint32_t pair) {
+        uint32_t words[4];
+        std::memcpy(words, p, sizeof(words));
+        return words[0] == pair && words[1] == pair && words[2] == pair && words[3] == pair;
+    }
 
     // Include old ink so moving and disappearing objects erase their previous pixels.
-    Area pack(uint16_t* pixels, int width, int height, uint16_t bg, bool force) {
+    Area changed(const expression::Surface& band, uint16_t bg, bool force) {
+        const int width = band.width, height = band.height;
+        const bool full = force || background != bg || priorWidth != width || priorHeight != height;
+        priorWidth = width;
+        priorHeight = height;
+        background = bg;
+        const auto pair = uint32_t(bg) * 0x10001u;
         int l = width, r = 0, t = height, b = 0;
         for (int y = 0; y < height; ++y) {
-            auto* row = pixels + y * width;
+            const auto* row = band.pixels + y * band.stride;
             int x = 0;
+            while (x + 8 <= width && blank(row + x, pair))
+                x += 8;
             while (x < width && row[x] == bg)
                 ++x;
             if (x == width)
                 continue;
             l = std::min(l, x);
             int end = width;
+            while (end >= x + 8 && blank(row + end - 8, pair))
+                end -= 8;
             while (end > x && row[end - 1] == bg)
                 --end;
             r = std::max(r, end);
@@ -37,14 +55,10 @@ struct BandUpdate {
             b = std::max(b, prior.y + prior.h);
         }
         prior = current;
-        bool full = force || background != bg;
-        background = bg;
         if (!full && (r <= l || b <= t))
             return {};
         if (full || (r - l) * (b - t) > width * height * 9 / 10)
             return {0, 0, width, height};
-        for (int y = t; y < b; ++y)
-            std::memmove(pixels + (y - t) * (r - l), pixels + y * width + l, (r - l) * sizeof(uint16_t));
         return {l, t, r - l, b - t};
     }
 };

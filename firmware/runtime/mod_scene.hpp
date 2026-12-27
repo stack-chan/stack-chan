@@ -1,21 +1,37 @@
 #pragma once
 #include "stackchan/mod_abi.h"
 #include "stackchan/scene_abi.h"
+#include <cstddef>
 #include <cstring>
-#include <memory>
-#include <new>
 
 // Keep the C engine's SC_LIGHT_* enumerators separate from the MOD ABI opcodes.
-namespace stackchan::scene_host {
+namespace scene_core {
 #include "../core/scene/scene.h"
+}
+
+namespace stackchan::scene_host {
+// Polling and host-driven events use one engine. Only the polling client
+// advances the clock of a compatibility plan.
 class ModScene {
-    std::unique_ptr<sc_scene_engine> engine_;
+  protected:
+    scene_core::sc_scene_engine engine_{};
+    bool polling_{};
+
+    void resetPolling() {
+        if (!polling_)
+            return;
+        const auto lastId = engine_.next_scene_id;
+        scene_core::sc_scene_reset(&engine_);
+        engine_.next_scene_id = lastId;
+        polling_ = false;
+    }
 
   public:
-    void reset() { engine_.reset(); }
+    ModScene() { scene_core::sc_scene_init(&engine_); }
     int32_t call(uint32_t op, void* data, uint32_t size, int64_t now) {
+        using namespace scene_core;
         if (op == SC_SCENE_STOP && !size) {
-            reset();
+            resetPolling();
             return SC_OK;
         }
         if (op == SC_SCENE_PLAY && size == sizeof(sc_cue_plan)) {
@@ -35,25 +51,22 @@ class ModScene {
                     return SC_INVALID;
                 desc.events[i] = {cue.offset_ms, 1, int32_t(cue.action)};
             }
-            if (!engine_)
-                engine_.reset(new (std::nothrow) sc_scene_engine);
-            if (!engine_)
-                return SC_LIMIT;
-            sc_scene_init(engine_.get());
-            return sc_scene_start(engine_.get(), &desc, now) ? SC_OK : SC_INVALID;
+            resetPolling();
+            polling_ = scene_core::sc_scene_start(&engine_, &desc, now) != 0;
+            return polling_ ? SC_OK : SC_INVALID;
         }
         if (op == SC_SCENE_POLL && size == sizeof(sc_cue_batch)) {
             sc_cue_batch result{};
             result.next_ms = -1;
-            if (engine_) {
+            if (polling_) {
                 sc_scene_step_out out{};
-                sc_scene_step(engine_.get(), now, &out);
+                sc_scene_step(&engine_, now, &out);
                 result.next_ms = out.next_delay_ms;
                 result.count = out.event_count;
                 for (unsigned i = 0; i < result.count; ++i)
                     result.actions[i] = out.events[i].payload;
                 if (result.next_ms < 0)
-                    reset();
+                    resetPolling();
             }
             std::memcpy(data, &result, sizeof(result));
             return SC_OK;

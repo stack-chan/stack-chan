@@ -2,7 +2,6 @@
 
 import argparse
 import contextlib
-import re
 import time
 
 import serial
@@ -10,7 +9,16 @@ from drawer_screen_cores3 import Console
 from esptool.reset import HardReset
 
 
-def open_console(stack, name):
+def wait_ready(console, role):
+    try:
+        console.wait(r"mod-boot: ready slot=", 45)
+    except TimeoutError as error:
+        raise TimeoutError(
+            f"{console.port.port} {role}: no MOD ready notification in 45s"
+        ) from error
+
+
+def open_console(stack, name, role):
     port = serial.Serial(port=None, baudrate=115200, timeout=0.2)
     port.port = name
     port.dtr = port.rts = False
@@ -18,27 +26,46 @@ def open_console(stack, name):
     stack.callback(port.close)
     HardReset(port, uses_usb=True)()
     console = Console(port)
-    console.wait(r"mod-boot: ready slot=", 45)
+    wait_ready(console, role)
     return console
 
 
-def playback(console):
+def observe(console, action, major, command, check_audio):
+    packet = rf"beacon: {action} major=(?P<major>\d+) minor=(?P<minor>\d+)"
+    pattern = packet
+    if check_audio:
+        pattern += (
+            r"|ui-audio: gain=\d+ volume=\d+ submitted=(?P<samples>\d+) "
+            r"output=(?P<output>\d+) underruns=(?P<underruns>\d+) discarded=(?P<discarded>\d+)"
+            r"|(?:beacon-audio: (?:start|alloc)|i2s_common:|i2s_std:).*"
+        )
     deadline = time.monotonic() + 20
-    pattern = (
-        r"ui-audio: gain=\d+ volume=\d+ submitted=(\d+) output=(\d+) underruns=(\d+) discarded=(\d+)"
-        r"|beacon: received major=\d+ minor=\d+"
-        r"|beacon-audio: (?:start|alloc) [\w= ]+"
-        r"|(?:i2s_common|i2s_std): [\w ():,-]+"
-    )
+    packets = []
+    reports = []
+    settling = False
     while True:
-        event = console.wait(pattern, max(0, deadline - time.monotonic()))
-        if not re.match(r"(?:beacon-audio|i2s_common|i2s_std):", event[0]):
+        try:
+            event = console.wait(pattern, max(0, deadline - time.monotonic()))
+        except TimeoutError:
             break
         print(f"{console.port.port} {event[0]}", flush=True)
-    if event[1] is None:
-        raise AssertionError(f"Unexpected repeated packet before greeting finished: {event[0]}")
-    submitted, output, underruns, discarded = map(int, event.groups())
-    return submitted, output, underruns, discarded
+        if event["major"] is not None:
+            packets.append((int(event["major"]), int(event["minor"])))
+        elif check_audio and event["samples"] is not None:
+            reports.append(
+                tuple(int(event[key]) for key in ("samples", "output", "underruns", "discarded"))
+            )
+        if packets and not check_audio:
+            break
+        if packets and reports and not settling:
+            deadline = time.monotonic() + 2
+            settling = True
+    faults = []
+    if packets != [(major, command)]:
+        faults.append(f"{console.port.port} {action}: expected {(major, command)}, saw {packets}")
+    if check_audio and (len(reports) != 1 or not all(reports[0][:2]) or any(reports[0][2:])):
+        faults.append(f"{console.port.port} mixer major={major} minor={command}: {reports}")
+    return faults
 
 
 def pair(sender, receiver, *, check_audio=False):
@@ -46,15 +73,15 @@ def pair(sender, receiver, *, check_audio=False):
         raise ValueError("Two distinct boards are required")
     faults = []
     with contextlib.ExitStack() as stack:
-        tx = open_console(stack, sender)
-        rx = open_console(stack, receiver)
+        tx = open_console(stack, sender, "advertiser")
+        rx = open_console(stack, receiver, "scanner")
         time.sleep(2)
         for major, command, restart in ((1, 1, False), (2, 2, False), (3, 1, False), (1, 2, True)):
             if restart:
                 HardReset(tx.port, uses_usb=True)()
-                tx.wait(r"mod-boot: ready slot=", 45)
+                wait_ready(tx, "advertiser")
                 HardReset(rx.port, uses_usb=True)()
-                rx.wait(r"mod-boot: ready slot=", 45)
+                wait_ready(rx, "scanner")
                 try:
                     stale = rx.wait(r"beacon: received major=(\d+) minor=(\d+)", 3)
                 except TimeoutError:
@@ -80,29 +107,14 @@ def pair(sender, receiver, *, check_audio=False):
                 if time.monotonic() >= deadline:
                     raise AssertionError(f"Hello/Bye drawer never presented {panel[0]}")
             tx.send(f"tap 280 {22 + 44 * (command - 1)}")
-            if check_audio:
-                tx_audio = playback(tx)
-            tx.wait(rf"beacon: published major={major} minor={command}\b", 20)
-            packet = rx.wait(r"beacon: received major=(\d+) minor=(\d+)", 20)
-            if (int(packet[1]), int(packet[2])) != (major, command):
-                raise AssertionError(f"Unexpected received packet {packet[0]}")
-            if check_audio:
-                rx_audio = playback(rx)
-                print(
-                    f"greeting major={major} minor={command} submitted/output/underruns/discarded "
-                    f"{sender}={tx_audio} {receiver}={rx_audio}",
-                    flush=True,
-                )
-                for port, stats in ((sender, tx_audio), (receiver, rx_audio)):
-                    if not (stats[0] and stats[1]) or stats[2] or stats[3]:
-                        faults.append((port, major, command, stats))
+            faults.extend(observe(tx, "published", major, command, check_audio))
+            faults.extend(observe(rx, "received", major, command, check_audio))
             try:
                 duplicate = rx.wait(r"beacon: received major=(\d+) minor=(\d+)", 2)
             except TimeoutError:
                 pass
             else:
                 raise AssertionError(f"Unexpected repeat {duplicate[0]}")
-            print(f"{sender} -> {receiver} major={major} minor={command}", flush=True)
     return faults
 
 
@@ -113,4 +125,4 @@ if __name__ == "__main__":
     cli.add_argument("--check-audio", action="store_true")
     args = cli.parse_args()
     if faults := pair(args.sender, args.receiver, check_audio=args.check_audio):
-        raise AssertionError(f"Greeting playback faults: {faults}")
+        raise AssertionError(f"Beacon trial faults: {faults}")

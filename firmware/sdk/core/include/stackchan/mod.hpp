@@ -1,5 +1,6 @@
 #pragma once
 
+#include "stackchan/audio_channel_abi.h"
 #include "stackchan/balloon_abi.h"
 #include "stackchan/dnssd_abi.h"
 #include "stackchan/drawer_abi.h"
@@ -35,17 +36,35 @@ template<class T, class E = sc_status> class Result {
     using State = detail::ResultState<E>;
     State state_;
     T value_;
-    constexpr Result(State state, T value) : state_(state), value_(value) {}
-public:
-    static constexpr Result ok(T value) { return {State::success(),value}; }
-    static constexpr Result err(E error) { return {State::failure(error),{}}; }
+    constexpr Result(State state, T value) : state_(state), value_(static_cast<T&&>(value)) {}
+
+  public:
+    using Error = E;
+    static constexpr Result ok(T value) { return {State::success(), static_cast<T&&>(value)}; }
+    static constexpr Result err(E error) { return {State::failure(error), T{}}; }
     constexpr bool isOk() const { return state_.isOk(); }
     constexpr bool isErr() const { return !isOk(); }
     constexpr E error() const { return state_.error; }
-    constexpr T value() const { return value_; }
+    constexpr T value() const& { return value_; }
+    constexpr T value() && { return static_cast<T&&>(value_); }
 
-    template<class Fn> auto andThen(Fn fn) const -> decltype(fn(value_)) {
-        return isOk() ? fn(value_) : decltype(fn(value_))::err(error());
+  private:
+    template <class Fn, class V>
+    static constexpr auto next(Fn& fn, V&& value, int) -> decltype(fn(static_cast<V&&>(value))) {
+        return fn(static_cast<V&&>(value));
+    }
+    template <class Fn, class V> static constexpr auto next(Fn& fn, V&&, long) -> decltype(fn()) {
+        return fn();
+    }
+
+  public:
+    template <class Fn> constexpr auto andThen(Fn fn) const& -> decltype(next(fn, value_, 0)) {
+        using Next = decltype(next(fn, value_, 0));
+        return isOk() ? next(fn, value_, 0) : Next::err(error());
+    }
+    template <class Fn> constexpr auto andThen(Fn fn) && -> decltype(next(fn, static_cast<T&&>(value_), 0)) {
+        using Next = decltype(next(fn, static_cast<T&&>(value_), 0));
+        return isOk() ? next(fn, static_cast<T&&>(value_), 0) : Next::err(error());
     }
     template<class Fn> auto map(Fn fn) const -> Result<decltype(fn(value_)), E> {
         using Next = Result<decltype(fn(value_)), E>;
@@ -107,6 +126,36 @@ template<size_t Capacity> class ModScope {
     Entry entries_[Capacity]{};
     size_t count_ = 0;
     State state_ = State::open;
+
+    sc_status canAcquire(const void* slot) const {
+        if (state_ != State::open)
+            return SC_UNAVAILABLE;
+        for (size_t i = 0; i < count_; ++i)
+            if (entries_[i].resource == slot)
+                return SC_BUSY;
+        return count_ == Capacity ? SC_LIMIT : SC_OK;
+    }
+    template <class T, class Open, class Cleanup, class MapError>
+    auto acquireValue(T& slot, Open open, Cleanup cleanup, MapError mapError)
+        -> Result<Unit, typename decltype(open())::Error> {
+        using Acquired = Result<Unit, typename decltype(open())::Error>;
+        auto available = canAcquire(&slot);
+        if (available != SC_OK)
+            return Acquired::err(mapError(available));
+        auto opened = open();
+        if (opened.isErr())
+            return Acquired::err(opened.error());
+        T resource = static_cast<decltype(opened)&&>(opened).value();
+        available = canAcquire(&slot);
+        if (available != SC_OK) {
+            cleanup(&resource);
+            return Acquired::err(mapError(available));
+        }
+        slot = static_cast<T&&>(resource);
+        entries_[count_++] = {cleanup, &slot};
+        return Acquired::ok({});
+    }
+
 public:
     constexpr ModScope() = default;
     ModScope(const ModScope&) = delete;
@@ -137,6 +186,21 @@ public:
     }
     template<class Open> auto acquire(Open open, void (*cleanup)(void*)) -> decltype(open()) {
         return acquire(open, cleanup, [](sc_status cause) { return cause; });
+    }
+    // The slot must remain at a stable address until its scope is closed.
+    template <class T, class Open, class MapError = sc_status (*)(sc_status)>
+    auto acquire(
+        T& slot, Open open, MapError mapError = +[](sc_status cause) { return cause; })
+        -> decltype(slot.close(), slot = open().value(),
+                    Result<Unit, typename decltype(open())::Error>::ok({})) {
+        return acquireValue(slot, open, +[](void* p) { static_cast<T*>(p)->close(); }, mapError);
+    }
+    template <auto Cleanup, class T, class Open, class MapError = sc_status (*)(sc_status)>
+    auto acquire(
+        T& slot, Open open, MapError mapError = +[](sc_status cause) { return cause; })
+        -> decltype((slot.*Cleanup)(), slot = open().value(),
+                    Result<Unit, typename decltype(open())::Error>::ok({})) {
+        return acquireValue(slot, open, +[](void* p) { (static_cast<T*>(p)->*Cleanup)(); }, mapError);
     }
     void close() {
         if (state_ != State::open) return;
@@ -454,6 +518,77 @@ struct Speaker {
     }
 };
 }
+enum class AudioChannel : uint8_t { media = SC_AUDIO_MEDIA, speech = SC_AUDIO_SPEECH, sfx = SC_AUDIO_SFX };
+enum class SpeechEndReason : uint8_t {
+    completed = SC_AUDIO_COMPLETED,
+    cancelled = SC_AUDIO_CANCELLED,
+    failed = SC_AUDIO_FAILED
+};
+struct SpeechEnded {
+    uint32_t id;
+    SpeechEndReason reason;
+    sc_status status;
+};
+struct SfxTone {
+    uint32_t frequencyHz, durationMs;
+};
+
+class AudioLease {
+    uint32_t id_{};
+    constexpr explicit AudioLease(uint32_t id) : id_(id) {}
+
+  public:
+    constexpr AudioLease() = default;
+    static Result<AudioLease> open(AudioChannel channel) {
+        sc_audio_lease request{static_cast<uint32_t>(channel), 0};
+        return detail::call(SC_AUDIO_LEASE_OPEN, &request, sizeof(request)).map([&](Unit) {
+            return AudioLease(request.id);
+        });
+    }
+    Status close() {
+        if (!id_)
+            return Status::ok({});
+        const auto token = id_;
+        id_ = 0;
+        return detail::write(SC_AUDIO_LEASE_CLOSE, token);
+    }
+    Status abort() const { return detail::write(SC_AUDIO_LEASE_ABORT, id_); }
+    // Start returns an operation ID, not a playback result. SpeechEnded reports the terminal result.
+    Result<uint32_t> startSay(Text text) const {
+        if (!text.data || !text.size)
+            return Result<uint32_t>::err(SC_INVALID);
+        if (text.size > SC_AUDIO_SAY_MAX_BYTES)
+            return Result<uint32_t>::err(SC_LIMIT);
+        struct {
+            uint32_t id;
+            char text[SC_AUDIO_SAY_MAX_BYTES];
+        } request;
+        request.id = id_;
+        detail::copy(request.text, text.data, text.size);
+        return detail::call(SC_AUDIO_START_SAY, &request, sizeof(request.id) + text.size).map([&](Unit) {
+            return request.id;
+        });
+    }
+    Result<uint32_t> playSfx(SfxTone tone) const {
+        sc_audio_sfx request{id_, tone.frequencyHz, tone.durationMs};
+        return detail::call(SC_AUDIO_PLAY_SFX, &request, sizeof(request)).map([&](Unit) {
+            return request.id;
+        });
+    }
+    Status startMedia(sc_budget budget) const {
+        return detail::write(SC_AUDIO_MEDIA_START,
+                             sc_audio_media_start{id_, budget.milliseconds, budget.bytes});
+    }
+    Result<bool> mediaPaused() const {
+        sc_audio_media_state_read request{id_, 0};
+        return detail::call(SC_AUDIO_MEDIA_STATE, &request, sizeof(request)).map([&](Unit) {
+            return request.state == SC_AUDIO_MEDIA_PAUSED;
+        });
+    }
+    Status setMediaGain(float gain) const {
+        return detail::write(SC_AUDIO_MEDIA_GAIN, sc_audio_media_gain{id_, gain});
+    }
+};
 struct ConversationCapability {
     Status say(Text text) const { return detail::text(SC_SAY, text); }
 };
@@ -467,7 +602,11 @@ struct RemoteConversationSession {
 struct Conversation : ConversationCapability {
     RemoteConversationSession remoteSession;
 };
-struct Audio : ConversationCapability { voice::Microphone microphone; voice::Speaker speaker; };
+struct Audio : ConversationCapability {
+    voice::Microphone microphone;
+    voice::Speaker speaker;
+    Result<AudioLease> acquire(AudioChannel channel) const { return AudioLease::open(channel); }
+};
 
 // Each caller supplies storage large enough for its request. The host owns one
 // active response until close; neither the request nor the read buffer escapes.
@@ -578,9 +717,10 @@ struct Camera {
     Status close() const { return stop(); }
 };
 
-}
-#include "inputs.hpp"
+} // namespace stackchan
 #include "i18n.hpp"
+#include "inputs.hpp"
+#include "scene_event.hpp"
 namespace stackchan {
 struct StackchanContext {
     Inputs input;
@@ -612,9 +752,34 @@ struct Mod {
     Status (*onMiniAppTouchBegin)(StackchanContext&, uint16_t x, uint16_t y) = nullptr;
     Status (*onDrawerSelection)(StackchanContext&, uint16_t, Text) = nullptr;
     Status (*onFaceButton)(StackchanContext&, uint32_t, bool) = nullptr;
+    Status (*onSpeechEnded)(StackchanContext&, SpeechEnded) = nullptr;
+    Status (*onSceneEvent)(StackchanContext&, SceneEvent) = nullptr;
 };
 inline sc_status dispatch(Mod mod, uint32_t event) {
     static StackchanContext ctx;
+    if (event == SC_AUDIO_ENDED) {
+        if (!mod.onSpeechEnded)
+            return SC_OK;
+        return detail::read<sc_audio_end>(SC_AUDIO_END_READ)
+            .andThen([&](sc_audio_end ended) {
+                return mod.onSpeechEnded(ctx, {ended.id, static_cast<SpeechEndReason>(ended.reason),
+                                               static_cast<sc_status>(ended.status)});
+            })
+            .error();
+    }
+    if (event == SC_SCENE_EVENT_BASE) {
+        if (!mod.onSceneEvent)
+            return SC_OK;
+        return detail::read<sc_scene_notice>(SC_SCENE_EVENT_READ)
+            .andThen([&](sc_scene_notice notice) {
+                if (!notice.id || notice.reserved ||
+                    (notice.kind > SC_SCENE_REPLACED && notice.kind != SC_SCENE_SFX))
+                    return Status::err(SC_IO);
+                return mod.onSceneEvent(
+                    ctx, {notice.id, SceneEventKind(notice.kind), notice.tag, notice.offset_ms});
+            })
+            .error();
+    }
     if (event > SC_FACE_BUTTON_EVENT && event <= SC_FACE_BUTTON_EVENT + 2 * SC_FACE_BUTTON_TOKEN_LIMIT + 1) {
         auto value = event - SC_FACE_BUTTON_EVENT;
         return mod.onFaceButton ? mod.onFaceButton(ctx, value >> 1, value & 1).error() : SC_OK;

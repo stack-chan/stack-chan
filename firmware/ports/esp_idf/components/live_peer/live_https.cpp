@@ -30,6 +30,7 @@ Reply HttpsPost::send(const std::string& url, const std::string& authorization, 
     cfg.timeout_ms = 15000;
     cfg.crt_bundle_attach = esp_crt_bundle_attach;
     cfg.disable_auto_redirect = true;
+    cfg.max_authorization_retries = -1; // The caller already supplies a bearer token.
     cfg.event_handler = capture;
     cfg.user_data = &reply;
     auto client = esp_http_client_init(&cfg);
@@ -45,8 +46,11 @@ Reply HttpsPost::send(const std::string& url, const std::string& authorization, 
     if (ready)
         ready = esp_http_client_set_post_field(client, json ? json : "", json ? strlen(json) : 0) == ESP_OK;
     const auto result = ready ? esp_http_client_perform(client) : ESP_ERR_INVALID_STATE;
-    if (result == ESP_OK && reply.status >= 0)
-        reply.status = esp_http_client_get_status_code(client);
+    // IDF can return an error while processing a 401 challenge. Keep the
+    // rejection visible, but never accept a partial success as a valid answer.
+    const int status = esp_http_client_get_status_code(client);
+    if ((result == ESP_OK || status == 401) && reply.status >= 0)
+        reply.status = status;
     else {
         int detail{}, flags{};
         auto tls = esp_http_client_get_and_clear_last_tls_error(client, &detail, &flags);

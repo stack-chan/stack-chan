@@ -27,11 +27,12 @@ SDK = FIRMWARE / "sdk"
 PACKAGES = FIRMWARE / "packages"
 CPP = {".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx"}
 HEADERS = {".h", ".hh", ".hpp", ".hxx"}
-# yxml is a vendored parser with an upstream license and retained source formatting.
+# Vendored parsers and QR generation retain their upstream licenses and formatting.
 AVATAR = ROOT / "examples/avatar3d"
 VENDORED = (
     AVATAR / "main/vendor",
     PACKAGES / "examples/podcast/xml",
+    PACKAGES / "examples/stackchan_ai_client/vendor",
     CORE_AVDS / "vendor/freetype",
 )
 RUFF = "0.17.6"
@@ -378,9 +379,16 @@ def portable_command(path):
     rel = path.relative_to(ROOT if path.is_relative_to(ROOT) else FIRMWARE)
     guest = is_guest(path)
     c = path.suffix == ".c"
-    flags = ["-std=c11" if c else "-std=c++17", "-x", "c" if c else "c++"]
+    scene_builder = path in (
+        SDK / "core/include/stackchan/scene.hpp",
+        SDK / "tests/scene.cpp",
+        PACKAGES / "probes/scene_tap/mod.cpp",
+        ROOT / "tests/installed_mod/scene_mod.cpp",
+    )
+    standard = "c11" if c else "c++20" if scene_builder else "c++17"
+    flags = [f"-std={standard}", "-x", "c" if c else "c++"]
     if guest:
-        # Match tools/mod.py's freestanding guest ABI and the required build-time fixture origins.
+        # Check the freestanding guest ABI including the opt-in C++20 SDK.
         flags += [
             "--target=wasm32",
             "-mcpu=mvp",
@@ -417,7 +425,7 @@ def portable_command(path):
         components = sorted((ROOT / "components").glob("*/include"))
         if rel.parts[:2] == ("tests", "http_server"):
             paths.insert(0, ROOT / "tests/http_server/ports")
-        shared = [CORE / "include", ABI / "include"]
+        shared = [CORE / "include", CORE, ABI / "include"]
         sdk = [SDK / "core/include", SDK / "providers/include"]
         include_sdk = (
             path.is_relative_to(SDK) or path.is_relative_to(PACKAGES) or "tests" in rel.parts

@@ -59,7 +59,7 @@ def build(args):
                 *linker,
                 "--target=wasm32",
                 "-mcpu=mvp",
-                "-std=c++17",
+                f"-std={args.std}",
                 "-Oz",
                 "-nostdlib",
                 "-ffreestanding",
@@ -234,6 +234,12 @@ def main():
     compile_mod = actions.add_parser("build")
     compile_mod.add_argument("source", type=Path, nargs="+")
     compile_mod.add_argument("-o", "--output", required=True, type=Path)
+    compile_mod.add_argument(
+        "--std",
+        choices=("c++17", "c++20"),
+        default="c++17",
+        help="C++ standard; SceneBuilder requires C++20",
+    )
     compile_mod.add_argument("--compiler", help="wasm32-capable clang++ with wasm-ld")
     compile_mod.add_argument("--linker", help="Explicit path to wasm-ld, if clang cannot locate it")
     compile_mod.set_defaults(run=build)

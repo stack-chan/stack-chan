@@ -19,7 +19,7 @@ done
 ```
 
 The native build under `tests/installed_mod` also runs both guests under wasm3.
-Build the `beacon_guests`, `beacon_packet` and `beacon_lifecycle` targets, then
+Build the `beacon_guests`, `beacon_packet`, `beacon_lifecycle` and `beacon_speech` targets, then
 run `ctest -R beacon --output-on-failure` in the native build directory.
 
 On each CoreS3, read its partition table, back up the current host and the MOD
@@ -83,3 +83,18 @@ generation 47. For each device the host, both MOD slots, NVS, PHY and voice
 dictionary matched their original SHA-256 values. The PC tests verified the
 local speech requests. This hardware run covered COM6-to-COM12 radio delivery
 and did not measure acoustic output or the reverse direction.
+
+The pair runner records publication, reception and mixer statistics separately.
+A receiver packet log confirms radio reception only. The mixer reports device-wide
+counters and cannot identify a specific guest call to `ctx.audio.say()`. With audio
+checks enabled, the runner observes two more seconds after finding both kinds of
+evidence. Multiple mixer reports within the observation are ambiguous and fail the
+check. Acoustic confirmation still requires a listener or an independent recording.
+
+The native CTest `beacon-speech` loads the packaged scanner and delivers one
+identified packet per trial. Its SC_SAY handler runs the host formant synthesizer
+and counts that call's PCM with PlaybackMeter. The PC audio runtime can refuse
+the lease, accept samples without reporting output, or feed the PCM to the meter.
+The last case measures a simulated mixer callback, without I2S or a speaker.
+Build target `beacon_speech` in the configured installed_mod native build and run
+`ctest --test-dir <build> -R '^beacon-speech$' -V` to see the three records.

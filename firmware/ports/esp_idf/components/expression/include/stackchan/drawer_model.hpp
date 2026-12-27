@@ -15,6 +15,7 @@
 
 namespace stackchan::expression {
 enum class ScreenKind { face, launcher, app, main };
+enum class DrawerUpdate : uint8_t { full, panelFirst, faceOnly };
 enum class FaceBarButton : uint8_t { none, apps, menu };
 struct WidgetTree {
     std::array<sc_widget, SC_WIDGET_LIMIT> nodes{};
@@ -66,6 +67,7 @@ struct DrawerSnapshot {
     sc_face_button faceButton{};
     bool faceButtonPressed{};
     bool fullScreen = false;
+    bool sameDrawerContent(const DrawerSnapshot& other) const;
 };
 unsigned drawerRowCount(const DrawerSnapshot& state);
 int drawerRowHeight(const DrawerSnapshot& state, unsigned row);
@@ -171,7 +173,8 @@ class DrawerModel {
     uint16_t activeMiniApp() const;
     void reset();
     DrawerSnapshot snapshot() const;
-    void snapshot(DrawerSnapshot& out) const;
+    // Compare with the displayed snapshot before replacing it.
+    DrawerUpdate snapshot(DrawerSnapshot& shown) const;
     DrawerHit touchBegin(int x, int y);
     void touchMove(int x, int y);
     DrawerHit touchEnd(int x, int y);

@@ -20,6 +20,19 @@ class CoreS3Stream {
     Outcome<size_t> readableFrames();
     Status read(int16_t* stereo, size_t frames);
     Status write(const int16_t* stereo, size_t frames, size_t& accepted);
+
+    class DuplexSession {
+      public:
+        static constexpr size_t frames = 160;
+        using Block = int16_t[2 * frames];
+        explicit DuplexSession(const CoreS3Stream& stream);
+        bool exchange(const Block& output, Block& input);
+
+      private:
+        lhal::v2::i2s::Accessor io_;
+        const bool active_;
+    };
+
     bool close();
 
   private:

@@ -14,6 +14,7 @@ class Duplex {
     bool reserve(unsigned volume, unsigned budgetMs = 1000, unsigned budgetBytes = 128 * 1024);
     bool start();
     void close();
+    void beginCapture();
     void mute(bool value);
     bool read(int16_t (&pcm)[960]);
     bool write(const int16_t* mono, size_t samples);

@@ -319,6 +319,7 @@ class Call final : public Events {
             if (!started)
                 failed = true;
             else {
+                duplex.beginCapture();
                 phase = SC_LIVE_CONNECTED;
                 ESP_LOGI("live-session", "connected");
             }

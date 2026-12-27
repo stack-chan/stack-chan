@@ -19,18 +19,24 @@
 
 namespace stackchan::live {
 struct Duplex::Device {
-    static constexpr size_t block = 160; // 10 ms at 16 kHz
+    using Session = voice::CoreS3Stream::DuplexSession;
+    static constexpr size_t block = Session::frames;
+    static constexpr size_t frameBytes = block * sizeof(int16_t);
+    // Reserve 320 ms in PSRAM for bursts. Start with 120 ms (two outgoing Opus frames).
+    static constexpr size_t queueBytes = 32 * frameBytes;
+    static constexpr unsigned startBlocks = 12;
     voice::CoreS3Stream stream;
     TaskHandle_t task{};
     StaticStreamBuffer_t inControl{}, outControl{};
     StreamBufferHandle_t input{}, output{};
     struct Samples {
-        uint8_t input[6400 + 1], output[6400 + 1];
+        uint8_t input[queueBytes + 1], output[queueBytes + 1];
     };
     // Device lives in internal RAM. Only the long queues need PSRAM.
-    int16_t txBlock[2 * block], rxBlock[2 * block], micBlock[block];
+    Session::Block txBlock, rxBlock;
+    int16_t micBlock[block];
     Samples* buffers{};
-    std::atomic<bool> stopping{}, muted{}, failed{};
+    std::atomic<bool> stopping{}, muted{}, failed{}, capturing{};
     std::atomic<unsigned> reference{};
     unsigned gain{}, requested{};
     bool leased{};
@@ -68,6 +74,7 @@ struct Duplex::Device {
                    "live-i2s", 6144, this, 18, &task, 0, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) == pdPASS;
     }
     void pump() {
+        Session io(stream);
         auto& txSamples = txBlock;
         auto& rxSamples = rxBlock;
         auto& mic = micBlock;
@@ -79,12 +86,12 @@ struct Duplex::Device {
         unsigned frames = 0, gaps = 0, dropped = 0, gated = 0;
         unsigned sound = 0, inputSignal = 0, shortResumes = 0, emptyBlocks = 100;
         unsigned quietInput = 0, speechBlocks = 0, replyDelay = 0;
+        unsigned waiting = 0, unmutedGaps = 0, ungatedDrops = 0;
 #endif
         while (!stopping.load()) {
             // Absorb packet jitter before starting playback. Bound the wait for a short tail.
-            constexpr size_t frameBytes = block * sizeof(int16_t);
             const auto queued = xStreamBufferBytesAvailable(output);
-            if (!playing && queued && (queued >= 6 * frameBytes || ++priming >= 6)) {
+            if (!playing && queued && (queued >= startBlocks * frameBytes || ++priming >= startBlocks)) {
                 playing = true;
                 priming = 0;
             }
@@ -93,6 +100,7 @@ struct Duplex::Device {
                 playing = false;
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
                 ++gaps;
+                unmutedGaps += !ampMuted;
 #endif
             }
             size_t received = bytes / sizeof(int16_t);
@@ -119,17 +127,17 @@ struct Duplex::Device {
                 }
                 ampMuted = quiet;
             }
-            size_t accepted{};
-            if (std::holds_alternative<voice::Failure>(stream.write(txSamples, block, accepted)) ||
-                std::holds_alternative<voice::Failure>(stream.read(rxSamples, block))) {
+            const bool capture = capturing.load(std::memory_order_relaxed);
+            if (!io.exchange(txSamples, rxSamples)) {
                 failed = true;
                 return;
             }
-            bool gate = muted.load() || silence < 50;
-            for (size_t i = 0; i < block; ++i)
+            const bool gate = muted.load() || silence < 50;
+            const size_t count = capture ? block : 0;
+            for (size_t i = 0; i < count; ++i)
                 mic[i] = rxSamples[i * 2];
-            constexpr uint32_t count = block;
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
+            waiting += !capture;
             fixture::replace(mic, count, gate);
             if (audible && speechBlocks >= 8) {
                 replyDelay = quietInput + 1;
@@ -141,7 +149,7 @@ struct Duplex::Device {
                 emptyBlocks = 0;
             } else if (emptyBlocks < 100)
                 ++emptyBlocks;
-            if (!gate) {
+            if (capture && !gate) {
                 unsigned level = 0;
                 for (uint32_t k = 0; k < count; k++)
                     level += abs(int(mic[k]));
@@ -160,15 +168,19 @@ struct Duplex::Device {
             if (captureBytes && xStreamBufferSpacesAvailable(input) >= captureBytes)
                 xStreamBufferSend(input, mic, captureBytes, 0);
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
-            else if (captureBytes)
+            else if (captureBytes) {
                 ++dropped;
+                ungatedDrops += !gate;
+            }
             gated += gate;
             if (++frames == 100) {
                 ESP_LOGI("duplex-stat",
-                         "gaps=%u drops=%u gated=%u muted=%u sound=%u mic=%u resumes=%u delay10=%u", gaps,
-                         dropped, gated, unsigned(ampMuted), sound, inputSignal, shortResumes, replyDelay);
+                         "gaps=%u drops=%u gated=%u muted=%u sound=%u mic=%u resumes=%u delay10=%u "
+                         "waiting=%u unmuted_gaps=%u ungated_drops=%u",
+                         gaps, dropped, gated, unsigned(ampMuted), sound, inputSignal, shortResumes,
+                         replyDelay, waiting, unmutedGaps, ungatedDrops);
                 sound = inputSignal = shortResumes = replyDelay = 0;
-                frames = gaps = dropped = gated = 0;
+                frames = gaps = dropped = gated = waiting = unmutedGaps = ungatedDrops = 0;
             }
 #endif
         }
@@ -218,6 +230,10 @@ void Duplex::close() {
         heap_caps_free(device_);
         device_ = nullptr;
     }
+}
+void Duplex::beginCapture() {
+    if (device_)
+        device_->capturing.store(true, std::memory_order_relaxed);
 }
 void Duplex::mute(bool value) {
     if (device_)

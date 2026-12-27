@@ -124,3 +124,39 @@ test('uses weighted intensity for position calculation', () => {
   assert.equal(recognizer.getPosition([1, 1, 0]), -50)
   assert.equal(recognizer.getPosition([0, 1, 3]), 75)
 })
+
+test('scalar notification matches snapshot gestures in both directions and does not expose the raw sample', () => {
+  const input: Array<[number[], number]> = [
+    [[0, 1, 0], 10],
+    [[0, 0, 0], 99],
+    [[3, 0, 0], 110],
+    [[0, 0, 3], 120],
+    [[0, 0, 0], 130],
+    [[0, 0, 3], 200],
+    [[3, 0, 0], 210],
+    [[0, 0, 0], 220],
+    [[0, 1, 0], 300],
+    [[0, 1, 0], 650],
+    [[0, 0, 0], 700],
+  ]
+  const snapshots = new GestureRecognizer()
+  const notifications = new GestureRecognizer()
+  for (const [sample, ticks] of input) {
+    const expected = snapshots.update(sample, ticks)
+    let calls = 0
+    const borrowedSample = new Proxy(sample, {
+      get(target, key, receiver) {
+        if (key === Symbol.iterator || key === 'slice') throw new Error('gesture must not copy the sample')
+        return Reflect.get(target, key, receiver)
+      },
+    })
+    notifications.dispatch(borrowedSample, ticks, (type, position, intensity, timestamp, tap) => {
+      calls++
+      assert.deepEqual(
+        [type, position, intensity, timestamp, tap],
+        [expected?.type, snapshots.getPosition(sample), Math.max(...sample), ticks, expected?.tap],
+      )
+    })
+    assert.equal(calls, expected ? 1 : 0)
+  }
+})

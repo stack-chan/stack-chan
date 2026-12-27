@@ -29,6 +29,7 @@ import {
   showWiFiRecoveryChoice,
   startupErrorClass,
 } from 'startup-splash'
+import Timer from 'timer'
 import { applyTimezone } from 'timezone-settings'
 
 type DeviceButton = {
@@ -85,6 +86,7 @@ function installStartupModManagerShortcut(): void {
 function waitForBootWiFiRecoveryChoice(status: BootWiFiRecoveryStatus): Promise<'retry' | 'offline'> {
   return new Promise((resolve) => {
     let resolved = false
+    let autoRetry: ReturnType<typeof Timer.set> | undefined
     const previousAHandler = globalEnv.button?.a?.onChanged
     const previousCHandler = globalEnv.button?.c?.onChanged
 
@@ -99,10 +101,14 @@ function waitForBootWiFiRecoveryChoice(status: BootWiFiRecoveryStatus): Promise<
     const choose = (choice: 'retry' | 'offline') => {
       if (resolved) return
       resolved = true
+      if (autoRetry !== undefined) Timer.clear(autoRetry)
       restoreButtons()
       resolve(choice)
     }
 
+    if (status.autoRetryMs !== undefined) {
+      autoRetry = Timer.set(() => choose('retry'), status.autoRetryMs)
+    }
     const server = status.sntpHost ? `\n${status.sntpHost}` : ''
     trace(`[network] ${status.message}${server}: ${status.reason}\n`)
     showWiFiRecoveryChoice({

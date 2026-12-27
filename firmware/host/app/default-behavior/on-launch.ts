@@ -2,7 +2,7 @@ import type { StackchanAppBehavior } from 'app-behavior'
 import { waitForStartupChoice } from 'app-default-behavior/startup-choice'
 import Modules from 'modules'
 import { startSetupMode } from 'setup-mode'
-import { showStartupSplash } from 'startup-splash'
+import { restoreStartupSplash, showStartupSplash } from 'startup-splash'
 import Timer from 'timer'
 
 export const onLaunch: NonNullable<StackchanAppBehavior['onLaunch']> = async () => {
@@ -21,6 +21,9 @@ export const onLaunch: NonNullable<StackchanAppBehavior['onLaunch']> = async () 
       continue
     }
     const setupChoice = await startSetupMode(startupChoice.application)
-    if (setupChoice === 'boot') return true
+    if (setupChoice === 'boot') {
+      restoreStartupSplash(startupChoice.application)
+      return true
+    }
   }
 }

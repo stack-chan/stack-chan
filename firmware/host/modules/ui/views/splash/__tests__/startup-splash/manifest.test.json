@@ -1,7 +1,8 @@
 {
   "include": [
     "../../../../manifest.json",
-    "../../../../../testing/manifest.json"
+    "../../../../../testing/manifest.json",
+    "$(MODULES)/base/modules/manifest.json"
   ],
   "resources": {
     "*": ["../../../../../../app/strings/*"],
@@ -33,6 +34,10 @@
     ]
   },
   "modules": {
+    "app-default-behavior/on-launch": "../../../../../../app/default-behavior/on-launch",
+    "app-default-behavior/startup-choice": "../../../../../../app/default-behavior/startup-choice",
+    "app-behavior": "./app-behavior-stub",
+    "setup-mode": "./setup-mode-stub",
     "main": "./startup-splash.test"
   }
 }

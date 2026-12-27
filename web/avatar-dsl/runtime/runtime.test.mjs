@@ -95,7 +95,7 @@ test('native and WASM commands, clipping plans and RGB565 pixels agree', { skip:
   const build = path.join(root, 'web/avatar-dsl/.test-output')
   mkdirSync(build, { recursive: true })
   const executable = path.join(build, process.platform === 'win32' ? 'native-runner.exe' : 'native-runner')
-  const native = path.join(root, 'firmware/ports/moddable/host/modules/ui/components/face/avatar-native')
+  const native = path.join(root, 'firmware/core/expression/avds')
   const ft = path.join(sdk, 'modules/commodetto/freetype')
   const here = path.dirname(fileURLToPath(import.meta.url))
   const result = spawnSync(

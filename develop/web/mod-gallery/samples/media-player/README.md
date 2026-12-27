@@ -2,11 +2,11 @@
 
 1つのMODからPodcastとWebRadioの2つのmini-appを使えます。両方とも手動で再生を開始し、画面を閉じても再生を続けます。他方を再生すると、それまでの音声ストリームを停止・破棄します。PodcastのRSS・アート取得と選択情報は維持します。
 
-PodcastのRSS、アート、一時停止・再開、シークは既存実装を使用します。対応形式・取得上限はリポジトリの `firmware/mods/examples/media_player/podcast/README.md` を参照してください。WebRadioは直接MP3ストリームを対象とし、HLS、AAC、Radiko、プレイリスト、曲名表示には対応しません。局を選んだだけでは再生せず、接続中・再接続待ちでも■で停止できます。
+PodcastのRSS、アート、一時停止・再開、シークは既存実装を使用します。対応形式・取得上限はリポジトリの `firmware/ports/moddable/mods/examples/media_player/podcast/README.md` を参照してください。WebRadioは直接MP3ストリームを対象とし、HLS、AAC、Radiko、プレイリスト、曲名表示には対応しません。局を選んだだけでは再生せず、接続中・再接続待ちでも■で停止できます。
 
 ## 設定とビルド
 
-リポジトリ内の `firmware/mods/examples/media_player/podcast/config.ts` で番組を、`firmware/mods/examples/media_player/web_radio/config.ts` で局を設定します。Webアプリのビルド時に、Galleryの `mod/` に公開するソースをこのディレクトリから生成します。ビルドにはリポジトリのホスト用フォント・型定義とModdable SDK 10.5.0が必要です。
+リポジトリ内の `firmware/ports/moddable/mods/examples/media_player/podcast/config.ts` で番組を、`firmware/ports/moddable/mods/examples/media_player/web_radio/config.ts` で局を設定します。Webアプリのビルド時に、Galleryの `mod/` に公開するソースをこのディレクトリから生成します。ビルドにはリポジトリのホスト用フォント・型定義とModdable SDK 10.5.0が必要です。
 
 `firmware/` でビルドします。次のコマンドは実機へ書き込みません。
 
@@ -19,9 +19,9 @@ GalleryのデプロイCIは、このソースから配布用アーカイブを�
 
 この版のMODはホストAPI 9用です。ファームウェア版の末尾が`+stackchan.9`のホストを使い、MODも同じAPI向けにビルドしてください。
 
-CoreS3では、Podcastの再生開始・再開時のGCに備え、ホストのCスタックを15KiB確保します。10KiBの旧ホストで起きるスタック不足による再起動は、MODだけの更新では直りません。ホストも再ビルドして書き込んでください。[原因と実機での確認手順](../../../../docs/operations/cores3-podcast-native-stack.md)を記録しています。
+CoreS3では、Podcastの再生開始・再開時のGCに備え、ホストのCスタックを15KiB確保します。10KiBの旧ホストで起きるスタック不足による再起動は、MODだけの更新では直りません。ホストも再ビルドして書き込んでください。[原因と実機での確認手順](../../../../../../docs/operations/cores3-podcast-native-stack.md)を記録しています。
 
-中国語用ビットマップフォントはNoto Sans CJK SC 2.004由来で、SIL Open Font License 1.1です。Galleryでは `LICENSE.font.txt` を同梱します。ソースと変換方法はリポジトリの `firmware/host/modules/ui/assets/fonts/StackchanCJK-Regular.README.md` に記載しています。
+中国語用ビットマップフォントはNoto Sans CJK SC 2.004由来で、SIL Open Font License 1.1です。Galleryでは `LICENSE.font.txt` を同梱します。ソースと変換方法はリポジトリの `firmware/ports/moddable/host/modules/ui/assets/fonts/StackchanCJK-Regular.README.md` に記載しています。
 
 ## 再生セッションAPIへの移行
 

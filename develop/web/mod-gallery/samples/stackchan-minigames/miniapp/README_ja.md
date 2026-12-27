@@ -2,10 +2,10 @@
 
 1つのアーカイブから4本のミニアプリを登録します。どのアプリも AppBar の「戻る」で終了できます。
 
-- [ｽﾀｯｸﾁｬﾝ JUMP](https://github.com/stack-chan/stack-chan/tree/develop/firmware/mods/examples/stackchan_minigames/mini_app_sample) では、タップで障害物を飛び越えます。
-- [ｽﾀｯｸﾁｬﾝ CATCH](https://github.com/stack-chan/stack-chan/tree/develop/firmware/mods/examples/stackchan_minigames/stackchan_catch) では、3つのレーンを左右に移動して爆弾を避けながらアイテムを受け取ります。
-- [UI Playground](https://github.com/stack-chan/stack-chan/tree/develop/firmware/mods/examples/stackchan_minigames/mini_app_ui_sample) では、選択肢、ヘルプ、通知を試せます。
-- [Touch Check](https://github.com/stack-chan/stack-chan/blob/develop/firmware/mods/examples/stackchan_minigames/touch_check/miniapp.ts) では、タッチした位置と軌跡を確認できます。
+- [ｽﾀｯｸﾁｬﾝ JUMP](https://github.com/stack-chan/stack-chan/tree/develop/firmware/ports/moddable/mods/examples/stackchan_minigames/mini_app_sample) では、タップで障害物を飛び越えます。
+- [ｽﾀｯｸﾁｬﾝ CATCH](https://github.com/stack-chan/stack-chan/tree/develop/firmware/ports/moddable/mods/examples/stackchan_minigames/stackchan_catch) では、3つのレーンを左右に移動して爆弾を避けながらアイテムを受け取ります。
+- [UI Playground](https://github.com/stack-chan/stack-chan/tree/develop/firmware/ports/moddable/mods/examples/stackchan_minigames/mini_app_ui_sample) では、選択肢、ヘルプ、通知を試せます。
+- [Touch Check](https://github.com/stack-chan/stack-chan/blob/develop/firmware/ports/moddable/mods/examples/stackchan_minigames/touch_check/miniapp.ts) では、タッチした位置と軌跡を確認できます。
 
 ## Touch Check
 

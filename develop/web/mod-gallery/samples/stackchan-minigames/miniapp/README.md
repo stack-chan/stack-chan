@@ -2,10 +2,10 @@
 
 This sample registers four mini apps from one archive. Use **Back** in the AppBar to exit any of them.
 
-- [Stack-chan JUMP](https://github.com/stack-chan/stack-chan/tree/develop/firmware/mods/examples/stackchan_minigames/mini_app_sample) lets you tap to jump over obstacles.
-- [Stack-chan CATCH](https://github.com/stack-chan/stack-chan/tree/develop/firmware/mods/examples/stackchan_minigames/stackchan_catch) lets you move across three lanes to collect items and avoid bombs.
-- [UI Playground](https://github.com/stack-chan/stack-chan/tree/develop/firmware/mods/examples/stackchan_minigames/mini_app_ui_sample) demonstrates choices, help, and notifications.
-- [Touch Check](https://github.com/stack-chan/stack-chan/blob/develop/firmware/mods/examples/stackchan_minigames/touch_check/miniapp.ts) shows where the screen detects your touch.
+- [Stack-chan JUMP](https://github.com/stack-chan/stack-chan/tree/develop/firmware/ports/moddable/mods/examples/stackchan_minigames/mini_app_sample) lets you tap to jump over obstacles.
+- [Stack-chan CATCH](https://github.com/stack-chan/stack-chan/tree/develop/firmware/ports/moddable/mods/examples/stackchan_minigames/stackchan_catch) lets you move across three lanes to collect items and avoid bombs.
+- [UI Playground](https://github.com/stack-chan/stack-chan/tree/develop/firmware/ports/moddable/mods/examples/stackchan_minigames/mini_app_ui_sample) demonstrates choices, help, and notifications.
+- [Touch Check](https://github.com/stack-chan/stack-chan/blob/develop/firmware/ports/moddable/mods/examples/stackchan_minigames/touch_check/miniapp.ts) shows where the screen detects your touch.
 
 ## Touch Check
 

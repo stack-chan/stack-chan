@@ -1,6 +1,6 @@
 # MCP server package
 
-`mod/` is the browser-visible copy of `firmware/mods/examples/mcp/`.
+`mod/` is the browser-visible copy of `firmware/ports/moddable/mods/examples/mcp/`.
 The MOD Gallery test requires the executable source files to stay byte-for-byte identical.
 
 The Gallery deployment builds the CoreS3 archive for the current Host API.

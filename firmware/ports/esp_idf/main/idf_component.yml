@@ -1,0 +1,4 @@
+dependencies:
+  espressif/esp_websocket_client: "1.8.0"
+  idf: ">=6.1.0,<6.2.0"
+  espressif/cjson: "1.7.19"

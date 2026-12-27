@@ -1,0 +1,38 @@
+name: CoreS3 C++ host
+
+on:
+  pull_request:
+    paths:
+      - "firmware/abi/**"
+      - "firmware/core/**"
+      - "firmware/drivers/**"
+      - "firmware/runtime/**"
+      - "firmware/ports/esp_idf/**"
+      - "firmware/vendor/stackchan-voice/**"
+      - ".github/workflows/cores3-idf.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  cores3-host:
+    runs-on: ubuntu-24.04
+    container: espressif/idf:v6.1
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - working-directory: firmware/ports/esp_idf
+        shell: bash
+        run: |
+          source "$IDF_PATH/export.sh"
+          python prepare.py
+          idf.py build
+          python tests/host_components.py build
+          python tests/avatar3d.py

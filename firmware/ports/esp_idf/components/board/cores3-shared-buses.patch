@@ -1,0 +1,68 @@
+diff --git a/src/lhal/v2/boards/m5stack/esp32s3/cores3.hpp b/src/lhal/v2/boards/m5stack/esp32s3/cores3.hpp
+--- a/src/lhal/v2/boards/m5stack/esp32s3/cores3.hpp
++++ b/src/lhal/v2/boards/m5stack/esp32s3/cores3.hpp
+@@ -33,7 +33,8 @@
+         return probeIds(hal, 12, 11, 400000, {{0x58, 0x10, 0x23}, {0x34, 0x03, 0x4A}});
+     }
+
+-    bool begin(Hal& hal = getDefaultHal())
++    bool begin(Hal& hal = getDefaultHal(), i2c::BusHandle shared_i2c = {},
++               bool (*before_display)(spi::BusHandle) = nullptr)
+     {
+         end();
+         hal_              = &hal;
+@@ -42,9 +43,10 @@
+             std::snprintf(last_error_, sizeof(last_error_), "Hal.begin err=%d", static_cast<int>(status.error()));
+             return false;
+         }
++        i2c_bus_ = shared_i2c;
+         if (!initCoreS3PowerAndReset(hal)) return false;
+         touch_state_ = initTouch(hal) ? SlotState::Ready : SlotState::Failed;
+-        panel_state_ = initDisplay(hal) ? SlotState::Ready : SlotState::Failed;
++        panel_state_ = initDisplay(hal, before_display) ? SlotState::Ready : SlotState::Failed;
+         if (panel_state_ == SlotState::Ready) display_ = display_device_.handle();
+         return true;
+     }
+@@ -83,13 +85,15 @@
+
+     bool initCoreS3PowerAndReset(Hal& hal)
+     {
+-        auto i2c =
+-            bus::detail::PoolBusAcquisition::acquire(hal.I2C, i2c::BusConfig{}.setPinSda(12).setPinScl(11), i2c_owned_);
+-        if (!i2c.has_value()) {
+-            std::snprintf(last_error_, sizeof(last_error_), "I2C.acquire err=%d", static_cast<int>(i2c.error()));
+-            return false;
+-        }
+-        i2c_bus_ = i2c.value();
++        if (!i2c_bus_) {
++            auto i2c = bus::detail::PoolBusAcquisition::acquire(
++                hal.I2C, i2c::BusConfig{}.setPinSda(12).setPinScl(11), i2c_owned_);
++            if (!i2c.has_value()) {
++                std::snprintf(last_error_, sizeof(last_error_), "I2C.acquire err=%d", static_cast<int>(i2c.error()));
++                return false;
++            }
++            i2c_bus_ = i2c.value();
++        }
+
+         auto sd_cs = hal.Gpio.tryGetPin(4);
+         if (sd_cs.has_value()) {
+@@ -215,7 +219,7 @@
+         return true;
+     }
+
+-    bool initDisplay(Hal& hal)
++    bool initDisplay(Hal& hal, bool (*before_display)(spi::BusHandle))
+     {
+         auto spi = bus::detail::PoolBusAcquisition::acquire(
+             hal.SPI, spi::BusConfig{}.setPinClk(36).setPinMosi(37).setPinMiso(-1), spi_owned_);
+@@ -224,6 +228,10 @@
+             return false;
+         }
+         spi_bus_ = spi.value();
++        if (before_display && !before_display(spi_bus_)) {
++            std::snprintf(last_error_, sizeof(last_error_), "SPI preparation failed");
++            return false;
++        }
+
+         auto cfg                 = display::SpiPanelConfig::withDcPin(35, kScreenW, kScreenH);
+         cfg.pin_cs               = 3;

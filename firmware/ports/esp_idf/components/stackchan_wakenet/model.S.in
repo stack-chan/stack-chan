@@ -1,0 +1,7 @@
+.section .rodata.wake_model,"a",@progbits
+.balign 16
+.global _binary_wake_model_start
+.global _binary_wake_model_end
+_binary_wake_model_start:
+.incbin "@model@"
+_binary_wake_model_end:

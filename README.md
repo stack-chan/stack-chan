@@ -87,6 +87,7 @@ See the [schematics](./schematics/README.md) for board information.
 ## Development
 
 - [Firmware development](./firmware/ports/moddable/README.md)
+- [CoreS3 C++ host (experimental)](./firmware/ports/esp_idf/README.md)
 - [MOD development](./firmware/ports/moddable/mods/README.md)
 - [MOD implementation guide](./firmware/ports/moddable/docs/mod/implementation-guide.md)
 - [Firmware API](./firmware/ports/moddable/docs/mod/api.md)

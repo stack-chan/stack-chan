@@ -40,12 +40,17 @@ class DecisionMode {
         changedFace_ = hand_ = prop_ = running_ = false;
     }
     bool acquire(StackchanContext& ctx) {
-        auto pose = ctx.motion.getPose();
-        if (pose.isErr() || temporary_motion::begin().isErr())
+        // Match the host scene path: M5Base cannot read a pose with the rail off.
+        if (temporary_motion::begin().isErr())
             return false;
+        moved_ = returning_ = true;
+        auto pose = ctx.motion.getPose();
+        if (pose.isErr()) {
+            release();
+            return false;
+        }
         previous_ = pose.value();
         previous_.seconds = .32f;
-        moved_ = returning_ = true;
         return true;
     }
     void start(StackchanContext& ctx) {

@@ -33,23 +33,29 @@ Status releaseAxes() {
 }
 Status timer(StackchanContext& ctx) {
     auto now = run(SC_SCS_CLOCK);
-    if (now.isErr())
+    if (now.isErr()) {
+        if (releaseAt)
+            releaseAxes();
         return Status::err(now.error());
+    }
     if (releaseAt && releaseAt <= now.value() && releaseAxes().isErr())
         releaseAt = now.value() + 100;
     if (pollAt <= now.value()) {
         pollAt += ((now.value() - pollAt) / 1000 + 1) * 1000;
         run(SC_SCS_POLL);
     }
-    return arm(ctx);
+    auto scheduled = arm(ctx);
+    if (scheduled.isErr() && releaseAt)
+        releaseAxes();
+    return scheduled;
 }
 Status action(StackchanContext& ctx, uint16_t id) {
+    if (releaseAt)
+        return Status::ok({});
     if (id == 1 || id == 2)
         return run(SC_SCS_CAPTURE, id - 1).map([](uint64_t) { return Unit{}; });
     if (id != 3)
         return Status::err(SC_INVALID);
-    if (releaseAt)
-        return Status::err(SC_BUSY);
     auto tilt = run(SC_SCS_CENTER, 1);
     if (tilt.isErr())
         return Status::err(tilt.error());

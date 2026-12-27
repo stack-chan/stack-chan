@@ -38,9 +38,8 @@ void message(const sc_peer_message& m, void*) {
     }
 }
 void reset(StackchanContext& ctx) {
-    if (torque && ctx.motion.setTorque(false).isErr())
-        return;
-    received = posePending = torque = false;
+    received = ctx.motion.setTorque(false).isErr();
+    posePending = torque = false;
     pending = {};
     if (shownEmotion != 0) {
         ctx.face.setEmotion(Emotion::neutral);

@@ -4,6 +4,7 @@ include("${project_dir}/muse-sdk.cmake")
 set(PAIRING_ROOT "${MUSE_SDK}")
 idf_component_register(
   SRCS "${PAIRING_ROOT}/main/link_pairing.c"
+    "${PAIRING_ROOT}/main/token_fp.c"
     "${PAIRING_ROOT}/main/pairing_transcript.c"
     "${PAIRING_ROOT}/main/pairing_signer_policy.c"
     "${PAIRING_COMPONENT_REAL}/../account-session-core.c"
@@ -14,7 +15,7 @@ idf_component_register(
     "${PAIRING_COMPONENT_REAL}/../sdk-token-store.c"
   INCLUDE_DIRS "${PAIRING_ROOT}/main"
   REQUIRES espressif__cjson
-  PRIV_REQUIRES esp_driver_usb_serial_jtag mbedtls esp_timer efuse nvs_flash esp_http_client esp-tls esp_wifi
+  PRIV_REQUIRES secure_random esp_driver_usb_serial_jtag mbedtls esp_timer efuse nvs_flash esp_http_client esp-tls esp_wifi
 )
 target_compile_definitions(${COMPONENT_LIB} PRIVATE CONFIG_HOMEHUB_PAIRING_AUTH_EPOCH=1)
 if(CONFIG_HOMEHUB_PAIRING_EFUSE_AUTH)

@@ -211,6 +211,8 @@ test('standard Host discovers Muse components on StopWatch', async () => {
       }
       const esp32 = path.join(options.museSdkDirectory, 'esp32')
       mkdirSync(path.join(esp32, 'main'), { recursive: true })
+      const random = path.join(esp32, 'components', 'secure_random')
+      mkdirSync(random, { recursive: true })
       const header = path.join(esp32, 'main', 'link_pairing.h')
       writeFileSync(header, '/* SDK */')
       const manifest = prepareCoreS3IdfDependencies(options)
@@ -225,10 +227,13 @@ test('standard Host discovers Muse components on StopWatch', async () => {
       prepareCoreS3IdfDependencies(options)
       assert.equal(readFileSync(object, 'utf8'), 'original')
       const otherSdk = path.join(outputDirectory, 'other')
-      mkdirSync(path.join(otherSdk, 'esp32'), { recursive: true })
+      const otherRandom = path.join(otherSdk, 'esp32', 'components', 'secure_random')
+      mkdirSync(otherRandom, { recursive: true })
+      const linkedRandom = path.resolve(path.dirname(manifest), '..', 'components', 'secure_random')
       prepareCoreS3IdfDependencies({ ...options, museSdkDirectory: otherSdk })
       assert.throws(() => readFileSync(object), { code: 'ENOENT' })
       writeFileSync(object, 'alternate')
+      assert.equal(realpathSync(linkedRandom), realpathSync(otherRandom))
       const alternate = readInputs()
       for (const [i, input] of initial.entries()) {
         assert.ok(input.includes(realpathSync(esp32).replaceAll('\\', '/')))
@@ -236,6 +241,7 @@ test('standard Host discovers Muse components on StopWatch', async () => {
       }
       prepareCoreS3IdfDependencies(options)
       assert.deepEqual(readInputs(), initial)
+      assert.equal(realpathSync(linkedRandom), realpathSync(random))
       assert.throws(() => readFileSync(object), { code: 'ENOENT' })
       for (const name of ['esp_websocket_client', 'cjson']) {
         const { version } = dependencies.find((dependency) => dependency.name === name)

@@ -1,6 +1,7 @@
 {
   "include": [
     "./manifest.json",
+    "$(MODULES)/base/worker/manifest.json",
     "./pairing/manifest.json",
     "./native/pairing-manifest.json",
     "../util/manifest.json",
@@ -9,6 +10,11 @@
   ],
   "modules": {
     "stackchan/muse-conversation": ["./host-control.js", "./host-control.d.ts"],
+    "museVoice": "./voice-worker",
+    "muse-voice-buffers": "./voice-buffers",
+    "muse-live": "./live",
+    "muse-voice-call": "./voice-call",
+    "muse-ptt-core": "./native/ptt-core",
     "muse-host-session": "./host-session",
     "muse-cascaded-conversation": "./cascaded-conversation",
     "muse-setup/pairing-controller": "./setup/pairing-controller",
@@ -16,6 +22,7 @@
     "muse-account-native": "./native/account-voice",
     "muse-setup-metadata": "./native/metadata",
     "*": [
+      "./native/ptt.h",
       "./native/noise_api.h",
       "./native/muse-transport.h",
       "$(IDF_PATH)/components/mbedtls/esp_crt_bundle/include/esp_crt_bundle.h",

@@ -1,3 +1,4 @@
+export const measureLevel = native('xs_stopwatch_pcm_level')
 const allocate = native('xs_pcm_page')
 const put = native('xs_pcm_page_put')
 const get = native('xs_pcm_page_get')

@@ -18,7 +18,8 @@ const sources = {
   timer: '../../testing/fakes/timer.ts',
 }
 const stubs = {
-  'voice-buffered-pcm-page': 'export default class { constructor() { return globalThis.playbackTest.allocatePage() } }',
+  'voice-buffered-pcm-page':
+    'export { pcmLevel as measureLevel } from "stackchan/voice/levels"; export default class { constructor() { return globalThis.playbackTest.allocatePage() } }',
   'stopwatch-output':
     'export const minimumOutputBytes = 4092; export const openOutput = (...args) => globalThis.playbackTest.openOutput(...args)',
   worker: 'export default class {}',

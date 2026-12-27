@@ -5,7 +5,7 @@ export const minimumOutputBytes = 4092
 const DMA_BYTES = 4092
 const DMA_COUNT = 6
 
-export function openOutput(sampleRate, volume, limit, onLevel, diagnostic, startup) {
+export function openOutput(sampleRate, volume, limit, onLevel, diagnostic, startup, measureLevel = pcmLevel) {
   if (sampleRate !== 16000 || limit < minimumOutputBytes) throw new RangeError('StopWatch audio requires 16 kHz')
   const now = diagnostic?.now
   const started = now?.()
@@ -133,7 +133,7 @@ export function openOutput(sampleRate, volume, limit, onLevel, diagnostic, start
     }
   }
   async function submitAudio(bytes) {
-    const level = onLevel && pcmLevel(bytes) * volume
+    const level = onLevel && measureLevel(bytes) * volume
     await send(bytes)
     if (!closed) onLevel?.(level)
   }

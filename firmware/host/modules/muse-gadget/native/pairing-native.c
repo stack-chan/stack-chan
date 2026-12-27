@@ -119,8 +119,8 @@ static cJSON *parse(xsMachine *the) {
 static void returnJson(xsMachine *the, char *json) {
   if (!json) xsUnknownError("pairing response unavailable");
   xsTry { xsResult = xsString(json); }
-  xsCatch { free(json); xsThrow(xsException); }
-  free(json);
+  xsCatch { cJSON_free(json); xsThrow(xsException); }
+  cJSON_free(json);
 }
 static bool addPublicIdentity(cJSON *root, const PairingOwner *p) {
   return cJSON_AddStringToObject(root, "type", "device_info") &&
@@ -144,7 +144,7 @@ void xs_pairing_hello(xsMachine *the) {
   char *json = NULL;
   const char *error = link_pairing_handle_client_hello(root, &json);
   cJSON_Delete(root);
-  if (error) { free(json); xsUnknownError("pairing hello rejected"); }
+  if (error) { cJSON_free(json); xsUnknownError("pairing hello rejected"); }
   returnJson(the, json);
 }
 static void wipeTree(cJSON *root);
@@ -192,8 +192,12 @@ void xs_pairing_finished(xsMachine *the) {
   xsmcSetNumber(xsVar(0), generation); xsmcSet(xsResult, xsID("generation"), xsVar(0));
   xsmcSetBoolean(xsVar(0), link_pairing_confirmation_required()); xsmcSet(xsResult, xsID("confirmationRequired"), xsVar(0));
 }
-void xs_pairing_arm(xsMachine *the) { get(the); xsmcSetBoolean(xsResult, link_pairing_arm_confirmation(token(the, xsArg(0)))); }
-void xs_pairing_confirm(xsMachine *the) { get(the); xsmcSetNumber(xsResult, link_pairing_confirm_active_session()); }
+void xs_pairing_arm(xsMachine *the) {
+  get(the);
+  bool armed = link_pairing_arm_confirmation(token(the, xsArg(0)));
+  xsmcSetNumber(xsResult, armed ? link_pairing_confirm_seq() : 0);
+}
+void xs_pairing_confirm(xsMachine *the) { get(the); xsmcSetNumber(xsResult, link_pairing_confirm_active_session(token(the, xsArg(0)))); }
 void xs_pairing_current(xsMachine *the) { get(the); xsmcSetBoolean(xsResult, link_pairing_session_is_current(token(the, xsArg(0)))); }
 void xs_pairing_generation(xsMachine *the) { get(the); xsmcSetNumber(xsResult, link_pairing_session_generation()); }
 void xs_pairing_record_current(xsMachine *the) { get(the); xsmcSetBoolean(xsResult, link_pairing_record_session_is_current(token(the, xsArg(0)))); }
@@ -213,8 +217,8 @@ static void returnRecord(xsMachine *the,char *json,uint32_t record) {
     xsmcSetNewObject(xsResult);
     xsmcSetString(xsVar(0), json); xsmcSet(xsResult, xsID("json"), xsVar(0));
     xsmcSetNumber(xsVar(0), record); xsmcSet(xsResult, xsID("recordGeneration"), xsVar(0));
-  } xsCatch { free(json); xsThrow(xsException); }
-  free(json);
+  } xsCatch { cJSON_free(json); xsThrow(xsException); }
+  cJSON_free(json);
 }
 void xs_pairing_status(xsMachine *the) {
   get(the);
@@ -227,7 +231,7 @@ void xs_pairing_status(xsMachine *the) {
       (kind==3 && !link_pairing_provisioning_session_valid(generation)))
     xsUnknownError("pairing status phase mismatch");
   uint32_t record = 0;
-  char *json = link_pairing_encrypt_status(name, generation, &record);
+  char *json = link_pairing_encrypt_status(name, NULL, generation, &record);
   returnRecord(the,json,record);
 }
 static void wipeTree(cJSON *root);

@@ -8,13 +8,13 @@ MOD 単体のビルドには SDK の取得は不要です。
 
 Copyright (c) Meta Platforms, Inc. and affiliates. [Apache License 2.0](../../../../LICENSE)
 
-[上流リポジトリ](https://github.com/facebookincubator/muse-gadget-sdk) のコミットを
+[上流リポジトリ](https://github.com/meta/muse-gadget-sdk) のコミットを
 [prepareMuseSdk](../../../scripts/lib/idf-dependencies.mjs) で固定しています。
 Git で取得したソースは `dist/dependencies/muse-gadget-sdk/` に置きます。
-ビルド対象は `esp32/components/noise_core` と `esp32/main` のペアリング関連ファイルです。
+ビルド対象は `esp32/components/noise_core`、`esp32/components/secure_random` と `esp32/main` のペアリング関連ファイルです。
 
 [ローカルパッチ](../../../patches/muse-pairing-diagnostics.patch) は復号の失敗理由、カウンターと暗号の自己テスト、
-これらの検証とホスト側の暗号ライブラリ名への対応を追加します。
+これらの検証を追加します。
 SDK のコミットまたはパッチが変わると、新しいディレクトリに取得します。
 キャッシュを作り直す場合は `npm run clean` でビルド出力全体を消去してから再ビルドします。
 

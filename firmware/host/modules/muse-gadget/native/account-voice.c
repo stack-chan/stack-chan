@@ -9,7 +9,7 @@ static bool configure(void *context, const char *host, const char *vm, const cha
   xsMachine *the = c->the;
   bool ok = false;
   xsTry {
-    muse_transport_initialize_diagnostic(the, host, vm, token, c->app, &c->stage);
+    muse_transport_initialize_diagnostic(the, host, vm, token, c->app, &c->stage, xsmcArgc > 2 && xsmcToBoolean(xsArg(2)));
     ok = true;
   }
   xsCatch {

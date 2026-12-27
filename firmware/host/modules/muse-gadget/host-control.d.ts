@@ -36,6 +36,7 @@ export interface MuseConversationControl {
 export function isMusePaired(): boolean
 
 export function createMuseConversationControl(options: {
+  realtime?: boolean
   microphone: Microphone
   speaker: Speaker
   volume: number

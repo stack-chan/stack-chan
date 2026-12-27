@@ -1,0 +1,4 @@
+cadquery-ocp-novtk==8.0.1.2.0
+cadquery-ocp-proxy==8.0.1.2.0
+manifold3d==4.0.0
+numpy==2.5.5

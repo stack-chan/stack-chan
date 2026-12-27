@@ -5,7 +5,7 @@
 ![case](./docs/images/case.jpg)
 ![case_inside](./docs/images/case_inside.jpg)
 
-現在、[ケースデータ](https://a360.co/3gcw960)はFusion360で作成しています。
+公式の v0・v1 ケースとバックパックは [SolidCraft の設計ファイル](./solidcraft/README.md)で編集できます。[従来の Fusion データ](https://a360.co/3gcw960)も引き続き参照できます。
 
 ## ケースは新しい仕様（v1.0）に移行中です
 
@@ -13,7 +13,7 @@
 
 - ケース v0（このドキュメント）
   - 基板: [`v0.2.1`](https://github.com/stack-chan/stack-chan/tree/v0.2.1/schematics)
-  - 対応するサーボモータ: RX30X, SCS0009, SG90
+  - 対応するサーボモータ: RS30X, SCS0009, SG90
 - [ケース v1.0](./v1/dynamixel_ja.md)
   - 基板: [`v1.0`](../schematics/)
   - 対応するサーボモータ: XL330（随時追加予定）
@@ -22,7 +22,7 @@ __最新仕様のケースは[ｽﾀｯｸﾁｬﾝ ケース v1.0のドキュ�
 
 ## 編集
 
-各ディレクトリのSTEPファイルをCADでインポートすると編集できます。
+部品の `.sc` を編集し、組立のリンクを更新して [STEP と STL を再生成](./solidcraft/README.md)します。従来の STEP は他の CAD との受け渡しにも使えます。
 
 ## 3Dプリント
 

@@ -11,25 +11,7 @@ Upload one mono PCM16 WAV at 16 kHz, at most 10 seconds, before connecting. Veri
 
 With a separate serial terminal, send bench N 0 on a line. Choose 1 for classic, 2 for 3D front, 3 for rotation, 4 for Think, 5 for Guitar, and 0 to restore the normal scene. Release the port before using the Python tool.
 
-## Reading the counters
-
-See the [December 27 CoreS3 comparison](porting/cores3-acceptance-20261227.md)
-for matched trials with synthetic input and a local WebRTC peer. The table
-below describes the earlier direct-rendering experiment.
-
-- `avbench` counts completed frames over the entire window. `draw` covers
-  avatar preparation. `lcd` spans preparation through the end of that render
-  pass, including composition and LCD calls. During a captured Drawer drag,
-  the separate panel write can precede this interval. Use `ui-scroll` for
-  [Drawer timing](../tests/hil/drawer_scroll.md).
-- Each `duplex-stat` line covers 100 blocks of 10 ms. `waiting` counts
-  blocks before capture, including the initial DMA drain. `drops` counts
-  input blocks lost to a full queue. `ungated_drops` counts the subset
-  lost while the microphone gate was open.
-- `gaps` counts playback refills, including silence. `unmuted_gaps`
-  counts refills while the amplifier was on. Neither count establishes what
-  a listener heard. `delay10` estimates the interval between the last
-  above-threshold input and the first above-threshold reply in 10 ms units.
+Each `duplex-stat` covers 100 blocks of 10 ms. `drops` counts lost input blocks, `gaps` playback refills including silence, and `unmuted_gaps` refills with the amplifier on. `delay10` estimates the response delay in 10 ms units. See [Drawer timing](../tests/hil/drawer_scroll.md) for the separate panel transfer.
 
 ## CoreS3 sample run
 

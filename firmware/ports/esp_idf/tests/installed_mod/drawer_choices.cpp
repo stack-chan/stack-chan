@@ -8,7 +8,7 @@
 using namespace stackchan;
 
 static void drawerDragContract() {
-    using expression::DrawerMove;
+    using expression::DrawerUpdate;
     expression::DrawerModel model;
     std::array<sc_drawer_button, 12> buttons{};
     for (unsigned i = 0; i < buttons.size(); ++i) {
@@ -29,18 +29,18 @@ static void drawerDragContract() {
     model.tick(180);
     auto shown = model.snapshot();
     assert(shown.opened && shown.drawerEdge == expression::drawerOpenX);
-    assert(model.moveOpenDrawer(210, 30, shown) == DrawerMove::ignored);
+    assert(model.snapshot(shown) == DrawerUpdate::full);
     model.touchBegin(210, 160);
-    assert(model.moveOpenDrawer(210, 60, shown) == DrawerMove::changed && shown.scroll == 100);
-    assert(model.moveOpenDrawer(210, 158, shown) == DrawerMove::changed && shown.scroll == 2);
-    assert(model.moveOpenDrawer(210, 160, shown) == DrawerMove::changed && shown.scroll == 0);
-    assert(model.moveOpenDrawer(210, 70, shown) == DrawerMove::changed && shown.scroll == 90);
-    assert(model.moveOpenDrawer(210, 70, shown) == DrawerMove::unchanged);
+    for (int offset : {100, 2, 0, 90}) {
+        model.touchMove(210, 160 - offset);
+        assert(model.snapshot(shown) == DrawerUpdate::panelFirst && shown.scroll == offset);
+    }
+    assert(model.snapshot(shown) == DrawerUpdate::faceOnly);
     std::strcpy(buttons[3].label, "Updated");
     assert(model.addDrawerButton(&buttons[3], sizeof(buttons[3])));
-    assert(model.moveOpenDrawer(210, 70, shown) == DrawerMove::changed);
+    assert(model.snapshot(shown) == DrawerUpdate::panelFirst);
     assert(!std::strcmp(shown.buttons[3].label, "Updated"));
-    assert(model.moveOpenDrawer(210, 70, shown) == DrawerMove::unchanged);
+    assert(model.snapshot(shown) == DrawerUpdate::faceOnly);
     constexpr int left = expression::drawerOpenX, panelWidth = 320 - left;
     std::vector<uint16_t> full(320 * 240, 0xffff), partial(panelWidth * 240, 0xffff);
     expression::drawDrawerOverlay({full.data(), 320, 240, 320, 0, 0}, shown);
@@ -72,9 +72,9 @@ static void drawerDragContract() {
     }
     const auto released = model.touchEnd(210, 70);
     assert(!released.event && !released.actionId);
-    assert(model.moveOpenDrawer(210, 80, shown) == DrawerMove::ignored);
+    assert(model.snapshot(shown) == DrawerUpdate::full);
     model.closeDrawer();
-    assert(model.moveOpenDrawer(210, 80, shown) == DrawerMove::ignored);
+    assert(model.snapshot(shown) == DrawerUpdate::full);
 }
 void drawerChoicesContract(InstalledMod& mod, expression::DrawerModel& drawer) {
     drawerDragContract();

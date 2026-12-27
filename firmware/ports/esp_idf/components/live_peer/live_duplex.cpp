@@ -33,8 +33,8 @@ struct Duplex::Device {
         uint8_t input[queueBytes + 1], output[queueBytes + 1];
     };
     // Device lives in internal RAM. Only the long queues need PSRAM.
-    Session::Block txBlock, rxBlock;
-    int16_t micBlock[block];
+    Session::Block txSamples, rxSamples;
+    int16_t mic[block];
     Samples* buffers{};
     std::atomic<bool> stopping{}, muted{}, failed{}, capturing{};
     std::atomic<unsigned> reference{};
@@ -77,9 +77,6 @@ struct Duplex::Device {
         Session io(stream);
         // The DMA ring can still hold mic input from before session.started.
         size_t discardBlocks = Session::dmaFrames / block;
-        auto& txSamples = txBlock;
-        auto& rxSamples = rxBlock;
-        auto& mic = micBlock;
         unsigned silence = 50;
         bool ampMuted = true;
         unsigned priming = 0;

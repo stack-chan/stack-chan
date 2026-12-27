@@ -396,48 +396,12 @@ void renderTask(void* data) {
             waitForRelease = false;
         if (waitForRelease)
             down = false;
-        bool tryDrawer = down && pressed && menu.opened;
-#if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
-        tryDrawer &= scrollTrace != 2 && !proofRequested && !panelRequested && edgeMode == 2 && watchY < 0;
-#endif
-        const auto move = tryDrawer ? drawer.moveOpenDrawer(x, y, menu) : expression::DrawerMove::ignored;
-        const bool splitFrame = move != expression::DrawerMove::ignored;
-        if (move == expression::DrawerMove::changed) {
-#if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
-            const auto applied = esp_timer_get_time();
-            int64_t lcdUs = 0;
-#endif
-            constexpr int left = expression::drawerOpenX, panelWidth = width - left;
-            constexpr int panelRows = width * rows / panelWidth;
-            lcd::Frame partial;
-            for (int top = 0; top < height; top += panelRows) {
-                expression::Surface band{pixels.data(), panelWidth, std::min(panelRows, height - top),
-                                         panelWidth,    left,       top};
-                expression::drawDrawerOverlay(band, menu);
-#if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
-                const auto begin = esp_timer_get_time();
-#endif
-                partial.write(band);
-#if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
-                lcdUs += esp_timer_get_time() - begin;
-#endif
-            }
-#if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
-            const auto finish = esp_timer_get_time();
-#endif
-            partial.finish();
-#if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
-            lcdUs += esp_timer_get_time() - finish;
-            traceScroll(applied, lcdUs, false);
-#endif
-        }
         uint16_t keyConfirm = 0;
         if (down) {
             lastX = x;
             lastY = y;
             if (pressed) {
-                if (!splitFrame)
-                    drawer.touchMove(x, y);
+                drawer.touchMove(x, y);
                 const int delta = widgetDisplay.moveScroll(x, y - widgetDisplay.originY());
                 if (delta) {
                     InputEvent input{widgetDisplay.scrollEvent(delta), widgetDisplay.session()};
@@ -516,12 +480,49 @@ void renderTask(void* data) {
             deferTap = false;
 #endif
         pressed = down;
+        using expression::DrawerUpdate;
+        auto update = drawer.snapshot(menu);
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
+        if (scrollTrace == 2 || proofRequested || panelRequested || edgeMode != 2 || watchY >= 0)
+            update = DrawerUpdate::full;
         const auto applied = esp_timer_get_time();
 #endif
+        lcd::Frame transfer;
+#if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
+        int64_t lcdUs = 0;
+#endif
+        auto writeBand = [&](expression::Surface band) {
+#if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
+            const auto begin = esp_timer_get_time();
+#endif
+            transfer.write(band);
+#if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
+            lcdUs += esp_timer_get_time() - begin;
+#endif
+        };
+        auto finishTransfer = [&] {
+#if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
+            const auto begin = esp_timer_get_time();
+#endif
+            transfer.finish();
+#if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
+            if (update != DrawerUpdate::faceOnly)
+                traceScroll(applied, lcdUs + esp_timer_get_time() - begin, update == DrawerUpdate::full);
+#endif
+        };
+        if (update == DrawerUpdate::panelFirst) {
+            constexpr int left = expression::drawerOpenX, panelWidth = width - left;
+            constexpr int panelRows = width * rows / panelWidth;
+            for (int top = 0; top < height; top += panelRows) {
+                expression::Surface band{pixels.data(), panelWidth, std::min(panelRows, height - top),
+                                         panelWidth,    left,       top};
+                expression::drawDrawerOverlay(band, menu);
+                writeBand(band);
+            }
+            finishTransfer();
+            update = DrawerUpdate::faceOnly;
+        }
         auto frame = scene.snapshot();
-        if (!splitFrame)
-            drawer.snapshot(menu);
         faceButtonDisplay.update(menu);
         balloon.snapshot(balloonRevision, balloonFrame);
         const bool captionVisible = usb::captionVisible();
@@ -602,20 +603,6 @@ void renderTask(void* data) {
         }
         const auto drawEnd = esp_timer_get_time();
 #endif
-        lcd::Frame transfer;
-#if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
-        int64_t lcdUs = 0;
-#endif
-        auto writeBand = [&](expression::Surface band) {
-#if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
-            const auto begin = esp_timer_get_time();
-#endif
-            transfer.write(band);
-#if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
-            lcdUs += esp_timer_get_time() - begin;
-#endif
-        };
-        auto composeDrawer = [&](expression::Surface band) { expression::drawDrawerOverlay(band, menu); };
         bool widgetFrame = false;
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
         const bool captureApproval = !approvalProofSession &&
@@ -628,7 +615,7 @@ void renderTask(void* data) {
             force = captureApproval || refreshEdge || proofRequested || (lastPixel < 0 && watchY >= (menu.fullScreen ? 0 : 44));
 #endif
             auto flushWidgets = [&](expression::Surface band) {
-                composeDrawer(band);
+                expression::drawDrawerOverlay(band, menu);
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
                 captureEdge(band);
                 if (captureApproval && band.originX == 0 && band.width == width &&
@@ -686,8 +673,8 @@ void renderTask(void* data) {
             taskBadge.draw(surface, ms);
             statusBadge.draw(surface, ms);
             expression::drawDrawerBase(surface, menu);
-            if (!splitFrame)
-                composeDrawer(surface);
+            if (update == DrawerUpdate::full)
+                expression::drawDrawerOverlay(surface, menu);
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
             if (badgeFrame >= 0)
                 for (int row = std::max(y, 8); row < std::min(y + stripHeight, 36); ++row)
@@ -741,23 +728,17 @@ void renderTask(void* data) {
                 writeBand(surface);
                 continue;
             }
-            if (splitFrame)
+            if (update == DrawerUpdate::faceOnly)
                 surface.width = expression::drawerOpenX;
             const auto area = updates[y / rows].changed(surface, frame.secondary, forceTransfer);
             if (area.w)
                 writeBand({pixels.data() + area.y * width + area.x, area.w, area.h, width, area.x,
                            y + area.y});
         }
+        finishTransfer();
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
-        const auto finish = esp_timer_get_time();
-#endif
-        transfer.finish();
-#if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
-        lcdUs += esp_timer_get_time() - finish;
         if (scrollTrace)
             ++scrollFrames;
-        if (!splitFrame)
-            traceScroll(applied, lcdUs, true);
 #endif
         if (widgetFrame)
             stackchan::usb::approvalFrame(menu.mainSession, menu.widgetRevision);

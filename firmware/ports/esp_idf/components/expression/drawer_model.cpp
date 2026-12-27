@@ -1012,9 +1012,21 @@ void DrawerModel::reset() {
     clockStarted_ = false;
     returnToFace();
 }
-void DrawerModel::snapshot(DrawerSnapshot& out) const {
+bool DrawerSnapshot::sameDrawerContent(const DrawerSnapshot& other) const {
+    return drawerPage == other.drawerPage && count == other.count && scroll == other.scroll &&
+           pressed == other.pressed && avatarEnabled == other.avatarEnabled &&
+           avatarScene == other.avatarScene && items == other.items &&
+           std::memcmp(buttons.data(), other.buttons.data(), count * sizeof(sc_drawer_button)) == 0;
+}
+DrawerUpdate DrawerModel::snapshot(DrawerSnapshot& shown) const {
     std::lock_guard guard(lock_);
-    out = state_;
+    auto update = DrawerUpdate::full;
+    if (touching_ && downTarget_ == Target::drawer && downX_ >= drawerOpenX &&
+        shown.opened && state_.opened && shown.drawerEdge == drawerOpenX && state_.drawerEdge == drawerOpenX &&
+        shown.screen == ScreenKind::face && state_.screen == ScreenKind::face)
+        update = shown.sameDrawerContent(state_) ? DrawerUpdate::faceOnly : DrawerUpdate::panelFirst;
+    shown = state_;
+    return update;
 }
 DrawerSnapshot DrawerModel::snapshot() const {
     std::lock_guard guard(lock_);
@@ -1100,24 +1112,6 @@ void DrawerModel::moved(int x,int y) {
 void DrawerModel::touchMove(int x,int y) {
     std::lock_guard guard(lock_);
     moved(x,y);
-}
-bool DrawerSnapshot::sameDrawerContent(const DrawerSnapshot& other) const {
-    return drawerPage == other.drawerPage && count == other.count && scroll == other.scroll &&
-           pressed == other.pressed && avatarEnabled == other.avatarEnabled &&
-           avatarScene == other.avatarScene && items == other.items &&
-           std::memcmp(buttons.data(), other.buttons.data(), count * sizeof(sc_drawer_button)) == 0;
-}
-DrawerMove DrawerModel::moveOpenDrawer(int x, int y, DrawerSnapshot& shown) {
-    std::lock_guard guard(lock_);
-    if (!touching_ || downTarget_ != Target::drawer || !state_.opened || state_.drawerEdge != drawerOpenX ||
-        downX_ < drawerOpenX || !shown.opened || shown.drawerEdge != drawerOpenX ||
-        shown.screen != ScreenKind::face || state_.screen != ScreenKind::face ||
-        shown.drawerPage != state_.drawerPage || shown.count != state_.count)
-        return DrawerMove::ignored;
-    moved(x, y);
-    const bool changed = !shown.sameDrawerContent(state_);
-    shown = state_;
-    return changed ? DrawerMove::changed : DrawerMove::unchanged;
 }
 void DrawerModel::activateDrawerRow(unsigned row, DrawerHit& hit) {
     if (state_.drawerPage == avatarPageAfterModSlots) {

@@ -22,12 +22,10 @@ struct BandUpdate {
     // Include old ink so moving and disappearing objects erase their previous pixels.
     Area changed(const expression::Surface& band, uint16_t bg, bool force) {
         const int width = band.width, height = band.height;
-        if (priorWidth != width || priorHeight != height) {
-            prior = {};
-            priorWidth = width;
-            priorHeight = height;
-            force = true;
-        }
+        const bool full = force || background != bg || priorWidth != width || priorHeight != height;
+        priorWidth = width;
+        priorHeight = height;
+        background = bg;
         const auto pair = uint32_t(bg) * 0x10001u;
         int l = width, r = 0, t = height, b = 0;
         for (int y = 0; y < height; ++y) {
@@ -57,8 +55,6 @@ struct BandUpdate {
             b = std::max(b, prior.y + prior.h);
         }
         prior = current;
-        bool full = force || background != bg;
-        background = bg;
         if (!full && (r <= l || b <= t))
             return {};
         if (full || (r - l) * (b - t) > width * height * 9 / 10)

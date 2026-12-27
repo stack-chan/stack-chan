@@ -20,34 +20,23 @@ static void copyArea(uint16_t* target, const Surface& band, BandUpdate::Area are
 }
 
 static void splitDrawerTransfer() {
-    constexpr int width = 320, rows = 30, visible = drawerOpenX;
-    std::vector<uint16_t> screen(width * rows, 0x2125), source(width * rows);
+    // Only the left half belongs to this transfer. The other half already holds the menu.
+    uint16_t pixels[] = {1, 2, 9, 9, 3, 4, 9, 9};
+    uint16_t screen[] = {0, 0, 7, 7, 0, 0, 7, 7};
     BandUpdate update;
-    int previousWidth = 0;
-    uint16_t covered = screen.front();
-    for (int step = 0; step < 7; ++step) {
-        const bool force = step == 4, fullWidth = step == 5;
-        const int columns = fullWidth ? width : visible;
-        std::fill(source.begin(), source.end(), 0);
-        for (int y = 0; y < rows; ++y) {
-            auto row = source.data() + y * width;
-            std::fill(row + visible, row + width, fullWidth ? 0 : 0xbeef);
-            if (step != 3)
-                std::fill(row + 7 * step, row + (force ? visible : 54 + 5 * step), uint16_t(y + 1));
-        }
-        const Surface band{source.data(), columns, rows, width};
-        auto box = update.changed(band, 0, force);
-        assert(box.x + box.w <= columns);
-        if (force || columns != previousWidth)
-            assert(box.w == columns && box.h == rows);
-        copyArea(screen.data(), band, box);
-        previousWidth = columns;
-        if (fullWidth)
-            covered = 0;
-        for (int y = 0; y < rows; ++y)
-            for (int x = 0; x < width; ++x)
-                assert(screen[y * width + x] == (x < columns ? source[y * width + x] : covered));
-    }
+    Surface band{pixels, 2, 2, 4};
+    copyArea(screen, band, update.changed(band, 0, false));
+    assert(screen[0] == 1 && screen[2] == 7 && screen[5] == 4 && screen[7] == 7);
+    std::fill_n(pixels, 8, 0);
+    copyArea(screen, band, update.changed(band, 0, false));
+    assert(screen[0] == 0 && screen[5] == 0 && screen[7] == 7);
+    assert(!update.changed(band, 0, false).w);
+    assert(update.changed(band, 0, true).w == 2);
+    band.width = 4;
+    copyArea(screen, band, update.changed(band, 0, false));
+    assert(std::equal(pixels, pixels + 8, screen));
+    band.width = 2;
+    assert(update.changed(band, 0, false).w == 2);
 }
 
 int main(int argc, char** argv) {

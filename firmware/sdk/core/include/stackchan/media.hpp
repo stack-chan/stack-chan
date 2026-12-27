@@ -121,8 +121,8 @@ class MediaPlayer {
     }
 public:
     MediaPlayer() = default;
-    constexpr explicit MediaPlayer(Prebuffer& buffer, Mode mode = Mode::live)
-        : url_{}, prebuffer_(&buffer), bufferedMode_(mode) {}
+    constexpr explicit MediaPlayer(Prebuffer& buffer, Mode mode = Mode::live, Get::Accept accept = nullptr)
+        : get_(accept), url_{}, prebuffer_(&buffer), bufferedMode_(mode) {}
     MediaPlayer(const MediaPlayer&) = delete;
     State state() const { return state_; }
     bool interrupted() const { return interrupted_; }

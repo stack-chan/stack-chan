@@ -209,7 +209,10 @@ def export_sdk(args):
     files.extend((FIRMWARE / "abi/include").rglob("*.h"))
     files.extend((FIRMWARE / "sdk/core/include").rglob("*.hpp"))
     files.extend((FIRMWARE / "sdk/providers/include").rglob("*.hpp"))
-    files.extend([FIRMWARE / "sdk/src/memory.cpp", FIRMWARE / "packages/examples/hello_balloon/mod.cpp"])
+    files.append(FIRMWARE / "sdk/src/memory.cpp")
+    files.extend(path for path in (FIRMWARE / "packages/examples").rglob("*")
+                 if path.is_file() and (path.suffix in {".cpp", ".c", ".hpp", ".h", ".inc"}
+                                        or path.name.startswith("LICENSE")))
     args.output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=args.output.parent) as work:
         archive = Path(work) / "sdk.zip"

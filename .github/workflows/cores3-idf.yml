@@ -9,7 +9,7 @@ on:
       - "firmware/runtime/**"
       - "firmware/sdk/**"
       - "firmware/packages/default_behavior/**"
-      - "firmware/packages/examples/hello_balloon/**"
+      - "firmware/packages/examples/**"
       - "firmware/ports/esp_idf/**"
       - "firmware/vendor/stackchan-voice/**"
       - ".github/workflows/cores3-idf.yml"

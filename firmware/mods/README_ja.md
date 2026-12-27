@@ -74,7 +74,7 @@ WASMホストで使う場合も、`lin`などTypeScriptをサポートするタ�
 
 | サンプル | 確認できる機能 |
 | --- | --- |
-| [`stackchan_minigames`](./examples/stackchan_minigames/) | JUMP、CATCH、UI Playgroundを収録したミニアプリショーケース |
+| [`stackchan_minigames`](./examples/stackchan_minigames/) | JUMP、CATCH、UI Playground、Touch Checkを収録したミニアプリショーケース |
 | [`ai_conversation`](./examples/ai_conversation/) | プッシュ・トゥ・トークとLive WebRTCの音声対話 |
 | [`pose_sync`](./examples/pose_sync/) | Local Peerで端末間の首の向きを同期 |
 | [`dock_bridge`](./examples/dock_bridge/) | M5StackChan CoreS3でUSB Dockの会話を操作 |

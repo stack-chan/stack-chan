@@ -18,7 +18,6 @@
  *
  */
 
-import Touch from 'M5StackCoreS3Touch'
 import RFID from 'embedded:sensor/RFID/ST25R3916'
 import TouchPanel from 'embedded:sensor/Touch/Si12T'
 import device from 'sdk-board-provider'
@@ -26,20 +25,6 @@ import device from 'sdk-board-provider'
 // Camera SCCB reuses the initialized internal bus on port 1.
 device.i2c.internal.port = 1
 device.rtc.clock.port = 1
-
-// Keep Chan's polling configuration; the SDK supplies buses, IMU, RTC and backlight.
-device.sensor.Touch = class {
-  constructor(options) {
-    trace('[m5stackchan-cores3] Touch provider init hz=400000 polling\n')
-    const result = new Touch({
-      ...options,
-      sensor: { ...device.i2c.internal, io: device.io.SMBus, hz: 400_000 },
-    })
-    result.configure({ threshold: 20, active: false, timeout: 10 })
-    // biome-ignore lint/correctness/noConstructorReturn: Moddable providers return peripheral instances.
-    return result
-  }
-}
 
 device.sensor.TouchPanel = class {
   constructor(options) {

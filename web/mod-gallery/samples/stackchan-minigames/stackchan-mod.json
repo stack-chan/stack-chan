@@ -3,10 +3,10 @@
   "format": "tech.stackchan.mod",
   "schemaVersion": 1,
   "id": "sample.stackchan-minigames",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "type": "text",
   "name": "ミニアプリショーケース",
-  "description": "JUMPとCATCHを遊び、UI Playgroundで選択肢、ヘルプ、通知を試せます。",
+  "description": "JUMPとCATCHで遊べます。UI Playgroundで選択肢、ヘルプ、通知を試し、Touch Checkでタッチ位置と軌跡を確認できます。",
   "author": "Stack-chan Community",
   "license": "Apache-2.0 AND MIT",
   "source": {

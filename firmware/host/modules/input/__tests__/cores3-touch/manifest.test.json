@@ -1,0 +1,12 @@
+{
+  "include": ["../../manifest.json", "../../../testing/manifest.json"],
+  "modules": {
+    "main": "./cores3-touch.test",
+    "cores3-touch": "../../../../platforms/m5stackchan_cores3/host/ft6206_async_m5stackchan"
+  },
+  "config": {
+    "touchIdleIntervalMs": 12,
+    "touchActiveIntervalMs": 4,
+    "touchReleaseDebounceMs": 40
+  }
+}

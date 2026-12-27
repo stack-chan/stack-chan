@@ -12,8 +12,7 @@ import { moduleTestResult, startXsdbSession, stopProcessGroup } from './lib/xsdb
 const DEFAULT_ROOTS = ['host/app', 'host/modules', 'mods/examples']
 const XSBUG_HOST = process.env.STACKCHAN_MODULE_TEST_XSBUG_HOST ?? '127.0.0.1'
 // Piu/GTK tests can spend more than 15 seconds starting mcsim while another
-// manifest is compiling on a shared CI runner. Successful tests still return
-// as soon as they trace the PASS marker; this only gives a cold simulator more headroom.
+// manifest is compiling on a shared CI runner. This gives a cold simulator more headroom.
 const RUNTIME_TIMEOUT_MS = Number.parseInt(process.env.STACKCHAN_MODULE_TEST_TIMEOUT_MS ?? '30000', 10)
 const BUILD_TIMEOUT_MS = Number.parseInt(process.env.STACKCHAN_MODULE_TEST_BUILD_TIMEOUT_MS ?? '360000', 10)
 const FILTER = process.env.STACKCHAN_MODULE_TEST_FILTER
@@ -248,6 +247,7 @@ async function runSimulator({ binDir, port, logServer, display, configHome }) {
 
   return await new Promise((resolveRun) => {
     let settled = false
+    let passObserved = false
     let stdout = ''
     let stderr = ''
     const xvfbCommand = ['xvfb-run', '-n', String(display), simulator, join(binDir, 'mc.so')]
@@ -279,12 +279,22 @@ async function runSimulator({ binDir, port, logServer, display, configHome }) {
       settled = true
       clearTimeout(timeout)
       clearInterval(poll)
-      await stopProcessGroup(child)
+      const requestedChildEscalation = await stopProcessGroup(child)
       // Output can arrive while the owned process group is shutting down.
       if (result.status === 'ok') {
         if (logServer.getError()) result = { status: 'debugger-error', message: logServer.getError() }
         else if (fatalFailurePattern.test(logServer.getLog())) result = { status: 'failure-marker' }
         else if (moduleTestResult(logServer.getLog()) === 'fail') result = { status: 'test-failed' }
+        else if (
+          child.exitCode !== null ||
+          (child.signalCode !== 'SIGTERM' && !(child.signalCode === 'SIGKILL' && requestedChildEscalation))
+        ) {
+          result = {
+            status: 'exit',
+            code: child.exitCode,
+            signal: child.signalCode,
+          }
+        }
       }
       resolveRun({ ...result, stdout, stderr, log: logServer.getLog() })
     }
@@ -311,7 +321,14 @@ async function runSimulator({ binDir, port, logServer, display, configHome }) {
       } else if (moduleTestResult(log) === 'fail') {
         finish({ status: 'test-failed' })
       } else if (moduleTestResult(log) === 'pass') {
-        finish({ status: 'ok' })
+        // PASS is provisional until the next observation. A simulator can
+        // trace PASS just before exiting; give its wrapper time to report the
+        // natural exit instead of masking it with our teardown signal.
+        if (passObserved) finish({ status: 'ok' })
+        else {
+          passObserved = true
+          clearTimeout(timeout)
+        }
       }
     }, 100)
 

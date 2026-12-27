@@ -104,13 +104,12 @@ export function prepareVersionSdkconfig({
     path.resolve(sourceDirectory) === path.resolve(moddableDirectory, 'build/devices/esp32/xsProj-esp32')
   let source = isBaseConfig ? '' : readFileSync(sourcePath, 'utf8')
   // The SDK merges this application overlay after manifest esp32Config.
-  // Preserve WebRTC's codec and allocation settings. Board-specific flash and
-  // PSRAM timing remains unchanged in the standard distribution.
+  // Preserve WebRTC codec and allocation settings without changing the board timing.
   if (realtime)
     source = source
       .replace(/^CONFIG_AUDIO_(ENCODER|DECODER)_OPUS_SUPPORT=.*$/gm, 'CONFIG_AUDIO_$1_OPUS_SUPPORT=y')
       .replace(/^CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=.*\n?/gm, '')
-  // Only explicitly selected performance profiles change memory bus timing.
+  // Let optional performance profiles supply their own memory bus timing.
   if (memoryPerformance)
     source = source.replace(/^CONFIG_(?:SPIRAM_SPEED_(?:40M|80M)|ESPTOOLPY_FLASHMODE_(?:DIO|QIO))=.*\n?/gm, '')
   const sdkconfig = renderVersionSdkconfig(source, moddableVersion, manifestOverrides)

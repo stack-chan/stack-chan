@@ -45,11 +45,11 @@ python3 ports/esp_idf/tools/mod.py build packages/examples/ai_conversation/mod.c
 | calibration / setup_rs30x | 首の校正とRS30xの動作確認。後者はボタンAで回転 |
 | dynamixel | タップでID 1・2の位置取得とLED切替。自動運転や動作モード変更は行いません |
 | m5stackchan_smoke | Drawerから首と頭部LEDの動作確認を開始 |
-| mediapipe_ble / mcp | BLEでの追従とMCPサーバーの例。MCPは初期停止。Drawerの「MCP (HTTP)」で起動・停止します |
+| mediapipe_ble / mcp | BLEは送信元を認証しないため、視線・表情・手だけを画面に反映し、首は動かしません。MCPは初期停止。Drawerの「MCP (HTTP)」で起動・停止します |
 | rfid / unit_temperature | 対応する外付けユニットが必要 |
 
 MCPは平文HTTPで認証トークンも暗号化されません。隔離した試験用ネットワークで専用の使い捨てトークンを使い、利用後は停止してください。
 
-首を使う例は機体の原点・可動範囲を確認してから使ってください。追従やメディアの視線操作でも首が動くことがあります。
+首を使う例は機体の原点・可動範囲を確認してから使ってください。姿勢同期やメディアの視線操作でも首が動くことがあります。
 
 `dock_rtc` のHub経由のWebRTC接続と `muse_conversation` のペアリング・会話は、このSDKに対応する接続機能がないため未収録です。USBの `dock_bridge` とは接続方式が異なります。

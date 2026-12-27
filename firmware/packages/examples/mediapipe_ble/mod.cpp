@@ -4,8 +4,8 @@ namespace {
 using namespace stackchan;
 LocalPeerSession session{};
 StackchanContext* robot{};
-uint64_t lastReceived{}, retryAt{};
-bool received{}, torque{}, posePending{};
+uint64_t lastReceived{};
+bool received{}, posePending{};
 int shownEmotion = -1;
 tracking::Update pending;
 void message(const sc_peer_message& m, void*) {
@@ -37,10 +37,14 @@ void message(const sc_peer_message& m, void*) {
         pending.hasParts = true;
     }
 }
+void gaze(StackchanContext& ctx, float yaw, float pitch) {
+    // BLE tracking controls the display only. Positive pitch points up.
+    ctx.face.setGaze(Eye::left, yaw / .75f, -pitch);
+    ctx.face.setGaze(Eye::right, yaw / .75f, -pitch);
+}
 void reset(StackchanContext& ctx) {
-    received = ctx.motion.setTorque(false).isErr();
-    retryAt = 0;
-    posePending = torque = false;
+    received = posePending = false;
+    gaze(ctx, 0, 0);
     pending = {};
     if (shownEmotion != 0) {
         ctx.face.setEmotion(Emotion::neutral);
@@ -71,15 +75,11 @@ Status tick(StackchanContext& ctx) {
         if (clock.isErr() || clock.value().now_us < lastReceived ||
             clock.value().now_us - lastReceived >= 1000000) {
             reset(ctx);
-            if (received)
-                return ctx.lifecycle.schedule(5000);
         } else {
-            if (!torque && clock.value().now_us >= retryAt) {
-                torque = ctx.motion.setTorque(true).isOk();
-                retryAt = clock.value().now_us + 5000000;
-            }
-            if (torque && posePending && ctx.motion.setPose({pending.yaw, pending.pitch, 0, .12f}).isOk())
+            if (posePending) {
+                gaze(ctx, pending.yaw, pending.pitch);
                 posePending = false;
+            }
             if (pending.emotion >= 0) {
                 if (pending.emotion != shownEmotion) {
                     ctx.face.setEmotion(Emotion(pending.emotion));

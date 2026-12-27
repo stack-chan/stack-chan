@@ -8,7 +8,7 @@ const root = fileURLToPath(new URL('../../', import.meta.url))
 const sdk = process.env.MODDABLE
 if (!sdk) throw new Error('Set MODDABLE to the installed Moddable SDK.')
 const runtime = path.join(root, 'web/avatar-dsl/runtime')
-const native = path.join(root, 'firmware/host/modules/ui/components/face/avatar-native')
+const native = path.join(root, 'firmware/ports/moddable/host/modules/ui/components/face/avatar-native')
 const freetype = path.join(sdk, 'modules/commodetto/freetype')
 const smooth = path.join(freetype, 'src/smooth')
 if (!existsSync(path.join(smooth, 'ftgrays.c'))) throw new Error('The current SDK FreeType sources are required.')

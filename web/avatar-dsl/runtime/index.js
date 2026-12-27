@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { createContext } from '../../../firmware/mods/examples/avatar-dsl/context.js'
+import { createContext } from '../../../firmware/ports/moddable/mods/examples/avatar-dsl/context.js'
 
 export const LIMITS = Object.freeze({ bytecode: 70000, pixels: 262144, instructions: 50000, draws: 96 })
 const defaultWasmURL = new URL('./avds.wasm', import.meta.url)

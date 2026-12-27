@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { STACKCHAN_HOST_API_VERSION } from '../../firmware/host/app/mod-host-api.js'
+import { STACKCHAN_HOST_API_VERSION } from '../../firmware/ports/moddable/host/app/mod-host-api.js'
 import * as Blockly from 'blockly'
 import { javascriptGenerator, Order } from 'blockly/javascript'
 import { assembleModSource, generateModSource, registerStackchanBlocks } from './blocks.mjs'

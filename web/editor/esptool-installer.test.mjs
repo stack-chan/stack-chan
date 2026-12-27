@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
-import { firmwareDescriptorVersion } from '../../firmware/scripts/lib/moddable-version.mjs'
+import { firmwareDescriptorVersion } from '../../firmware/ports/moddable/scripts/lib/moddable-version.mjs'
 import { inspectDeploymentCompatibility } from './capabilities.mjs'
 import {
   bytesToBinaryString,

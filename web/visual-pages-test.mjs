@@ -183,7 +183,7 @@ try {
   assert.equal(sourceResponse.status(), 200)
   assert.deepEqual(
     await sourceResponse.body(),
-    readFileSync(new URL('../firmware/mods/examples/stackchan_minigames/miniapp.ts', import.meta.url))
+    readFileSync(new URL('../firmware/ports/moddable/mods/examples/stackchan_minigames/miniapp.ts', import.meta.url))
   )
   assert.equal(await selectedMiniGames.getByText('ミニアプリ', { exact: true }).count(), 1)
   const minigamesArtifacts = await galleryArtifacts('stackchan-minigames')
@@ -205,7 +205,7 @@ try {
     assert.equal(response.status(), 200, sample)
     assert.deepEqual(
       await response.body(),
-      readFileSync(new URL(`../firmware/mods/examples/${sample.replaceAll('-', '_')}/mod.js`, import.meta.url)),
+      readFileSync(new URL(`../firmware/ports/moddable/mods/examples/${sample.replaceAll('-', '_')}/mod.js`, import.meta.url)),
       sample
     )
   }

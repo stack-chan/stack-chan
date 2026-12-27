@@ -2,7 +2,7 @@
 
 Install the hook from the repository root with:
 
-    npm --prefix firmware run install-hook
+    npm --prefix firmware/ports/moddable run install-hook
 
 Use the same Linux/WSL environment as CI: Node 22, installed firmware and web npm
 dependencies, the pinned Moddable SDK and ESP-IDF, Emscripten, Linux simulator
@@ -35,7 +35,7 @@ Branch deletions and tag pushes do not run this hook. GitHub CI remains required
   build, gallery generation and web verification.
 - Standalone hardware test CLI and its tests/docs (when the CLI and its test
   are present): pinned Biome, fast Node checks, the hardware-test and installer
-  mock tests, and CLI help. The only `firmware/package.json` exception is adding
+  mock tests, and CLI help. The only `firmware/ports/moddable/package.json` exception is adding
   the exact `test:hardware` script and registering its test without other
   changes; dependency changes select full checks.
 - Shared firmware, API, workflow or unknown changes: the full suite, including
@@ -49,15 +49,15 @@ switching toolchain or manifest mappings as described in AGENTS.md.
 
 Run the whole gate manually from a clean checkout:
 
-    node firmware/scripts/preflight.mjs --all
+    node firmware/ports/moddable/scripts/preflight.mjs --all
 
 Preview the plan without running checks:
 
-    node firmware/scripts/preflight.mjs --all --dry-run
+    node firmware/ports/moddable/scripts/preflight.mjs --all --dry-run
 
 To reproduce an individual group (for example an XS failure):
 
-    node firmware/scripts/preflight.mjs --check xs
+    node firmware/ports/moddable/scripts/preflight.mjs --check xs
 
 A failed command or unavailable prerequisite blocks the push. CI also checks
 additional conditions (including clean checkout, sanitizer runs, dependency

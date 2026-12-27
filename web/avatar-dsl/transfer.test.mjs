@@ -2,8 +2,8 @@ import assert from 'node:assert/strict'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { test } from 'node:test'
 import { JSDOM } from 'jsdom'
-import { STACKCHAN_HOST_API_VERSION } from '../../firmware/host/app/mod-host-api.js'
-import { compile } from '../../firmware/tools/avatar-dsl/compiler/compile.js'
+import { STACKCHAN_HOST_API_VERSION } from '../../firmware/ports/moddable/host/app/mod-host-api.js'
+import { compile } from '../../firmware/ports/moddable/tools/avatar-dsl/compiler/compile.js'
 import { buildModArchive, isXsArchive, xsArchiveVersion } from '../editor/mod-builder.mjs'
 import { archiveModHostApiVersion } from '../editor/mod-host-api.mjs'
 import createTools from '../editor/vendor/tools.js'
@@ -30,7 +30,7 @@ const fixtureArchive = () => {
 }
 
 async function sharedProject() {
-  const base = new URL('../../firmware/mods/examples/avatar-dsl/', import.meta.url)
+  const base = new URL('../../firmware/ports/moddable/mods/examples/avatar-dsl/', import.meta.url)
   return createTransferProject({
     bytecode: fixture,
     nativeFaceSource: await readFile(new URL('native-face.js', base), 'utf8'),
@@ -59,7 +59,7 @@ test('packages shared native adapter and both face resources in a real WASM-buil
   const fallback = project.files.find((file) => file.path.endsWith('default_face.avbc')).bytes
   assert.ok(Buffer.from(archive).includes(Buffer.from(fallback)), 'native safe fallback is embedded')
   for (const name of ['native-face.js', 'context.js']) {
-    const source = await readFile(new URL(`../../firmware/mods/examples/avatar-dsl/${name}`, import.meta.url))
+    const source = await readFile(new URL(`../../firmware/ports/moddable/mods/examples/avatar-dsl/${name}`, import.meta.url))
     assert.deepEqual(Buffer.from(project.files.find((file) => file.path === name).bytes), source)
   }
   const output = new URL('./.test-output/', import.meta.url)

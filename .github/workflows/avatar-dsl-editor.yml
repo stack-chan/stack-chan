@@ -4,9 +4,9 @@ on:
   pull_request:
     paths:
       - "web/**"
-      - "firmware/tools/avatar-dsl/**"
-      - "firmware/mods/examples/avatar-dsl/**"
-      - "firmware/host/modules/ui/components/face/avatar-native/**"
+      - "firmware/ports/moddable/tools/avatar-dsl/**"
+      - "firmware/ports/moddable/mods/examples/avatar-dsl/**"
+      - "firmware/ports/moddable/host/modules/ui/components/face/avatar-native/**"
       - ".github/workflows/avatar-dsl-editor.yml"
   workflow_dispatch:
 

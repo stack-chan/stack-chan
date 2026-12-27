@@ -1,4 +1,4 @@
-import { compile } from '../../firmware/tools/avatar-dsl/compiler/compile.js'
+import { compile } from '../../firmware/ports/moddable/tools/avatar-dsl/compiler/compile.js'
 import { writeFileSync, mkdirSync, readFileSync } from 'node:fs'
 import { createRuntime } from './runtime/index.js'
 

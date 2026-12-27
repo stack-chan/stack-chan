@@ -9,7 +9,7 @@ Web tools のホーム・ナビゲーションから `/avatar-dsl/` を開く。
 ## 小さい統合設計
 
 - ページ枠・テーマ・ナビゲーションは既存 React `AppShell`。エディタは既存 `editor-model.mjs` と DOM 制御を利用し、React の mount/unmount で worker、イベント、WebMCP 登録を解除する。
-- コンパイラは `firmware/tools/avatar-dsl/compiler/compile.js`。WASM は固定ベースの C VM・group clip planner と現行 SDK の FreeType。native.c の既存 outline 生成を `avds-outline.h` へ抽出し、実機と WASM の両方から使用する。
+- コンパイラは `firmware/ports/moddable/tools/avatar-dsl/compiler/compile.js`。WASM は固定ベースの C VM・group clip planner と現行 SDK の FreeType。native.c の既存 outline 生成を `avds-outline.h` へ抽出し、実機と WASM の両方から使用する。
 - 新しい MOD 形式や host の AVBC 直接書込み API は追加しない。既存 `buildModArchive` が共有 native face adapter/context、編集 AVBC、安全な default AVBC を XS archive に収録する。既存 `installModToDevice` が対象機種・XS バージョン・firmware descriptor を検証し、発見した xs パーティションだけを書込み、読戻し・reset・disconnect する。
 - ソースは UTF-8 32 KiB、編集 AVBC は 16 KiB、VM は 12000 instructions/96 draw commands、planner は32 primitives。プレビューは期限付き worker。失敗すると前の画面を残し、AVBC 保存と転送を無効化する。選択コンテキストでの検証であり、任意 DSL の全分岐を静的に保証するものではない。実機 adapter の既存 fallback を保持する。
 

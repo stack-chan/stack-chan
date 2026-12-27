@@ -23,11 +23,11 @@ Codex Voice MODでは、`onContextCreated()`から通信を有効化し、音声
 
 統合後に、少なくとも次の実装が存在することを確認する。
 
-- `firmware/host/app/docks/android-usb-audio/dock.ts`
-- `firmware/host/app/remote-session/`
-- `firmware/host/modules/usb-audio/`
-- `firmware/host/app/manifest_android_usb_audio.json`
-- `firmware/mods/examples/dock_bridge/`
+- `firmware/ports/moddable/host/app/docks/android-usb-audio/dock.ts`
+- `firmware/ports/moddable/host/app/remote-session/`
+- `firmware/ports/moddable/host/modules/usb-audio/`
+- `firmware/ports/moddable/host/app/manifest_android_usb_audio.json`
+- `firmware/ports/moddable/mods/examples/dock_bridge/`
 
 既存のUSB dockは、`usbAudio.enabled=true`のときにhost起動中の`StackchanDock.start()`から`startUsbAudioBridge()`を呼ぶ。
 
@@ -409,7 +409,7 @@ Codex Voice MODはremote sessionの購読とgesture登録より先に`activate()
 
 `npm run test:unit`は77件中76件が成功した。
 
-失敗した`firmware/scripts/lib/firmware-command.test.mjs`の一件は、変更前から同じ実行環境で再現する子プロセスstdout取得の問題である。
+失敗した`firmware/ports/moddable/scripts/lib/firmware-command.test.mjs`の一件は、変更前から同じ実行環境で再現する子プロセスstdout取得の問題である。
 
 今回追加したfacadeとdock runtimeのunit testはすべて成功した。
 

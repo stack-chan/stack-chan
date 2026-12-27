@@ -53,7 +53,7 @@
 - 作業開始時点の HEAD は `d59cfd21d5e7bb4d3c2ad6cbe137eaffa74ea295` である。
 - `develop` との merge-base は `276f479184d37b23bb7b6844438d0f6cf07b7473` である。
 - 未コミット差分は `git status --short` で 186 件である。
-- `firmware/profile.png` と `firmware/stackchan.png` は生成物として `.gitignore` に追加し、修正コミットの対象外にする。
+- `firmware/ports/moddable/profile.png` と `firmware/ports/moddable/stackchan.png` は生成物として `.gitignore` に追加し、修正コミットの対象外にする。
 
 検証状態メモ：
 
@@ -955,4 +955,4 @@ wasm build と CoreS3 build を追加すると CI 時間が増える。
 - M5Stack 系実機 smoke は touch の復旧ログを得ているが、lookAt、record、TTS error recovery、Wi-Fi with MOD の一括 smoke は follow-up とする。
 - wasm simulator は CDP で起動、face rendering、face animation、drawer、Look toggle、camera preview まで確認済みである。
 - ブラウザ上の microphone error、playAudio、preference update 操作確認は follow-up smoke とする。
-- `firmware/profile.png` と `firmware/stackchan.png` は `.gitignore` に追加済みである。
+- `firmware/ports/moddable/profile.png` と `firmware/ports/moddable/stackchan.png` は `.gitignore` に追加済みである。

@@ -2,7 +2,7 @@
 
 ## レビュー公開準備（2026-10-31）
 
-GitHub 上に顔 DSL エディタの既存 PR/公開ブランチはなかった。#725 は `feat/avatar-dsl-face-mod` / `5038a62a454ca137b9e65b9a8e24293763c3a084` のまま未マージ。現在の develop は `fc58d32a8e134aa7d9a615f40628260ecfd87997`。旧合同履歴をそのまま develop 向けにすると別件の BLE/Wi-Fi/シミュレーター変更を含み、firmware/package.json に競合がある。
+GitHub 上に顔 DSL エディタの既存 PR/公開ブランチはなかった。#725 は `feat/avatar-dsl-face-mod` / `5038a62a454ca137b9e65b9a8e24293763c3a084` のまま未マージ。現在の develop は `fc58d32a8e134aa7d9a615f40628260ecfd87997`。旧合同履歴をそのまま develop 向けにすると別件の BLE/Wi-Fi/シミュレーター変更を含み、firmware/ports/moddable/package.json に競合がある。
 
 旧 HEAD `18ab688a1d976f200a8e2fb22542190ec6f63077` はローカルの `archive/webtools-face-dsl-before-ready-20261031` に保存した。`git rebase --onto 5038a62 457096bb feature/webtools-face-dsl` でエディタ2コミットを依存 head の上へ載せ替えた。重複した compiler cherry-pick は既に依存 head に含まれるため Git が除外した。#725、develop、他タスクのブランチは変更しない。新 PR の base は #725 のブランチとし、エディタ差分だけをレビュー対象にする。依存取り込み後は develop へ向け直す前に統合検証が必要。
 

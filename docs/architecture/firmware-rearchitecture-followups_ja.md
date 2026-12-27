@@ -2,7 +2,7 @@
 
 作成日：2026-06-30
 
-対象：`firmware/host`、`firmware/mods`、Moddable manifest、CI。
+対象：`firmware/ports/moddable/host`、`firmware/ports/moddable/mods`、Moddable manifest、CI。
 
 この文書は、ファームウェア再設計移行作業で時間がかかった箇所を、今後の設計改善課題として整理する。
 
@@ -124,7 +124,7 @@ Moddable manifest は include、platform 条件、resources の pseudo target、
 
 この節はファームウェア再構成の途中で検討した設計を記録しています。
 [#497の取り込み時](https://github.com/stack-chan/stack-chan/pull/497)には、フックごとに上書きする実装が入っています。
-現在の規則は[MODの実行モデル](../../firmware/mods/README_ja.md#modの実行モデル)を参照してください。
+現在の規則は[MODの実行モデル](../../firmware/ports/moddable/mods/README_ja.md#modの実行モデル)を参照してください。
 
 ### 起きた問題
 
@@ -140,7 +140,7 @@ Moddable manifest は include、platform 条件、resources の pseudo target、
 
 ### 解決策
 
-`default-behavior` は `firmware/host/app/default-behavior` に置く。
+`default-behavior` は `firmware/ports/moddable/host/app/default-behavior` に置く。
 
 ただし、実行規則は installed MOD の fallback に限定する。
 
@@ -152,7 +152,7 @@ Moddable manifest は include、platform 条件、resources の pseudo target、
 
 この規則により、利用者 MOD のボタン割り当てや画面操作を default behavior が上書きしない。
 
-また、`firmware/mods` は利用者向け MOD と sample MOD だけを置く場所として維持できる。
+また、`firmware/ports/moddable/mods` は利用者向け MOD と sample MOD だけを置く場所として維持できる。
 
 ## 6. sample MOD の TypeScript 化
 

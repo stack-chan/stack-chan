@@ -71,7 +71,7 @@ export default defineConfig({
     'import.meta.env.VITE_WASM_BUILD_ID': JSON.stringify(wasmBuildId()),
   },
   plugins: [react(), tailwindcss(), serveGallerySources(), copyRuntimeAssets()],
-  server: { fs: { allow: [page('.'), page('../firmware/host/app/mod-host-api.js')] } },
+  server: { fs: { allow: [page('.'), page('../firmware/ports/moddable/host/app/mod-host-api.js')] } },
   resolve: {
     alias: {
       '@/editor': fileURLToPath(new URL('./editor', import.meta.url)),

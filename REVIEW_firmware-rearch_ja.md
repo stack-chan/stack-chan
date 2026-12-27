@@ -26,7 +26,7 @@
 
 ### 1. タッチ入力が全プラットフォームで無効化されたまま [CONFIRMED]
 
-`firmware/host/app/compose.ts:188-194` — `const touch = undefined` / `const touchPanel = undefined` がハードコードされ、`Touch`/`TouchPanel` の import はコメントアウト（「CPU regression investigation: temporarily disable touch polling」）。
+`firmware/ports/moddable/host/app/compose.ts:188-194` — `const touch = undefined` / `const touchPanel = undefined` がハードコードされ、`Touch`/`TouchPanel` の import はコメントアウト（「CPU regression investigation: temporarily disable touch polling」）。
 
 - 影響: CoreS3 の撫でられジェスチャ（`on-context-created.ts:529-592` の petting 処理、約 60 行）が完全にデッドコード化。カメラプレビューの touchPanel pause/resume（commit c8c812f で追加）も守る対象が存在しない。MOD が読む `context.touch`/`touchPanel` は無警告で undefined。
 - 付随: `compose.ts:11` の `import config from 'mc/config'` が未使用になり biome が警告（実行確認済み）。`lint:fix` がこの import を自動削除すると、コメントアウトの復旧がさらに壊れる。
@@ -34,7 +34,7 @@
 
 ### 2. サーボポーズポーリング無効化で lookAt（注視追従）が全ドライバで死んでいる [CONFIRMED]
 
-`firmware/host/modules/motion/motion-controller.ts:122-124` — `Timer.repeat(this.updatePose, INTERVAL_POSE)` がコメントアウト。grep の結果、本番コードで `updatePose` を定期呼び出しする箇所は他にない。
+`firmware/ports/moddable/host/modules/motion/motion-controller.ts:122-124` — `Timer.repeat(this.updatePose, INTERVAL_POSE)` がコメントアウト。grep の結果、本番コードで `updatePose` を定期呼び出しする箇所は他にない。
 
 - 影響: `robot.lookAt()` は `#gazePoint` を保存するだけで、サーボは動かず `pose.body.rotation` も更新されない。drawer の「Look」トグル、`look_around` / `face_tracker` 等のサンプル MOD、`runtime-ui.ts` の相対視線計算（常に стале な 0,0,0 を参照）が影響を受ける。
 - テストは `updatePose()` を手動呼び出しするため退行を検出できない。fake timer による「Timer 経由で追従する」テストの追加を推奨。
@@ -42,7 +42,7 @@
 
 ### 3. MOD をインストールすると Wi-Fi に接続しなくなる回帰 [CONFIRMED]
 
-`firmware/host/app/app-behavior-resolver.ts:10-13` — MOD 存在時は `[mod]` のみを返し default behavior を完全置換。Wi-Fi 接続（`connectStoredWiFi`）は `default-behavior/on-launch.ts` にのみ存在する。
+`firmware/ports/moddable/host/app/app-behavior-resolver.ts:10-13` — MOD 存在時は `[mod]` のみを返し default behavior を完全置換。Wi-Fi 接続（`connectStoredWiFi`）は `default-behavior/on-launch.ts` にのみ存在する。
 
 - merge-base では `main.ts:269` が `await checkAndConnectWiFi()` を MOD フックの**前に無条件実行**し、フックは `mod.onLaunch ?? default.onLaunch` の per-hook フォールバックだった。
 - example MOD で `onLaunch` を定義しているのは `dynamixel` のみ。`chatgpt` / `ai_stackchan` / `cheerup_ws` / MCP 系などネットワーク必須 MOD は、有効な Wi-Fi 設定があっても接続なしで起動し全滅する。
@@ -51,42 +51,42 @@
 
 ### 4. wasm ビルドが壊れている: manifest に `app-behavior-resolver` が無い [CONFIRMED]
 
-`firmware/host/platforms/wasm/manifest.json:21-41` — modules 列挙に `../../app/app-behavior-resolver` が無いが、`host/app/main.ts:5` は `./app-behavior-resolver` を import している（`host/app/manifest.json:29` には存在）。commit 6f0837e で resolver を追加した際の wasm 側未追従。
+`firmware/ports/moddable/host/platforms/wasm/manifest.json:21-41` — modules 列挙に `../../app/app-behavior-resolver` が無いが、`host/app/main.ts:5` は `./app-behavior-resolver` を import している（`host/app/manifest.json:29` には存在）。commit 6f0837e で resolver を追加した際の wasm 側未追従。
 
 - 影響: `npm run build:wasm`（web シミュレータ）がモジュール解決で失敗する。CI に build:wasm が無いため検出されない。
 - 推奨: wasm manifest への追加＋app モジュール列挙の二重管理解消（共通 include 化 or architecture check への追加）＋CI への build:wasm 追加。
 
 ### 5. preference ドメイン `renderer`→`ui` 改名に移行パスが無い [CONFIRMED]
 
-`firmware/host/modules/preferences/consts.ts` — DOMAIN から `renderer` が消え `ui` になったが、フォールバック読み出しも移行処理もない。
+`firmware/ports/moddable/host/modules/preferences/consts.ts` — DOMAIN から `renderer` が消え `ui` になったが、フォールバック読み出しも移行処理もない。
 
 - 影響: 旧ファームで flash に保存された `renderer.type='dog'` 等は無視され、顔が silent に `simple` へ戻る。さらに **`web/preference/index.html` は今も `renderer.type` を送信しており**（67, 148-149 行目）、web コンソールからの顔設定が新ファームに効かない。
 - 推奨: 初回起動時の `renderer`→`ui` 移行（または両ドメイン読み）と、web 側の追従修正。
 
 ### 6. `npm run check:architecture` が失敗しており CI が赤になる [CONFIRMED]
 
-実行確認: subtest「provides a M5StackChan CoreS3 smoke MOD with no private config」が fail（`platform-manifest.architecture.ts:66` の正規表現 `/esp32:\.\/host\/platforms\/m5stackchan_cores3/` が、書き換え後の `firmware/docs/m5stackchan-cores3-smoke.md` にマッチしない）。
+実行確認: subtest「provides a M5StackChan CoreS3 smoke MOD with no private config」が fail（`platform-manifest.architecture.ts:66` の正規表現 `/esp32:\.\/host\/platforms\/m5stackchan_cores3/` が、書き換え後の `firmware/ports/moddable/docs/m5stackchan-cores3-smoke.md` にマッチしない）。
 
 - `.github/workflows/build.yml:51` がこのチェックを実行するため、このまま push すると CI が落ちる。移行計画の「[x] 対応済み：check:architecture を実行する」というチェックと実態が矛盾。
 - 推奨: 検査の期待値を新しいビルドコマンド表記（`npm run build:m5stackchan_cores3`）に合わせて更新。
 
 ### 7. `Microphone.record()` が 2 回目以降常に失敗する [CONFIRMED]
 
-`firmware/host/modules/audio/microphone.ts:40` — `this.recording = true` を設定するが、resolve する両経路（chunk 枯渇時・満杯時）で false に戻さない。
+`firmware/ports/moddable/host/modules/audio/microphone.ts:40` — `this.recording = true` を設定するが、resolve する両経路（chunk 枯渇時・満杯時）で false に戻さない。
 
 - 影響: drawer の「Record and playback」を 2 回押すと `Error('already recording')`。録音は 1 起動 1 回のみ。
 - 修正: resolve 直前に `this.recording = false`（reject/close 経路含む）。
 
 ### 8. 後から追加したバルーン／エフェクトに顔テーマが適用されない [CONFIRMED]
 
-`firmware/host/modules/ui/views/main/face-view.ts:82-87` — `faceStatesEqual` による早期 return が `onFaceState` の配布ごとスキップするため、状態が静止している間に追加されたコンテンツは初回の `onFaceState` を受け取れない。
+`firmware/ports/moddable/host/modules/ui/views/main/face-view.ts:82-87` — `faceStatesEqual` による早期 return が `onFaceState` の配布ごとスキップするため、状態が静止している間に追加されたコンテンツは初回の `onFaceState` を受け取れない。
 
 - `addEffect` は再配布（rehydrate）をしない（`setFace` は `applyFaceState` で再送しており非対称）。`SpeechBalloon` は `onDisplaying` でデフォルト状態（白地/黒字）を適用するため、`setColor` でテーマ設定後に `showBalloon('moving...')` 等（発話なし＝mouth 変化なし）を呼ぶと、**次に顔状態が変わるまでデフォルト配色で表示される**。emoticon も同機構だが通常は emotion 変更と同時なので次 tick で自己修復する。
 - 修正: `addEffect`/`showBalloon` 時に現在の faceState/palette を新規コンテンツへ配布する（`setFace` と同じ rehydrate パターン）。
 
 ### 9. TTS エラー時に口が開いたままになる／エンジンが固まり得る [CONFIRMED / PLAUSIBLE]
 
-全 6 デバイス TTS エンジン共通（例: `firmware/host/modules/audio/tts-local.ts:60-67`）:
+全 6 デバイス TTS エンジン共通（例: `firmware/ports/moddable/host/modules/audio/tts-local.ts:60-67`）:
 
 - [CONFIRMED] `onError` 経路は `callback(e)` を呼ぶが `onDone` を呼ばないため、`runtime-audio.ts` の口閉じ処理（`onMouthOpenChanged(0)`）がエラー時に走らず、発話途中エラーで口が開いたまま残る。
 - [PLAUSIBLE] `this.streaming = true` の直後に streamer コンストラクタが同期 throw すると（不正ホスト等）、フラグが立ったままになり以後常に「already playing」。
@@ -94,7 +94,7 @@
 
 ### 10. `playAudio` がデバイスで常に no-op [CONFIRMED]
 
-`firmware/host/app/runtime-audio.ts:99-104` — `Tone` を optional な `play` 持ちへキャストするだけで、デバイス版 `tone.ts` に `play()` は存在しない（wasm 版のみ実装）。capability（`capabilities.ts:71`）は全ターゲットに `playAudio(): Promise<boolean>` を公開しており、契約が実態を偽っている。現状リポジトリ内に呼び出し元はないが、MOD 作者は無警告で false を受け取る。
+`firmware/ports/moddable/host/app/runtime-audio.ts:99-104` — `Tone` を optional な `play` 持ちへキャストするだけで、デバイス版 `tone.ts` に `play()` は存在しない（wasm 版のみ実装）。capability（`capabilities.ts:71`）は全ターゲットに `playAudio(): Promise<boolean>` を公開しており、契約が実態を偽っている。現状リポジトリ内に呼び出し元はないが、MOD 作者は無警告で false を受け取る。
 
 ---
 

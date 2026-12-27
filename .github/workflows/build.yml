@@ -76,7 +76,7 @@ jobs:
         with:
           install-moddable: "false"
       - name: Run Biome
-        working-directory: ./firmware
+        working-directory: ./firmware/ports/moddable
         run: node scripts/preflight.mjs --check biome
 
   test-fast:
@@ -89,31 +89,31 @@ jobs:
         with:
           install-moddable: "false"
       - name: Install web dependencies
-        working-directory: ./firmware
-        run: npm --prefix ../web ci
+        working-directory: ./firmware/ports/moddable
+        run: npm --prefix ../../../web ci
       - name: Run firmware tests
-        working-directory: ./firmware
+        working-directory: ./firmware/ports/moddable
         run: npm run test
       - name: Test local preflight selection and actual Git hook
-        working-directory: ./firmware
+        working-directory: ./firmware/ports/moddable
         run: |
           node --test scripts/lib/preflight.test.mjs
           bash scripts/lib/preflight-hook.test.sh
       - name: Verify native AVDS engine and sanitizers
-        working-directory: ./firmware
+        working-directory: ./firmware/ports/moddable
         run: npm run test:avatar-dsl:native && AVDS_SANITIZE=1 npm run test:avatar-dsl:native
       - name: Verify AVDS strict clip and continuous damage planning
-        working-directory: ./firmware
+        working-directory: ./firmware/ports/moddable
         run: npm run test:avatar-dsl:damage && AVDS_SANITIZE=1 npm run test:avatar-dsl:damage
       - name: Run legacy name checks
-        working-directory: ./firmware
+        working-directory: ./firmware/ports/moddable
         run: npm run check:legacy-names
       - name: Run architecture checks
-        working-directory: ./firmware
+        working-directory: ./firmware/ports/moddable
         run: npm run check:architecture
       - name: Run web tool tests
-        working-directory: ./firmware
-        run: npm --prefix ../web test && npm --prefix ../web run check:editor-artifacts
+        working-directory: ./firmware/ports/moddable
+        run: npm --prefix ../../../web test && npm --prefix ../../../web run check:editor-artifacts
 
   test-moddable:
     needs: changes
@@ -134,17 +134,17 @@ jobs:
         uses: actions/cache@v6
         with:
           path: |
-            ./firmware/dist/tmp/lin
-            ./firmware/dist/bin/lin
+            ./firmware/ports/moddable/dist/tmp/lin
+            ./firmware/ports/moddable/dist/bin/lin
           key: ${{ steps.setup.outputs.moddable-cache-key }}-lin-tests-v2-shard-${{ matrix.shard }}-${{ github.sha }}
           restore-keys: |
             ${{ steps.setup.outputs.moddable-cache-key }}-lin-tests-v2-shard-${{ matrix.shard }}-
       - name: Run manifest preflight
         if: matrix.shard == 0
-        working-directory: ./firmware
+        working-directory: ./firmware/ports/moddable
         run: source "$HOME/.local/share/xs-dev-export.sh" && node scripts/preflight.mjs --check manifest
       - name: Run Moddable module tests
-        working-directory: ./firmware
+        working-directory: ./firmware/ports/moddable
         env:
           STACKCHAN_MODULE_TEST_SHARD_INDEX: ${{ matrix.shard }}
           STACKCHAN_MODULE_TEST_SHARD_TOTAL: 2
@@ -153,7 +153,7 @@ jobs:
 
       - name: Build package MOD regression fixtures
         if: matrix.shard == 0
-        working-directory: ./firmware
+        working-directory: ./firmware/ports/moddable
         run: source "$HOME/.local/share/xs-dev-export.sh" && node scripts/preflight.mjs --check package
 
       - name: Upload simulator test logs
@@ -162,8 +162,8 @@ jobs:
         with:
           name: moddable-simulator-logs-${{ matrix.shard }}
           path: |
-            firmware/dist/test-logs
-            firmware/dist/package-mod-regression/**/build.log
+            firmware/ports/moddable/dist/test-logs
+            firmware/ports/moddable/dist/package-mod-regression/**/build.log
           if-no-files-found: warn
 
   test-smoke:
@@ -183,22 +183,22 @@ jobs:
         uses: actions/cache@v6
         with:
           path: |
-            ./firmware/dist/tmp/lin
-            ./firmware/dist/bin/lin
+            ./firmware/ports/moddable/dist/tmp/lin
+            ./firmware/ports/moddable/dist/bin/lin
           key: ${{ steps.setup.outputs.moddable-cache-key }}-lin-smoke-v1-${{ github.sha }}
           restore-keys: |
             ${{ steps.setup.outputs.moddable-cache-key }}-lin-smoke-v1-
       - name: Smoke test Linux simulator startup
-        working-directory: ./firmware
+        working-directory: ./firmware/ports/moddable
         run: source "$HOME/.local/share/xs-dev-export.sh" && npm run smoke:lin
       - name: Compare native Avatar DSL pixels and lifecycle
-        working-directory: ./firmware
+        working-directory: ./firmware/ports/moddable
         run: source "$HOME/.local/share/xs-dev-export.sh" && npm run test:avatar-dsl:native:render
       - name: Compare strict groups, continuous damage, and historical preset pixels
-        working-directory: ./firmware
+        working-directory: ./firmware/ports/moddable
         run: source "$HOME/.local/share/xs-dev-export.sh" && npm run test:avatar-dsl:groups:rotations
       - name: Smoke test mini app on Linux simulator
-        working-directory: ./firmware
+        working-directory: ./firmware/ports/moddable
         run: source "$HOME/.local/share/xs-dev-export.sh" && npm run smoke:mini-app:lin
 
   test:
@@ -240,19 +240,19 @@ jobs:
           target-branch: "10.5.0"
           install-emscripten: "true"
       - name: Install web test dependencies
-        working-directory: ./firmware
-        run: npm --prefix ../web ci
+        working-directory: ./firmware/ports/moddable
+        run: npm --prefix ../../../web ci
       - name: Audit web dependencies
-        working-directory: ./firmware
-        run: npm --prefix ../web audit --audit-level=high
+        working-directory: ./firmware/ports/moddable
+        run: npm --prefix ../../../web audit --audit-level=high
       - name: Build WebAssembly simulator
-        working-directory: ./firmware
+        working-directory: ./firmware/ports/moddable
         run: source "$HOME/.local/share/xs-dev-export.sh" && node scripts/preflight.mjs --check wasm
       - name: Run responsive and editor browser tests
-        working-directory: ./firmware
+        working-directory: ./firmware/ports/moddable
         run: |
-          npm --prefix ../web run test:visual
-          npm --prefix ../web run test:i18n-visual
+          npm --prefix ../../../web run test:visual
+          npm --prefix ../../../web run test:i18n-visual
       - name: Upload browser screenshots
         if: always()
         uses: actions/upload-artifact@v7

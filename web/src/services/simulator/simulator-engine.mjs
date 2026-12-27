@@ -1,4 +1,4 @@
-import { STACKCHAN_HOST_API_VERSION } from '../../../../firmware/host/app/mod-host-api.js'
+import { STACKCHAN_HOST_API_VERSION } from '../../../../firmware/ports/moddable/host/app/mod-host-api.js'
 import { checkModHostApi } from '../../../editor/mod-host-api.mjs'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'

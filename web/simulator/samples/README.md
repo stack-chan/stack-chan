@@ -25,7 +25,7 @@ To rebuild it with Moddable SDK 10.5.0, use the release configuration so the
 archive does not embed host-specific source paths:
 
 ```sh
-cd firmware
+cd firmware/ports/moddable
 mcrun -m -p lin/m5stack -t build -o "$PWD/dist" ../web/simulator/samples/sample-mod/manifest.json
 cp dist/bin/lin/mc/release/sample-mod/mc.xsa ../web/simulator/samples/stackchan-sample-mod.xsa
 ```

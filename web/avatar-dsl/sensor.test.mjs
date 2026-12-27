@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
-import { compile } from '../../firmware/tools/avatar-dsl/compiler/compile.js'
-import { emit } from '../../firmware/tools/avatar-dsl/compiler/emitter.js'
-import { emit as upstreamEmit } from '../../firmware/tools/avatar-dsl/compiler/upstream-emitter.js'
-import { parse } from '../../firmware/tools/avatar-dsl/compiler/parser.js'
-import { tokenize } from '../../firmware/tools/avatar-dsl/compiler/lexer.js'
-import { createContext } from '../../firmware/mods/examples/avatar-dsl/context.js'
+import { compile } from '../../firmware/ports/moddable/tools/avatar-dsl/compiler/compile.js'
+import { emit } from '../../firmware/ports/moddable/tools/avatar-dsl/compiler/emitter.js'
+import { emit as upstreamEmit } from '../../firmware/ports/moddable/tools/avatar-dsl/compiler/upstream-emitter.js'
+import { parse } from '../../firmware/ports/moddable/tools/avatar-dsl/compiler/parser.js'
+import { tokenize } from '../../firmware/ports/moddable/tools/avatar-dsl/compiler/lexer.js'
+import { createContext } from '../../firmware/ports/moddable/mods/examples/avatar-dsl/context.js'
 import { createRuntime } from './runtime/index.js'
 
 const bytecode = compile(readFileSync(new URL('./samples/mono-sensor.avdsl', import.meta.url), 'utf8'))

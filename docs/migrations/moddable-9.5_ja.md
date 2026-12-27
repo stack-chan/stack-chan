@@ -35,7 +35,7 @@ NTPの`getTime`コールバックが返す時刻はミリ秒です。
 
 DNS-SDではホスト名の取得後にサービスを広告し、TXTレコードは`updateTXT`で更新します。
 追従側はサービスの発見と更新の両方を処理します。
-端末間で首の向きを同期する例は、Local Peerを使う[Pose Sync](../../firmware/mods/examples/pose_sync/README_ja.md)を参照してください。
+端末間で首の向きを同期する例は、Local Peerを使う[Pose Sync](../../firmware/ports/moddable/mods/examples/pose_sync/README_ja.md)を参照してください。
 
 ホストの直接依存から従来の`socket`、`sntp`、`mdns`を外しました。
 SDKのDNS-SD実装は内部で従来の`net`を使用するため、間接依存は残っています。
@@ -57,7 +57,7 @@ MCPも同じサービスを使用し、認証とJSON-RPCの処理を維持しま
 ## ビルドと生成物
 
 `firmware/`から既存のnpmスクリプトを使用してください。
-出力は各作業ツリーの`firmware/dist/`に保存されます。
+出力は各作業ツリーの`firmware/ports/moddable/dist/`に保存されます。
 
 ```sh
 npm ci
@@ -70,7 +70,7 @@ npm run test:moddable
 ```
 
 ブラウザー用コンパイラー、シミュレーター、同梱XSAを同じSDKで生成します。
-同梱ミニアプリの正本は`firmware/mods/examples/`にあり、ギャラリーのコピーに含まれる相対パスのmanifestを直接ビルドしません。
+同梱ミニアプリの正本は`firmware/ports/moddable/mods/examples/`にあり、ギャラリーのコピーに含まれる相対パスのmanifestを直接ビルドしません。
 
 初代M5Stackでは`esp_driver_dac`を明示的なIDF依存に追加します。
 バージョン表示用の設定生成ではSDKの基本設定を再適用せず、manifestで有効にしたBLEを上書きしないようにします。

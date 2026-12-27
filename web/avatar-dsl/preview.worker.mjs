@@ -1,4 +1,4 @@
-import { compile } from '../../firmware/tools/avatar-dsl/compiler/compile.js'
+import { compile } from '../../firmware/ports/moddable/tools/avatar-dsl/compiler/compile.js'
 import { checkSource, MAX_BYTECODE_BYTES } from './editor-model.mjs'
 import { createRuntime } from './runtime/index.js'
 

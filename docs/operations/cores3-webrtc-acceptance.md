@@ -11,7 +11,7 @@ Run `npm ci` in `firmware`, set up the documented Moddable/ESP-IDF environment,
 then use `npm run build:m5stack_cores3` or `npm run build:m5stackchan_cores3`.
 Release distribution builds use the corresponding `build:release:<board>`
 scripts. The wrappers fetch the pinned Espressif WebRTC solution into this
-workspace's `firmware/dist/dependencies`; `ESP_WEBRTC_SOLUTION` can select an
+workspace's `firmware/ports/moddable/dist/dependencies`; `ESP_WEBRTC_SOLUTION` can select an
 existing source checkout. No shared SDK source is modified. Build output belongs to the workspace. Each target uses one build configuration;
 configuration changes do not trigger an automatic clean. Run `npm run clean`
 explicitly or use a separate worktree when changing that configuration.

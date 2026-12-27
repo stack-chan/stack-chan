@@ -10,7 +10,7 @@ import { buildOutputDirectory } from './lib/build-output.mjs'
 
 const directory = path.join(buildOutputDirectory, 'avatar-dsl-native')
 mkdirSync(directory, { recursive: true })
-const engine = 'host/modules/ui/components/face/avatar-native'
+const engine = '../../core/expression/avds'
 const executable = path.join(directory, 'engine-test')
 const flags = ['-std=c17', '-O2', '-g', '-ffp-contract=off', '-Wall', '-Wextra', '-Werror']
 if (process.env.AVDS_SANITIZE) flags.push('-fsanitize=address,undefined', '-fno-omit-frame-pointer')

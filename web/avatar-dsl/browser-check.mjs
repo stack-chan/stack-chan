@@ -5,8 +5,8 @@ import { chromium } from 'playwright-core'
 import { startPreview, resolveChromium } from '../test-preview-server.mjs'
 import { runTransferBrowserChecks } from './transfer-browser.test.mjs'
 import { createRuntime } from './runtime/index.js'
-import { compile } from '../../firmware/tools/avatar-dsl/compiler/compile.js'
-import { createContext } from '../../firmware/mods/examples/avatar-dsl/context.js'
+import { compile } from '../../firmware/ports/moddable/tools/avatar-dsl/compiler/compile.js'
+import { createContext } from '../../firmware/ports/moddable/mods/examples/avatar-dsl/context.js'
 
 const { baseUrl, server } = await startPreview({ port: 8216, url: process.env.STACKCHAN_AVATAR_TEST_URL })
 const artifacts = new URL('./artifacts/', import.meta.url)

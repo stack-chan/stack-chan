@@ -66,7 +66,7 @@ Core2/CoreS3 audio to 16 kHz.
 
 ## Browser compiler
 
-Rebuild with `cd firmware && npm run build:editor-tools`, using SDK 10.1.1 and
+Rebuild with `cd firmware/ports/moddable && npm run build:editor-tools`, using SDK 10.1.1 and
 Emscripten 5.0.1. The generated `tools.js` is unchanged; `tools.wasm` changes.
 
 SHA-256 of `web/editor/vendor/tools.wasm`:

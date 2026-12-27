@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
 
-import { STACKCHAN_HOST_API_VERSION } from '../../firmware/host/app/mod-host-api.js'
+import { STACKCHAN_HOST_API_VERSION } from '../../firmware/ports/moddable/host/app/mod-host-api.js'
 import { profileFor } from '../editor/capabilities.mjs'
 import { xsArchiveVersion } from '../editor/mod-builder.mjs'
 import { checkModHostApi } from '../editor/mod-host-api.mjs'

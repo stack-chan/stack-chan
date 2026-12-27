@@ -33,7 +33,7 @@ Close the client on success, failure, disconnection, or service shutdown, and ig
 
 DNS-SD advertisements follow host-name claiming, and TXT updates use `updateTXT`.
 Discovery handles both newly found services and updates.
-For device-to-device pose synchronization, see the [Pose Sync Local Peer example](../../firmware/mods/examples/pose_sync/README_ja.md).
+For device-to-device pose synchronization, see the [Pose Sync Local Peer example](../../firmware/ports/moddable/mods/examples/pose_sync/README_ja.md).
 
 The host no longer directly includes classic `socket`, `sntp`, or `mdns` manifests.
 SDK DNS-SD still uses classic `net` internally, so that indirect dependency remains.
@@ -53,7 +53,7 @@ A real TCP regression test covers successive POST bodies, queries, empty respons
 
 ## Building and generated artifacts
 
-Run repository npm scripts from `firmware/`; output stays in that worktree's `firmware/dist/`.
+Run repository npm scripts from `firmware/`; output stays in that worktree's `firmware/ports/moddable/dist/`.
 
 ```sh
 npm ci
@@ -66,7 +66,7 @@ npm run test:moddable
 ```
 
 Regenerate the browser compiler, simulator, and bundled XSA files with the same SDK.
-Build bundled mini-apps from their canonical sources in `firmware/mods/examples/`; the gallery copies retain manifests with firmware-relative paths.
+Build bundled mini-apps from their canonical sources in `firmware/ports/moddable/mods/examples/`; the gallery copies retain manifests with firmware-relative paths.
 
 The original M5Stack target explicitly depends on IDF's `esp_driver_dac`.
 Version metadata generation avoids replaying base SDK settings after feature manifests, which would otherwise disable BLE.

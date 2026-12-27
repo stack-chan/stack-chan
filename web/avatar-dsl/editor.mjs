@@ -1,4 +1,4 @@
-import { createContext } from '../../firmware/mods/examples/avatar-dsl/context.js'
+import { createContext } from '../../firmware/ports/moddable/mods/examples/avatar-dsl/context.js'
 import { checkSource, createEditorModel, createPreviewService, MAX_SOURCE_BYTES } from './editor-model.mjs'
 import { guide, samples } from './samples.mjs'
 import { createTools, registerWebMCP } from './webmcp.mjs'

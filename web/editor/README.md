@@ -39,7 +39,7 @@ engine.
 The tools binary embeds a Moddable SDK version (currently **10.5.0**, XS 17.9) and is generated with **Emscripten 5.0.1**. Rebuild it whenever either toolchain is updated:
 
 ```sh
-cd firmware
+cd firmware/ports/moddable
 source "$HOME/.local/share/xs-dev-export.sh"
 source "/path/to/emsdk-5.0.1/emsdk_env.sh"
 npm run build:editor-tools
@@ -47,7 +47,7 @@ npm run build:editor-tools
 
 Notes:
 
-- `firmware/scripts/build-editor-tools.sh` owns the Emscripten flags and copies both generated files into `web/editor/vendor/`.
+- `firmware/ports/moddable/scripts/build-editor-tools.sh` owns the Emscripten flags and copies both generated files into `web/editor/vendor/`.
 - The script rejects Moddable SDK or Emscripten versions that differ from the versions above.
 - CI runs the same command and fails when regeneration changes either tracked vendor file.
 - `ENVIRONMENT=web,node` keeps the module loadable from both the browser and the Node test runner.
@@ -64,7 +64,7 @@ The build status line in the editor shows the XS version of the produced archive
 
 ## Simulator install requirements
 
-The simulator needs an `mc.js` that exports `_malloc` / `_free` and `HEAPU8` so the MOD archive can be copied into WASM memory and handed to `fxMainLaunch` (see `web/simulator/bridge.mjs`). The stock Moddable wasm makefile does not export these, so `firmware/scripts/build-wasm.sh` overrides `LINK_OPTIONS` at build time. If the simulator says “this WASM build has no MOD install hook yet”, rebuild it with `npm run build:wasm`.
+The simulator needs an `mc.js` that exports `_malloc` / `_free` and `HEAPU8` so the MOD archive can be copied into WASM memory and handed to `fxMainLaunch` (see `web/simulator/bridge.mjs`). The stock Moddable wasm makefile does not export these, so `firmware/ports/moddable/scripts/build-wasm.sh` overrides `LINK_OPTIONS` at build time. If the simulator says “this WASM build has no MOD install hook yet”, rebuild it with `npm run build:wasm`.
 
 ## Installing to a real device
 

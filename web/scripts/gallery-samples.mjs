@@ -3,7 +3,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const gallerySamples = fileURLToPath(new URL('../mod-gallery/samples/', import.meta.url))
-const examples = fileURLToPath(new URL('../../firmware/mods/examples/', import.meta.url))
+const examples = fileURLToPath(new URL('../../firmware/ports/moddable/mods/examples/', import.meta.url))
 
 function filesIn(directory, select = () => true) {
   return readdirSync(join(examples, directory), { withFileTypes: true })
@@ -48,7 +48,7 @@ export function gallerySourceFiles() {
   add('media-player', 'media_player', ['README.md'])
   files.set(
     'media-player/LICENSE.font.txt',
-    fileURLToPath(new URL('../../firmware/host/modules/ui/assets/fonts/StackchanCJK-Regular.LICENSE.txt', import.meta.url))
+    fileURLToPath(new URL('../../firmware/ports/moddable/host/modules/ui/assets/fonts/StackchanCJK-Regular.LICENSE.txt', import.meta.url))
   )
 
   const minigames = 'stackchan_minigames'

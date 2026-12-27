@@ -2,7 +2,7 @@
 
 The checked-in `avds.wasm` is built from the firmware's existing `avds-engine.c` and `avds-render.c`, the shared `avds-outline.h`, `bridge.c`, and the installed Moddable SDK's `modules/commodetto/freetype/src/smooth/ftgrays.c`. No JavaScript VM or rasterizer copy is used. `avds-build.json` records source hashes, SDK revision, compiler version and artifact hash.
 
-The native engine derives from ciniml/stackchan-idf commit `419385ef1b875137140085bd50d34dee331f30c2`, copyright 2026 Kenta IDA, under BSL-1.0. Its license and detailed provenance are in `firmware/host/modules/ui/components/face/avatar-native/LICENSE-BSL-1.0` and `PROVENANCE.md`. Strict group clipping comes from Stack-chan PR725 head `97197c362feacd8165158f62da6e917c726ce83d` plus local `9eb5c4aa22a6f1288c7693c3181e792123bdb5b3`. The clip planner and shared outline integration remain Apache-2.0.
+The native engine derives from ciniml/stackchan-idf commit `419385ef1b875137140085bd50d34dee331f30c2`, copyright 2026 Kenta IDA, under BSL-1.0. Its license and detailed provenance are in `firmware/ports/moddable/host/modules/ui/components/face/avatar-native/LICENSE-BSL-1.0` and `PROVENANCE.md`. Strict group clipping comes from Stack-chan PR725 head `97197c362feacd8165158f62da6e917c726ce83d` plus local `9eb5c4aa22a6f1288c7693c3181e792123bdb5b3`. The clip planner and shared outline integration remain Apache-2.0.
 
 The existing firmware `buildOutline` geometry is extracted into `avds-outline.h` and called from both integrations. The shared header is registered in the native manifest for incremental build dependencies.
 

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
-import { MOD_HOST_API_RESOURCE, STACKCHAN_HOST_API_VERSION } from '../../firmware/host/app/mod-host-api.js'
+import { MOD_HOST_API_RESOURCE, STACKCHAN_HOST_API_VERSION } from '../../firmware/ports/moddable/host/app/mod-host-api.js'
 import { archiveModHostApiVersion, checkModHostApi } from './mod-host-api.mjs'
 
 function atom(name, ...payload) {
@@ -46,12 +46,12 @@ test('non-resource lookalikes, truncated atoms, invalid values and duplicate res
 })
 
 test('bundled SDK marker and host descriptor use the same generation', () => {
-  const marker = readFileSync(new URL(`../../firmware/typings/mod/${MOD_HOST_API_RESOURCE}`, import.meta.url))
+  const marker = readFileSync(new URL(`../../firmware/ports/moddable/typings/mod/${MOD_HOST_API_RESOURCE}`, import.meta.url))
   assert.equal(marker.toString(), String(STACKCHAN_HOST_API_VERSION))
 })
 
 test('documented Avatar DSL diagnostic manifests include the current SDK marker', () => {
-  const markerManifest = new URL('../../firmware/typings/mod/manifest-host-api.json', import.meta.url)
+  const markerManifest = new URL('../../firmware/ports/moddable/typings/mod/manifest-host-api.json', import.meta.url)
   const { resources } = JSON.parse(readFileSync(markerManifest))
   assert.ok(resources['*'].some((path) => new URL(path, markerManifest).pathname.endsWith(`/${MOD_HOST_API_RESOURCE}`)))
 
@@ -61,7 +61,7 @@ test('documented Avatar DSL diagnostic manifests include the current SDK marker'
     'avatar-dsl-comparison/manifest.json',
     'avatar-dsl-comparison/manifest.profile.json',
   ]) {
-    const manifest = new URL(`../../firmware/mods/examples/avatar-dsl/tests/${path}`, import.meta.url)
+    const manifest = new URL(`../../firmware/ports/moddable/mods/examples/avatar-dsl/tests/${path}`, import.meta.url)
     const { include } = JSON.parse(readFileSync(manifest))
     assert.ok(
       include.some((entry) => new URL(entry, manifest).href === markerManifest.href),

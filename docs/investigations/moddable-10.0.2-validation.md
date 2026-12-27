@@ -52,7 +52,7 @@ a regression exercises those outcomes and a scoped package name.
 the real wrapper, `mcpack` and `mcrun`. The directory-include fixture produces a
 552-byte XS archive with a matching declared size. Missing imports and invalid
 JavaScript return nonzero and leave no usable archive. Logs remain under
-`firmware/dist/package-mod-regression/`.
+`firmware/ports/moddable/dist/package-mod-regression/`.
 
 ## Local results
 
@@ -124,7 +124,7 @@ released. The production host build retains its normal driver configuration.
 ## Reproduction and remaining checks
 
 Use a separate SDK 10.0.2 checkout, build its host tools, set `MODDABLE`, source
-ESP-IDF 6.1, and put the SDK tools and `firmware/node_modules/.bin` on PATH.
+ESP-IDF 6.1, and put the SDK tools and `firmware/ports/moddable/node_modules/.bin` on PATH.
 Use Emscripten 5.0.1 for browser builds.
 
 From `firmware/`, run `npm ci`, `npm run lint`, `npm run format`,

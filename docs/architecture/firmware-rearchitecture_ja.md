@@ -4,7 +4,7 @@
 
 更新日：2026-06-30
 
-対象：`firmware/host` と `firmware/mods` を中心とする Moddable ファームウェア。
+対象：`firmware/ports/moddable/host` と `firmware/ports/moddable/mods` を中心とする Moddable ファームウェア。
 
 この文書は、レビューで指摘した設計差分を、1本の移行計画として管理する。
 
@@ -18,14 +18,14 @@
 
 ## 目標構成
 
-移行後の `firmware/host` は、起動と合成、module、platform を分ける。
+移行後の `firmware/ports/moddable/host` は、起動と合成、module、platform を分ける。
 
-`firmware/mods` は、利用者向け MOD と sample MOD だけを置く。
+`firmware/ports/moddable/mods` は、利用者向け MOD と sample MOD だけを置く。
 
-製品既定動作は `firmware/host/app/default-behavior` に置く。
+製品既定動作は `firmware/ports/moddable/host/app/default-behavior` に置く。
 
 移行計画では、MODをインストールすると製品既定動作全体を置き換える方針だった。
-現在のフック単位の上書きは[MODの実行モデル](../../firmware/mods/README_ja.md#modの実行モデル)を参照してください。
+現在のフック単位の上書きは[MODの実行モデル](../../firmware/ports/moddable/mods/README_ja.md#modの実行モデル)を参照してください。
 
 `firmware/stackchan` は移行元としてだけ扱い、移行後の目標構成には残さない。
 
@@ -216,25 +216,25 @@ flowchart TD
 - [x] 対応済み：`RobotUI`、`robot.ui`、`robot.drawer` を正規 API として導入する。
 - [x] 対応済み：実装から `robot.renderer`、`useRenderer`、`addDecorator`、`removeDecorator` を削除する。
 - [x] 対応済み：旧 Poco 系 renderer の tracked code を `firmware/stackchan/renderers` から削除する。
-- [x] 対応済み：Piu UI 実装を旧 renderer 構造から `firmware/host/modules/ui` へ分離する。
-- [x] 対応済み：分離済みの Piu UI 実装を `firmware/host/modules/ui` 配下へ移す。
-- [x] 対応済み：Piu `Application` の生成と再利用を `firmware/host/modules/ui/application/app-controller.ts` に置く。
-- [x] 対応済み：通常画面の実装を `firmware/host/modules/ui/views/main` に置く。
-- [x] 対応済み：起動スプラッシュを `firmware/host/modules/ui/views/splash` に置く。
-- [x] 対応済み：カメラプレビューを `firmware/host/modules/ui/views/camera-preview` に置く。
-- [x] 対応済み：StatusBar を `firmware/host/modules/ui/components/status-bar` に置く。
-- [x] 対応済み：Drawer を `firmware/host/modules/ui/components/drawer` に置く。
-- [x] 対応済み：Effects を `firmware/host/modules/ui/components/effects` に置く。
-- [x] 対応済み：SpeechBalloon と MultiRowBalloon を `firmware/host/modules/ui/components/bubble` に置く。
-- [x] 対応済み：顔の部品、顔表示 Behavior、顔関連 skin を `firmware/host/modules/ui/components/face` に置く。
-- [x] 対応済み：顔状態を `firmware/host/modules/ui/state` に置く。
-- [x] 対応済み：UI 画像と UI フォントを `firmware/host/modules/ui/assets` に置く。
+- [x] 対応済み：Piu UI 実装を旧 renderer 構造から `firmware/ports/moddable/host/modules/ui` へ分離する。
+- [x] 対応済み：分離済みの Piu UI 実装を `firmware/ports/moddable/host/modules/ui` 配下へ移す。
+- [x] 対応済み：Piu `Application` の生成と再利用を `firmware/ports/moddable/host/modules/ui/application/app-controller.ts` に置く。
+- [x] 対応済み：通常画面の実装を `firmware/ports/moddable/host/modules/ui/views/main` に置く。
+- [x] 対応済み：起動スプラッシュを `firmware/ports/moddable/host/modules/ui/views/splash` に置く。
+- [x] 対応済み：カメラプレビューを `firmware/ports/moddable/host/modules/ui/views/camera-preview` に置く。
+- [x] 対応済み：StatusBar を `firmware/ports/moddable/host/modules/ui/components/status-bar` に置く。
+- [x] 対応済み：Drawer を `firmware/ports/moddable/host/modules/ui/components/drawer` に置く。
+- [x] 対応済み：Effects を `firmware/ports/moddable/host/modules/ui/components/effects` に置く。
+- [x] 対応済み：SpeechBalloon と MultiRowBalloon を `firmware/ports/moddable/host/modules/ui/components/bubble` に置く。
+- [x] 対応済み：顔の部品、顔表示 Behavior、顔関連 skin を `firmware/ports/moddable/host/modules/ui/components/face` に置く。
+- [x] 対応済み：顔状態を `firmware/ports/moddable/host/modules/ui/state` に置く。
+- [x] 対応済み：UI 画像と UI フォントを `firmware/ports/moddable/host/modules/ui/assets` に置く。
 - [x] 対応済み：UI manifest と tsconfig から `renderer-*` alias を削除する。
 - [x] 対応済み：`renderer` preference と config 名を `ui` へ置き換える。
 - [x] 対応済み：default mod と sample mod の UI 呼び出しを `robot.ui.addEffect`、`robot.ui.removeEffect`、`robot.ui.setFace`、`robot.drawer` へ更新する。
-- [x] 対応済み：`firmware/docs/api.md` と `firmware/docs/api_ja.md` の公開 API 説明を Renderer から RobotUI へ更新する。
-- [x] 対応済み：設定画面の Piu 構築を app default behavior から `firmware/host/modules/ui/views/settings` へ移す。
-- [x] 対応済み：`firmware/host/modules/ui/views/settings/settings-view.test.ts` を追加する。
+- [x] 対応済み：`firmware/ports/moddable/docs/api.md` と `firmware/ports/moddable/docs/api_ja.md` の公開 API 説明を Renderer から RobotUI へ更新する。
+- [x] 対応済み：設定画面の Piu 構築を app default behavior から `firmware/ports/moddable/host/modules/ui/views/settings` へ移す。
+- [x] 対応済み：`firmware/ports/moddable/host/modules/ui/views/settings/settings-view.test.ts` を追加する。
 - [x] 対応済み：`FaceContext` 名を view backed な `FaceState` へ置き換える。
 - [x] 対応済み：顔状態を plain object ではなく Moddable の view 定義に寄せる。
 - [x] 対応済み：`emotion` を文字列ではなく数値 enum として扱う。
@@ -267,24 +267,24 @@ flowchart TD
 
 ### 2. アプリケーション層の分離
 
-- [x] 対応済み：`firmware/host/app` を作成する。
-- [x] 対応済み：トップレベルの実装ディレクトリを `firmware/stackchan` から `firmware/host` へ移す。
+- [x] 対応済み：`firmware/ports/moddable/host/app` を作成する。
+- [x] 対応済み：トップレベルの実装ディレクトリを `firmware/stackchan` から `firmware/ports/moddable/host` へ移す。
 - [x] 対応済み：移行後の build、manifest、import から `firmware/stackchan` への参照を取り除く。
-- [x] 対応済み：`firmware/stackchan/main.ts` を `firmware/host/app/main.ts` と `firmware/host/app/compose.ts` へ分ける。
+- [x] 対応済み：`firmware/stackchan/main.ts` を `firmware/ports/moddable/host/app/main.ts` と `firmware/ports/moddable/host/app/compose.ts` へ分ける。
 - [x] 対応済み：`app/main.ts` は起動順序、manifest の選択、エラーハンドリングだけを持つ。
 - [x] 対応済み：`app/compose.ts` は module の生成と依存注入だけを持つ。
 - [x] 対応済み：ドライバ、TTS、UI、入力、センサ、LED、Wi-Fi、WASM、MOD の選択処理を root `main.ts` から移す。
 - [x] 対応済み：`config.wasm` の runtime branch を app layer から取り除く。
 - [x] 対応済み：WASM、lin、ESP32 の差分を platform manifest の include と modules で表す。
-- [x] 対応済み：`firmware/stackchan/manifest*.json` を `firmware/host/app/manifest*.json` へ移す。
-- [x] 対応済み：`firmware/package.json` の build、smoke、test script を新しい app manifest へ更新する。
-- [x] 対応済み：製品既定動作を `firmware/host/app/default-behavior` に置く。
+- [x] 対応済み：`firmware/stackchan/manifest*.json` を `firmware/ports/moddable/host/app/manifest*.json` へ移す。
+- [x] 対応済み：`firmware/ports/moddable/package.json` の build、smoke、test script を新しい app manifest へ更新する。
+- [x] 対応済み：製品既定動作を `firmware/ports/moddable/host/app/default-behavior` に置く。
 - [x] 対応済み：`firmware/stackchan/default-mods` を app default behavior へ移し、MOD ディレクトリを利用者向け拡張とサンプルに限定する。
 - [x] 対応済み：installed MOD が存在する場合は product default behavior を実行せず、MOD だけを app behavior として起動する。
 
 ### 3. Robot Facade の分解
 
-- [x] 対応済み：`firmware/host/app/runtime-context.ts` が driver、TTS、input、camera、LED、drawer、face、motion を直接抱える構造を解消する。
+- [x] 対応済み：`firmware/ports/moddable/host/app/runtime-context.ts` が driver、TTS、input、camera、LED、drawer、face、motion を直接抱える構造を解消する。
 - [x] 対応済み：Face、Motion、Audio、Input、Lighting、Camera、Conversation、Connectivity の公開契約を個別に定義する。
 - [x] 対応済み：`Robot` は互換 Facade として残さず、新しい app composition の戻り値または context 型へ置き換える。
 - [x] 対応済み：MOD へ渡す API を `Robot` の肥大化ではなく、必要な capability を束ねた型として再定義する。
@@ -293,23 +293,23 @@ flowchart TD
 
 ### 4. Modules 構造の作成
 
-- [x] 対応済み：`firmware/host/modules/audio` を作成し、`manifest.json` と `manifest.test.json` を置く。
-- [x] 対応済み：`firmware/host/modules/camera` を作成し、`manifest.json` と `manifest.test.json` を置く。
-- [x] 対応済み：`firmware/host/modules/conversation` を作成し、`manifest.json` と `manifest.test.json` を置く。
-- [x] 対応済み：`firmware/host/modules/connectivity` を作成し、`manifest.json` と `manifest.test.json` を置く。
-- [x] 対応済み：`firmware/host/modules/input` を作成し、`manifest.json` と `manifest.test.json` を置く。
-- [x] 対応済み：`firmware/host/modules/lighting` を作成し、`manifest.json` と `manifest.test.json` を置く。
-- [x] 対応済み：`firmware/host/modules/motion` を作成し、`manifest.json` と `manifest.test.json` を置く。
-- [x] 対応済み：`firmware/host/modules/preferences` を作成し、`manifest.json` と `manifest.test.json` を置く。
-- [x] 対応済み：`firmware/host/modules/testing` を作成し、共有 fake と test helper を置く。
-- [x] 対応済み：`firmware/host/modules/util` を作成し、`manifest.json` と `manifest.test.json` を置く。
-- [x] 対応済み：module 群は `firmware/stackchan/components` ではなく `firmware/host/modules` に置く。
+- [x] 対応済み：`firmware/ports/moddable/host/modules/audio` を作成し、`manifest.json` と `manifest.test.json` を置く。
+- [x] 対応済み：`firmware/ports/moddable/host/modules/camera` を作成し、`manifest.json` と `manifest.test.json` を置く。
+- [x] 対応済み：`firmware/ports/moddable/host/modules/conversation` を作成し、`manifest.json` と `manifest.test.json` を置く。
+- [x] 対応済み：`firmware/ports/moddable/host/modules/connectivity` を作成し、`manifest.json` と `manifest.test.json` を置く。
+- [x] 対応済み：`firmware/ports/moddable/host/modules/input` を作成し、`manifest.json` と `manifest.test.json` を置く。
+- [x] 対応済み：`firmware/ports/moddable/host/modules/lighting` を作成し、`manifest.json` と `manifest.test.json` を置く。
+- [x] 対応済み：`firmware/ports/moddable/host/modules/motion` を作成し、`manifest.json` と `manifest.test.json` を置く。
+- [x] 対応済み：`firmware/ports/moddable/host/modules/preferences` を作成し、`manifest.json` と `manifest.test.json` を置く。
+- [x] 対応済み：`firmware/ports/moddable/host/modules/testing` を作成し、共有 fake と test helper を置く。
+- [x] 対応済み：`firmware/ports/moddable/host/modules/util` を作成し、`manifest.json` と `manifest.test.json` を置く。
+- [x] 対応済み：module 群は `firmware/stackchan/components` ではなく `firmware/ports/moddable/host/modules` に置く。
 - [x] 対応済み：各 module は実装、manifest、test、test manifest、専用 fake を同じディレクトリに持つ。
 - [x] 対応済み：二つ以上の module で使う fake timer、fake transport、fake provider、fake Piu event は `modules/testing` に置く。
 
 ### 5. Motion の移行
 
-- [x] 対応済み：`firmware/stackchan/drivers` を `firmware/host/modules/motion` へ移す。
+- [x] 対応済み：`firmware/stackchan/drivers` を `firmware/ports/moddable/host/modules/motion` へ移す。
 - [x] 対応済み：`scservo`、`rs30x`、`dynamixel` を `modules/motion/protocols` へ分ける。
 - [x] 対応済み：首の pan、tilt、torque、追従制御を `modules/motion` の controller 層に置く。
 - [x] 対応済み：`Rotation.fromVector3` と `MotionController` の pitch 計算を `sqrt(x^2 + y^2)` に揃え、x と y が異なるベクトルで検証する。
@@ -320,12 +320,12 @@ flowchart TD
 
 ### 6. Audio の移行
 
-- [x] 対応済み：`firmware/stackchan/speeches` を `firmware/host/modules/audio` へ移す。
-- [x] 対応済み：`firmware/stackchan/microphone.ts` を `firmware/host/modules/audio` へ移す。
-- [x] 対応済み：`firmware/stackchan/tone.ts` を `firmware/host/modules/audio` へ移す。
-- [x] 対応済み：`firmware/stackchan/transcriptions` を `firmware/host/modules/audio` へ移す。
-- [x] 対応済み：`firmware/stackchan/assets/sounds` を `firmware/host/modules/audio/assets/sounds` へ移す。
-- [x] 対応済み：`firmware/stackchan/wasm` の音声 stub を `firmware/host/modules/audio/wasm` へ移す。
+- [x] 対応済み：`firmware/stackchan/speeches` を `firmware/ports/moddable/host/modules/audio` へ移す。
+- [x] 対応済み：`firmware/stackchan/microphone.ts` を `firmware/ports/moddable/host/modules/audio` へ移す。
+- [x] 対応済み：`firmware/stackchan/tone.ts` を `firmware/ports/moddable/host/modules/audio` へ移す。
+- [x] 対応済み：`firmware/stackchan/transcriptions` を `firmware/ports/moddable/host/modules/audio` へ移す。
+- [x] 対応済み：`firmware/stackchan/assets/sounds` を `firmware/ports/moddable/host/modules/audio/assets/sounds` へ移す。
+- [x] 対応済み：`firmware/stackchan/wasm` の音声 stub を `firmware/ports/moddable/host/modules/audio/wasm` へ移す。
 - [x] 対応済み：TTS provider ごとの実装ファイルは維持し、audio module の manifest で選択する。
 - [x] 対応済み：ストリーミング再生と再生完了通知を callback 契約へ統一する。
 - [x] 対応済み：`onPlayed` と `onDone` の通知方向は維持し、`stream()` の戻り値へ完了制御を集めない。
@@ -335,9 +335,9 @@ flowchart TD
 
 ### 7. Conversation の移行
 
-- [x] 対応済み：`firmware/stackchan/services/chat.ts` を `firmware/host/modules/conversation` へ移す。
-- [x] 対応済み：`firmware/stackchan/dialogues` を `firmware/host/modules/conversation` へ整理する。
-- [x] 対応済み：旧 provider demo は core から外し、会話デモとして残すものだけを `firmware/mods/examples` へ移す。
+- [x] 対応済み：`firmware/stackchan/services/chat.ts` を `firmware/ports/moddable/host/modules/conversation` へ移す。
+- [x] 対応済み：`firmware/stackchan/dialogues` を `firmware/ports/moddable/host/modules/conversation` へ整理する。
+- [x] 対応済み：旧 provider demo は core から外し、会話デモとして残すものだけを `firmware/ports/moddable/mods/examples` へ移す。
 - [x] 対応済み：コアの会話実装は Moddable の `ChatAudioIO` を第一候補にする。
 - [x] 対応済み：手製の会話 loop を新規に増やさない。
 - [x] 対応済み：MCP tool 呼び出しは conversation から connectivity への明示依存として表す。
@@ -345,12 +345,12 @@ flowchart TD
 
 ### 8. Connectivity の移行
 
-- [x] 対応済み：`firmware/stackchan/services/http-server` を `firmware/host/modules/connectivity` へ移す。
-- [x] 対応済み：`firmware/stackchan/services/mcp-client` と `firmware/stackchan/services/mcp-server` を `firmware/host/modules/connectivity` へ移す。
-- [x] 対応済み：`firmware/stackchan/network-service.ts` を `firmware/host/modules/connectivity` へ移す。
-- [x] 対応済み：`firmware/stackchan/services/preference-server.ts` を `firmware/host/modules/connectivity` へ移す。
-- [x] 対応済み：`firmware/stackchan/services/wasm` の network/preference stub を `firmware/host/modules/connectivity/wasm` へ移す。
-- [x] 対応済み：`firmware/stackchan/ble` を `firmware/host/modules/connectivity` へ移す。
+- [x] 対応済み：`firmware/stackchan/services/http-server` を `firmware/ports/moddable/host/modules/connectivity` へ移す。
+- [x] 対応済み：`firmware/stackchan/services/mcp-client` と `firmware/stackchan/services/mcp-server` を `firmware/ports/moddable/host/modules/connectivity` へ移す。
+- [x] 対応済み：`firmware/stackchan/network-service.ts` を `firmware/ports/moddable/host/modules/connectivity` へ移す。
+- [x] 対応済み：`firmware/stackchan/services/preference-server.ts` を `firmware/ports/moddable/host/modules/connectivity` へ移す。
+- [x] 対応済み：`firmware/stackchan/services/wasm` の network/preference stub を `firmware/ports/moddable/host/modules/connectivity/wasm` へ移す。
+- [x] 対応済み：`firmware/stackchan/ble` を `firmware/ports/moddable/host/modules/connectivity` へ移す。
 - [x] 対応済み：ネットワーク接続とプロトコル処理を app 起動処理から外す。
 - [x] 対応済み：接続状態は callback で通知する。
 - [x] 対応済み：再接続と timeout は状態機械として実装する。
@@ -359,17 +359,17 @@ flowchart TD
 
 ### 9. Input、Lighting、Camera、Preferences、Util の移行
 
-- [x] 対応済み：`firmware/stackchan/touch*` と `firmware/stackchan/imu*` を `firmware/host/modules/input` へ移す。
+- [x] 対応済み：`firmware/stackchan/touch*` と `firmware/stackchan/imu*` を `firmware/ports/moddable/host/modules/input` へ移す。
 - [x] 対応済み：touch、touch panel、IMU の入力 callback を短い `InputEvent` へ正規化する。
 - [x] 対応済み：`robot.button` の公開 API を `read()` 付き raw object ではなく `ButtonInputEvent` へ置き換える。
 - [x] 対応済み：MOD 境界に公開される `robot.button.read()`、`touchPanel.sample()`、`imu.sample()` を event callback API へ置き換える。
 - [x] 対応済み：`globalThis.button` を直接参照する起動時設定経路を設定 view の command へ置き換える。
 - [x] 対応済み：入力の polling で `Timer.repeat(async () => ...)` を使わない。
-- [x] 対応済み：`firmware/stackchan/led` を `firmware/host/modules/lighting` へ移す。
+- [x] 対応済み：`firmware/stackchan/led` を `firmware/ports/moddable/host/modules/lighting` へ移す。
 - [x] 対応済み：py32 差分を lighting module の platform manifest または module 内部差分として扱う。
-- [x] 対応済み：`firmware/stackchan/camera.ts` を `firmware/host/modules/camera` へ移す。
+- [x] 対応済み：`firmware/stackchan/camera.ts` を `firmware/ports/moddable/host/modules/camera` へ移す。
 - [x] 対応済み：camera の実機実装、WASM stub、lin stub を platform manifest で切り替える。
-- [x] 対応済み：`firmware/stackchan/utilities` を `firmware/host/modules/util` と `firmware/host/modules/preferences` へ分ける。
+- [x] 対応済み：`firmware/stackchan/utilities` を `firmware/ports/moddable/host/modules/util` と `firmware/ports/moddable/host/modules/preferences` へ分ける。
 - [x] 対応済み：数学系 helper は `modules/util` に置く。
 - [x] 対応済み：`loadPreferences` と設定 schema は `modules/preferences` に置く。
 - [x] 対応済み：`loadPreferences` を直接呼ぶ場所を app と preferences に限定する。
@@ -378,11 +378,11 @@ flowchart TD
 
 ### 10. Platform 層の分離
 
-- [x] 対応済み：`firmware/host/platforms/wasm` を作成する。
-- [x] 対応済み：`firmware/host/platforms/lin` を作成する。
-- [x] 対応済み：`firmware/host/platforms/esp32` を作成する。
-- [x] 対応済み：`firmware/host/platforms/m5stackchan_cores3` を作成する。
-- [x] 対応済み：module 固有ではない WASM platform 差分を `firmware/host/platforms/wasm` へ移す。
+- [x] 対応済み：`firmware/ports/moddable/host/platforms/wasm` を作成する。
+- [x] 対応済み：`firmware/ports/moddable/host/platforms/lin` を作成する。
+- [x] 対応済み：`firmware/ports/moddable/host/platforms/esp32` を作成する。
+- [x] 対応済み：`firmware/ports/moddable/host/platforms/m5stackchan_cores3` を作成する。
+- [x] 対応済み：module 固有ではない WASM platform 差分を `firmware/ports/moddable/host/platforms/wasm` へ移す。
 - [x] 対応済み：通常コードから WASM 専用 import を取り除く。
 - [x] 対応済み：platform 差分を TypeScript の runtime branch ではなく manifest の include、modules、platforms で表す。
 - [x] 対応済み：ESP32 target ごとの差分を platform manifest で表し、app composition に混ぜない。
@@ -391,9 +391,9 @@ flowchart TD
 ### 11. MOD と sample の整理
 
 - [x] 対応済み：変更対象になった default mod と sample mod の Renderer API 呼び出しを RobotUI API へ更新する。
-- [x] 対応済み：`firmware/mods` を利用者向け MOD と sample だけを置く場所にする。
-- [x] 対応済み：sample MOD を `firmware/mods/examples` へ移す。
-- [x] 対応済み：product default behavior を `firmware/mods` から `firmware/host/app/default-behavior` へ移す。
+- [x] 対応済み：`firmware/ports/moddable/mods` を利用者向け MOD と sample だけを置く場所にする。
+- [x] 対応済み：sample MOD を `firmware/ports/moddable/mods/examples` へ移す。
+- [x] 対応済み：product default behavior を `firmware/ports/moddable/mods` から `firmware/ports/moddable/host/app/default-behavior` へ移す。
 - [x] 対応済み：古い provider demo を core 依存から切り離す。
 - [x] 対応済み：MOD API の公開面を capability 単位で再定義し、旧 `Robot` 互換 API を残さない。
 - [ ] 未対応：sample MOD を TypeScript source として型検査できる構成へ移す。
@@ -422,12 +422,12 @@ flowchart TD
 - [x] 対応済み：Node.js の `node:test` は移行補助と pure helper の検証に限定する。
 - [x] 対応済み：`mcconfig -m -d -p lin/m5stack -t run` は現在の lin/m5stack makefile に存在しないため、正規手順から外す。
 - [x] 対応済み：移行後の正規テスト判定は `npm run test:moddable` に寄せる。
-- [x] 対応済み：CI は `firmware/host/app/**/manifest.test.json`、`firmware/host/modules/**/manifest.test.json`、`firmware/mods/examples/**/manifest.test.json` を列挙して実行する。
+- [x] 対応済み：CI は `firmware/ports/moddable/host/app/**/manifest.test.json`、`firmware/ports/moddable/host/modules/**/manifest.test.json`、`firmware/ports/moddable/mods/examples/**/manifest.test.json` を列挙して実行する。
 - [x] 対応済み：CI は Piu を使う `host/app`、`host/modules/ui`、sample MOD の test manifest を `lin/m5stack` で実行できる。
 - [x] 対応済み：Piu の Application や描画イベントを使うテストは `lin/m5stack` を既定にする。
 - [x] 対応済み：画面を使わない純粋ロジックは `lin` で実行できるようにする。
 - [x] 対応済み：実機依存の確認は unit test ではなく smoke として分ける。
-- [x] 対応済み：`firmware/host/modules/ui/views/splash/splash-view.test.ts` のソース文字列 assert を棚卸しし、振る舞いテスト、manifest 構造検査、移行漏れ検査へ分類し直す。
+- [x] 対応済み：`firmware/ports/moddable/host/modules/ui/views/splash/splash-view.test.ts` のソース文字列 assert を棚卸しし、振る舞いテスト、manifest 構造検査、移行漏れ検査へ分類し直す。
 - [x] 対応済み：起動スプラッシュと起動時選択について、`assert.match(source, ...)` と `assert.doesNotMatch(source, ...)` で実装行を追認しているテストを、振る舞いテストの達成条件から外す。
 - [x] 対応済み：`$MODDABLE/documentation/xs/xst.md`、`$MODDABLE/xs/tools/xst.c`、`$MODDABLE/tests` 配下の既存テストを読み、`$DONE`、`$DO`、`$TESTMC.timeout`、async module の扱いを確認したうえで、今回の対象は Node.js の pure helper test と `mcconfig` 生成 `mcsim` の Piu test へ分類する。
 - [x] 対応済み：Moddable API に依存するテストは、`xst` で足りるもの、`mcconfig` で生成した `mcsim` が必要なもの、実機 smoke に回すものへ分ける。
@@ -462,17 +462,17 @@ flowchart TD
 
 ### 14. 旧文書と参照の整理
 
-- [x] 対応済み：`firmware/docs/api.md` と `firmware/docs/api_ja.md` の Renderer API 記載を RobotUI API へ更新する。
+- [x] 対応済み：`firmware/ports/moddable/docs/api.md` と `firmware/ports/moddable/docs/api_ja.md` の Renderer API 記載を RobotUI API へ更新する。
 - [x] 対応済み：`docs/piu-renderer.md` を削除または新 UI 設計文書へ置き換える。
 - [x] 対応済み：`docs/piu-renderer_ja.md` を削除または新 UI 設計文書へ置き換える。
-- [x] 対応済み：`firmware/docs/0002-image-face.md` の旧 renderer 前提を削除または更新する。
+- [x] 対応済み：`firmware/ports/moddable/docs/0002-image-face.md` の旧 renderer 前提を削除または更新する。
 - [x] 対応済み：`firmware/face-context-as-views.md` を `FaceState` 方針に合わせて削除または更新する。
-- [x] 対応済み：`firmware/piu-faster.md`（現 `firmware/docs/piu-performance-policy.md`）を UI performance 方針として統合する。
+- [x] 対応済み：`firmware/piu-faster.md`（現 `firmware/ports/moddable/docs/piu-performance-policy.md`）を UI performance 方針として統合する。
 - [x] 対応済み：`AGENTS.md` の旧構成参照を削除または更新する。
 - [x] 対応済み：`renderer.type`、`renderers-piu`、旧 renderer API を説明する残存文書を削除または更新する。
 - [x] 対応済み：tracked tree に旧 `firmware/stackchan/renderers` と旧 `firmware/stackchan/renderers-piu` が残っていないことを確認する。
 - [x] 対応済み：ローカルに空ディレクトリが残る場合でも、manifest、import、document から参照しない。
-- [x] 対応済み：`firmware/chat.md`（現 `firmware/docs/chat-audioio-integration.md`）の `Robot/Mod`、`FaceContext`、旧 `tests/chats/` 前提を `StackchanContext`、capability API、移行後の test 配置へ更新する。
+- [x] 対応済み：`firmware/chat.md`（現 `firmware/ports/moddable/docs/chat-audioio-integration.md`）の `Robot/Mod`、`FaceContext`、旧 `tests/chats/` 前提を `StackchanContext`、capability API、移行後の test 配置へ更新する。
 
 ### 15. 検証
 
@@ -490,8 +490,8 @@ flowchart TD
 - [x] 対応済み：module 移行後に `npm run build:wasm` を再実行する。
 - [x] 対応済み：module 移行後に `npm run smoke:lin` を再実行する。
 - [x] 対応済み：module 移行後に web 側の `npm test` を再実行する。
-- [x] 対応済み：module 移行後に `firmware/host/modules/**/manifest.test.json` をすべて実行する。
-- [x] 対応済み：module 移行後に `firmware/host/modules/ui/**/manifest.test.json` をすべて実行する。
+- [x] 対応済み：module 移行後に `firmware/ports/moddable/host/modules/**/manifest.test.json` をすべて実行する。
+- [x] 対応済み：module 移行後に `firmware/ports/moddable/host/modules/ui/**/manifest.test.json` をすべて実行する。
 - [x] 対応済み：module 移行後に対象 ESP32 board の build を実行する。
 - [x] 対応済み：module 移行後に changed MOD と sample MOD の `mcrun -t build` を実行する。
 - [x] 対応済み：module 移行後に旧 API 検索を実行し、許可した移行計画文書と検査テスト以外に旧名が残らないことを確認する。
@@ -514,7 +514,7 @@ flowchart TD
 - [x] 対応済み：app layer が module の生成と接続だけを行っている。
 - [x] 対応済み：`Robot` が全機能を抱える Facade ではなくなっている。
 - [x] 対応済み：Piu が `Renderer` 互換層を経由していない。
-- [x] 対応済み：Piu Application、View、Drawer、StatusBar、Bubble、Effects、Face が `firmware/host/modules/ui` 配下にある。
+- [x] 対応済み：Piu Application、View、Drawer、StatusBar、Bubble、Effects、Face が `firmware/ports/moddable/host/modules/ui` 配下にある。
 - [x] 対応済み：各機能の本体、単体テスト、test manifest が同じ module または UI ディレクトリにある。
 - [x] 対応済み：`firmware/tests` が存在しない。
 - [x] 対応済み：低レイヤの Timer、描画、入力、driver 処理に新規 `async` と `Promise` が入っていない。

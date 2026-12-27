@@ -98,7 +98,7 @@ Galleryは編集ソースと実行成果物を別々に扱い、`type`から実�
 
 ### Galleryの公式MODをビルドする
 
-デプロイCIは、Webアプリのビルド後に `firmware/mods/examples/` にある公式MODの正本から、現在のホストAPIに対応するリリース版の `.xsa` をビルドします。XSとホストAPIの互換性を確認し、`web/dist/mod-gallery/samples/` の各MODにアーカイブと `artifacts` を含む定義を配置します。この出力をCloudflare PagesのPRプレビューとGitHub Pagesで公開します。
+デプロイCIは、Webアプリのビルド後に `firmware/ports/moddable/mods/examples/` にある公式MODの正本から、現在のホストAPIに対応するリリース版の `.xsa` をビルドします。XSとホストAPIの互換性を確認し、`web/dist/mod-gallery/samples/` の各MODにアーカイブと `artifacts` を含む定義を配置します。この出力をCloudflare PagesのPRプレビューとGitHub Pagesで公開します。
 
 ミニアプリショーケースはCoreS3向けにビルドしたアーカイブをWebシミュレーターでも使います。デプロイCIは両方のXSプロファイルに対して互換性を確認します。
 

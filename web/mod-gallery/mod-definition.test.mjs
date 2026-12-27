@@ -14,7 +14,7 @@ import {
   inspectDeploymentCompatibility,
   profileFor,
 } from '../editor/capabilities.mjs'
-import { STACKCHAN_HOST_API_VERSION } from '../../firmware/scripts/lib/moddable-version.mjs'
+import { STACKCHAN_HOST_API_VERSION } from '../../firmware/ports/moddable/scripts/lib/moddable-version.mjs'
 import { parseVisualProject } from '../editor/project-format.mjs'
 import { analyzeWorkspace } from '../editor/project-validator.mjs'
 import { sampleById } from '../editor/samples.mjs'
@@ -142,7 +142,7 @@ test('gallery sources are staged deterministically from firmware', () => {
 
 test('the catalog publishes all eight official MODs from their firmware examples', async () => {
   const definitions = await loadModCatalog(catalogUrl, fileFetch)
-  const firmwareExamples = fileURLToPath(new URL('../../firmware/mods/examples/', import.meta.url))
+  const firmwareExamples = fileURLToPath(new URL('../../firmware/ports/moddable/mods/examples/', import.meta.url))
   const official = [
     ['codex-voice', 'dock_bridge', 'mod', 'mod.js'],
     ['mcp', 'mcp', 'mod', 'mod.js'],
@@ -182,7 +182,7 @@ test('the catalog publishes all eight official MODs from their firmware examples
 })
 
 test('Gallery source staging includes runtime modules and assets without test files', () => {
-  const firmwareExamples = fileURLToPath(new URL('../../firmware/mods/examples/', import.meta.url))
+  const firmwareExamples = fileURLToPath(new URL('../../firmware/ports/moddable/mods/examples/', import.meta.url))
   for (const sample of ['ai-conversation', 'pose-sync', 'image-avatar-lite']) {
     const exampleRoot = join(firmwareExamples, sample.replaceAll('-', '_'))
     const manifest = JSON.parse(readFileSync(join(exampleRoot, 'manifest.json'), 'utf8'))

@@ -5,7 +5,7 @@
 SDK の標準 xsbug-log が TCP/XML 通信を処理し、既存 runner がテキストログと完了マーカーを観測します。SDK checkout とグローバル設定は変更しません。SDK 依存の saxophone は firmware の `npm ci` で用意します。
 
 ```sh
-cd firmware
+cd firmware/ports/moddable
 npm ci
 # 専用 SDK の環境を読み込み、MODDABLE と PATH を揃える
 npm run test:moddable

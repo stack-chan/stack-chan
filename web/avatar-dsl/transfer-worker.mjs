@@ -1,8 +1,8 @@
 import createTools from '../editor/vendor/tools.js'
 import { buildModArchive } from '../editor/mod-builder.mjs'
-import nativeFaceSource from '../../firmware/mods/examples/avatar-dsl/native-face.js?raw'
-import contextSource from '../../firmware/mods/examples/avatar-dsl/context.js?raw'
-import fallbackUrl from '../../firmware/mods/examples/avatar-dsl/assets/default_face.avbc?url'
+import nativeFaceSource from '../../firmware/ports/moddable/mods/examples/avatar-dsl/native-face.js?raw'
+import contextSource from '../../firmware/ports/moddable/mods/examples/avatar-dsl/context.js?raw'
+import fallbackUrl from '../../firmware/ports/moddable/mods/examples/avatar-dsl/assets/default_face.avbc?url'
 import { createTransferProject } from './transfer.mjs'
 
 self.onmessage = async ({ data }) => {

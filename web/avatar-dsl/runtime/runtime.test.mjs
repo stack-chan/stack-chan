@@ -6,11 +6,11 @@ import { readFileSync, mkdirSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 import { createRuntime } from './index.js'
-import { compile } from '../../../firmware/tools/avatar-dsl/compiler/compile.js'
-import { createContext } from '../../../firmware/mods/examples/avatar-dsl/context.js'
+import { compile } from '../../../firmware/ports/moddable/tools/avatar-dsl/compiler/compile.js'
+import { createContext } from '../../../firmware/ports/moddable/mods/examples/avatar-dsl/context.js'
 const root = fileURLToPath(new URL('../../../', import.meta.url))
 const runtime = await createRuntime({ wasmBytes: readFileSync(new URL('./avds.wasm', import.meta.url)) })
-const preset = (name) => readFileSync(path.join(root, `firmware/mods/examples/avatar-dsl/assets/${name}.avbc`))
+const preset = (name) => readFileSync(path.join(root, `firmware/ports/moddable/mods/examples/avatar-dsl/assets/${name}.avbc`))
 const terminalReturnSources = [
   'fn draw() end',
   'fn draw() return end',
@@ -95,7 +95,7 @@ test('native and WASM commands, clipping plans and RGB565 pixels agree', { skip:
   const build = path.join(root, 'web/avatar-dsl/.test-output')
   mkdirSync(build, { recursive: true })
   const executable = path.join(build, process.platform === 'win32' ? 'native-runner.exe' : 'native-runner')
-  const native = path.join(root, 'firmware/host/modules/ui/components/face/avatar-native')
+  const native = path.join(root, 'firmware/ports/moddable/host/modules/ui/components/face/avatar-native')
   const ft = path.join(sdk, 'modules/commodetto/freetype')
   const here = path.dirname(fileURLToPath(import.meta.url))
   const result = spawnSync(

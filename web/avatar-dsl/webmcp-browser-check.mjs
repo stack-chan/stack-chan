@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { chromium } from 'playwright-core'
 import { resolveChromium, startPreview } from '../test-preview-server.mjs'
-import { compile } from '../../firmware/tools/avatar-dsl/compiler/compile.js'
+import { compile } from '../../firmware/ports/moddable/tools/avatar-dsl/compiler/compile.js'
 import { createEditorModel } from './editor-model.mjs'
 import { createRuntime } from './runtime/index.js'
 

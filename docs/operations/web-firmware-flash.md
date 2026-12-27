@@ -24,13 +24,13 @@ The end of each range depends on the downloaded binary size. The installer
 neither writes a merged whole-flash image nor explicitly writes a blank NVS or
 MOD image. The three images do not include gaps between them. The release
 bundle's image list is maintained in
-`firmware/scripts/lib/firmware-bundle.mjs`.
+`firmware/ports/moddable/scripts/lib/firmware-bundle.mjs`.
 
 For the SDK 10.0.2 partition sources used by these bundle targets, NVS starts
 at `0x9000` (size `0x6000`). MOD archives live in the device's `xs` partition
 (type `0x40`, subtype `1`), discovered from the partition table by the existing
 MOD installer (`web/editor/esptool-installer.mjs` and
-`firmware/scripts/lib/mod-flash.mjs`). Its location must not be assumed from
+`firmware/ports/moddable/scripts/lib/mod-flash.mjs`). Its location must not be assumed from
 one board or firmware version.
 
 Settings and MODs can be retained **only when**:

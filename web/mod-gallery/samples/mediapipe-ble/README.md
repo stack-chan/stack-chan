@@ -1,6 +1,6 @@
 # MediaPipe BLE receiver package
 
-`mod/` is the browser-visible copy of `firmware/mods/examples/mediapipe_ble/`.
+`mod/` is the browser-visible copy of `firmware/ports/moddable/mods/examples/mediapipe_ble/`.
 The MOD Gallery test requires the executable source files to stay byte-for-byte identical.
 
 The Gallery deployment builds the CoreS3 archive from this firmware example for the current Host API.

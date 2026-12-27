@@ -1,6 +1,6 @@
 import { readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { checkModHostApi, STACKCHAN_HOST_API_VERSION } from '../../firmware/host/app/mod-host-api.js'
+import { checkModHostApi, STACKCHAN_HOST_API_VERSION } from '../../firmware/ports/moddable/host/app/mod-host-api.js'
 import { profileFor } from '../editor/capabilities.mjs'
 import { isXsArchive, xsArchiveVersion } from '../editor/mod-builder.mjs'
 import { isXsVersionCompatible } from '../editor/xs-compatibility.mjs'

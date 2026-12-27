@@ -103,7 +103,10 @@ const socket = net.connect(+process.env.XSBUG_PORT, process.env.XSBUG_HOST, () =
       for (const manifest of manifests) {
         const name = manifest.split('/').at(-2)
         for (const kind of ['tmp', 'bin'])
-          rmSync(join(buildOutputDirectory, kind, 'lin/mc/debug', name), { recursive: true, force: true })
+          rmSync(join(buildOutputDirectory, kind, 'lin/mc/debug', name), {
+            recursive: true,
+            force: true,
+          })
       }
       rmSync(root, { recursive: true, force: true })
     },
@@ -112,37 +115,47 @@ const socket = net.connect(+process.env.XSBUG_PORT, process.env.XSBUG_HOST, () =
 
 const linuxOnly = { skip: process.platform !== 'linux' }
 
-test('normal runner waits for asynchronous completion and rejects diagnostics, FAIL and early exit', linuxOnly, () => {
-  for (const [source, status, reason] of [
-    [
-      `socket.write('a diagnostic mentions ${pass}\\n');setTimeout(() => socket.write('${pass}\\n'), 250);`,
-      0,
-      /All Moddable test manifests passed/,
-    ],
-    [`socket.write('${pass}\\n${fail}\\n');`, 1, /test-failed/],
-    [
-      `process.on('SIGTERM', () => { socket.write('${fail}\\n');setTimeout(() => process.exit(0), 50); });socket.write('${pass}\\n');`,
-      1,
-      /test-failed/,
-    ],
-    [`socket.write(JSON.stringify({text:'${pass}'})+'\\n');`, 1, /timeout/],
-    [`socket.write('${pass}\\n');process.exit(7);`, 1, /exit/],
-    [
-      `socket.write('pending asynchronous assertion\\n');setTimeout(() => socket.write('${pass}\\n'), 6000);`,
-      1,
-      /timeout/,
-    ],
-  ]) {
-    const f = runnerFixture(source)
-    try {
-      const result = f.run()
-      assert.equal(result.status, status, result.stdout + result.stderr)
-      assert.match(result.stdout + result.stderr, reason)
-    } finally {
-      f.close()
+test(
+  'normal runner waits for asynchronous completion and rejects diagnostics, FAIL and early exit',
+  linuxOnly,
+  async (t) => {
+    for (const [name, source, status, reason] of [
+      [
+        'asynchronous PASS after a diagnostic',
+        `socket.write('a diagnostic mentions ${pass}\\n');setTimeout(() => socket.write('${pass}\\n'), 250);`,
+        0,
+        /All Moddable test manifests passed/,
+      ],
+      ['FAIL wins over PASS', `socket.write('${pass}\\n${fail}\\n');`, 1, /test-failed/],
+      [
+        'FAIL arrives during teardown',
+        `process.on('SIGTERM', () => { socket.write('${fail}\\n');setTimeout(() => process.exit(0), 50); });socket.write('${pass}\\n');`,
+        1,
+        /test-failed/,
+      ],
+      ['JSON mention is not PASS', `socket.write(JSON.stringify({text:'${pass}'})+'\\n');`, 1, /timeout/],
+      ['natural nonzero exit immediately after PASS', `socket.write('${pass}\\n');process.exit(7);`, 1, /exit/],
+      ['natural zero exit immediately after PASS', `socket.write('${pass}\\n');process.exit(0);`, 1, /exit/],
+      [
+        'timeout before asynchronous PASS',
+        `socket.write('pending asynchronous assertion\\n');setTimeout(() => socket.write('${pass}\\n'), 6000);`,
+        1,
+        /timeout/,
+      ],
+    ]) {
+      await t.test(name, () => {
+        const f = runnerFixture(source)
+        try {
+          const result = f.run()
+          assert.equal(result.status, status, result.stdout + result.stderr)
+          assert.match(result.stdout + result.stderr, reason)
+        } finally {
+          f.close()
+        }
+      })
     }
-  }
-})
+  },
+)
 
 test('runtime timeout reaps a TERM-resistant simulator before returning', linuxOnly, () => {
   const f = runnerFixture("process.on('SIGTERM', () => {});setInterval(() => {}, 1000);")

@@ -99,7 +99,6 @@ struct Panel {
         pause,
         stop,
         note,
-        artwork
     };
     struct Node {
         Kind kind{};
@@ -188,8 +187,6 @@ struct Panel {
                 constexpr sc_widget_span spans[]{{29, 16, 5, 30}, {29, 16, 17, 5}, {19, 39, 15, 9}};
                 return screen.stencil(parent, n.bounds, n.color, spans);
             }
-            case Kind::artwork:
-                return screen.image64(parent, n.bounds.x, n.bounds.y);
             }
             return Result<WidgetHandle>::err(SC_INVALID);
         };

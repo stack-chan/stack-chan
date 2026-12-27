@@ -74,6 +74,9 @@ class RobotTools final : public ToolSet {
                     return clock ? t.value() : uint64_t{};
                 },
                 image_, sizeof(image_));
+            // A failed capture may have started the sensor without returning a frame.
+            if (answer.isErr() && answer.error().code == Failure::Code::providerFailed)
+                cameraOwned_ = true;
             if (close().isErr())
                 return Reply::err({Failure::Code::deviceBusy, "Camera stop failed"});
             if (answer.isErr())

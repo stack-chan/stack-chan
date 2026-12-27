@@ -14,9 +14,19 @@ enum class Fetch : uint8_t { empty, start, loading, ready, failed };
 Fetch fetch{};
 podcast::Feed feed;
 media::Prebuffer prebuffer;
-media::MediaPlayer player(prebuffer, media::Mode::finite);
+// Check the initial URL and every redirect before opening a connection.
+bool podcastDestination(Text url) {
+    constexpr Text origins[]{"https://anchor.fm/", "https://feeds.npr.org/", "https://prfx.byspotify.com/",
+                             "https://play.podtrac.com/", "https://npr.simplecastaudio.com/",
+                             "https://podcastcdn-1.spotifycdn.com/", "https://traffic.megaphone.fm/"};
+    for (auto origin : origins)
+        if (url.size >= origin.size && !__builtin_memcmp(url.data, origin.data, origin.size))
+            return true;
+    return false;
+}
+media::MediaPlayer player(prebuffer, media::Mode::finite, podcastDestination);
 Http http;
-media::Get feedGet;
+media::Get feedGet(podcastDestination);
 Http::Request<2048> request{};
 Http::Chunk<32> chunk{};
 unsigned chunkSize{}, chunkOffset{};

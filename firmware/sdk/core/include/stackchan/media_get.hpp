@@ -6,8 +6,12 @@ namespace stackchan::media {
 class Get {
     Url effective_{};
     unsigned hops_{};
+    bool (*accept_)(Text){};
 
   public:
+    using Accept = bool (*)(Text);
+    constexpr Get() = default;
+    constexpr explicit Get(Accept accept) : accept_(accept) {}
     void reset() { effective_.size = hops_ = 0; }
     Text current(Text initial) const {
         return effective_.size ? Text{effective_.bytes, unsigned(effective_.size)} : initial;
@@ -40,7 +44,10 @@ class Get {
             if (initial.size == prefix)
                 return Result<int32_t>::err(SC_INVALID);
         }
-        auto opened = http.open(request, Http::Method::get, current(initial));
+        auto destination = current(initial);
+        if (accept_ && !accept_(destination))
+            return Result<int32_t>::err(SC_INVALID);
+        auto opened = http.open(request, Http::Method::get, destination);
         if (opened.isErr() || !isRedirect(opened.value()))
             return opened;
         Status target = Status::err(SC_IO);

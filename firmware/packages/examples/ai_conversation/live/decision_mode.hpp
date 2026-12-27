@@ -146,7 +146,7 @@ class DecisionMode {
             react(ctx, history_.consume(event_), clock.value());
         return 1;
     }
-    void reset(StackchanContext& ctx, bool) {
+    void reset(StackchanContext& ctx) {
         history_.clear();
         if (running_)
             scene::stop();

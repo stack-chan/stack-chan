@@ -314,7 +314,7 @@ static yxml_ret_t yxml_refend(yxml_t *x, yxml_ret_t ret) {
 	}
 
 	/* Codepoints not allowed in the XML 1.1 definition of a Char */
-	if(!ch || ch > 0x10FFFF || ch == 0xFFFE || ch == 0xFFFF || (ch-0xDFFF) < 0x7FF)
+	if(!ch || ch > 0x10FFFF || ch == 0xFFFE || ch == 0xFFFF || (ch >= 0xD800 && ch <= 0xDFFF))
 		return YXML_EREF;
 	yxml_setutf8(x->data, ch);
 	return ret;
@@ -649,7 +649,7 @@ YXML_DISPATCH yxml_ret_t yxml_parse(yxml_t *x, int _ch) {
 			return yxml_elemclose(x, ch);
 		if(yxml_isSP(ch)) {
 			x->state = YXMLS_etag2;
-			return yxml_elemcloseend(x, ch);
+			return YXML_OK;
 		}
 		if(ch == (unsigned char)'>') {
 			x->state = YXMLS_misc2;
@@ -661,7 +661,7 @@ YXML_DISPATCH yxml_ret_t yxml_parse(yxml_t *x, int _ch) {
 			return YXML_OK;
 		if(ch == (unsigned char)'>') {
 			x->state = YXMLS_misc2;
-			return YXML_OK;
+			return yxml_elemcloseend(x, ch);
 		}
 		break;
 	case YXMLS_init:

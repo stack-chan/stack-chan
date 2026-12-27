@@ -1,7 +1,6 @@
 #pragma once
 #include "player.hpp"
 #include "stations.hpp"
-#include "artwork.hpp"
 #include "panel.hpp"
 
 namespace media_suite {
@@ -22,7 +21,6 @@ bool radioActive() {
            state == State::retrying;
 }
 Panel panel;
-ArtworkSelection artwork;
 Page pageKind = Page::player;
 StackchanContext* context{};
 bool replacing{}, dragging{};
@@ -154,7 +152,7 @@ void layout(unsigned step) {
                 panel.button({260, 34, 52, 64}, txt("podcast.refresh"), Command::refresh);
         } else if (step == 2) {
             auto art = panel.node(Panel::Kind::box, 1, {8, 8, 64, 64}, surfaceColor, {});
-            panel.node(artwork.ready() ? Panel::Kind::artwork : Panel::Kind::note, art, {0, 0, 64, 64},
+            panel.node(Panel::Kind::note, art, {0, 0, 64, 64},
                        mutedColor, {});
         } else if (step == 3) {
             auto p = pp::player.progress();
@@ -177,10 +175,9 @@ void tapped(void*, MainScreenHandle, WidgetHandle);
 void slid(void*, MainScreenHandle, WidgetHandle, unsigned, bool);
 void closed(void*) {
     panel.screen = {};
-    if (!replacing) {
+    dragging = false;
+    if (!replacing)
         activeApp = 0;
-        dragging = false;
-    }
 }
 void build(void*, MainScreenHandle screen) {
     if (screen.session != panel.screen.session)
@@ -190,9 +187,6 @@ void build(void*, MainScreenHandle screen) {
     if (panel.built < panel.count) {
         if (panel.buildOne().isErr())
             return;
-        const auto& node = panel.nodes[panel.built - 1];
-        if (node.kind == Panel::Kind::artwork)
-            artwork.attach(node.handle);
     }
     if (panel.built == panel.count && !completePlan)
         screen.schedule(1);
@@ -215,8 +209,7 @@ Status rebuild(StackchanContext& ctx) {
 uint32_t stateKey() {
     if (activeApp == radioApp)
         return unsigned(radio.state());
-    return unsigned(podcast_player::fetch) * 16 + unsigned(podcast_player::player.state()) +
-           (artwork.ready() ? 128 : 0);
+    return unsigned(podcast_player::fetch) * 16 + unsigned(podcast_player::player.state());
 }
 Status registerPlayers(StackchanContext& ctx) {
     ctx.i18n.useCatalog(messages);
@@ -345,8 +338,6 @@ void tapped(void*, MainScreenHandle, WidgetHandle node) {
         return;
     }
     pp::syncNotes(ctx);
-    if (artwork.tick())
-        ctx.lifecycle.schedule(1);
     shownState = stateKey();
     rebuild(ctx);
 }
@@ -386,7 +377,6 @@ uint32_t advanceRadio(StackchanContext& ctx) {
 }
 uint32_t advancePlayers(StackchanContext& ctx) {
     unsigned delay = podcast_player::advance(ctx);
-    delay = earlier(delay, artwork.tick());
     delay = earlier(delay, advanceRadio(ctx));
     if (activeApp && shownState != stateKey()) {
         shownState = stateKey();
@@ -405,7 +395,6 @@ uint32_t advancePlayers(StackchanContext& ctx) {
     return delay;
 }
 Status closePlayers(StackchanContext& ctx) {
-    artwork.clear();
     auto stopped = radio.stop();
     auto podcast = podcast_player::close(ctx);
     return stopped.isErr() ? stopped : podcast;

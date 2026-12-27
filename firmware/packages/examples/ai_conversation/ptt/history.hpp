@@ -16,7 +16,8 @@ class DialogueAgent final : public Agent {
     Turn turns_[12]{};
     Entry entries_[maxItems]{};
     unsigned count_{}, turnCount_{};
-    web::Buffer<65536> history_{web::ReserveBuffer{}};
+    // Leave half the 64 KiB request for tools, instructions and the current turn.
+    web::Buffer<32768> history_{web::ReserveBuffer{}};
     struct Merged {
         InputItem items[maxItems];
     };

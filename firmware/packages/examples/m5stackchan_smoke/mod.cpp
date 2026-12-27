@@ -2,7 +2,7 @@
 
 namespace {
 using namespace stackchan;
-enum class Step { idle, neutral, turn, recenter, blink, rainbow, off };
+enum class Step { idle, neutral, turn, recenter, release, blink, rainbow, off };
 Step next = Step::idle;
 bool releaseTorque{}, releaseLight{};
 
@@ -56,7 +56,9 @@ Status tick(StackchanContext& ctx) {
         if (ctx.motion.setPose({.08f, -.06f, 0, .5f}).isErr()) return red(ctx);
         return after(ctx, Step::recenter, 1200);
     case Step::recenter:
-        ctx.motion.setPose({0, 0, 0, .5f});
+        if (ctx.motion.setPose({0, 0, 0, .5f}).isErr()) return red(ctx);
+        return after(ctx, Step::release, 500);
+    case Step::release:
         return red(ctx);
     case Step::blink:
         if (auto status = ctx.lighting.led.head.blink(0, 24, 0, 250); status.isErr()) {

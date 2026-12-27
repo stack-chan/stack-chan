@@ -37,7 +37,7 @@ python3 ports/esp_idf/tools/mod.py build packages/examples/ai_conversation/mod.c
 | ディレクトリ | 操作・対応範囲 |
 |---|---|
 | ai_conversation | Drawerの「AI 会話」で「押して話す」か「Live WebRTC」を選択。変更は再起動後。前者はボタンAまたは画面ボタンで最長6秒、後者は「OpenAI 会話」で開始。Decisionsで表情や手、道具を表示。外部API利用料が発生し得ます |
-| media_player | ミニアプリからPodcastとWeb Radioを選択。再生にネット接続が必要 |
+| media_player | ミニアプリからPodcastとWeb Radioを選択。Podcastは指定したHTTPS配信先だけに接続し、画像の自動取得は行いません。転送先の変更で再生できない場合があります |
 | stackchan_minigames | JumpとCatchを登録。UIサンプルとTouch Checkは未移植 |
 | pose_sync | DrawerでStop、Leader、Followerを選択。初期状態はStop。Local Peerで首の角度を100msごとに送信。信頼できる端末だけの環境で使用。挨拶表示は未移植 |
 | dock_bridge | USB Dockとの会話をDrawerまたは頭部の前後スワイプで開始・停止 |
@@ -45,8 +45,10 @@ python3 ports/esp_idf/tools/mod.py build packages/examples/ai_conversation/mod.c
 | calibration / setup_rs30x | 首の校正とRS30xの動作確認。後者はボタンAで回転 |
 | dynamixel | タップでID 1・2の位置取得とLED切替。自動運転や動作モード変更は行いません |
 | m5stackchan_smoke | Drawerから首と頭部LEDの動作確認を開始 |
-| mediapipe_ble / mcp | BLEでの追従とMCPサーバーの例。信頼できる環境で使用 |
+| mediapipe_ble / mcp | BLEでの追従とMCPサーバーの例。MCPは初期停止。Drawerの「MCP (HTTP)」で起動・停止します |
 | rfid / unit_temperature | 対応する外付けユニットが必要 |
+
+MCPは平文HTTPで認証トークンも暗号化されません。隔離した試験用ネットワークで専用の使い捨てトークンを使い、利用後は停止してください。
 
 首を使う例は機体の原点・可動範囲を確認してから使ってください。会話のうなずきやメディアの視線操作でも首が動くことがあります。
 

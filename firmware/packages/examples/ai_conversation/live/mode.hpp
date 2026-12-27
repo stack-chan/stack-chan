@@ -75,7 +75,7 @@ Status render(StackchanContext& ctx, sc_live_status value) {
         return Status::err(SC_INVALID);
     if (value.state != previous.state) {
         if (previous.state == SC_LIVE_CONNECTED)
-            reactions->reset(ctx, false);
+            reactions->reset(ctx);
         ctx.ui.setFaceMotionEnabled(!active(value.state));
         ctx.ui.setDrawerButtonState(session, active(value.state));
         hideNoticeAt = 0;
@@ -113,6 +113,7 @@ Status tick(StackchanContext& ctx) {
     auto drawn = render(ctx, status.value());
     if (drawn.isErr())
         return drawn;
+    const auto delay = reactions->tick(ctx, conversation.active() && status.value().state == SC_LIVE_CONNECTED);
     if (wakeEnabled && !active(status.value().state)) {
         if (!wake.listening()) {
             if (wake.open(ctx).isErr())
@@ -132,8 +133,7 @@ Status tick(StackchanContext& ctx) {
         }
         return ctx.lifecycle.schedule(wake.listening() ? 1 : 100);
     }
-    return ctx.lifecycle.schedule(
-        reactions->tick(ctx, conversation.active() && status.value().state == SC_LIVE_CONNECTED));
+    return ctx.lifecycle.schedule(delay);
 }
 Status choose(StackchanContext& ctx, uint16_t action) {
     auto status = conversation.status();
@@ -169,7 +169,7 @@ Status choose(StackchanContext& ctx, uint16_t action) {
     return ctx.ui.setDrawerButtonState(microphone, value.state == SC_LIVE_CONNECTED && value.muted);
 }
 Status close(StackchanContext& ctx) {
-    reactions->reset(ctx, true);
+    reactions->reset(ctx);
     ctx.lifecycle.cancelTimer();
     ctx.ui.hideBalloon();
     hideNoticeAt = 0;

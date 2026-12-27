@@ -92,7 +92,7 @@ Status action(StackchanContext& ctx, uint16_t which) {
     if (record.kind == SC_NDEF_URI || record.kind == SC_NDEF_TEXT)
         return ctx.ui.showBalloon(Text(record.text, record.size));
     return ctx.ui.showBalloon(record.kind == SC_NDEF_EMPTY ? Text("NDEF: empty or unavailable")
-                                                           : Text("NDEF: see log"));
+                                                           : Text("NDEF: unsupported record"));
 }
 Status setup(StackchanContext& ctx) {
     period = 0;

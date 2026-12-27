@@ -24,7 +24,7 @@ try {
       },
     })
   }
-  cpSync(path.resolve(firmware, '../LICENSE'), path.join(stage, 'LICENSE'))
+  cpSync(path.resolve(firmware, '../../../LICENSE'), path.join(stage, 'LICENSE'))
   if (portable) {
     const source = process.env.MODDABLE
     if (process.platform !== 'linux' || process.arch !== 'x64' || !source

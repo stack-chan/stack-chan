@@ -61,6 +61,8 @@ def prepare():
         "1991959ad58d0d6f9873b172175873d53ba5d1c0",
     )
     apply_patch(lovyan_hal, ROOT / "components/board/cores3-shared-buses.patch")
+    # ESP-IDF 6.1 rejects the one-bit SPI settling transfer on ESP32-S3.
+    apply_patch(lovyan_hal, ROOT / "components/board/cores3-spi-settle.patch")
     wasm3 = ROOT / ".wasm3"
     checkout(
         wasm3, "https://github.com/wasm3/wasm3.git", "28ecb9af6d2040e474a70f7cb7f43666740141fb"

@@ -44,6 +44,12 @@ int main() {
     sc_live_peer_options options{};
     options.raw_channel = 1;
     assert(session.open(options, adapter).isOk());
+    struct OtherAdapter : Adapter {
+        bool hangup(StackchanContext&, Text id) { return !id.size; }
+    };
+    OtherAdapter other;
+    live::PeerSession<OtherAdapter> next;
+    assert(next.open(options, other).error() == SC_BUSY);
     assert(session.open(options, adapter).error() == SC_BUSY);
     assert(session.poll(ctx).isOk() && adapter.creates == 0);
     assert(exchangeForCall.publish("v=0 offer"));
@@ -69,7 +75,10 @@ int main() {
     assert(live::ready(true).isOk() && exchangeForCall.takeCapture() == 1);
     assert(live::ready(false).isErr() && exchangeForCall.takeCapture() == -1);
     assert(session.close(ctx).isOk());
+    assert(next.open(options, other).isOk());
     assert(session.finish(ctx).isOk() && closes == 1 && adapter.hangups == 1);
+    assert(session.open(options, adapter).error() == SC_BUSY);
+    assert(next.close(ctx).isOk() && closes == 2);
 
     live::Exchange standard(false);
     sc_live_offer offer{};

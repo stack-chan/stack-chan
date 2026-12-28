@@ -249,8 +249,10 @@ class Call final : public Events {
         watermark(6);
         codec.close();
         duplex.close();
-        if (raw() && !code && peer.channelReady())
+        if (raw() && !code && peer.channelReady()) {
             code = flushChannel();
+            failed = failed || code;
+        }
         if (!raw() && stop && started && !failed && !ended) {
             const auto until = esp_timer_get_time() + 15000000;
             code = peer.sendEvent(R"({"type":"session.close"})");

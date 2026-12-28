@@ -7,6 +7,9 @@
 
 int main(void)
 {
+	assert(liveLeaseReady(false, false));
+	assert(!liveLeaseReady(true, false));
+	assert(liveLeaseReady(true, true));
 	LiveInputGate input = {0};
 	assert(liveInputMuted(&input));
 	input.inputEnabled = true;

@@ -536,7 +536,7 @@ void xs_live_transport_mute(xsMachine *the)
 	if (!t) xsUnknownError("Transport is closed");
 	bool muted = xsmcToBoolean(xsArg(0));
 	atomic_store(&t->muted, muted);
-	if (atomic_load(&t->mediaAdopted)) {
+	if (t->lease && liveLeaseReady(t->deferredMedia, atomic_load(&t->mediaAdopted))) {
 		t->lease->input.sessionMuted = muted;
 		liveAudioMute(t->lease->audio, liveInputMuted(&t->lease->input));
 	}

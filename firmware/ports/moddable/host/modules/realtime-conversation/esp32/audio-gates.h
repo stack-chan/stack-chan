@@ -11,6 +11,13 @@ typedef struct {
 	bool sessionMuted;
 } LiveInputGate;
 
+// Ordinary leases have audio at start. A deferred peer only has a
+// placeholder until the pipeline adopts it.
+static inline bool liveLeaseReady(bool deferred, bool adopted)
+{
+	return !deferred || adopted;
+}
+
 static inline bool liveInputMuted(const LiveInputGate *gate)
 {
 	return !gate->inputEnabled || gate->sessionMuted;

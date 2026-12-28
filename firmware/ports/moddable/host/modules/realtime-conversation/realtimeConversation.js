@@ -40,10 +40,12 @@ async function prepareLiveConversation({ signal } = {}) {
     timer,
     rejectOffer,
     consumed = false,
+    handedOff = false,
     claimed = false,
     stopped = false,
     closing
   const cancel = () => {
+    if (handedOff) return
     if (stopped) return closing
     stopped = true
     if (timer !== undefined) Timer.clear(timer)
@@ -104,6 +106,7 @@ async function prepareLiveConversation({ signal } = {}) {
             handoff(callback) {
               if (stopped) throw new Error('Prepared WebRTC transport unavailable')
               transport.setReceiver(callback)
+              handedOff = true
               if (timer !== undefined) Timer.clear(timer)
               timer = undefined
               signal?.removeEventListener('abort', abort)

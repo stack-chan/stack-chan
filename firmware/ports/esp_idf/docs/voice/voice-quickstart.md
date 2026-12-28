@@ -110,7 +110,7 @@ ctx.camera.stop();
 ## Verification
 
 1. **Compile check**: Build `ai_conversation` (or your MOD) with `mod.py build ... --std c++20` and confirm a `.scmod` artifact is emitted without linker overflow (Wasm linear memory cap is 512 KiB).
-2. **SDK packaging & boundary checks** (requires a full repository checkout): `standalone.py` expects a directory containing **both** `mod-sdk.zip` and `cores3-host.zip`—either the extracted `stack-chan-cores3-cpp` GitHub Actions artifact, or `firmware/ports/esp_idf/build/dist` built locally in an ESP-IDF 6.1 shell with `clang` and `lld`. Always run the block below from the root of a full repository checkout:
+2. **SDK packaging & boundary checks** (requires a full repository checkout): `standalone.py` expects a directory containing **both** `mod-sdk.zip` and `cores3-host.zip`—either the extracted `stack-chan-cores3-cpp` GitHub Actions artifact, or `firmware/ports/esp_idf/build/dist` built locally in an ESP-IDF 6.1 shell with `clang` and `lld`. Even when using the distributed artifact, `standalone.py` rebuilds and compares MODs from the checkout source and the SDK, so a wasm32-capable `clang++` and a matching-version `wasm-ld` are required. Always run the block below from the root of a full repository checkout:
    ```sh
    cd firmware/ports/esp_idf
    python prepare.py

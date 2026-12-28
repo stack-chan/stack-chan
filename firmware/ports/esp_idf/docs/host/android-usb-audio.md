@@ -14,7 +14,7 @@ USB 接続中は USB Serial/JTAG ポートをバイナリフレーム通信に�
 
 Android アプリには、上流リポジトリの **ｽﾀｯｸﾁｬﾝ Android Local Voice Dock App** を利用できます（本 C++ ホストとの組み合わせですべての拡張機能の動作を保証するものではありません）。詳しい導入手順は [ｽﾀｯｸﾁｬﾝ Android Local Voice Dock App README](https://github.com/meganetaaan/stack-chan-dock/blob/develop/apps/android-local-voice/README.md) を参照し、事前に次を済ませておきます。
 
-1. Piper Plus AAR を準備する。
+1. [依存物一覧（`app/libs/README.md`）](https://github.com/meganetaaan/stack-chan-dock/blob/develop/apps/android-local-voice/app/libs/README.md)に従い、Piper Plus AAR に加えて Pocket 用 `onnx-irodori-isolated.aar` などの必須 AAR と `.so` を手動で準備する。これらは Gradle で自動取得されず、一部のカスタムバイナリは上流で配布されていないため、入手・準備できない場合は Android アプリをビルドできない。
 2. **Android Studio** で Android アプリをビルドして Android 端末にインストールし、アプリを起動する。
 
 > **注意:** 上流 README にあるファームウェア書き込み手順（専用 manifest と `npm` を使う手順）は別ファームウェア向けのため実行しないでください。CoreS3 側には次の C++ ホストと `dock_bridge` を使用します。

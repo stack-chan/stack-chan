@@ -129,7 +129,7 @@ MOD SDK の `Agent`（[`voice_contracts.hpp`](../../../../sdk/core/include/stack
    ```sh
    python3 ports/esp_idf/tools/mod.py build path/to/adapter_mod.cpp --std c++20 -o adapter.scmod
    ```
-2. **SDK 単体再現・ホスト境界検査**（フルチェックアウトが必要）: `standalone.py` には `mod-sdk.zip` と `cores3-host.zip` の**両方**を含むディレクトリが必要です。GitHub Actions の `stack-chan-cores3-cpp` アーティファクトを展開して渡すか、ESP-IDF 6.1 と `clang` / `lld` の環境で両 ZIP を `build/dist` に生成して実行します。このブロックは必ずフルチェックアウトのリポジトリルートから実行してください。
+2. **SDK 単体再現・ホスト境界検査**（フルチェックアウトが必要）: `standalone.py` には `mod-sdk.zip` と `cores3-host.zip` の**両方**を含むディレクトリが必要です。GitHub Actions の `stack-chan-cores3-cpp` アーティファクトを展開して渡すか、ESP-IDF 6.1 と `clang` / `lld` の環境で両 ZIP を `build/dist` に生成して実行します。配布版を使う場合でもソースと SDK の双方から再ビルドして比較するため、wasm32 対応の `clang++` と同じバージョンの `wasm-ld` が必要です。このブロックは必ずフルチェックアウトのリポジトリルートから実行してください。
    ```sh
    cd firmware/ports/esp_idf
    python prepare.py

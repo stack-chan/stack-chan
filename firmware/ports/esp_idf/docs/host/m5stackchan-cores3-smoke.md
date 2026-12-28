@@ -11,7 +11,7 @@ At boot, [board.cpp](../../components/board/board.cpp) probes the PY32 I2C expan
 - **Servo power & bus**: PY32 `P0` enables the servo rail with a 1,500 ms settle delay in [robot_io.cpp](../../components/robot_io/robot_io.cpp), driving SCS yaw (ID 1) and pitch (ID 2) servos over UART1 (`TX=GPIO6`, `RX=GPIO7`, 1 Mbps) on `M5Base`.
 - **12 RGB head LEDs**: PY32 `P13` and registers `0x24` / `0x30` ([py32.cpp](../../components/board/py32.cpp)).
 
-On a `TakaoBase` board (no PY32 expander), head LEDs are unavailable (`SC_UNAVAILABLE`) and the servo UART switches to `GPIO2` / `GPIO1`. Keep `CONFIG_STACKCHAN_SERVO_DRIVER` at its default `"board"` in [Kconfig.projbuild](../../main/Kconfig.projbuild) to retain this auto-detected profile.
+On a `TakaoBase` board (no PY32 expander), head LEDs are unavailable (`SC_UNAVAILABLE`), and with the default `CONFIG_STACKCHAN_SERVO_DRIVER="board"` in [Kconfig.projbuild](../../main/Kconfig.projbuild), [servo_drivers.cpp](../../components/robot_io/servo_drivers.cpp) selects `Driver::none` (no-op motion). The `TakaoBase` UART default (`GPIO2` / `GPIO1`) is used only when an explicit external serial driver (or `preferences`) is configured. Keep `CONFIG_STACKCHAN_SERVO_DRIVER` at `"board"` on `M5Base` to retain the auto-detected PY32/SCS profile.
 
 ## Build and install the smoke MOD
 
@@ -37,7 +37,7 @@ Unlike the Moddable smoke MOD (which runs automatically at boot), the C++ `m5sta
    - `+0.5 s`: Releases servo torque/power and turns the 12 head LEDs steady dim red `(24, 0, 0)`. If any servo call fails, the MOD skips directly to this LED stage so LED hardware is still exercised.
    - `+1.2 s`: Blinks the 12 head LEDs green `(0, 24, 0)` at a 250 ms period.
    - `+2.4 s`: Runs the rainbow animation across the 12 head LEDs.
-   - `+2.4 s`: Turns all LEDs off and confirms torque is released.
+   - `+2.4 s`: Turns all LEDs off and retries releasing torque if an earlier `torqueOff` call failed (LEDs turning off does not by itself prove torque release succeeded; check physical free movement or `neck-hil` logs).
 
 Tapping the button again while a run is active is ignored until the sequence finishes.
 

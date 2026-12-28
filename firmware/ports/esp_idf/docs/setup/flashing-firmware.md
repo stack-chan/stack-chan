@@ -46,7 +46,7 @@ During interactive startup (`default_behavior`), the host synchronizes the syste
 - **LAN NTP server**: Set `CONFIG_STACKCHAN_BOOT_SNTP_SERVER` under **Stack-chan Wi-Fi** in `idf.py menuconfig` to your reachable LAN NTP hostname or IP address and allow UDP port 123.
 - **No NTP server**: Set `CONFIG_STACKCHAN_BOOT_SNTP_SERVER` to an empty string (`""`) to complete startup as soon as the station receives an IP address.
 
-If SNTP fails, the startup recovery screen displays the configured server with **Retry** and **Offline** buttons (or buttons A / C). Changing this option requires rebuilding and flashing the host.
+If SNTP fails, the startup recovery screen displays the configured server with on-screen **Retry** and **Offline** buttons. Changing this option requires rebuilding and flashing the host.
 
 ### Fallback Wi-Fi credentials (`CONFIG_STACKCHAN_WIFI_SSID` / `CONFIG_STACKCHAN_WIFI_PASSWORD`)
 
@@ -128,11 +128,10 @@ idf.py -p PORT flash
 1. Open the serial monitor (`idf.py -p PORT monitor`) or observe the CoreS3 screen.
 2. Confirm these log lines appear on boot:
    - `board: base=M5Base ...` (or `base=TakaoBase ...`)
-   - `mod-boot: ready slot=mod_a generation=1`
+   - `mod-boot: ready slot=mod_a generation=1` (example immediately after `firmware.py setup` on a blank/erased device; after `update` or later MOD installs, `slot` is the active `mod_a`/`mod_b` slot and `generation` is its current generation)
 3. On the LCD, the `Stack-chan[・＿・]` splash screen appears for 3 seconds with **MODs** and **Settings** buttons, followed by Wi-Fi startup (if configured) and the Stack-chan face.
 4. With [`default_behavior`](../../../../packages/default_behavior/mod.cpp) running:
-   - Open the right-edge Drawer to test Face, Expression, Speech Bubble, Speak, Hands, Camera, Look Around, Servo, LED, Play Sound, Record and Play, and Color Scheme.
-   - Touching the bottom-left / bottom-center / bottom-right areas (buttons A / B / C) toggles Look Around, runs the servo motion test, and inverts the face color scheme.
+   - Tap the face to reveal the top bar, then tap the top-right menu button to open the Drawer. To verify UI behavior safely without moving servos or playing audio, test on-screen items such as **Expression**, **Speech Bubble**, and **Color Scheme** (the Drawer also provides **Face**, **Hands**, **Look Around**, **Servo**, **Speak**, **Play Sound**, **Record and Play**, plus **Camera** and **LED** when supported by the board).
    - Pressing the physical Power button opens the SD card MOD manager.
 
 ## Building and installing MODs

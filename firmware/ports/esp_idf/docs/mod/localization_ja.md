@@ -94,10 +94,13 @@ Moddable JS 版との主な違い・非対応事項：
 
 ## 確認方法
 
-1. ローカライズを使用する MOD（例：[`media_player`](../../../../packages/examples/media_player/mod.cpp)）をビルドして実機へ導入します。
+1. `media.scmod` を導入する**前に**、初期 MOD の設定画面で言語（`ja`・`en`・`zh-CN`）を切り替えて NVS（`ui` / `language`）へ保存します（`media_player` には言語設定 UI がないため、確認したい言語ごとに初期 MOD 側で保存します）。
+2. ローカライズを使用する MOD（例：[`media_player`](../../../../packages/examples/media_player/mod.cpp)）をビルドして実機へ導入します。
    ```sh
    python3 ports/esp_idf/tools/mod.py build packages/examples/media_player/mod.cpp --std c++20 -o media.scmod
    python3 ports/esp_idf/tools/mod.py install media.scmod --port PORT
    ```
-2. 初期 MOD の言語設定（またはテスト MOD からの `ctx.i18n.setLocalizationLanguage(...)`）で `ja`・`en`・`zh-CN` を順に切り替えます。
 3. プレースホルダ置換（`{value}`、`{percent}` 等）の結果と、CoreS3 実機画面で `?` に文字化けしていないことを目視確認します。
+
+> [!NOTE]
+> 別のテスト MOD から `ctx.i18n.setLocalizationLanguage(...)` だけを呼んでも、変更は RAM 上の現在の実行にのみ反映され、再起動や `mod.py install` による別 MOD 導入後には引き継がれません。MOD 切替後も言語を維持する場合は初期 MOD の言語設定、または [`preferences.hpp`](../../../../sdk/core/include/stackchan/preferences.hpp) で NVS の `ui` / `language` へ保存してください（`setLocalizationLanguage(...)` 単体は同一テスト MOD 内での即時確認にのみ有効です）。

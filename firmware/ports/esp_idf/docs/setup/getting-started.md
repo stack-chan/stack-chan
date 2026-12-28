@@ -99,7 +99,7 @@ python prepare.py
 
 ### Updating dependencies after pulling changes
 
-Whenever `prepare.py`, `shapo-gfx.rev`, or board/wasm3 patches change in the repository, re-run `python prepare.py` inside `firmware/ports/esp_idf`. The script fetches any new pinned revisions and checks patches idempotently before reapplying them.
+Whenever `prepare.py`, `shapo-gfx.rev`, or board/wasm3 patches change in the repository, re-run `python prepare.py` inside `firmware/ports/esp_idf`. The script fetches any new pinned revisions and skips patches that are already applied verbatim. If a previously applied patch conflicts with an updated revision or patch file and `prepare.py` fails, preserve any local changes you need and re-run `python prepare.py` in a fresh, clean working tree (or after moving the affected dependency directory aside so it is recreated cleanly).
 
 ## Verify the environment
 

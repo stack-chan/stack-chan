@@ -69,7 +69,7 @@ STACKCHAN_MOD(mod)
 ```cpp
 #include "stackchan/koe.hpp"
 
-Status setup(StackchanContext& ctx) {
+stackchan::Status setup(stackchan::StackchanContext& ctx) {
     return stackchan::voice::speakJapanese(ctx.audio.speaker, "こんにちは、スタックチャンです。");
 }
 ```

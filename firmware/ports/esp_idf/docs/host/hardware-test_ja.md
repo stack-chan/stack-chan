@@ -14,15 +14,20 @@
 
 ## ホストと試験用 MOD の準備
 
-リポジトリの `firmware/` ディレクトリで、ホスト導入（初回は `setup`、既存 C++ ホストの更新は `update`）と試験用 `.scmod` のビルドを行います（ホスト ZIP の作成や入手は[ホストの説明](../../README.md)を参照）。
+ホスト ZIP の作成・入手方法は [ビルドと書き込み](../setup/flashing-firmware_ja.md) および [ホストの説明](../../README_ja.md) を参照してください。指定する ZIP パスは入手方法によって異なります。
+
+- **リポジトリでローカル生成した場合**（`firmware/ports/esp_idf` で `firmware.py package` を実行）: `firmware/` 起点では `ports/esp_idf/build/dist/cores3-host.zip`（または `-o` で指定した出力先）。
+- **GitHub Actions の配布版を使う場合**（`stack-chan-cores3-cpp` 内の `cores3-host.zip` を `firmware/` または `mod-sdk.zip` 展開先へ配置）: `cores3-host.zip`。なお `mod-sdk.zip` には `packages/examples/` のみが収録され `packages/default_behavior/` は含まれないため、配布版で初期 MOD を導入・再投入する場合は `cores3-host.zip` 内の `default-behavior.scmod` を取り出して使います。
+
+リポジトリルートから `firmware/` へ移動し、ホスト導入（初回は `setup`、既存 C++ ホストの更新は `update`）と試験用 `.scmod` のビルドを行います（カレントディレクトリに置いた配布版を使う場合は `ports/esp_idf/build/dist/cores3-host.zip` を `cores3-host.zip` に置き換えてください）。
 
 ```sh
 cd firmware
 # 初回導入（ブートローダ、パーティション、ホスト、音声辞書、初期 MOD）
-python3 ports/esp_idf/tools/firmware.py setup cores3-host.zip --port PORT
+python3 ports/esp_idf/tools/firmware.py setup ports/esp_idf/build/dist/cores3-host.zip --port PORT
 
 # 同じパーティション構成の C++ ホストのみ更新
-python3 ports/esp_idf/tools/firmware.py update cores3-host.zip --port PORT
+python3 ports/esp_idf/tools/firmware.py update ports/esp_idf/build/dist/cores3-host.zip --port PORT
 
 # 試験用 MOD をビルド（出力先はリポジトリ外を推奨）
 python3 ports/esp_idf/tools/mod.py build packages/default_behavior/mod.cpp -o "$HOME/stackchan-hardware/default.scmod"
@@ -32,7 +37,7 @@ python3 ports/esp_idf/tools/mod.py build packages/examples/stackchan_minigames/m
 
 ## 実機での確認手順
 
-`.scmod` を 1 つずつ書き込み、`Booted mod_a, generation ...`（または `mod_b`）の表示と実機動作を確認します。
+引き続き `firmware/` から `.scmod` を 1 つずつ書き込み、`Booted mod_a, generation ...`（または `mod_b`）の表示と実機動作を確認します。
 
 ```sh
 python3 ports/esp_idf/tools/mod.py install "$HOME/stackchan-hardware/default.scmod" --port PORT
@@ -65,4 +70,4 @@ python3 ports/esp_idf/tools/mod.py install "$HOME/stackchan-hardware/default.scm
 - **書き込み中断**: `mod.py install` は非アクティブ側の `mod_a`/`mod_b` だけを書き換えるため、Ctrl+C 等で中断しても稼働中スロットは壊れません。本体を再起動してシリアルで起動状態を確認したうえで再実行してください。
 - **両スロット無効時**: 画面に `USB recovery: install a MOD` の吹き出しが表示され、シリアルへ `mod-boot: recovery` が出力されます。正常な `.scmod` を `mod.py install` で書き込めば復旧できます。
 - **ポートロック**: `firmware.py` と `mod.py` は一時ディレクトリにポート別の OS ロック（`stackchan-port-*.lock`）を取ります。エラーが出た場合は、別の `esptool` やシリアルモニタがポートを掴んでいないか確認してください。
-- **実機不要の事前確認**: `firmware/ports/esp_idf` で `python tests/host_components.py build`、`python tests/avatar3d.py`、配布検証時は `python ../../sdk/tests/standalone.py build/dist` を実行できます。
+- **実機不要の事前確認**: `firmware/ports/esp_idf` で先に `python prepare.py` と `idf.py build` を実行したうえで、`python tests/host_components.py build`（`build/project_description.json` を検証）と `python tests/avatar3d.py`（`prepare.py` で取得した ShapoGFX と C++20 対応 `g++` が必要）を実行できます。配布検証の `python ../../sdk/tests/standalone.py build/dist` を実行する場合は、あらかじめ `build/dist/mod-sdk.zip`（`python tools/mod.py export-sdk -o build/dist/mod-sdk.zip`）と `build/dist/cores3-host.zip`（`firmware.py package`）を作成しておく必要があります。

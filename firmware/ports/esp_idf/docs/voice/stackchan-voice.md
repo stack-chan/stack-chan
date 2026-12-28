@@ -25,7 +25,7 @@ For one-shot Japanese speech, call `speakJapanese()` from [`sdk/providers/includ
 ```cpp
 #include "stackchan/koe.hpp"
 
-Status setup(StackchanContext& ctx) {
+stackchan::Status setup(stackchan::StackchanContext& ctx) {
     return stackchan::voice::speakJapanese(ctx.audio.speaker, "こんにちは、スタックチャンです。");
 }
 ```
@@ -65,7 +65,7 @@ Unlike the Moddable JS host, the C++ MOD API has **no `context.audio.sing()` met
 ```cpp
 #include "stackchan/koe.hpp"
 
-Status singTwinkle(StackchanContext& ctx) {
+stackchan::Status singTwinkle(stackchan::StackchanContext& ctx) {
     using namespace stackchan;
     using namespace stackchan::voice;
 

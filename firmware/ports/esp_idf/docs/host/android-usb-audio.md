@@ -8,7 +8,9 @@ USB 接続中は USB Serial/JTAG ポートをバイナリフレーム通信に�
 
 あらかじめ C++ ホストを実機へ導入し、初期 MOD で必要に応じて音量（`tts.volume`）などの基本設定を済ませておきます（導入手順は[ホストの説明](../../README.md)および[SDK の手順](../../../../sdk/README.md)を参照）。
 
-リポジトリの `firmware/` ディレクトリから `dock_bridge` サンプルをビルドし、実機へ書き込みます。`PORT` は接続先のシリアルポート（Linux は `/dev/ttyACM0`、Windows は `COM6` など）に置き換えてください。
+また、対向する Android 端末には **USB CDC Wire Protocol v2 に対応した Android アプリ**（会話制御・承認・タスク表示を使う場合は EVENT capability bit 10 および `stackchan.event.v1` にも対応）が別途必要です。本リポジトリには共有契約テストベクター（[`firmware/vendor/stack-chan-dock/contracts/usb-cdc-v2/`](../../../../vendor/stack-chan-dock/contracts/usb-cdc-v2/test-vectors.json)、上流記録は [`VENDOR_SOURCE.json`](../../../../vendor/stack-chan-dock/VENDOR_SOURCE.json)）のみを収録しており、Android アプリ本体や配布手順は含まれていません。
+
+リポジトリルートから `firmware/` へ移動し、`dock_bridge` サンプルをビルドして実機へ書き込みます。`PORT` は接続先のシリアルポート（Linux は `/dev/ttyACM0`、Windows は `COM6` など）に置き換えてください。
 
 ```sh
 cd firmware
@@ -71,16 +73,17 @@ MOD へ公開される API は [mod.hpp](../../../../sdk/core/include/stackchan/
 
 ## 非対応機能と制限事項
 
+- **Android アプリ本体は本リポジトリに未収録**: 実機での音声・イベント連携には Wire Protocol v2 対応の Android アプリを別途用意する必要があります。アプリ本体の入手・導入手順はこのリポジトリには含まれません。
 - **頭上タッチによる PTT（押して話す）は未対応**: `ptt.start` / `ptt.finish` / `ptt.cancel` および capability bit 12 は C++ ホスト・`dock_bridge` のどちらにも実装されていません。頭上タッチパネルでは前後スワイプによる自動会話の開始・停止のみ行えます。押して話す音声対話が必要な場合は、Wi-Fi 経由で動作する [`ai_conversation`](../../../../packages/examples/ai_conversation/mod.cpp) サンプルの PTT モードを使用してください。
 - **Realtime API の function tool 中継は未対応**: `session.update` の送信や `stackchan_session_update_id` によるツール呼び出し実行には対応していません。C++ の `RemoteControl` は会話制御・承認・タスク状態のみを扱います。
 - **無音診断ビルドや PC 側トレース再生スクリプトは未収録**: 共有契約ベクターは [`firmware/vendor/stack-chan-dock/contracts/usb-cdc-v2/`](../../../../vendor/stack-chan-dock/contracts/usb-cdc-v2/test-vectors.json) にありますが、Moddable 版の `manifest_android_usb_audio_diagnostics.json` や `usb-audio-diagnostics.py` に相当する C++ 向けツールは含まれていません。
-- **USB コンソールとの排他**: Dock 稼働中は USB Serial/JTAG をバイナリ通信が占有するため、通常ログや `CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE` のシリアル入力は一時停止します。
+- **USB コンソールとの排他**: Dock 稼働中は USB Serial/JTAG をバイナリ通信が占有するため、通常ログや `CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE` のシリアル入力は停止します。`dock_bridge` は起動時に `remoteSession.activate()` を呼ぶため、稼働中はシリアルログやタッチコンソールコマンド（`proof 0 0` 等）を使用できません。
 
 ## 確認方法
 
 ### ホストと MOD のビルド確認（実機不要）
 
-ESP-IDF 6.1 環境でホストと依存境界を確認します。
+リポジトリルートから `firmware/ports/esp_idf` へ移動し、ESP-IDF 6.1 環境でホストと依存境界を確認します。
 
 ```sh
 cd firmware/ports/esp_idf
@@ -89,18 +92,20 @@ idf.py build
 python tests/host_components.py build
 ```
 
-続けて `firmware/` から `dock_bridge.scmod` がビルドできることを確認します（配布アーカイブの検証では `python ../../sdk/tests/standalone.py build/dist` が `dock_bridge` を含む全サンプルのビルドを検査します）。
+続けて `firmware/` へ戻り（リポジトリルート起点なら `cd firmware`）、`dock_bridge.scmod` がビルドできることを確認します（配布アーカイブの検証では、`firmware/ports/esp_idf` で `build/dist/` に `mod-sdk.zip` と `cores3-host.zip` を作成後、`python ../../sdk/tests/standalone.py build/dist` が `dock_bridge` を含む全サンプルのビルドを検査します）。
 
 ```sh
-cd firmware
+cd ../..
 python3 ports/esp_idf/tools/mod.py build packages/examples/dock_bridge/mod.cpp --std c++20 -o dock_bridge.scmod
 ```
 
 ### 実機での動作確認
 
-1. `mod.py install dock_bridge.scmod --port PORT` を実行し、`Booted mod_a, generation ...`（または `mod_b`）の表示を確認します。
+Wire Protocol v2 対応の Android アプリを導入した Android 端末を用意し、次を確認します。
+
+1. `firmware/` から `python3 ports/esp_idf/tools/mod.py install dock_bridge.scmod --port PORT` を実行し、`Booted mod_a, generation ...`（または `mod_b`）の表示を確認します。
 2. PC から USB を抜き、Android 端末へ接続します。
 3. Drawer の「Dock会話」または頭部前後スワイプで会話の開始・停止を操作し、マイク収音・スピーカー再生・字幕吹き出し・口パク・右上の状態バッジが連動することを確認します。
 4. 承認要求やバックグラウンドタスクを発生させ、承認画面での詳細切替・OK/NG 応答および青色タスクスピナーの表示・消去を確認します。
 
-画面描画の CRC 検査を併用したい場合は、[hardware-test_ja.md](hardware-test_ja.md) および [rendering-performance.md](rendering-performance.md) の `CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE=y` 構成を参照してください（`proof 0 0` で `usb-media`、`usb-caption`、`usb-approval`、`usb-task` のログを出力できます）。
+> **描画 CRC 検査（`proof 0 0`）について:** `dock_bridge` 稼働中は `remoteSession.activate()` が有効なまま USB Serial/JTAG を占有するため、通常ログ出力も `CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE=y` のシリアル入力も受け付けません。`usb-media`、`usb-caption`、`usb-approval`、`usb-task` の CRC を `proof 0 0` で採取したい場合は、`dock_bridge` での実機確認とは別の試験として、Dock の有効化・解除（`deactivate()`）を切り替えられる試験用 MOD で Dock 停止後にシリアルコンソールへ戻して実行してください（[hardware-test_ja.md](hardware-test_ja.md) および [rendering-performance.md](rendering-performance.md) を参照）。

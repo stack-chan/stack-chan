@@ -99,7 +99,7 @@ python prepare.py
 
 ### リポジトリ更新後の依存同期
 
-`prepare.py`、`shapo-gfx.rev`、またはパッチが更新された場合は、`firmware/ports/esp_idf` で再度 `python prepare.py` を実行してください。新しいリビジョンを取得し、パッチが未適用であれば再適用します。
+`prepare.py`、`shapo-gfx.rev`、またはパッチが更新された場合は、`firmware/ports/esp_idf` で再度 `python prepare.py` を実行してください。新しいリビジョンを取得し、現在のパッチがそのまま適用済みでない場合のみ適用します。以前に適用した旧パッチが新しいリビジョンや更新後のパッチと競合して `prepare.py` が失敗した場合は、必要なローカル変更を保護したうえで、新しいクリーンな作業ツリーで `python prepare.py` をやり直してください（または対象の依存ディレクトリを退避してクリーンに再作成してください）。
 
 ## 環境の確認
 

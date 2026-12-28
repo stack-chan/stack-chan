@@ -71,7 +71,7 @@ Construct the providers in static or MOD-owned storage (see [`ai_conversation/pt
 1. Start the pipeline with `PipelineSlot::start(...)`, passing `ctx.audio.microphone`, `ctx.audio.speaker`, `conversation`, budget `{250, 24000}`, initial `microphoneMuted = true`, optional history (up to 8 `InputItem`s), and an event callback.
 2. Call `pipeline->check()` periodically from `Mod::onTimer` so fatal errors or cancelled scopes trigger cleanup even when idle.
 3. For a **text submission**, call `pipeline->submit(InputMessage{Role::user, {&part, 1}})`. Verify `accepted.value().completion == ConversationSubmission::Completion::playback`, then drive the turn phases:
-   - `conversation.prepareAgent()` → `agent.begin(...)` / `agent.advance()` (or `agent.run(...)`) → `conversation.collectAgent(turnId)`
+   - `conversation.prepareAgent()` → `conversation.collectAgent(turnId)` (with a direct `ToolAgent`, `collectAgent()` invokes `agent.run()` itself, so do not call `agent.run()` or `agent.begin()` / `agent.advance()` beforehand; for cooperative per-tick stepping, wrap `ToolAgent` in an `Agent` adapter whose `run()` returns the finished `result()`, as [`DialogueAgent`](../../../../packages/examples/ai_conversation/ptt/history.hpp) does)
    - `conversation.openReply(voice, {24000, 1})` → `conversation.writeReply()` → `conversation.sealReply()`
    - Loop `conversation.readReply(pcm.samples, capacity)` and `ctx.audio.speaker.write(pcm, count)` until `readReply()` returns `0`
    - Call `conversation.drainTurn(turnId)` to flush the speaker and mark `accepted.value().done()` as `TurnStatus::completed`
@@ -110,10 +110,10 @@ ctx.camera.stop();
 ## Verification
 
 1. **Compile check**: Build `ai_conversation` (or your MOD) with `mod.py build ... --std c++20` and confirm a `.scmod` artifact is emitted without linker overflow (Wasm linear memory cap is 512 KiB).
-2. **SDK packaging & boundary checks** (when working from a full repository checkout with a built release directory `<dist>`):
+2. **SDK packaging & boundary checks** (run from `firmware/` in a full repository checkout with a built release directory `<dist>`):
    ```sh
-   python3 firmware/sdk/tests/standalone.py <dist>
-   python3 firmware/ports/esp_idf/tests/host_components.py firmware/ports/esp_idf/build
+   python3 sdk/tests/standalone.py <dist>
+   python3 ports/esp_idf/tests/host_components.py ports/esp_idf/build
    ```
 3. **On-device smoke check**:
    - Confirm Wi-Fi is connected and `ai.token` is set in NVS.

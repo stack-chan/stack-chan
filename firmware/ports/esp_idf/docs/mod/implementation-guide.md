@@ -459,7 +459,7 @@ Use `media::MediaPlayer` from [`media.hpp`](../../../../sdk/core/include/stackch
 ```cpp
 #include "stackchan/mod.hpp"
 
-Status snap(stackchan::StackchanContext& ctx) {
+stackchan::Status snap(stackchan::StackchanContext& ctx) {
     using namespace stackchan;
     auto present = ctx.camera.available();
     if (present.isErr() || !present.value())
@@ -470,15 +470,23 @@ Status snap(stackchan::StackchanContext& ctx) {
         return ctx.ui.showBalloon("Camera start failed");
 
     auto captured = ctx.camera.capture(opts);
-    if (captured.isOk()) {
-        auto frame = captured.value();
-        Camera::Frame::Chunk<1024> chunk{};
-        auto first = frame.read(0, chunk);
-        (void)first;
-        frame.close();
-        ctx.ui.showBalloon("Photo captured");
+    if (captured.isErr()) {
+        auto stopped = ctx.camera.stop();
+        return stopped.isErr() ? stopped : Status::err(captured.error());
     }
-    return ctx.camera.stop();
+
+    auto frame = captured.value();
+    Camera::Frame::Chunk<1024> chunk{};
+    auto first = frame.read(0, chunk);
+    auto closed = frame.close();
+    auto stopped = ctx.camera.stop();
+    if (closed.isErr())
+        return closed;
+    if (stopped.isErr())
+        return stopped;
+    if (first.isErr())
+        return Status::err(first.error());
+    return ctx.ui.showBalloon("Photo captured");
 }
 ```
 

@@ -38,7 +38,13 @@ Validated strictly by `valid()` in [image_avatar.cpp](../../components/expressio
   - `8..11`: `uint16 exprCount` (`1..64`), `uint16 sheetCount` (`1..128`)
   - `12..19`: `uint8 emotionMap[8]` (each `< exprCount`)
 - **Expression table (`36 * exprCount` bytes)**: 6 layer entries per expression (`int16 x`, `int16 y`, `uint16 sheetIndex`). Layers 0–2 always show frame 0; layer 3 tracks left eye opening, layer 4 tracks right eye opening, and layer 5 tracks mouth opening.
-- **Sheet headers (`10 * sheetCount` bytes)** and **RLE rows**: Each sheet header stores `uint16 w`, `uint16 h`, `uint16 frames` (`1..64`), and `uint32 rowOffsetTable`. Each row encodes spans of 5 bytes (`uint16 runLength`, `uint16 rgb565`, `uint8 alpha`) summing to `w`.
+- **Sheet headers (`10 * sheetCount` bytes)**: Each sheet header stores `uint16 w` (`1..1024`), `uint16 h` (`1..1024`), `uint16 frames` (`1..64`), and `uint32 rowOffsetTable` (byte offset from the start of the `IAP1` payload).
+- **Row offset tables and RLE rows (contiguous, payload-relative, no gaps)**:
+  - All offsets (`rowOffsetTable` and every row offset entry) are byte offsets from byte `0` of the `IAP1` payload (excluding the 40-byte `ImageAvatarPack` name prefix).
+  - Sheet `0` must start immediately after the sheet headers (`rowOffsetTable == 20 + 36 * exprCount + 10 * sheetCount`).
+  - Each sheet's `rowOffsetTable` contains `h * frames + 1` little-endian `uint32` entries (`(h * frames + 1) * 4` bytes, ordered frame `0` rows `0..h-1`, then frame `1`, etc., ending with the sheet end offset). Its first entry must point immediately after the table (`rowOffset[0] == rowOffsetTable + (h * frames + 1) * 4`).
+  - Row `y` spans `[rowOffset[y], rowOffset[y + 1])` (`rowOffset[y + 1] >= rowOffset[y]`, length a multiple of 5 bytes) as 5-byte RLE runs (`uint16 runLength >= 1`, `uint16 rgb565`, `uint8 alpha`) whose `runLength` values sum to exactly `w`.
+  - Sheets are packed back-to-back with no padding or trailing bytes: each subsequent sheet's `rowOffsetTable` must equal the previous sheet's sentinel `rowOffset[h * frames]`, and the final sheet's `rowOffset[h * frames]` must equal the total `IAP1` payload size.
 - **Host limits**:
   - Maximum payload size: **256 KiB** (`256 * 1024` bytes), also bounded by the 512 KiB `.scmod` slot.
   - Maximum **4** simultaneously registered custom avatars per MOD (shared between `ImageAvatarPack` and AVDS `AvatarBytecode`; exceeding returns `SC_LIMIT`).
@@ -73,7 +79,7 @@ Use `ctx.ui.unregisterFace("image-avatar-lite-slime")` to release a slot; if tha
 
 ## Build and verification
 
-Build and install the `image_avatar_lite` sample MOD from `firmware/`:
+Build and install the `image_avatar_lite` sample MOD from the repository root (`cd firmware`):
 
 ```sh
 cd firmware
@@ -83,7 +89,7 @@ python3 ports/esp_idf/tools/mod.py install image_avatar_lite.scmod --port PORT
 
 Verification checklist:
 
-1. **Automated build checks**: Run `idf.py build` and `python tests/host_components.py build` from `firmware/ports/esp_idf`, plus `python ../../sdk/tests/standalone.py build/dist` (which compiles `image_avatar_lite` with the standalone SDK).
+1. **Automated build checks**: Run `python prepare.py`, `idf.py build`, and `python tests/host_components.py build` from `firmware/ports/esp_idf`, plus `python ../../sdk/tests/standalone.py build/dist` once `build/dist/mod-sdk.zip` and `build/dist/cores3-host.zip` are packaged (which compiles `image_avatar_lite` with the standalone SDK).
 2. **Custom `IAP1` on device (`image_avatar_lite`)**: Tap the display repeatedly and confirm emotion changes (`neutral` -> `sad` with open mouth -> `angry` with left eye closed) and clean alpha compositing over the background.
 3. **Built-in `"image"` face (`default_behavior`)**: Select **Image** from the Drawer **Face** menu and confirm eye-gaze drift, blinking, mouth movement during **Speak**, and theme inversion via **Color Scheme**.
 4. **Error handling**: Confirm registering a duplicate or built-in name or calling `setFace()` with an unknown name returns `SC_INVALID` without crashing or corrupting the active face.

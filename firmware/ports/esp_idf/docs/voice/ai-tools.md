@@ -43,8 +43,10 @@ class ModeTool final : public ToolSet {
         if (call.name.size != 12 || __builtin_memcmp(call.name.data, "current_mode", 12) ||
             !call.callId.size || call.arguments.size > 64)
             return ProviderResult<FunctionOutput>::err({Failure::Code::toolFailed, "Invalid call"});
-        if (!JsonView::parse(call.arguments.data, call.arguments.size).valid())
-            return ProviderResult<FunctionOutput>::err({Failure::Code::toolFailed, "Invalid JSON"});
+        // Accept only an empty JSON object (whitespace allowed); reject other JSON values or extra keys.
+        auto args = JsonView::parse(call.arguments.data, call.arguments.size);
+        if (!args.members([](JsonView, JsonView) { return false; }))
+            return ProviderResult<FunctionOutput>::err({Failure::Code::toolFailed, "Invalid arguments"});
 
         out_.clear();
         out_.append(R"({"mode":"conversation"})");

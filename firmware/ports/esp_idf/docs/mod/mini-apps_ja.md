@@ -52,15 +52,16 @@ namespace {
 using namespace stackchan;
 
 constexpr uint16_t kApp = 1;
-MiniAppCanvas<8> canvas;
+// 矩形 1 + "TAP TO MOVE"（空白を含む 11 文字）= 12 コマンド分の容量を確保
+MiniAppCanvas<12> canvas;
 bool active{};
 int16_t boxX = 20;
 
 Status render(StackchanContext& ctx) {
     canvas.clear(kApp, 0x0000);
-    canvas.rect(boxX, 80, 40, 40, 0x07e0);
-    canvas.label(16, 16, "TAP TO MOVE", 0xffff, 1);
-    return ctx.ui.miniApps.present(canvas);
+    return canvas.rect(boxX, 80, 40, 40, 0x07e0)
+        .andThen([&] { return canvas.label(16, 16, "TAP TO MOVE", 0xffff, 1); })
+        .andThen([&] { return ctx.ui.miniApps.present(canvas); });
 }
 
 Status setup(StackchanContext& ctx) {

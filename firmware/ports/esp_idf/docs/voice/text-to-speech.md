@@ -69,7 +69,7 @@ If your text contains kanji, call `stackchan::voice::speakJapanese()` from [`koe
 ```cpp
 #include "stackchan/koe.hpp"
 
-Status setup(StackchanContext& ctx) {
+stackchan::Status setup(stackchan::StackchanContext& ctx) {
     return stackchan::voice::speakJapanese(ctx.audio.speaker, "こんにちは、スタックチャンです。");
 }
 ```

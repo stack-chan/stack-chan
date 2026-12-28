@@ -46,7 +46,7 @@ Moddable 版の `manifest_local.json` の代わりに、C++ 版では ESP-IDF �
 - **LAN 内 NTP サーバーを使う場合**: `idf.py menuconfig` の **Stack-chan Wi-Fi** 配下にある `CONFIG_STACKCHAN_BOOT_SNTP_SERVER` に到達可能なホスト名または IP アドレスを設定し、UDP ポート 123 を許可してください。
 - **時刻同期を行わない場合**: `CONFIG_STACKCHAN_BOOT_SNTP_SERVER` を空文字（`""`）にすると、IP アドレス取得のみで起動を完了します。
 
-同期に失敗した場合、起動リカバリー画面に設定済みのサーバー名とともに「再試行」「オフライン」が表示されます（ボタン A / C でも選択可能）。この設定の変更後はホストの再ビルドと書き込みが必要です。
+同期に失敗した場合、起動リカバリー画面に設定済みのサーバー名とともに「再試行」「オフライン」の画面ボタンが表示されます。この設定の変更後はホストの再ビルドと書き込みが必要です。
 
 ### フォールバック用 Wi-Fi 認証情報 (`CONFIG_STACKCHAN_WIFI_SSID` / `CONFIG_STACKCHAN_WIFI_PASSWORD`)
 
@@ -128,11 +128,10 @@ idf.py -p PORT flash
 1. シリアルモニター（`idf.py -p PORT monitor`）または本体画面を確認します。
 2. ログに次が出力されることを確認します。
    - `board: base=M5Base ...`（M5Base 以外では `base=TakaoBase ...`）
-   - `mod-boot: ready slot=mod_a generation=1`
+   - `mod-boot: ready slot=mod_a generation=1`（空の機体・消去済み機体で `firmware.py setup` を実行した直後の例。`update` 後や MOD 入れ替え後は、現在有効な `mod_a` / `mod_b` とその世代番号が出力されます）
 3. 画面に `Stack-chan[・＿・]` のスプラッシュ画面が約 3 秒間表示され（「MOD」「設定」ボタン付き）、Wi-Fi 接続（設定時）を経て顔が表示されます。
 4. [`default_behavior`](../../../../packages/default_behavior/mod.cpp) 起動時の主な操作:
-   - 右端から Drawer を開くと、顔・表情・吹き出し・Speak・手・カメラ・見回す・サーボ・LED・音を再生・録音と再生・配色を操作できます。
-   - 画面下部の左・中央・右（ボタン A / B / C 領域）で、見回す切替・サーボ動作テスト・配色反転を行えます。
+   - 顔をタップして上部バーを出し、右上のメニューボタンから Drawer を開きます。サーボ動作や音声再生を伴わない安全な動作確認には、**表情**・**吹き出し**・**配色**などの画面項目を試してください（このほか **顔**・**手**・**見回す**・**サーボ**・**Speak**・**音を再生**・**録音と再生**、および対応ハードウェアでは **カメラ**・**LED** も利用できます）。
    - 物理電源ボタンを押すと SD カードからの MOD 管理画面を開きます。
 
 ## MOD のビルドと書き込み

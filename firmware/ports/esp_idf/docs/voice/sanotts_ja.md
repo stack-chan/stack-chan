@@ -37,7 +37,7 @@ C++ 版のソースコードおよびパーティション構成は、sanoTTS-jp
 ## 構成とフォールバックの確認方法
 
 1. **パーティション確認**: [`partitions.csv`](../../partitions.csv) に `voice_dict`（`0x42`, `2M`）のみがあり sanoTTS 領域がないことを確認します。
-2. **フォールバック動作確認**: [`packages/examples/ai_conversation/mod.cpp`](../../../../packages/examples/ai_conversation/mod.cpp) をビルド・インストールし、NVS の `tts.type` に `"sanotts"` を設定して「押して話す」を実行すると、OpenAI Speech ではなくオフラインの `StackchanVoiceTTS` で応答が再生されます。
+2. **フォールバック動作確認**: 「押して話す」（PTT）は STT（Whisper）と LLM（OpenAI Responses）に Wi-Fi 接続および NVS の `ai.token` を、フォールバック再生に `voice_dict` 辞書パーティションを必要とします（初期設定と操作手順は [音声会話クイックスタート](./voice-quickstart.md) を参照）。前提を満たした状態で `firmware/` から [`packages/examples/ai_conversation/mod.cpp`](../../../../packages/examples/ai_conversation/mod.cpp) をビルド・インストールし、NVS の `tts.type` に `"sanotts"` を設定して「押して話す」を実行すると、OpenAI Speech ではなくオフラインの `StackchanVoiceTTS` で応答が再生されます。
    ```sh
    python3 ports/esp_idf/tools/mod.py build packages/examples/ai_conversation/mod.cpp --std c++20 -o ai.scmod
    python3 ports/esp_idf/tools/mod.py install ai.scmod --port PORT

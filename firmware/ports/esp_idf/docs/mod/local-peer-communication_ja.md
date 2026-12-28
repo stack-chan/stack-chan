@@ -38,23 +38,40 @@ using namespace stackchan;
 
 LocalPeerSession session;
 
+sc_status toStatus(PeerError err) {
+    switch (err) {
+    case SC_PEER_INVALID:
+        return SC_INVALID;
+    case SC_PEER_NOT_SUPPORTED:
+    case SC_PEER_UNAVAILABLE:
+        return SC_UNAVAILABLE;
+    case SC_PEER_TOO_LARGE:
+        return SC_LIMIT;
+    default:
+        return SC_IO;
+    }
+}
+
 Status setup(StackchanContext& ctx) {
     // transport: 0/1 = ESP-NOW, 2 = BLE Serial
     constexpr sc_peer_open options{"com.example.my-mod", "living-room", "", 2};
     auto opened = ctx.connectivity.localPeer.open(options);
-    if (opened.isErr())
-        return ctx.ui.showBalloon("localPeer open failed");
+    if (opened.isErr()) {
+        ctx.ui.showBalloon("localPeer open failed");
+        return Status::err(toStatus(opened.error()));
+    }
     session = opened.value();
     return Status::ok({});
 }
 
 Status teardown(StackchanContext&) {
-    return session.close().isOk() ? Status::ok({}) : Status::err(SC_IO);
+    auto closed = session.close();
+    return closed.isOk() ? Status::ok({}) : Status::err(toStatus(closed.error()));
 }
 } // namespace
 ```
 
-常駐利用する場合は `session` を保持し、`onClose` で `session.close()` を呼びます（MOD 終了時はホスト側も自動で閉じます）。
+常駐利用する場合は `session` を保持し、`onClose` で `session.close()` を呼びます（MOD 終了時はホスト側も自動で閉じます）。`open()` 失敗時に MOD 起動を中断せず継続させたい場合は、コールバック内で失敗を処理し、以降の利用前に `session.active()` を確認してください。
 
 ## ピア探索とユニキャスト送信
 

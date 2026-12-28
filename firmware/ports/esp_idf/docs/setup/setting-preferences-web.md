@@ -23,7 +23,7 @@ Use the CoreS3 touch screen for everyday initial setup before installing another
 1. Power on or reset CoreS3 with `default_behavior` installed.
 2. While the `Stack-chan[・＿・]` splash screen is displayed (3 seconds), tap **Settings** (bottom right).
 3. Select the item to configure:
-   - **Wi-Fi**: Tap **Scan**, choose a network, and enter its password on the on-screen keyboard. To clear saved Wi-Fi credentials and boot offline, tap the offline option and confirm.
+   - **Wi-Fi**: Tap **Scan**, choose a network, and enter its password on the on-screen keyboard. When not connected, the secondary button is labeled **Offline** and opens the confirmation screen to clear saved Wi-Fi credentials and boot offline (**Clear and Start**). When already connected (online), that same button changes to **Start** and boots normally without clearing Wi-Fi credentials.
    - **Volume**: Drag the slider and release to save.
    - **Timezone**: Scroll and select your city/timezone.
    - **Language**: Choose `日本語` (`ja`), `English` (`en`), or `简体中文` (`zh-CN`).

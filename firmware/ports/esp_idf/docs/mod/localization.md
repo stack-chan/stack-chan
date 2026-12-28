@@ -94,10 +94,13 @@ Host UI strings live in [`firmware/ports/esp_idf/components/expression/host_mess
 
 ## Verification
 
-1. Build your MOD (or [`media_player`](../../../../packages/examples/media_player/mod.cpp)) and install it:
+1. **Before** installing `media.scmod`, select the target language (`ja`, `en`, or `zh-CN`) in the default MOD's settings screen so it is saved to NVS (`ui`/`language`). Because `media_player` has no language setting UI of its own, save each locale via the default MOD before testing it.
+2. Build your MOD (or [`media_player`](../../../../packages/examples/media_player/mod.cpp)) and install it:
    ```sh
    python3 ports/esp_idf/tools/mod.py build packages/examples/media_player/mod.cpp --std c++20 -o media.scmod
    python3 ports/esp_idf/tools/mod.py install media.scmod --port PORT
    ```
-2. Switch between `ja`, `en`, and `zh-CN` via the default MOD's language setting (or `ctx.i18n.setLocalizationLanguage(...)` in a test MOD).
 3. Confirm placeholder substitution (`{value}`, `{percent}`, etc.) and check visually on CoreS3 that no characters fall back to `?`.
+
+> [!NOTE]
+> Calling `ctx.i18n.setLocalizationLanguage(...)` alone in a separate test MOD updates the active locale only in RAM and does not persist across reboots or `mod.py install`. To keep a language setting when switching MODs, save `ui`/`language` to NVS via the default MOD's settings or [`preferences.hpp`](../../../../sdk/core/include/stackchan/preferences.hpp) (RAM-only switching applies only within that same running test MOD).

@@ -125,14 +125,14 @@ MOD SDK の `Agent`（[`voice_contracts.hpp`](../../../../sdk/core/include/stack
 
 ## 確認方法
 
-1. **MOD ビルド検査**: 独自アダプターを組み込んだ MOD をビルドし、Wasm 制約（例外なし・512 KiB 以内）を満たすことを確認します。
+1. **MOD ビルド検査**: `firmware/` から独自アダプターを組み込んだ MOD をビルドし、Wasm 制約（例外なし・512 KiB 以内）を満たすことを確認します。
    ```sh
    python3 ports/esp_idf/tools/mod.py build path/to/adapter_mod.cpp --std c++20 -o adapter.scmod
    ```
-2. **SDK 単体再現・ホスト境界検査**（リポジトリのビルド環境がある場合）:
+2. **SDK 単体再現・ホスト境界検査**（リポジトリのビルド環境がある場合、`firmware/` から実行）:
    ```sh
-   python3 firmware/sdk/tests/standalone.py <dist>
-   python3 firmware/ports/esp_idf/tests/host_components.py firmware/ports/esp_idf/build
+   python3 sdk/tests/standalone.py <dist>
+   python3 ports/esp_idf/tests/host_components.py ports/esp_idf/build
    ```
 3. **契約チェックリスト**:
    - 未対応の `PcmFormat` で `open()` が `unsupportedCapability` を返すこと。

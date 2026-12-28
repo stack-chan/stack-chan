@@ -18,7 +18,7 @@ The render loop runs in `renderTask` ([stackchan_mod.cpp](../../main/stackchan_m
 ## Performance guidelines for host and MOD code
 
 - **Avoid per-frame allocations**: Reuse static buffers (`pixels`, `DrawerSnapshot`, `BalloonLayout`) in `renderTask`. Optional PSRAM allocations (`avatar3d::Frame`, `Layers`, USB caption layout) must tolerate allocation failure and degrade cleanly (for example, `avatar3d` falls back to the classic 2D face if PSRAM is exhausted or 3D triangle/span buffers overflow).
-- **Use host timelines for smooth UI motion**: Drive widget coordinate transitions through `ctx.ui.createTimeline()` / `bindAnimation` ([animation_timelines.hpp](../../components/expression/include/stackchan/animation_timelines.hpp)) so `renderTask` interpolates positions directly instead of rebuilding widget trees from WASM every tick.
+- **Use host timelines for smooth UI motion**: Drive widget coordinate transitions through `ctx.ui.createTimeline()` and `TimelineHandle::bindX()` / `bindY()` ([timeline.hpp](../../../../sdk/core/include/stackchan/timeline.hpp), backed by [animation_timelines.hpp](../../components/expression/include/stackchan/animation_timelines.hpp)) so `renderTask` interpolates positions directly instead of rebuilding widget trees from WASM every tick.
 - **Avoid redundant text or palette invalidations**: `DrawerModel::setWidgetLabel()` skips incrementing `widgetRevision` when the label string is unchanged. Keeping the default monochrome face palette (`0xffff` on `0x0000`) enables fast per-row ink clearing in `avatar3d` instead of full-frame recoloring.
 - **Cooperate with SPI and live audio**: Never hold `board::spiBus()` or `board::i2cBus()` across blocking waits. Under `CONFIG_STACKCHAN_LIVE_PEER=y`, `renderTask` already yields (bounded to 150 ms) when queued live capture reaches 80 ms so Opus encoding is not starved.
 
@@ -67,10 +67,11 @@ Build with `CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE=y` ([Kconfig.projbuild](../../ma
 - **`bench <mode> 0`** (`1`=classic, `2`=3D face, `3`=rotating 3D face, `4`=Think, `5`=Guitar, `0`=stop): Logs `avbench` every 2 seconds with frame count `n`, `draw` µs, total `lcd` µs, `slow` frames (> 40,000 µs), `idle` counter, free internal `ram`, free `ps` (PSRAM), and render task `stack` high-water mark.
 - **`scrl <mode> 0`** (`1`=normal incremental scroll, `2`=forced full redraw, `0`=stop): Logs `ui-scroll` with `read_us`, `apply_us`, `render_us`, `lcd_us`, `full`, and `scroll` per update.
 - **`edge <mode> <y>`** (`0`/`1`=track Drawer edge color at row `y`, `2`=stop): Logs `ui-edge` timing for Drawer slide animations.
+- **Audio playback summary (`ui-audio`)**: Logged automatically when an audio playback lease finishes in [cores3_audio.cpp](../../components/voice/cores3_audio.cpp), reporting `gain`, `volume`, `submitted`, `output`, `underruns`, `discarded`, and `baseline`.
 
 ### Playback-render concurrency (`CONFIG_STACKCHAN_TRACE_PLAYBACK_RENDER=y`)
 
-Enable `CONFIG_STACKCHAN_TRACE_PLAYBACK_RENDER=y` (and `CONFIG_STACKCHAN_TRACE_ALL_PLAYBACK_RENDER=y` to cover non-HTTP audio transports too) to log `voice-render` overlap metrics (`frames`, `span_us`, `max_gap_us`, `breath_changes`, `blink_frames`, `mouth_changes`, `hand_frames`) and audio lease timing (`read_us`, `write_us`, `drain_us`, `underruns`).
+Enable `CONFIG_STACKCHAN_TRACE_PLAYBACK_RENDER=y` (and `CONFIG_STACKCHAN_TRACE_ALL_PLAYBACK_RENDER=y` to cover non-HTTP audio transports too) to log `voice-render` overlap metrics (`frames`, `span_us`, `max_gap_us`, `breath_changes`, `blink_frames`, `mouth_changes`, `hand_frames`) when playback ends. Audio underrun counts are reported separately via `ui-audio` under `CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE=y`, not in `voice-render`.
 
 ## Limitations
 

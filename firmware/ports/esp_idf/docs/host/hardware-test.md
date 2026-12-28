@@ -12,21 +12,25 @@
 
 ## Prepare the host and test MODs
 
-Provision a blank device or update an existing C++ host using `cores3-host.zip` (either downloaded from the `CoreS3 C++ host` CI artifact or packaged locally via `firmware.py package`; see [host README](../../README.md)). Run from `firmware/`:
+Provision a blank device or update an existing C++ host using `cores3-host.zip` (see [Building and flashing](../setup/flashing-firmware.md) and [host README](../../README.md)). The ZIP path depends on how you obtained it:
+
+- **Locally packaged from this repository** (`firmware.py package` from `firmware/ports/esp_idf`): `ports/esp_idf/build/dist/cores3-host.zip` (when running from `firmware/`, or the `-o` path you passed).
+- **Prebuilt CI release archive** (`cores3-host.zip` from `stack-chan-cores3-cpp` placed in `firmware/` or the extracted `mod-sdk.zip` directory): `cores3-host.zip`. Note that `mod-sdk.zip` includes `packages/examples/` but not `packages/default_behavior/`; if you only have the release archive, extract `default-behavior.scmod` from `cores3-host.zip` instead of building `packages/default_behavior/mod.cpp`.
+
+From the repository root, move to `firmware/` once and run the following commands (substitute `cores3-host.zip` when using a downloaded release archive in the current directory):
 
 ```sh
 cd firmware
 # First-time provisioning (bootloader, partition table, host, voice dictionary, default MOD):
-python3 ports/esp_idf/tools/firmware.py setup cores3-host.zip --port PORT
+python3 ports/esp_idf/tools/firmware.py setup ports/esp_idf/build/dist/cores3-host.zip --port PORT
 
 # Host-only update when partitions.csv already matches:
-python3 ports/esp_idf/tools/firmware.py update cores3-host.zip --port PORT
+python3 ports/esp_idf/tools/firmware.py update ports/esp_idf/build/dist/cores3-host.zip --port PORT
 ```
 
-Prebuild the `.scmod` test packages you plan to verify (store them in a persistent folder such as `$HOME/stackchan-hardware/`):
+Still in `firmware/`, prebuild the `.scmod` test packages you plan to verify (store them in a persistent folder such as `$HOME/stackchan-hardware/`):
 
 ```sh
-cd firmware
 python3 ports/esp_idf/tools/mod.py build packages/default_behavior/mod.cpp -o "$HOME/stackchan-hardware/default.scmod"
 python3 ports/esp_idf/tools/mod.py build packages/examples/m5stackchan_smoke/mod.cpp --std c++20 -o "$HOME/stackchan-hardware/smoke.scmod"
 python3 ports/esp_idf/tools/mod.py build packages/examples/stackchan_minigames/mod.cpp --std c++20 -o "$HOME/stackchan-hardware/minigames.scmod"
@@ -72,4 +76,4 @@ Keep diagnostic flags disabled for normal user builds. When USB Audio Dock is ac
 - **Interrupted `mod.py install`**: Because `mod.py` writes only to the inactive `mod_a`/`mod_b` slot, interrupting a write (Ctrl+C or USB disconnect) leaves the previously active slot intact. Reboot the device, check the serial output for `mod-boot: ready`, and re-run `mod.py install`.
 - **Both slots invalid**: The host logs `mod-boot: recovery A=<reason> B=<reason>` and shows a `USB recovery: install a MOD` balloon on screen. Run `mod.py install <valid>.scmod --port PORT` to recover.
 - **Port lock errors**: `firmware.py` and `mod.py` serialize access per serial port using an OS-level lock file (`stackchan-port-<hash>.lock` in the system temp directory). If a lock error appears, verify no other `esptool`, `firmware.py`, `mod.py`, or serial monitor process is holding the port.
-- **PC-side non-hardware checks**: Run `python tests/host_components.py build`, `python tests/avatar3d.py`, and `python ../../sdk/tests/standalone.py build/dist` from `firmware/ports/esp_idf` to validate component boundaries, rendering, and standalone SDK packaging without touching hardware.
+- **PC-side non-hardware checks**: From `firmware/ports/esp_idf`, run `python prepare.py` and `idf.py build` first, then run `python tests/host_components.py build` (checks `build/project_description.json`) and `python tests/avatar3d.py` (requires pinned ShapoGFX fetched by `prepare.py` and a C++20 `g++`). To also run `python ../../sdk/tests/standalone.py build/dist`, first export `build/dist/mod-sdk.zip` (`python tools/mod.py export-sdk -o build/dist/mod-sdk.zip`) and package `build/dist/cores3-host.zip` (`firmware.py package`).

@@ -254,8 +254,11 @@ bool Duplex::write(const int16_t* mono, size_t samples) {
     if (!device_ || !device_->output || !mono || samples > 1920)
         return false;
     auto bytes = samples * sizeof(int16_t);
-    return xStreamBufferSpacesAvailable(device_->output) >= bytes &&
-           xStreamBufferSend(device_->output, mono, bytes, 0) == bytes;
+    const bool full = xStreamBufferSpacesAvailable(device_->output) < bytes;
+    const auto sent = xStreamBufferSend(device_->output, mono, bytes, full ? pdMS_TO_TICKS(150) : 0);
+    if (full)
+        ESP_LOGW("live-session", "playback backlog sent=%u requested=%u", unsigned(sent), unsigned(bytes));
+    return sent == bytes;
 }
 unsigned Duplex::referenceLevel() const {
     return device_ ? device_->reference.load() : 0;

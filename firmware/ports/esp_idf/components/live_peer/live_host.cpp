@@ -211,6 +211,8 @@ class Call final : public Events {
                 vTaskDelay(1);
             }
         }
+        ESP_LOGI("live-session", "exit peer=%d failed=%u audio=%u stopped=%u ended=%u",
+                 code, unsigned(failed), unsigned(duplex.healthy()), unsigned(stop.load()), unsigned(ended));
         failed = failed || code || !duplex.healthy();
         phase = SC_LIVE_CLOSING;
         watermark(6);
@@ -323,6 +325,7 @@ class Call final : public Events {
         if (!rendered)
             watermark(3);
         if (result || !duplex.write(decoded, samples)) {
+            ESP_LOGW("live-session", "playback decoder=%d samples=%u", result, samples);
             failed = true;
             return ESP_PEER_ERR_FAIL;
         }
@@ -392,6 +395,7 @@ class Call final : public Events {
         } else if (type == "session.closed") {
             ended = true;
         } else if (type.empty() || type == "error") {
+            ESP_LOGW("live-session", "server_error=%u", unsigned(type == "error"));
             failed = true;
         } else if (!stop && pendingUntil && !strcmp(field(event.get(), "client_event_id"), id) &&
                    type == (wanted ? "session.input_audio.muted" : "session.input_audio.unmuted")) {

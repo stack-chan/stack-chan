@@ -22,6 +22,7 @@ class Peer {
     ~Peer() { close(); }
     int start(const esp_peer_ops_t* driver = esp_peer_get_default_impl());
     int acceptAnswer(std::string_view sdp);
+    bool channelReady() const { return channel_; }
     int poll();
     int sendOpus(uint32_t pts, const uint8_t* packet, int length);
     int sendEvent(std::string_view json);

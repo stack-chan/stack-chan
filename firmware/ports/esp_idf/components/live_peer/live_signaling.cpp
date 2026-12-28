@@ -34,13 +34,33 @@ SignalStatus Signaling::create(const std::string& endpoint, const std::string& k
         return SignalStatus::busy;
     if (!validSdp(offer))
         return SignalStatus::invalidOffer;
-    Json session(opts ? cJSON_ParseWithOpts(opts, nullptr, true) : nullptr, cJSON_Delete);
-    if (!cJSON_IsObject(session.get()))
-        return SignalStatus::invalidOptions;
+    if (endpoint == dockUrl) {
+        if (key.empty() || !opts || strcmp(opts, "dock"))
+            return SignalStatus::invalidOptions;
+        auto reply = http_.send(endpoint, "Bearer " + key, std::string(offer).c_str());
+        status_ = reply.status;
+        if (status_ != 200)
+            return SignalStatus::httpError;
+        if (!validSdp(reply.body))
+            return SignalStatus::invalidResponse;
+        id_ = "dock";
+        answer_ = std::move(reply.body);
+        return SignalStatus::ok;
+    }
     Json request(cJSON_CreateObject(), cJSON_Delete);
-    if (!request || !cJSON_AddItemToObject(request.get(), "session", session.get()))
+    if (!request)
         return SignalStatus::allocation;
-    session.release();
+    if (endpoint == hubUrl) {
+        if (key.empty() || !opts || !*opts)
+            return SignalStatus::invalidOptions;
+    } else {
+        Json session(opts ? cJSON_ParseWithOpts(opts, nullptr, true) : nullptr, cJSON_Delete);
+        if (!cJSON_IsObject(session.get()))
+            return SignalStatus::invalidOptions;
+        if (!cJSON_AddItemToObject(request.get(), "session", session.get()))
+            return SignalStatus::allocation;
+        session.release();
+    }
     cJSON* transport = cJSON_AddObjectToObject(request.get(), "transport");
     if (!transport || !cJSON_AddStringToObject(transport, "type", "webrtc") ||
         !cJSON_AddStringToObject(transport, "sdp", std::string(offer).c_str()))
@@ -59,6 +79,16 @@ SignalStatus Signaling::create(const std::string& endpoint, const std::string& k
     auto* id = field(cJSON_GetObjectItemCaseSensitive(response.get(), "session"), "id");
     if (!id || !*id)
         return SignalStatus::invalidResponse;
+    if (endpoint == hubUrl) {
+        auto* token = field(cJSON_GetObjectItemCaseSensitive(response.get(), "broker"), "control_token");
+        const std::string_view control = token ? token : "";
+        if (control.size() < 32 || control.size() > 256 ||
+            control.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-") !=
+                control.npos)
+            return SignalStatus::invalidResponse;
+        control_ = token;
+        appSession_ = opts;
+    }
     id_ = id;
     auto* type = field(desc, "type");
     auto* answer = field(desc, "sdp");
@@ -70,13 +100,18 @@ SignalStatus Signaling::create(const std::string& endpoint, const std::string& k
 SignalStatus Signaling::hangup(const std::string& endpoint, const std::string& key) {
     if (id_.empty())
         return SignalStatus::ok;
-    auto reply =
-        http_.send(endpoint + "/" + encodeId(id_) + "/hangup", key.empty() ? "" : "Bearer " + key, nullptr);
+    if (endpoint == dockUrl) {
+        finalized();
+        return SignalStatus::ok;
+    }
+    const bool hub = endpoint == hubUrl;
+    const auto& credential = hub ? control_ : key;
+    auto reply = http_.send(endpoint + "/" + encodeId(hub ? appSession_ : id_) + "/hangup",
+                            credential.empty() ? "" : "Bearer " + credential, hub ? "{}" : nullptr);
     status_ = reply.status;
     if (status_ < 200 || status_ >= 300)
         return SignalStatus::httpError;
-    id_.clear();
-    answer_.clear();
+    finalized();
     return SignalStatus::ok;
 }
 } // namespace stackchan::live

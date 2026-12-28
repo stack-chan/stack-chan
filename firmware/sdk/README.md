@@ -53,3 +53,15 @@ MCPは平文HTTPで認証トークンも暗号化されません。隔離した�
 首を使う例は機体の原点・可動範囲を確認してから使ってください。姿勢同期やメディアの視線操作でも首が動くことがあります。
 
 `dock_rtc` のHub経由のWebRTC接続と `muse_conversation` のペアリング・会話は、このSDKに対応する接続機能がないため未収録です。USBの `dock_bridge` とは接続方式が異なります。
+
+### WebRTC signaling callbacks
+
+Build the host with `STACKCHAN_ENABLE_WEBRTC=ON`. Rebuild MODs that used the former broker operation with this SDK. Operation 477 is retired. Existing direct Live calls still use `live::open`.
+
+Keep a `stackchan::live::PeerSession<Adapter>` and its adapter in MOD storage. Call `session.open(options, adapter)`, then `session.poll(ctx)` on each tick while the host connects. The SDK invokes the adapter in the MOD.
+
+- `bool createSession(StackchanContext&, Text offer)` starts signaling. The SDK retains the offer until cleanup.
+- `int poll(StackchanContext&, sc_live_answer&)` returns 0 while pending, 1 with the answer, or a negative value on failure. Supply a NUL-terminated SDP of up to 16384 bytes and a session ID of up to 256 bytes. The built-in Live event handler requires that ID to match the start event.
+- `bool hangup(StackchanContext&, Text sessionId)` releases signaling resources, including an unfinished request when the ID is empty. Call `session.close(ctx)` to stop locally or `session.finish(ctx)` after remote termination. The SDK calls hangup once per successful open.
+
+Set `options.raw_channel = 1` for a MOD-defined protocol. Use `live::send` and `live::receive` for text frames and `live::ready(initiallyMuted)` after the handshake. Each queue holds eight frames of up to 4096 bytes each. Retry on `SC_LIMIT` when the channel is opening, the send queue is full, or no frame is available. Drain incoming messages regularly. A receive overflow ends the call.

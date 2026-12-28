@@ -1,4 +1,5 @@
 #include "stackchan/live_host.hpp"
+#include "stackchan/live_exchange.hpp"
 #include "stackchan/live_abi.h"
 #include "stackchan/live_conversation.hpp"
 #include "stackchan/live_delegations.hpp"
@@ -33,9 +34,15 @@ std::atomic<int> wanted{-1};
 std::atomic<bool> muted{}, stop{}, running{};
 std::mutex eventLock;
 Subscription* events{};
+Exchange* exchange{};
 Delegations* delegates{};
 void discardSubscription() {
     std::lock_guard lock(eventLock);
+    if (exchange) {
+        exchange->~Exchange();
+        heap_caps_free(exchange);
+        exchange = nullptr;
+    }
     if (delegates) {
         delegates->~Delegations();
         heap_caps_free(delegates);
@@ -119,34 +126,27 @@ std::string credential() {
 #endif
 class Call final : public Events {
   public:
-    Call(const sc_live_route_options& o, const sc_live_broker_options* b) : options(o), peer(http, *this) {
-        if (b) {
-            dock = b->dock;
-            endpointOverride = dock ? dockUrl : hubUrl;
-            application = dock ? "dock" : b->app_session_id;
-        }
-    }
+    explicit Call(const sc_live_route_options& o) : options(o), peer(http, *this) {}
     uint32_t run() {
 #ifdef STACKCHAN_LIVE_FIXTURE_URL
         const char* endpoint = STACKCHAN_LIVE_FIXTURE_URL;
         std::string key;
 #else
         const char* endpoint = "https://api.openai.com/v1/live/sessions";
-        auto key = options.api_key[0] ? std::string(options.api_key) : credential();
-        if (key.empty())
-            return SC_LIVE_CONFIGURATION;
-#endif
-        if (endpointOverride) {
-            endpoint = endpointOverride;
-            key = options.api_key;
+        std::string key;
+        if (!exchange) {
+            key = options.api_key[0] ? std::string(options.api_key) : credential();
+            if (key.empty())
+                return SC_LIVE_CONFIGURATION;
         }
+#endif
         const auto networkDeadline = esp_timer_get_time() + 30000000;
         while (!stop && !networkReady() && esp_timer_get_time() < networkDeadline)
             vTaskDelay(pdMS_TO_TICKS(25));
         if (stop)
             return SC_LIVE_IDLE;
-        auto session = endpointOverride ? application : body(options.session, options.delegation);
-        if (!networkReady() || session.empty()) {
+        auto session = exchange ? std::string{} : body(options.session, options.delegation);
+        if (!networkReady() || (!exchange && session.empty())) {
             ESP_LOGW("live-session", "startup network=%u options=%u", unsigned(networkReady()),
                      unsigned(!session.empty()));
             return SC_LIVE_FAILED;
@@ -158,7 +158,7 @@ class Call final : public Events {
         }
         auto usePower = esp_wifi_get_ps(&priorPower) == ESP_OK && esp_wifi_set_ps(WIFI_PS_NONE) == ESP_OK;
         const auto deadline = esp_timer_get_time() + 60000000;
-        int code = peer.open(endpoint, std::move(key), std::move(session));
+        int code = exchange ? peer.openPeer() : peer.open(endpoint, std::move(key), std::move(session));
         watermark(1);
         ESP_LOGI("live-session", "peer=%d", code);
         unsigned burst = 0;
@@ -171,7 +171,22 @@ class Call final : public Events {
             code = peer.poll();
             if (!streaming())
                 break;
-            if (!mediaStarted && !peer.sessionId().empty()) {
+            if (exchange && !mediaStarted) {
+                const sc_live_answer* answer;
+                {
+                    std::lock_guard lock(eventLock);
+                    answer = exchange->takeAnswer();
+                }
+                if (!answer) {
+                    vTaskDelay(1);
+                    continue;
+                }
+                sessionId = answer->session_id;
+                code = peer.acceptAnswer(answer->sdp);
+                if (code)
+                    break;
+            }
+            if (!mediaStarted && (exchange || !peer.sessionId().empty())) {
                 if (!duplex.start() || (code = codec.open()) != 0 || !startPlayback()) {
                     ESP_LOGW("live-session", "media_start=%d internal=%u", code,
                              unsigned(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL)));
@@ -180,10 +195,21 @@ class Call final : public Events {
                 }
                 mediaStarted = true;
             }
-            if (dock && !announced && peer.channelReady()) {
-                code = peer.sendEvent(R"({"label":"rtvi-ai","id":"1","type":"client-ready","data":{"version":"2.5.0","about":{"library":"stackchan"}}})");
-                announced = true;
-                if (code)
+            if (raw() && peer.channelReady()) {
+                int capture;
+                {
+                    std::lock_guard lock(eventLock);
+                    exchange->channelOpened();
+                    capture = exchange->takeCapture();
+                }
+                if (capture >= 0 && !stop) {
+                    muted = capture != 0;
+                    duplex.mute(muted.load());
+                    duplex.beginCapture();
+                    started = true;
+                    phase = SC_LIVE_CONNECTED;
+                }
+                if (!started && (code = flushChannel()) != 0)
                     break;
             }
             if (!started) {
@@ -223,9 +249,9 @@ class Call final : public Events {
         watermark(6);
         codec.close();
         duplex.close();
-        if (dock == 2 && turnUntil && peer.channelReady())
-            ptt("cancel");
-        if (!dock && stop && started && !failed && !ended) {
+        if (raw() && !code && peer.channelReady())
+            code = flushChannel();
+        if (!raw() && stop && started && !failed && !ended) {
             const auto until = esp_timer_get_time() + 15000000;
             code = peer.sendEvent(R"({"type":"session.close"})");
             while (!code && !ended && !failed && esp_timer_get_time() < until) {
@@ -233,7 +259,7 @@ class Call final : public Events {
                 vTaskDelay(1);
             }
         }
-        if (ended && !endpointOverride)
+        if (ended && !exchange)
             peer.remoteFinalized();
         auto result = peer.close();
         if (code)
@@ -242,7 +268,7 @@ class Call final : public Events {
                  unsigned(rendered), unsigned(peak), code, peer.httpStatus());
         if (usePower)
             esp_wifi_set_ps(priorPower);
-        return failed || (result != SignalStatus::ok && (!ended || endpointOverride)) ? SC_LIVE_FAILED : SC_LIVE_IDLE;
+        return failed || (result != SignalStatus::ok && !ended) ? SC_LIVE_FAILED : SC_LIVE_IDLE;
     }
 
   private:
@@ -272,34 +298,36 @@ class Call final : public Events {
         std::unique_ptr<char, decltype(&cJSON_free)> json(cJSON_PrintUnformatted(payload.get()), cJSON_free);
         return json ? peer.sendEvent(json.get()) : ESP_PEER_ERR_FAIL;
     }
-    int ptt(const char* action) {
-        char message[320];
-        snprintf(message, sizeof(message),
-                 R"({"label":"rtvi-ai","type":"ui-event","id":"%u","data":{"event":"stackchan.ptt.%s","payload":{"schema":"stackchan.event.v1","source":"button","turnId":"ptt-%lld","type":"ptt.%s"}}})",
-                 unsigned(++sequence + 1), action, static_cast<long long>(turnUntil), action);
-        return peer.sendEvent(message);
+    bool raw() const { return exchange && exchange->raw; }
+    int flushChannel() {
+        for (;;) {
+            const char* message;
+            {
+                std::lock_guard lock(eventLock);
+                message = exchange->pending();
+            }
+            if (!message)
+                return 0;
+            if (auto error = peer.sendEvent(message))
+                return error;
+            std::lock_guard lock(eventLock);
+            exchange->sent();
+        }
     }
     int command() {
         if (auto error = flushComments())
             return error;
         int target = wanted.load();
-        if (dock) {
-            const bool expired = turnUntil && esp_timer_get_time() >= turnUntil;
-            if (!expired && target < 0)
-                return 0;
-            const bool silence = expired || target != 0;
-            duplex.mute(true);
-            if (dock == 2 && silence != muted.load()) {
-                if (!silence)
-                    turnUntil = esp_timer_get_time() + 30000000;
-                if (ptt(expired ? "cancel" : silence ? "finish" : "start"))
-                    return ESP_PEER_ERR_FAIL;
-                if (silence)
-                    turnUntil = 0;
+        if (raw()) {
+            if (target > 0)
+                duplex.mute(true);
+            if (auto error = flushChannel())
+                return error;
+            if (target >= 0) {
+                duplex.mute(target != 0);
+                muted = target != 0;
+                wanted = -1;
             }
-            duplex.mute(silence);
-            muted = silence;
-            wanted = -1;
             return 0;
         }
         if (target < 0)
@@ -314,9 +342,9 @@ class Call final : public Events {
         pendingUntil = esp_timer_get_time() + 5000000;
         return peer.sendEvent(message);
     }
-    int offer(std::string_view) override {
-        ESP_LOGI("live-session", "offer");
-        return 0;
+    int offer(std::string_view sdp) override {
+        std::lock_guard lock(eventLock);
+        return !exchange || exchange->publish(sdp) ? 0 : ESP_PEER_ERR_BAD_DATA;
     }
     bool startPlayback() {
         incoming = xMessageBufferCreateStatic(sizeof(queueStorage), queueStorage, &queueControl);
@@ -392,22 +420,17 @@ class Call final : public Events {
         }
         Json event(cJSON_ParseWithLength(bytes.data(), bytes.size()), cJSON_Delete);
         std::string_view type = field(event.get(), "type");
-        if (dock) {
-            if (!stop && started && events && !strcmp(field(event.get(), "label"), "rtvi-ai")) {
-                std::lock_guard lock(eventLock);
+        if (raw()) {
+            std::lock_guard lock(eventLock);
+            if (stop)
+                return 0;
+            if (started && events && !type.empty())
                 events->offer(event.get(), type.data());
+            if (!exchange->receive(bytes)) {
+                failed = true;
+                return ESP_PEER_ERR_BAD_DATA;
             }
-            if (!stop && !started && announced && type == "bot-ready" &&
-                !strcmp(field(event.get(), "id"), "1") &&
-                !strcmp(field(event.get(), "label"), "rtvi-ai") &&
-                !strcmp(field(cJSON_GetObjectItemCaseSensitive(event.get(), "data"), "version"), "2.5.0")) {
-                muted = dock == 2;
-                duplex.mute(muted.load());
-                duplex.beginCapture();
-                started = true;
-                phase = SC_LIVE_CONNECTED;
-            }
-            return type == "error" ? ESP_PEER_ERR_FAIL : 0;
+            return 0;
         }
         if (!stop && delegates && started) {
             const auto number = [&](const char* key) {
@@ -436,7 +459,7 @@ class Call final : public Events {
         }
         if (type == "session.started" && !stop) {
             started =
-                peer.sessionId() == field(cJSON_GetObjectItemCaseSensitive(event.get(), "session"), "id");
+                (exchange ? sessionId : peer.sessionId()) == field(cJSON_GetObjectItemCaseSensitive(event.get(), "session"), "id");
             if (!started)
                 failed = true;
             else {
@@ -468,11 +491,7 @@ class Call final : public Events {
              value == ESP_PEER_STATE_DATA_CHANNEL_DISCONNECTED))
             failed = true;
     }
-    const char* endpointOverride{};
-    std::string application;
-    uint32_t dock{};
-    bool announced{};
-    int64_t turnUntil{};
+    std::string sessionId;
     sc_live_route_options options;
     HttpsPost http;
     Duplex duplex;
@@ -553,24 +572,23 @@ int32_t hostCall(uint32_t op, uint8_t* data, uint32_t size) {
         }
         return SC_INVALID;
     }
-    const bool broker = op == SC_LIVE_OPEN_BROKER && size == sizeof(sc_live_broker_options);
-    if ((broker || (op == SC_LIVE_OPEN_ROUTED && size == sizeof(sc_live_route_options)) ||
+    if (op >= SC_LIVE_OFFER && op <= SC_LIVE_READY) {
+        std::lock_guard lock(eventLock);
+        if (!exchange || stop)
+            return SC_UNAVAILABLE;
+        return exchange->request(op, data, size);
+    }
+    const bool external = op == SC_LIVE_OPEN_PEER && size == sizeof(sc_live_peer_options);
+    if ((external || (op == SC_LIVE_OPEN_ROUTED && size == sizeof(sc_live_route_options)) ||
          (op == SC_LIVE_OPEN && size == sizeof(sc_live_options)) ||
          (op == SC_LIVE_OPEN_SUBSCRIBED && size == sizeof(sc_live_subscribed_options))) &&
         data) {
         sc_live_route_options settings{{}, SC_DELEGATE_HOSTED, 1000, 128 * 1024, {}};
-        const sc_live_broker_options* route = nullptr;
-        if (broker) {
-            if (reinterpret_cast<uintptr_t>(data) % alignof(sc_live_broker_options))
+        uint32_t rawChannel{};
+        if (external) {
+            memcpy(&rawChannel, data + offsetof(sc_live_peer_options, raw_channel), sizeof(rawChannel));
+            if (rawChannel > 1)
                 return SC_INVALID;
-            route = reinterpret_cast<const sc_live_broker_options*>(data);
-            if (route->dock > 2 || !memchr(route->endpoint, 0, sizeof(route->endpoint)) ||
-                strcmp(route->endpoint, route->dock ? dockUrl : hubUrl) ||
-                !route->token[0] || !memchr(route->token, 0, sizeof(route->token)) ||
-                (!route->dock && (route->app_session_id[36] ||
-                 strspn(route->app_session_id, "0123456789abcdef-") != 36)))
-                return SC_INVALID;
-            memcpy(settings.api_key, route->token, sizeof(route->token));
             settings.session.volume_percent = 10;
         } else if (op == SC_LIVE_OPEN_ROUTED) {
             memcpy(&settings, data, sizeof(settings));
@@ -581,7 +599,7 @@ int32_t hostCall(uint32_t op, uint8_t* data, uint32_t size) {
         } else {
             memcpy(&settings.session, data, sizeof(settings.session));
         }
-        if (!broker && !valid(settings.session, settings.delegation))
+        if (!external && !valid(settings.session, settings.delegation))
             return SC_INVALID;
         if (running.exchange(true))
             return SC_BUSY;
@@ -594,14 +612,15 @@ int32_t hostCall(uint32_t op, uint8_t* data, uint32_t size) {
             std::lock_guard lock(eventLock);
             delegates = new (storage) Delegations;
         }
-        if (op == SC_LIVE_OPEN_SUBSCRIBED || broker) {
+        const bool subscribed = external && data[offsetof(sc_live_subscription, types)];
+        if (op == SC_LIVE_OPEN_SUBSCRIBED || subscribed) {
             auto* storage = heap_caps_malloc(sizeof(Subscription), MALLOC_CAP_8BIT | MALLOC_CAP_SPIRAM);
             if (!storage) {
                 running = false;
                 return SC_LIMIT;
             }
             auto* subscription = new (storage) Subscription;
-            if (!subscription->configure(broker ? data : data + offsetof(sc_live_subscribed_options, subscription))) {
+            if (!subscription->configure(external ? data : data + offsetof(sc_live_subscribed_options, subscription))) {
                 subscription->~Subscription();
                 heap_caps_free(storage);
                 running = false;
@@ -610,11 +629,21 @@ int32_t hostCall(uint32_t op, uint8_t* data, uint32_t size) {
             std::lock_guard lock(eventLock);
             events = subscription;
         }
+        if (external) {
+            auto* storage = heap_caps_malloc(sizeof(Exchange), MALLOC_CAP_8BIT | MALLOC_CAP_SPIRAM);
+            if (!storage) {
+                discardSubscription();
+                running = false;
+                return SC_LIMIT;
+            }
+            std::lock_guard lock(eventLock);
+            exchange = new (storage) Exchange(rawChannel != 0);
+        }
         auto* memory = heap_caps_malloc(sizeof(Call), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
         stop = false;
         phase = SC_LIVE_CONNECTING;
         if (memory) {
-            auto* call = new (memory) Call(settings, route);
+            auto* call = new (memory) Call(settings);
             if (xTaskCreatePinnedToCore(task, "live-peer", 12 * 1024, call, 8, nullptr, 1) == pdPASS)
                 return SC_OK;
             call->~Call();

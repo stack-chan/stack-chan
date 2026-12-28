@@ -20,7 +20,7 @@ esp_err_t capture(esp_http_client_event_t* event) {
     return ESP_OK;
 }
 } // namespace
-Reply HttpsPost::send(const std::string& url, const std::string& authorization, const char* body) {
+Reply HttpsPost::send(const std::string& url, const std::string& authorization, const char* json) {
     Reply reply;
     if (url.compare(0, 8, "https://") != 0 || authorization.find_first_of("\r\n") != authorization.npos)
         return reply;
@@ -41,12 +41,10 @@ Reply HttpsPost::send(const std::string& url, const std::string& authorization, 
     }
     bool ready = authorization.empty() ||
                  esp_http_client_set_header(client, "Authorization", authorization.c_str()) == ESP_OK;
-    if (ready && body) {
-        const auto* type = url == dockUrl ? "application/sdp" : "application/json";
-        ready = esp_http_client_set_header(client, "Content-Type", type) == ESP_OK;
-    }
+    if (ready && json)
+        ready = esp_http_client_set_header(client, "Content-Type", "application/json") == ESP_OK;
     if (ready)
-        ready = esp_http_client_set_post_field(client, body ? body : "", body ? strlen(body) : 0) == ESP_OK;
+        ready = esp_http_client_set_post_field(client, json ? json : "", json ? strlen(json) : 0) == ESP_OK;
     const auto result = ready ? esp_http_client_perform(client) : ESP_ERR_INVALID_STATE;
     // IDF can return an error while processing a 401 challenge. Keep the
     // rejection visible, but never accept a partial success as a valid answer.

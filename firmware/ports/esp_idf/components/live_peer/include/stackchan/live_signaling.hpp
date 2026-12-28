@@ -2,20 +2,14 @@
 #include <cstdint>
 #include <string>
 #include <string_view>
-#ifndef STACKCHAN_HUB_ORIGIN
-#define STACKCHAN_HUB_ORIGIN "https://stackchan-ai-api-dev.raas-dev.workers.dev"
-#endif
-
 namespace stackchan::live {
-inline constexpr char hubUrl[] = STACKCHAN_HUB_ORIGIN "/device/v3/live/sessions";
-inline constexpr char dockUrl[] = STACKCHAN_HUB_ORIGIN "/device/v3/dock/live/sessions";
 struct Reply {
     int status{};
     std::string body;
 };
 class Post {
   public:
-    virtual Reply send(const std::string& url, const std::string& authorization, const char* body) = 0;
+    virtual Reply send(const std::string& url, const std::string& authorization, const char* json) = 0;
     virtual ~Post() = default;
 };
 class HttpsPost final : public Post {
@@ -43,13 +37,11 @@ class Signaling {
     void finalized() {
         id_.clear();
         answer_.clear();
-        control_.clear();
-        appSession_.clear();
     }
 
   private:
     Post& http_;
     int status_{};
-    std::string id_, answer_, control_, appSession_;
+    std::string id_, answer_;
 };
 } // namespace stackchan::live

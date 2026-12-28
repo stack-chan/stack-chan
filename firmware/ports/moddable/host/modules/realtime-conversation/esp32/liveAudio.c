@@ -9,6 +9,7 @@
 #include "esp_webrtc.h"
 #include "liveAudio.h"
 #include "gemini-peer.h"
+#include "audio-gates.h"
 #include "driver/i2s_std.h"
 #include "esp_heap_caps.h"
 #include "audio_render.h"
@@ -203,7 +204,14 @@ static int renderWrite(audio_render_handle_t h, av_render_audio_frame_t *frame)
 	LiveAudio *a = h;
 	int offset = 0;
 	while (offset < frame->size && !atomic_load(&a->stopping)) {
-		if (atomic_load(&a->playbackStop) || atomic_load(&a->flushing)) return 0;
+		bool flushing = atomic_load(&a->flushing);
+		LiveRenderAction action = liveRenderAction(atomic_load(&a->playbackStop), flushing, atomic_load(&a->discardPending));
+		if (action == LIVE_DROP) return 0;
+		if (action == LIVE_WAIT) {
+			if (atomic_load(&a->error) || atomic_load(&a->done)) return -1;
+			vTaskDelay(1);
+			continue;
+		}
 		offset += xStreamBufferSend(a->output, frame->data + offset, frame->size - offset, pdMS_TO_TICKS(10));
 	}
 	return offset == frame->size ? 0 : -1;
@@ -239,7 +247,7 @@ static void audioTask(void *ctx)
 		/* Non-blocking dequeue: the clock must keep running between utterances. */
 		unsigned playbackStop = atomic_load(&a->playbackStop);
 		bool waitForPcm = false;
-		if (atomic_exchange(&a->discardPending, false)) {
+		if (atomic_load(&a->discardPending)) {
 			/* Keep this task the sole reader of the playout stream. */
 			size_t pending = xStreamBufferBytesAvailable(a->output);
 			while (pending) {
@@ -247,6 +255,7 @@ static void audioTask(void *ctx)
 				if (!n) break;
 				pending -= n;
 			}
+			atomic_store(&a->discardPending, false);
 		}
 #if defined(MODDEF_LIVEAUDIO_PREFILL) && MODDEF_LIVEAUDIO_PREFILL
 		/* Prime at the start of playback. Keep the I2S clock running, and
@@ -268,7 +277,7 @@ static void audioTask(void *ctx)
 #else
 		size_t got = xStreamBufferReceive(a->output, tx, BLOCK * 2, 0);
 #endif
-		if (playbackStop == 2 || atomic_load(&a->flushing)) got = 0;
+		if (playbackStop == 2 || atomic_load(&a->flushing) || atomic_load(&a->discardPending)) got = 0;
 		bool endedAndDrained = atomic_load(&a->turnEnded) && !got && !waitForPcm && !xStreamBufferBytesAvailable(a->output);
 		if (!playbackStop && !waitForPcm && !endedAndDrained && got < BLOCK * 2 && idle < PLAYBACK_IDLE_MS) {
 			if (!gapActive) atomic_fetch_add(&a->underruns, 1);

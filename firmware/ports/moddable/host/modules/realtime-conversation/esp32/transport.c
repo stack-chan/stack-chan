@@ -14,6 +14,7 @@
 #include "esp_heap_caps.h"
 #include "esp_random.h"
 #include "gemini-peer.h"
+#include "audio-gates.h"
 #include "liveAudio.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -32,6 +33,7 @@ typedef struct {
 	LiveAudio *audio;
 	esp_webrtc_media_provider_t provider;
 	atomic_uint owners;
+	LiveInputGate input;
 } AudioLease;
 typedef struct {
 	AudioLease *lease;
@@ -405,13 +407,15 @@ void xs_live_audio_lease_adopt(xsMachine *the)
 		xsUnknownError("Cannot activate prepared WebRTC audio");
 	}
 	xsmcSetHostData(xsThis, lease);
+	lease->input.sessionMuted = atomic_load(&t->muted);
 	atomic_store(&t->mediaAdopted, true);
 }
 void xs_live_audio_lease_input(xsMachine *the)
 {
 	AudioLease *lease = xsmcGetHostData(xsThis);
 	if (!lease) xsUnknownError("Audio lease closed");
-	liveAudioMute(lease->audio, !xsmcToBoolean(xsArg(0)));
+	lease->input.inputEnabled = xsmcToBoolean(xsArg(0));
+	liveAudioMute(lease->audio, liveInputMuted(&lease->input));
 }
 void xs_live_audio_lease_volume(xsMachine *the)
 {
@@ -532,7 +536,10 @@ void xs_live_transport_mute(xsMachine *the)
 	if (!t) xsUnknownError("Transport is closed");
 	bool muted = xsmcToBoolean(xsArg(0));
 	atomic_store(&t->muted, muted);
-	if (muted && atomic_load(&t->mediaAdopted)) liveAudioMute(t->lease->audio, true);
+	if (atomic_load(&t->mediaAdopted)) {
+		t->lease->input.sessionMuted = muted;
+		liveAudioMute(t->lease->audio, liveInputMuted(&t->lease->input));
+	}
 }
 void xs_live_transport_volume(xsMachine *the)
 {

@@ -84,6 +84,7 @@ function fixture() {
     trace,
     timers,
     events,
+    create: (peer) => peer.create(options, {}),
     prepare: (signal) => LiveConversation.prepare({ signal }),
     offer: () => peer.receive({ type: 'offer', sdp: 'v=0\r\noffer' }),
     disconnect: () => peer.receive({ type: 'disconnected' }),
@@ -197,4 +198,27 @@ test('failed options release the reserved peer without creating a session', asyn
   assert.throws(() => peer.create({ delegation: { kind: 'invalid' } }, {}))
   assert.throws(() => f.start(peer, () => {}), /unavailable/)
   assert.deepEqual(f.trace, ['preparing', 'release'])
+})
+
+test('preparation owns the peer until audio acquisition hands it to the protocol', async () => {
+  for (const claimed of [false, true]) {
+    for (const expire of [false, true]) {
+      const f = fixture()
+      const controller = new AbortController()
+      const preparing = f.prepare(controller.signal)
+      f.offer()
+      const peer = await preparing
+      if (claimed) assert.equal(peer.claim(), true)
+      f.create(peer)
+      assert.equal(peer.available, false)
+      if (expire) {
+        const [deadline] = f.timers.keys()
+        deadline()
+      } else controller.abort()
+      assert.deepEqual(f.trace, ['preparing', 'release'])
+      await peer.cancel()
+      assert.deepEqual(f.trace, ['preparing', 'release'])
+      assert.equal(f.timers.size, 0)
+    }
+  }
 })

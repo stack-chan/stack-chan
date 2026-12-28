@@ -23,7 +23,7 @@ function createLiveConversation(options, prepared) {
         prepared,
         createTransport(callback) {
           if (!prepared) return new Transport(callback, lease)
-          prepared.transport.setReceiver(callback)
+          prepared.handoff(callback)
           return prepared.transport
         },
         fetch,
@@ -72,7 +72,7 @@ async function prepareLiveConversation({ signal } = {}) {
       })
       signal?.addEventListener('abort', abort)
       timer = Timer.set(() => {
-        if (!claimed && !consumed) abort()
+        if (!claimed) abort()
       }, 60000)
       transport.start({ deferredMedia: true })
     })
@@ -89,21 +89,25 @@ async function prepareLiveConversation({ signal } = {}) {
         if (!claimed) {
           claimed = true
           Timer.clear(timer)
-          timer = Timer.set(() => {
-            if (!consumed) abort()
-          }, 60000)
+          timer = Timer.set(abort, 60000)
         }
         return true
       },
       create(options, activation) {
         if (stopped || consumed) throw new Error('Prepared WebRTC transport unavailable')
         consumed = true
-        if (timer !== undefined) Timer.clear(timer)
-        timer = undefined
-        signal?.removeEventListener('abort', abort)
+        // A pipeline can reject the media budget before opening the protocol.
+        // Keep the abort listener and expiry until the peer has a new owner.
         try {
           return createLiveConversation(options, {
             transport,
+            handoff(callback) {
+              if (stopped) throw new Error('Prepared WebRTC transport unavailable')
+              transport.setReceiver(callback)
+              if (timer !== undefined) Timer.clear(timer)
+              timer = undefined
+              signal?.removeEventListener('abort', abort)
+            },
             activation,
             requirements: preparedAudioRequirements(transport),
           })

@@ -2,10 +2,29 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include <assert.h>
+#include "../esp32/audio-gates.h"
 #include "../esp32/gemini-peer.h"
 
 int main(void)
 {
+	LiveInputGate input = {0};
+	assert(liveInputMuted(&input));
+	input.inputEnabled = true;
+	assert(!liveInputMuted(&input));
+	input.sessionMuted = true;
+	assert(liveInputMuted(&input));
+	input.sessionMuted = false;
+	assert(!liveInputMuted(&input));
+	input.inputEnabled = false;
+	assert(liveInputMuted(&input));
+
+	// Old frames are dropped during flush. A next-turn write must wait
+	// until the single reader finishes discarding the previous turn.
+	assert(liveRenderAction(false, true, false) == LIVE_DROP);
+	assert(liveRenderAction(false, false, true) == LIVE_WAIT);
+	assert(liveRenderAction(false, false, false) == LIVE_WRITE);
+	assert(liveRenderAction(true, false, true) == LIVE_DROP);
+
 	GeminiChannels channels = {0};
 	assert(geminiSendStream(&channels) == -1);
 	geminiOpened(&channels, NULL, 1);

@@ -112,7 +112,9 @@ test('the one-shot prepared peer waits for the Hub session ID and releases befor
   ready.resolve({ id: 'live_1' })
   const session = await started
   assert.equal(session.id, 'live_1')
-  await peer.cancel()
+  const cancellation = peer.cancel()
+  assert.equal(typeof cancellation?.then, 'function')
+  await cancellation
   assert.equal(f.trace.includes('release'), false)
   f.message({ type: 'session.started', session: { id: 'live_1' } })
   assert.deepEqual(f.events, [{ type: 'session.started', session: { id: 'live_1' } }])

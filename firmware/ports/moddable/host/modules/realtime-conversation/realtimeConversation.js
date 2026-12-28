@@ -45,7 +45,7 @@ async function prepareLiveConversation({ signal } = {}) {
     stopped = false,
     closing
   const cancel = () => {
-    if (handedOff) return
+    if (handedOff) return Promise.resolve()
     if (stopped) return closing
     stopped = true
     if (timer !== undefined) Timer.clear(timer)

@@ -381,6 +381,7 @@ void xs_live_audio_lease_open(xsMachine *the)
 		free(lease); xsUnknownError("Audio device busy");
 	}
 	atomic_store(&lease->owners, 1);
+	lease->input.inputEnabled = true; // Match liveAudioOpen; deferred leases start muted.
 	xsTry {
 		initializeMedia(the);
 		if (liveAudioOpen(&lease->audio, &lease->provider)) xsUnknownError("Cannot open CoreS3 duplex audio");

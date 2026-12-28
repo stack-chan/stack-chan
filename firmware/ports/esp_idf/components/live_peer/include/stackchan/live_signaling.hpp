@@ -3,7 +3,7 @@
 #include <string>
 #include <string_view>
 #ifndef STACKCHAN_HUB_ORIGIN
-#define STACKCHAN_HUB_ORIGIN "https://stackchan-ai-device.meganetaaan.com"
+#define STACKCHAN_HUB_ORIGIN "https://stackchan-ai-api-dev.raas-dev.workers.dev"
 #endif
 
 namespace stackchan::live {

@@ -129,18 +129,21 @@ MOD SDK の `Agent`（[`voice_contracts.hpp`](../../../../sdk/core/include/stack
    ```sh
    python3 ports/esp_idf/tools/mod.py build path/to/adapter_mod.cpp --std c++20 -o adapter.scmod
    ```
-2. **SDK 単体再現・ホスト境界検査**（フルチェックアウトが必要）: `standalone.py` には `mod-sdk.zip` と `cores3-host.zip` の**両方**を含むディレクトリが必要です。GitHub Actions の `stack-chan-cores3-cpp` アーティファクトを展開して渡すか、ESP-IDF 6.1 と `clang` / `lld` の環境で両 ZIP を `build/dist` に生成して実行します。配布版を使う場合でもソースと SDK の双方から再ビルドして比較するため、wasm32 対応の `clang++` と同じバージョンの `wasm-ld` が必要です。このブロックは必ずフルチェックアウトのリポジトリルートから実行してください。
+2. **SDK 単体再現・ホスト境界検査**（フルチェックアウトが必要）: `standalone.py` には `mod-sdk.zip` と `cores3-host.zip` の**両方**を含むディレクトリが必要です。GitHub Actions の `stack-chan-cores3-cpp` アーティファクトを展開して渡すか、ESP-IDF 6.1 と `clang` / `lld` の環境で両 ZIP を `build/dist` に生成して実行します。配布版を使う場合でもローカルソースと `mod-sdk.zip` の双方から再ビルドして一致比較するため、**生成元と同一リビジョンのフルチェックアウト**に加え、wasm32 対応の `clang++` と同じバージョンの `wasm-ld` が必要です。下のローカルビルド手順は必ずフルチェックアウトのリポジトリルートからサブシェル内の `set -e` で実行し、ビルド失敗時に古い `build/default.scmod` から `package` や検査へ進まないようにします（現在のシェルは終了しません）。
    ```sh
-   cd firmware/ports/esp_idf
-   python prepare.py
-   idf.py build
-   python tools/mod.py export-sdk -o build/dist/mod-sdk.zip
-   python tools/mod.py build ../../packages/default_behavior/mod.cpp -o build/default.scmod
-   python tools/firmware.py package --default-mod build/default.scmod -o build/dist/cores3-host.zip
-   python ../../sdk/tests/standalone.py build/dist
-   python tests/host_components.py build
+   (
+     set -e
+     cd firmware/ports/esp_idf
+     python prepare.py
+     idf.py build
+     python tools/mod.py export-sdk -o build/dist/mod-sdk.zip
+     python tools/mod.py build ../../packages/default_behavior/mod.cpp -o build/default.scmod
+     python tools/firmware.py package --default-mod build/default.scmod -o build/dist/cores3-host.zip
+     python ../../sdk/tests/standalone.py build/dist
+     python tests/host_components.py build
+   )
    ```
-   （ローカルビルドを行わず `stack-chan-cores3-cpp` アーティファクトを使う場合は、`firmware/` から `python3 sdk/tests/standalone.py /path/to/stack-chan-cores3-cpp`（`/path/to/stack-chan-cores3-cpp` は展開先ディレクトリに置換）のみ実行してください。`host_components.py` にはローカルの `idf.py build` が必要です。）
+   （ローカルビルドを行わず `stack-chan-cores3-cpp` アーティファクトを使う場合は、生成元と同一リビジョンをチェックアウトしたうえで、`firmware/` から `python3 sdk/tests/standalone.py /path/to/stack-chan-cores3-cpp`（`/path/to/stack-chan-cores3-cpp` は展開先ディレクトリに置換）のみ実行してください。`host_components.py` にはローカルの `idf.py build` が必要です。）
 3. **契約チェックリスト**:
    - 未対応の `PcmFormat` で `open()` が `unsupportedCapability` を返すこと。
    - 進行中セッションに対する二重 `open()` が `deviceBusy` を返すこと。

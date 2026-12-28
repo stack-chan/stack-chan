@@ -35,12 +35,17 @@ cd firmware
   python3 ports/esp_idf/tools/firmware.py update ports/esp_idf/build/dist/cores3-host.zip --port PORT
   ```
 
-引き続き `firmware/` から、試験用 `.scmod` をリポジトリ外（例: `$HOME/stackchan-hardware/`）へビルドします。
+引き続き `firmware/` から、`$HOME/stackchan-hardware/` 配下に新規作業ディレクトリを作成し、サブシェル内の `set -e` で試験用 `.scmod` をビルドします（既存ファイルの削除や再利用を防ぎ、失敗時は現在のシェルを終了せずに停止します）。エラーが出た場合は次の `mod.py install` 手順へ進まず原因を解消してください。
 
 ```sh
-python3 ports/esp_idf/tools/mod.py build packages/default_behavior/mod.cpp -o "$HOME/stackchan-hardware/default.scmod"
-python3 ports/esp_idf/tools/mod.py build packages/examples/m5stackchan_smoke/mod.cpp --std c++20 -o "$HOME/stackchan-hardware/smoke.scmod"
-python3 ports/esp_idf/tools/mod.py build packages/examples/stackchan_minigames/mod.cpp --std c++20 -o "$HOME/stackchan-hardware/minigames.scmod"
+unset OUT_DIR
+mkdir -p "$HOME/stackchan-hardware" && OUT_DIR="$(mktemp -d "$HOME/stackchan-hardware/run.XXXXXX")" && (
+  set -e
+  python3 ports/esp_idf/tools/mod.py build packages/default_behavior/mod.cpp -o "$OUT_DIR/default.scmod"
+  python3 ports/esp_idf/tools/mod.py build packages/examples/m5stackchan_smoke/mod.cpp --std c++20 -o "$OUT_DIR/smoke.scmod"
+  python3 ports/esp_idf/tools/mod.py build packages/examples/stackchan_minigames/mod.cpp --std c++20 -o "$OUT_DIR/minigames.scmod"
+  printf 'Prepared MODs in %s\n' "$OUT_DIR"
+)
 ```
 
 ### 配布版アーカイブから実行する場合（`mod-sdk.zip` 展開先 + `cores3-host.zip`）
@@ -58,21 +63,26 @@ python3 ports/esp_idf/tools/mod.py build packages/examples/stackchan_minigames/m
   python3 ports/esp_idf/tools/firmware.py update cores3-host.zip --port PORT
   ```
 
-`mod-sdk.zip` には `packages/examples/` のみが収録され `packages/default_behavior/` は含まれないため、`cores3-host.zip` から `default-behavior.scmod` を展開して成功時のみ `$HOME/stackchan-hardware/default.scmod` へ改名し（失敗時に空ファイルを作らないため）、サンプル MOD をビルドします。
+`mod-sdk.zip` には `packages/examples/` のみが収録され `packages/default_behavior/` は含まれないため、`$HOME/stackchan-hardware/` 配下に新規作業ディレクトリを作成し（既存ファイルは削除も再利用もしません）、サブシェル内の `set -e` で `cores3-host.zip` から `default-behavior.scmod` を展開し、サンプル MOD をビルドしたうえで `default.scmod` へ改名します。`unzip` 未導入を含む展開・ビルド失敗時は現在のシェルを終了せず即座に停止し、`$OUT_DIR/default.scmod` も作成されません。異常終了した場合は次の `mod.py install` 手順へ進まず原因を解消してください。
 
 ```sh
-mkdir -p "$HOME/stackchan-hardware"
-unzip -j -o cores3-host.zip default-behavior.scmod -d "$HOME/stackchan-hardware" && mv "$HOME/stackchan-hardware/default-behavior.scmod" "$HOME/stackchan-hardware/default.scmod"
-python3 ports/esp_idf/tools/mod.py build packages/examples/m5stackchan_smoke/mod.cpp --std c++20 -o "$HOME/stackchan-hardware/smoke.scmod"
-python3 ports/esp_idf/tools/mod.py build packages/examples/stackchan_minigames/mod.cpp --std c++20 -o "$HOME/stackchan-hardware/minigames.scmod"
+unset OUT_DIR
+mkdir -p "$HOME/stackchan-hardware" && OUT_DIR="$(mktemp -d "$HOME/stackchan-hardware/run.XXXXXX")" && (
+  set -e
+  unzip -j cores3-host.zip default-behavior.scmod -d "$OUT_DIR"
+  python3 ports/esp_idf/tools/mod.py build packages/examples/m5stackchan_smoke/mod.cpp --std c++20 -o "$OUT_DIR/smoke.scmod"
+  python3 ports/esp_idf/tools/mod.py build packages/examples/stackchan_minigames/mod.cpp --std c++20 -o "$OUT_DIR/minigames.scmod"
+  mv "$OUT_DIR/default-behavior.scmod" "$OUT_DIR/default.scmod"
+  printf 'Prepared MODs in %s\n' "$OUT_DIR"
+)
 ```
 
 ## 実機での確認手順
 
-引き続き `firmware/`（配布版の展開 SDK を使う場合は展開先ルート）から `.scmod` を 1 つずつ書き込み、`Booted mod_a, generation ...`（または `mod_b`）の表示と実機動作を確認します。
+上記の準備ブロックが正常終了したことを確認したうえで、引き続き `firmware/`（配布版の展開 SDK を使う場合は展開先ルート）から `$OUT_DIR`（末尾に表示された出力先ディレクトリ。別シェルへ移った場合は該当パスを指定）内の `.scmod` を 1 つずつ書き込み、`Booted mod_a, generation ...`（または `mod_b`）の表示と実機動作を確認します。
 
 ```sh
-python3 ports/esp_idf/tools/mod.py install "$HOME/stackchan-hardware/default.scmod" --port PORT
+python3 ports/esp_idf/tools/mod.py install "$OUT_DIR/default.scmod" --port PORT
 ```
 
 書き込み成功と `mod-boot: ready` はフラッシュ照合と起動完了を示すだけで、音・表示・タッチ・サーボの合格とは別です。実際に観察できた結果のみを記録し、確認できない項目は理由付きでスキップ扱いにしてください。
@@ -102,16 +112,19 @@ python3 ports/esp_idf/tools/mod.py install "$HOME/stackchan-hardware/default.scm
 - **書き込み中断**: `mod.py install` は非アクティブ側の `mod_a`/`mod_b` だけを書き換えるため、Ctrl+C 等で中断しても稼働中スロットは壊れません。本体を再起動してシリアルで起動状態を確認したうえで再実行してください。
 - **両スロット無効時**: 画面に `USB recovery: install a MOD` の吹き出しが表示され、シリアルへ `mod-boot: recovery` が出力されます。正常な `.scmod` を `mod.py install` で書き込めば復旧できます。
 - **ポートロック**: `firmware.py` と `mod.py` は一時ディレクトリにポート別の OS ロック（`stackchan-port-*.lock`）を取ります。エラーが出た場合は、別の `esptool` やシリアルモニタがポートを掴んでいないか確認してください。
-- **実機不要の事前確認**（フルチェックアウト + ESP-IDF 6.1 + `clang++`/`wasm-ld`、`avatar3d.py` には C++20 対応 `g++` が必要）: ホストのビルドと境界・描画テスト（`build/project_description.json` の検証と `prepare.py` で取得した ShapoGFX による 3D アバター検証）を実行したあと、`mod-sdk.zip` の出力、ローカルでの初期 MOD ビルド、必須引数 `--default-mod` と `-o` を指定した `cores3-host.zip` の生成で両 ZIP を `build/dist` に揃え、`standalone.py` を実行します。このブロックは必ずフルチェックアウトのリポジトリルートから実行してください。
+- **実機不要の事前確認**（フルチェックアウト + ESP-IDF 6.1 + `clang++`/`wasm-ld`、`avatar3d.py` には C++20 対応 `g++` が必要）: ホストのビルドと境界・描画テスト（`build/project_description.json` の検証と `prepare.py` で取得した ShapoGFX による 3D アバター検証）を実行したあと、`mod-sdk.zip` の出力、ローカルでの初期 MOD ビルド、必須引数 `--default-mod` と `-o` を指定した `cores3-host.zip` の生成で両 ZIP を `build/dist` に揃え、`standalone.py` を実行します。このブロックは必ずフルチェックアウトのリポジトリルートからサブシェル内の `set -e` で実行し、ビルド失敗時に古い `build/default.scmod` から `package` や検査へ進まないようにします（現在のシェルは終了しません）。（ローカルビルドせず展開済みの `stack-chan-cores3-cpp` アーティファクトを `standalone.py` に渡す場合は、生成元と同一リビジョンのフルチェックアウトが必要です。）
 
   ```sh
-  cd firmware/ports/esp_idf
-  python prepare.py
-  idf.py build
-  python tests/host_components.py build
-  python tests/avatar3d.py
-  python tools/mod.py export-sdk -o build/dist/mod-sdk.zip
-  python tools/mod.py build ../../packages/default_behavior/mod.cpp -o build/default.scmod
-  python tools/firmware.py package --default-mod build/default.scmod -o build/dist/cores3-host.zip
-  python ../../sdk/tests/standalone.py build/dist
+  (
+    set -e
+    cd firmware/ports/esp_idf
+    python prepare.py
+    idf.py build
+    python tests/host_components.py build
+    python tests/avatar3d.py
+    python tools/mod.py export-sdk -o build/dist/mod-sdk.zip
+    python tools/mod.py build ../../packages/default_behavior/mod.cpp -o build/default.scmod
+    python tools/firmware.py package --default-mod build/default.scmod -o build/dist/cores3-host.zip
+    python ../../sdk/tests/standalone.py build/dist
+  )
   ```

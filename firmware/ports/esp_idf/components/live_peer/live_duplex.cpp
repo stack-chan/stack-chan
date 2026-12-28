@@ -38,7 +38,7 @@ struct Duplex::Device {
     Samples* buffers{};
     std::atomic<bool> stopping{}, muted{}, failed{}, capturing{};
     std::atomic<unsigned> reference{};
-    unsigned gain{}, requested{};
+    unsigned gain{}, requested{}, playbackWaits{};
     bool leased{};
     unsigned setupStage{};
     bool reserve(unsigned volume, unsigned budgetMs, unsigned budgetBytes) {
@@ -229,6 +229,8 @@ bool Duplex::start() {
 }
 void Duplex::close() {
     if (device_) {
+        if (device_->playbackWaits)
+            ESP_LOGI("live-session", "playback waits=%u", device_->playbackWaits);
         device_->~Device();
         heap_caps_free(device_);
         device_ = nullptr;
@@ -255,10 +257,10 @@ bool Duplex::write(const int16_t* mono, size_t samples) {
         return false;
     auto bytes = samples * sizeof(int16_t);
     const bool full = xStreamBufferSpacesAvailable(device_->output) < bytes;
-    const auto sent = xStreamBufferSend(device_->output, mono, bytes, full ? pdMS_TO_TICKS(150) : 0);
     if (full)
-        ESP_LOGW("live-session", "playback backlog sent=%u requested=%u", unsigned(sent), unsigned(bytes));
-    return sent == bytes;
+        ++device_->playbackWaits;
+    // The longest decoded frame is 120 ms. Allow three extra 10 ms DMA blocks for scheduling.
+    return xStreamBufferSend(device_->output, mono, bytes, full ? pdMS_TO_TICKS(150) : 0) == bytes;
 }
 unsigned Duplex::referenceLevel() const {
     return device_ ? device_->reference.load() : 0;

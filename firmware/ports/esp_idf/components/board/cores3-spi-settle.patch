@@ -1,0 +1,11 @@
+--- a/impl/lhal/v2/variants/frameworks/espidf/hal/spi/spi.inl
++++ b/impl/lhal/v2/variants/frameworks/espidf/hal/spi/spi.inl
+@@ -946,7 +946,7 @@
+     }
+     if (dev.value()) {
+         ::spi_transaction_t settle = {};
+-        settle.length              = 1;
++        settle.length              = 8;
+         auto mapped                = impl_espidf::mapEspErr(::spi_device_polling_transmit(_device, &settle));
+         if (error::isError(mapped)) {
+             _releaseSdkBus();

@@ -12,6 +12,9 @@
 #include "media_lib_adapter.h"
 #include "media_lib_os.h"
 #include "esp_heap_caps.h"
+#include "esp_random.h"
+#include "gemini-peer.h"
+#include "audio-gates.h"
 #include "liveAudio.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -30,17 +33,20 @@ typedef struct {
 	LiveAudio *audio;
 	esp_webrtc_media_provider_t provider;
 	atomic_uint owners;
+	LiveInputGate input;
 } AudioLease;
 typedef struct {
 	AudioLease *lease;
 	QueueHandle_t events, commands;
-	atomic_bool stopping, done, muted;
+	atomic_bool stopping, done, muted, mediaAdoptable, mediaAdopted;
 	atomic_int failure;
 	atomic_uint queuedBytes, volume, lastPollTick;
-	bool started, errorRead, captureOnly;
+	bool started, errorRead, captureOnly, gemini, deferredMedia;
+	GeminiChannels channels;
+	atomic_bool interrupt;
 	atomic_uint encodedFrames, encodedPts;
 	atomic_uint peerEvents, lastPeerEvent, dataMessages;
-	const char *failureStage;
+	_Atomic(const char *) failureStage;
 	esp_webrtc_handle_t rtc;
 	esp_peer_signaling_cfg_t signal;
 	LiveAudioStats stats;
@@ -51,7 +57,7 @@ typedef struct {
  * Workers can construct transports concurrently; retain this lease until every
  * native task has stopped, including constructor and startup failure paths. */
 static _Atomic(LiveTransport *) gOwner;
-static bool gAdapters;
+static atomic_int gAdapters;
 static _Atomic(AudioLease *) audioOwner;
 extern int stackchanRealtimeMediaInit(void);
 extern int stackchanRealtimeCodecInit(void);
@@ -104,6 +110,42 @@ static int onData(esp_webrtc_custom_data_via_t via, uint8_t *data, int size, voi
 		atomic_fetch_add(&((LiveTransport *)ctx)->dataMessages, 1);
 	return via == ESP_WEBRTC_CUSTOM_DATA_VIA_DATA_CHANNEL ? enqueue(ctx, kMessage, data, size) : 0;
 }
+static int onChannelOpened(esp_peer_data_channel_info_t *channel, void *ctx)
+{
+	LiveTransport *t = ctx;
+	geminiOpened(&t->channels, channel->label, channel->stream_id);
+	return 0;
+}
+static int onChannelClosed(esp_peer_data_channel_info_t *channel, void *ctx)
+{
+	LiveTransport *t = ctx;
+	if (geminiClosed(&t->channels, channel->stream_id)) return enqueue(t, kDisconnected, NULL, 0);
+	return 0;
+}
+static int onGeminiData(esp_peer_data_frame_t *frame, void *ctx)
+{
+	LiveTransport *t = ctx;
+	if (frame->type != ESP_PEER_DATA_CHANNEL_STRING && frame->type != ESP_PEER_DATA_CHANNEL_DATA) return 0;
+	if (!frame->data || frame->size <= 0 || !geminiReceive(&t->channels, frame->stream_id)) return 0;
+	if (frame->size > EVENT_BYTES || memchr(frame->data, 0, frame->size)) {
+		fail(t, ESP_ERR_INVALID_SIZE);
+		return -1;
+	}
+	return onData(ESP_WEBRTC_CUSTOM_DATA_VIA_DATA_CHANNEL, frame->data, frame->size, ctx);
+}
+static int sendEvent(LiveTransport *t, const char *data, int size)
+{
+	if (!t->gemini)
+		return esp_webrtc_send_custom_data(t->rtc, ESP_WEBRTC_CUSTOM_DATA_VIA_DATA_CHANNEL, (uint8_t *)data, size);
+	int id = geminiSendStream(&t->channels);
+	if (id < 0) return ESP_ERR_INVALID_STATE;
+	esp_peer_handle_t peer = NULL;
+	int err = esp_webrtc_get_peer_connection(t->rtc, &peer);
+	if (err) return err;
+	esp_peer_data_frame_t frame = {.type = ESP_PEER_DATA_CHANNEL_STRING, .stream_id = id,
+		.data = (uint8_t *)data, .size = size};
+	return esp_peer_send_data(peer, &frame);
+}
 static int onEvent(esp_webrtc_event_t *event, void *ctx)
 {
 	LiveTransport *t = ctx;
@@ -111,14 +153,16 @@ static int onEvent(esp_webrtc_event_t *event, void *ctx)
 	atomic_store(&t->lastPeerEvent, event->type);
 	if (event->type < 32) atomic_fetch_or(&t->peerEvents, 1U << event->type);
 	if (event->type == ESP_WEBRTC_EVENT_DATA_CHANNEL_CONNECTED) {
-		esp_peer_data_channel_cfg_t cfg = {.type = ESP_PEER_DATA_CHANNEL_RELIABLE, .ordered = true, .label = "oai-events"};
+		esp_peer_data_channel_cfg_t cfg = {.type = ESP_PEER_DATA_CHANNEL_RELIABLE, .ordered = true,
+			.label = t->gemini ? "events" : "oai-events"};
 		esp_peer_handle_t peer = NULL;
 		int err = esp_webrtc_get_peer_connection(t->rtc, &peer);
 		if (!err) err = esp_peer_create_data_channel(peer, &cfg);
 		if (err) fail(t, err);
 	}
 	else if (event->type == ESP_WEBRTC_EVENT_CONNECT_FAILED) fail(t, ESP_FAIL);
-	else if (event->type == ESP_WEBRTC_EVENT_DISCONNECTED || event->type == ESP_WEBRTC_EVENT_DATA_CHANNEL_CLOSED ||
+	else if (event->type == ESP_WEBRTC_EVENT_DISCONNECTED ||
+		(!t->gemini && event->type == ESP_WEBRTC_EVENT_DATA_CHANNEL_CLOSED) ||
 		event->type == ESP_WEBRTC_EVENT_DATA_CHANNEL_DISCONNECTED)
 		enqueue(t, kDisconnected, NULL, 0);
 	return 0;
@@ -162,7 +206,13 @@ static void worker(void *ctx)
 	esp_webrtc_media_provider_t provider = {0};
 	esp_capture_sink_handle_t probeSink = NULL;
 	int err = 0;
-	if (t->lease) { audio = t->lease->audio; provider = t->lease->provider; }
+	if (t->deferredMedia) {
+		err = liveAudioPrepare(&audio, &provider);
+		t->lease->audio = audio;
+		t->lease->provider = provider;
+		if (!err) atomic_store(&t->mediaAdoptable, true);
+	}
+	else if (t->lease) { audio = t->lease->audio; provider = t->lease->provider; }
 	else err = liveAudioOpen(&audio, &provider);
 	if (err) { t->failureStage = liveAudioStage(audio); goto done; }
 	if (t->captureOnly) {
@@ -176,7 +226,8 @@ static void worker(void *ctx)
 		if ((err = esp_capture_start(provider.capture))) goto done;
 		goto running;
 	}
-	esp_peer_default_cfg_t peer = {.agent_recv_timeout = 500, .ice_use_lite_mode = false,
+	esp_peer_default_cfg_t peer = {.agent_recv_timeout = t->gemini ? 20 : t->deferredMedia ? 100 : 500,
+		.ice_use_lite_mode = false, .tcp_support = t->deferredMedia,
 		.rtp_cfg = {.audio_recv_jitter = {.cache_size = 32768}, .send_pool_size = 32768, .send_queue_num = 64}};
 	esp_webrtc_cfg_t cfg = {
 		.peer_cfg = {.audio_info = {.codec = ESP_PEER_AUDIO_CODEC_OPUS, .sample_rate = 16000, .channel = 1},
@@ -186,6 +237,12 @@ static void worker(void *ctx)
 		.signaling_cfg = {.extra_cfg = &t, .extra_size = sizeof(t)},
 		.peer_impl = esp_peer_get_default_impl(), .signaling_impl = &signaling
 	};
+	if (t->gemini) {
+		cfg.peer_cfg.on_custom_data = NULL;
+		cfg.peer_cfg.on_channel_open = onChannelOpened;
+		cfg.peer_cfg.on_channel_close = onChannelClosed;
+		cfg.peer_cfg.on_data = onGeminiData;
+	}
 	if ((err = esp_webrtc_open(&cfg, &t->rtc))) goto done;
 	if ((err = esp_webrtc_set_media_provider(t->rtc, &provider))) goto done;
 	if ((err = esp_webrtc_set_event_handler(t->rtc, onEvent, t))) goto done;
@@ -205,19 +262,27 @@ static void worker(void *ctx)
 		if ((TickType_t)(xTaskGetTickCount() - atomic_load(&t->lastPollTick)) > pdMS_TO_TICKS(10000)) {
 			t->failureStage = "event_loop_watchdog";
 			if (t->rtc) {
-				static const char close[] = "{\"type\":\"session.close\"}";
-				esp_webrtc_send_custom_data(t->rtc, ESP_WEBRTC_CUSTOM_DATA_VIA_DATA_CHANNEL, (uint8_t *)close, sizeof(close)-1);
+				const char *close = t->gemini ? "{\"event_type\":\"interaction.cancel\"}" : "{\"type\":\"session.close\"}";
+				sendEvent(t, close, strlen(close));
 				vTaskDelay(pdMS_TO_TICKS(200));
 			}
 			err = ESP_ERR_TIMEOUT; break;
 		}
+		if (atomic_exchange(&t->interrupt, false)) liveAudioInterruptTurn(audio);
 		LiveMessage msg;
 		if (xQueueReceive(t->commands, &msg, pdMS_TO_TICKS(20)) == pdPASS) {
+			if (atomic_load(&t->stopping)) { free(msg.data); break; }
 			if (msg.type == kAnswer) {
+				if (t->deferredMedia && !atomic_load(&t->mediaAdopted)) {
+					t->failureStage = "media_not_adopted";
+					err = ESP_ERR_INVALID_STATE;
+					free(msg.data);
+					break;
+				}
 				esp_peer_signaling_msg_t answer = {.type = ESP_PEER_SIGNALING_MSG_SDP, .data = (uint8_t *)msg.data, .size = msg.size};
 				err = t->signal.on_msg(&answer, t->signal.ctx);
 			}
-			else err = esp_webrtc_send_custom_data(t->rtc, ESP_WEBRTC_CUSTOM_DATA_VIA_DATA_CHANNEL, (uint8_t *)msg.data, msg.size);
+			else err = sendEvent(t, msg.data, msg.size);
 			free(msg.data);
 			if (err) break;
 		}
@@ -235,7 +300,7 @@ static void worker(void *ctx)
 done:
 	if (err) fail(t, err);
 	atomic_store(&t->stopping, true);
-	if (t->lease) liveAudioDetach(audio);
+	if (t->lease && audio) liveAudioDetach(audio);
 	else liveAudioStop(audio);
 	if (probeSink) esp_capture_stop(provider.capture);
 	if (t->rtc) { esp_webrtc_close(t->rtc); t->rtc = NULL; }
@@ -287,15 +352,23 @@ void xs_live_transport_constructor(xsMachine *the)
 }
 static void initializeMedia(xsMachine *the)
 {
-	if (!gAdapters) {
-		if (stackchanRealtimeMediaInit() != ESP_OK)
-			xsUnknownError("Realtime media initialization failed");
-		media_lib_thread_set_schedule_cb(scheduler);
-		esp_capture_set_thread_scheduler(captureScheduler);
-		if (stackchanRealtimeCodecInit() != ESP_AUDIO_ERR_OK)
-			xsUnknownError("Realtime codec registration failed");
-		gAdapters = true;
+	for (;;) {
+		int expected = 0;
+		if (atomic_compare_exchange_strong(&gAdapters, &expected, 1)) break;
+		if (expected == 2) return;
+		vTaskDelay(1);
 	}
+	if (stackchanRealtimeMediaInit() != ESP_OK) {
+		atomic_store(&gAdapters, 0);
+		xsUnknownError("Realtime media initialization failed");
+	}
+	media_lib_thread_set_schedule_cb(scheduler);
+	esp_capture_set_thread_scheduler(captureScheduler);
+	if (stackchanRealtimeCodecInit() != ESP_AUDIO_ERR_OK) {
+		atomic_store(&gAdapters, 0);
+		xsUnknownError("Realtime codec registration failed");
+	}
+	atomic_store(&gAdapters, 2);
 }
 
 void xs_live_audio_lease_destructor(void *data) { releaseAudioLease(data); }
@@ -308,6 +381,7 @@ void xs_live_audio_lease_open(xsMachine *the)
 		free(lease); xsUnknownError("Audio device busy");
 	}
 	atomic_store(&lease->owners, 1);
+	lease->input.inputEnabled = true; // Match liveAudioOpen; deferred leases start muted.
 	xsTry {
 		initializeMedia(the);
 		if (liveAudioOpen(&lease->audio, &lease->provider)) xsUnknownError("Cannot open CoreS3 duplex audio");
@@ -315,11 +389,34 @@ void xs_live_audio_lease_open(xsMachine *the)
 	xsCatch { releaseAudioLease(lease); xsThrow(xsException); }
 	xsmcSetHostData(xsThis, lease);
 }
+void xs_live_audio_lease_adopt(xsMachine *the)
+{
+	LiveTransport *t = xsmcGetHostData(xsArg(0));
+	if (!t || t != atomic_load(&gOwner) || !t->deferredMedia || !t->lease ||
+			atomic_load(&t->stopping) || atomic_load(&t->failure) || !atomic_exchange(&t->mediaAdoptable, false))
+		xsUnknownError("Prepared WebRTC audio cannot be adopted");
+	AudioLease *lease = t->lease;
+	AudioLease *expected = NULL;
+	if (!atomic_compare_exchange_strong(&audioOwner, &expected, lease)) {
+		atomic_store(&t->stopping, true);
+		xsUnknownError("Audio device busy");
+	}
+	atomic_fetch_add(&lease->owners, 1);
+	if (liveAudioActivate(lease->audio) || atomic_load(&t->stopping) || atomic_load(&t->failure)) {
+		atomic_store(&t->stopping, true);
+		releaseAudioLease(lease);
+		xsUnknownError("Cannot activate prepared WebRTC audio");
+	}
+	xsmcSetHostData(xsThis, lease);
+	lease->input.sessionMuted = atomic_load(&t->muted);
+	atomic_store(&t->mediaAdopted, true);
+}
 void xs_live_audio_lease_input(xsMachine *the)
 {
 	AudioLease *lease = xsmcGetHostData(xsThis);
 	if (!lease) xsUnknownError("Audio lease closed");
-	liveAudioMute(lease->audio, !xsmcToBoolean(xsArg(0)));
+	lease->input.inputEnabled = xsmcToBoolean(xsArg(0));
+	liveAudioMute(lease->audio, liveInputMuted(&lease->input));
 }
 void xs_live_audio_lease_volume(xsMachine *the)
 {
@@ -360,13 +457,46 @@ void xs_live_audio_lease_close(xsMachine *the)
 	releaseAudioLease(lease);
 }
 
+void xs_live_transport_uuid(xsMachine *the)
+{
+	uint8_t bytes[16];
+	char uuid[37];
+	const char hex[] = "0123456789abcdef";
+	esp_fill_random(bytes, sizeof(bytes));
+	bytes[6] = (bytes[6] & 0x0f) | 0x40;
+	bytes[8] = (bytes[8] & 0x3f) | 0x80;
+	unsigned pos = 0;
+	for (unsigned i = 0; i < sizeof(bytes); ++i) {
+		if (i == 4 || i == 6 || i == 8 || i == 10) uuid[pos++] = '-';
+		uuid[pos++] = hex[bytes[i] >> 4];
+		uuid[pos++] = hex[bytes[i] & 15];
+	}
+	uuid[pos] = 0;
+	xsmcSetString(xsResult, uuid);
+}
+void xs_live_transport_output(xsMachine *the)
+{
+	LiveTransport *t = xsmcGetHostData(xsThis);
+	if (!t || !t->gemini || !t->lease || atomic_load(&t->stopping)) xsUnknownError("No active Gemini transport");
+	liveAudioTurnEnded(t->lease->audio, xsmcToBoolean(xsArg(0)));
+	if (xsmcToBoolean(xsArg(1))) atomic_store(&t->interrupt, true);
+}
 void xs_live_transport_start(xsMachine *the)
 {
 	LiveTransport *t = xsmcGetHostData(xsThis);
 	if (!t || t->started || atomic_load(&t->stopping)) xsUnknownError("Transport cannot start");
 	initializeMedia(the);
 	t->captureOnly = xsmcArgc && xsmcToBoolean(xsArg(0));
-	if (xsmcArgc >= 2 && xsmcTypeOf(xsArg(1)) == xsReferenceType) {
+	t->gemini = !t->captureOnly && xsmcArgc >= 3 && xsmcToBoolean(xsArg(2));
+	t->deferredMedia = xsmcArgc >= 4 && xsmcToBoolean(xsArg(3));
+	bool hasLease = xsmcArgc >= 2 && xsmcTypeOf(xsArg(1)) == xsReferenceType;
+	if (t->deferredMedia) {
+		if (t->captureOnly || t->gemini || hasLease)
+			xsUnknownError("Deferred media requires an unleased OpenAI peer");
+		t->lease = calloc(1, sizeof(*t->lease));
+		if (!t->lease) xsUnknownError("No memory for prepared audio lease");
+		atomic_init(&t->lease->owners, 1);
+	} else if (hasLease) {
 		AudioLease *lease = xsmcGetHostData(xsArg(1));
 		if (!lease || lease != atomic_load(&audioOwner)) xsUnknownError("Invalid audio lease");
 		atomic_fetch_add(&lease->owners, 1);
@@ -405,7 +535,12 @@ void xs_live_transport_mute(xsMachine *the)
 {
 	LiveTransport *t = xsmcGetHostData(xsThis);
 	if (!t) xsUnknownError("Transport is closed");
-	atomic_store(&t->muted, xsmcToBoolean(xsArg(0)));
+	bool muted = xsmcToBoolean(xsArg(0));
+	atomic_store(&t->muted, muted);
+	if (t->lease && liveLeaseReady(t->deferredMedia, atomic_load(&t->mediaAdopted))) {
+		t->lease->input.sessionMuted = muted;
+		liveAudioMute(t->lease->audio, liveInputMuted(&t->lease->input));
+	}
 }
 void xs_live_transport_volume(xsMachine *the)
 {
@@ -444,7 +579,8 @@ void xs_live_transport_read(xsMachine *the)
 		}
 		if (msg.type == kError) {
 			xsmcSetInteger(xsVar(0), msg.code); xsmcSet(xsResult, xsID("code"), xsVar(0));
-			xsmcSetString(xsVar(0), t->failureStage ? t->failureStage : "webrtc"); xsmcSet(xsResult, xsID("stage"), xsVar(0));
+			const char *stage = atomic_load(&t->failureStage);
+			xsmcSetString(xsVar(0), (xsStringValue)(stage ? stage : "webrtc")); xsmcSet(xsResult, xsID("stage"), xsVar(0));
 		}
 	}
 	xsCatch { free(msg.data); xsThrow(xsException); }

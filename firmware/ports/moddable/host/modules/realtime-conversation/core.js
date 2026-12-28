@@ -162,11 +162,50 @@ export default class Conversation {
       this.#connectTimer = this.#after(60000, () =>
         this.#fail(new ConversationError('Session startup timed out', 'connect_timeout', 'connect')),
       )
-      this.#transport.start()
+      if (this.#platform.prepared) void this.#activatePrepared(this.#platform.prepared.activation)
+      else this.#transport.start()
     } catch (error) {
       this.#fail(error)
     }
     return promise
+  }
+
+  async #activatePrepared(activation) {
+    try {
+      const { answer, waitForSession } = activation ?? {}
+      if (
+        !this.#signaling ||
+        typeof answer !== 'string' ||
+        !answer.startsWith('v=0') ||
+        answer.length > 65536 ||
+        typeof waitForSession !== 'function'
+      )
+        throw new ConversationError('Invalid prepared activation', 'invalid_activation', 'signaling')
+      this.#signaled = true
+      this.#transport.acceptAnswer(answer)
+      const session = await waitForSession()
+      if (typeof session?.id !== 'string' || !/^[A-Za-z0-9_-]{1,200}$/.test(session.id))
+        throw new ConversationError('Missing session ID', 'invalid_session', 'signaling')
+      if (this.#finishing || this.#result) {
+        void this.#hangup(session.id, this.#key)
+        return
+      }
+      this.#sessionId = session.id
+      this.#markStarted()
+      if (this.#state === 'connected') this.#notify('onEvent', { type: 'session.started', session: { id: session.id } })
+    } catch (error) {
+      this.#fail(error)
+    }
+  }
+
+  #markStarted() {
+    this.#ready = true
+    this.#cancelTimer(this.#connectTimer)
+    if (this.#state === 'closing') this.#sendClose()
+    else {
+      this.#setState('connected')
+      this.#connection.resolve({ id: this.#sessionId })
+    }
   }
 
   stopTools() {
@@ -185,6 +224,8 @@ export default class Conversation {
     this.#setState('closing')
     if (!this.#signaled) {
       void this.#finish({ finalized: true, reason: 'not_started' })
+    } else if (this.#platform.prepared) {
+      void this.#finish({ finalized: false, reason: 'remote_finalization_pending', usage: this.#usage })
     } else {
       this.#after(timeoutMs, () => {
         const error = new ConversationError('No session.closed event received', 'close_timeout', 'close')
@@ -333,18 +374,18 @@ export default class Conversation {
       }
       if (!message || typeof message.type !== 'string')
         throw new ConversationError('Invalid event', 'invalid_event', 'events')
+      if (this.#platform.prepared && !this.#ready) {
+        if (message.type === 'session.closed' || message.type === 'error')
+          throw new ConversationError('Prepared session ended before admission', 'closed', 'connect')
+        return
+      }
       this.#tools?.receive(message)
       switch (message.type) {
         case 'session.started':
           if (message.session?.id !== this.#sessionId)
             throw new ConversationError('Session ID mismatch', 'session_mismatch', 'events')
-          this.#ready = true
-          this.#cancelTimer(this.#connectTimer)
-          if (this.#state === 'closing') this.#sendClose()
-          else {
-            this.#setState('connected')
-            this.#connection.resolve({ id: this.#sessionId })
-          }
+          if (this.#platform.prepared) return
+          this.#markStarted()
           break
         case 'session.input_transcript.delta':
         case 'session.output_transcript.delta':

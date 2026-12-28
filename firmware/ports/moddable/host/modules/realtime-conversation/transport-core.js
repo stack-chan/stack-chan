@@ -4,6 +4,7 @@
 export function createTransport({ Timer, Base, native: binding, ArrayBuffer: BufferClass }) {
   return class Transport extends Base {
     #audioLease
+    #deferredMedia = false
     #timer
     #callback
     #read
@@ -38,7 +39,24 @@ export function createTransport({ Timer, Base, native: binding, ArrayBuffer: Buf
       }
     }
     start(options) {
-      binding('xs_live_transport_start').call(this, options?.captureOnly === true, this.#audioLease)
+      this.#deferredMedia = options?.deferredMedia === true
+      binding('xs_live_transport_start').call(
+        this,
+        options?.captureOnly === true,
+        this.#audioLease,
+        options?.gemini === true,
+        this.#deferredMedia,
+      )
+    }
+    setReceiver(callback) {
+      if (this.#closing || this.#released) throw new Error('Transport is closed')
+      this.#callback = callback
+    }
+    setOutputIdle(idle) {
+      binding('xs_live_transport_output').call(this, idle, false)
+    }
+    interrupt() {
+      binding('xs_live_transport_output').call(this, true, true)
     }
     acceptAnswer(sdp) {
       binding('xs_live_transport_answer').call(this, sdp)
@@ -107,9 +125,9 @@ export function createTransport({ Timer, Base, native: binding, ArrayBuffer: Buf
           this.#callback = undefined
           break
         }
-        // This CoreS3 peer must initiate DTLS. Advertising actpass can leave both
-        // peers waiting and starve the JS transport poll during negotiation.
-        if (event.type === 'offer') event.sdp = event.sdp.replace(/^a=setup:actpass(\r?)$/gm, 'a=setup:active$1')
+        // Instant Connect negotiates the native role. Cold CoreS3 connections initiate DTLS.
+        if (event.type === 'offer' && !this.#deferredMedia)
+          event.sdp = event.sdp.replace(/^a=setup:actpass(\r?)$/gm, 'a=setup:active$1')
         this.#callback?.(event)
       }
     }

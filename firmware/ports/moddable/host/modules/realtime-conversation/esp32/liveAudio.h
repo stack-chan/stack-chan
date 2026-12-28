@@ -16,9 +16,13 @@ typedef struct {
 	unsigned audibleMs;
 } LiveAudioStats;
 
+int liveAudioPrepare(LiveAudio **audio, esp_webrtc_media_provider_t *provider);
+int liveAudioActivate(LiveAudio *audio);
 int liveAudioOpen(LiveAudio **audio, esp_webrtc_media_provider_t *provider);
 bool liveAudioStopCue(LiveAudio *audio);
 void liveAudioFence(LiveAudio *audio, bool discard);
+void liveAudioTurnEnded(LiveAudio *audio, bool ended);
+void liveAudioInterruptTurn(LiveAudio *audio);
 bool liveAudioCuePending(LiveAudio *audio);
 bool liveAudioQuiet(LiveAudio *audio);
 void liveAudioDetach(LiveAudio *audio);

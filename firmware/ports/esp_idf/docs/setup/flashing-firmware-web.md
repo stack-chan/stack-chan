@@ -44,6 +44,8 @@ Use this path **only when the device already runs the CoreS3 C++ host** with the
   python3 ports/esp_idf/tools/firmware.py update cores3-host.zip --port PORT
   ```
 
+  If `update` stops with `unexpected mod_a partition` (or another `unexpected <name> partition`, `invalid partition table`, `unexpected partition entry`, or `device and release partition layouts differ`), **do not erase flash** — check what firmware is installed on the device and confirm your recovery method before deciding whether to migrate.
+
 - **Restore the default MOD within C++** (keeps C++ NVS settings; no flash erase): Extract only `default-behavior.scmod` from `cores3-host.zip` (leaving `cores3-host.zip` intact) and install it with [`tools/mod.py`](../../tools/mod.py):
 
   ```sh
@@ -60,7 +62,7 @@ python3 ports/esp_idf/tools/firmware.py setup cores3-host.zip --port PORT
 ```
 
 - If `setup` stops with `MOD slots already provisioned; use update or mod.py install` or `existing voice dictionary differs`, **do not erase flash** — use step **2A** above (for an existing C++ host).
-- If `setup` stops with `device and release partition layouts differ` or `unknown data at 0x...`, **stop** and verify what firmware is on the device before deciding whether to migrate via step **2C**.
+- If `setup` stops with `unexpected mod_a partition` (or another `unexpected <name> partition`, `invalid partition table`, `unexpected partition entry`, `device and release partition layouts differ`, or `unknown data at 0x...`), **do not erase flash**. First check what firmware is currently installed on the device and confirm how to restore it, and proceed to step **2C** only when you intentionally migrate.
 
 ### 2C. Migrating from Moddable (JavaScript) or factory firmware (full flash erase)
 
@@ -73,21 +75,28 @@ Use this path **only** when replacing an incompatible firmware (Moddable / JavaS
 >
 > 1. Record any values you need to re-enter later (Wi-Fi credentials, servo offsets/calibration, API tokens, etc.).
 > 2. Confirm you have a way to restore your previous firmware if needed (see [Switching back to Moddable (JavaScript) or factory firmware](#switching-back-to-moddable-javascript-or-factory-firmware-full-flash-erase)).
-> 3. **If you do not have a clear recovery path, stop here and do not run `erase-flash`.**
+> 3. Confirm you are in `stack-chan-sdk/` (from step 1) and that `cores3-host.zip` already exists there.
+> 4. **If you do not have a clear recovery path or a ready `cores3-host.zip`, stop here and do not run `erase-flash`.**
 
-1. Erase flash:
+1. Verify that `cores3-host.zip` exists in `stack-chan-sdk/` before erasing flash:
+
+   ```sh
+   ls -l cores3-host.zip
+   ```
+
+2. Erase flash:
 
    ```sh
    python3 -m esptool --chip esp32s3 --port PORT erase-flash
    ```
 
-2. Run initial C++ setup:
+3. From the same `stack-chan-sdk/` directory, run initial C++ setup:
 
    ```sh
    python3 ports/esp_idf/tools/firmware.py setup cores3-host.zip --port PORT
    ```
 
-3. After setup, re-enter Wi-Fi and other settings on CoreS3 (see [Device settings and Web Preferences](./setting-preferences-web.md)).
+4. After setup, re-enter Wi-Fi and other settings on CoreS3 (see [Device settings and Web Preferences](./setting-preferences-web.md)).
 
 ### 3. Verify installation
 

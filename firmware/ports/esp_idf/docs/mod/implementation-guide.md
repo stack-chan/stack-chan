@@ -130,23 +130,75 @@ For multi-choice menus or color pickers, pass a `DrawerChoices<N>` to `ctx.ui.ad
 
 ### Recipe 2: Change Expression, Light LED, and Move the Neck Once
 
+`temporary_motion::setPose({yaw, pitch, roll, seconds})` returns immediately while the servos travel over `seconds`, and `temporary_motion::end()` disables servo torque right away. Do **not** call `end()` right after `setPose`; wait at least the move duration (`>= 500` ms for a `0.5f` s move, plus a short margin) with `ctx.lifecycle.schedule(...)` and release in `onTimer`, as well as on failure and in `onClose`:
+
 ```cpp
 #include "stackchan/mod.hpp"
 #include "stackchan/temporary_motion.hpp"
 
-Status greet(stackchan::StackchanContext& ctx) {
-    using namespace stackchan;
+namespace {
+using namespace stackchan;
+
+constexpr uint32_t kMotionReleaseDelayMs = 600; // >= 500 ms for 0.5 s travel + margin
+bool motionActive{};
+
+Status releaseMotion(StackchanContext& ctx) {
+    auto timer = ctx.lifecycle.cancelTimer();
+    if (!motionActive)
+        return timer;
+    motionActive = false;
+    auto ended = temporary_motion::end();
+    return ended.isErr() ? ended : timer;
+}
+
+Status greet(StackchanContext& ctx) {
+    if (motionActive)
+        return Status::ok({});
+
     ctx.face.setEmotion(Emotion::happy);
     ctx.lighting.lightOn("head", 0, 128, 255, 1000);
 
-    auto status = temporary_motion::begin();
-    if (status.isErr())
+    if (temporary_motion::begin().isErr())
         return ctx.ui.showBalloon("Motion unavailable");
+    motionActive = true;
+
+    // sc_pose uses radians: {yaw, pitch, roll, seconds}.
     auto moved = temporary_motion::setPose({0.3f, -0.1f, 0.0f, 0.5f});
-    temporary_motion::end();
-    return moved.isOk() ? Status::ok({}) : ctx.ui.showBalloon("Move failed");
+    if (moved.isErr()) {
+        releaseMotion(ctx);
+        return ctx.ui.showBalloon("Move failed");
+    }
+    if (ctx.lifecycle.schedule(kMotionReleaseDelayMs).isErr()) {
+        releaseMotion(ctx);
+        return ctx.ui.showBalloon("Timer failed");
+    }
+    return Status::ok({});
 }
+
+Status setup(StackchanContext& ctx) {
+    return ctx.ui.addDrawerButton({1, "my-mod:greet", "Greet", ""});
+}
+
+Status onAction(StackchanContext& ctx, uint16_t actionId) {
+    return actionId == 1 ? greet(ctx) : Status::ok({});
+}
+
+Status onTimer(StackchanContext& ctx) {
+    auto released = releaseMotion(ctx);
+    return released.isOk() ? Status::ok({}) : ctx.ui.showBalloon("Motion release failed");
+}
+
+Status onClose(StackchanContext& ctx) {
+    return releaseMotion(ctx);
+}
+
+constexpr Mod mod{nullptr, setup, nullptr, onClose, onAction, onTimer};
+} // namespace
+STACKCHAN_MOD(mod)
 ```
+
+> [!WARNING]
+> `sc_pose` takes angles in **radians**, not degrees (`+yaw` turns left, `+pitch` looks down; see [Coordinate System and Motion](./api.md#coordinate-system-and-motion)). Keep target angles small and within your body's mechanical range of motion (for example, test gently within about `±0.5 rad` yaw and small pitch angles, with `roll = 0.0f` on 2-axis bodies), watch for cable or case interference, and avoid driving the neck against physical hard stops.
 
 ### Recipe 3: Play a Synchronized Scene (C++20)
 

@@ -78,11 +78,11 @@ Status setup(StackchanContext& ctx) {
 
 ## リモート TTS プロバイダーを使う
 
-リモート TTS プロバイダーはいずれも `stackchan::voice::TTS` インターフェースを実装しており、`open()` → `write()` → `endInput()` → `output().read()` → `close()` の手順で PCM を読み出します。MOD 側で `ctx.audio.speaker.runtime` を取得し、`speaker.write()` で再生したあと `drainPlayback()` と `release()` を呼びます。
+リモート TTS プロバイダーはいずれも `stackchan::voice::TTS` インターフェースを実装しており、`open()` → `write()` → `endInput()` → `output().read()` → `close()` の手順で PCM を読み出します。Wasm3 の MOD は 1 イベントあたり 2,000,000 単位のガス上限があるため（[`mod_loader.cpp`](../../components/mod_loader/mod_loader.cpp)）、1 回のイベント内で発話全体の PCM を読み切らず、`Mod::onTimer`（`ctx.lifecycle.schedule(1)`）ごとに最大 960 サンプルずつ転送します。完了時・失敗時・`Mod::onClose` 時には必ず `Synthesis*` と `ctx.audio.speaker.runtime` を解放してください（会話全体のステートマシン実装は [`ai_conversation/ptt/mode.hpp`](../../../../packages/examples/ai_conversation/ptt/mode.hpp) を参照）。
 
 ### VOICEVOX エンジン（`VoicevoxTTS`）
 
-同一ネットワーク上で `voicevox_engine` を起動し（例: `http://192.168.1.10:50021`）、CoreS3 を Wi-Fi 接続した状態で 24 kHz モノラル WAV をストリーム再生します。
+同一ネットワーク上で `voicevox_engine` を起動し（例: `http://192.168.1.10:50021`）、CoreS3 を Wi-Fi 接続した状態で顔画面をタップすると、1 タイマーイベントあたり最大 960 サンプルずつ 24 kHz モノラル WAV を再生します。
 
 ```cpp
 #include "stackchan/mod.hpp"
@@ -94,44 +94,96 @@ using namespace stackchan::voice;
 
 voicevox::VoicevoxTTS tts("http://192.168.1.10:50021", 1); // 話者 ID = 1
 MonoPcm<960> pcm{24000, {}};
+Synthesis* synth{};
+bool audioAcquired{};
 
-Status speakWithVoicevox(StackchanContext& ctx, Text text) {
+Status finish(StackchanContext& ctx, bool drain) {
+    ctx.lifecycle.cancelTimer();
+    auto status = Status::ok({});
+    if (audioAcquired) {
+        auto& audio = ctx.audio.speaker.runtime;
+        if (drain) {
+            auto drained = audio.drainPlayback();
+            auto released = audio.release();
+            status = drained.isErr() ? drained : released;
+        } else {
+            status = audio.abortPlayback();
+        }
+        audioAcquired = false;
+    }
+    if (synth) {
+        synth->close();
+        synth = nullptr;
+    }
+    return status;
+}
+
+Status startVoicevox(StackchanContext& ctx, Text text) {
+    if (synth || audioAcquired)
+        return Status::ok({});
+    auto net = ctx.connectivity.network();
+    if (net.isErr() || net.value() != NetworkState::connected)
+        return Status::err(SC_UNAVAILABLE);
     auto opened = tts.open({"default", {24000, 1}, {}});
     if (opened.isErr())
         return Status::err(SC_IO);
-    auto* synth = opened.value();
-
-    auto result = Status::ok({});
-    if (synth->write(text).isErr() || synth->endInput().isErr())
-        result = Status::err(SC_IO);
-
-    auto& audio = ctx.audio.speaker.runtime;
-    if (result.isOk())
-        result = audio.acquire({250, 24000});
-    if (result.isOk()) {
-        while (true) {
-            auto n = synth->output().read(pcm.samples, 960);
-            if (n.isErr()) { result = Status::err(SC_IO); break; }
-            if (!n.value()) break;
-            result = ctx.audio.speaker.write(pcm, n.value());
-            if (result.isErr()) break;
-        }
-        auto drained = result.isOk() ? audio.drainPlayback() : Status::ok({});
-        auto released = audio.release();
-        if (result.isOk())
-            result = drained.isErr() ? drained : released;
+    synth = opened.value();
+    if (synth->write(text).isErr() || synth->endInput().isErr()) {
+        finish(ctx, false);
+        return Status::err(SC_IO);
     }
-    synth->close();
-    return result;
+    if (auto acquired = ctx.audio.speaker.runtime.acquire({250, 24000}); acquired.isErr()) {
+        finish(ctx, false);
+        return acquired;
+    }
+    audioAcquired = true;
+    if (auto scheduled = ctx.lifecycle.schedule(1); scheduled.isErr()) {
+        finish(ctx, false);
+        return scheduled;
+    }
+    return Status::ok({});
 }
+
+Status onTouch(StackchanContext& ctx) {
+    if (startVoicevox(ctx, "こんにちは").isErr())
+        return ctx.showBalloon("VOICEVOX に失敗しました");
+    return Status::ok({});
+}
+
+Status onTimer(StackchanContext& ctx) {
+    if (!synth)
+        return Status::ok({});
+    auto n = synth->output().read(pcm.samples, 960);
+    if (n.isErr()) {
+        finish(ctx, false);
+        return ctx.showBalloon("VOICEVOX 読込に失敗しました");
+    }
+    if (!n.value()) {
+        if (finish(ctx, true).isErr())
+            return ctx.showBalloon("音声解放に失敗しました");
+        return Status::ok({});
+    }
+    if (ctx.audio.speaker.write(pcm, n.value()).isErr() || ctx.lifecycle.schedule(1).isErr()) {
+        finish(ctx, false);
+        return ctx.showBalloon("再生に失敗しました");
+    }
+    return Status::ok({});
+}
+
+Status onClose(StackchanContext& ctx) {
+    return finish(ctx, false);
+}
+
+constexpr Mod mod{.onTouchEnded = onTouch, .onClose = onClose, .onTimer = onTimer};
 } // namespace
+STACKCHAN_MOD(mod)
 ```
 
 `Options::voice` に `"3"` のような数字文字列を渡すと既定の話者 ID を上書きできます。`VoicevoxTTS` は 24 kHz / 16 bit モノラル PCM WAV のみを受け付け、入力テキスト上限は 1,024 バイト、`/audio_query` の応答上限は 16 KiB です。
 
 ### OpenAI Speech（`OpenAISpeechTTS`）と Windows TTS（`WindowsTts`）
 
-同じ再生ループで他の同梱プロバイダーも利用できます。
+同じタイマー分割の再生パターンで他の同梱プロバイダーも利用できます。
 
 - **`OpenAISpeechTTS`**（[`openai_speech_tts.hpp`](../../../../sdk/providers/include/stackchan/openai_speech_tts.hpp)）: `OpenAISpeechTTS(apiKey, "tts-1", "https://api.openai.com/v1/audio/speech")` で生成します（`apiKey` は NVS の `ai.token` から読み込みます）。フォーマットは `{24000, 1}`、話者は `"alloy"` 等を指定します。1 要求の上限は 4,096 UTF-16 コード単位です。
 - **`WindowsTts`**（[`windows_tts.hpp`](../../../../sdk/providers/include/stackchan/windows_tts.hpp)）: `WindowsTts("http://<host>/tts")` で生成し、フォーマット `{16000, 1}`、話者 `"default"` または `"Microsoft Haruka Desktop"` で開きます。`text/plain; charset=utf-8`（最大 3,000 UTF-8 バイト）を送信し、16 kHz モノラル s16le PCM を受信します。

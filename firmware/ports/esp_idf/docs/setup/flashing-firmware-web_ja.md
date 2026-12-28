@@ -44,6 +44,8 @@ cd stack-chan-sdk
   python3 ports/esp_idf/tools/firmware.py update cores3-host.zip --port PORT
   ```
 
+  `unexpected mod_a partition`（その他の `unexpected <name> partition`、`invalid partition table`、`unexpected partition entry`、`device and release partition layouts differ` を含む）で停止した場合は**フラッシュを消去せず**、搭載中のファームウェアと復旧方法を確認してから移行の要否を判断してください。
+
 - **C++ 版内で初期 MOD に戻す**（C++ 版の NVS 設定を保持・フラッシュ消去不要）: `cores3-host.zip` 自体は残したまま `default-behavior.scmod` だけを取り出し、[`tools/mod.py`](../../tools/mod.py) で書き込みます。
 
   ```sh
@@ -60,7 +62,7 @@ python3 ports/esp_idf/tools/firmware.py setup cores3-host.zip --port PORT
 ```
 
 - `MOD slots already provisioned; use update or mod.py install` または `existing voice dictionary differs` で停止した場合は**フラッシュを消去せず**、既存 C++ ホスト向けの手順 **2A** を使ってください。
-- `device and release partition layouts differ` や `unknown data at 0x...` で停止した場合は**ここで停止**し、機体に入っているファームウェアを確認したうえで、移行する場合のみ **2C** へ進んでください。
+- `unexpected mod_a partition`（その他の `unexpected <name> partition`、`invalid partition table`、`unexpected partition entry`、`device and release partition layouts differ`、`unknown data at 0x...` を含む）で停止した場合は**フラッシュを消去せず**、まず搭載中のファームウェアと元の環境への復旧方法を確認してください。意図して移行する場合のみ **2C** へ進んでください。
 
 ### 2C. Moddable（JavaScript）版・工場出荷版からの移行（フラッシュ全消去が必要）
 
@@ -73,21 +75,28 @@ Moddable（JavaScript）版または M5Stack 工場出荷ファームウェア�
 >
 > 1. 再入力が必要な設定・校正値（Wi-Fi 情報、サーボのオフセット・校正値、API トークンなど）を控える。
 > 2. 元の環境へ戻す手順を確認しておく（[Moddable（JavaScript）版や工場出荷ファームウェアへ戻す場合](#moddablejavascript版や工場出荷ファームウェアへ戻す場合フラッシュ全消去が必要)）。
-> 3. **復旧の見通しがない場合や現在の設定を失えない場合は、ここで停止して `erase-flash` を実行しないでください。**
+> 3. 手順 1 で作成した `stack-chan-sdk/` に移動しており、`cores3-host.zip` が存在することを確認しておく。
+> 4. **復旧の見通しがない場合、現在の設定を失えない場合、または `cores3-host.zip` が手元に用意できていない場合は、ここで停止して `erase-flash` を実行しないでください。**
 
-1. フラッシュを消去します。
+1. `stack-chan-sdk/` で、消去前に `cores3-host.zip` が存在することを確認します。
+
+   ```sh
+   ls -l cores3-host.zip
+   ```
+
+2. フラッシュを消去します。
 
    ```sh
    python3 -m esptool --chip esp32s3 --port PORT erase-flash
    ```
 
-2. 初期設定を実行します。
+3. 同じ `stack-chan-sdk/` から初期設定を実行します。
 
    ```sh
    python3 ports/esp_idf/tools/firmware.py setup cores3-host.zip --port PORT
    ```
 
-3. 起動後、Wi-Fi などの設定を CoreS3 本体で再入力します（[本体設定と Web ブラウザーからの BLE 設定](./setting-preferences-web_ja.md)）。
+4. 起動後、Wi-Fi などの設定を CoreS3 本体で再入力します（[本体設定と Web ブラウザーからの BLE 設定](./setting-preferences-web_ja.md)）。
 
 ### 3. 書き込み結果の確認
 

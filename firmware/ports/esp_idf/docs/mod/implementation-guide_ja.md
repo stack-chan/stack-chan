@@ -130,23 +130,75 @@ STACKCHAN_MOD(mod)
 
 ### レシピ 2：表情変更・LED 点灯・単発の首移動
 
+`temporary_motion::setPose({yaw, pitch, roll, seconds})` は移動完了を待たずに即座に戻り、`temporary_motion::end()` は直ちにサーボトルクを切ります。`setPose` の直後に `end()` を呼ぶと移動途中で脱力してしまうため、移動時間以上（`0.5f` 秒の移動なら 500 ms 以上、余裕を見て 600 ms など）を `ctx.lifecycle.schedule(...)` で待ってから `onTimer` で解放し、失敗時や `onClose` でも確実に解放します。
+
 ```cpp
 #include "stackchan/mod.hpp"
 #include "stackchan/temporary_motion.hpp"
 
-Status greet(stackchan::StackchanContext& ctx) {
-    using namespace stackchan;
+namespace {
+using namespace stackchan;
+
+constexpr uint32_t kMotionReleaseDelayMs = 600; // 0.5 秒移動に対する 500 ms 以上の待機 + マージン
+bool motionActive{};
+
+Status releaseMotion(StackchanContext& ctx) {
+    auto timer = ctx.lifecycle.cancelTimer();
+    if (!motionActive)
+        return timer;
+    motionActive = false;
+    auto ended = temporary_motion::end();
+    return ended.isErr() ? ended : timer;
+}
+
+Status greet(StackchanContext& ctx) {
+    if (motionActive)
+        return Status::ok({});
+
     ctx.face.setEmotion(Emotion::happy);
     ctx.lighting.lightOn("head", 0, 128, 255, 1000);
 
-    auto status = temporary_motion::begin();
-    if (status.isErr())
+    if (temporary_motion::begin().isErr())
         return ctx.ui.showBalloon("Motion unavailable");
+    motionActive = true;
+
+    // sc_pose の角度はラジアン（{yaw, pitch, roll, seconds}）。
     auto moved = temporary_motion::setPose({0.3f, -0.1f, 0.0f, 0.5f});
-    temporary_motion::end();
-    return moved.isOk() ? Status::ok({}) : ctx.ui.showBalloon("Move failed");
+    if (moved.isErr()) {
+        releaseMotion(ctx);
+        return ctx.ui.showBalloon("Move failed");
+    }
+    if (ctx.lifecycle.schedule(kMotionReleaseDelayMs).isErr()) {
+        releaseMotion(ctx);
+        return ctx.ui.showBalloon("Timer failed");
+    }
+    return Status::ok({});
 }
+
+Status setup(StackchanContext& ctx) {
+    return ctx.ui.addDrawerButton({1, "my-mod:greet", "Greet", ""});
+}
+
+Status onAction(StackchanContext& ctx, uint16_t actionId) {
+    return actionId == 1 ? greet(ctx) : Status::ok({});
+}
+
+Status onTimer(StackchanContext& ctx) {
+    auto released = releaseMotion(ctx);
+    return released.isOk() ? Status::ok({}) : ctx.ui.showBalloon("Motion release failed");
+}
+
+Status onClose(StackchanContext& ctx) {
+    return releaseMotion(ctx);
+}
+
+constexpr Mod mod{nullptr, setup, nullptr, onClose, onAction, onTimer};
+} // namespace
+STACKCHAN_MOD(mod)
 ```
+
+> [!WARNING]
+> `sc_pose` の角度は度数法ではなく**ラジアン**です（`+yaw` が左向き、`+pitch` が下向き。詳細は [座標系とモーション](./api_ja.md#座標系とモーション)）。個体やサーボ構成により首の機械的可動域は異なるため、最初は小さい角度（例：yaw は ±0.5 rad 程度以内、pitch は可動範囲内の小さい角度、2 軸機体では `roll = 0.0f`）から確認し、USB ケーブルや筐体との干渉・突き当てを避けてください。
 
 ### レシピ 3：同期シーンの再生（C++20）
 

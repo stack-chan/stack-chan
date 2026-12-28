@@ -67,21 +67,24 @@ NVS（`stackchan_cfg` / `wifi`）に Wi-Fi 情報が保存されておらず、�
 
 #### 1. `cores3-host.zip` を用意する
 
-GitHub Actions の `stack-chan-cores3-cpp` から取得するか、`firmware/ports/esp_idf` でビルドしてパッケージを作成します。
+GitHub Actions の `stack-chan-cores3-cpp` から `cores3-host.zip` を取得するか、`firmware/ports/esp_idf` でビルドしてパッケージを作成します。
 
 ```sh
+cd firmware/ports/esp_idf
 python prepare.py
 idf.py build
 python tools/mod.py build ../../packages/default_behavior/mod.cpp -o build/default.scmod
 python tools/firmware.py package --default-mod build/default.scmod -o build/dist/cores3-host.zip
 ```
 
+ローカルで作成した ZIP は `firmware/ports/esp_idf/build/dist/cores3-host.zip` に出力されます。以降の `firmware.py` / `mod.py` コマンドは `firmware/` 直下からの実行を想定し、ローカル生成 ZIP のパス（`ports/esp_idf/build/dist/cores3-host.zip`）で記載しています。GitHub Actions から取得した `cores3-host.zip` を `firmware/`（または `mod-sdk.zip` の展開先）へ配置した場合は、`cores3-host.zip`（または実際のパス）に置き換えて実行してください。
+
 #### 2. 空の機体・消去済み機体の初期設定 (`setup`)
 
-`firmware/`（または `mod-sdk.zip` の展開先）から実行します。
+`firmware/` へ移動し（手順 1 の直後は `cd ../..`、`mod-sdk.zip` の展開先から実行する場合は `cores3-host.zip` を指定）、次を実行します。
 
 ```sh
-python3 ports/esp_idf/tools/firmware.py setup cores3-host.zip --port PORT
+python3 ports/esp_idf/tools/firmware.py setup ports/esp_idf/build/dist/cores3-host.zip --port PORT
 ```
 
 `setup` はブートローダー、パーティションテーブル、`stack-chan-host.bin`、`default-behavior.scmod`（`mod_a` へ世代 `1` として書き込み）、および `stackchan-ja.aqd`（`voice_dict`）を書き込み、検証後に再起動します。
@@ -89,31 +92,33 @@ python3 ports/esp_idf/tools/firmware.py setup cores3-host.zip --port PORT
 エラーで停止した場合は、メッセージ内容に応じて次のように対処してください。
 
 - **`MOD slots already provisioned; use update or mod.py install`**: すでに C++ ホストが導入済みの機体です。**フラッシュを消去しないでください。** ホスト更新は下の `firmware.py update`、MOD 入れ替えや初期 MOD 復帰は [C++ 版内で初期 MOD に戻す（フラッシュ消去不要）](#c-版内で初期-mod-に戻すフラッシュ消去不要) または `tools/mod.py install` を使います。
-- **`existing voice dictionary differs from the release; setup will preserve it`**: 既存データを保護するため停止しました。**安易に全消去しないでください。** 機体の状態を確認し、既存の C++ ホストを更新したい場合は `firmware.py update` を使います。
-- **`device and release partition layouts differ`** / **`unknown data at 0x...`**: Moddable（JavaScript）版や工場出荷版など別のファームウェア構成が入っています。移行の意図と復旧見通しがない場合はここで**停止**し、移行する場合は [Moddable（JavaScript）版・工場出荷版からの移行（フラッシュ全消去が必要）](#moddablejavascript版工場出荷版からの移行フラッシュ全消去が必要) を確認してください。
+- **`existing voice dictionary differs from the release; setup will preserve it`**: 既存データを保護するため停止しました。**フラッシュを消去しないでください。** 機体の状態を確認し、既存の C++ ホストを更新したい場合は `firmware.py update` を使います。
+- **`unexpected mod_a partition`**（その他の `unexpected <name> partition`、`invalid partition table`、`unexpected partition entry`、`device and release partition layouts differ`、`unknown data at 0x...` を含む）: Moddable（JavaScript）版や工場出荷版など別のファームウェア構成が入っている可能性があります。**フラッシュを消去せず**、まず搭載中のファームウェアと元の環境への復旧方法を確認してください。意図して移行する場合のみ [Moddable（JavaScript）版・工場出荷版からの移行（フラッシュ全消去が必要）](#moddablejavascript版工場出荷版からの移行フラッシュ全消去が必要) へ進んでください。
 - 成功時の出力: `Initial setup completed.`
 
 #### 3. 既存 C++ ホストの更新 (`update`)
 
-すでに同じパーティション構成の C++ ホストが入っている機体は `update` で更新します。
+すでに同じパーティション構成の C++ ホストが入っている機体は、`firmware/` から `update` で更新します（`firmware/` または `mod-sdk.zip` の展開先に置いた配布 ZIP を使う場合は `cores3-host.zip` を指定してください）。
 
 ```sh
-python3 ports/esp_idf/tools/firmware.py update cores3-host.zip --port PORT
+python3 ports/esp_idf/tools/firmware.py update ports/esp_idf/build/dist/cores3-host.zip --port PORT
 ```
 
-`update` は `factory` パーティションの `stack-chan-host.bin` だけを書き換え、**C++ ホストの** NVS 設定、`voice_dict`、MOD スロットを保持します。Moddable（JavaScript）版からの移行には使えず、パーティション構成が異なる場合は書き込まずに中止します。
+`update` は `factory` パーティションの `stack-chan-host.bin` だけを書き換え、**C++ ホストの** NVS 設定、`voice_dict`、MOD スロットを保持します。Moddable（JavaScript）版や工場出荷版からの移行には使えません。`unexpected mod_a partition`、`invalid partition table`、`device and release partition layouts differ` などのエラーで停止した場合は**フラッシュを消去せず**、搭載中のファームウェアと復旧方法を確認してから移行の要否を判断してください。
 
 - 成功時の出力: `Updated host application.`
 
 ### 方法 B: 開発時に `idf.py flash` で直接書き込む
 
-ホストのコードを繰り返し検証する場合は `firmware/ports/esp_idf` から直接書き込めます。
+> [!WARNING]
+> **全消去済み、または同じ C++ パーティション構成（[`partitions.csv`](../../partitions.csv)）であることを確認済みの開発機だけ**に使用してください。
+> [`tools/firmware.py`](../../tools/firmware.py) と異なり、`idf.py flash` は事前のパーティション互換性検査を行いません。[`CMakeLists.txt`](../../CMakeLists.txt) で `esptool_py_flash_to_partition` が設定されているため、ブートローダー、パーティションテーブル、`stack-chan-host.bin`、`voice_dict` (`stackchan-ja.aqd`) を検査なしでそのまま上書きします。Moddable（JavaScript）版や工場出荷版の機体、または構成が未確認の機体では `idf.py flash` を実行せず、[方法 A](#方法-a-toolsfirmwarepy-と-cores3-hostzip-を使う推奨) または [Moddable（JavaScript）版・工場出荷版からの移行（フラッシュ全消去が必要）](#moddablejavascript版工場出荷版からの移行フラッシュ全消去が必要) を使用してください。
+
+条件を確認した開発機では、`firmware/ports/esp_idf` から直接書き込めます。
 
 ```sh
 idf.py -p PORT flash
 ```
-
-[`CMakeLists.txt`](../../CMakeLists.txt) で `esptool_py_flash_to_partition` が設定されているため、ブートローダー、パーティションテーブル、`stack-chan-host.bin` に加えて `voice_dict` (`stackchan-ja.aqd`) も書き込まれます。
 
 > [!IMPORTANT]
 > `idf.py flash` は `mod_a` / `mod_b` へ MOD を書き込みません。全消去直後の機体では `USB recovery: install a MOD` と表示されるため、続けて `tools/mod.py install` で `default_behavior` などの `.scmod` を導入してください。
@@ -198,10 +203,10 @@ idf.py -p PORT monitor
 
 この手順は**すでに CoreS3 C++ ホストが動作している機体のみ**が対象です。フラッシュを消去せず、C++ 版の Wi-Fi や NVS 設定を維持したまま初期 MOD (`default_behavior`) に戻せます（Moddable / JavaScript 版から設定を引き継ぐ手段ではありません）。
 
-- **`cores3-host.zip` から戻す場合（ソースビルド不要）**: `cores3-host.zip` 自体は残したまま `default-behavior.scmod` だけを取り出し、[`tools/mod.py`](../../tools/mod.py) で書き込みます。
+- **`cores3-host.zip` から戻す場合（ソースビルド不要）**: `firmware/` から、ZIP 自体は残したまま `default-behavior.scmod` だけを取り出し、[`tools/mod.py`](../../tools/mod.py) で書き込みます（`firmware/` または `mod-sdk.zip` の展開先に配置した配布 ZIP を使う場合は `ports/esp_idf/build/dist/cores3-host.zip` を `cores3-host.zip` に置き換えてください）。
 
   ```sh
-  unzip -j cores3-host.zip default-behavior.scmod
+  unzip -j ports/esp_idf/build/dist/cores3-host.zip default-behavior.scmod
   python3 ports/esp_idf/tools/mod.py install default-behavior.scmod --port PORT
   ```
 
@@ -218,13 +223,28 @@ Moddable（JavaScript）版や M5Stack 工場出荷ファームウェアが入�
 >
 > 1. 再入力が必要な設定・校正値（Wi-Fi 情報、サーボのオフセット・校正値、API トークンなど）を控える。
 > 2. 元の環境へ戻す手順を確認しておく（[Moddable（JavaScript）版や工場出荷ファームウェアへ戻す場合](./flashing-firmware-web_ja.md#moddablejavascript版や工場出荷ファームウェアへ戻す場合フラッシュ全消去が必要)）。
-> 3. **復旧の見通しがない場合や現在の設定を失えない場合は、ここで停止して `erase-flash` を実行しないでください。**
+> 3. 書き込む `cores3-host.zip` が作業ディレクトリから参照できるパスに存在することを確認しておく（`firmware/` 直下からローカル生成 ZIP を使う場合は `ports/esp_idf/build/dist/cores3-host.zip`、カレントディレクトリに配布 ZIP を置いた場合は `cores3-host.zip`）。
+> 4. **復旧の見通しがない場合、現在の設定を失えない場合、または `cores3-host.zip` が手元に用意できていない場合は、ここで停止して `erase-flash` を実行しないでください。**
 
-```sh
-python3 -m esptool --chip esp32s3 --port PORT erase-flash
-```
+1. `firmware/`（または `mod-sdk.zip` の展開先）で、消去前に書き込む ZIP が存在することを確認します（配布 ZIP をカレントディレクトリに置いた場合は `cores3-host.zip` を指定）。
 
-消去後は `python3 ports/esp_idf/tools/firmware.py setup cores3-host.zip --port PORT` で初期設定を行い、Wi-Fi などの設定を本体側で再入力してください（[本体設定と Web ブラウザーからの BLE 設定](./setting-preferences-web_ja.md)）。
+   ```sh
+   ls -l ports/esp_idf/build/dist/cores3-host.zip
+   ```
+
+2. フラッシュを消去します。
+
+   ```sh
+   python3 -m esptool --chip esp32s3 --port PORT erase-flash
+   ```
+
+3. 同じ作業ディレクトリから、確認した ZIP パスで初期設定を実行します。
+
+   ```sh
+   python3 ports/esp_idf/tools/firmware.py setup ports/esp_idf/build/dist/cores3-host.zip --port PORT
+   ```
+
+4. 起動後、Wi-Fi などの設定を本体側で再入力してください（[本体設定と Web ブラウザーからの BLE 設定](./setting-preferences-web_ja.md)）。
 
 ## 次のステップ
 

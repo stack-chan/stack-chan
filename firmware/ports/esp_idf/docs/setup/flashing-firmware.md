@@ -70,18 +70,21 @@ Replace `PORT` with your CoreS3 serial device (for example `/dev/ttyACM0` on Lin
 Either download `cores3-host.zip` from the `stack-chan-cores3-cpp` GitHub Actions artifact, or build and package it locally from `firmware/ports/esp_idf`:
 
 ```sh
+cd firmware/ports/esp_idf
 python prepare.py
 idf.py build
 python tools/mod.py build ../../packages/default_behavior/mod.cpp -o build/default.scmod
 python tools/firmware.py package --default-mod build/default.scmod -o build/dist/cores3-host.zip
 ```
 
+Local packaging writes the archive to `firmware/ports/esp_idf/build/dist/cores3-host.zip`. The `firmware.py` and `mod.py` commands below assume `firmware/` as the working directory and use the locally packaged path `ports/esp_idf/build/dist/cores3-host.zip`. If you downloaded `cores3-host.zip` into `firmware/` (or into the extracted `mod-sdk.zip` directory), substitute `cores3-host.zip` (or its actual path).
+
 #### 2. Initial setup on a blank or erased CoreS3 (`setup`)
 
-Run from `firmware/` (or the extracted `mod-sdk.zip` directory):
+Move to `firmware/` (`cd ../..` after step 1; or run from the extracted `mod-sdk.zip` directory with `cores3-host.zip`) and run:
 
 ```sh
-python3 ports/esp_idf/tools/firmware.py setup cores3-host.zip --port PORT
+python3 ports/esp_idf/tools/firmware.py setup ports/esp_idf/build/dist/cores3-host.zip --port PORT
 ```
 
 `setup` writes the bootloader, partition table, `stack-chan-host.bin`, `default-behavior.scmod` into `mod_a` (generation `1`), and `stackchan-ja.aqd` into `voice_dict`, then verifies the written bytes and resets the device.
@@ -89,31 +92,33 @@ python3 ports/esp_idf/tools/firmware.py setup cores3-host.zip --port PORT
 If `setup` refuses to write, check the exact error message before taking action:
 
 - **`MOD slots already provisioned; use update or mod.py install`**: The device already runs the C++ host. **Do not erase flash.** Use `firmware.py update` below to update the host, or see [Restoring the default MOD within C++ (no flash erase)](#restoring-the-default-mod-within-c-no-flash-erase) / `tools/mod.py install` to replace the MOD while keeping C++ settings.
-- **`existing voice dictionary differs from the release; setup will preserve it`**: `setup` stopped to protect existing data. **Do not erase flash blindly.** Check what is on the device; to update an existing C++ host without overwriting `voice_dict` or settings, use `firmware.py update`.
-- **`device and release partition layouts differ`** or **`unknown data at 0x...`**: Another firmware or partition layout (such as Moddable / JavaScript or M5Stack factory firmware) is on the device. **Stop** unless you intend to migrate and have a recovery plan; see [Migrating from Moddable (JavaScript) or factory firmware (full flash erase)](#migrating-from-moddable-javascript-or-factory-firmware-full-flash-erase).
+- **`existing voice dictionary differs from the release; setup will preserve it`**: `setup` stopped to protect existing data. **Do not erase flash.** Check what is on the device; to update an existing C++ host without overwriting `voice_dict` or settings, use `firmware.py update`.
+- **`unexpected mod_a partition`** (or another `unexpected <name> partition`, `invalid partition table`, `unexpected partition entry`, `device and release partition layouts differ`, or `unknown data at 0x...`): Another firmware or partition layout (such as Moddable / JavaScript or M5Stack factory firmware) may be on the device. **Do not erase flash.** Check which firmware is currently installed and confirm how you will recover or restore it first; proceed to [Migrating from Moddable (JavaScript) or factory firmware (full flash erase)](#migrating-from-moddable-javascript-or-factory-firmware-full-flash-erase) only when you intentionally migrate.
 - Expected output on success: `Initial setup completed.`
 
 #### 3. Updating an existing C++ host (`update`)
 
-When the device already has the matching C++ partition layout:
+When the device already has the matching C++ partition layout, run from `firmware/` (pass `cores3-host.zip` if using a downloaded archive in `firmware/` or the extracted `mod-sdk.zip` directory):
 
 ```sh
-python3 ports/esp_idf/tools/firmware.py update cores3-host.zip --port PORT
+python3 ports/esp_idf/tools/firmware.py update ports/esp_idf/build/dist/cores3-host.zip --port PORT
 ```
 
-`update` writes only `stack-chan-host.bin` to the `factory` partition, preserving existing **C++ host** NVS preferences, `voice_dict`, and both MOD slots. It cannot migrate a Moddable (JavaScript) device; if the partition layout differs, `update` aborts without writing.
+`update` writes only `stack-chan-host.bin` to the `factory` partition, preserving existing **C++ host** NVS preferences, `voice_dict`, and both MOD slots. It cannot migrate a Moddable (JavaScript) or factory device; if `update` stops with `unexpected mod_a partition`, `invalid partition table`, `device and release partition layouts differ`, or similar errors, **do not erase flash** — verify what firmware is installed and confirm your recovery method before deciding whether to migrate.
 
 - Expected output on success: `Updated host application.`
 
 ### Method B: Direct development flash with `idf.py`
 
-During host development, you can flash directly from `firmware/ports/esp_idf`:
+> [!WARNING]
+> **Use only on a development board that is already erased or confirmed to use the same C++ partition layout ([`partitions.csv`](../../partitions.csv)).**
+> Unlike [`tools/firmware.py`](../../tools/firmware.py), `idf.py flash` performs **no partition compatibility check** before writing. Because [`CMakeLists.txt`](../../CMakeLists.txt) registers `stackchan-ja.aqd` via `esptool_py_flash_to_partition`, `idf.py flash` immediately overwrites the bootloader, partition table, `stack-chan-host.bin`, and `voice_dict`. If the device runs Moddable (JavaScript) or factory firmware—or if its current layout is unconfirmed—do **not** run `idf.py flash`; use [Method A](#method-a-release-bundle-with-toolsfirmwarepy-recommended) or follow [Migrating from Moddable (JavaScript) or factory firmware (full flash erase)](#migrating-from-moddable-javascript-or-factory-firmware-full-flash-erase) instead.
+
+On a verified development board, flash directly from `firmware/ports/esp_idf`:
 
 ```sh
 idf.py -p PORT flash
 ```
-
-`CMakeLists.txt` registers `stackchan-ja.aqd` via `esptool_py_flash_to_partition`, so `idf.py flash` writes the bootloader, partition table, `stack-chan-host.bin`, and `voice_dict`.
 
 > [!IMPORTANT]
 > `idf.py flash` does **not** install a MOD into `mod_a` or `mod_b`. On a freshly erased board, the host enters USB recovery mode (`USB recovery: install a MOD`) until you install a `.scmod` package (such as `default_behavior`) with `tools/mod.py install`.
@@ -198,10 +203,10 @@ Press `Ctrl+]` to exit the monitor.
 
 This procedure applies **only to a device already running the CoreS3 C++ host**. It keeps C++ Wi-Fi and other NVS settings and does **not** erase flash (it cannot be used to migrate settings from the Moddable / JavaScript port).
 
-- **From `cores3-host.zip` (no source build required)**: Extract only `default-behavior.scmod` (leaving `cores3-host.zip` intact) and install it with [`tools/mod.py`](../../tools/mod.py):
+- **From `cores3-host.zip` (no source build required)**: From `firmware/`, extract only `default-behavior.scmod` (leaving the ZIP intact) and install it with [`tools/mod.py`](../../tools/mod.py). If you downloaded `cores3-host.zip` into `firmware/` (or the extracted `mod-sdk.zip` directory), substitute `cores3-host.zip` for `ports/esp_idf/build/dist/cores3-host.zip`:
 
   ```sh
-  unzip -j cores3-host.zip default-behavior.scmod
+  unzip -j ports/esp_idf/build/dist/cores3-host.zip default-behavior.scmod
   python3 ports/esp_idf/tools/mod.py install default-behavior.scmod --port PORT
   ```
 
@@ -218,13 +223,28 @@ Use full flash erase **only** when migrating a CoreS3 from an incompatible firmw
 >
 > 1. Record any values you need to re-enter later (Wi-Fi credentials, servo offsets/calibration, API tokens, etc.).
 > 2. Confirm you have a way to restore your previous firmware if needed (see [Switching back to Moddable (JavaScript) or factory firmware](./flashing-firmware-web.md#switching-back-to-moddable-javascript-or-factory-firmware-full-flash-erase)).
-> 3. **If you do not have a clear recovery path, stop here and do not run `erase-flash`.**
+> 3. Confirm that `cores3-host.zip` already exists at the exact path you will flash from your current working directory (`firmware/` with `ports/esp_idf/build/dist/cores3-host.zip` for a local build, or `cores3-host.zip` if placed in `firmware/` / the extracted `mod-sdk.zip` directory).
+> 4. **If you do not have a clear recovery path or a ready `cores3-host.zip`, stop here and do not run `erase-flash`.**
 
-```sh
-python3 -m esptool --chip esp32s3 --port PORT erase-flash
-```
+1. From `firmware/` (or the extracted `mod-sdk.zip` directory), verify that the release ZIP exists before erasing flash (substitute `cores3-host.zip` if using a downloaded archive in the current directory):
 
-After erasing, run `python3 ports/esp_idf/tools/firmware.py setup cores3-host.zip --port PORT`, then re-enter Wi-Fi and other settings on the device (see [Device settings and Web Preferences](./setting-preferences-web.md)).
+   ```sh
+   ls -l ports/esp_idf/build/dist/cores3-host.zip
+   ```
+
+2. Erase the flash:
+
+   ```sh
+   python3 -m esptool --chip esp32s3 --port PORT erase-flash
+   ```
+
+3. From the same working directory, run initial setup with the verified ZIP path:
+
+   ```sh
+   python3 ports/esp_idf/tools/firmware.py setup ports/esp_idf/build/dist/cores3-host.zip --port PORT
+   ```
+
+4. Re-enter Wi-Fi and other settings on the device (see [Device settings and Web Preferences](./setting-preferences-web.md)).
 
 ## Next steps
 

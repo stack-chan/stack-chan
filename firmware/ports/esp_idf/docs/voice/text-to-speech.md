@@ -78,11 +78,11 @@ See [Offline stackchan-voice TTS](./stackchan-voice.md) for speed/voice options,
 
 ## Remote TTS Providers
 
-Remote providers implement the `stackchan::voice::TTS` contract (`open()` → `write()` → `endInput()` → `output().read()` → `close()`). Your MOD acquires `ctx.audio.speaker.runtime`, writes PCM chunks to `ctx.audio.speaker`, drains playback, and releases the runtime.
+Remote providers implement the `stackchan::voice::TTS` contract (`open()` → `write()` → `endInput()` → `output().read()` → `close()`). Because each Wasm3 MOD event has a 2,000,000-unit gas budget ([`mod_loader.cpp`](../../components/mod_loader/mod_loader.cpp)), do **not** read an entire utterance in a single event loop. Instead, transfer at most 960 PCM samples per `Mod::onTimer` tick (`ctx.lifecycle.schedule(1)`), and release both the `Synthesis*` session and `ctx.audio.speaker.runtime` on completion, error, and `Mod::onClose` (see [`ai_conversation/ptt/mode.hpp`](../../../../packages/examples/ai_conversation/ptt/mode.hpp) for a full conversation state machine).
 
 ### VOICEVOX Engine (`VoicevoxTTS`)
 
-Start `voicevox_engine` on your local network (for example at `http://192.168.1.10:50021`), ensure CoreS3 is connected to Wi-Fi, and stream 24 kHz mono WAV output:
+Start `voicevox_engine` on your local network (for example at `http://192.168.1.10:50021`), ensure CoreS3 is connected to Wi-Fi, and tap the face to stream 24 kHz mono WAV output across timer ticks (at most 960 samples per event):
 
 ```cpp
 #include "stackchan/mod.hpp"
@@ -94,44 +94,96 @@ using namespace stackchan::voice;
 
 voicevox::VoicevoxTTS tts("http://192.168.1.10:50021", 1); // speaker ID = 1
 MonoPcm<960> pcm{24000, {}};
+Synthesis* synth{};
+bool audioAcquired{};
 
-Status speakWithVoicevox(StackchanContext& ctx, Text text) {
+Status finish(StackchanContext& ctx, bool drain) {
+    ctx.lifecycle.cancelTimer();
+    auto status = Status::ok({});
+    if (audioAcquired) {
+        auto& audio = ctx.audio.speaker.runtime;
+        if (drain) {
+            auto drained = audio.drainPlayback();
+            auto released = audio.release();
+            status = drained.isErr() ? drained : released;
+        } else {
+            status = audio.abortPlayback();
+        }
+        audioAcquired = false;
+    }
+    if (synth) {
+        synth->close();
+        synth = nullptr;
+    }
+    return status;
+}
+
+Status startVoicevox(StackchanContext& ctx, Text text) {
+    if (synth || audioAcquired)
+        return Status::ok({});
+    auto net = ctx.connectivity.network();
+    if (net.isErr() || net.value() != NetworkState::connected)
+        return Status::err(SC_UNAVAILABLE);
     auto opened = tts.open({"default", {24000, 1}, {}});
     if (opened.isErr())
         return Status::err(SC_IO);
-    auto* synth = opened.value();
-
-    auto result = Status::ok({});
-    if (synth->write(text).isErr() || synth->endInput().isErr())
-        result = Status::err(SC_IO);
-
-    auto& audio = ctx.audio.speaker.runtime;
-    if (result.isOk())
-        result = audio.acquire({250, 24000});
-    if (result.isOk()) {
-        while (true) {
-            auto n = synth->output().read(pcm.samples, 960);
-            if (n.isErr()) { result = Status::err(SC_IO); break; }
-            if (!n.value()) break;
-            result = ctx.audio.speaker.write(pcm, n.value());
-            if (result.isErr()) break;
-        }
-        auto drained = result.isOk() ? audio.drainPlayback() : Status::ok({});
-        auto released = audio.release();
-        if (result.isOk())
-            result = drained.isErr() ? drained : released;
+    synth = opened.value();
+    if (synth->write(text).isErr() || synth->endInput().isErr()) {
+        finish(ctx, false);
+        return Status::err(SC_IO);
     }
-    synth->close();
-    return result;
+    if (auto acquired = ctx.audio.speaker.runtime.acquire({250, 24000}); acquired.isErr()) {
+        finish(ctx, false);
+        return acquired;
+    }
+    audioAcquired = true;
+    if (auto scheduled = ctx.lifecycle.schedule(1); scheduled.isErr()) {
+        finish(ctx, false);
+        return scheduled;
+    }
+    return Status::ok({});
 }
+
+Status onTouch(StackchanContext& ctx) {
+    if (startVoicevox(ctx, "こんにちは").isErr())
+        return ctx.showBalloon("VOICEVOX failed");
+    return Status::ok({});
+}
+
+Status onTimer(StackchanContext& ctx) {
+    if (!synth)
+        return Status::ok({});
+    auto n = synth->output().read(pcm.samples, 960);
+    if (n.isErr()) {
+        finish(ctx, false);
+        return ctx.showBalloon("VOICEVOX read failed");
+    }
+    if (!n.value()) {
+        if (finish(ctx, true).isErr())
+            return ctx.showBalloon("Audio release failed");
+        return Status::ok({});
+    }
+    if (ctx.audio.speaker.write(pcm, n.value()).isErr() || ctx.lifecycle.schedule(1).isErr()) {
+        finish(ctx, false);
+        return ctx.showBalloon("Playback failed");
+    }
+    return Status::ok({});
+}
+
+Status onClose(StackchanContext& ctx) {
+    return finish(ctx, false);
+}
+
+constexpr Mod mod{.onTouchEnded = onTouch, .onClose = onClose, .onTimer = onTimer};
 } // namespace
+STACKCHAN_MOD(mod)
 ```
 
 Pass a decimal string such as `"3"` in `Options::voice` to override the default speaker ID. `VoicevoxTTS` requires the server to return 24 kHz 16-bit mono PCM WAV and limits input text to 1,024 bytes and `/audio_query` JSON to 16 KiB.
 
 ### OpenAI Speech (`OpenAISpeechTTS`) and Windows TTS (`WindowsTts`)
 
-The same playback loop works with the other bundled remote providers:
+The same timer-driven chunked playback pattern works with the other bundled remote providers:
 
 - **`OpenAISpeechTTS`** ([`openai_speech_tts.hpp`](../../../../sdk/providers/include/stackchan/openai_speech_tts.hpp)): Construct with `OpenAISpeechTTS(apiKey, "tts-1", "https://api.openai.com/v1/audio/speech")` (load `apiKey` from NVS `ai.token`). Open with `{24000, 1}` and a voice name such as `"alloy"`. Supports up to 4,096 UTF-16 code units per request.
 - **`WindowsTts`** ([`windows_tts.hpp`](../../../../sdk/providers/include/stackchan/windows_tts.hpp)): Construct with `WindowsTts("http://<host>/tts")`. Open with `{16000, 1}` and `"default"` or `"Microsoft Haruka Desktop"`. Sends `text/plain; charset=utf-8` (max 3,000 UTF-8 bytes) and reads raw 16 kHz mono s16le PCM.

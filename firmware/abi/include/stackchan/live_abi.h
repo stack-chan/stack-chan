@@ -15,6 +15,7 @@ enum {
     SC_LIVE_CONFIGURED = 457,
     SC_LIVE_OPEN_ROUTED = 458,
     SC_LIVE_DELEGATE = 459,
+    SC_LIVE_OPEN_BROKER = 477,
     SC_LIVE_IDLE = 0,
     SC_LIVE_CONNECTING,
     SC_LIVE_CONNECTED,
@@ -40,6 +41,11 @@ struct sc_live_subscription {
 struct sc_live_subscribed_options {
     struct sc_live_options session;
     struct sc_live_subscription subscription;
+};
+struct sc_live_broker_options {
+    struct sc_live_subscription subscription;
+    char endpoint[256], token[257], app_session_id[37];
+    uint32_t dock;
 };
 struct sc_live_route_options {
     struct sc_live_options session;

@@ -5,7 +5,8 @@ int Conversation::open(std::string endpoint, std::string bearer, std::string ses
                        const esp_peer_ops_t* driver) {
     if (running_ || !signaling_.id().empty())
         return ESP_PEER_ERR_WRONG_STATE;
-    if (!bearer.empty() && endpoint != "https://api.openai.com/v1/live/sessions")
+    if (!bearer.empty() && endpoint != "https://api.openai.com/v1/live/sessions" &&
+        endpoint != hubUrl && endpoint != dockUrl)
         return ESP_PEER_ERR_INVALID_ARG;
     endpoint_ = std::move(endpoint);
     bearer_ = std::move(bearer);

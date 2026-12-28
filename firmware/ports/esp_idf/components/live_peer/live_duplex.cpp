@@ -38,7 +38,7 @@ struct Duplex::Device {
     Samples* buffers{};
     std::atomic<bool> stopping{}, muted{}, failed{}, capturing{};
     std::atomic<unsigned> reference{};
-    unsigned gain{}, requested{};
+    unsigned gain{}, requested{}, playbackWaits{};
     bool leased{};
     unsigned setupStage{};
     bool reserve(unsigned volume, unsigned budgetMs, unsigned budgetBytes) {
@@ -229,6 +229,8 @@ bool Duplex::start() {
 }
 void Duplex::close() {
     if (device_) {
+        if (device_->playbackWaits)
+            ESP_LOGI("live-session", "playback waits=%u", device_->playbackWaits);
         device_->~Device();
         heap_caps_free(device_);
         device_ = nullptr;
@@ -250,12 +252,14 @@ bool Duplex::read(int16_t (&pcm)[960]) {
         std::fill_n(pcm, 960, 0);
     return read == sizeof(pcm);
 }
-bool Duplex::write(const int16_t* mono, size_t samples) {
-    if (!device_ || !device_->output || !mono || samples > 1920)
-        return false;
-    auto bytes = samples * sizeof(int16_t);
-    return xStreamBufferSpacesAvailable(device_->output) >= bytes &&
-           xStreamBufferSend(device_->output, mono, bytes, 0) == bytes;
+size_t Duplex::writeSome(const int16_t* mono, size_t samples) {
+    const size_t bytes = samples * sizeof(*mono);
+    if (xStreamBufferSpacesAvailable(device_->output) < bytes)
+        ++device_->playbackWaits;
+    return xStreamBufferSend(device_->output, mono, bytes, pdMS_TO_TICKS(10)) / sizeof(*mono);
+}
+bool Duplex::playbackEmpty() const {
+    return xStreamBufferIsEmpty(device_->output);
 }
 unsigned Duplex::referenceLevel() const {
     return device_ ? device_->reference.load() : 0;

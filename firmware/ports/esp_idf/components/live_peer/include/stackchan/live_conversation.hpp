@@ -8,6 +8,7 @@ class Conversation final : private Events {
     ~Conversation() { close(); }
     int open(std::string endpoint, std::string bearer, std::string sessionJson,
              const esp_peer_ops_t* driver = esp_peer_get_default_impl());
+    bool channelReady() const { return peer_.channelReady(); }
     int poll();
     int sendEvent(std::string_view json) { return peer_.sendEvent(json); }
     int sendOpus(uint32_t pts, const uint8_t* data, int length) { return peer_.sendOpus(pts, data, length); }

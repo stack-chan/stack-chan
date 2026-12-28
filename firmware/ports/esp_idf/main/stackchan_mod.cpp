@@ -817,6 +817,7 @@ void renderTask(void* data) {
             constexpr auto caps = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
             ESP_LOGI("ui-heap", "free=%u largest=%u", unsigned(heap_caps_get_free_size(caps)),
                      unsigned(heap_caps_get_largest_free_block(caps)));
+            ESP_LOGI("ui-frame", "avatar=%d balloonLines=%u", int(useAvatar), balloonFrame.lineCount);
             ESP_LOGI("ui-proof", "crc=%08x emotion=%u eyeL=%.9g eyeR=%.9g mouth=%.9g breath=%d hand=%s handMs=%u prop=%s propMs=%u effect=%s effectMs=%u bar=%d design=%u lx=%.9g ly=%.9g rx=%.9g ry=%.9g",
                      unsigned(proofCrc), unsigned(frame.emotion), frame.leftEye * eyelid, frame.rightEye * eyelid,
                      mouth, int(motion.breathOffset), frame.hand.key().empty() ? "-" : frame.hand.name.data(),

@@ -17,7 +17,8 @@ class Duplex {
     void beginCapture();
     void mute(bool value);
     bool read(int16_t (&pcm)[960]);
-    bool write(const int16_t* mono, size_t samples);
+    size_t writeSome(const int16_t* mono, size_t samples);
+    bool playbackEmpty() const;
     unsigned referenceLevel() const;
     bool healthy() const;
 

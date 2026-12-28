@@ -8,6 +8,8 @@ class Conversation final : private Events {
     ~Conversation() { close(); }
     int open(std::string endpoint, std::string bearer, std::string sessionJson,
              const esp_peer_ops_t* driver = esp_peer_get_default_impl());
+    int openPeer();
+    int acceptAnswer(std::string_view sdp) { return peer_.acceptAnswer(sdp); }
     bool channelReady() const { return peer_.channelReady(); }
     int poll();
     int sendEvent(std::string_view json) { return peer_.sendEvent(json); }
@@ -23,7 +25,7 @@ class Conversation final : private Events {
     Signaling signaling_;
     Events& events_;
     std::string endpoint_, bearer_, sessionJson_, pendingOffer_;
-    bool running_{};
+    bool running_{}, external_{};
     SignalStatus result_{SignalStatus::ok};
     int offer(std::string_view sdp) override;
     int opus(uint32_t pts, const uint8_t* data, int length) override {

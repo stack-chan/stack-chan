@@ -130,7 +130,7 @@ STACKCHAN_MOD(mod)
 
 ### レシピ 2：表情変更・LED 点灯・単発の首移動
 
-`temporary_motion::setPose({yaw, pitch, roll, seconds})` は移動完了を待たずに即座に戻り、`temporary_motion::end()` は直ちにサーボトルクを切ります。`setPose` の直後に `end()` を呼ぶと移動途中で脱力してしまうため、移動時間以上（`0.5f` 秒の移動なら 500 ms 以上、余裕を見て 600 ms など）を `ctx.lifecycle.schedule(...)` で待ってから `onTimer` で解放し、失敗時や `onClose` でも確実に解放します。
+`temporary_motion::setPose({yaw, pitch, roll, seconds})` は移動完了を待たずに即座に戻り、`temporary_motion::end()` は明示的にトルク保持（`setTorque(true)`）している場合を除いて直ちにサーボトルクを切ります。`setPose` の直後に `end()` を呼ぶと移動途中で脱力してしまうため、移動時間以上（`0.5f` 秒の移動なら 500 ms 以上、余裕を見て 600 ms など）を `ctx.lifecycle.schedule(...)` で待ってから `onTimer` で解放し、失敗時や `onClose` でも解放します。また、`end()` や `releaseMotion()` のエラーは握り潰さず、`end()` が成功した場合のみ `motionActive` を `false` にし、解放失敗時はエラーをそのまま返してホスト側のクリーンアップへ委ねます。
 
 ```cpp
 #include "stackchan/mod.hpp"
@@ -146,9 +146,11 @@ Status releaseMotion(StackchanContext& ctx) {
     auto timer = ctx.lifecycle.cancelTimer();
     if (!motionActive)
         return timer;
-    motionActive = false;
     auto ended = temporary_motion::end();
-    return ended.isErr() ? ended : timer;
+    if (ended.isErr())
+        return ended;
+    motionActive = false;
+    return timer;
 }
 
 Status greet(StackchanContext& ctx) {
@@ -165,11 +167,15 @@ Status greet(StackchanContext& ctx) {
     // sc_pose の角度はラジアン（{yaw, pitch, roll, seconds}）。
     auto moved = temporary_motion::setPose({0.3f, -0.1f, 0.0f, 0.5f});
     if (moved.isErr()) {
-        releaseMotion(ctx);
+        auto released = releaseMotion(ctx);
+        if (released.isErr())
+            return released;
         return ctx.ui.showBalloon("Move failed");
     }
     if (ctx.lifecycle.schedule(kMotionReleaseDelayMs).isErr()) {
-        releaseMotion(ctx);
+        auto released = releaseMotion(ctx);
+        if (released.isErr())
+            return released;
         return ctx.ui.showBalloon("Timer failed");
     }
     return Status::ok({});
@@ -184,8 +190,7 @@ Status onAction(StackchanContext& ctx, uint16_t actionId) {
 }
 
 Status onTimer(StackchanContext& ctx) {
-    auto released = releaseMotion(ctx);
-    return released.isOk() ? Status::ok({}) : ctx.ui.showBalloon("Motion release failed");
+    return releaseMotion(ctx);
 }
 
 Status onClose(StackchanContext& ctx) {

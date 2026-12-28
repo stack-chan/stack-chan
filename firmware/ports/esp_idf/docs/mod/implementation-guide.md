@@ -130,7 +130,7 @@ For multi-choice menus or color pickers, pass a `DrawerChoices<N>` to `ctx.ui.ad
 
 ### Recipe 2: Change Expression, Light LED, and Move the Neck Once
 
-`temporary_motion::setPose({yaw, pitch, roll, seconds})` returns immediately while the servos travel over `seconds`, and `temporary_motion::end()` disables servo torque right away. Do **not** call `end()` right after `setPose`; wait at least the move duration (`>= 500` ms for a `0.5f` s move, plus a short margin) with `ctx.lifecycle.schedule(...)` and release in `onTimer`, as well as on failure and in `onClose`:
+`temporary_motion::setPose({yaw, pitch, roll, seconds})` returns immediately while the servos travel over `seconds`, and `temporary_motion::end()` disables servo torque right away unless torque is explicitly held (`setTorque(true)`). Do **not** call `end()` right after `setPose`; wait at least the move duration (`>= 500` ms for a `0.5f` s move, plus a short margin) with `ctx.lifecycle.schedule(...)` and release in `onTimer`, as well as on failure and in `onClose`. Do not swallow release errors—keep `motionActive` set until `end()` succeeds and return any error from `releaseMotion(ctx)` directly so the host can run cleanup:
 
 ```cpp
 #include "stackchan/mod.hpp"
@@ -146,9 +146,11 @@ Status releaseMotion(StackchanContext& ctx) {
     auto timer = ctx.lifecycle.cancelTimer();
     if (!motionActive)
         return timer;
-    motionActive = false;
     auto ended = temporary_motion::end();
-    return ended.isErr() ? ended : timer;
+    if (ended.isErr())
+        return ended;
+    motionActive = false;
+    return timer;
 }
 
 Status greet(StackchanContext& ctx) {
@@ -165,11 +167,15 @@ Status greet(StackchanContext& ctx) {
     // sc_pose uses radians: {yaw, pitch, roll, seconds}.
     auto moved = temporary_motion::setPose({0.3f, -0.1f, 0.0f, 0.5f});
     if (moved.isErr()) {
-        releaseMotion(ctx);
+        auto released = releaseMotion(ctx);
+        if (released.isErr())
+            return released;
         return ctx.ui.showBalloon("Move failed");
     }
     if (ctx.lifecycle.schedule(kMotionReleaseDelayMs).isErr()) {
-        releaseMotion(ctx);
+        auto released = releaseMotion(ctx);
+        if (released.isErr())
+            return released;
         return ctx.ui.showBalloon("Timer failed");
     }
     return Status::ok({});
@@ -184,8 +190,7 @@ Status onAction(StackchanContext& ctx, uint16_t actionId) {
 }
 
 Status onTimer(StackchanContext& ctx) {
-    auto released = releaseMotion(ctx);
-    return released.isOk() ? Status::ok({}) : ctx.ui.showBalloon("Motion release failed");
+    return releaseMotion(ctx);
 }
 
 Status onClose(StackchanContext& ctx) {

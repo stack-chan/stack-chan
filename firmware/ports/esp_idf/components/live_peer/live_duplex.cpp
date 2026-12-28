@@ -252,15 +252,14 @@ bool Duplex::read(int16_t (&pcm)[960]) {
         std::fill_n(pcm, 960, 0);
     return read == sizeof(pcm);
 }
-bool Duplex::write(const int16_t* mono, size_t samples) {
-    if (!device_ || !device_->output || !mono || samples > 1920)
-        return false;
-    auto bytes = samples * sizeof(int16_t);
-    const bool full = xStreamBufferSpacesAvailable(device_->output) < bytes;
-    if (full)
+size_t Duplex::writeSome(const int16_t* mono, size_t samples) {
+    const size_t bytes = samples * sizeof(*mono);
+    if (xStreamBufferSpacesAvailable(device_->output) < bytes)
         ++device_->playbackWaits;
-    // The longest decoded frame is 120 ms. Allow three extra 10 ms DMA blocks for scheduling.
-    return xStreamBufferSend(device_->output, mono, bytes, full ? pdMS_TO_TICKS(150) : 0) == bytes;
+    return xStreamBufferSend(device_->output, mono, bytes, pdMS_TO_TICKS(10)) / sizeof(*mono);
+}
+bool Duplex::playbackEmpty() const {
+    return xStreamBufferIsEmpty(device_->output);
 }
 unsigned Duplex::referenceLevel() const {
     return device_ ? device_->reference.load() : 0;

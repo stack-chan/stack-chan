@@ -16,6 +16,8 @@
 #include <esp_timer.h>
 #include <esp_wifi.h>
 #include <freertos/FreeRTOS.h>
+#include <freertos/idf_additions.h>
+#include <freertos/message_buffer.h>
 #include <freertos/task.h>
 #include <media_lib_adapter.h>
 #include <memory>
@@ -160,7 +162,7 @@ class Call final : public Events {
         watermark(1);
         ESP_LOGI("live-session", "peer=%d", code);
         unsigned burst = 0;
-        auto streaming = [&] { return !code && !stop && !failed && !ended && duplex.healthy(); };
+        auto streaming = [&] { return !code && !stop && !failed && !ended && !playbackFailed && duplex.healthy(); };
         while (streaming()) {
             if (esp_timer_get_time() > deadline && !started) {
                 failed = true;
@@ -170,7 +172,7 @@ class Call final : public Events {
             if (!streaming())
                 break;
             if (!mediaStarted && !peer.sessionId().empty()) {
-                if (!duplex.start() || (code = codec.open()) != 0) {
+                if (!duplex.start() || (code = codec.open()) != 0 || !startPlayback()) {
                     ESP_LOGW("live-session", "media_start=%d internal=%u", code,
                              unsigned(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL)));
                     failed = true;
@@ -211,13 +213,14 @@ class Call final : public Events {
                 vTaskDelay(1);
             }
         }
+        phase = SC_LIVE_CLOSING;
+        duplex.mute(true);
+        stopPlayback(ended && !code && !failed && !stop);
+        failed = failed || playbackFailed;
         ESP_LOGI("live-session", "exit peer=%d failed=%u audio=%u stopped=%u ended=%u",
                  code, unsigned(failed), unsigned(duplex.healthy()), unsigned(stop.load()), unsigned(ended));
         failed = failed || code || !duplex.healthy();
-        phase = SC_LIVE_CLOSING;
         watermark(6);
-        duplex.mute(true);
-        mediaStarted = false;
         codec.close();
         duplex.close();
         if (dock == 2 && turnUntil && peer.channelReady())
@@ -315,23 +318,72 @@ class Call final : public Events {
         ESP_LOGI("live-session", "offer");
         return 0;
     }
+    bool startPlayback() {
+        incoming = xMessageBufferCreateStatic(sizeof(queueStorage), queueStorage, &queueControl);
+        if (!incoming)
+            return false;
+        return xTaskCreatePinnedToCoreWithCaps(
+                   [](void* raw) {
+                       static_cast<Call*>(raw)->playbackLoop();
+                       vTaskSuspend(nullptr);
+                   },
+                   "live-playback", 6144, this, 8, &playbackTask, 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) == pdPASS;
+    }
+    void stopPlayback(bool drain) {
+        mediaStarted = false;
+        if (playbackTask) {
+            const auto deadline = esp_timer_get_time() + 1500000;
+            playbackState = drain ? Playback::drain : Playback::stop;
+            while (eTaskGetState(playbackTask) != eSuspended) {
+                if (stop || esp_timer_get_time() >= deadline)
+                    playbackState = Playback::stop;
+                vTaskDelay(1);
+            }
+            vTaskDeleteWithCaps(playbackTask);
+        }
+        if (incoming) {
+            const auto pending = sizeof(queueStorage) - 1 - xMessageBufferSpacesAvailable(incoming);
+            ESP_LOGI("live-session", "playback dropped=%u partial=%u pending_bytes=%u",
+                     dropped, partial, unsigned(pending));
+            vMessageBufferDelete(incoming);
+        }
+    }
     int opus(uint32_t, const uint8_t* p, int n) override {
         if (stop || ended || failed || !mediaStarted)
             return 0;
-        unsigned samples{};
-        if (!rendered)
-            watermark(2);
-        auto result = codec.decode(p, n, decoded, 1920, samples);
-        if (!rendered)
-            watermark(3);
-        if (result || !duplex.write(decoded, samples)) {
-            ESP_LOGW("live-session", "playback decoder=%d samples=%u", result, samples);
-            failed = true;
-            return ESP_PEER_ERR_FAIL;
-        }
-        rendered += samples;
-        peak = std::max<uint32_t>(peak, duplex.referenceLevel());
+        if (xMessageBufferSend(incoming, p, size_t(n), 0) != size_t(n))
+            ++dropped;
         return 0;
+    }
+    void playbackLoop() {
+        while (playbackState != Playback::stop && duplex.healthy()) {
+            const size_t n = xMessageBufferReceive(incoming, encoded, sizeof(encoded), pdMS_TO_TICKS(10));
+            if (!n) {
+                if (playbackState == Playback::drain && xMessageBufferIsEmpty(incoming) && duplex.playbackEmpty())
+                    break;
+                continue;
+            }
+            unsigned samples{};
+            if (!rendered)
+                watermark(2);
+            const int result = codec.decode(encoded, n, decoded, 1920, samples);
+            if (!rendered)
+                watermark(3);
+            if (result) {
+                ESP_LOGW("live-session", "playback decoder=%d", result);
+                playbackFailed = true;
+                return;
+            }
+            size_t offset = 0;
+            while (offset < samples && playbackState != Playback::stop && duplex.healthy()) {
+                const size_t sent = duplex.writeSome(decoded + offset, samples - offset);
+                offset += sent;
+                rendered += sent;
+                if (sent && offset < samples)
+                    ++partial;
+                peak = std::max<uint32_t>(peak, duplex.referenceLevel());
+            }
+        }
     }
     int message(std::string_view bytes) override {
         if (bytes.size() > 131072 || bytes.find('\0') != bytes.npos) {
@@ -426,6 +478,14 @@ class Call final : public Events {
     Duplex duplex;
     Opus codec;
     Conversation peer;
+    StaticMessageBuffer_t queueControl{};
+    MessageBufferHandle_t incoming{};
+    TaskHandle_t playbackTask{};
+    enum class Playback { running, drain, stop };
+    std::atomic<Playback> playbackState{Playback::running};
+    std::atomic<bool> playbackFailed{};
+    uint8_t queueStorage[16 * 1024], encoded[sizeof(queueStorage)];
+    unsigned dropped{}, partial{};
     int16_t decoded[1920]{};
     uint8_t packet[1500]{};
     wifi_ps_type_t priorPower{};

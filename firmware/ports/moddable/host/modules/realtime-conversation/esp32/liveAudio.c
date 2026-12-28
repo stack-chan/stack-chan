@@ -8,6 +8,7 @@
 #include "io-performance.h"
 #include "esp_webrtc.h"
 #include "liveAudio.h"
+#include "gemini-peer.h"
 #include "driver/i2s_std.h"
 #include "esp_heap_caps.h"
 #include "audio_render.h"
@@ -70,7 +71,7 @@ static void audioStreamDelete(StreamBufferHandle_t handle) {
 
 static portMUX_TYPE audioLock = portMUX_INITIALIZER_UNLOCKED;
 static LiveAudio *activeAudio;
-static atomic_flag hardwareOwned = ATOMIC_FLAG_INIT;
+static atomic_flag streamBuffersOwned = ATOMIC_FLAG_INIT;
 static atomic_bool quiesceAudio;
 extern esp_err_t stackchanMediaAdapter(void);
 extern int stackchanInstallOpusPolicy(void);
@@ -122,6 +123,7 @@ struct LiveAudio {
 	StreamBufferHandle_t input, output;
 
 	atomic_bool stopping, done, reading, muted;
+	atomic_bool turnEnded, flushing, discardPending;
 	atomic_uint playbackStop, quietBlocks;
 	atomic_bool cueRequested;
 	atomic_uint volume, captured, rendered, underruns, overruns, sourceSamples;
@@ -201,7 +203,7 @@ static int renderWrite(audio_render_handle_t h, av_render_audio_frame_t *frame)
 	LiveAudio *a = h;
 	int offset = 0;
 	while (offset < frame->size && !atomic_load(&a->stopping)) {
-		if (atomic_load(&a->playbackStop)) return 0;
+		if (atomic_load(&a->playbackStop) || atomic_load(&a->flushing)) return 0;
 		offset += xStreamBufferSend(a->output, frame->data + offset, frame->size - offset, pdMS_TO_TICKS(10));
 	}
 	return offset == frame->size ? 0 : -1;
@@ -237,6 +239,15 @@ static void audioTask(void *ctx)
 		/* Non-blocking dequeue: the clock must keep running between utterances. */
 		unsigned playbackStop = atomic_load(&a->playbackStop);
 		bool waitForPcm = false;
+		if (atomic_exchange(&a->discardPending, false)) {
+			/* Keep this task the sole reader of the playout stream. */
+			size_t pending = xStreamBufferBytesAvailable(a->output);
+			while (pending) {
+				size_t n = xStreamBufferReceive(a->output, tx, pending > BLOCK * 2 ? BLOCK * 2 : pending, 0);
+				if (!n) break;
+				pending -= n;
+			}
+		}
 #if defined(MODDEF_LIVEAUDIO_PREFILL) && MODDEF_LIVEAUDIO_PREFILL
 		/* Prime at the start of playback. Keep the I2S clock running, and
 		 * drain the remaining PCM immediately when closing the session. */
@@ -257,8 +268,9 @@ static void audioTask(void *ctx)
 #else
 		size_t got = xStreamBufferReceive(a->output, tx, BLOCK * 2, 0);
 #endif
-		if (playbackStop == 2) got = 0;
-		if (!playbackStop && !waitForPcm && got < BLOCK * 2 && idle < PLAYBACK_IDLE_MS) {
+		if (playbackStop == 2 || atomic_load(&a->flushing)) got = 0;
+		bool endedAndDrained = atomic_load(&a->turnEnded) && !got && !waitForPcm && !xStreamBufferBytesAvailable(a->output);
+		if (!playbackStop && !waitForPcm && !endedAndDrained && got < BLOCK * 2 && idle < PLAYBACK_IDLE_MS) {
 			if (!gapActive) atomic_fetch_add(&a->underruns, 1);
 			gapActive = true; gap += PLAYBACK_BLOCK_MS;
 			atomic_fetch_add(&a->silenceMs, PLAYBACK_BLOCK_MS);
@@ -273,10 +285,8 @@ static void audioTask(void *ctx)
 		bool audible = false;
 		size_t samples = cue ? BLOCK : got / 2;
 		for (size_t i = 0; i < samples; i++) if (abs(tx[i]) > 32) { audible = true; break; }
-		/* Missing packets are not evidence of silence. Only received PCM
-		 * can reopen the S3 microphone after playback. */
-		if (audible) { idle = 0; atomic_fetch_add(&a->audibleMs, 10); }
-		else if (got == BLOCK * 2 && idle < 10000) idle += 10;
+		if (audible) atomic_fetch_add(&a->audibleMs, 10);
+		idle = playbackIdleMs(idle, audible, got == BLOCK * 2, endedAndDrained);
 		atomic_store(&a->outputIdleMs, idle);
 		unsigned volume = atomic_load(&a->volume);
 		/* One writer for both lanes. The reference meter below follows the final mix. */
@@ -326,17 +336,16 @@ static void audioTask(void *ctx)
 	vTaskDelete(NULL);
 }
 
-int liveAudioOpen(LiveAudio **out, esp_webrtc_media_provider_t *provider)
+static int prepareAudio(LiveAudio **out, esp_webrtc_media_provider_t *provider, bool activate)
 {
-	if (atomic_flag_test_and_set(&hardwareOwned)) return ESP_ERR_INVALID_STATE;
-  atomic_store(&quiesceAudio, false);
-  int err = stackchanMediaAdapter();
-  if (!err) err = stackchanInstallOpusPolicy();
-  if (err) { atomic_flag_clear(&hardwareOwned); return err; }
-  stackchanAudioReset();
+	if (atomic_flag_test_and_set(&streamBuffersOwned)) return ESP_ERR_INVALID_STATE;
+	int err = stackchanMediaAdapter();
+	if (!err) err = stackchanInstallOpusPolicy();
+	if (err) { atomic_flag_clear(&streamBuffersOwned); return err; }
 	LiveAudio *a = calloc(1, sizeof(*a));
-	if (!a) { atomic_flag_clear(&hardwareOwned); return ESP_ERR_NO_MEM; }
+	if (!a) { atomic_flag_clear(&streamBuffersOwned); return ESP_ERR_NO_MEM; }
 	*out = a;
+	atomic_init(&a->muted, !activate);
 	atomic_store(&a->volume, 512);
 	a->source = (esp_capture_audio_src_if_t){.open = sourceOpen, .get_support_codecs = sourceCodecs,
 		.negotiate_caps = sourceNegotiate, .start = sourceStart, .read_frame = sourceRead,
@@ -344,40 +353,11 @@ int liveAudioOpen(LiveAudio **out, esp_webrtc_media_provider_t *provider)
 	a->stage = "audio_buffers";
 	a->input = audioStreamCreate(CAPTURE_BYTES, 1);
 	a->output = audioStreamCreate(PLAYBACK_BYTES, 1);
-	a->stage = "audio_buffers";
 	if (!a->input || !a->output) return ESP_ERR_NO_MEM;
 	atomic_store(&a->outputIdleMs, 1000);
 	a->buffers = heap_caps_aligned_calloc(16, BLOCK * (5 + DMA_BLOCKS), sizeof(int16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
 	if (!a->buffers) return ESP_ERR_NO_MEM;
-	i2s_chan_config_t channel = I2S_CHANNEL_DEFAULT_CONFIG(
-		MODDEF_AUDIOOUT_I2S_NUM,
-		I2S_ROLE_MASTER);
-	channel.dma_desc_num = DMA_BLOCKS;
-	channel.dma_frame_num = BLOCK;
-	channel.auto_clear = true;
-	a->stage = "i2s_new_channel";
-	err = i2s_new_channel(&channel, &a->tx, &a->rx);
-	if (err) return err;
-	i2s_std_config_t config = {
-		.clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(PCM_RATE),
-		.slot_cfg = I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO),
-		.gpio_cfg = {.mclk = MODDEF_AUDIOOUT_I2S_MCK_PIN,
-			.bclk = MODDEF_AUDIOOUT_I2S_BCK_PIN, .ws = MODDEF_AUDIOOUT_I2S_LR_PIN,
-			.dout = MODDEF_AUDIOOUT_I2S_DATAOUT_PIN, .din = MODDEF_AUDIOIN_I2S_DATAIN}
-	};
-	a->stage = "i2s_init_tx";
-	if ((err = i2s_channel_init_std_mode(a->tx, &config))) return err;
-	a->stage = "i2s_init_rx";
-	if ((err = i2s_channel_init_std_mode(a->rx, &config))) return err;
-	a->stage = "i2s_enable_rx";
-	if ((err = i2s_channel_enable(a->rx))) return err;
-	a->rxEnabled = true;
-	a->stage = "i2s_enable_tx";
-	if ((err = i2s_channel_enable(a->tx))) return err;
-	a->txEnabled = true;
-	a->stage = "audio_task";
-	if (xTaskCreatePinnedToCore(audioTask, "live_audio", 8192, a, 20, NULL, 0) != pdPASS) return ESP_ERR_NO_MEM;
-	a->taskStarted = true;
+	if (activate && (err = liveAudioActivate(a))) return err;
 	esp_capture_cfg_t capture = {.sync_mode = ESP_CAPTURE_SYNC_MODE_AUDIO, .audio_src = &a->source};
 	a->stage = "capture_open";
 	if ((err = esp_capture_open(&capture, &a->capture))) return err;
@@ -400,9 +380,53 @@ int liveAudioOpen(LiveAudio **out, esp_webrtc_media_provider_t *provider)
 	if (err && err != ESP_MEDIA_ERR_WRONG_STATE) return err;
 	provider->capture = a->capture;
 	provider->player = a->player;
-  portENTER_CRITICAL(&audioLock);
-  activeAudio = a;
-  portEXIT_CRITICAL(&audioLock);
+	return 0;
+}
+int liveAudioPrepare(LiveAudio **out, esp_webrtc_media_provider_t *provider)
+{
+	return prepareAudio(out, provider, false);
+}
+int liveAudioOpen(LiveAudio **out, esp_webrtc_media_provider_t *provider)
+{
+	return prepareAudio(out, provider, true);
+}
+int liveAudioActivate(LiveAudio *a)
+{
+	if (!a || a->tx || a->rx || atomic_load(&a->stopping)) return ESP_ERR_INVALID_STATE;
+	atomic_store(&quiesceAudio, false);
+	stackchanAudioReset();
+	i2s_chan_config_t channel = I2S_CHANNEL_DEFAULT_CONFIG(
+		MODDEF_AUDIOOUT_I2S_NUM,
+		I2S_ROLE_MASTER);
+	channel.dma_desc_num = DMA_BLOCKS;
+	channel.dma_frame_num = BLOCK;
+	channel.auto_clear = true;
+	a->stage = "i2s_new_channel";
+	int err = i2s_new_channel(&channel, &a->tx, &a->rx);
+	if (err) return err;
+	i2s_std_config_t config = {
+		.clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(PCM_RATE),
+		.slot_cfg = I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO),
+		.gpio_cfg = {.mclk = MODDEF_AUDIOOUT_I2S_MCK_PIN,
+			.bclk = MODDEF_AUDIOOUT_I2S_BCK_PIN, .ws = MODDEF_AUDIOOUT_I2S_LR_PIN,
+			.dout = MODDEF_AUDIOOUT_I2S_DATAOUT_PIN, .din = MODDEF_AUDIOIN_I2S_DATAIN}
+	};
+	a->stage = "i2s_init_tx";
+	if ((err = i2s_channel_init_std_mode(a->tx, &config))) return err;
+	a->stage = "i2s_init_rx";
+	if ((err = i2s_channel_init_std_mode(a->rx, &config))) return err;
+	a->stage = "i2s_enable_rx";
+	if ((err = i2s_channel_enable(a->rx))) return err;
+	a->rxEnabled = true;
+	a->stage = "i2s_enable_tx";
+	if ((err = i2s_channel_enable(a->tx))) return err;
+	a->txEnabled = true;
+	a->stage = "audio_task";
+	if (xTaskCreatePinnedToCore(audioTask, "live_audio", 8192, a, 20, NULL, 0) != pdPASS) return ESP_ERR_NO_MEM;
+	a->taskStarted = true;
+	portENTER_CRITICAL(&audioLock);
+	activeAudio = a;
+	portEXIT_CRITICAL(&audioLock);
 	return 0;
 }
 bool liveAudioStopCue(LiveAudio *a)
@@ -415,6 +439,17 @@ bool liveAudioStopCue(LiveAudio *a)
 	portEXIT_CRITICAL(&audioLock);
 	liveAudioFence(a, true);
 	return true;
+}
+void liveAudioTurnEnded(LiveAudio *a, bool ended)
+{
+	atomic_store(&a->turnEnded, ended);
+}
+void liveAudioInterruptTurn(LiveAudio *a)
+{
+	atomic_store(&a->flushing, true);
+	av_render_flush(a->player);
+	atomic_store(&a->discardPending, true);
+	atomic_store(&a->flushing, false);
 }
 void liveAudioFence(LiveAudio *a, bool discard)
 {
@@ -462,7 +497,7 @@ void liveAudioClose(LiveAudio *a)
 	if (a->output) audioStreamDelete(a->output);
 	free(a->buffers);
 	free(a);
-	atomic_flag_clear(&hardwareOwned);
+	atomic_flag_clear(&streamBuffersOwned);
 }
 void liveAudioMute(LiveAudio *a, bool mute) {
   if (a) {

@@ -2,7 +2,8 @@ import Time from 'time'
 
 export default Object.freeze({
   now() {
-    return Time.microseconds / 1000
+    const micros = Time.microseconds
+    return Number.isFinite(micros) ? micros / 1000 : Time.ticks
   },
   reset() {
     native('xs_io_reset')()

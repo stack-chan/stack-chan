@@ -308,7 +308,7 @@ export function createStackchanContext(
         acquireExclusive,
         openNativeLease(options) {
           if (
-            options.requirements.nativeBackend !== 'gpt-live-webrtc' ||
+            !['gpt-live-webrtc', 'gemini-live-webrtc'].includes(options.requirements.nativeBackend ?? '') ||
             !Modules.has('realtimeConversation/audioLease')
           )
             throw Object.assign(new Error('Unsupported native audio backend'), { code: 'unsupported_capability' })

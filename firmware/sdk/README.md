@@ -36,13 +36,13 @@ python3 ports/esp_idf/tools/mod.py build packages/examples/ai_conversation/mod.c
 
 | ディレクトリ | 操作・対応範囲 |
 |---|---|
-| ai_conversation | Drawerの「AI 会話」で「押して話す」か「Live WebRTC」を選択。変更は再起動後。前者はボタンAまたは画面ボタンで最長6秒、後者は「OpenAI 会話」で開始。Liveはホストの応答委任設定を使い、Decisionsで表情や手、道具を表示。自動うなずきは行いません。外部API利用料が発生し得ます |
+| ai_conversation | Drawerの「AI 会話」で「押して話す」か「Live WebRTC」を選択。変更は再起動後。前者は画面の「押して話す」ボタンで最長6秒（CoreS3ホストが提供する物理ボタンはpowerのみで物理ボタンAは非対応）、後者は「OpenAI 会話」で開始。Liveはホストの応答委任設定を使い、Decisionsで表情や手、道具を表示。自動うなずきは行いません。外部API利用料が発生し得ます |
 | media_player | ミニアプリからPodcastとWeb Radioを選択。Podcastは指定したHTTPS配信先だけに接続し、画像の自動取得は行いません。転送先の変更で再生できない場合があります |
 | stackchan_minigames | JumpとCatchを登録。UIサンプルとTouch Checkは未移植 |
 | pose_sync | DrawerでStop、Leader、Followerを選択。初期状態はStop。Local Peerで首の角度を100msごとに送信。送信元の認証はないため、信頼できる端末だけの環境で使用。挨拶表示は未移植 |
 | dock_bridge | USB Dockとの会話をDrawerまたは頭部の前後スワイプで開始・停止 |
 | avatar-dsl / image_avatar_lite | 顔の定義と画像を使う例 |
-| calibration / setup_rs30x | 首の校正とRS30xの動作確認。後者はボタンAで回転 |
+| calibration / setup_rs30x | 首の校正とRS30xの動作確認。後者は物理ボタンAの入力で回転する実装だが、CoreS3ホストが提供する物理ボタンはpowerのみのため回転不可 |
 | dynamixel | タップでID 1・2の位置取得とLED切替。自動運転や動作モード変更は行いません |
 | m5stackchan_smoke | Drawerから首と頭部LEDの動作確認を開始 |
 | mediapipe_ble / mcp | BLEは送信元を認証しないため、視線・表情・手だけを画面に反映し、首は動かしません。MCPは初期停止。Drawerの「MCP (HTTP)」で起動・停止します |

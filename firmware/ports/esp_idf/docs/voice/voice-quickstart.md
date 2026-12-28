@@ -110,11 +110,18 @@ ctx.camera.stop();
 ## Verification
 
 1. **Compile check**: Build `ai_conversation` (or your MOD) with `mod.py build ... --std c++20` and confirm a `.scmod` artifact is emitted without linker overflow (Wasm linear memory cap is 512 KiB).
-2. **SDK packaging & boundary checks** (run from `firmware/` in a full repository checkout with a built release directory `<dist>`):
+2. **SDK packaging & boundary checks** (requires a full repository checkout): `standalone.py` expects a directory containing **both** `mod-sdk.zip` and `cores3-host.zip`—either the extracted `stack-chan-cores3-cpp` GitHub Actions artifact, or `firmware/ports/esp_idf/build/dist` built locally in an ESP-IDF 6.1 shell with `clang` and `lld`. Always run the block below from the root of a full repository checkout:
    ```sh
-   python3 sdk/tests/standalone.py <dist>
-   python3 ports/esp_idf/tests/host_components.py ports/esp_idf/build
+   cd firmware/ports/esp_idf
+   python prepare.py
+   idf.py build
+   python tools/mod.py export-sdk -o build/dist/mod-sdk.zip
+   python tools/mod.py build ../../packages/default_behavior/mod.cpp -o build/default.scmod
+   python tools/firmware.py package --default-mod build/default.scmod -o build/dist/cores3-host.zip
+   python ../../sdk/tests/standalone.py build/dist
+   python tests/host_components.py build
    ```
+   (If you downloaded the `stack-chan-cores3-cpp` artifact instead of building locally, run `python3 sdk/tests/standalone.py /path/to/stack-chan-cores3-cpp` from `firmware/`, replacing `/path/to/stack-chan-cores3-cpp` with your extracted artifact directory; `host_components.py` requires a local `idf.py build`.)
 3. **On-device smoke check**:
    - Confirm Wi-Fi is connected and `ai.token` is set in NVS.
    - In **押して話す**, hold the on-screen **押して話す** face button for 2–3 seconds, speak a short sentence, and verify transcript capture, reply playback, and mouth movement; hold past 6 seconds to confirm the `6秒以内で話してね` guard triggers cleanly.

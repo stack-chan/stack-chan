@@ -1,14 +1,27 @@
 # Android USB Audio Dock（CoreS3 C++ ホスト）
 
-CoreS3 向け C++ ホストは、USB Serial/JTAG（CDC）経路で Android 端末と音声・状態・承認イベントをやり取りする **USB Audio Dock** 機能を標準ビルドに内蔵しています。Moddable 版のような専用 manifest やビルド構成の切り替えは不要で、対応する C++ MOD（[`dock_bridge`](../../../../packages/examples/dock_bridge/mod.cpp) など）をインストールするだけで利用できます。
+CoreS3 向け C++ ホストは、USB Serial/JTAG（CDC）経路で Android 端末と音声・状態・承認イベントをやり取りする **USB Audio Dock** 機能を標準ビルドに内蔵しています。CoreS3 側では Moddable 版のような専用 manifest やビルド構成の切り替えは不要で、対応する C++ MOD（[`dock_bridge`](../../../../packages/examples/dock_bridge/mod.cpp) など）を導入することで機能を有効化できます。
+
+ただし、CoreS3 に MOD を導入して Android 端末と USB 接続しただけでは動作しません。実際に利用するには、USB ホスト対応の Android 端末、データ通信対応 USB ケーブル、および本リポジトリとは別に用意する **USB CDC Wire Protocol v2 対応の Android アプリ** が必要です。
 
 USB 接続中は USB Serial/JTAG ポートをバイナリフレーム通信に占有するため、同じポートへシリアルモニタを接続しないでください。
 
 ## 導入と操作
 
-あらかじめ C++ ホストを実機へ導入し、初期 MOD で必要に応じて音量（`tts.volume`）などの基本設定を済ませておきます（導入手順は[ホストの説明](../../README.md)および[SDK の手順](../../../../sdk/README.md)を参照）。
+### 1. Android アプリの準備
 
-また、対向する Android 端末には **USB CDC Wire Protocol v2 に対応した Android アプリ**（会話制御・承認・タスク表示を使う場合は EVENT capability bit 10 および `stackchan.event.v1` にも対応）が別途必要です。本リポジトリには共有契約テストベクター（[`firmware/vendor/stack-chan-dock/contracts/usb-cdc-v2/`](../../../../vendor/stack-chan-dock/contracts/usb-cdc-v2/test-vectors.json)、上流記録は [`VENDOR_SOURCE.json`](../../../../vendor/stack-chan-dock/VENDOR_SOURCE.json)）のみを収録しており、Android アプリ本体や配布手順は含まれていません。
+本リポジトリには共有契約テストベクター（[`firmware/vendor/stack-chan-dock/contracts/usb-cdc-v2/`](../../../../vendor/stack-chan-dock/contracts/usb-cdc-v2/test-vectors.json)、上流記録は [`VENDOR_SOURCE.json`](../../../../vendor/stack-chan-dock/VENDOR_SOURCE.json)）のみを収録しており、Android アプリ本体は含まれていません。会話制御・承認・タスク表示まで使う場合は、Wire Protocol v2 に加えて EVENT capability bit 10 および `stackchan.event.v1` に対応したアプリが必要です。
+
+Android アプリには、上流リポジトリの **ｽﾀｯｸﾁｬﾝ Android Local Voice Dock App** を利用できます（本 C++ ホストとの組み合わせですべての拡張機能の動作を保証するものではありません）。詳しい導入手順は [ｽﾀｯｸﾁｬﾝ Android Local Voice Dock App README](https://github.com/meganetaaan/stack-chan-dock/blob/develop/apps/android-local-voice/README.md) を参照し、事前に次を済ませておきます。
+
+1. Piper Plus AAR を準備する。
+2. **Android Studio** で Android アプリをビルドして Android 端末にインストールし、アプリを起動する。
+
+> **注意:** 上流 README にあるファームウェア書き込み手順（専用 manifest と `npm` を使う手順）は別ファームウェア向けのため実行しないでください。CoreS3 側には次の C++ ホストと `dock_bridge` を使用します。
+
+### 2. CoreS3 への導入
+
+あらかじめ C++ ホストを実機へ導入し、初期 MOD で必要に応じて音量（`tts.volume`）などの基本設定を済ませておきます（導入手順は [ホストの説明](../../README_ja.md) および [SDK の手順](../../../../sdk/README.md) を参照）。
 
 リポジトリルートから `firmware/` へ移動し、`dock_bridge` サンプルをビルドして実機へ書き込みます。`PORT` は接続先のシリアルポート（Linux は `/dev/ttyACM0`、Windows は `COM6` など）に置き換えてください。
 
@@ -18,7 +31,9 @@ python3 ports/esp_idf/tools/mod.py build packages/examples/dock_bridge/mod.cpp -
 python3 ports/esp_idf/tools/mod.py install dock_bridge.scmod --port PORT
 ```
 
-書き込みと再起動の完了後、PC から外して Android 端末と USB-C で接続します。
+### 3. 接続と操作
+
+書き込みと再起動の完了後、CoreS3 を PC から外してデータ通信対応 USB ケーブルで Android 端末と接続します。起動した Android アプリで USB の利用を許可し、**「設定」→「ｽﾀｯｸﾁｬﾝの接続」** から接続したうえで、上流 README に沿って端末上のセットアップを完了してください。
 
 - **Drawer 操作**: 「Dock会話」トグルをタップして会話を開始・停止します。
 - **頭部スワイプ（Si12T タッチパネル搭載機）**: 頭上を前方向へスワイプ（`SC_FORWARD_SWIPE`）すると開始、後ろ方向へスワイプ（`SC_BACKWARD_SWIPE`）すると停止を要求します。
@@ -73,7 +88,7 @@ MOD へ公開される API は [mod.hpp](../../../../sdk/core/include/stackchan/
 
 ## 非対応機能と制限事項
 
-- **Android アプリ本体は本リポジトリに未収録**: 実機での音声・イベント連携には Wire Protocol v2 対応の Android アプリを別途用意する必要があります。アプリ本体の入手・導入手順はこのリポジトリには含まれません。
+- **Android アプリ本体は本リポジトリに未収録**: Android 側の導入・接続手順は「[導入と操作](#導入と操作)」を参照してください。
 - **頭上タッチによる PTT（押して話す）は未対応**: `ptt.start` / `ptt.finish` / `ptt.cancel` および capability bit 12 は C++ ホスト・`dock_bridge` のどちらにも実装されていません。頭上タッチパネルでは前後スワイプによる自動会話の開始・停止のみ行えます。押して話す音声対話が必要な場合は、Wi-Fi 経由で動作する [`ai_conversation`](../../../../packages/examples/ai_conversation/mod.cpp) サンプルの PTT モードを使用してください。
 - **Realtime API の function tool 中継は未対応**: `session.update` の送信や `stackchan_session_update_id` によるツール呼び出し実行には対応していません。C++ の `RemoteControl` は会話制御・承認・タスク状態のみを扱います。
 - **無音診断ビルドや PC 側トレース再生スクリプトは未収録**: 共有契約ベクターは [`firmware/vendor/stack-chan-dock/contracts/usb-cdc-v2/`](../../../../vendor/stack-chan-dock/contracts/usb-cdc-v2/test-vectors.json) にありますが、Moddable 版の `manifest_android_usb_audio_diagnostics.json` や `usb-audio-diagnostics.py` に相当する C++ 向けツールは含まれていません。
@@ -101,11 +116,11 @@ python3 ports/esp_idf/tools/mod.py build packages/examples/dock_bridge/mod.cpp -
 
 ### 実機での動作確認
 
-Wire Protocol v2 対応の Android アプリを導入した Android 端末を用意し、次を確認します。
+「[導入と操作](#導入と操作)」に沿って Android アプリと接続ケーブルを用意し、次を確認します。
 
 1. `firmware/` から `python3 ports/esp_idf/tools/mod.py install dock_bridge.scmod --port PORT` を実行し、`Booted mod_a, generation ...`（または `mod_b`）の表示を確認します。
-2. PC から USB を抜き、Android 端末へ接続します。
+2. CoreS3 を PC から外して Android 端末へ接続し、起動した Android アプリ側で USB 利用許可と「設定」→「ｽﾀｯｸﾁｬﾝの接続」からの接続、および端末上のセットアップを完了します。
 3. Drawer の「Dock会話」または頭部前後スワイプで会話の開始・停止を操作し、マイク収音・スピーカー再生・字幕吹き出し・口パク・右上の状態バッジが連動することを確認します。
 4. 承認要求やバックグラウンドタスクを発生させ、承認画面での詳細切替・OK/NG 応答および青色タスクスピナーの表示・消去を確認します。
 
-> **描画 CRC 検査（`proof 0 0`）について:** `dock_bridge` 稼働中は `remoteSession.activate()` が有効なまま USB Serial/JTAG を占有するため、通常ログ出力も `CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE=y` のシリアル入力も受け付けません。`usb-media`、`usb-caption`、`usb-approval`、`usb-task` の CRC を `proof 0 0` で採取したい場合は、`dock_bridge` での実機確認とは別の試験として、Dock の有効化・解除（`deactivate()`）を切り替えられる試験用 MOD で Dock 停止後にシリアルコンソールへ戻して実行してください（[hardware-test_ja.md](hardware-test_ja.md) および [rendering-performance.md](rendering-performance.md) を参照）。
+> **描画 CRC 検査（`proof 0 0`）について:** `dock_bridge` 稼働中は USB Serial/JTAG を占有してシリアルコンソールを使用できないため、`usb-media`、`usb-caption`、`usb-approval`、`usb-task` の CRC を `proof 0 0` で採取する場合は、Dock の有効化・解除（`deactivate()`）を切り替えられる試験用 MOD で Dock 停止後に実行してください（[hardware-test_ja.md](hardware-test_ja.md) および [rendering-performance.md](rendering-performance.md) を参照）。

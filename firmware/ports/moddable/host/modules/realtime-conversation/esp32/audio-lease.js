@@ -1,9 +1,11 @@
 import Timer from 'timer'
 
 class NativeAudio extends Native('xs_live_audio_lease_destructor') {
-  constructor() {
+  constructor(preparedTransport) {
     super()
-    native('xs_live_audio_lease_open').call(this)
+    this.preparedTransport = preparedTransport
+    if (preparedTransport) native('xs_live_audio_lease_adopt').call(this, preparedTransport)
+    else native('xs_live_audio_lease_open').call(this)
   }
   setInput(enabled) {
     native('xs_live_audio_lease_input').call(this, enabled)
@@ -29,6 +31,7 @@ class NativeAudio extends Native('xs_live_audio_lease_destructor') {
 }
 
 const handles = new WeakMap()
+const preparedTransports = new WeakMap()
 const pcm = (sampleRate) => Object.freeze({ encoding: 'pcm_s16le', channels: 1, sampleRate })
 export const liveAudioRequirements = Object.freeze({
   input: [pcm(16000)],
@@ -36,26 +39,28 @@ export const liveAudioRequirements = Object.freeze({
   duplex: 'half',
   nativeBackend: 'gpt-live-webrtc',
 })
+export function preparedAudioRequirements(transport) {
+  const requirements = Object.freeze({ ...liveAudioRequirements })
+  preparedTransports.set(requirements, transport)
+  return requirements
+}
+
 export function borrowLiveAudio(input, output) {
   const entry = handles.get(input)
   if (!entry || entry.output !== output) throw new Error('Expected a CoreS3 WebRTC audio lease')
   return entry.native
 }
 
-export function openRealtimeAudioLease({ budget, signal, onLevel }) {
+export function openRealtimeAudioLease({ budget, signal, onLevel, requirements }) {
   if (signal?.aborted) throw signal.reason ?? new Error('Audio acquisition cancelled')
   if (!(budget.maxBufferedBytes >= 131072 && budget.maxBufferedMs >= 1000))
     throw new RangeError('CoreS3 WebRTC requires a 128 KiB, 1000 ms media budget')
   const amp = globalThis.amp
   if (!amp) throw new Error('CoreS3 amplifier unavailable')
+  const preparedTransport = preparedTransports.get(requirements)
+  if (preparedTransport === null) throw new Error('Prepared audio already consumed')
+  if (preparedTransport) preparedTransports.set(requirements, null)
   let device
-  try {
-    amp.sampleRate = 16000
-    device = new NativeAudio()
-  } catch (error) {
-    amp.sampleRate = 24000
-    throw error
-  }
   let closed = false,
     generation = 0,
     segment,
@@ -76,7 +81,15 @@ export function openRealtimeAudioLease({ budget, signal, onLevel }) {
       }, 50)
     }
   } catch (error) {
-    device.close()
+    void preparedTransport?.close()
+    throw error
+  }
+  try {
+    amp.sampleRate = 16000
+    device = new NativeAudio(preparedTransport)
+  } catch (error) {
+    if (levelTimer !== undefined) Timer.clear(levelTimer)
+    void preparedTransport?.close()
     amp.sampleRate = 24000
     throw error
   }
@@ -144,6 +157,7 @@ export function openRealtimeAudioLease({ budget, signal, onLevel }) {
     close() {
       closeTask ??= Promise.resolve().then(async () => {
         if (levelTimer !== undefined) Timer.clear(levelTimer)
+        if (preparedTransport) await preparedTransport.close()
         try {
           // Drain the optional cue after signaling, with room for the 265 ms cue and DMA tail.
           if (cueAccepted) {

@@ -2,6 +2,8 @@
   "modules": {
     "realtimeConversation/audioLease": "./audio-lease.js",
     "realtimeConversation/transport": "./transport.js",
+    "realtimeConversation/gemini-transport-core": "../gemini-transport-core.js",
+    "stackchan/gemini-transport": "./gemini-transport.js",
     "*": [
       "./transport.c",
       "./media-init.c",

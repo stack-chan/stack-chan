@@ -11,6 +11,7 @@ class NativeTransport extends Native('xs_live_transport_destructor') {}
 const bindings = {
   xs_live_transport_constructor: native('xs_live_transport_constructor'),
   xs_live_transport_start: native('xs_live_transport_start'),
+  xs_live_transport_output: native('xs_live_transport_output'),
   xs_live_transport_answer: native('xs_live_transport_answer'),
   xs_live_transport_send: native('xs_live_transport_send'),
   xs_live_audio_quiesce: native('xs_live_audio_quiesce'),

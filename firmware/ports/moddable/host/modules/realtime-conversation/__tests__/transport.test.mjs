@@ -21,17 +21,21 @@ function fixture() {
     },
   }
   const calls = []
+  const starts = []
   const Transport = createTransport({
     Timer,
     ArrayBuffer: { fromString: (text) => new TextEncoder().encode(text).buffer },
     Base: class {},
-    native: (name) => () => {
-      calls.push(name)
-      if (name === 'xs_live_transport_read') return events.shift()
-      if (name === 'xs_live_transport_stats') return { samples: 10 }
-    },
+    native:
+      (name) =>
+      (...args) => {
+        calls.push(name)
+        if (name === 'xs_live_transport_start') starts.push(args)
+        if (name === 'xs_live_transport_read') return events.shift()
+        if (name === 'xs_live_transport_stats') return { samples: 10 }
+      },
   })
-  return { Transport, timers, scheduled, events, calls }
+  return { Transport, timers, scheduled, events, calls, starts }
 }
 
 test('successful native polls reschedule the same timer from completion', async () => {
@@ -196,4 +200,27 @@ test('failed native startup can close and release ownership before a fresh trans
   timers[1].callback(timers[1])
   await secondClose
   assert.equal(owner, undefined)
+})
+
+test('a prepared peer keeps its native DTLS role negotiation', () => {
+  const f = fixture()
+  const seen = []
+  const transport = new f.Transport((event) => seen.push(event))
+  transport.start({ deferredMedia: true })
+  assert.deepEqual(f.starts, [[false, undefined, false, true]])
+  const sdp = 'v=0\r\na=setup:actpass\r\na=mid:0\r\n'
+  f.events.push({ type: 'offer', sdp })
+  f.timers[0].callback(f.timers[0])
+  assert.equal(seen[0].sdp, sdp)
+})
+
+test('ordinary OpenAI and Gemini peers pass distinct flags and use the supplied lease', () => {
+  const f = fixture()
+  const lease = {}
+  new f.Transport(() => {}, lease).start()
+  new f.Transport(() => {}, lease).start({ gemini: true })
+  assert.deepEqual(f.starts, [
+    [false, lease, false, false],
+    [false, lease, true, false],
+  ])
 })

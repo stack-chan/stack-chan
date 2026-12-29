@@ -128,7 +128,7 @@ std::string credential() {
 #endif
 class Call final : public Events {
   public:
-    explicit Call(const sc_live_route_options& o) : options(o), peer(http, *this) {}
+    Call(const sc_live_route_options& o, ChannelLabel label) : options(o), peer(http, *this, label) {}
     uint32_t run() {
 #ifdef STACKCHAN_LIVE_FIXTURE_URL
         const char* endpoint = STACKCHAN_LIVE_FIXTURE_URL;
@@ -596,7 +596,7 @@ int32_t hostCall(uint32_t op, uint8_t* data, uint32_t size) {
         uint32_t rawChannel{};
         if (external) {
             memcpy(&rawChannel, data + offsetof(sc_live_peer_options, raw_channel), sizeof(rawChannel));
-            if (rawChannel > 1)
+            if (rawChannel > 2)
                 return SC_INVALID;
             settings.session.volume_percent = 10;
         } else if (op == SC_LIVE_OPEN_ROUTED) {
@@ -652,7 +652,8 @@ int32_t hostCall(uint32_t op, uint8_t* data, uint32_t size) {
         stop = false;
         phase = SC_LIVE_CONNECTING;
         if (memory) {
-            auto* call = new (memory) Call(settings);
+            auto label = rawChannel == 2 ? ChannelLabel::events : ChannelLabel::openai;
+            auto* call = new (memory) Call(settings, label);
             if (xTaskCreatePinnedToCore(task, "live-peer", 12 * 1024, call, 8, nullptr, 1) == pdPASS)
                 return SC_OK;
             call->~Call();

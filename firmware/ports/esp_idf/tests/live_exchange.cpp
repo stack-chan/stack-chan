@@ -1,4 +1,5 @@
 #include "stackchan/live.hpp"
+#include "stackchan/live_channels.hpp"
 #include "stackchan/opus.hpp"
 #include "stackchan/opus_host.hpp"
 #include "stackchan/live_exchange.hpp"
@@ -58,7 +59,38 @@ struct Adapter {
     }
 };
 
+static void channelRouting() {
+    live::DataChannels legacy(live::ChannelLabel::openai);
+    legacy.opened("events", 0);
+    assert(!legacy.ready());
+    legacy.opened("oai-events", 0);
+    assert(legacy.receive(0, false) && !legacy.receive(0, true));
+    legacy.opened("oai-events", 4);
+    assert(legacy.stream() == 4 && !legacy.receive(0, false));
+
+    live::DataChannels channels(live::ChannelLabel::events);
+    assert(std::string_view(channels.label()) == "events");
+    channels.opened("oai-events", 1);
+    assert(!channels.ready());
+    channels.opened("events", 0);
+    channels.opened("events", 0);
+    channels.opened("events", 2);
+    assert(channels.ready() && channels.stream() == 0);
+    assert(!channels.receive(3, false));
+    assert(channels.receive(2, true) && channels.stream() == 2);
+    assert(!channels.receive(0, false) && !channels.closed(0));
+    assert(channels.receive(2, false));
+    assert(channels.closed(2) && !channels.ready());
+    channels.opened("events", 0);
+    assert(!channels.ready());
+    channels.reset();
+    channels.opened("events", 2);
+    channels.opened("events", 0);
+    assert(!channels.closed(2) && channels.stream() == 0 && channels.receive(0, false));
+}
+
 int main() {
+    channelRouting();
     sc_opus_encode capture{};
     sc_opus_decode playback{};
     assert(opus::encode(capture).error() == SC_UNAVAILABLE);

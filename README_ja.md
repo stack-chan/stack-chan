@@ -88,6 +88,7 @@ Stack-chan RTとタカオ版Core2 + SG90向けのファームウェアは、ソ�
 
 - [ファームウェア開発](./firmware/ports/moddable/README_ja.md)
 - [CoreS3 向け C++ ホスト（試験版）](./firmware/ports/esp_idf/README_ja.md)
+- CoreS3 C++ ホスト（実験的）の C++ MOD: [実装ガイド](./firmware/ports/esp_idf/docs/mod/implementation-guide_ja.md)、[SDK ガイド](./firmware/sdk/README.md)、[hello_balloon サンプル](./firmware/packages/examples/hello_balloon/mod.cpp)
 - [MOD開発](./firmware/ports/moddable/mods/README_ja.md)
 - [MOD実装ガイド](./firmware/ports/moddable/docs/mod/implementation-guide_ja.md)
 - [ファームウェアAPI](./firmware/ports/moddable/docs/mod/api_ja.md)

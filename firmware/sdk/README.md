@@ -31,6 +31,23 @@ Host が設定、SD 管理、Wi-Fi 接続、時刻同期を終えてから `star
 電源ボタンで MOD を終了して SD 管理を開き、戻ると MOD を再作成します。終了処理で通信と音声を解放してください。
 独自の起動処理を使う MOD は従来どおり `onLaunch` を指定できます。古い Host は起動画面の要求に `SC_UNAVAILABLE` を返します。
 
+## 完全な URI を QR で表示する
+
+`stackchan/qr.hpp` の `showQr` は専用の MainScreen に表示します。
+`QrPayload{completeUri}` にはクエリを含む完全な URI を渡します。
+手入力用の短い URI やコードは別に保持し、コードを画面下のラベルに描きます。
+
+```cpp
+MainCanvas<16> frame{};
+frame.canvas.clear(1, 0xffff);
+frame.canvas.label(126, 180, "ABCD-EFGH", 0);
+auto status = showQr(screen, QrPayload{completeUri}, frame);
+```
+
+UTF-8 で 1〜320 バイト、既定の表示枠は 176×176 ピクセルです。160×160 未満の枠、画面外への配置、描画コマンドの空きが5件未満の場合は失敗します。失敗時は古い QR を消して `QR unavailable` を表示します。イベントからエラーをそのまま返すと MOD が終了するので、再発行などの処理を決めて `Status::ok({})` を返してください。
+
+Host は QR ごとに 64×64 の RGB565 タイルを4枚生成し、キャンバスのスプライト領域 32 KiB をすべて使います。作業用タイルは約 8 KiB です。更新中は描画中の旧フレームも一時的に残るため、内容が変わったときだけ呼び出し、使い終えた画面は閉じます。
+
 ## 実機への導入
 
 ESP-IDF 6.1 の Python 環境（esptool と pyserial）で、同じ配布物に含まれるホストZIPを展開せずに使います。次のコマンドは機器に書き込み、再起動します。PORT は接続先に置き換えてください。

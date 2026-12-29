@@ -4,6 +4,7 @@
 #include "gaze_tracking.hpp"
 #include "main_event.hpp"
 #include "mod_server_json.hpp"
+#include "qr.hpp"
 #include "responses_model_host.hpp"
 #include "responses_text_host.hpp"
 #include "rs30x_pan.hpp"
@@ -1692,6 +1693,8 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
             widgetTimer_ = std::chrono::steady_clock::now() + std::chrono::milliseconds(delay.ms);
         return SC_OK;
     }
+    case SC_MAIN_QR:
+        return ctx_.drawer ? qr::upload(*ctx_.drawer, data, size) : SC_UNAVAILABLE;
     case SC_MAIN_CURRENT:
     case SC_STARTUP_RESTART:
     case SC_MAIN_CLOSE:

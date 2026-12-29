@@ -41,6 +41,8 @@ jobs:
           source "$IDF_PATH/export.sh"
           apt-get update -qq
           apt-get install -y --no-install-recommends clang lld
+          python -m pip install zxing-cpp==3.0.0 pillow
+          python ../../sdk/tests/qr.py
           python tools/mod.py export-sdk -o build/dist/mod-sdk.zip
           python tools/mod.py build ../../packages/default_behavior/mod.cpp -o build/default.scmod
           python tools/firmware.py package --default-mod build/default.scmod -o build/dist/cores3-host.zip

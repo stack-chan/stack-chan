@@ -177,9 +177,8 @@ export const STACKCHAN_DEMO_IMAGE_AVATAR_PACK: ImageAvatarPack = {
   },
 }
 
-export const IMAGE_AVATAR_PACKS: Record<string, ImageAvatarPack> = {
-  [STACKCHAN_DEMO_IMAGE_AVATAR_PACK.id]: STACKCHAN_DEMO_IMAGE_AVATAR_PACK,
-}
+export const IMAGE_AVATAR_PACKS: Record<string, ImageAvatarPack> = Object.create(null)
+IMAGE_AVATAR_PACKS[STACKCHAN_DEMO_IMAGE_AVATAR_PACK.id] = STACKCHAN_DEMO_IMAGE_AVATAR_PACK
 
 export function registerImageAvatarPack(pack: ImageAvatarPack): ImageAvatarPack {
   if (!pack.id) {

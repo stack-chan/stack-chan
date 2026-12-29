@@ -38,6 +38,8 @@ class Startup {
 
     template <typename Module, typename Run>
     const char* launch(Module& module, unsigned slot, uint32_t generation, Run run) {
+        if (generation_ && (slot != slot_ || generation != generation_))
+            return "returning to active MOD";
         state_ = State::requesting;
         if (!module.event(SC_LAUNCH)) {
             state_ = State::idle;
@@ -45,7 +47,7 @@ class Startup {
         }
         const bool requested = state_ == State::requested;
         state_ = State::idle;
-        if (requested && resume_ != State::idle && slot == slot_ && generation == generation_) {
+        if (requested && generation_) {
             state_ = resume_;
         } else if (requested || setup_) {
             const auto entry = !setup_ ? Entry::splash : requested ? Entry::ble : Entry::bleOnly;
@@ -58,6 +60,6 @@ class Startup {
         }
         return nullptr;
     }
-    void finishSelection() { resume_ = State::idle; }
+    void finishSelection() { generation_ = 0; }
 };
 }

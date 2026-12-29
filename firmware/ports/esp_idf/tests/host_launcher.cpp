@@ -317,10 +317,12 @@ int main() {
     assert(screens == 2 && startup.ownsPower() && stackchan::startupOffline().value());
     assert(stackchan::useHostStartup().isErr());
     startup.resumeAfterManager(1, 2);
-    assert(startup.launch(broken, 0, 3, run));
+    assert(startup.launch(custom, 0, 3, run));
+    assert(startup.launch(custom, 1, 4, run));
     assert(!startup.launch(custom, 1, 2, run));
     startup.finishSelection();
     assert(screens == 2 && stackchan::startupOffline().value());
+    assert(startup.launch(broken, 0, 3, run));
     assert(!startup.launch(legacy, 0, 3, run));
     assert(!startup.ownsPower() && stackchan::startupOffline().isErr());
     d = {};

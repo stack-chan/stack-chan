@@ -71,7 +71,7 @@ git worktree add -b plans "$tmp/plans" linked
   script=firmware/ports/moddable/scripts/preflight.mjs
   head="$(git rev-parse HEAD)"
   zero=0000000000000000000000000000000000000000
-  update() { printf 'refs/heads/linked %s refs/heads/linked %s\n' "$head" "$1"; }
+  update() { printf 'refs/heads/plans %s refs/heads/linked %s\n' "$head" "$1"; }
   preview() { node "$script" --hook --dry-run; }
   expect() {
     local plan
@@ -80,6 +80,9 @@ git worktree add -b plans "$tmp/plans" linked
   }
 
   update "$zero" | expect cpp,moddable,web,Complete
+  printf 'HEAD~0 %s refs/heads/linked %s\n' "$head" "$zero" | expect cpp,moddable,web,Complete
+  if printf 'HEAD~1 %s refs/heads/linked %s\n' "$head" "$zero" | preview; then exit 1; fi
+  if printf 'unknown %s refs/heads/linked %s\n' "$head" "$zero" | preview; then exit 1; fi
   update "$zero" | STACKCHAN_PREFLIGHT=full preview | grep 'build:release:takao_core2_sg90'
   node "$script" --all --dry-run | grep 'build:release:takao_core2_sg90'
   if printf 'HEAD %s refs/unknown/bad %s\n' "$head" "$zero" | preview; then exit 1; fi

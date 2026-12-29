@@ -67,14 +67,11 @@ export function parsePushUpdates(input) {
       if (
         !/^refs\/(heads|tags)\//.test(remoteRef) ||
         local.length !== remote.length ||
-        (zero.test(local)
-          ? localRef !== '(delete)' || zero.test(remote)
-          : !/^(HEAD|refs\/(heads|tags)\/.+)$/.test(localRef) && localRef !== local)
+        (zero.test(local) ? localRef !== '(delete)' || zero.test(remote) : localRef === '(delete)')
       ) {
         throw new Error('Unsupported pre-push ref update')
       }
       git('check-ref-format', remoteRef)
-      if (localRef.startsWith('refs/')) git('check-ref-format', localRef)
       return { localRef, local, remoteRef, remote }
     })
     .filter(({ local, remoteRef }) => !zero.test(local) && remoteRef.startsWith('refs/heads/'))
@@ -363,7 +360,12 @@ export function pushPaths(updates, runGit = git, { resolvePrScope } = {}) {
 
 function ensureCleanHead(updates) {
   const head = git('rev-parse', 'HEAD').trim()
-  if (updates.some(({ local }) => local !== head)) {
+  if (
+    updates.some(
+      ({ local, localRef }) =>
+        local !== head || git('rev-parse', '--verify', '--end-of-options', localRef).trim() !== local,
+    )
+  ) {
     throw new Error('Push one checked-out branch at a time; preflight cannot validate another commit from this tree.')
   }
   if (git('status', '--porcelain', '--untracked-files=all', '--ignore-submodules=none').trim()) {

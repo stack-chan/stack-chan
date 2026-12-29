@@ -4,9 +4,10 @@ Install the hook from the repository root with:
 
     npm --prefix firmware/ports/moddable run install-hook
 
-Use Node 22.14 or later, Bash, Git and a C++20 g++. Install the locked npm
-dependencies in `firmware/ports/moddable` and `web`. The default hook does not
-install tools, flash devices or require an embedded SDK.
+Use Node 22.14 or later, Bash, Git and a C++20 g++. On POSIX systems the
+interactive hardware CLI test also needs `python3` with pseudo-terminal support.
+Install the locked npm dependencies in `firmware/ports/moddable` and `web`.
+The default hook does not install tools, flash devices or require an embedded SDK.
 
 ## What runs on push
 
@@ -71,7 +72,7 @@ job requires success for each selected check and an explicit skip for every
 other check. A documentation-only PR still reports this job. Push workflows
 retain their release and deployment jobs.
 
-Before merging this change, an administrator must require pull requests and
+To enforce the gate, an administrator must require pull requests and
 the `PR quality` status from GitHub Actions on develop and main. Require the
 branch to be up to date. Keep other required reviews and checks. Confirm
 that a failing candidate cannot merge and a docs-only candidate reports

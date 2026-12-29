@@ -7,6 +7,7 @@
 #include "stackchan/live_opus.hpp"
 #include "stackchan/opus_host.hpp"
 #include "stackchan/live_subscription.hpp"
+#include "stackchan/live_playback.hpp"
 #include "stackchan/mod_abi.h"
 #include <algorithm>
 #include <atomic>
@@ -38,8 +39,18 @@ std::mutex eventLock;
 Subscription* events{};
 Exchange* exchange{};
 Delegations* delegates{};
-void discardSubscription() {
+bool draining{};
+void freeEvents() {
+    if (events) {
+        events->~Subscription();
+        heap_caps_free(events);
+        events = nullptr;
+    }
+    draining = false;
+}
+void discardSubscription(bool workerExit = false) {
     std::lock_guard lock(eventLock);
+    draining = workerExit && exchange && events && events->pending();
     if (exchange) {
         exchange->~Exchange();
         heap_caps_free(exchange);
@@ -50,11 +61,8 @@ void discardSubscription() {
         heap_caps_free(delegates);
         delegates = nullptr;
     }
-    if (events) {
-        events->~Subscription();
-        heap_caps_free(events);
-        events = nullptr;
-    }
+    if (!draining)
+        freeEvents();
 }
 using Json = std::unique_ptr<cJSON, decltype(&cJSON_Delete)>;
 const char* field(cJSON* object, const char* name) {
@@ -128,7 +136,8 @@ std::string credential() {
 #endif
 class Call final : public Events {
   public:
-    Call(const sc_live_route_options& o, ChannelLabel label) : options(o), peer(http, *this, label) {}
+    Call(const sc_live_route_options& o, ChannelLabel label)
+        : options(o), peer(http, *this, label), runtimeEvents(label == ChannelLabel::events) {}
     uint32_t run() {
 #ifdef STACKCHAN_LIVE_FIXTURE_URL
         const char* endpoint = STACKCHAN_LIVE_FIXTURE_URL;
@@ -385,11 +394,22 @@ class Call final : public Events {
             return 0;
         if (xMessageBufferSend(incoming, p, size_t(n), 0) != size_t(n))
             ++dropped;
+        else if (runtimeEvents)
+            turns.queued();
         return 0;
     }
     void playbackLoop() {
         while (playbackState != Playback::stop && duplex.healthy()) {
             const size_t n = xMessageBufferReceive(incoming, encoded, sizeof(encoded), pdMS_TO_TICKS(10));
+            if (runtimeEvents) {
+                if (turns.needsFlush())
+                    duplex.interruptPlayback();
+                if (n) {
+                    turns.received();
+                    if (turns.discarded())
+                        continue;
+                }
+            }
             if (!n) {
                 if (playbackState == Playback::drain && xMessageBufferIsEmpty(incoming) && duplex.playbackEmpty())
                     break;
@@ -408,6 +428,8 @@ class Call final : public Events {
             }
             size_t offset = 0;
             while (offset < samples && playbackState != Playback::stop && duplex.healthy()) {
+                if (runtimeEvents && turns.discarded())
+                    break;
                 const size_t sent = duplex.writeSome(decoded + offset, samples - offset);
                 offset += sent;
                 rendered += sent;
@@ -426,10 +448,12 @@ class Call final : public Events {
         std::string_view type = field(event.get(), "type");
         if (raw()) {
             std::lock_guard lock(eventLock);
-            if (stop)
-                return 0;
             if (started && events && !type.empty())
                 events->offer(event.get(), type.data());
+            if (stop)
+                return 0;
+            if (runtimeEvents && interrupted(event.get()))
+                turns.interrupt();
             if (!exchange->receive(bytes)) {
                 failed = true;
                 return ESP_PEER_ERR_BAD_DATA;
@@ -453,7 +477,7 @@ class Call final : public Events {
                                        [this](auto id, auto text) { enqueue(id, text); });
             }
         }
-        if (!stop && events && !type.empty()) {
+        if ((!stop || exchange) && events && !type.empty()) {
             std::lock_guard lock(eventLock);
             events->offer(event.get(), type.data());
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
@@ -501,6 +525,8 @@ class Call final : public Events {
     Duplex duplex;
     Opus codec;
     Conversation peer;
+    const bool runtimeEvents;
+    PlaybackTurns turns;
     StaticMessageBuffer_t queueControl{};
     MessageBufferHandle_t incoming{};
     TaskHandle_t playbackTask{};
@@ -522,7 +548,7 @@ void task(void* arg) {
     auto end = call->run();
     call->~Call();
     heap_caps_free(call);
-    discardSubscription();
+    discardSubscription(true);
     level = 0;
     muted = false;
     wanted = -1;
@@ -556,7 +582,10 @@ int32_t hostCall(uint32_t op, uint8_t* data, uint32_t size) {
         std::lock_guard lock(eventLock);
         if (!events)
             return SC_UNAVAILABLE;
-        return events->next(data) ? SC_OK : SC_LIMIT;
+        auto status = events->next(data) ? SC_OK : SC_LIMIT;
+        if (draining && !events->pending())
+            freeEvents();
+        return status;
     }
     if (op == SC_LIVE_DELEGATE && data) {
         std::lock_guard lock(eventLock);
@@ -612,6 +641,7 @@ int32_t hostCall(uint32_t op, uint8_t* data, uint32_t size) {
             return SC_INVALID;
         if (modOpus.active() || running.exchange(true))
             return SC_BUSY;
+        discardSubscription();
         if (settings.delegation == SC_DELEGATE_CLIENT) {
             auto* storage = heap_caps_malloc(sizeof(Delegations), MALLOC_CAP_8BIT | MALLOC_CAP_SPIRAM);
             if (!storage) {
@@ -690,6 +720,7 @@ void releaseHost() {
     stop = true;
     while (running.load())
         vTaskDelay(1);
+    discardSubscription();
     phase = SC_LIVE_IDLE;
 }
 } // namespace stackchan::live

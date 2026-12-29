@@ -88,6 +88,7 @@ See the [schematics](./schematics/README.md) for board information.
 
 - [Firmware development](./firmware/ports/moddable/README.md)
 - [CoreS3 C++ host (experimental)](./firmware/ports/esp_idf/README.md)
+- C++ MODs for the experimental CoreS3 host: [implementation guide](./firmware/ports/esp_idf/docs/mod/implementation-guide.md), [SDK guide](./firmware/sdk/README.md), and [hello_balloon example](./firmware/packages/examples/hello_balloon/mod.cpp)
 - [MOD development](./firmware/ports/moddable/mods/README.md)
 - [MOD implementation guide](./firmware/ports/moddable/docs/mod/implementation-guide.md)
 - [Firmware API](./firmware/ports/moddable/docs/mod/api.md)

@@ -1,4 +1,6 @@
 #include "stackchan/live.hpp"
+#include "stackchan/opus.hpp"
+#include "stackchan/opus_host.hpp"
 #include "stackchan/live_exchange.hpp"
 #include <cassert>
 #include <cstring>
@@ -7,8 +9,27 @@
 using namespace stackchan;
 
 static live::Exchange exchangeForCall(true);
+struct Codec {
+    int openXiaozhi(unsigned rate, unsigned ms) { return rate != 24000 || ms != 20; }
+    int encodeXiaozhi(const int16_t (&pcm)[960], uint8_t* packet, unsigned cap, unsigned& n) {
+        assert(cap == 1275 && pcm[959] == 42);
+        packet[0] = 3;
+        n = 1;
+        return 0;
+    }
+    int decode(const uint8_t* packet, unsigned length, int16_t* pcm, unsigned cap, unsigned& n) {
+        assert(cap == 2880 && length == 1 && packet[0] == 3);
+        pcm[479] = 42;
+        n = 480;
+        return 0;
+    }
+    void close() {}
+};
+static live::ModOpus<Codec> codec;
 static unsigned closes;
 extern "C" int32_t stackchan_call(uint32_t op, void* data, uint32_t size) {
+    if (op >= SC_OPUS_OPEN && op <= SC_OPUS_CLOSE)
+        return codec.request(op, static_cast<uint8_t*>(data), size);
     if (op == SC_LIVE_OPEN_PEER)
         return SC_OK;
     if (op == SC_LIVE_CLOSE) {
@@ -38,6 +59,23 @@ struct Adapter {
 };
 
 int main() {
+    sc_opus_encode capture{};
+    sc_opus_decode playback{};
+    assert(opus::encode(capture).error() == SC_UNAVAILABLE);
+    assert(opus::open(0, 20).isErr());
+    assert(opus::open(24000, 20).isOk());
+    assert(opus::open(24000, 20).error() == SC_BUSY);
+    capture.pcm[959] = 42;
+    assert(opus::encode(capture).value() == 1);
+    playback.length = 1276;
+    assert(opus::decode(playback).error() == SC_INVALID);
+    playback.length = 1;
+    playback.packet[0] = capture.packet[0];
+    assert(opus::decode(playback).value() == 480 && playback.pcm[479] == 42);
+    codec.close();
+    assert(opus::decode(playback).error() == SC_UNAVAILABLE);
+    assert(opus::open(24000, 20).isOk());
+    assert(opus::close().isOk() && opus::close().isOk());
     StackchanContext ctx{};
     Adapter adapter;
     live::PeerSession<Adapter> session;

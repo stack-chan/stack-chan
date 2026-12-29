@@ -5,6 +5,7 @@
 #include "stackchan/live_delegations.hpp"
 #include "stackchan/live_duplex.hpp"
 #include "stackchan/live_opus.hpp"
+#include "stackchan/opus_host.hpp"
 #include "stackchan/live_subscription.hpp"
 #include "stackchan/mod_abi.h"
 #include <algorithm>
@@ -32,6 +33,7 @@ namespace {
 std::atomic<uint32_t> phase{SC_LIVE_IDLE}, level{};
 std::atomic<int> wanted{-1};
 std::atomic<bool> muted{}, stop{}, running{};
+ModOpus<Opus> modOpus;
 std::mutex eventLock;
 Subscription* events{};
 Exchange* exchange{};
@@ -531,6 +533,11 @@ void task(void* arg) {
 }
 } // namespace
 int32_t hostCall(uint32_t op, uint8_t* data, uint32_t size) {
+    if (op >= SC_OPUS_OPEN && op <= SC_OPUS_CLOSE) {
+        if (op == SC_OPUS_OPEN && running)
+            return SC_BUSY;
+        return modOpus.request(op, data, size);
+    }
     if (op == SC_LIVE_CONFIGURED && size == sizeof(uint32_t) && data) {
 #ifdef STACKCHAN_LIVE_FIXTURE_URL
         const uint32_t configured = 1;
@@ -603,7 +610,7 @@ int32_t hostCall(uint32_t op, uint8_t* data, uint32_t size) {
         }
         if (!external && !valid(settings.session, settings.delegation))
             return SC_INVALID;
-        if (running.exchange(true))
+        if (modOpus.active() || running.exchange(true))
             return SC_BUSY;
         if (settings.delegation == SC_DELEGATE_CLIENT) {
             auto* storage = heap_caps_malloc(sizeof(Delegations), MALLOC_CAP_8BIT | MALLOC_CAP_SPIRAM);
@@ -678,6 +685,7 @@ int32_t hostCall(uint32_t op, uint8_t* data, uint32_t size) {
     return SC_INVALID;
 }
 void releaseHost() {
+    modOpus.close();
     stop = true;
     while (running.load())
         vTaskDelay(1);

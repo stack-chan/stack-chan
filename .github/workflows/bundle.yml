@@ -16,20 +16,6 @@ on:
       - ".github/workflows/bundle.yml"
       - ".github/workflows/cloudflare-preview.yml"
   pull_request:
-    branches:
-      - develop
-      - feat/webrtc-runtime-coexistence
-      - main
-    paths:
-      - "firmware/**"
-      - "web/**"
-      - "**/*.kicad_sch"
-      - "**/*.kicad_pcb"
-      - "schematics/**/*.kibot.yaml"
-      - ".github/scripts/**"
-      - ".github/actions/setup/action.yml"
-      - ".github/workflows/bundle.yml"
-      - ".github/workflows/cloudflare-preview.yml"
 
 permissions:
   contents: read
@@ -39,7 +25,74 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  classify:
+    runs-on: ubuntu-latest
+    outputs:
+      plan: ${{ steps.select.outputs.plan }}
+    steps:
+      - uses: actions/checkout@v7
+        if: github.event_name == 'pull_request'
+        with:
+          fetch-depth: 2
+          sparse-checkout: |
+            .github/scripts
+            firmware/ports/moddable/scripts/lib
+          persist-credentials: false
+      - id: select
+        if: github.event_name == 'pull_request'
+        run: node .github/scripts/pr-gate.mjs select
+
+  tests:
+    needs: classify
+    if: github.event_name == 'pull_request' && fromJSON(needs.classify.outputs.plan).tests
+    uses: ./.github/workflows/build.yml
+    with:
+      firmware: ${{ fromJSON(needs.classify.outputs.plan).moddable }}
+
+  cores3:
+    needs: classify
+    if: github.event_name == 'pull_request' && fromJSON(needs.classify.outputs.plan).cores3
+    uses: ./.github/workflows/cores3-idf.yml
+
+  editor:
+    needs: classify
+    if: github.event_name == 'pull_request' && fromJSON(needs.classify.outputs.plan).editor
+    uses: ./.github/workflows/avatar-dsl-editor.yml
+
+  cases:
+    needs: classify
+    if: github.event_name == 'pull_request' && fromJSON(needs.classify.outputs.plan).cases
+    uses: ./.github/workflows/solidcraft.yml
+
+  schematics:
+    needs: classify
+    if: github.event_name == 'pull_request' && fromJSON(needs.classify.outputs.plan).schematics
+    uses: ./.github/workflows/build-schematics.yml
+
+  release:
+    needs: classify
+    if: github.event_name == 'pull_request' && fromJSON(needs.classify.outputs.plan).release
+    uses: ./.github/workflows/build-release-assets.yml
+
+  quality:
+    name: ${{ github.event_name == 'pull_request' && 'PR quality' || 'No PR on push' }}
+    if: always() && github.event_name == 'pull_request'
+    needs: [classify, tests, cores3, editor, cases, schematics, release, firmware, web, build]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: |
+            .github/scripts
+            firmware/ports/moddable/scripts/lib
+          persist-credentials: false
+      - env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: node .github/scripts/pr-gate.mjs verify
+
   firmware:
+    needs: classify
+    if: github.event_name == 'push' || fromJSON(needs.classify.outputs.plan).bundle
     name: Release build (${{ matrix.target }})
     # Match the Ubuntu 24.04 / Python 3.12 ESP-IDF toolchain cache.
     runs-on: ubuntu-24.04
@@ -99,6 +152,8 @@ jobs:
           if-no-files-found: error
 
   web:
+    needs: classify
+    if: github.event_name == 'push' || fromJSON(needs.classify.outputs.plan).bundle
     name: Bundle web artifacts
     # Match the Ubuntu 24.04 / Python 3.12 ESP-IDF toolchain cache.
     runs-on: ubuntu-24.04
@@ -106,6 +161,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+          fetch-depth: 2
       - name: Setup
         uses: ./.github/actions/setup
         with:
@@ -128,6 +184,10 @@ jobs:
       - name: Build web application
         working-directory: ./firmware/ports/moddable
         run: npm --prefix ../../../web run build
+      - name: Build changed example MODs
+        if: github.event_name == 'pull_request'
+        working-directory: ./firmware/ports/moddable
+        run: source "$HOME/.local/share/xs-dev-export.sh" && node scripts/preflight.mjs --pr-mods
       - name: Build and stage official Gallery MOD archives
         working-directory: ./firmware/ports/moddable
         run: source "$HOME/.local/share/xs-dev-export.sh" && node scripts/build-gallery-mods.mjs

@@ -1,0 +1,24 @@
+name: build-schematics
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  build-schematics:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: INTI-CMNB/KiBot@v2_k7
+        with:
+          config: schematics/m5-pantilt/m5-pantilt.kibot.yaml
+          schema: schematics/m5-pantilt/m5-pantilt.kicad_sch
+          board: schematics/m5-pantilt/m5-pantilt.kicad_pcb
+          dir: generated
+      - name: Upload results
+        uses: actions/upload-artifact@v7
+        with:
+          name: schematics-files
+          path: generated

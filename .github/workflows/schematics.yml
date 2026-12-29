@@ -10,15 +10,7 @@ on:
       - '**/*.kicad_pcb'
       - 'schematics/**/*.kibot.yaml'
       - '.github/workflows/schematics.yml'
-  pull_request:
-    branches:
-      - develop
-      - main
-    paths:
-      - '**/*.kicad_sch'
-      - '**/*.kicad_pcb'
-      - 'schematics/**/*.kibot.yaml'
-      - '.github/workflows/schematics.yml'
+      - '.github/workflows/build-schematics.yml'
 
 permissions:
   contents: read
@@ -29,20 +21,7 @@ concurrency:
 
 jobs:
   build-schematics:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: INTI-CMNB/KiBot@v2_k7
-        with:
-          config: schematics/m5-pantilt/m5-pantilt.kibot.yaml
-          schema: schematics/m5-pantilt/m5-pantilt.kicad_sch
-          board: schematics/m5-pantilt/m5-pantilt.kicad_pcb
-          dir: generated
-      - name: Upload results
-        uses: actions/upload-artifact@v7
-        with:
-          name: schematics-files
-          path: generated
+    uses: ./.github/workflows/build-schematics.yml
 
   deploy-schematics:
     needs: build-schematics

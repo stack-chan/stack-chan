@@ -19,6 +19,7 @@ const [
   buildWorkflow,
   bundleWorkflow,
   releaseWorkflow,
+  releaseAssetsWorkflow,
   simulatorBuildScript,
   editorToolsBuildScript,
   editorToolsXscWrapper,
@@ -41,6 +42,7 @@ const [
   readFile(new URL('../.github/workflows/build.yml', import.meta.url), 'utf8'),
   readFile(new URL('../.github/workflows/bundle.yml', import.meta.url), 'utf8'),
   readFile(new URL('../.github/workflows/release.yml', import.meta.url), 'utf8'),
+  readFile(new URL('../.github/workflows/build-release-assets.yml', import.meta.url), 'utf8'),
   readFile(new URL('../firmware/ports/moddable/scripts/build-wasm.sh', import.meta.url), 'utf8'),
   readFile(new URL('../firmware/ports/moddable/scripts/build-editor-tools.sh', import.meta.url), 'utf8'),
   readFile(new URL('../firmware/ports/moddable/scripts/xsc-without-debug-paths.sh', import.meta.url), 'utf8'),
@@ -147,10 +149,14 @@ assert.ok(
   'editor tools build must use the deterministic xsc wrapper'
 )
 assert.match(editorToolsXscWrapper, /\[\[ "\$arg" != "-d" \]\]/)
+assert.equal(
+  parseYaml(releaseWorkflow).jobs['build-release-assets'].uses,
+  './.github/workflows/build-release-assets.yml'
+)
 for (const [name, source] of [
   ['build workflow', buildWorkflow],
   ['bundle workflow', bundleWorkflow],
-  ['release workflow', releaseWorkflow],
+  ['release asset workflow', releaseAssetsWorkflow],
 ]) {
   const workflow = parseYaml(source)
   const pinnedVersions = Object.values(workflow.jobs ?? {})

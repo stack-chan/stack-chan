@@ -51,7 +51,7 @@ git worktree add -b linked "$tmp/linked"
   cp "$root/firmware/ports/moddable/scripts/preflight.mjs" firmware/ports/moddable/scripts/preflight.mjs
   mkdir -p firmware/ports/moddable/scripts/lib web/src web/editor
   cp "$root/firmware/ports/moddable/scripts/lib/check-scope.mjs" firmware/ports/moddable/scripts/lib/
-  touch web/editor/example.test.mjs web/gallery-archives.test.mjs
+  touch web/editor/example.test.mjs web/gallery-archives.test.mjs web/check-editor-artifacts.mjs
   echo '{"scripts":{"typecheck":"node typecheck.mjs"}}' > web/package.json
   cat > web/typecheck.mjs <<'JS'
 import { execFileSync } from 'node:child_process'

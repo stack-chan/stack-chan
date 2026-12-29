@@ -15,7 +15,7 @@ install tools, flash devices or require an embedded SDK.
 - Moddable changes run Biome, the test project's TypeScript check without
   emission, manifest and module structure tests, runner completion tests,
   hardware CLI tests and installer mocks.
-- Web changes run the web type check, editor tests and gallery archive tests.
+- Web changes run the type check, editor artifact checks, editor tests and gallery archive tests.
 - Mixed changes combine these groups. Shared code, partition maps, unknown
   paths, new branches and unavailable comparison objects run all three groups.
 - Ordinary Markdown, case and schematics changes skip local builds. CI selects

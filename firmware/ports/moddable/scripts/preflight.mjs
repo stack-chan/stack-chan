@@ -425,6 +425,7 @@ function lightChecks({ paths, full }) {
       name: 'web',
       commands: [
         web('typecheck'),
+        ['node', '../../../web/check-editor-artifacts.mjs'],
         ['node', '--test', '../../../web/editor/*.test.mjs', '../../../web/gallery-archives.test.mjs'],
       ],
     })

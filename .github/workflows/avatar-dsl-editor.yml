@@ -1,14 +1,7 @@
 name: Avatar DSL editor
 
 on:
-  pull_request:
-    paths:
-      - "web/**"
-      - "firmware/core/expression/avds/**"
-      - "firmware/ports/moddable/tools/avatar-dsl/**"
-      - "firmware/ports/moddable/mods/examples/avatar-dsl/**"
-      - "firmware/ports/moddable/host/modules/ui/components/face/avatar-native/**"
-      - ".github/workflows/avatar-dsl-editor.yml"
+  workflow_call:
   workflow_dispatch:
 
 permissions:

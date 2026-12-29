@@ -54,6 +54,16 @@ jobs:
             ).href
             const { resolvePreviewPullRequest } = await import(helperUrl)
             const run = context.payload.workflow_run
+            if (run.conclusion === 'success') {
+              const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRun, {
+                ...context.repo, run_id: run.id, per_page: 100,
+              })
+              if (jobs.some(job => job.name === 'build' && job.conclusion === 'skipped')) {
+                core.notice('This PR did not request a Pages bundle')
+                core.setOutput('eligible', 'false')
+                return
+              }
+            }
             const resolution = await resolvePreviewPullRequest({
               github,
               owner: context.repo.owner,

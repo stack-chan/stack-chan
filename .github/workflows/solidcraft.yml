@@ -2,10 +2,7 @@ name: SolidCraft cases
 
 on:
   workflow_dispatch:
-  pull_request:
-    paths:
-      - "case/solidcraft/**"
-      - ".github/workflows/solidcraft.yml"
+  workflow_call:
   push:
     branches: [develop, main]
     paths:

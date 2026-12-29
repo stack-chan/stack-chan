@@ -4,16 +4,26 @@ Install the hook from the repository root with:
 
     npm --prefix firmware/ports/moddable run install-hook
 
-Use the same Linux/WSL environment as CI: Node 22, installed firmware and web npm
-dependencies, the pinned Moddable SDK and ESP-IDF, Emscripten, Linux simulator
-dependencies, and Chromium for visual tests. See the setup action for versions.
-The hook does not install dependencies or flash hardware.
+Use Node 22.14 or later, Bash, Git and a C++20 g++. Install the locked npm
+dependencies in `firmware/ports/moddable` and `web`. The default hook does not
+install tools, flash devices or require an embedded SDK.
+
+## What runs on push
+
+- ESP-IDF changes run host syntax checks for the live exchange and neck motion
+  fixtures. These cannot compile arbitrary IDF components. CI builds the CoreS3 host.
+- Moddable changes run Biome, the test project's TypeScript check without
+  emission, manifest and module structure tests, runner completion tests,
+  hardware CLI tests and installer mocks.
+- Web changes run the web type check, editor tests and gallery archive tests.
+- Mixed changes combine these groups. Shared code, partition maps, unknown
+  paths, new branches and unavailable comparison objects run all three groups.
+- Ordinary Markdown, case and schematics changes skip local builds. CI selects
+  the relevant CAD and schematic jobs.
 
 The hook validates the checked-out commit against the remote OID supplied by Git.
 Commit or stash work first. Pushing a different checked-out commit is rejected;
-use its own clean worktree. New branches and unavailable remote OIDs use the
-full suite, as do shared firmware/API changes and unclassified paths. Existing
-branches use their actual remote-to-local tree diff, including deletions. When
+use its own clean worktree. Existing branches use their actual remote-to-local tree diff, including deletions. When
 an existing same-repository GitHub PR has merged its verified current target,
 preflight may instead include both the old PR’s changes and the updated PR’s
 changes, excluding only changes already on the target. It verifies the open PR’s
@@ -29,23 +39,12 @@ unavailable, it uses the original remote-to-local diff. No target branch is gues
 retain the previous conservative behavior.
 Branch deletions and tag pushes do not run this hook. GitHub CI remains required.
 
-- Web source: web types, tests, editor artifact verification and build.
-- Web tooling: also WASM build and visual browser checks.
-- Standalone example MOD: firmware checks, XS tests, package tests, targeted MOD
-  build, gallery generation and web verification.
-- Standalone hardware test CLI and its tests/docs (when the CLI and its test
-  are present): pinned Biome, fast Node checks, the hardware-test and installer
-  mock tests, and CLI help. The only `firmware/ports/moddable/package.json` exception is adding
-  the exact `test:hardware` script and registering its test without other
-  changes; dependency changes select full checks.
-- Shared firmware, API, workflow or unknown changes: the full suite, including
-  both Linux smokes, native AVDS, WASM and all six release targets.
+## Run the previous checks
 
-The first version deliberately runs the complete XS manifest suite for firmware
-changes rather than assuming that a path substring captures transitive users.
-The release checks catch the small original M5Stack partition as well as the
-current CoreS3. Incremental builds are reused; clean generated build output when
-switching toolchain or manifest mappings as described in AGENTS.md.
+Set `STACKCHAN_PREFLIGHT=full` for a push to restore the previous change-aware
+selection. This includes six release builds for a new branch. Use Linux or WSL
+with the pinned Moddable and ESP-IDF SDKs, Emscripten, simulator dependencies
+and Chromium. See the setup action for versions.
 
 Run the whole gate manually from a clean checkout:
 
@@ -62,5 +61,27 @@ To reproduce an individual group (for example an XS failure):
 A failed command or unavailable prerequisite blocks the push. CI also checks
 additional conditions (including clean checkout, sanitizer runs, dependency
 audit, packaging and deployment); this hook is not a replacement for Actions.
-The ESP-IDF C++ quality gate is not present on this develop baseline and is
-outside this initial integration.
+
+## Require the PR gate before rollout
+
+Bundle runs on every pull request. It compares the merge candidate with its
+first parent after checking both parent SHAs. It calls Build, CoreS3, Avatar
+DSL, SolidCraft, schematics and release validation as needed. The `PR quality`
+job requires success for each selected check and an explicit skip for every
+other check. A documentation-only PR still reports this job. Push workflows
+retain their release and deployment jobs.
+
+Before merging this change, an administrator must require pull requests and
+the `PR quality` status from GitHub Actions on develop and main. Require the
+branch to be up to date. Keep other required reviews and checks. Confirm
+that a failing candidate cannot merge and a docs-only candidate reports
+success. Until enforcement is active, a red job alone cannot prevent a merge.
+Review workflow and classifier edits as part of the PR.
+
+## Measure the first 30 days
+
+For a local audit, record one JSON line per attempt outside the checkout.
+Keep only date, HEAD SHA, selected groups, elapsed milliseconds, exit code
+and a manually assigned cause (product, tooling, environment or unknown).
+Exclude command output and remote URLs. Keep at most 500 records and remove
+records after 30 days. The hook does not collect or upload this data.

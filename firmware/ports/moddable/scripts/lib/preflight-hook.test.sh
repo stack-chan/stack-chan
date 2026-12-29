@@ -49,23 +49,69 @@ git worktree add -b linked "$tmp/linked"
 (
   cd "$tmp/linked"
   cp "$root/firmware/ports/moddable/scripts/preflight.mjs" firmware/ports/moddable/scripts/preflight.mjs
-  mkdir -p web/src
-  cat > web/package.json <<'JSON'
-{
-  "scripts": {
-    "typecheck": "git -C \"$PREFLIGHT_FOREIGN_REPO\" rev-parse HEAD > \"$PREFLIGHT_FOREIGN_HEAD\"",
-    "test": "true",
-    "check:editor-artifacts": "true",
-    "build": "true"
-  }
-}
-JSON
+  mkdir -p firmware/ports/moddable/scripts/lib web/src web/editor
+  cp "$root/firmware/ports/moddable/scripts/lib/check-scope.mjs" firmware/ports/moddable/scripts/lib/
+  touch web/editor/example.test.mjs web/gallery-archives.test.mjs
+  echo '{"scripts":{"typecheck":"node typecheck.mjs"}}' > web/package.json
+  cat > web/typecheck.mjs <<'JS'
+import { execFileSync } from 'node:child_process'
+import { writeFileSync } from 'node:fs'
+writeFileSync(process.env.PREFLIGHT_FOREIGN_HEAD, execFileSync('git', ['-C', process.env.PREFLIGHT_FOREIGN_REPO, 'rev-parse', 'HEAD']))
+JS
   git add .
   git commit -m 'prepare linked worktree'
   git push origin linked
   touch web/src/change.ts
   git add web/src/change.ts
   git commit -m 'change web source'
+)
+git worktree add -b plans "$tmp/plans" linked
+(
+  cd "$tmp/plans"
+  script=firmware/ports/moddable/scripts/preflight.mjs
+  head="$(git rev-parse HEAD)"
+  zero=0000000000000000000000000000000000000000
+  update() { printf 'refs/heads/linked %s refs/heads/linked %s\n' "$head" "$1"; }
+  preview() { node "$script" --hook --dry-run; }
+  expect() {
+    local plan
+    plan="$(preview | sed -n 's/^\[preflight\] //p' | paste -sd, -)"
+    test "$plan" = "$1" || { echo "Expected $1, got $plan" >&2; exit 1; }
+  }
+
+  update "$zero" | expect cpp,moddable,web,Complete
+  update "$zero" | STACKCHAN_PREFLIGHT=full preview | grep 'build:release:takao_core2_sg90'
+  node "$script" --all --dry-run | grep 'build:release:takao_core2_sg90'
+  if printf 'HEAD %s refs/unknown/bad %s\n' "$head" "$zero" | preview; then exit 1; fi
+  if printf 'HEAD %s refs/heads/linked %s\n' "$after" "$zero" | preview; then exit 1; fi
+  touch untracked
+  if update "$zero" | preview; then exit 1; fi
+  rm untracked
+
+  change() {
+    before="$head"
+    git add -A
+    git commit -qm fixture
+    head="$(git rev-parse HEAD)"
+    update "$before" | expect "$1"
+  }
+  mkdir -p docs firmware/ports/esp_idf firmware/abi
+  touch docs/info.md
+  change 'No applicable checks'
+  touch firmware/ports/esp_idf/main.cpp
+  change cpp,Complete
+  cpp_base="$head"
+  mv firmware/ports/esp_idf/main.cpp web/src/moved.ts
+  change cpp,web,Complete
+  rm web/src/moved.ts
+  change web,Complete
+  touch firmware/ports/moddable/mod.js
+  change moddable,Complete
+  { update "$cpp_base"; update "$before"; } | expect cpp,moddable,Complete
+  touch firmware/abi/test.h
+  change cpp,moddable,web,Complete
+  touch unknown
+  change cpp,moddable,web,Complete
 )
 lefthook install
 
@@ -84,6 +130,7 @@ git push origin main
 test "$(git --git-dir="$tmp/remote.git" rev-parse refs/heads/main)" = "$after"
 echo 'Deletion-only push hook: passed'
 
+if command -v cygpath >/dev/null; then tmp="$(cygpath -m "$tmp")"; fi
 export PREFLIGHT_FOREIGN_REPO="$tmp/remote.git"
 export PREFLIGHT_FOREIGN_HEAD="$tmp/foreign-head"
 git -C "$tmp/linked" push origin linked

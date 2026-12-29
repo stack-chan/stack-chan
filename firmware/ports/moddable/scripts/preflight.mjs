@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { isDeepStrictEqual } from 'node:util'
+import { scope } from './lib/check-scope.mjs'
 
 const root = fileURLToPath(new URL('../../../../', import.meta.url))
 const firmware = join(root, 'firmware/ports/moddable')
@@ -63,6 +64,17 @@ export function parsePushUpdates(input) {
       if (fields.length !== 4 || !oid.test(local) || !oid.test(remote)) {
         throw new Error(`Invalid pre-push ref update: ${line}`)
       }
+      if (
+        !/^refs\/(heads|tags)\//.test(remoteRef) ||
+        local.length !== remote.length ||
+        (zero.test(local)
+          ? localRef !== '(delete)' || zero.test(remote)
+          : !/^(HEAD|refs\/(heads|tags)\/.+)$/.test(localRef) && localRef !== local)
+      ) {
+        throw new Error('Unsupported pre-push ref update')
+      }
+      git('check-ref-format', remoteRef)
+      if (localRef.startsWith('refs/')) git('check-ref-format', localRef)
       return { localRef, local, remoteRef, remote }
     })
     .filter(({ local, remoteRef }) => !zero.test(local) && remoteRef.startsWith('refs/heads/'))
@@ -359,6 +371,66 @@ function ensureCleanHead(updates) {
   }
 }
 
+function lightChecks({ paths, full }) {
+  const { cpp, moddable, web: browser } = scope(paths, full)
+  const plan = []
+  if (cpp)
+    plan.push({
+      name: 'cpp',
+      commands: [
+        [
+          'g++',
+          '-std=c++20',
+          '-fsyntax-only',
+          '-Wno-attributes',
+          '-I../esp_idf/components/live_peer/include',
+          '-I../../abi/include',
+          '-I../../sdk/core/include',
+          '-I../../core/include',
+          '../esp_idf/tests/live_exchange.cpp',
+        ],
+        [
+          'g++',
+          '-std=c++17',
+          '-Wall',
+          '-Wextra',
+          '-Werror',
+          '-fsyntax-only',
+          '../../core/motion/neck_trajectory.cpp',
+          '../../core/motion/tests/targets.cpp',
+        ],
+      ],
+    })
+  if (moddable)
+    plan.push({
+      name: 'moddable',
+      commands: [
+        ['node', 'node_modules/@biomejs/biome/bin/biome', 'ci', '.', '--error-on-warnings'],
+        ['node', 'node_modules/typescript/bin/tsc', '-p', 'tsconfig.test.json', '--noEmit'],
+        [
+          'node',
+          '--experimental-strip-types',
+          '--test',
+          'host/**/*manifest.architecture.ts',
+          'host/modules/testing/module-structure.architecture.ts',
+          'scripts/lib/module-test-completion.test.mjs',
+          'scripts/hardware-test.test.mjs',
+          '../../../web/editor/esptool-installer.test.mjs',
+        ],
+        ['node', 'scripts/hardware-test.mjs', '--help'],
+      ],
+    })
+  if (browser)
+    plan.push({
+      name: 'web',
+      commands: [
+        web('typecheck'),
+        ['node', '--test', '../../../web/editor/*.test.mjs', '../../../web/gallery-archives.test.mjs'],
+      ],
+    })
+  return plan
+}
+
 function runPlan(plan, { dryRun, local }) {
   const env = { ...process.env }
   if (local) {
@@ -380,12 +452,18 @@ function runPlan(plan, { dryRun, local }) {
             'preflight',
             ...command,
           ]
-        : command
+        : process.platform === 'win32' && command[0] === 'npm'
+          ? ['bash', '-c', 'exec "$@"', 'preflight', ...command]
+          : command
       const result = spawnSync(args[0], args.slice(1), { cwd: firmware, env, stdio: ['ignore', 'inherit', 'inherit'] })
       if (result.error) throw result.error
       if (result.status !== 0) throw new Error(`${name} failed (${result.signal ?? result.status})`)
     }
   }
+}
+
+function hasExampleManifest(mod) {
+  return existsSync(join(firmware, 'mods', 'examples', mod, 'manifest.json'))
 }
 
 function main() {
@@ -394,6 +472,15 @@ function main() {
   const mode = args.filter((arg) => arg !== '--dry-run')
   const remoteUrl = mode[0] === '--hook' && mode.length === 3 ? mode.pop() : undefined
   if (remoteUrl !== undefined) mode.pop()
+  if (mode.length === 1 && mode[0] === '--pr-mods') {
+    const paths = git('diff', '--no-renames', '--name-only', '-z', 'HEAD^1', 'HEAD', '--').split('\0').filter(Boolean)
+    const plan = planChecks(paths, { hasManifest: hasExampleManifest })
+    runPlan(
+      plan.filter(({ name }) => name === 'mod'),
+      { dryRun, local: false },
+    )
+    return
+  }
   if (mode[0] === '--check' && mode.length === 2 && Object.hasOwn(checks, mode[1])) {
     const names = mode[1] === 'gallery' ? ['editor', 'wasm', 'web', 'gallery'] : [mode[1]]
     runPlan(
@@ -404,13 +491,14 @@ function main() {
   }
   if (mode.length !== 1 || !['--hook', '--all'].includes(mode[0])) {
     throw new Error(
-      'Usage: node firmware/ports/moddable/scripts/preflight.mjs (--hook | --all | --check NAME) [--dry-run]',
+      'Usage: node firmware/ports/moddable/scripts/preflight.mjs (--hook | --all | --pr-mods | --check NAME) [--dry-run]',
     )
   }
   let selection = { paths: [], full: true }
   const scopedUpdates = []
+  let updates = []
   if (mode[0] === '--hook') {
-    const updates = parsePushUpdates(readFileSync(0, 'utf8'))
+    updates = parsePushUpdates(readFileSync(0, 'utf8'))
     if (updates.length === 0) return
     ensureCleanHead(updates)
     selection = pushPaths(updates, git, {
@@ -426,15 +514,21 @@ function main() {
   } else {
     ensureCleanHead([])
   }
-  const plan = planChecks(selection.paths, {
-    full: selection.full,
-    hardwarePackageOnly: selection.hardwarePackageOnly,
-    hasHardwareTest: ['hardware-test.mjs', 'hardware-test.test.mjs'].every((name) =>
-      existsSync(join(firmware, 'scripts', name)),
-    ),
-    hasManifest: (mod) => existsSync(join(firmware, 'mods', 'examples', mod, 'manifest.json')),
-  })
+  const light = mode[0] === '--hook' && process.env.STACKCHAN_PREFLIGHT !== 'full'
+  if (light && process.env.STACKCHAN_PREFLIGHT && process.env.STACKCHAN_PREFLIGHT !== 'light')
+    throw Error('Expected STACKCHAN_PREFLIGHT=light or full')
+  const plan = light
+    ? lightChecks(selection)
+    : planChecks(selection.paths, {
+        full: selection.full,
+        hardwarePackageOnly: selection.hardwarePackageOnly,
+        hasHardwareTest: ['hardware-test.mjs', 'hardware-test.test.mjs'].every((name) =>
+          existsSync(join(firmware, 'scripts', name)),
+        ),
+        hasManifest: hasExampleManifest,
+      })
   runPlan(plan, { dryRun, local: true })
+  if (!dryRun) ensureCleanHead(updates)
   if (
     !dryRun &&
     scopedUpdates.some(({ update, scope }) => !isDeepStrictEqual(scope, verifiedPrScope(update, remoteUrl)))

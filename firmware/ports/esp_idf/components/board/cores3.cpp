@@ -38,36 +38,6 @@ bool beginInternalBus() {
     return true;
 }
 
-bool prepareSd(hal::spi::BusHandle bus) {
-    auto lcd = hal::DefaultHal.Gpio.tryGetPin(3);
-    auto sd = hal::DefaultHal.Gpio.tryGetPin(4);
-    if (!lcd.has_value() || !sd.has_value() || !lcd->setMode(hal::types::gpio_mode_t::Output).has_value() ||
-        !sd->setMode(hal::types::gpio_mode_t::Output).has_value())
-        return false;
-    lcd->write(true);
-    sd->write(true);
-
-    // Enter SPI mode before the display starts driving the card's MISO pin as D/C.
-    constexpr uint8_t clocks[] = {0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff};
-    constexpr uint8_t cmd0[] = {0x40, 0, 0, 0, 0, 0x95};
-    hal::spi::MasterAccessor spi{bus, hal::spi::MasterAccessConfig{}.setFreq(400'000)};
-    if (!spi.beginAccess().has_value())
-        return false;
-    auto send = [&spi](const uint8_t* data, size_t size) {
-        auto sent = spi.write(data, size);
-        return sent.has_value() && *sent == size;
-    };
-    bool ok = spi.getBus().backendKind() == hal::types::BackendKind::Hardware &&
-              spi.getBus().controllerId() == 0 && send(clocks, sizeof(clocks));
-    if (ok) {
-        sd->write(false);
-        ok = send(cmd0, sizeof(cmd0)) && send(clocks, sizeof(clocks));
-        sd->write(true);
-        ok = send(clocks, 1) && ok;
-    }
-    return spi.endAccess().has_value() && ok;
-}
-
 i2c::BusHandle grove() {
     // Only M5Base may use this port. Takao uses the same pins for its UART.
     static i2c::BusHandle bus;
@@ -89,7 +59,7 @@ bool beginCoreS3() {
         ESP_LOGE("board", "CoreS3 I2C initialization failed");
         return false;
     }
-    if (!core.begin(hal::DefaultHal, internal, prepareSd) ||
+    if (!core.begin(hal::DefaultHal).has_value() ||
         core.panelState() != hal::boards::SlotState::Ready) {
         ESP_LOGE("board", "CoreS3 initialization failed: %s", core.lastError());
         return false;

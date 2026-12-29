@@ -31,6 +31,6 @@ python tests/host_components.py build
 python tests/avatar3d.py
 ```
 
-初回は固定したリビジョンの依存を取得し、LovyanHAL と wasm3 にパッチを適用します。最後の2コマンドはリンク対象の検査とPCでの描画・入力試験です。実機は不要です。
+初回は固定したリビジョンの依存を取得し、wasm3 にパッチを適用します。LovyanHAL は上流のリビジョンをそのまま使用します。最後の2コマンドはリンク対象の検査とPCでの描画・入力試験です。実機は不要です。
 
 出力は `build/stack-chan-host.bin` です。専用の[パーティション構成](./partitions.csv)と音声辞書を使います。Moddable 版の更新用バイナリとしては使用できません。

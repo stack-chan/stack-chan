@@ -90,6 +90,11 @@ constexpr DrawerButton buttons[3][12]{
     },
 };
 
+#ifdef STACKCHAN_HOST_LAUNCHER
+constexpr bool hostLauncher = true;
+#else
+constexpr bool hostLauncher = false;
+#endif
 StackchanContext* robot;
 using Scheduler = Status (*)(uint32_t);
 Scheduler scheduler{};
@@ -192,6 +197,7 @@ Status selection(StackchanContext&, uint16_t action, Text value) {
     return Status::ok({});
 }
 Status beginBoot();
+Status showFailure();
 Status splash();
 Status checkStartup(Status);
 void releaseChoice() {
@@ -260,6 +266,13 @@ void drawStartup(void*, MainScreenHandle view) {
                   : screen == Screen::network ? startup.network(view, bootReport)
                   : screen == Screen::splash  ? startup.splash(view)
                                               : startup.manager(view);
+    if (hostLauncher && result.isOk() && !startup.back.id &&
+        (screen == Screen::failure || (screen == Screen::network && choiceButtons))) {
+        const Text icon = screen == Screen::failure ? Text{"apps"} : Text{"settings"};
+        result = startup.assign(startup.back, view.actionButton({}, {136, 132, 48, 44},
+                                                                MainScreenHandle::ButtonAppearance::rounded,
+                                                                0x2125, icon));
+    }
     if (result.isOk())
         return;
     if (screen == Screen::mods && startup.page == StartupMenu::Page::installing) {
@@ -464,6 +477,13 @@ void restartStartup(MainScreenHandle view) {
     if (restartFrom(view).isErr())
         restartRequested = false;
 }
+void recoveryMods() {
+    startup.refresh();
+    if (managerPage().isOk()) {
+        recoveryManager = true;
+        robot->input.button.power.onEvent(nullptr);
+    }
+}
 void failurePower(const InputEvent& e) {
     if (!robot || closing || screen != Screen::failure || restartRequested || e.kind != SC_BUTTON ||
         e.code != SC_BUTTON_POWER || !e.pressed)
@@ -471,24 +491,29 @@ void failurePower(const InputEvent& e) {
     auto current = detail::read<uint32_t>(SC_MAIN_CURRENT);
     if (current.isErr() || current.value() != mounted.session)
         return;
-    startup.refresh();
-    if (managerPage().isOk()) {
-        recoveryManager = true;
-        robot->input.button.power.onEvent(nullptr);
-    }
+    recoveryMods();
 }
 void startupTap(void*, MainScreenHandle view, WidgetHandle target) {
     if (view.session != mounted.session || !target.id)
         return;
     using Page = StartupMenu::Page;
     if (screen == Screen::failure) {
-        if (target.id == startup.right.id)
+        if (hostLauncher && target.id == startup.back.id)
+            recoveryMods();
+        else if (target.id == startup.right.id)
             restartStartup(view);
         return;
     }
     if (screen == Screen::network) {
         if (view.session != recoveryView || !bootWifi.id)
             return;
+        if (hostLauncher && target.id == startup.back.id) {
+            releaseChoice();
+            bootWifi.close();
+            openSettings = true;
+            schedule(1);
+            return;
+        }
         if (target.id != startup.left.id && target.id != startup.right.id)
             return;
         auto choice = target.id == startup.left.id ? bootWifi.retry() : bootWifi.offline();
@@ -514,6 +539,10 @@ void startupTap(void*, MainScreenHandle view, WidgetHandle target) {
             startup.page == Page::writeFailed) {
             startup.refresh();
             managerPage();
+        } else if (hostLauncher && recoveryManager) {
+            SdMods::close();
+            recoveryManager = false;
+            showFailure();
         } else if (recoveryManager)
             restartStartup(view);
         else
@@ -697,6 +726,8 @@ Status networkBoot() {
     if (result.isErr())
         return result;
     if (update.state == SC_BOOT_WIFI_ONLINE || update.state == SC_BOOT_WIFI_SKIPPED) {
+        if constexpr (hostLauncher)
+            bootReport.state = update.state;
         releaseChoice();
         bootWifi.close();
         return beginBoot();
@@ -727,6 +758,8 @@ Status beginBoot() {
         return Status::ok({});
     dismiss();
     booted = true;
+    if constexpr (hostLauncher)
+        return Status::ok({});
     PreferenceBuffer<48> pref;
     if (Preference::get("ui", "type", pref).isOk() && pref.header.kind == SC_PREF_TEXT)
         selectOption(face, pref.text(), faceOptions);
@@ -848,6 +881,9 @@ Status checkStartup(Status result) {
     current = detail::read<uint32_t>(SC_MAIN_CURRENT);
     if (current.isErr() || current.value() != generation)
         return Status::ok({});
+    return showFailure();
+}
+Status showFailure() {
     startup.reset(StartupMenu::Page::splash);
     restartRequested = false;
     auto page = show(Screen::failure, {});
@@ -884,6 +920,8 @@ Status tick(StackchanContext& ctx) {
             return checkStartup(networkBoot());
         return Status::ok({});
     }
+    if constexpr (hostLauncher)
+        return Status::ok({});
     if (initStep)
         return checkStartup(initialize());
     now += 20;
@@ -901,7 +939,7 @@ Status close(StackchanContext& ctx) {
     releasePreview();
     ctx.lifecycle.cancelTimer();
     dismiss();
-    if (booted) {
+    if (!hostLauncher && booted) {
         ctx.input.touchPanel.unsubscribe(input);
         ctx.input.imu.close();
         audio.close(ctx);

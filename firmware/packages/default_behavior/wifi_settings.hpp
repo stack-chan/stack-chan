@@ -62,7 +62,7 @@ class WifiSettings {
             second ? Text{text.data + split + 1, text.size - split - 1} : Text{text.data, split};
         return label(view, {}, {20, int16_t(second ? 94 : 58), 280, 36}, line);
     }
-    Status list(MainScreenHandle v, I18n& i, unsigned n) {
+    Status list(MainScreenHandle v, unsigned n) {
         switch (n) {
         case 3:
             return label(v, {}, {12, 44, 296, 28}, {}, &status_);
@@ -202,7 +202,7 @@ class WifiSettings {
                 r = header_.build(v, i, key, n);
                 back_ = header_.back;
             } else if (page_ == Page::list)
-                r = list(v, i, n);
+                r = list(v, n);
             else if (page_ == Page::password) {
                 if (n == 3) {
                     auto check = v.actionButton({}, {280, 0, 40, 40},

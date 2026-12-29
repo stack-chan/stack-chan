@@ -8,6 +8,29 @@ python3 ports/esp_idf/tools/mod.py build packages/examples/hello_balloon/mod.cpp
 
 標準はC++17です。SceneBuilder を使う場合は `--std c++20` を指定します。公開ヘッダーは `sdk/core/include/stackchan` にあります。
 
+## Host の起動画面を使う
+
+同じ配布物の Host で `stackchan/boot_wifi.hpp` を読み込み、`Mod` の先頭に `useHostStartup` を指定します。
+
+```cpp
+#include "stackchan/boot_wifi.hpp"
+using namespace stackchan;
+
+Status start(StackchanContext& ctx) {
+    auto offline = startupOffline();
+    if (offline.isErr())
+        return Status::err(offline.error());
+    return ctx.showBalloon(offline.value() ? Text{"Offline"} : Text{"Ready"});
+}
+constexpr Mod mod{useHostStartup, start};
+STACKCHAN_MOD(mod)
+```
+
+Host が設定、SD 管理、Wi-Fi 接続、時刻同期を終えてから `start` を呼びます。
+オフライン選択時や未設定時は `startupOffline()` が true を返します。MOD は再接続や登録を自動で開始せず、ユーザーの操作を待ちます。
+電源ボタンで MOD を終了して SD 管理を開き、戻ると MOD を再作成します。終了処理で通信と音声を解放してください。
+独自の起動処理を使う MOD は従来どおり `onLaunch` を指定できます。古い Host は起動画面の要求に `SC_UNAVAILABLE` を返します。
+
 ## 実機への導入
 
 ESP-IDF 6.1 の Python 環境（esptool と pyserial）で、同じ配布物に含まれるホストZIPを展開せずに使います。次のコマンドは機器に書き込み、再起動します。PORT は接続先に置き換えてください。

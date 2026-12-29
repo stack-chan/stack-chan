@@ -158,7 +158,6 @@ void inputTask(void* data) {
 }
 
 void renderTask(void* data) {
-    // Both the first MOD screen and the recovery message are ready after start().
     ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
     auto& board = *static_cast<board::Board*>(data);
     board::TouchFrame touch;
@@ -166,7 +165,7 @@ void renderTask(void* data) {
     int64_t nextBatteryMs = 0, nextClockMs = 0;
     lcd::begin();
     auto wake = xTaskGetTickCount();
-    bool pressed = false, waitForRelease = false;
+    bool pressed = false, waitForRelease = true;
     int lastX = 0, lastY = 0;
     avatar3d::Renderer avatar;
     bool faceTouch = false;
@@ -906,7 +905,7 @@ void stackchan_mod_start(board::Board& board) {
     constexpr BaseType_t renderCore = portNUM_PROCESSORS > 1 ? 1 : 0;
 #endif
     constexpr UBaseType_t interactivePriority = 2;
-    TaskHandle_t renderer{};
+    static TaskHandle_t renderer{};
     if (xTaskCreatePinnedToCore(renderTask, "stackchan-render", 10240, &board, interactivePriority, &renderer,
                                 renderCore) != pdPASS) {
         ESP_LOGE("stackchan", "Display task creation failed");
@@ -929,17 +928,44 @@ void stackchan_mod_start(board::Board& board) {
     else ESP_LOGE("stackchan", "Input task allocation failed");
     context.balloon = &balloon;
     context.camera = &camera::device(board::profile_for(board.kind()).has_camera);
-    static InstalledMod installed(context, espIdfModPlatform());
-    modReady.store(installed.start() == mod_loader::Installed::loaded);
+    board::TouchFrame initial{};
+    {
+        std::lock_guard lock(board::i2cBus());
+        board::readTouch(initial);
+    }
+    auto platform = espIdfModPlatform();
+    platform.waitInput = [](std::optional<uint32_t> delay, uint32_t& code, uint32_t& session) {
+        const TickType_t wait = delay ? std::max<TickType_t>(1, pdMS_TO_TICKS(*delay)) : portMAX_DELAY;
+        InputEvent event{};
+        if (xQueueReceive(inputs, &event, wait) != pdTRUE)
+            return false;
+        code = event.code;
+        session = event.mainSession;
+        return true;
+    };
+    platform.inputReady = [](bool ready) {
+        modReady.store(ready);
+        if (ready && renderer) {
+            xTaskNotifyGive(renderer);
+            renderer = nullptr;
+        }
+    };
+    static InstalledMod installed(context, platform);
     // MOD timers and the renderer share the main core on CoreS3. Give both a time slice.
     vTaskPrioritySet(nullptr, interactivePriority);
-    xTaskNotifyGive(renderer);
+    installed.start(initial.count != 0);
+    platform.inputReady(true);
     for (;;) {
-        InputEvent event{};
         installed.fireTimer();
-        const auto delay = installed.timerDelayMs();
-        const TickType_t wait = delay ? std::max<TickType_t>(1, pdMS_TO_TICKS(*delay)) : portMAX_DELAY;
-        if (xQueueReceive(inputs, &event, wait) != pdTRUE) continue;
-        installed.touchEnded(event.code, event.mainSession);
+        if (!installed.running()) {
+            if (!installed.recover()) {
+                ESP_LOGE("stackchan", "Recovery screen unavailable");
+                return;
+            }
+            continue;
+        }
+        InputEvent event{};
+        if (platform.waitInput(installed.timerDelayMs(), event.code, event.mainSession))
+            installed.touchEnded(event.code, event.mainSession);
     }
 }

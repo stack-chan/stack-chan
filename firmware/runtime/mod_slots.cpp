@@ -27,6 +27,10 @@ Installed loadSlots(Module& module, Dispatch dispatch, void* context, StartCandi
         }
     };
     const unsigned first = package::first(slots[0], slots[1]);
+    if (report && slots[first].condition == package::Condition::valid) {
+        report->preferredSlot = first;
+        report->generation = slots[first].generation;
+    }
     for (unsigned index : {first, 1U - first}) {
         const auto& slot = slots[index];
         if (const char* why = package::reason(slot.condition)) {

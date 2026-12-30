@@ -9,8 +9,18 @@ from pathlib import Path
 import numpy as np
 
 import build
-from compare import public_steps
-from geometry import check_step, check_stl, volumes
+from geometry import check_step, check_stl, require, volumes
+
+
+def public_steps(case):
+    graph = build.dependencies(build.ROOT, build.PUBLIC)
+    expected = {path.with_suffix(".step") for key, links in graph.items()
+                if not links and key.parts[0] != "avatar2" for path, _ in build.variants(key)}
+    actual = {p.relative_to(case) for p in case.glob("*/*.step")
+              if p.parent.name in ("v1", "backpack") or p.parent.name.startswith("case_")}
+    require(expected == actual and len(expected) == 21,
+            f"Expected 21 public STEP files. Missing: {expected - actual}, unexpected: {actual - expected}")
+    return sorted(expected)
 
 
 class CaseBuild(unittest.TestCase):

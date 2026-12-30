@@ -30,7 +30,7 @@ For a first trial, the [Stack-chan browser tools](https://stack-chan.github.io/s
 ## Start local development
 
 The standard firmware target is M5StackChan CoreS3.
-To change the source code, run these commands from the `firmware` directory:
+To change the source code, run these commands from the `firmware/ports/moddable` directory:
 
 With Moddable SDK 10.5.0, run [`npm run setup:xsl`](docs/setup/getting-started.md) once after loading the SDK environment. It patches and rebuilds the SDK linker to accommodate the standard CoreS3 host.
 

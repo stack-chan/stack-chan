@@ -38,7 +38,7 @@ Uses lefthook for pre-commit and pre-push hooks (run from `firmware/ports/moddab
 
 ## Testing Approach
 
-- Co-locate tests under the target `firmware/ports/moddable/host`, `firmware/ports/moddable/mods`, or platform directory.
+- Co-locate Moddable tests under `firmware/ports/moddable/host`, `firmware/ports/moddable/mods`, or the target platform directory. Keep shared-code tests under `firmware/core/` and C++ SDK/host tests under `firmware/sdk/tests/` and `firmware/ports/esp_idf/tests/`.
 - Moddable test modules use `manifest.test.json`; consolidate cheap constructor smokes into shared manifests (`firmware/ports/moddable/host/modules/__tests__/module-smoke`, `firmware/ports/moddable/host/modules/ai/__tests__/dialogue-smoke`) because each manifest pays a full `mcconfig` build.
 - Node.js unit tests live next to pure helpers and run via `npm run test:unit` from `firmware/ports/moddable/`.
 - Prefer XS-driven Moddable tests for platform behavior (Piu, Timer, drivers) and Node.js tests for pure logic.

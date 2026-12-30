@@ -34,8 +34,9 @@ class Exchange {
     int capture = -1;
 
   public:
-    const bool raw;
-    explicit Exchange(bool rawChannel) : raw(rawChannel) {}
+    const bool raw, deferAudio;
+    explicit Exchange(uint32_t rawChannel)
+        : raw(rawChannel != 0), deferAudio(rawChannel == SC_LIVE_RAW_PRECONNECT) {}
     bool publish(std::string_view sdp) {
         if (stage != Stage::creating || sdp.size() >= sizeof(local.sdp) || sdp.substr(0, 3) != "v=0" ||
             sdp.find('\0') != sdp.npos)

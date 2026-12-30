@@ -5,6 +5,13 @@
 
 namespace stackchan::live {
 inline std::atomic<unsigned> queuedCaptureMs{};
+inline uint32_t captureLevel(const int16_t (&pcm)[960]) {
+    uint32_t sum = 0;
+    for (int sample : pcm)
+        sum += sample < 0 ? -sample : sample;
+    return (sum + 480) / 960;
+}
+
 class Duplex {
   public:
     Duplex() = default;

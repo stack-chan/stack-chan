@@ -1,6 +1,9 @@
 #pragma once
 #include <stdint.h>
 
+// Optional read of mean absolute PCM16 amplitude. Muted and inactive input reads zero.
+#define SC_LIVE_INPUT_LEVEL 496u
+
 #ifdef __cplusplus
 enum : uint16_t {
 #else
@@ -47,6 +50,9 @@ struct sc_live_subscribed_options {
     struct sc_live_options session;
     struct sc_live_subscription subscription;
 };
+// Raw OpenAI channel like mode 1, but reserve audio only when consuming the SDP answer.
+// Finish any local SFX before submitting SC_LIVE_ANSWER.
+#define SC_LIVE_RAW_PRECONNECT 3u
 struct sc_live_peer_options {
     struct sc_live_subscription subscription;
     uint32_t raw_channel;

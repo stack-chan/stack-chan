@@ -9,6 +9,7 @@ class Subscription {
     sc_live_subscription options_{};
     sc_live_event ring_[capacity]{};
     unsigned begin_{}, count_{};
+    int tailIndex_ = -1;
     bool gap_{};
     template <size_t N> static bool bounded(const char (&s)[N]) { return memchr(s, 0, N) != nullptr; }
     void discontinuity() {
@@ -42,7 +43,7 @@ class Subscription {
                     return cJSON_GetObjectItemCaseSensitive(item, field.result_key);
         return nullptr;
     }
-    static bool store(sc_live_event& out, unsigned i, const cJSON* field) {
+    static bool store(sc_live_event& out, unsigned i, const cJSON* field, bool tail = false) {
         auto& v = out.values[i];
         v = {};
         if (cJSON_IsNull(field))
@@ -55,8 +56,17 @@ class Subscription {
             v.number = field->valuedouble;
         } else if (const auto* s = cJSON_GetStringValue(field)) {
             auto len = strlen(s);
-            if (len > sizeof(out.text) - out.bytes)
-                return false;
+            const auto available = sizeof(out.text) - out.bytes;
+            if (len > available) {
+                if (!tail)
+                    return false;
+                s += len - available;
+                len = available;
+                while (len && (uint8_t(*s) & 0xc0) == 0x80) {
+                    ++s;
+                    --len;
+                }
+            }
             v.kind = SC_LIVE_STRING;
             v.offset = out.bytes;
             v.length = uint16_t(len);
@@ -81,11 +91,19 @@ class Subscription {
         for (const auto& type : options_.types)
             if (!bounded(type))
                 return false;
-        for (const auto& field : options_.fields)
+        tailIndex_ = -1;
+        for (const auto& field : options_.fields) {
             if (!bounded(field.path) || !bounded(field.match_key) || !bounded(field.match_value) ||
                 !bounded(field.second_key) || !bounded(field.second_value) || !bounded(field.result_key) ||
                 (field.match_key[0] && !field.result_key[0]))
                 return false;
+            // Older hosts resolve this nested path on the scalar delta as absent.
+            if (!strcmp(field.path, "delta.$tail")) {
+                if (tailIndex_ >= 0 || field.match_key[0])
+                    return false;
+                tailIndex_ = int(&field - options_.fields);
+            }
+        }
         auto* list = cJSON_ParseWithOpts(options_.triggers, nullptr, true);
         bool valid = cJSON_IsArray(list);
         cJSON_Delete(list);
@@ -110,11 +128,17 @@ class Subscription {
         slot.present = 1;
         slot.bytes = 0;
         for (unsigned i = 0; i < 12; ++i) {
+            if (int(i) == tailIndex_)
+                continue;
             const auto& field = options_.fields[i];
             if (!store(slot, i, field.path[0] ? fieldAt(event, field) : nullptr)) {
                 discontinuity();
                 return;
             }
+        }
+        if (tailIndex_ >= 0) {
+            const auto* delta = cJSON_GetObjectItemCaseSensitive(event, "delta");
+            store(slot, tailIndex_, cJSON_IsString(delta) ? delta : nullptr, true);
         }
         ++count_;
     }

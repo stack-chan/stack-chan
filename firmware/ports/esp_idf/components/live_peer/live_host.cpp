@@ -31,7 +31,7 @@
 
 namespace stackchan::live {
 namespace {
-std::atomic<uint32_t> phase{SC_LIVE_IDLE}, level{};
+std::atomic<uint32_t> phase{SC_LIVE_IDLE}, level{}, captureMeter{};
 std::atomic<int> wanted{-1};
 std::atomic<bool> muted{}, stop{}, running{};
 ModOpus<Opus> modOpus;
@@ -162,8 +162,11 @@ class Call final : public Events {
                      unsigned(!session.empty()));
             return SC_LIVE_FAILED;
         }
-        if (!mediaReady() ||
-            !duplex.reserve(options.session.volume_percent, options.budget_ms, options.budget_bytes)) {
+        bool waitingForAnswer = exchange && exchange->deferAudio;
+        auto reserve = [&] {
+            return duplex.reserve(options.session.volume_percent, options.budget_ms, options.budget_bytes);
+        };
+        if (!mediaReady() || (!waitingForAnswer && !reserve())) {
             ESP_LOGW("live-session", "duplex unavailable");
             return SC_LIVE_FAILED;
         }
@@ -173,7 +176,8 @@ class Call final : public Events {
         watermark(1);
         ESP_LOGI("live-session", "peer=%d", code);
         unsigned burst = 0;
-        auto streaming = [&] { return !code && !stop && !failed && !ended && !playbackFailed && duplex.healthy(); };
+        auto audioHealthy = [&] { return waitingForAnswer || duplex.healthy(); };
+        auto streaming = [&] { return !code && !stop && !failed && !ended && !playbackFailed && audioHealthy(); };
         while (streaming()) {
             if (esp_timer_get_time() > deadline && !started) {
                 failed = true;
@@ -191,6 +195,15 @@ class Call final : public Events {
                 if (!answer) {
                     vTaskDelay(1);
                     continue;
+                }
+                if (waitingForAnswer) {
+                    if (stop)
+                        break;
+                    waitingForAnswer = false;
+                    if (!reserve()) {
+                        failed = true;
+                        break;
+                    }
                 }
                 sessionId = answer->session_id;
                 code = peer.acceptAnswer(answer->sdp);
@@ -231,6 +244,7 @@ class Call final : public Events {
             int16_t pcm[960];
             const bool captured = !code && duplex.read(pcm);
             if (captured) {
+                captureMeter = muted ? 0 : captureLevel(pcm);
                 unsigned n{};
                 if (!pts)
                     watermark(4);
@@ -255,8 +269,8 @@ class Call final : public Events {
         stopPlayback(ended && !code && !failed && !stop);
         failed = failed || playbackFailed;
         ESP_LOGI("live-session", "exit peer=%d failed=%u audio=%u stopped=%u ended=%u",
-                 code, unsigned(failed), unsigned(duplex.healthy()), unsigned(stop.load()), unsigned(ended));
-        failed = failed || code || !duplex.healthy();
+                 code, unsigned(failed), unsigned(audioHealthy()), unsigned(stop.load()), unsigned(ended));
+        failed = failed || code || !audioHealthy();
         watermark(6);
         codec.close();
         duplex.close();
@@ -550,6 +564,7 @@ void task(void* arg) {
     heap_caps_free(call);
     discardSubscription(true);
     level = 0;
+    captureMeter = 0;
     muted = false;
     wanted = -1;
     phase = end;
@@ -571,6 +586,14 @@ int32_t hostCall(uint32_t op, uint8_t* data, uint32_t size) {
         const uint32_t configured = !credential().empty();
 #endif
         memcpy(data, &configured, sizeof(configured));
+        return SC_OK;
+    }
+    if (op == SC_LIVE_INPUT_LEVEL) {
+        if (!data || size != sizeof(uint32_t))
+            return SC_INVALID;
+        const bool recording = phase == SC_LIVE_CONNECTED && !muted && wanted < 0 && !stop;
+        const uint32_t value = recording ? captureMeter.load() : 0;
+        memcpy(data, &value, sizeof(value));
         return SC_OK;
     }
     if (op == SC_LIVE_STATUS && size == sizeof(sc_live_status) && data) {
@@ -625,7 +648,7 @@ int32_t hostCall(uint32_t op, uint8_t* data, uint32_t size) {
         uint32_t rawChannel{};
         if (external) {
             memcpy(&rawChannel, data + offsetof(sc_live_peer_options, raw_channel), sizeof(rawChannel));
-            if (rawChannel > 2)
+            if (rawChannel > SC_LIVE_RAW_PRECONNECT)
                 return SC_INVALID;
             settings.session.volume_percent = 10;
         } else if (op == SC_LIVE_OPEN_ROUTED) {
@@ -676,7 +699,7 @@ int32_t hostCall(uint32_t op, uint8_t* data, uint32_t size) {
                 return SC_LIMIT;
             }
             std::lock_guard lock(eventLock);
-            exchange = new (storage) Exchange(rawChannel != 0);
+            exchange = new (storage) Exchange(rawChannel);
         }
         auto* memory = heap_caps_malloc(sizeof(Call), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
         stop = false;

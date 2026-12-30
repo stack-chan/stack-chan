@@ -36,7 +36,7 @@ struct Duplex::Device {
     Session::Block txSamples, rxSamples;
     int16_t mic[block];
     Samples* buffers{};
-    std::atomic<bool> stopping{}, muted{}, failed{}, capturing{};
+    std::atomic<bool> stopping{}, muted{}, failed{}, capturing{}, flush{};
     std::atomic<unsigned> reference{};
     unsigned gain{}, requested{}, playbackWaits{};
     bool leased{};
@@ -88,6 +88,17 @@ struct Duplex::Device {
         unsigned waiting = 0, unmutedGaps = 0, ungatedDrops = 0;
 #endif
         while (!stopping.load()) {
+            if (flush.load()) {
+                // Only the playback writer requests a flush, and it pauses until this reset completes.
+                if (xStreamBufferReset(output) != pdPASS) {
+                    failed = true;
+                    return;
+                }
+                playing = false;
+                priming = 0;
+                reference = 0;
+                flush = false;
+            }
             // Absorb packet jitter before starting playback. Bound the wait for a short tail.
             const auto queued = xStreamBufferBytesAvailable(output);
             if (!playing && queued && (queued >= startBlocks * frameBytes || ++priming >= startBlocks)) {
@@ -252,7 +263,14 @@ bool Duplex::read(int16_t (&pcm)[960]) {
         std::fill_n(pcm, 960, 0);
     return read == sizeof(pcm);
 }
+void Duplex::interruptPlayback() {
+    device_->flush = true;
+}
 size_t Duplex::writeSome(const int16_t* mono, size_t samples) {
+    if (device_->flush.load()) {
+        vTaskDelay(1);
+        return 0;
+    }
     const size_t bytes = samples * sizeof(*mono);
     if (xStreamBufferSpacesAvailable(device_->output) < bytes)
         ++device_->playbackWaits;

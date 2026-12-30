@@ -118,6 +118,7 @@ class Subscription {
         }
         ++count_;
     }
+    bool pending() const { return gap_ || count_; }
     bool next(void* raw) {
         uint32_t zero{};
         memcpy(raw, &zero, sizeof(zero));

@@ -6,6 +6,7 @@
     "../../../testing/manifest.json"
   ],
   "modules": {
+    "stackchan/voice/openai-tts": "../../openai-tts",
     "realtimeConversation/http-core": [
       "../../../realtime-conversation/http-core",
       "../../../ai/http-core-types.d.ts"

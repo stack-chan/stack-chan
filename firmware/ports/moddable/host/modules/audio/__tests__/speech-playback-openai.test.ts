@@ -72,6 +72,7 @@ function installAliases(): void {
     'http-core',
     resolve(modulesRoot, '../../../host/modules/realtime-conversation/http-core.js'),
   )
+  writeAliasPackageSubpath(modulesRoot, 'stackchan', 'voice/openai-tts', resolve(modulesRoot, 'voice/openai-tts.js'))
   writeAliasPackage(modulesRoot, 'speech-playback-types', resolve(modulesRoot, 'audio/speech-playback-types.js'))
   writeAliasPackage(
     modulesRoot,

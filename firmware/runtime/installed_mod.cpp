@@ -772,6 +772,7 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
     case SC_LIVE_DELEGATE:
     case SC_LIVE_NEXT_EVENT:
     case SC_LIVE_STATUS:
+    case SC_LIVE_INPUT_LEVEL:
     case SC_LIVE_MUTE:
     case SC_LIVE_CLOSE:
         return platform_.liveCall ? platform_.liveCall(op, data, size) : int32_t(SC_UNAVAILABLE);

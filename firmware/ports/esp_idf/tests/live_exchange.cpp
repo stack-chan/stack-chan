@@ -150,7 +150,11 @@ int main() {
     assert(session.open(options, adapter).error() == SC_BUSY);
     assert(next.close(ctx).isOk() && closes == 2);
 
+    assert(exchangeForCall.raw && !exchangeForCall.deferAudio);
+    live::Exchange events(2);
+    assert(events.raw && !events.deferAudio);
     live::Exchange standard(false);
+    assert(!standard.raw && !standard.deferAudio);
     sc_live_offer offer{};
     sc_live_answer invalid{"v=0", ""};
     assert(standard.publish("v=0"));
@@ -158,4 +162,17 @@ int main() {
     assert(standard.request(SC_LIVE_ANSWER, &invalid, sizeof(invalid)) == SC_INVALID);
     assert(!standard.takeAnswer());
     assert(standard.request(SC_LIVE_SEND, &msg, sizeof(msg)) == SC_INVALID);
+
+    live::Exchange standby(SC_LIVE_RAW_PRECONNECT);
+    assert(standby.raw && standby.deferAudio);
+    assert(standby.publish("v=0 standby"));
+    assert(standby.request(SC_LIVE_OFFER, &offer, sizeof(offer)) == SC_OK);
+    assert(!standby.takeAnswer() && standby.takeCapture() == -1);
+    sc_live_answer accepted{"v=0 answer", ""};
+    assert(standby.request(SC_LIVE_ANSWER, &accepted, sizeof(accepted)) == SC_OK);
+    assert(standby.takeAnswer() && !standby.takeAnswer());
+    standby.channelOpened();
+    uint32_t mute = 0;
+    assert(standby.request(SC_LIVE_READY, &mute, sizeof(mute)) == SC_OK);
+    assert(standby.takeCapture() == 0);
 }

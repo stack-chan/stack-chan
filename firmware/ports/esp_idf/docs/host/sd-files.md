@@ -25,7 +25,7 @@ When a MOD triggers `SdMods::install(name)` ([sd_mod_manager.cpp](../../target/s
 3. The **inactive** slot is erased, the WASM payload is written and verified in 256-byte readback blocks, and the 20-byte `SCM1` header is written and verified **last** so a power loss mid-write never leaves a half-valid header or touches the active slot.
 4. On success, the host calls `esp_restart()` to boot the new slot.
 
-In `default_behavior` ([startup_menu.hpp](../../../../packages/default_behavior/startup_menu.hpp)), open the SD MOD Manager either by tapping **Mods** during the 3-second boot splash or by pressing the **Power** button on the face screen (or on the startup failure screen).
+In `default_behavior` ([startup_menu.hpp](../../../../sdk/core/include/stackchan/startup/startup_menu.hpp)), open the SD MOD Manager either by tapping **Mods** during the 3-second boot splash or by pressing the **Power** button on the face screen (or on the startup failure screen).
 
 > **Warning:** Do not install a MOD from the SD card at the same time as running `mod.py install` over USB. Both target the inactive slot, and `mod.py` aborts if it detects a concurrent slot change.
 

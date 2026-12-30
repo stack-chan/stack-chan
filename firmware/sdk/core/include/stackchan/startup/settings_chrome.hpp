@@ -1,8 +1,7 @@
 #pragma once
 #include "stackchan/mod.hpp"
 
-namespace default_behavior {
-using namespace stackchan;
+namespace stackchan::startup_ui {
 struct SettingsHeader {
     static constexpr unsigned steps = 4;
     WidgetHandle back{};
@@ -26,4 +25,4 @@ struct SettingsHeader {
         return view.leftLabel({}, {48, 0, 260, 40}, text.value()).map([](WidgetHandle) { return Unit{}; });
     }
 };
-} // namespace default_behavior
+} // namespace stackchan::startup_ui

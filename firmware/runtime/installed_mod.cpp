@@ -44,6 +44,10 @@
 #include <string_view>
 #include <thread>
 
+extern "C" int32_t stackchan_call(uint32_t op, void* data, uint32_t size) {
+    return host_launcher::call(op, data, size);
+}
+
 using namespace stackchan;
 namespace {
 // Ready, reject and recovery are installer records even when a MOD silences the ESP logger.

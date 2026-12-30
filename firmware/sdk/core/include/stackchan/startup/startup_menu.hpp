@@ -3,7 +3,7 @@
 #include "stackchan/boot_wifi.hpp"
 #include "stackchan/sd_mods.hpp"
 
-namespace default_behavior {
+namespace stackchan::startup_ui {
 struct StartupMenu : SettingsHeader {
     enum class Page : uint8_t { splash, list, cardError, empty, confirm, installing, rejected, writeFailed };
     static constexpr unsigned slots = 6;
@@ -387,4 +387,4 @@ struct StartupMenu : SettingsHeader {
         return result.isErr() ? result : v.schedule(1);
     }
 };
-} // namespace default_behavior
+} // namespace stackchan::startup_ui

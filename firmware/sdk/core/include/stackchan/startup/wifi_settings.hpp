@@ -1,8 +1,7 @@
 #pragma once
 #include "settings_chrome.hpp"
 #include "stackchan/wifi_setup.hpp"
-namespace default_behavior {
-using namespace stackchan;
+namespace stackchan::startup_ui {
 class WifiSettings {
   public:
     enum class Page : uint8_t { list, password, offline };
@@ -339,4 +338,4 @@ class WifiSettings {
         return Action::stay;
     }
 };
-} // namespace default_behavior
+} // namespace stackchan::startup_ui

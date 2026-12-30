@@ -7,5 +7,6 @@ enum class Entry { splash, manager, failure, ble, bleOnly };
 enum class Result { running, launch, offline, error };
 Result start(Entry entry, Call call, void* context);
 Result event(uint32_t kind);
+int32_t call(uint32_t op, void* data, uint32_t size);
 void close();
 }

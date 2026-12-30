@@ -1,19 +1,12 @@
 #include "host_launcher.hpp"
-#include <chrono>
-
-#define stackchan launcher_sdk
-#define stackchan_call launcher_call
-#define STACKCHAN_HOST_LAUNCHER
-#include "../packages/default_behavior/behavior.hpp"
 #include "stackchan/preference_ble.hpp"
-#undef STACKCHAN_HOST_LAUNCHER
-#undef stackchan_call
-#undef stackchan
+#include "stackchan/startup/ui.hpp"
+#include <chrono>
 
 namespace host_launcher {
 namespace {
-using namespace launcher_sdk;
-namespace app = default_behavior::app;
+using namespace stackchan;
+namespace app = stackchan::startup_ui;
 using Clock = std::chrono::steady_clock;
 Call send{};
 void* owner{};
@@ -29,12 +22,6 @@ void stopBle() {
     advertising = false;
 }
 
-void refreshLanguage() {
-    auto current = app::robot->i18n.locale();
-    unsigned n = current.isOk() ? unsigned(current.value()) : 0;
-    app::language = n < 3 ? n : 0;
-}
-
 void leaveBle(void*, MainScreenHandle view, WidgetHandle target) {
     if (target.id != back.id || view.session != back.session)
         return;
@@ -43,7 +30,7 @@ void leaveBle(void*, MainScreenHandle view, WidgetHandle target) {
         return;
     }
     entry = Entry::splash;
-    refreshLanguage();
+    app::refreshLanguage();
     app::checkStartup(app::splash());
 }
 
@@ -88,7 +75,7 @@ Status pollBle() {
         PreferenceBuffer<16> p;
         if (Preference::get("ui", "language", p).isOk() && p.header.kind == SC_PREF_TEXT)
             app::robot->i18n.setLocalizationLanguage(p.text());
-        refreshLanguage();
+        app::refreshLanguage();
     }
     constexpr Text connected[]{"BLE 接続中", "BLE connected", "蓝牙已连接"};
     auto text = state.value().connected ? connected[app::language] : waiting[app::language];
@@ -97,8 +84,7 @@ Status pollBle() {
 }
 
 Status begin(StackchanContext& ctx) {
-    app::robot = &ctx;
-    refreshLanguage();
+    app::attach(ctx, app::Owner::host);
     switch (entry) {
     case Entry::splash:
         return app::splash();
@@ -113,8 +99,8 @@ Status begin(StackchanContext& ctx) {
     return Status::err(SC_INVALID);
 }
 
-Status tick(StackchanContext& ctx) {
-    return entry == Entry::ble || entry == Entry::bleOnly ? pollBle() : app::tick(ctx);
+Status tick(StackchanContext&) {
+    return entry == Entry::ble || entry == Entry::bleOnly ? pollBle() : app::tick();
 }
 constexpr Mod launcher{.onLaunch = nullptr,
                        .onContextCreated = begin,
@@ -124,7 +110,7 @@ constexpr Mod launcher{.onLaunch = nullptr,
 }
 
 Result event(uint32_t kind) {
-    if (!send || kind == SC_CLOSE || launcher_sdk::dispatch(launcher, kind) != SC_OK)
+    if (!send || kind == SC_CLOSE || stackchan::dispatch(launcher, kind) != SC_OK)
         return Result::error;
     if (app::booted)
         return app::bootReport.state == SC_BOOT_WIFI_SKIPPED ? Result::offline : Result::launch;
@@ -150,16 +136,10 @@ Result start(Entry mode, Call call, void* context) {
     send = call;
     owner = context;
     entry = mode;
-    app::closing = false;
-    app::interruptedBoot = false;
-    app::recoveryManager = false;
-    app::failedNetwork = false;
-    app::reopenWifi = app::openSettings = app::restoreSplash = false;
-    app::bootReport = {};
     return event(SC_CONTEXT_CREATED);
 }
-}
 
-extern "C" int32_t launcher_call(uint32_t op, void* data, uint32_t size) {
-    return host_launcher::send(host_launcher::owner, op, static_cast<uint8_t*>(data), size);
+int32_t call(uint32_t op, void* data, uint32_t size) {
+    return send ? send(owner, op, static_cast<uint8_t*>(data), size) : SC_UNAVAILABLE;
+}
 }

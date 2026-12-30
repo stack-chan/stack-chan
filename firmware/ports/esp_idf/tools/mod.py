@@ -210,7 +210,8 @@ def export_sdk(args):
     files.extend((FIRMWARE / "sdk/core/include").rglob("*.hpp"))
     files.extend((FIRMWARE / "sdk/providers/include").rglob("*.hpp"))
     files.append(FIRMWARE / "sdk/src/memory.cpp")
-    files.extend(path for path in (FIRMWARE / "packages/examples").rglob("*")
+    files.extend(path for package in ("examples", "default_behavior")
+                 for path in (FIRMWARE / "packages" / package).rglob("*")
                  if path.is_file() and (path.suffix in {".cpp", ".c", ".hpp", ".h", ".inc"}
                                         or path.name.startswith("LICENSE")))
     args.output.parent.mkdir(parents=True, exist_ok=True)

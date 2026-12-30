@@ -273,7 +273,7 @@ struct Device {
 static host_launcher::Startup startup;
 extern "C" int32_t stackchan_call(uint32_t op, void* data, uint32_t size) {
     if (op != SC_HOST_STARTUP)
-        return SC_UNAVAILABLE;
+        return host_launcher::call(op, data, size);
     return startup.call(static_cast<uint8_t*>(data), size);
 }
 

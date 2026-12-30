@@ -42,3 +42,12 @@ M5Stack CoreS3 / M5StackChan CoreS3 向けの ESP-IDF 6.1 C++ ホストと WebAs
 - [パーティション構成 (`partitions.csv`)](../partitions.csv)
 - [外部サーボドライバー設定 (`external-servos.md`)](../components/robot_io/external-servos.md)
 - [Moddable (JavaScript) 版ドキュメント](../../moddable/docs/README_ja.md)
+
+## 今後の裏取り・整備対象
+
+初回ドキュメント一式の整備後に残っている確認事項（JS 版に個別 README がある領域）は次の4分類です。必要に応じて実機確認とあわせて既存資料へ反映します。
+
+- **ベンチマーク・試験手順**: 描画ベンチマーク、HTTP/Web Radio 計測、UI・MCP・会話テストの C++ 側再現手順
+- **ホスト機能・ライセンス出典**: `ai` / `connectivity` / `realtime-conversation` / `wakeword-wakenet` の個別解説要否と、フォント・手アセット・依存の出典照合
+- **サンプル MOD 別の手順**: `firmware/packages/examples/` 各例の操作・制約、および未収録例（`dock_rtc`, `muse_conversation`）の案内
+- **JS 固有ツール**: `scripts/` / `tools/` / `typings/` は SDK と C++ ホスト手順で代替できるかを確認し、JS 専用は対象外とする

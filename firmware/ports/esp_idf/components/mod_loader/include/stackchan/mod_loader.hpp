@@ -12,6 +12,8 @@ namespace stackchan::mod_loader {
 using Dispatch = int32_t (*)(void*, uint32_t, uint8_t*, uint32_t);
 using StartCandidate = const char* (*)(void* context, const char* slot, uint32_t generation);
 struct BootReport {
+    unsigned preferredSlot{};
+    uint32_t generation{};
     std::array<std::array<char, 72>, 2> reason{};
 };
 enum class Installed { empty, loaded, invalid };

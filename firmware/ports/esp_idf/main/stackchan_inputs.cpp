@@ -26,7 +26,7 @@ class Device final : public Port {
 #if CONFIG_STACKCHAN_TEST_INPUT_CAPTURE
     bool capture_{};
 #endif
-    bool wake_{}, powerDown_{};
+    bool wake_{}, powerDown_{}, reservePower_{}, shortcut_{};
     sc_input_counts counts_{};
     uint32_t nextPower_{}, nextPanel_{}, nextImu_{};
 
@@ -85,7 +85,19 @@ class Device final : public Port {
 #endif
         running_ = SC_TOUCH_PANEL;
         interests_ = count_ = head_ = 0;
-        wake_ = powerDown_ = false;
+        wake_ = reservePower_ = shortcut_ = false;
+    }
+    void reservePower(bool enabled) override {
+        std::lock_guard lock(mutex_);
+        reservePower_ = enabled;
+        shortcut_ = false;
+    }
+    bool takePowerShortcut() override {
+        std::lock_guard lock(mutex_);
+        if (!shortcut_)
+            return false;
+        shortcut_ = wake_ = false;
+        return true;
     }
     bool pending() override {
         std::lock_guard lock(mutex_);
@@ -110,7 +122,10 @@ class Device final : public Port {
                 event.code = SC_BUTTON_POWER;
                 event.ticks = ticks;
                 event.pressed = *down;
-                append(event);
+                if (reservePower_)
+                    shortcut_ |= *down;
+                else
+                    append(event);
             }
         }
         if (board_.hasTouchPanel() && (running_ & SC_TOUCH_PANEL) &&
@@ -127,7 +142,7 @@ class Device final : public Port {
                 append(motions_.update(a->x, a->y, a->z, ticks));
             }
         }
-        if (!count_ || wake_) return false;
+        if ((!count_ && !shortcut_) || wake_) return false;
         wake_ = true;
         return true;
     }

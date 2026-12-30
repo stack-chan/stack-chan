@@ -2,19 +2,19 @@
 
 [日本語](./setting-preferences-web_ja.md)
 
-The CoreS3 C++ host implements the BLE preference service used by the [Stack-chan Web Preferences tool](https://stack-chan.github.io/stack-chan/web/preference/), **but the default MOD (`default_behavior`) does not start BLE reception automatically**. Choose the method below that matches what you need to configure.
+Hold the CoreS3 screen during boot to open a five-minute [Web Preferences](https://stack-chan.github.io/stack-chan/web/preference/) session. Ordinary startup leaves BLE preferences closed.
 
 ## Overview of configuration methods
 
 | Method | Works with `default_behavior` out of the box? | Available settings |
 | --- | --- | --- |
 | On-device touch Settings screen | Yes | Wi-Fi, Volume, Timezone, Language (`ja`, `en`, `zh-CN`) |
-| Web Preferences over BLE (`STK`) | Only when a MOD explicitly calls `stackchan::preferenceBle::open()` | 19 NVS keys (Wi-Fi, UI, Driver, TTS, AI, MCP, Timezone) |
+| Web Preferences over BLE (`STK`) | Hold the screen during boot | 19 NVS keys (Wi-Fi, UI, Driver, TTS, AI, MCP, Timezone) |
 | Kconfig (`idf.py menuconfig`) | Yes (build-time) | Fallback Wi-Fi, SNTP server, servo driver selection (`CONFIG_STACKCHAN_SERVO_DRIVER`) |
 | MOD API (`stackchan::Preference`) | Custom MODs | Arbitrary NVS domains and keys |
 
 > [!IMPORTANT]
-> Unlike the Moddable port, holding button C or touching the screen during boot does **not** launch a BLE preference mode. To open on-device settings, tap **Settings** during the 3-second startup splash screen.
+> Tap Back to end BLE setup. For on-device settings, tap **Settings** during the three-second splash.
 
 ## Method 1: On-device Settings screen (recommended with `default_behavior`)
 
@@ -34,7 +34,7 @@ Use the CoreS3 touch screen for everyday initial setup before installing another
 - After returning from Settings, verify the UI language and status bar clock reflect your selection.
 - Reboot CoreS3 and confirm it reconnects to the saved Wi-Fi network (or boots offline without prompting if you cleared Wi-Fi).
 
-## Method 2: Web Preferences over BLE (requires a BLE-enabled MOD)
+## Method 2: Web Preferences over BLE
 
 The C++ host provides the Nordic UART Service (`6e400001-b5a3-f393-e0a9-e50e24dcca9e`, RX `6e400002-...`, TX `6e400003-...`) advertising the device name **`STK`**, matching the protocol used by `https://stack-chan.github.io/stack-chan/web/preference/`.
 
@@ -42,18 +42,21 @@ The C++ host provides the Nordic UART Service (`6e400001-b5a3-f393-e0a9-e50e24dc
 
 - A browser supporting the Web Bluetooth API (such as Chrome or Edge on desktop or Android)
 - A CoreS3 C++ host built with NimBLE enabled (enabled by default via [`sdkconfig.beacon.defaults`](../../sdkconfig.beacon.defaults))
-- A MOD that explicitly opens and polls [`stackchan::preferenceBle`](../../../../sdk/core/include/stackchan/preference_ble.hpp):
-  - Call `stackchan::preferenceBle::open()` to start advertising **`STK`** and open a **5-minute (300 s)** write window.
-  - Call `stackchan::preferenceBle::poll()` periodically to process incoming JSON payloads and inspect `sc_pref_ble_status` (`connected` and change flags `SC_PREF_LANGUAGE_CHANGED`, `SC_PREF_VOLUME_CHANGED`, `SC_PREF_TIMEZONE_CHANGED`).
-  - Call `stackchan::preferenceBle::close()` when finished.
+
+MODs can also manage their own BLE session.
+
+- Call `stackchan::preferenceBle::open()` to start advertising **`STK`** and open a **5-minute (300 s)** write window.
+- Call `stackchan::preferenceBle::poll()` periodically to process incoming JSON payloads and inspect `sc_pref_ble_status` (`connected` and change flags `SC_PREF_LANGUAGE_CHANGED`, `SC_PREF_VOLUME_CHANGED`, `SC_PREF_TIMEZONE_CHANGED`).
+- Call `stackchan::preferenceBle::close()` when finished.
 
 ### Steps
 
-1. Enter the BLE preference state in your MOD so it calls `stackchan::preferenceBle::open()`.
+1. Hold the screen while powering on. Release it when Web Bluetooth appears.
 2. Open `https://stack-chan.github.io/stack-chan/web/preference/` in Chrome or Edge.
 3. Click **Connect with BLE** and select **`STK`** in the browser picker.
 4. Edit the desired fields and click **Save** within 5 minutes of opening the BLE session.
 5. Wait for the browser status indicator to confirm the preferences were updated.
+6. Tap Back to stop advertising. Restart the device after changing Wi-Fi to apply it to all MODs.
 
 ### Verify BLE updates
 

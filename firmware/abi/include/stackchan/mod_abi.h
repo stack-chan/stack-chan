@@ -47,6 +47,7 @@ enum sc_operation {
     SC_MAIN_TEXT,
     SC_MAIN_CANVAS,
     SC_MAIN_SPRITE,
+    SC_MAIN_QR,
     SC_MOTION_GET_POSE = 180,
     SC_USB_DOCK_START = 166,
     SC_USB_DOCK_POLL,
@@ -186,6 +187,8 @@ enum { SC_MINI_RECT = 0, SC_MINI_SPRITE = 1, SC_MINI_GLYPH = 2 };
 struct sc_mini_canvas { uint16_t handle, count, background, reserved; };
 // sprite is the opacity for rectangles and the atlas slot for sprite blits.
 struct sc_mini_draw { uint8_t kind, sprite; int16_t x, y; uint16_t width, height, color; };
+// SC_MAIN_QR borrows a main session ID followed by 1..320 complete UTF-8 bytes.
+enum { SC_QR_MAX_BYTES = 320 };
 struct sc_mini_sprite { uint16_t handle; uint8_t slot, reserved; uint16_t width, height, transparent; };
 struct sc_mini_frame_timer { uint32_t handle, delay_ms; };
 struct sc_drawer_button { uint32_t action_id; char key[32], label[64], icon[16]; };

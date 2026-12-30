@@ -31,6 +31,9 @@ jobs:
           g++ -std=c++20 -Wno-attributes -Icomponents/live_peer/include -I../../abi/include \
             -I../../sdk/core/include -I../../core/include tests/live_exchange.cpp -o build/live_exchange
           build/live_exchange
+          g++ -std=c++20 -Wno-attributes -I../../abi/include -I../../sdk/core/include -I../../core/include \
+            tests/host_launcher.cpp ../../runtime/host_launcher.cpp -o build/host_launcher
+          build/host_launcher
       - name: Package and test the SDK and host
         working-directory: firmware/ports/esp_idf
         shell: bash
@@ -38,6 +41,8 @@ jobs:
           source "$IDF_PATH/export.sh"
           apt-get update -qq
           apt-get install -y --no-install-recommends clang lld
+          python -m pip install zxing-cpp==3.0.0 pillow
+          python ../../sdk/tests/qr.py
           python tools/mod.py export-sdk -o build/dist/mod-sdk.zip
           python tools/mod.py build ../../packages/default_behavior/mod.cpp -o build/default.scmod
           python tools/firmware.py package --default-mod build/default.scmod -o build/dist/cores3-host.zip

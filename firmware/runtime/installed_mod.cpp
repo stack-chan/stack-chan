@@ -4,6 +4,7 @@
 #include "gaze_tracking.hpp"
 #include "main_event.hpp"
 #include "mod_server_json.hpp"
+#include "qr.hpp"
 #include "responses_model_host.hpp"
 #include "responses_text_host.hpp"
 #include "rs30x_pan.hpp"
@@ -112,7 +113,69 @@ template <class T> bool read(const uint8_t* data, uint32_t size, T& value) {
 }
 } // namespace
 
-mod_loader::Installed InstalledMod::start() {
+host_launcher::Result InstalledMod::runLauncher(host_launcher::Entry entry) {
+    using host_launcher::Result;
+    if (!platform_.waitInput)
+        return Result::error;
+    active_ = available_ = true;
+    auto result = host_launcher::start(entry, dispatch, this);
+    if (platform_.inputReady)
+        platform_.inputReady(true);
+    while (result == Result::running) {
+        uint32_t event{}, session{};
+        if (platform_.waitInput(timerDelayMs(), event, session)) {
+            if (event == SC_INPUT_CHANGED) {
+                if (!ctx_.inputDevices || !ctx_.inputDevices->pending())
+                    continue;
+            } else if (ui::routeMainEvent(event, session, ctx_.drawer) != ui::MainEvent::deliver)
+                continue;
+            result = host_launcher::event(event);
+        }
+        const auto now = std::chrono::steady_clock::now();
+        if (result == Result::running && widgetTimer_ && *widgetTimer_ <= now) {
+            widgetTimer_.reset();
+            if (ctx_.drawer && widgetTimerSession_ == ctx_.drawer->currentMain())
+                result = host_launcher::event(SC_WIDGET_TIMEOUT);
+        }
+        if (result == Result::running && timer_ && *timer_ <= now) {
+            timer_.reset();
+            result = host_launcher::event(SC_TIMER);
+        }
+    }
+    if (platform_.inputReady)
+        platform_.inputReady(false);
+    host_launcher::close();
+    timer_.reset();
+    widgetTimer_.reset();
+    if (ctx_.inputDevices)
+        ctx_.inputDevices->reset();
+    active_ = false;
+    return result;
+}
+
+bool InstalledMod::recover() {
+    if (ownsRuntime_ || !bootGeneration_ || !platform_.waitInput)
+        return false;
+    ownsRuntime_ = true;
+    audioChannels_.beginSession();
+    if (ctx_.balloon)
+        ctx_.balloon->hide();
+    const auto result = runLauncher(stopped_);
+    release();
+    if (result == host_launcher::Result::error)
+        return false;
+    if (stopped_ == host_launcher::Entry::manager)
+        startup_.resumeAfterManager(activeSlot_, bootGeneration_);
+    start();
+    if (platform_.inputReady)
+        platform_.inputReady(true);
+    return true;
+}
+
+mod_loader::Installed InstalledMod::start(bool setup) {
+    if (setup)
+        startup_.setupOnBoot();
+    stopped_ = host_launcher::Entry::failure;
     if (available_ || active_)
         close();
     if (ctx_.balloon)
@@ -124,10 +187,11 @@ mod_loader::Installed InstalledMod::start() {
         mod.audioChannels_.beginSession();
         if (!++mod.sceneOwner_)
             ++mod.sceneOwner_;
-        const char* why = nullptr;
-        if (!mod.module_.event(SC_LAUNCH))
-            why = mod.module_.error();
-        else {
+        mod.activeSlot_ = std::string_view(slot) == "mod_b" ? 1U : 0U;
+        mod.bootGeneration_ = generation;
+        const char* why = mod.startup_.launch(mod.module_, mod.activeSlot_, generation,
+                                             [&](auto entry) { return mod.runLauncher(entry); });
+        if (!why) {
             mod.available_ = true;
             if (!mod.module_.event(SC_CONTEXT_CREATED))
                 why = mod.module_.error();
@@ -144,14 +208,17 @@ mod_loader::Installed InstalledMod::start() {
             return why;
         }
         mod.active_ = true;
-        mod.activeSlot_ = std::string_view(slot) == "mod_b" ? 1U : 0U;
-        mod.bootGeneration_ = generation;
+        if (mod.ctx_.inputDevices)
+            mod.ctx_.inputDevices->reservePower(mod.startup_.ownsPower());
         bootRecord(mod.platform_, "mod-boot: ready slot=%s generation=%lu\n", slot,
                    static_cast<unsigned long>(generation));
         return nullptr;
     };
     auto result = mod_loader::openInstalled(module_, dispatch, this, startCandidate, &report);
+    startup_.finishSelection();
     if (result != mod_loader::Installed::loaded) {
+        activeSlot_ = report.preferredSlot;
+        bootGeneration_ = report.generation;
         bootRecord(platform_, "mod-boot: recovery A=%s B=%s\n", report.reason[0].data(),
                    report.reason[1].data());
         if (ctx_.balloon) {
@@ -208,7 +275,6 @@ void InstalledMod::release(bool discardPlayback) {
     guestMiniApp_ = 0;
     disposeRequested_ = false;
     active_ = available_ = closeRequested_ = false;
-    bootGeneration_ = 0;
     timer_.reset();
     http_.close();
     secondaryHttp_.close();
@@ -245,6 +311,13 @@ void InstalledMod::release(bool discardPlayback) {
 void InstalledMod::touchEnded(uint32_t event, uint32_t mainSession) {
     if (!active_)
         return;
+    if (event == SC_INPUT_CHANGED && ctx_.inputDevices && ctx_.inputDevices->takePowerShortcut()) {
+        if (platform_.inputReady)
+            platform_.inputReady(false);
+        close();
+        stopped_ = host_launcher::Entry::manager;
+        return;
+    }
     if (platform_.usbApprovalTap && platform_.usbApprovalTap(mainSession, event))
         return;
     if (event > SC_FACE_BUTTON_EVENT && event <= SC_FACE_BUTTON_EVENT + 2 * SC_FACE_BUTTON_TOKEN_LIMIT + 1 &&
@@ -291,8 +364,10 @@ void InstalledMod::touchEnded(uint32_t event, uint32_t mainSession) {
     } else {
         if (disposeRequested_)
             disposeMiniApp();
-        if (closeRequested_)
+        if (closeRequested_) {
             close();
+            stopped_ = host_launcher::Entry::manager;
+        }
     }
 }
 
@@ -520,6 +595,8 @@ int32_t InstalledMod::transfer(bool record, uint8_t* data, uint32_t size) {
 }
 
 int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
+    if (op == SC_HOST_STARTUP && platform_.waitInput)
+        return startup_.call(data, size);
     if (!available_ && !(ownsRuntime_ && op == SC_DYNAMIXEL_REGISTER))
         return SC_UNAVAILABLE;
     const auto text = std::string_view(size ? reinterpret_cast<const char*>(data) : "", size);
@@ -1616,6 +1693,8 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
             widgetTimer_ = std::chrono::steady_clock::now() + std::chrono::milliseconds(delay.ms);
         return SC_OK;
     }
+    case SC_MAIN_QR:
+        return ctx_.drawer ? qr::upload(*ctx_.drawer, data, size) : SC_UNAVAILABLE;
     case SC_MAIN_CURRENT:
     case SC_STARTUP_RESTART:
     case SC_MAIN_CLOSE:

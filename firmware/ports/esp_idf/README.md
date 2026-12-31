@@ -31,6 +31,6 @@ python tests/host_components.py build
 python tests/avatar3d.py
 ```
 
-The first run fetches pinned revisions of third-party dependencies and applies patches to LovyanHAL and wasm3. The last two commands verify component link boundaries and run PC-side rendering and input tests without physical hardware.
+The first run fetches pinned revisions of third-party dependencies and applies the wasm3 patch. LovyanHAL uses an unmodified upstream revision. The last two commands verify component link boundaries and run PC-side rendering and input tests without physical hardware.
 
 The build output is `build/stack-chan-host.bin`. It uses a dedicated [partition layout](./partitions.csv) and offline voice dictionary, and cannot be used as an update binary for the Moddable port.

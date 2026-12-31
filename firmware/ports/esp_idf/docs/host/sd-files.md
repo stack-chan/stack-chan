@@ -33,7 +33,7 @@ In `default_behavior` ([startup_menu.hpp](../../../../packages/default_behavior/
 
 On M5Stack CoreS3, the display (`CS=GPIO3`, `D/C=GPIO35`) and microSD slot (`CS=GPIO4`, `MISO=GPIO35`) share `SPI2_HOST` (`SCK=GPIO36`, `MOSI=GPIO37`):
 
-- **Boot-time card setup** ([cores3.cpp](../../components/board/cores3.cpp), [cores3-shared-buses.patch](../../components/board/cores3-shared-buses.patch)): Before LovyanHAL initializes the LCD, `prepareSd()` pulls LCD CS (`GPIO3`) and SD CS (`GPIO4`) high, clocks 80 dummy bits at 400 kHz, and sends `CMD0` with SD CS low so any inserted card enters SPI mode cleanly before the display drives `GPIO35` as D/C.
+- **Boot-time card setup**: LovyanHAL’s CoreS3 board implementation sets both chip-select pins high, sends 80 idle clocks at 400 kHz, probes the card with `CMD58`, and sends `CMD0` when needed before probing the LCD. An absent card is not a boot error. The upstream SPI backend releases the shared GPIO35 pin as MISO after each display access.
 - **Per-operation pin hand-off** (`Bus` guard in [stackchan_sd_card.cpp](../../target/stackchan_sd_card.cpp)):
   - All SD operations serialize under `cardMutex` and lock `board::spiBus()` (the same mutex used by `lcd::Frame` in [cores3_lcd.cpp](../../main/cores3_lcd.cpp)).
   - Around every mount, `opendir`/`readdir`/`closedir`, `stat`/`fopen`, 4 KiB `fread`, `fclose`, and unmount call, `Bus` routes `GPIO_NUM_35` to `FSPIQ_IN_IDX` and sets it to `GPIO_MODE_INPUT`.
@@ -58,7 +58,7 @@ MODs can only list and install `.scmod` packages through `stackchan::SdMods` ([s
 
 ### Build and package checks (no hardware required)
 
-From `firmware/ports/esp_idf`, confirm FATFS/SDSPI and the LovyanHAL shared-bus patch build cleanly:
+From `firmware/ports/esp_idf`, confirm FATFS/SDSPI and the unmodified LovyanHAL revision build cleanly:
 
 ```sh
 cd firmware/ports/esp_idf

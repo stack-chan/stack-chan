@@ -24,6 +24,7 @@ jobs:
         shell: bash
         run: |
           source "$IDF_PATH/export.sh"
+          python tests/prepare_lovyanhal.py
           python prepare.py
           idf.py build
           python tests/host_components.py build

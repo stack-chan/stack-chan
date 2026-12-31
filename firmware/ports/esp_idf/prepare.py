@@ -5,6 +5,12 @@ import subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
+LOVYAN_HAL_REV = "e6b269931f2cfbf023dfa334a0091d2921c95225"
+_LEGACY_LOVYAN_HAL_REV = "1991959ad58d0d6f9873b172175873d53ba5d1c0"
+_LEGACY_PATCHED_BLOBS = {
+    "src/lhal/v2/boards/m5stack/esp32s3/cores3.hpp": "a368c68bda0576cc7e8bf2ee15ce34e6de1071f6",
+    "impl/lhal/v2/variants/frameworks/espidf/hal/spi/spi.inl": "eb71b5434d618c5b05dec19a83686adc2012a387",
+}
 
 
 def git(directory, *args, **kwargs):
@@ -25,6 +31,37 @@ def checkout(directory, url, revision):
 def apply_patch(directory, patch):
     if git(directory, "apply", "--reverse", "--check", patch, stderr=subprocess.DEVNULL).returncode:
         git(directory, "apply", patch, check=True)
+
+
+def restore_legacy_lovyan_hal(directory):
+    if not (directory / ".git").is_dir():
+        return
+    head = git(directory, "rev-parse", "HEAD", capture_output=True, text=True)
+    if head.returncode or head.stdout.strip() != _LEGACY_LOVYAN_HAL_REV:
+        return
+    status = git(directory, "status", "--porcelain", "--untracked-files=normal", check=True,
+                 capture_output=True, text=True).stdout.splitlines()
+    restore = []
+    for line in status:
+        path = line[3:]
+        if not line.startswith(" M ") or path not in _LEGACY_PATCHED_BLOBS:
+            raise SystemExit(f"LovyanHAL has local changes; preserve them before running prepare.py: {directory}")
+        blob = git(directory, "hash-object", "--", path, check=True, capture_output=True, text=True)
+        if blob.stdout.strip() != _LEGACY_PATCHED_BLOBS[path]:
+            raise SystemExit(f"LovyanHAL has local changes; preserve them before running prepare.py: {directory}")
+        restore.append(path)
+    # Only remove byte-for-byte generated patches; never discard a developer's changes.
+    if restore:
+        git(directory, "restore", "--", *restore, check=True)
+
+
+def require_clean_lovyan_hal(directory):
+    if not (directory / ".git").is_dir():
+        return
+    status = git(directory, "status", "--porcelain", "--untracked-files=normal", check=True,
+                 capture_output=True, text=True)
+    if status.stdout.strip():
+        raise SystemExit(f"LovyanHAL has local changes; preserve them before running prepare.py: {directory}")
 
 
 def prepare():
@@ -55,14 +92,10 @@ def prepare():
             (ROOT / "shapo-gfx.rev").read_text().strip(),
         )
     lovyan_hal = ROOT / "LovyanHAL"
-    checkout(
-        lovyan_hal,
-        "https://github.com/lovyan03/LovyanHAL.git",
-        "1991959ad58d0d6f9873b172175873d53ba5d1c0",
-    )
-    apply_patch(lovyan_hal, ROOT / "components/board/cores3-shared-buses.patch")
-    # ESP-IDF 6.1 rejects the one-bit SPI settling transfer on ESP32-S3.
-    apply_patch(lovyan_hal, ROOT / "components/board/cores3-spi-settle.patch")
+    restore_legacy_lovyan_hal(lovyan_hal)
+    require_clean_lovyan_hal(lovyan_hal)
+    checkout(lovyan_hal, "https://github.com/lovyan03/LovyanHAL.git", LOVYAN_HAL_REV)
+    require_clean_lovyan_hal(lovyan_hal)
     wasm3 = ROOT / ".wasm3"
     checkout(
         wasm3, "https://github.com/wasm3/wasm3.git", "28ecb9af6d2040e474a70f7cb7f43666740141fb"

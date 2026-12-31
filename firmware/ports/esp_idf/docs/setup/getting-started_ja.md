@@ -92,7 +92,7 @@ python prepare.py
 
 - `.webrtc`（`esp-webrtc-solution` の `components/esp_peer` のみ sparse checkout）
 - `.shapo-gfx`（[`shapo-gfx.rev`](../../shapo-gfx.rev) で固定。環境変数 `STACKCHAN_SHAPOGFX_SOURCE` で差し替え可能）
-- `LovyanHAL`（`components/board/cores3-shared-buses.patch` と `components/board/cores3-spi-settle.patch` を適用）
+- `LovyanHAL`（CoreS3 の共有バスと ESP-IDF 6 の SPI 修正を含む上流版）
 - `.wasm3`（`components/mod_loader/wasm3-dispatch.patch` を適用）
 - `.dr_libs`（`dr_libs`）
 - `.expected`（`TartanLlama/expected`）

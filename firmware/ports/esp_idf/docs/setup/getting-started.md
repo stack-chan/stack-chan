@@ -92,7 +92,7 @@ python prepare.py
 
 - `.webrtc` (`esp-webrtc-solution`, sparse checkout of `components/esp_peer`)
 - `.shapo-gfx` (`shapo-gfx`, pinned by [`shapo-gfx.rev`](../../shapo-gfx.rev); override with `STACKCHAN_SHAPOGFX_SOURCE`)
-- `LovyanHAL` (patched with `components/board/cores3-shared-buses.patch` and `components/board/cores3-spi-settle.patch`)
+- `LovyanHAL` (unmodified upstream revision with CoreS3 shared-bus and ESP-IDF 6 SPI fixes)
 - `.wasm3` (`wasm3`, patched with `components/mod_loader/wasm3-dispatch.patch`)
 - `.dr_libs` (`dr_libs`)
 - `.expected` (`TartanLlama/expected`)

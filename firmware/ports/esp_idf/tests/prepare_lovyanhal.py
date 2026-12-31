@@ -1,5 +1,6 @@
 """Exercise dependency preparation against small local Git repositories only."""
 import importlib.util
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -12,8 +13,16 @@ prepare = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(prepare)
 
 
+def clean_git_environment():
+    local_vars = subprocess.run(["git", "rev-parse", "--local-env-vars"],
+                                capture_output=True, text=True, check=True).stdout.splitlines()
+    return {name: value for name, value in os.environ.items() if name not in local_vars}
+
 class LovyanHalPreparation(unittest.TestCase):
     def setUp(self):
+        environment = patch.dict(os.environ, clean_git_environment(), clear=True)
+        environment.start()
+        self.addCleanup(environment.stop)
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
@@ -141,6 +150,41 @@ class LovyanHalPreparation(unittest.TestCase):
         with self.assertRaises(SystemExit):
             self.prepare_local()
         self.assertEqual(self.old_path.read_bytes(), b"hook edit\n")
+
+class FixtureGitIsolation(unittest.TestCase):
+    def test_repository_selectors_are_scoped_to_disposable_fixtures(self):
+        with tempfile.TemporaryDirectory() as temp:
+            caller = Path(temp)
+            env = clean_git_environment()
+
+            def caller_git(*args):
+                return subprocess.run(["git", "-C", str(caller), *args], env=env,
+                                      capture_output=True, text=True, check=True).stdout.strip()
+
+            caller_git("init", "-q")
+            caller_git("config", "user.name", "disposable caller")
+            caller_git("config", "user.email", "caller@example.invalid")
+            caller_git("config", "core.hooksPath", str(caller / "no-hooks"))
+            sentinel = caller / "keep.txt"
+            sentinel.write_bytes(b"unchanged\n")
+            caller_git("add", "keep.txt")
+            caller_git("commit", "-qm", "sentinel")
+            head = caller_git("rev-parse", "HEAD")
+            before = caller_git("status", "--porcelain")
+            config = (caller / ".git" / "config").read_bytes()
+            original = dict(os.environ)
+            with patch.dict(os.environ, {"GIT_DIR": str(caller / ".git"),
+                                         "GIT_WORK_TREE": str(caller),
+                                         "GIT_INDEX_FILE": str(caller / ".git" / "index")}):
+                inherited = dict(os.environ)
+                result = LovyanHalPreparation("test_legacy_generated_patch_is_replaced").run()
+                self.assertEqual(dict(os.environ), inherited)
+            self.assertEqual(dict(os.environ), original)
+            self.assertEqual(caller_git("rev-parse", "HEAD"), head)
+            self.assertEqual(caller_git("status", "--porcelain"), before)
+            self.assertEqual((caller / ".git" / "config").read_bytes(), config)
+            self.assertEqual(sentinel.read_bytes(), b"unchanged\n")
+            self.assertTrue(result.wasSuccessful(), "fixture failed under inherited repository selectors")
 
 if __name__ == "__main__":
     unittest.main()

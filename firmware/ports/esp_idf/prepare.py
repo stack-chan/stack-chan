@@ -39,7 +39,7 @@ def restore_legacy_lovyan_hal(directory):
     head = git(directory, "rev-parse", "HEAD", capture_output=True, text=True)
     if head.returncode or head.stdout.strip() != _LEGACY_LOVYAN_HAL_REV:
         return
-    status = git(directory, "status", "--porcelain", "--untracked-files=no", check=True,
+    status = git(directory, "status", "--porcelain", "--untracked-files=normal", check=True,
                  capture_output=True, text=True).stdout.splitlines()
     restore = []
     for line in status:
@@ -53,6 +53,15 @@ def restore_legacy_lovyan_hal(directory):
     # Only remove byte-for-byte generated patches; never discard a developer's changes.
     if restore:
         git(directory, "restore", "--", *restore, check=True)
+
+
+def require_clean_lovyan_hal(directory):
+    if not (directory / ".git").is_dir():
+        return
+    status = git(directory, "status", "--porcelain", "--untracked-files=normal", check=True,
+                 capture_output=True, text=True)
+    if status.stdout.strip():
+        raise SystemExit(f"LovyanHAL has local changes; preserve them before running prepare.py: {directory}")
 
 
 def prepare():
@@ -84,7 +93,9 @@ def prepare():
         )
     lovyan_hal = ROOT / "LovyanHAL"
     restore_legacy_lovyan_hal(lovyan_hal)
+    require_clean_lovyan_hal(lovyan_hal)
     checkout(lovyan_hal, "https://github.com/lovyan03/LovyanHAL.git", LOVYAN_HAL_REV)
+    require_clean_lovyan_hal(lovyan_hal)
     wasm3 = ROOT / ".wasm3"
     checkout(
         wasm3, "https://github.com/wasm3/wasm3.git", "28ecb9af6d2040e474a70f7cb7f43666740141fb"

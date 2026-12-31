@@ -193,10 +193,12 @@ mod_loader::Installed InstalledMod::start(bool setup) {
                                              [&](auto entry) { return mod.runLauncher(entry); });
         if (!why) {
             mod.available_ = true;
+            mod.child_.beginParentEvent();
             if (!mod.module_.event(SC_CONTEXT_CREATED))
                 why = mod.module_.error();
             else if (mod.closeRequested_) {
                 why = "closed during startup";
+                mod.child_.reset();
                 if (!mod.module_.event(SC_CLOSE))
                     bootRecord(mod.platform_, "mod-boot: close failed: %s\n", mod.module_.error());
             }
@@ -242,6 +244,7 @@ void InstalledMod::release(bool discardPlayback) {
     if (!ownsRuntime_)
         return;
     ownsRuntime_ = false;
+    child_.reset();
     audioChannels_.beginClose();
     audioChannels_.releaseRaw(discardPlayback);
     audioChannels_.reset();
@@ -354,7 +357,10 @@ void InstalledMod::touchEnded(uint32_t event, uint32_t mainSession) {
         }
     }
     disposingApp_ = event > SC_MINI_APP_DISPOSE_BASE && event <= SC_MINI_APP_DISPOSE_BASE + UINT16_MAX;
+    child_.reconcile(ctx_.drawer ? ctx_.drawer->currentMain() : 0);
+    child_.beginParentEvent();
     const bool success = module_.event(event);
+    child_.reconcile(ctx_.drawer ? ctx_.drawer->currentMain() : 0);
     disposingApp_ = false;
     callbackCanvas_ = nullptr;
     if (!success) {
@@ -377,6 +383,7 @@ void InstalledMod::disposeMiniApp() {
     const auto handle = guestMiniApp_;
     guestMiniApp_ = 0;
     disposingApp_ = true;
+    child_.reset();
     if (handle && !module_.event(SC_MINI_APP_DISPOSE_BASE + handle))
         hostLog(platform_, LogLevel::error, "stackchan", "MiniApp dispose failed: %s", module_.error());
     disposingApp_ = false;
@@ -498,6 +505,7 @@ void InstalledMod::close() {
     if (!ownsRuntime_)
         return;
     closeRequested_ = true;
+    child_.reset();
     audioChannels_.beginClose();
     disposeMiniApp();
     const bool closeFailed = active_ && !module_.event(SC_CLOSE);
@@ -599,6 +607,13 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
         return startup_.call(data, size);
     if (!available_ && !(ownsRuntime_ && op == SC_DYNAMIXEL_REGISTER))
         return SC_UNAVAILABLE;
+    if (op==SC_CHILD_OPEN || op==SC_CHILD_FRAME || op==SC_CHILD_CLOSE) {
+        if (!ctx_.drawer || closeRequested_ || disposingApp_) return SC_UNAVAILABLE;
+        return child_.call(op,data,size,ctx_.drawer->currentMain(),
+            [](void* context,uint32_t operation,uint8_t* bytes,uint32_t length){
+                return static_cast<InstalledMod*>(context)->call(operation,bytes,length);
+            },this);
+    }
     const auto text = std::string_view(size ? reinterpret_cast<const char*>(data) : "", size);
     uint32_t value{};
     float gain{};
@@ -1750,6 +1765,7 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
                                             size - sizeof(value)))
                 return SC_INVALID;
         }
+        child_.reconcile(ctx_.drawer->currentMain());
         if (widgetTimer_ && widgetTimerSession_ != ctx_.drawer->currentMain())
             widgetTimer_.reset();
         if (guestMiniApp_ && ctx_.drawer->activeMiniApp() != guestMiniApp_)

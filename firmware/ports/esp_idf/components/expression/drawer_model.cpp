@@ -517,6 +517,8 @@ int DrawerModel::batteryPercent() const {
 void DrawerModel::setChatStatus(uint32_t state, uint32_t level) {
     std::lock_guard guard(lock_);
     if (state == SC_CHAT_UI_CONNECTING && state_.chatState != SC_CHAT_UI_CONNECTING) {
+        if (state_.screen == ScreenKind::face)
+            reveal();
         chatConnectAt_ = now_;
         state_.chatSpinner = 0;
     }

@@ -440,8 +440,15 @@ class Station final : public Port {
                     return SC_BUSY;
                 Credentials saved{};
                 auto err = Store::load(saved);
-                if (err == ESP_OK)
+                if (err == ESP_OK) {
+                    if (saved.empty() && !desired_.empty())
+                        route({});
+                    else if (*network_ == NetworkState::connected &&
+                             (std::strcmp(saved.name, desired_.name) ||
+                              std::strcmp(saved.password, desired_.password)))
+                        *network_ = NetworkState::connecting;
                     id = bootChoice_.open(!saved.empty());
+                }
                 wipe(&saved, sizeof(saved));
                 if (err != ESP_OK)
                     return SC_IO;

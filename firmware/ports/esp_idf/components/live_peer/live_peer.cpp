@@ -2,7 +2,6 @@
 #include <cstring>
 namespace stackchan::live {
 namespace {
-char label[] = "oai-events";
 bool validSdp(std::string_view value) {
     return value.size() <= 65536 && value.substr(0, 3) == "v=0" && value.find('\0') == value.npos;
 }
@@ -46,15 +45,19 @@ int Peer::stateChanged(esp_peer_state_t state, void* ctx) {
     if (state == ESP_PEER_STATE_CONNECTED)
         self.connected_ = true;
     if (state == ESP_PEER_STATE_DISCONNECTED || state == ESP_PEER_STATE_CONNECT_FAILED ||
-        state == ESP_PEER_STATE_CLOSED)
-        self.connected_ = self.channel_ = false;
+        state == ESP_PEER_STATE_CLOSED) {
+        self.connected_ = false;
+        self.channels_.reset();
+    }
+    if (state == ESP_PEER_STATE_DATA_CHANNEL_CLOSED && self.channels_.events())
+        return 0;
     if (state == ESP_PEER_STATE_DATA_CHANNEL_DISCONNECTED || state == ESP_PEER_STATE_DATA_CHANNEL_CLOSED)
-        self.channel_ = false;
+        self.channels_.reset();
     self.listener_.state(state);
     if (state != ESP_PEER_STATE_DATA_CHANNEL_CONNECTED)
         return 0;
     esp_peer_data_channel_cfg_t ch{};
-    ch.label = label;
+    ch.label = self.channels_.label();
     ch.type = ESP_PEER_DATA_CHANNEL_RELIABLE;
     ch.ordered = true;
     return esp_peer_create_data_channel(self.handle_, &ch);
@@ -87,22 +90,22 @@ int Peer::acceptAnswer(std::string_view sdp) {
     return status;
 }
 int Peer::channelOpen(esp_peer_data_channel_info_t* channel, void* ctx) {
-    if (channel->label && !strcmp(channel->label, label)) {
-        auto& self = *static_cast<Peer*>(ctx);
-        self.stream_ = channel->stream_id;
-        self.channel_ = true;
-    }
+    static_cast<Peer*>(ctx)->channels_.opened(channel->label, channel->stream_id);
     return 0;
 }
 int Peer::channelClose(esp_peer_data_channel_info_t* channel, void* ctx) {
     auto& self = *static_cast<Peer*>(ctx);
-    if (self.stream_ == channel->stream_id)
-        self.channel_ = false;
+    if (self.channels_.closed(channel->stream_id) && self.channels_.events())
+        self.listener_.state(ESP_PEER_STATE_DATA_CHANNEL_CLOSED);
     return 0;
 }
 int Peer::dataFrame(esp_peer_data_frame_t* frame, void* ctx) {
     auto& self = *static_cast<Peer*>(ctx);
-    if (!self.channel_ || self.stream_ != frame->stream_id || frame->type != ESP_PEER_DATA_CHANNEL_STRING)
+    if (self.channels_.events() && (!frame->data || frame->size <= 0))
+        return 0;
+    const bool binary = frame->type == ESP_PEER_DATA_CHANNEL_DATA;
+    if ((!binary && frame->type != ESP_PEER_DATA_CHANNEL_STRING) ||
+        !self.channels_.receive(frame->stream_id, binary))
         return 0;
     if (!frame->data || frame->size <= 0)
         return ESP_PEER_ERR_BAD_DATA;
@@ -122,11 +125,12 @@ int Peer::sendOpus(uint32_t pts, const uint8_t* data, int length) {
     return esp_peer_send_audio(handle_, &frame);
 }
 int Peer::sendEvent(std::string_view json) {
-    if (!handle_ || !channel_)
+    if (!handle_ || !channelReady())
         return ESP_PEER_ERR_WRONG_STATE;
     if (json.empty() || json.size() > 65536)
         return ESP_PEER_ERR_INVALID_ARG;
-    esp_peer_data_frame_t frame{ESP_PEER_DATA_CHANNEL_STRING, stream_, bytes(json), int(json.size())};
+    esp_peer_data_frame_t frame{ESP_PEER_DATA_CHANNEL_STRING, channels_.stream(), bytes(json),
+                                int(json.size())};
     return esp_peer_send_data(handle_, &frame);
 }
 int Peer::poll() {
@@ -136,7 +140,7 @@ void Peer::close() {
     if (handle_)
         esp_peer_close(handle_);
     handle_ = nullptr;
-    receivedOffer_ = answered_ = connected_ = channel_ = false;
-    stream_ = 0;
+    receivedOffer_ = answered_ = connected_ = false;
+    channels_.reset();
 }
 } // namespace stackchan::live

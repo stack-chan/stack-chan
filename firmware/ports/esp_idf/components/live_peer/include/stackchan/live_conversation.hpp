@@ -4,7 +4,8 @@
 namespace stackchan::live {
 class Conversation final : private Events {
   public:
-    Conversation(Post& post, Events& events) : peer_(*this), signaling_(post), events_(events) {}
+    Conversation(Post& post, Events& events, ChannelLabel label = ChannelLabel::openai)
+        : peer_(*this, label), signaling_(post), events_(events) {}
     ~Conversation() { close(); }
     int open(std::string endpoint, std::string bearer, std::string sessionJson,
              const esp_peer_ops_t* driver = esp_peer_get_default_impl());

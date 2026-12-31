@@ -1,0 +1,81 @@
+name: build-release-assets
+
+on:
+  workflow_call:
+    outputs:
+      version:
+        value: ${{ jobs.build-release-assets.outputs.version }}
+
+permissions:
+  contents: read
+
+jobs:
+  build-release-assets:
+    # Match the Ubuntu 24.04 / Python 3.12 ESP-IDF toolchain cache.
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.metadata.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Resolve and validate release metadata
+        id: metadata
+        working-directory: ./firmware/ports/moddable
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          RELEASE_REF: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "push" ]; then
+            tag="$RELEASE_REF"
+          else
+            tag="v$(node -p "require('./package.json').version")"
+          fi
+          npm run check:release -- "$tag"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
+      - name: Verify tagged commit is on main
+        if: github.event_name == 'push'
+        env:
+          TAGGED_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin main:refs/remotes/origin/main
+          tagged_commit=$(git rev-parse "$TAGGED_SHA^{commit}")
+          git merge-base --is-ancestor "$tagged_commit" refs/remotes/origin/main
+      - name: Setup firmware toolchain
+        uses: ./.github/actions/setup
+        with:
+          target-branch: "10.5.0"
+      - name: Build firmware bundle
+        working-directory: ./firmware/ports/moddable
+        run: source "$HOME/.local/share/xs-dev-export.sh" && npm run bundle
+      - name: Verify bundled targets
+        working-directory: ./firmware/ports/moddable
+        run: |
+          set -euo pipefail
+          bundle="host/app/tech.moddable.stackchan"
+          for target in com.m5stack com.m5stack.core2 com.m5stack.cores3 m5stackchan_cores3 com.m5stack.stopwatch; do
+            for binary in bootloader.bin partition-table.bin xs_esp32.bin; do
+              test -s "$bundle/$target/$binary"
+            done
+          done
+      - name: Prepare release assets
+        working-directory: ./firmware/ports/moddable
+        env:
+          VERSION: ${{ steps.metadata.outputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir -p release-assets
+          asset="stack-chan-firmware-v${VERSION}.zip"
+          cp "host/app/tech.moddable.stackchan.zip" "release-assets/$asset"
+          cd release-assets
+          sha256sum "$asset" > "$asset.sha256"
+          sha256sum --check "$asset.sha256"
+      - name: Upload release candidate assets
+        uses: actions/upload-artifact@v7
+        with:
+          name: stack-chan-release-v${{ steps.metadata.outputs.version }}
+          path: ./firmware/ports/moddable/release-assets
+          if-no-files-found: error

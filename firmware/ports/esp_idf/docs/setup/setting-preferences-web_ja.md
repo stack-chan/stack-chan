@@ -2,19 +2,19 @@
 
 [English](./setting-preferences-web.md)
 
-CoreS3 向け C++ ホストは、[ｽﾀｯｸﾁｬﾝ Web 設定ツール](https://stack-chan.github.io/stack-chan/web/preference/)と同じ BLE 設定プロトコルを実装していますが、**初期 MOD (`default_behavior`) の設定画面では BLE 経由の設定受付を自動で開始しません**。設定したい項目に応じて次の手段を使い分けてください。
+CoreS3 の画面に触れたまま起動すると、Host が [Web 設定ツール](https://stack-chan.github.io/stack-chan/web/preference/) からの設定を5分間受け付けます。通常起動では BLE 設定を開始しません。
 
 ## 設定手段の比較
 
 | 設定手段 | `default_behavior` のままで利用可能か | 設定できる主な項目 |
 | --- | --- | --- |
 | 本体のタッチ設定画面 | 利用可能 | Wi-Fi、音量、タイムゾーン、表示言語 (`ja` / `en` / `zh-CN`) |
-| Web ブラウザー設定（BLE `STK`） | MOD が `stackchan::preferenceBle::open()` を呼ぶ場合のみ | NVS 19 キー（Wi-Fi、UI、サーボ、TTS、AI、MCP、タイムゾーン） |
+| Web ブラウザー設定（BLE `STK`） | 起動中に画面を長押し | NVS 19 キー（Wi-Fi、UI、サーボ、TTS、AI、MCP、タイムゾーン） |
 | Kconfig (`idf.py menuconfig`) | 利用可能（ビルド時設定） | フォールバック Wi-Fi、SNTP サーバー、サーボドライバー選択 (`CONFIG_STACKCHAN_SERVO_DRIVER`) |
 | MOD API (`stackchan::Preference`) | 自作 MOD から利用可能 | 任意の NVS ドメイン・キー |
 
 > [!IMPORTANT]
-> Moddable 版とは異なり、C ボタンや画面を押しながら起動しても BLE 設定モードには入りません。本体の設定画面は、起動直後のスプラッシュ画面（3 秒間）にある「設定」ボタンから開きます。
+> BLE 設定を終了するには左上の戻るボタンを押します。タッチで本体設定を開く場合は、起動後3秒間のスプラッシュで「設定」をタップします。
 
 ## 方法 1: 本体のタッチ画面から設定する（`default_behavior` での推奨手順）
 
@@ -34,7 +34,7 @@ CoreS3 向け C++ ホストは、[ｽﾀｯｸﾁｬﾝ Web 設定ツール](htt
 - 設定画面を閉じたあと、表示言語やステータスバーの時刻が反映されていることを確認します。
 - CoreS3 を再起動し、保存した Wi-Fi へ接続されること（または消去後にオフラインで起動すること）を確認します。
 
-## 方法 2: Web ブラウザーから BLE で設定する（対応 MOD 実行時）
+## 方法 2: Web ブラウザーから BLE で設定する
 
 C++ ホストは Nordic UART Service（Service UUID `6e400001-b5a3-f393-e0a9-e50e24dcca9e`、RX `6e400002-...`、TX `6e400003-...`）をデバイス名 **`STK`** でアドバタイズでき、`https://stack-chan.github.io/stack-chan/web/preference/` と互換性があります。
 
@@ -42,18 +42,21 @@ C++ ホストは Nordic UART Service（Service UUID `6e400001-b5a3-f393-e0a9-e50
 
 - Web Bluetooth API に対応したブラウザー（Chrome または Edge）
 - NimBLE が有効な C++ ホスト（[`sdkconfig.beacon.defaults`](../../sdkconfig.beacon.defaults) により既定で有効）
-- [`stackchan::preferenceBle`](../../../../sdk/core/include/stackchan/preference_ble.hpp) を明示的に呼び出す MOD が動作していること:
-  - `stackchan::preferenceBle::open()` を呼ぶと **`STK`** のアドバタイズと **5 分間（300 秒）の書き込み受付ウィンドウ**が開始されます。
-  - `stackchan::preferenceBle::poll()` を定期的に呼び出して受信 JSON を反映し、`sc_pref_ble_status`（`connected` および変更フラグ `SC_PREF_LANGUAGE_CHANGED`、`SC_PREF_VOLUME_CHANGED`、`SC_PREF_TIMEZONE_CHANGED`）を確認します。
-  - 完了後に `stackchan::preferenceBle::close()` で終了します。
+
+独自に BLE 設定を開く MOD では、次の API も使えます。
+
+- `stackchan::preferenceBle::open()` を呼ぶと **`STK`** のアドバタイズと **5 分間（300 秒）の書き込み受付ウィンドウ**が開始されます。
+- `stackchan::preferenceBle::poll()` を定期的に呼び出して受信 JSON を反映し、`sc_pref_ble_status`（`connected` および変更フラグ `SC_PREF_LANGUAGE_CHANGED`、`SC_PREF_VOLUME_CHANGED`、`SC_PREF_TIMEZONE_CHANGED`）を確認します。
+- 完了後に `stackchan::preferenceBle::close()` で終了します。
 
 ### 手順
 
-1. 動作中の MOD で `stackchan::preferenceBle::open()` を実行し、BLE 設定受付を開始します。
+1. 画面に触れたまま電源を入れ、Web Bluetooth の表示を確認して指を離します。
 2. Chrome または Edge で `https://stack-chan.github.io/stack-chan/web/preference/` を開きます。
 3. **「BLEで接続」**を押し、デバイス一覧から **`STK`** を選択します。
-4. `open()` から 5 分以内に設定項目を編集し、**「設定を保存」**を押します。
+4. 画面が開いてから 5 分以内に設定項目を編集し、**「設定を保存」**を押します。
 5. ブラウザーに「設定を更新しました」と表示されるまで待ちます。
+6. 戻るボタンで受付を終了します。Wi-Fi の変更をすべての MOD に反映するには本体を再起動します。
 
 ### BLE 設定の確認
 

@@ -8,6 +8,46 @@ python3 ports/esp_idf/tools/mod.py build packages/examples/hello_balloon/mod.cpp
 
 標準はC++17です。SceneBuilder を使う場合は `--std c++20` を指定します。公開ヘッダーは `sdk/core/include/stackchan` にあります。
 
+## Host の起動画面を使う
+
+同じ配布物の Host で `stackchan/boot_wifi.hpp` を読み込み、`Mod` の先頭に `useHostStartup` を指定します。
+
+```cpp
+#include "stackchan/boot_wifi.hpp"
+using namespace stackchan;
+
+Status start(StackchanContext& ctx) {
+    auto offline = startupOffline();
+    if (offline.isErr())
+        return Status::err(offline.error());
+    return ctx.showBalloon(offline.value() ? Text{"Offline"} : Text{"Ready"});
+}
+constexpr Mod mod{useHostStartup, start};
+STACKCHAN_MOD(mod)
+```
+
+Host が設定、SD 管理、Wi-Fi 接続、時刻同期を終えてから `start` を呼びます。
+オフライン選択時や未設定時は `startupOffline()` が true を返します。MOD は再接続や登録を自動で開始せず、ユーザーの操作を待ちます。
+電源ボタンで MOD を終了して SD 管理を開き、戻ると MOD を再作成します。終了処理で通信と音声を解放してください。
+独自の起動処理を使う MOD は従来どおり `onLaunch` を指定できます。古い Host は起動画面の要求に `SC_UNAVAILABLE` を返します。
+
+## 完全な URI を QR で表示する
+
+`stackchan/qr.hpp` の `showQr` は専用の MainScreen に表示します。
+`QrPayload{completeUri}` にはクエリを含む完全な URI を渡します。
+手入力用の短い URI やコードは別に保持し、コードを画面下のラベルに描きます。
+
+```cpp
+MainCanvas<16> frame{};
+frame.canvas.clear(1, 0xffff);
+frame.canvas.label(126, 180, "ABCD-EFGH", 0);
+auto status = showQr(screen, QrPayload{completeUri}, frame);
+```
+
+UTF-8 で 1〜320 バイト、既定の表示枠は 176×176 ピクセルです。160×160 未満の枠、画面外への配置、描画コマンドの空きが5件未満の場合は失敗します。失敗時は古い QR を消して `QR unavailable` を表示します。イベントからエラーをそのまま返すと MOD が終了するので、再発行などの処理を決めて `Status::ok({})` を返してください。
+
+Host は QR ごとに 64×64 の RGB565 タイルを4枚生成し、キャンバスのスプライト領域 32 KiB をすべて使います。作業用タイルは約 8 KiB です。更新中は描画中の旧フレームも一時的に残るため、内容が変わったときだけ呼び出し、使い終えた画面は閉じます。
+
 ## 実機への導入
 
 ESP-IDF 6.1 の Python 環境（esptool と pyserial）で、同じ配布物に含まれるホストZIPを展開せずに使います。次のコマンドは機器に書き込み、再起動します。PORT は接続先に置き換えてください。
@@ -64,4 +104,4 @@ Keep a `stackchan::live::PeerSession<Adapter>` and its adapter in MOD storage. C
 - `int poll(StackchanContext&, sc_live_answer&)` returns 0 while pending, 1 with the answer, or a negative value on failure. Supply a NUL-terminated SDP of up to 16384 bytes and a session ID of up to 256 bytes. The built-in Live event handler requires that ID to match the start event.
 - `bool hangup(StackchanContext&, Text sessionId)` releases signaling resources, including an unfinished request when the ID is empty. Call `session.close(ctx)` to stop locally or `session.finish(ctx)` after remote termination. The SDK reserves the single live channel until close or finish runs hangup. Do not mix raw ABI calls with PeerSession or dispatch work from a previous call after finish. If the MOD traps or is unloaded, the host releases local resources but cannot run guest cleanup. Configure server-side expiry for abandoned sessions.
 
-Set `options.raw_channel = 1` for a MOD-defined protocol. Use `live::send` and `live::receive` for text frames and `live::ready(initiallyMuted)` after the handshake. Each queue holds eight frames of up to 4096 bytes each. Retry on `SC_LIMIT` when the channel is opening, the send queue is full, or no frame is available. Drain incoming messages regularly. A receive overflow ends the call.
+Set `options.raw_channel = 1` for a MOD-defined protocol on `oai-events`. Use `2` for runtime peers on `events`. Older hosts reject mode 2 with `SC_INVALID`. With two `events` streams, the first to deliver text or binary JSON becomes the reply stream. In this mode `output.interrupted` discards queued audio. An external peer's pending subscription events remain readable after exit until drained, another session opens or the MOD unloads. Use `live::send` and `live::receive` for text frames and `live::ready(initiallyMuted)` after the handshake. Each queue holds eight frames of up to 4096 bytes each. Retry on `SC_LIMIT` when the channel is opening, the send queue is full, or no frame is available. Drain incoming messages regularly. A receive overflow ends the call.

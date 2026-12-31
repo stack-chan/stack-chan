@@ -1,6 +1,7 @@
 #pragma once
 #include "audio_channels.hpp"
 #include "installed_scene.hpp"
+#include "host_startup.hpp"
 #include "stackchan/context.hpp"
 #include "stackchan/drawer_model.hpp"
 #include "stackchan/mod_loader.hpp"
@@ -46,6 +47,8 @@ struct ModPlatform {
     void (*freeDecoder)(void*){};
     uint32_t (*crc32)(uint32_t, const uint8_t*, uint32_t){};
     ModAudioChannels::StartWorker startAudioWorker{};
+    bool (*waitInput)(std::optional<uint32_t>, uint32_t&, uint32_t&){};
+    void (*inputReady)(bool){};
 };
 class InstalledMod {
   public:
@@ -54,7 +57,9 @@ class InstalledMod {
           audioChannels_(context.audio.speaker.runtime, stackchan::speech::render, platform.startAudioWorker),
           mp3_(platform.allocDecoder, platform.freeDecoder) {}
     ~InstalledMod() { close(); }
-    stackchan::mod_loader::Installed start();
+    stackchan::mod_loader::Installed start(bool setup = false);
+    bool recover();
+    bool running() const { return active_; }
     void touchEnded(uint32_t event = SC_TOUCH_ENDED, uint32_t mainSession = 0);
     void close();
     std::optional<uint32_t> timerDelayMs() const;
@@ -68,6 +73,9 @@ class InstalledMod {
     void disposeMiniApp();
     stackchan::StackchanContext& ctx_;
     ModPlatform platform_;
+    host_launcher::Startup startup_;
+    host_launcher::Entry stopped_{host_launcher::Entry::failure};
+    host_launcher::Result runLauncher(host_launcher::Entry);
     bool ownsRuntime_{};
     unsigned activeSlot_{};
     uint32_t bootGeneration_{};

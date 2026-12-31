@@ -3,6 +3,13 @@
 #include "stackchan/boot_wifi_abi.h"
 
 namespace stackchan {
+// Assign to Mod::onLaunch. The host finishes setup before onContextCreated.
+inline Status useHostStartup() {
+    return detail::call(SC_HOST_STARTUP);
+}
+inline Result<bool> startupOffline() {
+    return detail::read<uint32_t>(SC_HOST_STARTUP).map([](uint32_t value) { return value != 0; });
+}
 inline Status restartFrom(MainScreenHandle view) {
     return detail::write(SC_STARTUP_RESTART, view.session);
 }

@@ -350,7 +350,13 @@ static void checkRenderer() {
 #endif
 int main(){
 #ifdef TEST_SDK
+    #ifdef STACKCHAN_LOCAL_TTS_EXTERNAL_MODELS
     sc_local_tts_register_external_models(&source);
+    std::puts("SDK with verified SD models");
+    #else
+    // The Moddable build uses linked accessors; no external source registered.
+    std::puts("SDK with embedded vendor models");
+    #endif
     checkLocalSpeech();checkProvider();
     std::puts("Real model MOD ABI and cascaded provider passed");
 #else

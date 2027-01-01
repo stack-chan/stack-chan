@@ -36,13 +36,15 @@ def real_models(work, roots):
         run("cmake", "--build", str(build), "--target", f"{name}_tts", "--parallel", "1")
         libraries.append(str(build / f"lib{name}_tts.a"))
     # SDK and Host define distinct public voice types; keep them in separate
-    # executables, sharing the same model libraries, harness and private SD pack.
-    for sdk in (False, True):
-        integration = work / ("integration-sdk" if sdk else "integration-host")
+    # executables. Also exercise the embedded flash-accessor path used by XS,
+    # sharing the same native model libraries and SDK contract fixture.
+    for sdk, embedded in ((False, False), (True, False), (True, True)):
+        integration = work / ("integration-embedded" if embedded else "integration-sdk" if sdk else "integration-host")
+        storage_flags = [] if embedded else ["-DSTACKCHAN_LOCAL_TTS_EXTERNAL_MODELS"]
         port_flags = ["-DTEST_SDK", "-I", str(FIRMWARE / "sdk/core/include"),
                       "-I", str(FIRMWARE / "sdk/providers/include")] if sdk else [
                           "-I", str(PORT / "components/voice/include")]
-        run("g++", "-std=c++20", "-pthread", "-Wno-attributes", "-DSTACKCHAN_LOCAL_TTS_EXTERNAL_MODELS",
+        run("g++", "-std=c++20", "-pthread", "-Wno-attributes", *storage_flags,
             "-DSTACKCHAN_HAS_LOCAL_TTS", *includes, *port_flags,
             "-I", str(CORE), "-I", str(CORE / "stackchan_local_tts"), "-I", str(HERE / "sd_model_stubs"),
             "-I", str(FIRMWARE / "abi/include"), "-I", str(FIRMWARE / "core/include"),

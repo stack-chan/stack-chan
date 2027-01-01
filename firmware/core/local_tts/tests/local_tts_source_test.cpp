@@ -359,6 +359,10 @@ int main() {
     speakChunks=1;
 
     // Overflow retries only the unplayed segment; preserving all UTF-8 bytes.
+    const std::string english="   Hello. More text to read now.";
+    assert(stackchan::speech::localSegment(english,24)==9);
+    const std::string leading="   "+std::string(150,'x');
+    assert(stackchan::speech::localSegment(leading)==stackchan::speech::localSpeechSegmentBytes);
     std::string japanese;
     for(unsigned i=0;i<12;++i)japanese+="こんにちは。";
     std::string reconstructed;

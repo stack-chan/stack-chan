@@ -152,8 +152,20 @@ gap. Synthesis took 2.120–2.614 seconds; worker lifetime including model setup
 and teardown was 2.699–3.223 seconds. Cancellation produced no PCM and the
 following utterance completed. These are numeric results, not an independent
 audible quality assessment or a matched comparison to the Moddable build.
-Buffered playback trades startup latency for continuity, rather than improving
-the synthesis engine throughput. Numeric terminal producer metrics report
+The follow-up delayed-reservation diagnostic on the same C++ target also
+completed both normal utterances with zero reported underruns and cancelled
+one before output. Synthesis took 0.937–1.015 seconds; total worker time was
+2.269–2.867 seconds, including 1.205–1.881 seconds to load and verify the SD
+model pack. These are short Kome-min phrases, not a general latency guarantee.
+The same short text on the Moddable host produced 27,648 PCM samples in
+655 ms using a direct consumer without speaker backpressure; its standard
+say completed in 1,518 ms. The two builds use different model storage,
+RTOS/heap and playback paths, so this is not an intrinsic model benchmark.
+No-speaker C++ synthesis of the same phrase took 989 ms, with 2,369 ms total
+worker lifetime. Optimize the SD load phase separately before considering a
+persistent model cache. Buffered playback primarily trades startup latency
+for continuity; delaying DMA reservation avoids concurrent hardware/model
+allocation. Numeric terminal producer metrics report
 sample count, first PCM, synthesis time, callback gaps and time spent yielding
 or waiting for backpressure; no spoken text or PCM is logged. Measure actual
 production real-time factor before choosing a startup prebuffer.

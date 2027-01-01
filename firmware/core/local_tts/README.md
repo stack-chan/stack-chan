@@ -127,6 +127,18 @@ cd firmware/ports/moddable
 npm run test:unit
 ```
 
+For real-model native integration, explicitly supply the same already-prepared
+source roots. This builds two native libraries once in a temporary directory
+with one job, creates a private verified SD-pack fixture, and checks the vendor
+adapter, SD integrity, actual worker, C++ MOD ABI, cascaded provider and standard
+renderer. It requires a native C++20 compiler, CMake and OpenSSL development
+headers. It downloads no dependencies and is not part of ordinary CI.
+
+```sh
+python3 -B firmware/core/local_tts/tests/run_offline_tests.py --with-models \
+  "$STACKCHAN_KOME_ROOT" "$STACKCHAN_MAME_ROOT"
+```
+
 Measured on the model-enabled developer builds: Moddable explicit speaker
 playback 45/45 utterances, cancellation 3/3, and ordinary say/sing accepted
 by the owner; median first visible output level Kome min 318 ms, Kome 444 ms,
@@ -144,8 +156,12 @@ maximum gaps of 58–72 ms; these counters do not establish audible quality.
 Cooperative scheduling completed all three explicit presets on CoreS3
 without a watchdog marker in the observed run. The standard short phrases
 generated 27,648 samples (1.152 seconds) in 3.151–3.656 seconds of synthesis.
-The measured production rate cannot sustain continuous immediate playback
-with an 8,192-sample ring. In a subsequent physical C++ diagnostic with buffered standard playback,
+For a constant-rate producer delivering S samples at real-time factor RTF,
+continuous playback requires an initial buffer of at least
+`S * max(0, 1 - 1/RTF)` samples. The measured old synthesis RTF of 2.74–3.17
+for 27,648 samples therefore needed roughly 17,500–19,000 samples before
+playback, beyond the 8,192-sample ring. Actual callback variability can require
+more. This is a measured-rate bound, not a regression test of the driver. In a subsequent physical C++ diagnostic with buffered standard playback,
 both normal utterances produced the same 27,648 input samples and 55,296
 output frames, with zero reported output underruns and zero maximum output
 gap. Synthesis took 2.120–2.614 seconds; worker lifetime including model setup

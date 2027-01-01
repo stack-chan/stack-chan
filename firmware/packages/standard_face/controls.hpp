@@ -17,10 +17,11 @@ class Controls {
     Head held{}, anchor{};
     static float squared(float x, float y) { return x*x+y*y; }
 public:
+    void cancelTap(){ pending=false; }
     void select(bool automatic) { manual = !automatic; }
-    Head update(const sc_face_frame& input, uint32_t now) {
+    Head update(const sc_face_frame& input, uint32_t now,bool grabbed) {
         const auto live = manual ? held : acting::face::sample(now);
-        const auto n = input.contacts;
+        const auto n = grabbed ? 0 : input.contacts;
         // Gesture distances use the original 480-unit interaction plane.
         const float x = input.x*2.f, y = input.y*2.f;
         if (n && !previous) {
@@ -78,8 +79,8 @@ struct HalfAngle {
     float s, c;
     explicit HalfAngle(float angle) {
         const float x = angle*.5f, t = x*x;
-        s = x*(1+t*(-1.f/6+t*(1.f/120+t*(-1.f/5040+t*(1.f/362880-t/39916800)))));
-        c = 1+t*(-.5f+t*(1.f/24+t*(-1.f/720+t*(1.f/40320-t/3628800))));
+        s = x*(1+t*(-1.f/6+t*(1.f/120+t*(-1.f/5040+t*(1.f/362880-t*(1.f/39916800))))));
+        c = 1+t*(-.5f+t*(1.f/24+t*(-1.f/720+t*(1.f/40320-t*(1.f/3628800)))));
     }
 };
 inline void orient(sc_scene3d_node& head, Head held, const sc_face_frame& input) {

@@ -659,16 +659,16 @@ void renderTask(void* data) {
             else if (customReady) frame.avatar->draw(surface);
             else if (useAvatar)
                 avatar.draw(faceBand);
-            else
+            else if (!retainedFace || menu.faceSceneRecovery)
                 expression::drawFaceDesign(faceBand, frame.design, frame.emotion, frame.leftEye * eyelid,
                                            frame.rightEye * eyelid, mouth, palette, motion);
-            if (!retainedReady && (!useAvatar || reaction < 0))
+            if ((!retainedFace && !useAvatar) || reaction < 0)
                 expression::drawHandAnimation(faceBand, frame.hand.key(), ms - frame.hand.startMs, palette);
-            if (!retainedReady && !useAvatar)
+            if (!retainedFace && !useAvatar)
                 expression::drawHandPose(faceBand, frame.trackedHands, palette);
-            if (!retainedReady && (!useAvatar || reaction < 0))
+            if ((!retainedFace && !useAvatar) || reaction < 0)
                 expression::drawHandProp(faceBand, frame.prop.key(), ms - frame.prop.startMs, palette);
-            if (!retainedReady && (!useAvatar || effect < 0))
+            if ((!retainedFace && !useAvatar) || effect < 0)
                 expression::drawEmoticon(faceBand, frame.effect.key(), ms - frame.effect.startMs,
                                          frame.primary, frame.effectBounds);
             if (menu.screen == expression::ScreenKind::face)

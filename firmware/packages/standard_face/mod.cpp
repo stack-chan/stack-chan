@@ -1,4 +1,10 @@
+// Size-optimized clang emits guest-side aggregate copies that exceed the
+// normal event budget in dense scenes. Keep the same public loader limits.
+#if defined(__OPTIMIZE_SIZE__)
+#error "Build with mod.py build --speed for the ordinary Wasm event budget"
+#endif
 #include "controls.hpp"
+#include "layers.hpp"
 #include <stackchan/mod.hpp>
 #include <stackchan/scene3d_v2.hpp>
 
@@ -81,14 +87,21 @@ struct Mesh {
     }
 } mesh;
 
+// All stages use the same display sample. Only the final present publishes
+// pixels. A hidden or replaced face invalidates the unfinished frame.
+enum class Stage { Head, Props, Notes, Effects, Motion, Hands };
+Stage stage;
+acting::ui::GestureState state;
+acting::hands::Motion motion;
+namespace layer=acting::scene;
 Status draw(const sc_face_frame& input) {
     using namespace acting::ui;
-    static GestureState state;
     static uint32_t revision;
     static int reaction;
     static bool initialized;
     if (!initialized || input.revision!=revision || input.reaction!=reaction) {
         if (input.revision!=revision) controls={};
+        motion={};
         initialized=true;
         revision=input.revision;
         reaction=input.reaction;
@@ -102,7 +115,9 @@ Status draw(const sc_face_frame& input) {
     state.lastFrame=input.now_ms;
     state.advance(input.now_ms);
     auto elapsed=input.now_ms-state.gestureStart;
-    auto held=controls.update(input,state.gesture==Demo ? elapsed : input.now_ms);
+    bool grabbed=motion.handle(state,input.contacts,(input.x-40)*2,input.y*2);
+    if(grabbed) controls.cancelTap();
+    auto held=controls.update(input,state.gesture==Demo ? elapsed : input.now_ms,grabbed);
     if(input.turn) {
         float angle=(elapsed%3600)*.00174532925f;
         held.yaw=.43f*acting::sinf(angle);
@@ -133,7 +148,7 @@ Status draw(const sc_face_frame& input) {
         face.discard(ref);
         return status;
     }
-    static sc_scene3d_pose pose{};
+    auto& pose=acting::scene::frame.pose;
     pose.frame = {ref,input.pose.secondary,0,{0,0,685*unit},{0,0,0},25.057616f};
     pose.ambient = 0xffff;
     pose.node_count = 2;
@@ -152,11 +167,76 @@ Status draw(const sc_face_frame& input) {
     plane.tint = 0xffff;
     plane.triangle_count = mesh.faces;
     plane.translation.z = 145*unit;
-    return face.presentPose(pose);
+    if(state.gesture==None && input.effect<0 && !input.hands_mask &&
+       !input.hands[0].visible && !input.hands[1].visible) return face.presentPose(pose);
+    layer::used=0;
+    stage=Stage::Props;
+    return Status::ok({});
+}
+Status props(const sc_face_frame& input) {
+    using namespace acting::ui;
+    layer::Point eyes[2]{};
+    if(state.gesture==Cry || input.effect==Cry) {
+        const auto& q=layer::frame.pose.nodes[0];
+        for(int i=0;i<2;i++) {
+            float x=(i?70:-70)*mesh.scale, y=(i?24:27)*mesh.scale,z=145*unit;
+            float u=2*(q.y*z-q.z*y),v=2*(q.z*x-q.x*z),w=2*(q.x*y-q.y*x);
+            float d=1080/(685*unit-(z+q.w*w+q.x*v-q.y*u+q.translation.z));
+            eyes[i]={240+d*(x+q.w*u+q.y*w-q.z*v+q.translation.x),
+                     240-d*(y+q.w*v+q.z*u-q.x*w+q.translation.y)};
+        }
+    }
+    if(stage==Stage::Props) {
+        layer::paint(eyes,state,input.pose.secondary);
+        stage=layer::musical(state.gesture) ? Stage::Notes : Stage::Effects;
+        if(stage==Stage::Effects && input.effect<0) stage=Stage::Motion;
+        return Status::ok({});
+    }
+    if(input.effect>=0 && input.effect!=state.gesture) {
+        GestureState fx{};
+        fx.gesture=Gesture(input.effect);
+        fx.lastFrame=input.now_ms;
+        fx.gestureStart=input.effect_start_ms;
+        fx.wideFace=true;
+        layer::paint(eyes,fx,input.pose.secondary);
+    }
+    stage=Stage::Motion;
+    return Status::ok({});
+}
+Status hands(const sc_face_frame& input) {
+    for(int i=0;i<2;++i) {
+        int side=i ? motion.front : 1-motion.front;
+        auto h=motion.current[side];
+        const auto& tracked=input.hands[side];
+        if(tracked.visible && tracked.shape<5 && __builtin_isfinite(tracked.rotation)) {
+            h={};
+            h.visible=true;
+            h.x=int((tracked.x-40)*2)-136;
+            h.y=int(tracked.y*2)-136;
+            h.roll=side ? -tracked.rotation : tracked.rotation;
+            h.from=h.to=tracked.shape;
+        }
+        const float* curls=nullptr;
+        if(input.hands_mask & (1u<<side)) {
+            const auto& target=input.visual.hands[side];
+            h={};
+            h.visible=true;
+            h.x=int(target.x*2)-216;
+            h.y=int(target.y*2)-136;
+            h.yaw=target.yaw;
+            h.pitch=target.pitch;
+            h.roll=side ? -target.roll : target.roll;
+            curls=target.curl;
+        }
+        if(h.visible) acting::hands::draw(side,h,state,curls);
+    }
+    stage=Stage::Head;
+    return layer::used ? face.compose(layer::frame,layer::used) : face.presentPose(layer::frame.pose);
 }
 Status start(StackchanContext& ctx) {
     auto caps = RetainedScene::capabilities(SC_SCENE3D_FACE);
-    if (caps.isErr() || !(caps.value().features & SC_SCENE3D_V2_RIGID)) return Status::err(SC_UNAVAILABLE);
+    constexpr unsigned required=SC_SCENE3D_V2_RIGID|SC_SCENE3D_V2_LAYERS;
+    if (caps.isErr() || (caps.value().features & required)!=required) return Status::err(SC_UNAVAILABLE);
     auto opened = RetainedScene::open(SC_SCENE3D_FACE);
     if (opened.isErr()) return Status::err(opened.error());
     face = opened.value();
@@ -164,8 +244,27 @@ Status start(StackchanContext& ctx) {
 }
 Status tick(StackchanContext& ctx) {
     static sc_face_frame input;
-    auto status = face.readFaceFrame(input);
-    if (status.isOk()) status = draw(input);
+    static sc_face_frame current;
+    auto status=face.readFaceFrame(stage==Stage::Head ? input : current);
+    if(status.isOk() && stage!=Stage::Head &&
+       (current.revision!=input.revision || current.reaction!=input.reaction ||
+        current.effect!=input.effect || current.effect_start_ms!=input.effect_start_ms ||
+        current.animated!=input.animated || current.now_ms-input.now_ms>120)) status=Status::err(SC_BUSY);
+    if(status.isOk()) {
+        switch(stage) {
+        case Stage::Head: status=draw(input); break;
+        case Stage::Notes:
+            layer::notes(state);
+            stage=input.effect<0 ? Stage::Motion : Stage::Effects;
+            break;
+        case Stage::Effects:
+        case Stage::Props: status=props(input); break;
+        case Stage::Motion: motion.update(state,input.now_ms); stage=Stage::Hands; break;
+        case Stage::Hands: status=hands(input); break;
+        }
+    }
+    if(status.isErr()) stage=Stage::Head;
+    if(stage!=Stage::Head) return ctx.lifecycle.schedule(1);
     if (status.isErr() && status.error() != SC_BUSY) return status;
     return ctx.lifecycle.schedule(40);
 }

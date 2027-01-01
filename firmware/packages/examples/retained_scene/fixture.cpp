@@ -22,7 +22,8 @@ struct Fixture {
     scene3d::RetainedRuntime retained;
     mod_loader::Module mod;
     unsigned frames{};
-    uint32_t lastOp{};
+    uint32_t lastOp{},delay{};
+    uint64_t peak{};
     bool closing{};
     unsigned faceCalls{};
     static int32_t dispatch(void* state,uint32_t op,uint8_t* data,uint32_t size) {
@@ -42,10 +43,10 @@ struct Fixture {
             ++f.faceCalls;
             return SC_OK;
         }
-        if (op==SC_SCHEDULE && size==sizeof(uint32_t)) return SC_OK;
-        if(op>=SC_SCENE3D_CAPS && op<=SC_FACE_FRAME_READ){
+        if (op==SC_SCHEDULE && size==sizeof(uint32_t)) {std::memcpy(&f.delay,data,4);return SC_OK;}
+        if(op>=SC_SCENE3D_CAPS && op<=SC_MAIN_SCENE3D_COMPOSE){
             auto rc=f.retained.call(f.drawer,op,data,size,f.closing);
-            if(rc==SC_OK && (op==SC_MAIN_SCENE3D_V2 || op==SC_MAIN_SCENE3D_POSE))++f.frames;
+            if(rc==SC_OK && (op==SC_MAIN_SCENE3D_V2 || op==SC_MAIN_SCENE3D_POSE || op==SC_MAIN_SCENE3D_COMPOSE))++f.frames;
             return rc;
         }
         if ((op==SC_MAIN_SCENE3D || op==SC_MAIN_CANVAS) && size>4) {
@@ -72,7 +73,19 @@ struct Fixture {
     }
     void event(uint32_t event){
         std::this_thread::sleep_for(std::chrono::milliseconds(50));
-        if(!mod.event(event)){std::cerr<<"wasm event failed "<<event<<": "<<mod.error()<<" last op="<<lastOp<<" frames="<<frames<<" gas="<<mod.consumedGas()<<"\n";std::abort();}
+        unsigned parts=0;
+        do {
+            delay=0;
+            ++parts;
+            assert(parts<=6);
+            if(!mod.event(event)) {
+                std::cerr<<"stage "<<parts<<" wasm event failed "<<event<<": "<<mod.error()
+                         <<" last op="<<lastOp<<" frames="<<frames<<" gas="<<mod.consumedGas()<<"\n";
+                std::abort();
+            }
+            peak=std::max(peak,mod.consumedGas());
+            if(delay==1) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        } while(event==SC_TIMER && delay==1);
     }
 };
 bool readSlot(const void* handle,size_t offset,uint8_t* data,size_t length){
@@ -214,6 +227,21 @@ void verifyBands(const Pixels& childImage) {
     };
     const auto still=render();
     assert(still!=childImage);
+    struct LayerTest {
+        sc_scene3d_pose pose;
+        sc_layer_command commands[2];
+    } layer{pose,{{SC_LAYER_DISC,0x123456,{200,160,0,70,1}},{SC_LAYER_END}}};
+    for(auto bad:{SC_LAYER_END,SC_LAYER_MASK_BEGIN,SC_LAYER_TILE,SC_LAYER_LENS}) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(45));
+        layer.commands[1].kind=bad;
+        assert(f.call(SC_MAIN_SCENE3D_COMPOSE,layer)!=SC_OK);
+        assert(draw(f.drawer.snapshot().canvas)==still);
+    }
+    layer.commands[1]=layer.commands[0];
+    std::this_thread::sleep_for(std::chrono::milliseconds(45));
+    assert(f.call(SC_MAIN_SCENE3D_COMPOSE,layer)==SC_OK);
+    auto composite=draw(f.drawer.snapshot().canvas);
+    assert(composite!=still && std::equal(still.begin(),still.begin()+44*320,composite.begin()));
     pose.bands=4;
     assert(render()==still);
     pose.bands=1;
@@ -286,7 +314,7 @@ void children() {
     assert(invoke(SC_CHILD_FRAME)==SC_OK);
     verifyBands(draw(f.drawer.snapshot().canvas));
     assert(invoke(SC_CHILD_CLOSE)==SC_OK);
-    for (int mode=1;mode<=16;++mode) {
+    for (int mode=1;mode<=17;++mode) {
         if (mode==11) continue;
         auto bad = packet("child"+std::to_string(mode)+".wasm",SC_CHILD_RETAINED);
         assert(invoke(SC_CHILD_OPEN,bad)==SC_OK);
@@ -299,15 +327,26 @@ void children() {
     assert(invoke(SC_CHILD_FRAME)==SC_OK);
     assert(draw(f.drawer.snapshot().canvas)[142*320+160]==0xf800);
     assert(invoke(SC_CHILD_CLOSE)==SC_OK);
-    std::cout<<"Foreground lease, 15 atomic refusals and V1 mixed child passed\n";
+    std::cout<<"Foreground lease, 16 atomic refusals and V1 mixed child passed\n";
 }
 void standardFace() {
+    std::ifstream initial("face-initial.scmod",std::ios::binary);
+    Bytes bundled{std::istreambuf_iterator<char>(initial),{}};
     std::ifstream file("face-slot.scmod",std::ios::binary);
     Bytes bytes{std::istreambuf_iterator<char>(file),{}};
+    std::ofstream captures("faces.rgb565",std::ios::binary);
+    std::ofstream samples("faces.csv");
+    auto capture=[&](const avatar3d::Input& input,const Pixels& reference,const Pixels& actual,unsigned diff) {
+        samples<<input.now<<","<<input.scene<<","<<input.reaction<<","<<input.effect<<","<<diff<<"\n";
+        for(auto* p:{&reference,&actual})
+            captures.write(reinterpret_cast<const char*>(p->data()),p->size()*sizeof(uint16_t));
+        assert(captures && samples);
+    };
     Fixture a,b;
     for (auto* f : {&a,&b}) {
         mod_loader::SlotReader slots[2]{};
-        slots[f==&b]={&bytes,bytes.size(),readSlot};
+        assert(bytes==bundled);
+        slots[f==&b]={f==&b?&bytes:&bundled,bytes.size(),readSlot};
         assert(mod_loader::loadSlots(f->mod,Fixture::dispatch,f,nullptr,nullptr,slots,crc)==mod_loader::Installed::loaded);
         f->event(SC_CONTEXT_CREATED);
         sc_face_frame empty{};
@@ -343,13 +382,14 @@ void standardFace() {
             unsigned diff=0;
             for (size_t j=0; j<expected.size(); ++j) diff+=expected[j]!=actual[j];
             if (diff) std::cerr<<"emotion "<<int(emotion)<<" step "<<i<<" mismatch "<<diff<<"\n";
+            capture(input,expected,actual,diff);
             differences+=diff;
         }
     }
     input.emotion=Emotion::neutral;
     input.left=input.right=1;
     input.mouth=0;
-    unsigned worst=0;
+    unsigned worst=0, unequal=0;
     auto sample=[&](avatar3d::Touch touch, bool exact) {
         input.now+=50;
         assert(native.prepare(input,touch));
@@ -367,7 +407,9 @@ void standardFace() {
         assert(actual==draw(b.drawer.snapshot().faceSceneCanvas));
         unsigned diff=0;
         for (size_t j=0;j<expected.size();++j) diff+=actual[j]!=expected[j];
+        capture(input,expected,actual,diff);
         worst=std::max(worst,diff);
+        unequal+=diff!=0;
         if (diff) std::cerr<<"touch sample "<<input.now<<" mismatch "<<diff<<"\n";
         // Projected eye contours use fewer samples in Wasm. Keep a strict
         // whole-image budget even for rotation, with exact A/B equality.
@@ -410,9 +452,98 @@ void standardFace() {
     assert(sample({},false)!=speaking);
     input.clockMs=500;
     assert(sample({},true)==speaking);
+    input.visual=nullptr;
+    input.scene=ui::Frown;
+    ++input.revision;
+    sample({},true);
+    input.now+=40;
+    sample({},false);
+    input.turn=true;
+    input.now+=680;
+    sample({},false);
+    input.turn=false;
+    input.scene=ui::None;
+    ++input.revision;
+    sample({},true);
+    input.palette={0xffff,0};
+    input.motion={};
+    input.speaking=false;
+    input.mouth=0;
+    for(int g=0;g<=ui::Reset;++g) {
+        std::cerr<<"scene "<<g<<"\n";
+        input.scene=g;
+        ++input.revision;
+        sample({},false);
+        input.now+=1170;
+        sample({},false);
+    }
+    // Reset advances without new selections, including the wrap back to Frown.
+    for(int i=1;i<=21;++i) {
+        input.now+=2350;
+        sample({},false);
+    }
+    input.scene=ui::Demo;
+    ++input.revision;
+    sample({},false);
+    input.now+=5700;
+    sample({},false);
+    input.scene=ui::None;
+    ++input.revision;
+    input.tracked.left=expression::HandState{expression::HandShape::peace,{67,136},.4f};
+    input.tracked.right=expression::HandState{expression::HandShape::fist,{284,108},-.2f};
+    auto tracked=sample({},false);
+    assert(tracked!=front);
+    track.animation.hands_mask=3;
+    for(int i=0;i<2;++i) {
+        auto& h=track.animation.keys[0].hands[i];
+        h.x=i?230:70;
+        h.y=165;
+        h.pitch=.23f;
+        h.roll=.15f;
+        h.curl[0]=.8f;
+        h.curl[2]=.5f;
+    }
+    assert(track.valid());
+    input.visual=&track;
+    input.clockMs=100;
+    assert(sample({},false)!=tracked);
+    input.visual=nullptr;
+    input.tracked={};
+    for(auto g:{ui::Book,ui::DJ,ui::Mug,ui::Camera,ui::Mic}) {
+        input.reaction=g;
+        input.effect=ui::Sleep;
+        input.effectStart=input.now;
+        sample({},false);
+        input.now+=580;
+        input.effect=ui::Cry;
+        sample({},false);
+    }
+    input.reaction=-1;
+    input.effect=-1;
+    input.scene=ui::Free;
+    ++input.revision;
+    sample({},false);
+    input.now+=250; // Finish the smile transition before comparing the released hand.
+    auto beforeDrag=sample({1,86,200},false);
+    auto dragged=sample({1,128,156},false);
+    assert(dragged!=beforeDrag && sample({},false)==dragged);
+    input.scene=ui::DJ;
+    ++input.revision;
+    input.effect=ui::Angry;
+    input.effectStart=input.now;
+    sample({},false);
+    input.now+=124;
+    sample({},false);
+    input.effect=-1;
+    std::cerr<<"compared "<<a.frames<<" A/B pairs, native exact "<<a.frames-unequal<<", peak gas "<<a.peak<<"\n";
     std::cerr<<"touch, zoom, double tap, gaze, palette, speech and visual track worst diff "<<worst<<"\n";
     for (auto* f : {&a,&b}) {
         const auto beforePause=f->frames;
+        auto prior=draw(f->drawer.snapshot().faceSceneCanvas);
+        std::this_thread::sleep_for(std::chrono::milliseconds(45));
+        f->drawer.publishFaceFrame(faceSnapshot(f->drawer.snapshot().faceSceneToken,input,{}));
+        assert(f->mod.event(SC_TIMER) && f->delay==1);
+        assert(f->frames==beforePause && draw(f->drawer.snapshot().faceSceneCanvas)==prior);
         sc_mini_app_view view{};
         assert(f->drawer.setMain(view));
         f->event(SC_TIMER);
@@ -433,7 +564,7 @@ void standardFace() {
         stale.token=token;
         assert(f->drawer.readFaceFrame(stale)==SC_INVALID);
     }
-    std::cerr<<"28 standard Wasm A/B frames, native mismatched pixels "<<differences<<" peak gas "<<gas<<"\n";
+    std::cerr<<"28 standard Wasm A/B frames, native mismatched pixels "<<differences<<" peak gas "<<std::max(gas,a.peak)<<"\n";
     assert(!differences);
 }
 int main(int argc,char**argv){

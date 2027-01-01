@@ -180,11 +180,11 @@ geometry and tint, then checks zero delay and reversed lighting.
 Applications keep the C++, JS and Wasm Face interfaces, including expression,
 gaze, eye openness, lip sync, palette and motion. Preserve Simple, 2D, 3D,
 custom avatar selection and defaults. Applications never need mesh commands.
-The current host resolves semantic state once per display tick. For the
-future Wasm renderer, publish a read-only snapshot of that state and use the
+The current host resolves semantic state once per display tick. An ordinary
+Wasm provider reads a snapshot of that state and uses the
 same public drawing ABI as any other provider. The face lease does not confer input, audio or camera access.
 
-Before migration, compile existing clients and replay identical inputs and
+Before changing defaults, compile existing clients and replay identical inputs and
 timestamps against existing renderers and both package origins. Verify gaze,
 blink, speech, touch, props, hands, effects, overlays, cancellation, resume,
 provider exit and restoration of the selected design. Keep native oracle
@@ -203,12 +203,12 @@ device event loop. Run guard_pc.py --avatar for the existing CoreS3 native
 oracle. On 2027-01-01 it passed 28 front-face comparisons, touch transforms,
 drawer and band redraws, voice-driven mouth input, props, effects and hand
 poses. These results apply only to the existing native renderer. The JS
-Moddable tests and standard Wasm provider parity remain separate gates.
+Moddable tests remain a separate gate.
 
 ## Ordinary face provider
 
 From firmware, build the independent package with
-`python3 ports/esp_idf/tools/mod.py build packages/standard_face/mod.cpp -o standard-face.scmod`.
+`python3 ports/esp_idf/tools/mod.py build --speed packages/standard_face/mod.cpp -o standard-face.scmod`.
 It has no external assets. It is opt-in. It does not replace default_behavior.
 
 Any ordinary provider holding the current face lease can call
@@ -222,29 +222,81 @@ or a foreground role cannot read this sample. Do not apply blink or lip
 sync a second time. No raw audio, camera buffers or device handles cross
 this boundary.
 
-The PC test builds the ordinary distribution archive, verifies its CRC,
-wraps the same Wasm in a generation-1 slot and runs loadSlots in both slots.
-The native renderer is used only to produce independent expected pixels.
-A/B slot equality is distinct from validating factory packaging or device
-installation. The 28 upright neutral/happy samples exercise eyelid and
-mouth opening at fixed times. Foreground suspension requires a fresh
-display sample on return.
+Use --speed for this package. Clang size optimization exhausted the ordinary
+event budget on dense scenes. The guest rejects size optimization at build
+time. Other MODs retain their default flags.
 
-### PC results, 2027-01-02
+The guest handles the 2400 ms automatic cycle, expressions, touch, hand
+poses, all 14 props, occlusion, magnification and five symbol effects.
+Tracked hands override gestures and visual keys override tracked hands.
+Speech takes precedence over automatic mouth motion. Up to six callbacks
+share one sample. A hidden face, new revision, reaction or effect change,
+or a sample older than 120 ms cancels unfinished work. Only the final
+present publishes pixels. The host still composes bounded 2D effects,
+captions, badges and drawer controls. Native 3D remains available through
+the existing selection without a lease. It cannot supply a missing MOD frame.
 
-The two slots matched exactly across all 48 compared display samples.
-Against the existing avatar3d renderer the 28 neutral/happy samples and
-six additional upright emotions matched exactly. The interaction sequence
-covers drag, pinch, double tap, asymmetric gaze, breath, palette, speech,
-timeline and release. Rotation uses a reduced iris contour. The test allowed
-up to 24 different pixels per transformed frame and observed at most 4.
-Peak measured timer gas was 1,046,496 of 2,000,000. The child test rejects
-face input reads. The V1 archive regression passed again.
+## Optional composition pass
 
-- Distribution SHA-256 7c877fa0a22603f24e01a73ec66667ffdcf139b36af582455ccc5835ea41288d
-- Wasm SHA-256 211a687805b1118d8c6c7bdbf5b640b694425ead231338f4b584ed2637d765d4
+Query SC_SCENE3D_V2_LAYERS (8) alongside RIGID. Both full roles support
+RetainedScene::compose(packet,count) (650). Delegated TV children cannot
+request this pass or read Face state. TV proofs still use 648.
+A packet begins with a pose, followed by 1 to 320 commands of 56 bytes.
+Storage is borrowed synchronously. Validation and drawing use the spare
+image under the same 40 ms deadline as the mesh. Failed passes leave the
+visible image unchanged. No external pointers or texture handles are accepted.
 
-This package renders the head only. Tracked hands, prop occlusion, effects,
-automatic gesture sequences and integration with bundled behavior remain
-open. The native comparison uses simulated display inputs. It cannot establish
-device timing, audio coexistence or touch sampling fidelity.
+Each command has a kind, a 24-bit RGB value and twelve finite binary32
+values in [-2048,2048]. Zero unused fields. Vectors use xyz.
+The oblique pass projects (x,y,z) to (40+x/2,(y-0.58z)/2) in viewport
+pixels with a quarter-pixel sampling offset. Its 240 columns are centred
+horizontally and clipped to viewport height. Tiles use viewport pixels.
+
+| SC_LAYER kind | Payload in order |
+| --- | --- |
+| QUAD | Four vertices in winding order |
+| DISC / FLAT_DISC | Centre, radius, aspect (1 for circular). Flat uses the xz plane |
+| ROD | Two endpoints and width |
+| MASK_BEGIN / MASK_END | Accumulate column coverage |
+| LENS | Centre, radius 1 to 100, high and low bytes of RGB565 colour replaced by rgb. Magnification is 1.5x |
+| TILE | Left and top in pixels. Nonzero rgb clips against accumulated coverage |
+| ELLIPSOID | Tile-local centre, unit normal, equatorial radius, equatorial to polar ratio 1 to 4 |
+| CAPSULE | Tile-local endpoints and radius |
+| END | Composite the shaded 68 by 68 depth tile and outline |
+
+Only solids and END are legal inside a tile. Limits are 6400 polygon
+vertices (32 per disc, 4 per rod or quad), two lenses, four tiles and
+40 solids. Tile scratch and mask add 16,304 bytes per scene storage
+alongside the 128 KiB arena and three RGB565 images (460,800 bytes for
+face or 376,320 for foreground). Guest linear memory remains capped at
+512 KiB, stack at 16 KiB and gas at 2,000,000 per event.
+
+## PC comparison, 2027-01-02
+
+One 110,767-byte distribution archive round-trips through package_release,
+load_release and flash_release as the selected initial MOD. The other path
+runs mod.install_on_device on an empty memory device. Boot selection is
+simulated. Non-MOD release files are synthetic. Both generation-1 images
+match byte for byte. loadSlots then runs independently in A and B with
+Wasm3. Production defaults and device contents remain unchanged.
+
+- Distribution SHA-256 cf48dfa81e3adfeec659f97fbf03c64e7067de20853f573884a0059bed025fc3
+- Wasm SHA-256 4ff9c7abbc84c10b298fe5ea0f3b2aeb8a3c70821b2566e4212cd720feea8ca9
+- Both installed images SHA-256 2e3d0c54d5f84cba5c75608048789b036a26f80e40bcc30f7586e4fb15fe65ee
+
+All 147 A/B pairs matched exactly. Against the original avatar3d renderer,
+137 frames matched exactly, including all 28 upright neutral/happy samples.
+Paint differed at 18 of 76,800 pixels, within the 24-pixel allowance.
+Other differences were at most four pixels. The guest uses a shorter
+eye contour and freestanding trigonometry. Peak gas was 1,746,028.
+Tests include all scene selections, automatic wrap, reaction plus effect,
+speech, tracked and keyframed hands, drag, zoom, reset, interruption
+mid-frame, fresh-sample resume and stale lease. Sixteen child refusals
+and the mixed V1 child passed. The archived 100-program run reproduced
+all 400 reference images over 6500 events. The independent --avatar run
+also passed 28 face comparisons and 1200 band redraw frames.
+
+Run packages/examples/retained_scene/guard_pc.py on the configured PC.
+Pass the output directory containing faces.csv and faces.rgb565 to
+compare.py to generate comparison.html. Physical CoreS3 timing, heap
+high water, audio/BGM with HTTPS and P4X remain separate checks.

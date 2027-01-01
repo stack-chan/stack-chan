@@ -7,12 +7,12 @@ template<class T> constexpr T min(T a,T b){return a<b?a:b;}
 template<class T> constexpr T max(T a,T b){return a>b?a:b;}
 template<class T> constexpr T clamp(T v,T a,T b){return min(max(v,a),b);}
 inline float sinf(float x) {
-    x -= __builtin_nearbyintf(x*.15915494309f)*6.283185307f;
+    x -= int(x*.15915494309f+(x<0?-.5f:.5f))*6.283185307f;
     x = clamp(x,-3.14159265f,3.14159265f);
     if(x>1.57079633f) x=3.14159265f-x;
     if(x< -1.57079633f) x=-3.14159265f-x;
     float t=x*x;
-    return x*(1+t*(-1.f/6+t*(1.f/120+t*(-1.f/5040+t*(1.f/362880-t/39916800)))));
+    return x*(1+t*(-1.f/6+t*(1.f/120+t*(-1.f/5040+t*(1.f/362880-t*(1.f/39916800))))));
 }
 inline float cosf(float x){return sinf(x+1.57079633f);}
 inline float fabsf(float x){return __builtin_fabsf(x);}

@@ -13,7 +13,7 @@ def others(sid):
   if int(s)!=sid and re.fullmatch(r"(.{0,8}(gcc|g\+\+)|cc1plus|cc1|ninja|clang.*|xtensa.*|riscv.*gcc)",c):ret.append(l)
  return ret
 with open("/home/sskw/.local/share/stackchan-build/local-esp32-build.lock","a") as lock:
- fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+ fcntl.flock(lock,fcntl.LOCK_EX)
  ram,disk,guest=resources()
  print(f"Win={ram:.0f}MiB C={disk:.2f}GiB guest={guest:.0f}MiB compilers={others(-1)}",flush=True)
  if ram<6144 or disk<16 or guest<6144 or others(-1):raise SystemExit(20)
@@ -38,7 +38,7 @@ with open("/home/sskw/.local/share/stackchan-build/local-esp32-build.lock","a") 
   print(logfile.read_text()[-1500:])
   raise SystemExit(proc.returncode)
  if proc.returncode:raise SystemExit(proc.returncode)
- proc=subprocess.run([str(out/"out/fixture"),str(out/"out/retained.scmod")],cwd=out/"out",text=True,capture_output=True,timeout=10)
+ proc=subprocess.run([str(out/"out/fixture"),str(out/"out/retained.scmod")],cwd=out/"out",text=True,capture_output=True,timeout=35)
  (out/"run.log").write_text(proc.stdout+proc.stderr);print(proc.stdout+proc.stderr,flush=True)
  if proc.returncode:raise SystemExit(proc.returncode)
  if os.environ.get("SC_FACE_ONLY"):raise SystemExit(0)

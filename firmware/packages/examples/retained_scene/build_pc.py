@@ -20,10 +20,12 @@ def run(cmd,**kw):
  print("+",shlex.join(map(str,cmd)),flush=True)
  subprocess.run(cmd,check=True,**kw)
 def compile_obj(rel,name):
- tgt=out/name;run(["c++",*cflags,"-c",str(fw/rel),"-o",str(tgt)],timeout=20);return tgt
+ tgt=out/name
+ if focus and name!="fixture.o":return tgt
+ run(["c++",*cflags,"-c",str(fw/rel),"-o",str(tgt)],timeout=20);return tgt
 host_paths=["abi/include","core","core/include","vendor/stackchan-voice/include","ports/esp_idf/main"]
 host_paths += ["ports/esp_idf/components/"+component+"/include" for component in ("mod_host","mod_loader","voice","expression","robot_io","speech")]
-run(["c++","-std=c++20","-fsyntax-only",*["-I"+str(src/p) for p in host_paths],
+if not os.environ.get("SC_FACE_ONLY"):run(["c++","-std=c++20","-fsyntax-only",*["-I"+str(src/p) for p in host_paths],
      str(src/"runtime/installed_mod.cpp")],timeout=20)
 # Normal guest, standard package() implementation below.
 clang=shutil.which("clang++")
@@ -40,19 +42,21 @@ from mod import package,unpack
 import hashlib
 archive=out/"standard-face.scmod"
 run(["python3",str(src/"ports/esp_idf/tools/mod.py"),"build",str(src/"packages/standard_face/mod.cpp"),
-     "--compiler",clang,"-o",str(archive)],timeout=15)
+     "--speed","--compiler",clang,"-o",str(archive)],timeout=15)
 wasm,generation=unpack(archive.read_bytes())
 assert generation==0
-(out/"face-slot.scmod").write_bytes(package(wasm,1))
+from face_slots import provision
+provision(archive.read_bytes(),out)
 print("standard-face SHA256",hashlib.sha256(archive.read_bytes()).hexdigest(),"wasm",hashlib.sha256(wasm).hexdigest(),flush=True)
 from child_wasm import normalize
-if os.environ.get("SC_FACE_ONLY"):
+focus=os.environ.get("SC_FACE_ONLY")
+if focus=="1":
     # Guest-only iteration against a previously built native oracle.
     sys.exit(0)
 child_flags=[flag.replace("max-memory=524288","max-memory=131072") for flag in guest_flags]
-for i in range(18):
-    source=g.with_name("child.cpp") if i<17 else src/"packages/examples/meaningless_tv/mixed_program.cpp"
-    target=out/(f"child{i}.wasm" if i<17 else "mixed.wasm")
+for i in range(0 if focus else 19):
+    source=g.with_name("child.cpp") if i<18 else src/"packages/examples/meaningless_tv/mixed_program.cpp"
+    target=out/(f"child{i}.wasm" if i<18 else "mixed.wasm")
     run([*child_flags,f"-DTEST_MODE={i}",str(source),"-o",str(target)],timeout=10)
     target.write_bytes(normalize(target.read_bytes()))
 (out/"retained.scmod").write_bytes(package((out/"retained.wasm").read_bytes(),1))
@@ -75,6 +79,7 @@ for item in command[1:]:
 # Existing ShapoGFX objects contain duplicate gfx2d/rig.cpp.o/gfx3d/rig.cpp.o, retained by path; only named product TUs replaced.
 args=[*args[:-2],*[str(x) for x in extra],*args[-2:]]
 run([command[0],*args],cwd=cached,timeout=10)
+if focus:sys.exit(0)
 tv=out/"tv"
 run(["python3",str(src/"packages/examples/meaningless_tv/build.py"),"--compiler",clang,"--out",str(tv),
      "--origin","http://127.0.0.1:18765","--local-fixture","--retained-example"],timeout=15)

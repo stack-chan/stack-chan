@@ -96,8 +96,9 @@ smaller UTF-8-safe segment, with a bounded retry count. Remaining text is
 not truncated. A long utterance can pause between segments, or report a
 resource limit if even the smaller segment cannot fit. Each segment owns and
 releases its own model worker, so the pause can include model initialization.
-Allocation errors,
-cancellation, and failed synthesis do not play partial segments.
+Allocation errors, cancellation during synthesis and failed synthesis expose no
+partial segment. Cancellation during playback stops that playback through the
+existing speaker lease.
 
 Streaming backpressure waits are bounded to 2 seconds; speech callback work has
 a 30-second deadline. At PCM callback and model-initialization boundaries the
@@ -107,8 +108,8 @@ delay. This gives the idle task CPU time without resetting or disabling the
 watchdog. The consumer can stop waiting after its existing deadline; a vendor
 call that does not return or offer a checkpoint is not safely killable.
 The consumer can cancel and detach without joining the worker. The exclusive
-lease and model memory remain owned through worker exit and engine destruction. A synchronous vendor call that never returns before
-a callback is not safely killable. These are bounded handoff contracts,
+lease and model memory remain owned through worker exit and engine destruction.
+These are bounded handoff contracts,
 not a complete proof of native liveness.
 
 ## Verification and distribution
@@ -139,8 +140,15 @@ Cooperative scheduling completed all three explicit presets on CoreS3
 without a watchdog marker in the observed run. The standard short phrases
 generated 27,648 samples (1.152 seconds) in 3.151–3.656 seconds of synthesis.
 The measured production rate cannot sustain continuous immediate playback
-with an 8,192-sample ring. The new buffered mode therefore still needs
-physical verification of its latency and audible result. Numeric terminal producer metrics report
+with an 8,192-sample ring. In a subsequent physical C++ diagnostic with buffered standard playback,
+both normal utterances produced the same 27,648 input samples and 55,296
+output frames, with zero reported output underruns and zero maximum output
+gap. Synthesis took 2.120–2.614 seconds; worker lifetime including model setup
+and teardown was 2.699–3.223 seconds. Cancellation produced no PCM and the
+following utterance completed. These are numeric results, not an independent
+audible quality assessment or a matched comparison to the Moddable build.
+Buffered playback trades startup latency for continuity, rather than improving
+the synthesis engine throughput. Numeric terminal producer metrics report
 sample count, first PCM, synthesis time, callback gaps and time spent yielding
 or waiting for backpressure; no spoken text or PCM is logged. Measure actual
 production real-time factor before choosing a startup prebuffer.

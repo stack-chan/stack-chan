@@ -49,10 +49,10 @@ test('local trial build selects the repository board manifest, not an SDK board'
   assert.match(script, /(?:^|\s)-t\s+build(?:\s|$)/)
 })
 
-test('model-capable CoreS3 host defaults ordinary speech to Kome min without changing the normal board fallback', () => {
+test('model-capable CoreS3 trial inherits the ordinary speech default', () => {
   const capable = readJson(path.join(root, 'host/app/manifest_local_tts_trial.json'))
   const board = readJson(path.join(root, 'host/platforms/m5stackchan_cores3/manifest.json'))
   assert.ok(capable.include.includes('../modules/voice/local-tts/manifest.json'))
   assert.equal(board.config.tts.type, 'stackchan-voice')
-  assert.deepEqual(capable.config.tts, { ...board.config.tts, type: 'kome-min' })
+  assert.equal(capable.config?.tts, undefined)
 })

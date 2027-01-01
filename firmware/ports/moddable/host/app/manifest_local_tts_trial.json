@@ -2,13 +2,5 @@
   "include": [
     "./manifest_m5stackchan_cores3.json",
     "../modules/voice/local-tts/manifest.json"
-  ],
-  "config": {
-    "tts": {
-      "type": "kome-min",
-      "voice": "normal",
-      "speed": 100,
-      "volume": 0.1
-    }
-  }
+  ]
 }

@@ -52,9 +52,11 @@ before any device write. Do not repartition a device to fit a binary.
 
 ## Use from a MOD
 
-An unset TTS provider defaults to `kome-min` in the model-enabled builds.
-Explicit supported saved settings or, on Moddable, MOD settings take priority.
-Existing non-model builds retain their prior provider. Ordinary Moddable playback
+An unset TTS provider retains the existing FormantTTS on C++ and board
+StackchanVoice default on Moddable, even in model-enabled developer builds.
+Select `tts.type=kome-min`, `kome`, or `mame` explicitly through preferences
+or, on Moddable, MOD configuration. Saved settings take priority and are not
+rewritten. Existing non-model builds retain their prior provider. Ordinary Moddable playback
 keeps its tested streaming behavior. C++ standard speech generates one bounded
 segment entirely before it starts playback, because actual CoreS3 C++ synthesis
 runs slower than real time. The slower startup is intentional. The default
@@ -178,7 +180,33 @@ The same short text on the Moddable host produced 27,648 PCM samples in
 say completed in 1,518 ms. The two builds use different model storage,
 RTOS/heap and playback paths, so this is not an intrinsic model benchmark.
 No-speaker C++ synthesis of the same phrase took 989 ms, with 2,369 ms total
-worker lifetime. Optimize the SD load phase separately before considering a
+worker lifetime.
+
+A matched comparison of FormantTTS and Kome-min on the same CoreS3 Host,
+voice volume and kana phrases ran 16 cases, including silent PCM consumption
+and actual playback, two repetitions each. The following medians are not
+model-intrinsic benchmarks; durations differ between renderers. Direct PCM
+RTF includes setup except the explicitly identified Kome vendor synthesis RTF.
+
+| Short / long kana | FormantTTS | Kome-min |
+|---|---|---|
+| PCM duration | 0.56 / 1.88 s | 1.15 / 2.97 s |
+| Direct PCM elapsed | 0.13 / 0.36 s | 2.63 / 3.57 s |
+| Synthesis RTF | 0.24 / 0.19, including lightweight setup | 0.82 / 0.74, vendor only |
+| First PCM in standard playback | 0.15 / 0.14 s | 2.28 / 3.45 s |
+| Standard playback job elapsed | 0.80 / 2.25 s | 3.51 / 6.49 s |
+| Direct internal memory peak delta | 0.7 / 0.9 KiB | 43.5 / 43.1 KiB |
+| Direct PSRAM peak delta | 30.7 / 51.0 KiB | 963 / 966 KiB |
+
+Kome-min SD loading and verification took 1.915 seconds on the first case and
+1.152–1.341 seconds later; engine creation took 34–39 ms. Kome-min completed
+all four actual playback cases without reported output gaps, while FormantTTS
+had one gap in each long case of 146–149 ms. Renderer-loop maximum intervals
+were comparable in this short benchmark, but it did not measure active CPU
+utilization or equivalent phonetic quality. These substantial latency and
+memory differences are why the existing default is retained. Moddable's
+StackchanVoice and local model were not compared under these same conditions.
+ Optimize the SD load phase separately before considering a
 persistent model cache. Buffered playback primarily trades startup latency
 for continuity; delaying DMA reservation avoids concurrent hardware/model
 allocation. Numeric terminal producer metrics report

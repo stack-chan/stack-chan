@@ -17,7 +17,7 @@ CoreS3 の C++ ホストおよび [CoreS3 C++ MOD SDK](../../../../sdk/README.md
 > 通常のC++ホストは従来の `FormantTTS` を使います。
 > `STACKCHAN_ENABLE_LOCAL_TTS=ON` でビルドしたCoreS3開発用ホストでは
 > `tts.type` に `kome-min`、`kome`、`mame` を指定でき、`ctx.audio.say()`
-> と `AudioLease::startSay()` に反映します。未指定の場合はKome minです。
+> と `AudioLease::startSay()` に反映します。未指定の場合は従来の `FormantTTS` を使います。
 > 必要なSDモデルが再生前に利用できない場合は従来の合成エンジンに戻ります。
 > 明示的な `LocalSpeech` 呼び出しは利用不可を返します。
 > CoreS3で明示的にモデルを再生する場合は、音声出力を確保した後、モデルの開始前に

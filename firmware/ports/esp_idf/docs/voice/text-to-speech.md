@@ -17,8 +17,8 @@ The CoreS3 C++ host and [C++ MOD SDK](../../../../sdk/README.md) separate host b
 > The regular C++ Host uses the existing `FormantTTS` renderer. A CoreS3
 > developer Host built with `STACKCHAN_ENABLE_LOCAL_TTS=ON` also accepts
 > `tts.type` values `kome-min`, `kome`, and `mame` for ordinary `ctx.audio.say()`
-> and `AudioLease::startSay()`. It defaults to Kome min when no type is saved,
-> and falls back to the existing renderer if the required SD model pack is
+> and `AudioLease::startSay()`. An unset type retains `FormantTTS`.
+> An explicit local-model selection falls back to the existing renderer if the required SD model pack is
 > unavailable before playback. Explicit `LocalSpeech` calls report unavailable
 > instead. For explicit local-model playback on CoreS3, acquire the raw
 > speaker lease and call `ctx.audio.speaker.runtime.preparePlayback(24000)`

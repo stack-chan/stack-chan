@@ -19,4 +19,17 @@ sc_local_tts_status sc_local_tts_start_preset_buffered(const sc_local_tts_platfo
     sc_local_tts_stream **out);
 #ifdef __cplusplus
 }
+#include <optional>
+#include <string_view>
+namespace stackchan::local_tts {
+constexpr std::optional<sc_local_tts_preset> selectedPreset(std::string_view type) {
+    if (type == "kome-min") return SC_KOME_MIN;
+    if (type == "kome") return SC_KOME_STANDARD;
+    if (type == "mame") return SC_MAME;
+    return std::nullopt;
+}
+static_assert(!selectedPreset("") && !selectedPreset("formant") && !selectedPreset("unknown"));
+static_assert(selectedPreset("kome-min") == SC_KOME_MIN && selectedPreset("kome") == SC_KOME_STANDARD
+    && selectedPreset("mame") == SC_MAME);
+}
 #endif

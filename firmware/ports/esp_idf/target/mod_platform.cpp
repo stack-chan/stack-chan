@@ -58,12 +58,14 @@ ModAudioChannels::RenderSpeech selectSpeechRenderer() {
     std::memcpy(request.header.key, "type", 5);
     if (stackchan_preference_call(SC_PREF_GET, reinterpret_cast<uint8_t*>(&request), sizeof(request)) != SC_OK)
         return nullptr;
-    if (request.header.kind == SC_PREF_MISSING) return renderModel<SC_KOME_MIN>;
     if (request.header.kind != SC_PREF_TEXT || request.header.length >= sizeof(request.value)) return nullptr;
-    const std::string_view value(request.value, request.header.length);
-    if (value == "kome-min") return renderModel<SC_KOME_MIN>;
-    if (value == "kome") return renderModel<SC_KOME_STANDARD>;
-    if (value == "mame") return renderModel<SC_MAME>;
+    const auto preset = stackchan::local_tts::selectedPreset({request.value, request.header.length});
+    if (!preset) return nullptr;
+    switch (*preset) {
+        case SC_KOME_MIN: return renderModel<SC_KOME_MIN>;
+        case SC_KOME_STANDARD: return renderModel<SC_KOME_STANDARD>;
+        case SC_MAME: return renderModel<SC_MAME>;
+    }
     return nullptr;
 }
 }

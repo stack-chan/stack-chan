@@ -19,10 +19,11 @@ struct Fixture {
     scene3d::RetainedRuntime retained;
     mod_loader::Module mod;
     unsigned frames{};
+    bool closing{};
     static int32_t dispatch(void* state,uint32_t op,uint8_t* data,uint32_t size) {
         auto& f=*static_cast<Fixture*>(state);
         if(op>=SC_SCENE3D_CAPS && op<=SC_MAIN_SCENE3D_V2){
-            auto rc=f.retained.call(f.drawer,op,data,size);
+            auto rc=f.retained.call(f.drawer,op,data,size,f.closing);
             if(rc==SC_OK && op==SC_MAIN_SCENE3D_V2)++f.frames;
             return rc;
         }
@@ -62,7 +63,10 @@ void ppm(const char* name,const Pixels& pixels){
     std::ofstream out(name,std::ios::binary);out<<"P6\n320 240\n255\n";
     for(auto p:pixels){char rgb[]{char(((p>>11)&31)*255/31),char(((p>>5)&63)*255/63),char((p&31)*255/31)};out.write(rgb,3);}
 }
-Pixels run(Bytes& archive,unsigned slot,bool capture){
+#ifdef NDEBUG
+#error Fixture requires assertions
+#endif
+std::vector<Pixels> run(Bytes& archive,unsigned slot,bool capture){
     Fixture f;mod_loader::SlotReader slots[2]{};slots[slot]={&archive,archive.size(),readSlot};
     mod_loader::BootReport report{};
     assert(mod_loader::loadSlots(f.mod,Fixture::dispatch,&f,nullptr,&report,slots,crc)==mod_loader::Installed::loaded);
@@ -79,6 +83,21 @@ Pixels run(Bytes& archive,unsigned slot,bool capture){
     assert(f.call(SC_SCENE3D_MESH_OPEN,open)==SC_OK);
     struct Packet {sc_scene3d_mesh_write header;sc_scene3d_v2_vertex v[3];sc_scene3d_v2_triangle t;} bad{
         {{open.role,open.token,open.revision},0},{{-1,-1,0},{1,-1,0},{0,1,0}},{0,1,9,0xffff}};
+    bad.header.offset=UINT32_MAX;
+    assert(f.call(SC_SCENE3D_MESH_WRITE,bad)==SC_INVALID);
+    bad.header.offset=0;
+    assert(f.call(SC_SCENE3D_MESH_COMMIT,bad.header.mesh)==SC_INVALID);
+    assert(f.call(SC_SCENE3D_MESH_WRITE,bad)==SC_OK);
+    assert(f.call(SC_SCENE3D_MESH_WRITE,bad)==SC_INVALID);
+    assert(f.call(SC_SCENE3D_MESH_COMMIT,bad.header.mesh)==SC_INVALID);
+    open.revision=0;
+    open.vertex_count=UINT32_MAX;
+    assert(f.call(SC_SCENE3D_MESH_OPEN,open)==SC_INVALID);
+    open.vertex_count=3;
+    assert(f.call(SC_SCENE3D_MESH_OPEN,open)==SC_OK);
+    bad.header.mesh.revision=open.revision;
+    bad.t.c=2;
+    bad.v[0].x=std::numeric_limits<float>::quiet_NaN();
     assert(f.call(SC_SCENE3D_MESH_WRITE,bad)==SC_OK);
     assert(f.call(SC_SCENE3D_MESH_COMMIT,bad.header.mesh)==SC_INVALID);
     assert(draw(f.drawer.snapshot().faceSceneCanvas)==initial);
@@ -104,11 +123,23 @@ Pixels run(Bytes& archive,unsigned slot,bool capture){
     assert(f.call(SC_SCENE3D_ROLE_CLOSE,aScope)==SC_INVALID);
     assert(f.call(SC_SCENE3D_ROLE_CLOSE,bScope)==SC_OK);
     f.drawer.closeMain(view.handle);
+    auto resumed=draw(f.drawer.snapshot().faceSceneCanvas);
+    sc_scene3d_mesh_open pending{SC_SCENE3D_FACE,first.faceSceneToken,0,3,1};
+    assert(f.call(SC_SCENE3D_MESH_OPEN,pending)==SC_OK);
+    sc_scene3d_mesh_ref candidate{pending.role,pending.token,pending.revision};
+    f.closing=true;
+    assert(f.call(SC_SCENE3D_MESH_COMMIT,candidate)==SC_UNAVAILABLE);
+    assert(f.call(SC_SCENE3D_MESH_CLOSE,candidate)==SC_OK);
+    pending.revision=0;
+    assert(f.call(SC_SCENE3D_MESH_OPEN,pending)==SC_UNAVAILABLE);
+    assert(f.call(SC_SCENE3D_ROLE_OPEN,aScope)==SC_UNAVAILABLE);
+    sc_scene3d_v2_frame frame{};
+    assert(f.call(SC_MAIN_SCENE3D_V2,frame)==SC_UNAVAILABLE);
     f.event(SC_CLOSE);
     assert(!f.drawer.snapshot().faceSceneToken && !f.drawer.snapshot().faceSceneCanvas.visible() && f.drawer.snapshot().faceSceneRecovery);
     f.retained.close(f.drawer);f.mod.close();assert(f.frames==4);
     std::cout<<"slot "<<slot<<" ordinary package: 4 real frames, retained update, rejected invalid mesh, stale scope, face recovery\n";
-    return updated;
+    return {initial,updated,foreground,resumed};
 }
 int main(int argc,char**argv){
     assert(argc==2);

@@ -28,7 +28,9 @@ public:
             clear(*b);
         }
     }
-    int32_t call(expression::DrawerModel& drawer,uint32_t op,uint8_t* data,uint32_t size) {
+    int32_t call(expression::DrawerModel& drawer,uint32_t op,uint8_t* data,uint32_t size, bool closing) {
+        if (closing && op != SC_SCENE3D_ROLE_CLOSE && op != SC_SCENE3D_MESH_CLOSE)
+            return SC_UNAVAILABLE;
         sync(drawer);
         switch(op){
         case SC_SCENE3D_CAPS:{

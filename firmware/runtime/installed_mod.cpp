@@ -508,7 +508,6 @@ void InstalledMod::close() {
         return;
     closeRequested_ = true;
     child_.reset();
-    if(ctx_.drawer)retainedScene_.close(*ctx_.drawer);
     audioChannels_.beginClose();
     disposeMiniApp();
     const bool closeFailed = active_ && !module_.event(SC_CLOSE);
@@ -1722,7 +1721,8 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
     case SC_SCENE3D_MESH_COMMIT:
     case SC_SCENE3D_MESH_CLOSE:
     case SC_MAIN_SCENE3D_V2:
-        return ctx_.drawer?retainedScene_.call(*ctx_.drawer,op,data,size):SC_UNAVAILABLE;
+        if (!ctx_.drawer) return SC_UNAVAILABLE;
+        return retainedScene_.call(*ctx_.drawer, op, data, size, closeRequested_ || disposingApp_);
     case SC_MAIN_SCENE3D:
         if (!ctx_.drawer) return SC_UNAVAILABLE;
         if (size <= sizeof(value)) return SC_INVALID;

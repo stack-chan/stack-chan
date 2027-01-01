@@ -32,7 +32,7 @@ run([clang,"--target=wasm32","-mcpu=mvp","-std=c++20","-Oz","-nostdlib","-ffrees
 sys.dont_write_bytecode=True
 sys.path.insert(0,str(src/"ports/esp_idf/tools"))
 from mod import package
-(out/"retained.scmod").write_bytes(package((out/"retained.wasm").read_bytes(),0))
+(out/"retained.scmod").write_bytes(package((out/"retained.wasm").read_bytes(),1))
 items={
  "drawer_model.cpp.o":compile_obj("ports/esp_idf/components/expression/drawer_model.cpp","drawer.o"),
  "mini_canvas.cpp.o":compile_obj("ports/esp_idf/components/expression/mini_canvas.cpp","canvas.o"),

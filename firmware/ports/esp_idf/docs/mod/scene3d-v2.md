@@ -61,3 +61,22 @@ native 3DFace tests (including every expression and prop/effect) remain its
 oracle. Pixel parity, actual device performance, signed distribution and
 factory-vs-installed artifact equality are release gates, not implied by
 this slice. Do not enable this test face as default or claim parity.
+## Schema 1 author contract and PC evidence
+
+Use the public constants in stackchan/scene3d_v2_abi.h (operations 640–647).
+Require schema 1 and both INDEXED and DYNAMIC bits for procedural updates.
+Child modules keep the v1 protocol. Only the parent can hold these leases.
+Write a complete replacement in ascending byte order. A short commit fails
+and leaves staging open for the remaining bytes or discard. A complete mesh
+with invalid indices or coordinates consumes staging and preserves the active
+mesh. During disposal and SC_CLOSE only mesh discard and role close remain
+available. Release reclaims any leases the guest leaves open.
+
+The guarded PC fixture on 2027-01-01 loaded one generation-1 test package
+through loadSlots in each slot. All four RGB565 snapshots matched across
+slots (initial, updated, foreground, resumed). It rejected corruption, NaN,
+invalid indices, oversized counts, invalid offsets, replay and stale tokens.
+The fixture drives RetainedRuntime directly with a closing flag. It does
+not exercise InstalledMod event scheduling, factory provisioning or the
+standard face. Authors must query future capabilities before using rig,
+lighting, textures or temporal bands. No child opcode is reserved for them.

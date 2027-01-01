@@ -11,7 +11,7 @@ int32_t status(sc_local_tts_status s) {
     switch (s) {
     case SC_LOCAL_TTS_OK: return SC_OK;
     case SC_LOCAL_TTS_BUSY: return SC_BUSY;
-    case SC_LOCAL_TTS_MEMORY: return SC_LIMIT;
+    case SC_LOCAL_TTS_MEMORY: case SC_LOCAL_TTS_OUTPUT_LIMIT: return SC_LIMIT;
     case SC_LOCAL_TTS_INVALID: return SC_INVALID;
     case SC_LOCAL_TTS_UNAVAILABLE: return SC_UNAVAILABLE;
     default: return SC_IO;

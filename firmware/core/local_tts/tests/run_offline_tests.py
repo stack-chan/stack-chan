@@ -17,6 +17,7 @@ def run(*command, cwd=CORE):
 
 def main():
     run(sys.executable, "-B", "-m", "unittest", "test_model_pack.py", cwd=CORE / "model_pack")
+    run(sys.executable, "-B", "-m", "unittest", "test_playback_budget.py", cwd=HERE)
     with tempfile.TemporaryDirectory(prefix="stackchan-local-tts-tests-") as temporary:
         work = Path(temporary)
         private = work / "model-enabled-release"

@@ -4,6 +4,7 @@
 #include <cstdlib>
 #include <string>
 #include <optional>
+#include <vector>
 #include <utility>
 
 namespace {
@@ -16,6 +17,23 @@ bool expectPrepared{}, speakerPrepared{};
 int successfulLoads = -1;
 unsigned lastPreset{};
 unsigned speakChunks=1, reportCalls{};
+size_t allocatedBytes{}, overflowAboveBytes{};
+unsigned pcmAllocations{}, pcmReleases{};
+void* allocatedPcm{};
+bool denyBufferedAllocation{};
+std::vector<std::string> synthesizedText;
+void* allocatePcm(size_t bytes) {
+    assert(!allocatedPcm);
+    allocatedBytes=bytes;
+    if (denyBufferedAllocation&&bytes>SC_LOCAL_TTS_RING_SAMPLES*sizeof(int16_t)) return nullptr;
+    allocatedPcm=std::malloc(bytes);
+    if (allocatedPcm) ++pcmAllocations;
+    return allocatedPcm;
+}
+void freePcm(void* ptr) {
+    assert(ptr&&ptr==allocatedPcm);
+    std::free(ptr);allocatedPcm=nullptr;++pcmReleases;
+}
 uint64_t advancePerChunk{};
 sc_local_tts_stream* cancelOnYield{};
 sc_local_tts_stream_metrics lastMetrics{};
@@ -43,7 +61,7 @@ void sleep(uint32_t ms) {
     if (pending) worker();
 }
 uint64_t now() { return clockUs; }
-const sc_local_tts_platform platform{spawn, sleep, now, std::malloc, std::free, report};
+const sc_local_tts_platform platform{spawn, sleep, now, allocatePcm, freePcm, report};
 sc_local_tts_status load(unsigned preset, sc_local_tts_cancel_check cancel, void* cancelUser,
                          sc_local_tts_config* config, void** owner) {
     assert(!ownerAlive && !engineAlive && !cancel(cancelUser));
@@ -101,7 +119,12 @@ struct Output : AudioRuntime {
     Status setInputEnabled(bool) override { assert(false); return Failure::provider_failed; }
     Status setVolume(float) override { return success(); }
     Status read(PcmFormat,int16_t*,size_t) override { assert(false); return Failure::provider_failed; }
-    Status write(PcmFormat,const int16_t*,size_t n) override { sampleWrites += int(n); return success(); }
+    Status write(PcmFormat,const int16_t*,size_t n) override {
+        // The standard renderer never submits PCM before the buffered worker completes.
+        assert(!ownerAlive && !engineAlive);
+        sampleWrites += int(n);
+        return success();
+    }
     Status release() override {return success();}
     Status abortPlayback() override {return success();}
 };
@@ -121,9 +144,18 @@ extern "C" sc_local_tts_status sc_local_tts_create(const sc_local_tts_config* co
     ++creates;
     return SC_LOCAL_TTS_OK;
 }
-extern "C" sc_local_tts_status sc_local_tts_speak(sc_local_tts*, const char*, size_t, sc_local_tts_options,
+extern "C" sc_local_tts_status sc_local_tts_speak(sc_local_tts*, const char* text, size_t bytes, sc_local_tts_options,
     sc_local_tts_write write, void* user, sc_local_tts_stats*) {
     assert(ownerAlive && engineAlive);
+    if (overflowAboveBytes) {
+        synthesizedText.emplace_back(text,bytes);
+        if (bytes>overflowAboveBytes) {
+            int16_t block[128]{};
+            for (unsigned i=0;i<=SC_LOCAL_TTS_BUFFERED_SAMPLES/128;++i)
+                if (!write(user,block,128)) return SC_LOCAL_TTS_CANCELLED;
+            assert(false);
+        }
+    }
     int16_t pcm[]{1,2};
     for (unsigned i=0;i<speakChunks;++i) {
         clockUs += advancePerChunk;
@@ -253,4 +285,105 @@ int main() {
     assert(!lastMetrics.yields&&!lastMetrics.cooperative_us);
     sc_local_tts_stream_detach(stream);
     assert(releases==loads && !ownerAlive && !engineAlive);
+
+    // Whole-segment buffering has a separate hard PSRAM budget, and never
+    // exposes an incomplete or unsuccessful synthesis to its consumer.
+    auto bufferedStart = [&] {
+        sc_local_tts_stream* s{};
+        assert(sc_local_tts_start_preset_buffered(&platform,SC_KOME_MIN,"abc",3,{},&s)==SC_LOCAL_TTS_OK);
+        assert(allocatedBytes==SC_LOCAL_TTS_BUFFERED_SAMPLES*sizeof(int16_t));
+        return s;
+    };
+    speakChunks=SC_LOCAL_TTS_RING_SAMPLES/2+10;
+    stream=bufferedStart();
+    assert(read(stream,count,done)==SC_LOCAL_TTS_OK && !count && !done);
+    worker();
+    assert(lastMetrics.result==SC_LOCAL_TTS_OK && lastMetrics.samples==SC_LOCAL_TTS_RING_SAMPLES+20);
+    assert(!lastMetrics.backpressure_us);
+    size_t total{};
+    do {assert(read(stream,count,done)==SC_LOCAL_TTS_OK);total+=count;} while(!done);
+    assert(total==SC_LOCAL_TTS_RING_SAMPLES+20);
+    sc_local_tts_stream_detach(stream);
+
+    speakChunks=SC_LOCAL_TTS_BUFFERED_SAMPLES/2+1;
+    stream=bufferedStart();worker();
+    assert(lastMetrics.result==SC_LOCAL_TTS_OUTPUT_LIMIT);
+    assert(read(stream,count,done)==SC_LOCAL_TTS_OUTPUT_LIMIT && !count && done);
+    sc_local_tts_stream_detach(stream);
+    speakChunks=6;advancePerChunk=100000;
+    stream=bufferedStart();sc_local_tts_stream_cancel(stream);worker();
+    assert(lastMetrics.result==SC_LOCAL_TTS_CANCELLED && !lastMetrics.samples);
+    assert(read(stream,count,done)==SC_LOCAL_TTS_CANCELLED && !count);
+    sc_local_tts_stream_detach(stream);
+    stream=bufferedStart();cancelOnYield=stream;worker();
+    assert(lastMetrics.result==SC_LOCAL_TTS_CANCELLED && lastMetrics.samples==6);
+    assert(read(stream,count,done)==SC_LOCAL_TTS_CANCELLED && !count);
+    sc_local_tts_stream_detach(stream);
+    stream=bufferedStart();worker();sc_local_tts_stream_cancel(stream);
+    assert(read(stream,count,done)==SC_LOCAL_TTS_CANCELLED && !count);
+    sc_local_tts_stream_detach(stream);
+    assert(!ownerAlive&&!engineAlive&&releases==loads);
+
+    // Consumer timeout does not free storage owned by a not-yet-run worker.
+    stream=bufferedStart();
+    clockUs+=35000000;
+    assert(read(stream,count,done)==SC_LOCAL_TTS_FAILED&&!count);
+    sc_local_tts_stream_detach(stream);
+    assert(allocatedPcm);
+    worker();
+    assert(!allocatedPcm&&pcmAllocations==pcmReleases);
+
+    speakChunks=1;advancePerChunk=0;
+    Output bufferedOutput;bufferedOutput.supportsPrepare=true;
+    sampleWrites=0;
+    auto before=loads;
+    denyBufferedAllocation=true;
+    assert(std::get<Failure>(renderLocalSpeech(platform,SC_KOME_MIN,{bufferedOutput},"abc",{},fallback))==Failure::resource_exhausted);
+    assert(!sampleWrites&&loads==before&&!pending);
+    denyBufferedAllocation=false;
+    auto prepareBefore=bufferedOutput.prepareCalls;
+    assert(renderLocalSpeech(platform,SC_KOME_MIN,{bufferedOutput},"",{},fallback)==success());
+    assert(bufferedOutput.prepareCalls==prepareBefore&&loads==before);
+    assert(renderLocalSpeech(platform,SC_KOME_MIN,{bufferedOutput},"hello",{},fallback)==success());
+    assert(sampleWrites==2&&loads==before+1);
+    assert(!allocatedPcm&&pcmAllocations==pcmReleases);
+    sampleWrites=0;
+    auto completedBefore=reportCalls;
+    assert(std::get<Failure>(renderLocalSpeech(platform,SC_KOME_MIN,{bufferedOutput},"hello",
+        [&]{return reportCalls>completedBefore;},fallback))==Failure::cancelled);
+    assert(!sampleWrites&&!allocatedPcm);
+    speakChunks=300;
+    assert(std::get<Failure>(renderLocalSpeech(platform,SC_KOME_MIN,{bufferedOutput},"hello",
+        [&]{return sampleWrites>=512;},fallback))==Failure::cancelled);
+    assert(sampleWrites==512&&!allocatedPcm);
+    speakChunks=1;
+
+    // Overflow retries only the unplayed segment; preserving all UTF-8 bytes.
+    std::string japanese;
+    for(unsigned i=0;i<12;++i)japanese+="こんにちは。";
+    std::string reconstructed;
+    size_t offset=0;
+    unsigned parts=0;
+    while(offset<japanese.size()){
+        const auto n=stackchan::speech::localSegment(std::string_view(japanese).substr(offset));
+        assert(n>0&&n<=stackchan::speech::localSpeechSegmentBytes);
+        reconstructed+=japanese.substr(offset,n);
+        offset+=n;++parts;
+        if(offset<japanese.size())assert((static_cast<unsigned char>(japanese[offset])&0xc0)!=0x80);
+    }
+    assert(parts>=2&&reconstructed==japanese);
+    overflowAboveBytes=42;
+    synthesizedText.clear();sampleWrites=0;
+    assert(renderLocalSpeech(platform,SC_KOME_MIN,{bufferedOutput},japanese,{},fallback)==success());
+    reconstructed.clear();unsigned successfulSegments=0, overflowingSegments=0;
+    for(const auto& piece:synthesizedText) {
+        if(piece.size()<=overflowAboveBytes){reconstructed+=piece;++successfulSegments;}
+        else ++overflowingSegments;
+    }
+    assert(overflowingSegments>0&&successfulSegments>1&&reconstructed==japanese);
+    assert(sampleWrites==int(successfulSegments*2));
+    overflowAboveBytes=0;
+    // The worker itself never owns an output; all stream/engine leases are gone.
+    assert(!ownerAlive&&!engineAlive&&releases==loads);
+    assert(!allocatedPcm&&pcmAllocations==pcmReleases);
 }

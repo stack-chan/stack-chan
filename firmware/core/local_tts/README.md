@@ -54,7 +54,10 @@ before any device write. Do not repartition a device to fit a binary.
 
 An unset TTS provider defaults to `kome-min` in the model-enabled builds.
 Explicit supported saved settings or, on Moddable, MOD settings take priority.
-Existing non-model builds retain their prior provider. In C++ the default
+Existing non-model builds retain their prior provider. Ordinary Moddable playback
+keeps its tested streaming behavior. C++ standard speech generates one bounded
+segment entirely before it starts playback, because actual CoreS3 C++ synthesis
+runs slower than real time. The slower startup is intentional. The default
 speaker renderer falls back to the existing offline renderer if the needed SD
 pack is unavailable, only before PCM is submitted. Explicit provider calls
 report unavailability rather than silently playing a different engine.
@@ -81,16 +84,30 @@ report unavailability rather than silently playing a different engine.
   resource owners during its lifecycle, following existing SDK ownership examples,
   rather than as globals requiring C++ static destructor registration.
 
-The shared worker uses a bounded 8,192-sample (16 KiB) PSRAM PCM ring.
-Backpressure waits are bounded to 2 seconds; speech callback work has a
-30-second deadline. At PCM callback and model-initialization boundaries the
+The low-level streaming worker uses a bounded 8,192-sample (16 KiB) PSRAM
+PCM ring. The C++ ordinary renderer uses the same worker in buffered mode,
+with a single fixed 262,144-sample (512 KiB, 10.92 seconds at 24 kHz) PSRAM
+allocation instead of the ring, using the existing explicit PSRAM allocator
+rather than consuming DMA-capable internal RAM. No PCM is exposed until a
+segment has successfully completed. Text is split at sentence or phrase boundaries
+within an initial conservative 128-byte UTF-8 bound. If a segment exceeds
+the audio capacity, it is discarded before playback and retried with a
+smaller UTF-8-safe segment, with a bounded retry count. Remaining text is
+not truncated. A long utterance can pause between segments, or report a
+resource limit if even the smaller segment cannot fit. Each segment owns and
+releases its own model worker, so the pause can include model initialization.
+Allocation errors,
+cancellation, and failed synthesis do not play partial segments.
+
+Streaming backpressure waits are bounded to 2 seconds; speech callback work has
+a 30-second deadline. At PCM callback and model-initialization boundaries the
 worker sleeps for one scheduler tick when it has not yielded for 250 ms.
 A ring-full wait already yields, so it does not incur an extra cooperative
 delay. This gives the idle task CPU time without resetting or disabling the
-watchdog. A long synchronous vendor call without checkpoints remains bounded
-only by the existing consumer deadline and cannot be forcibly interrupted.
-A consumer can cancel and detach without joining the worker; the exclusive lease and model memory remain owned through worker exit
-and engine destruction. A synchronous vendor call that never returns before
+watchdog. The consumer can stop waiting after its existing deadline; a vendor
+call that does not return or offer a checkpoint is not safely killable.
+The consumer can cancel and detach without joining the worker. The exclusive
+lease and model memory remain owned through worker exit and engine destruction. A synchronous vendor call that never returns before
 a callback is not safely killable. These are bounded handoff contracts,
 not a complete proof of native liveness.
 
@@ -118,8 +135,12 @@ All three explicit presets completed. Kome and Mame triggered the idle-task
 watchdog on that diagnostic build, and the measured output gaps ranged from
 about 199 ms (Kome min) to 821 ms (Mame). The standard short phrases had
 maximum gaps of 58–72 ms; these counters do not establish audible quality.
-Cooperative scheduling must be retested physically before claiming that
-the watchdog issue is resolved. Numeric terminal producer metrics report
+Cooperative scheduling completed all three explicit presets on CoreS3
+without a watchdog marker in the observed run. The standard short phrases
+generated 27,648 samples (1.152 seconds) in 3.151–3.656 seconds of synthesis.
+The measured production rate cannot sustain continuous immediate playback
+with an 8,192-sample ring. The new buffered mode therefore still needs
+physical verification of its latency and audible result. Numeric terminal producer metrics report
 sample count, first PCM, synthesis time, callback gaps and time spent yielding
 or waiting for backpressure; no spoken text or PCM is logged. Measure actual
 production real-time factor before choosing a startup prebuffer.

@@ -21,7 +21,8 @@ typedef enum {
     SC_LOCAL_TTS_BUSY,
     SC_LOCAL_TTS_CANCELLED,
     SC_LOCAL_TTS_FAILED,
-    SC_LOCAL_TTS_UNAVAILABLE
+    SC_LOCAL_TTS_UNAVAILABLE,
+    SC_LOCAL_TTS_OUTPUT_LIMIT
 } sc_local_tts_status;
 
 typedef struct sc_local_tts sc_local_tts;

@@ -18,7 +18,7 @@ struct sc_local_tts_stream {
     sc_local_tts_config config;
     sc_local_tts_options options;
     sc_local_tts_model_source source{};
-    int16_t *ring{};
+    int16_t *pcm{};
     char text[SC_LOCAL_TTS_MAX_TEXT_BYTES + 1]{};
     size_t bytes{};
     std::atomic<uint32_t> read{0}, written{0};
@@ -28,11 +28,11 @@ struct sc_local_tts_stream {
     uint64_t started{}, consumerStarted{}, lastYield{}, lastCallback{};
     bool hasCallback{};
     sc_local_tts_stream_metrics metrics{};
-    bool deadline{};
+    bool deadline{}, buffered{}, overflow{};
 };
 
 static void release(sc_local_tts_stream *s) {
-    if (s->ring) s->platform.free_pcm(s->ring);
+    if (s->pcm) s->platform.free_pcm(s->pcm);
     delete s;
     leased.store(false, std::memory_order_release);
 }
@@ -59,6 +59,21 @@ static bool enqueue(void *user, const int16_t *pcm, size_t count) {
     }
     s->lastCallback = waited;
     uint32_t w = s->written.load(std::memory_order_relaxed);
+    if (s->buffered) {
+        if (s->cancelled.load(std::memory_order_acquire)) return false;
+        if (waited - s->started >= maxSpeechUs) {
+            s->deadline = true;
+            return false;
+        }
+        if (count > SC_LOCAL_TTS_BUFFERED_SAMPLES - w) {
+            s->overflow = true;
+            return false;
+        }
+        std::memcpy(s->pcm + w, pcm, count * sizeof(int16_t));
+        s->written.store(w + static_cast<uint32_t>(count), std::memory_order_release);
+        cooperate(s);
+        return !s->cancelled.load(std::memory_order_acquire);
+    }
     for (;;) {
         if (s->cancelled.load(std::memory_order_acquire)) return false;
         const auto now = s->platform.now_us();
@@ -73,7 +88,7 @@ static bool enqueue(void *user, const int16_t *pcm, size_t count) {
         s->lastYield = s->platform.now_us();
         s->metrics.backpressure_us += s->lastYield - before;
     }
-    for (size_t i = 0; i < count; ++i) s->ring[(w + i) & (ringSize - 1)] = pcm[i];
+    for (size_t i = 0; i < count; ++i) s->pcm[(w + i) & (ringSize - 1)] = pcm[i];
     s->written.store(w + static_cast<uint32_t>(count), std::memory_order_release);
     cooperate(s);
     return !s->cancelled.load(std::memory_order_acquire);
@@ -110,6 +125,7 @@ static void run(void *arg) {
     if (modelOwner) s->source.release(modelOwner);
     if (s->deadline) result = SC_LOCAL_TTS_FAILED;
     else if (s->cancelled.load()) result = SC_LOCAL_TTS_CANCELLED;
+    else if (s->overflow) result = SC_LOCAL_TTS_OUTPUT_LIMIT;
     s->result = result;
     s->metrics.kind = s->config.kind;
     s->metrics.samples = s->written.load(std::memory_order_relaxed);
@@ -123,7 +139,7 @@ static void run(void *arg) {
 
 static sc_local_tts_status start(const sc_local_tts_platform *p,
     const sc_local_tts_config *c, const sc_local_tts_model_source *source, const char *text, size_t bytes,
-    sc_local_tts_options options, sc_local_tts_stream **out) {
+    sc_local_tts_options options, sc_local_tts_stream **out, bool buffered = false) {
     if (!out) return SC_LOCAL_TTS_INVALID;
     *out = nullptr;
     if (!p || !p->spawn || !p->sleep_ms || !p->now_us || !p->alloc_pcm || !p->free_pcm ||
@@ -136,12 +152,13 @@ static sc_local_tts_status start(const sc_local_tts_platform *p,
         return SC_LOCAL_TTS_MEMORY;
     }
     if (source) s->source = *source;
+    s->buffered = buffered;
     std::memcpy(s->text, text, bytes);
     s->text[bytes] = '\0';
     s->bytes = bytes;
     s->consumerStarted = p->now_us();
-    s->ring = static_cast<int16_t *>(p->alloc_pcm(ringSize * sizeof(int16_t)));
-    if (!s->ring || !p->spawn(run, s)) {
+    s->pcm = static_cast<int16_t *>(p->alloc_pcm((buffered ? SC_LOCAL_TTS_BUFFERED_SAMPLES : ringSize) * sizeof(int16_t)));
+    if (!s->pcm || !p->spawn(run, s)) {
         release(s);
         return SC_LOCAL_TTS_MEMORY;
     }
@@ -161,6 +178,16 @@ sc_local_tts_status sc_local_tts_stream_start_source(const sc_local_tts_platform
     return start(p, nullptr, source, text, bytes, options, out);
 }
 
+sc_local_tts_status sc_local_tts_stream_start_buffered(const sc_local_tts_platform *p,
+    const sc_local_tts_config *config, const sc_local_tts_model_source *source, const char *text, size_t bytes,
+    sc_local_tts_options options, sc_local_tts_stream **out) {
+    if (!out || (!!config == !!source)) {
+        if (out) *out = nullptr;
+        return SC_LOCAL_TTS_INVALID;
+    }
+    return start(p, config, source, text, bytes, options, out, true);
+}
+
 sc_local_tts_status sc_local_tts_stream_read(sc_local_tts_stream *s, int16_t *dst,
     size_t capacity, size_t *count, bool *finished) {
     if (!s || !dst || !capacity || !count || !finished) return SC_LOCAL_TTS_INVALID;
@@ -173,6 +200,13 @@ sc_local_tts_status sc_local_tts_stream_read(sc_local_tts_stream *s, int16_t *ds
         sc_local_tts_stream_cancel(s);
         return SC_LOCAL_TTS_FAILED;
     }
+    if (s->buffered) {
+        if (!finishedProducing) return SC_LOCAL_TTS_OK;
+        if (s->result != SC_LOCAL_TTS_OK) {
+            *finished = true;
+            return s->result;
+        }
+    }
     const auto w = s->written.load(std::memory_order_acquire);
     size_t n = w - r;
     if (n > capacity) n = capacity;
@@ -180,7 +214,8 @@ sc_local_tts_status sc_local_tts_stream_read(sc_local_tts_stream *s, int16_t *ds
         *finished = true;
         return s->result;
     }
-    for (size_t i = 0; i < n; ++i) dst[i] = s->ring[(r + i) & (ringSize - 1)];
+    if (s->buffered) std::memcpy(dst, s->pcm + r, n * sizeof(int16_t));
+    else for (size_t i = 0; i < n; ++i) dst[i] = s->pcm[(r + i) & (ringSize - 1)];
     s->read.store(r + static_cast<uint32_t>(n), std::memory_order_release);
     *count = n;
     return SC_LOCAL_TTS_OK;

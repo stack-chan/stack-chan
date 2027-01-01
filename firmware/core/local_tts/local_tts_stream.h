@@ -6,6 +6,7 @@ extern "C" {
 #endif
 
 #define SC_LOCAL_TTS_RING_SAMPLES 8192
+#define SC_LOCAL_TTS_BUFFERED_SAMPLES 262144
 typedef struct sc_local_tts_stream sc_local_tts_stream;
 typedef struct {
     // UINT32_MAX indicates a caller-supplied model configuration.
@@ -42,6 +43,12 @@ sc_local_tts_status sc_local_tts_stream_start(const sc_local_tts_platform *platf
 sc_local_tts_status sc_local_tts_stream_start_source(const sc_local_tts_platform *platform,
     const sc_local_tts_model_source *source, const char *text, size_t bytes,
     sc_local_tts_options options, sc_local_tts_stream **out);
+
+/* Buffered delivery holds at most 512 KiB of PSRAM. No partial PCM is exposed
+   before successful completion. Exactly one of config or source is required. */
+sc_local_tts_status sc_local_tts_stream_start_buffered(const sc_local_tts_platform *platform,
+    const sc_local_tts_config *config, const sc_local_tts_model_source *source,
+    const char *text, size_t bytes, sc_local_tts_options options, sc_local_tts_stream **out);
 
 /* count=0, finished=false はまだPCMがない。finished=true はdrain済み */
 sc_local_tts_status sc_local_tts_stream_read(sc_local_tts_stream *s, int16_t *dst,

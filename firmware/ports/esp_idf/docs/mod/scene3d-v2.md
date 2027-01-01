@@ -118,7 +118,7 @@ V1 automatically and V1 to V1 by touch. Fifteen invalid child cases preserved
 the old image. The fixture uses the native child runtime and a test dispatcher.
 It measures neither device HTTPS nor the full InstalledMod lifecycle.
 
-Set SC_V1_REFERENCE=/home/sskw/tv-random-all-100 to also rebuild the
+Set SC_V1_REFERENCE to the archived TV100 fixture directory to also rebuild the
 archived V1 harness against the current loader and renderer. On 2027-01-01
 all 100 final-candidate Wasm SHA-256 values matched, all 6500 events completed
 under the original limits, and 400 PPM files matched byte for byte. This
@@ -217,8 +217,14 @@ resolved eyelids, mouth, gaze, breath offset in pixels, emotion and palette.
 The sample also carries the display clock, scene revision, touch contacts,
 tracked hands, reaction, effect and sampled visual key. Only use visual
 fields when animated is set. Repeated reads do not advance a timeline.
-SC_BUSY means wait for a visible face tick. A previous lease, a TV child
-or a foreground role cannot read this sample. Do not apply blink or lip
+SC_BUSY means wait for a visible face tick. A retained present also returns
+SC_BUSY when it misses the cooperative deadline or the face is covered
+during rendering, even if it was uncovered before publication. Keep the
+lease and start from a fresh sample. The last published pixels stay visible.
+A revoked token remains SC_INVALID. Capacity and invalid layer failures
+remain SC_LIMIT. Do not retry all errors indiscriminately.
+
+A previous lease, a TV child or a foreground role cannot read this sample. Do not apply blink or lip
 sync a second time. No raw audio, camera buffers or device handles cross
 this boundary.
 
@@ -291,12 +297,24 @@ Other differences were at most four pixels. The guest uses a shorter
 eye contour and freestanding trigonometry. Peak gas was 1,746,028.
 Tests include all scene selections, automatic wrap, reaction plus effect,
 speech, tracked and keyframed hands, drag, zoom, reset, interruption
-mid-frame, fresh-sample resume and stale lease. Sixteen child refusals
+mid-frame, fresh-sample resume and stale lease. Both slots also exercised four interruptions in flight. A PC-only hook
+covered the face after the first strip, covered and uncovered it within
+one render, or stalled the mesh or layer pass for 50 ms. All eight cases
+preserved the old frame and scheduled another timer. A fresh sample
+changed the displayed background on the same module and token. The TV
+and catalog tests link a separate build without these hooks.
+
+Sixteen child refusals
 and the mixed V1 child passed. The archived 100-program run reproduced
 all 400 reference images over 6500 events. The independent --avatar run
 also passed 28 face comparisons and 1200 band redraw frames.
 
-Run packages/examples/retained_scene/guard_pc.py on the configured PC.
+On a configured WSL PC, point SC_TV_CACHE at an existing output directory
+from packages/examples/meaningless_tv/test.sh (including native-build/build).
+Put the matching clang++ and wasm-ld on PATH. Run
+python3 packages/examples/retained_scene/guard_pc.py from firmware.
+It uses the shared build lock. Outputs are in ~/scene3d-v2-pc/out.
+For --avatar set STACKCHAN_SHAPOGFX_SOURCE to the prepared ShapoGFX tree.
 Pass the output directory containing faces.csv and faces.rgb565 to
 compare.py to generate comparison.html. Physical CoreS3 timing, heap
 high water, audio/BGM with HTTPS and P4X remain separate checks.

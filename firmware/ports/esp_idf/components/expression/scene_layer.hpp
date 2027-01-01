@@ -4,6 +4,7 @@
 #include <cmath>
 #include <algorithm>
 #include <stackchan/scene3d_v2_abi.h>
+#include <stackchan/mod_abi.h>
 namespace stackchan::expression::layers {
 using namespace shapoco::gfx3d;
 struct Mask {
@@ -193,9 +194,9 @@ struct Scratch {
     Tile tile;
     Mask mask;
 };
-inline bool render(Scratch& scratch, uint16_t* pixels,int height,const uint8_t* bytes,unsigned count,
+inline int32_t render(Scratch& scratch, uint16_t* pixels,int height,const uint8_t* bytes,unsigned count,
                    std::chrono::steady_clock::time_point deadline) {
-    if(!bytes || count>SC_LAYER_MAX || height>240) return false;
+    if(!bytes || count>SC_LAYER_MAX || height>240) return SC_LIMIT;
     auto& tile=scratch.tile;
     auto& mask=scratch.mask;
     mask.clear();
@@ -204,13 +205,13 @@ inline bool render(Scratch& scratch, uint16_t* pixels,int height,const uint8_t* 
     int left=0,top=0;
     unsigned groups=0, solids=0, lenses=0, work=0;
     for(unsigned i=0;i<count;++i) {
-        if(std::chrono::steady_clock::now()>=deadline) return false;
+        if(std::chrono::steady_clock::now()>=deadline) return SC_BUSY;
         sc_layer_command cmd;
         std::memcpy(&cmd,bytes+i*sizeof(cmd),sizeof(cmd));
         auto* v=cmd.v;
-        for(float x:cmd.v) if(!(x>=-2048 && x<=2048)) return false;
+        for(float x:cmd.v) if(!(x>=-2048 && x<=2048)) return SC_LIMIT;
         V a{v[0],v[1],v[2]}, d{v[3],v[4],v[5]};
-        if(active!=(cmd.kind>=SC_LAYER_ELLIPSOID)) return false;
+        if(active!=(cmd.kind>=SC_LAYER_ELLIPSOID)) return SC_LIMIT;
         switch(cmd.kind) {
         case SC_LAYER_QUAD:
             b.quad(a,d,{v[6],v[7],v[8]},{v[9],v[10],v[11]},cmd.rgb);
@@ -218,7 +219,7 @@ inline bool render(Scratch& scratch, uint16_t* pixels,int height,const uint8_t* 
             break;
         case SC_LAYER_FLAT_DISC:
         case SC_LAYER_DISC:
-            if(v[4]<0 || v[4]>1.001f) return false;
+            if(v[4]<0 || v[4]>1.001f) return SC_LIMIT;
             b.disc(a,v[3],cmd.rgb,cmd.kind==SC_LAYER_FLAT_DISC,v[4]);
             work+=32;
             break;
@@ -227,17 +228,17 @@ inline bool render(Scratch& scratch, uint16_t* pixels,int height,const uint8_t* 
             work+=4;
             break;
         case SC_LAYER_MASK_BEGIN:
-            if(b.mask) return false;
+            if(b.mask) return SC_LIMIT;
             b.mask=&mask;
             break;
         case SC_LAYER_MASK_END:
-            if(!b.mask) return false;
+            if(!b.mask) return SC_LIMIT;
             b.mask=nullptr;
             break;
         case SC_LAYER_LENS: {
-            if(++lenses>2 || v[4]<0 || v[4]>255 || v[5]<0 || v[5]>255) return false;
+            if(++lenses>2 || v[4]<0 || v[4]>255 || v[5]<0 || v[5]>255) return SC_LIMIT;
             int cx=int(a.x),cy=int(a.y),r=int(v[3]);
-            if(r<1 || r>100 || cx<r || cx+r>=480 || cy<r || cy+r>=height*2) return false;
+            if(r<1 || r>100 || cx<r || cx+r>=480 || cy<r || cy+r>=height*2) return SC_LIMIT;
             uint16_t row[101];
             for(int sign:{-1,1}) for(int dy=r;dy>=(sign<0?1:0);--dy) {
                 if((cy+sign*dy)%2) continue;
@@ -251,18 +252,18 @@ inline bool render(Scratch& scratch, uint16_t* pixels,int height,const uint8_t* 
             break;
         }
         case SC_LAYER_TILE:
-            if(++groups>4 || b.mask) return false;
+            if(++groups>4 || b.mask) return SC_LIMIT;
             active=true;
             left=int(v[0]); top=int(v[1]); behind=cmd.rgb!=0;
             tile.init();
             std::fill_n(tile.depth,Tile::size*Tile::size,0);
             break;
         case SC_LAYER_ELLIPSOID:
-            if(++solids>40 || v[6]<.01f || v[7]<1 || v[7]>4 || fabsf(length(d)-1)>.001f) return false;
+            if(++solids>40 || v[6]<.01f || v[7]<1 || v[7]>4 || fabsf(length(d)-1)>.001f) return SC_LIMIT;
             tile.ellipsoid(a,d,v[6],v[7]);
             break;
         case SC_LAYER_CAPSULE:
-            if(++solids>40 || v[6]<.01f || length(d-a)<.001f) return false;
+            if(++solids>40 || v[6]<.01f || length(d-a)<.001f) return SC_LIMIT;
             tile.capsule(a,d,v[6]);
             break;
         case SC_LAYER_END:
@@ -276,10 +277,11 @@ inline bool render(Scratch& scratch, uint16_t* pixels,int height,const uint8_t* 
             }
             active=false;
             break;
-        default: return false;
+        default: return SC_LIMIT;
         }
-        if(work>6400) return false;
+        if(work>6400) return SC_LIMIT;
     }
-    return !active && !b.mask && std::chrono::steady_clock::now()<deadline;
+    if(active || b.mask) return SC_LIMIT;
+    return std::chrono::steady_clock::now()<deadline ? SC_OK : SC_BUSY;
 }
 }

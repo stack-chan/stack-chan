@@ -1,10 +1,10 @@
 from pathlib import Path
 import os,shutil,subprocess,shlex,sys
-win=Path("/mnt/c/Users/sskw/codex-work/scene3d-v2-product-20270101")
-stage=Path("/home/sskw/scene3d-v2-pc")
+win=Path(__file__).resolve().parents[4]
+stage=Path.home()/"scene3d-v2-pc"
 base=stage/"src"; out=stage/"out"
 src=win/"firmware"; fw=base/"firmware"
-cached=Path("/tmp/meaningless-tv-3d-20270101/native-build/build")
+cached=Path(os.environ["SC_TV_CACHE"])/"native-build/build"
 # Only the source needed for this PC fixture; external SDK/ShapoGFX/Wasm3 are never copied.
 for rel in ("abi/include","core/include","sdk/core/include","sdk/providers/include","ports/esp_idf/components/expression","ports/esp_idf/main","runtime","ports/esp_idf/components/mod_loader","core/mod","core/conversation","packages/examples/retained_scene","packages/examples/meaningless_tv","sdk/src"):
     a=src/rel;b=fw/rel
@@ -13,7 +13,10 @@ for rel in ("abi/include","core/include","sdk/core/include","sdk/providers/inclu
             target=b/p.relative_to(a);target.parent.mkdir(parents=True,exist_ok=True);shutil.copy2(p,target)
 out.mkdir(parents=True,exist_ok=True)
 flags=(cached/"CMakeFiles/tv_fixture.dir/flags.make").read_text()
-old="/mnt/c/Users/sskw/codex-work/meaningless-tv-3d-20270101/src"
+# The cache may have been prepared in a different checkout.
+suffix="/firmware/ports/esp_idf/components/mod_loader/include"
+includes=next(l for l in flags.splitlines() if l.startswith("CXX_INCLUDES = "))
+old=next(x[2:-len(suffix)] for x in shlex.split(includes) if x.startswith("-I") and x.endswith(suffix))
 def line(key):return shlex.split(next(l for l in flags.splitlines() if l.startswith(key+" = ")).split(" = ",1)[1].replace(old,str(base)))
 cflags=line("CXX_FLAGS")+line("CXX_DEFINES")+line("CXX_INCLUDES")
 def run(cmd,**kw):
@@ -22,7 +25,8 @@ def run(cmd,**kw):
 def compile_obj(rel,name):
  tgt=out/name
  if focus and name!="fixture.o":return tgt
- run(["c++",*cflags,"-c",str(fw/rel),"-o",str(tgt)],timeout=20);return tgt
+ flags=["-DSTACKCHAN_SCENE3D_FIXTURE"] if name=="canvas.o" else []
+ run(["c++",*cflags,*flags,"-c",str(fw/rel),"-o",str(tgt)],timeout=20);return tgt
 host_paths=["abi/include","core","core/include","vendor/stackchan-voice/include","ports/esp_idf/main"]
 host_paths += ["ports/esp_idf/components/"+component+"/include" for component in ("mod_host","mod_loader","voice","expression","robot_io","speech")]
 if not os.environ.get("SC_FACE_ONLY"):run(["c++","-std=c++20","-fsyntax-only",*["-I"+str(src/p) for p in host_paths],
@@ -80,6 +84,9 @@ for item in command[1:]:
 args=[*args[:-2],*[str(x) for x in extra],*args[-2:]]
 run([command[0],*args],cwd=cached,timeout=10)
 if focus:sys.exit(0)
+# Link the TV and catalog fixtures against the production renderer without
+# the interruption points used by the dedicated face regression.
+args[args.index(str(out/"canvas.o"))]=str(compile_obj("ports/esp_idf/components/expression/mini_canvas.cpp","production_canvas.o"))
 tv=out/"tv"
 run(["python3",str(src/"packages/examples/meaningless_tv/build.py"),"--compiler",clang,"--out",str(tv),
      "--origin","http://127.0.0.1:18765","--local-fixture","--retained-example"],timeout=15)

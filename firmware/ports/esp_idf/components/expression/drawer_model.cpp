@@ -478,6 +478,7 @@ void DrawerModel::returnToFace() {
     timelines.invalidateScreen(state_.mainSession);
     state_.mainSession = 0;
     faceInput_ = {};
+    ++faceVisibilityEpoch_;
     state_.retainedMain = false;
     state_.retainedMainToken=state_.retainedMainSession=0;
     state_.fullScreen = false;
@@ -1031,10 +1032,12 @@ int32_t DrawerModel::setRetainedScene(const sc_scene3d_v2_frame& frame,const sce
             frame.mesh.role==SC_SCENE3D_FOREGROUND && state_.retainedMainToken==frame.mesh.token && state_.retainedMainSession==state_.mainSession);
     };
     MiniCanvas next;
+    uint32_t visibilityEpoch;
     {
         std::lock_guard guard(lock_);
         if(!owns())return SC_INVALID;
         if(face && state_.screen!=ScreenKind::face)return SC_BUSY;
+        visibilityEpoch=faceVisibilityEpoch_;
         next=face?state_.faceSceneCanvas:state_.canvas;
     }
     const auto now=std::chrono::steady_clock::now();
@@ -1043,7 +1046,9 @@ int32_t DrawerModel::setRetainedScene(const sc_scene3d_v2_frame& frame,const sce
     const auto result=next.presentRetained(frame,mesh,face?0:44,pose,layer,count);
     if(result!=SC_OK)return result;
     std::lock_guard guard(lock_);
-    if(!owns() || (face && state_.screen!=ScreenKind::face))return SC_INVALID;
+    if(!owns())return SC_INVALID;
+    if(face && (state_.screen!=ScreenKind::face || visibilityEpoch!=faceVisibilityEpoch_))
+        return SC_BUSY;
     if(face)state_.faceSceneCanvas=next;
     else {state_.canvas=next;state_.retainedMain=true;}
     return SC_OK;

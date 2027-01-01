@@ -88,6 +88,8 @@ class DrawerModel {
     std::chrono::steady_clock::time_point nextScene_{};
     DrawerSnapshot state_;
     sc_face_frame faceInput_{};
+    // A face can be covered and uncovered while its lease remains valid.
+    uint32_t faceVisibilityEpoch_{};
     std::unique_ptr<WidgetTree> widgets_;
     std::unique_ptr<thumbnail::Image> thumbnail_;
     struct Password {

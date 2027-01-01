@@ -47,6 +47,10 @@ struct MiniCanvas::Storage {
 };
 
 #ifdef STACKCHAN_SHAPOGFX_UI
+#ifdef STACKCHAN_SCENE3D_FIXTURE
+// PC-only scheduling points. Production rendering has no callback into the guest.
+void interruptSceneRender(bool afterBands);
+#endif
 struct MiniCanvas::SceneStorage {
     const int viewportTop;
     const int viewportHeight;
@@ -132,25 +136,30 @@ struct MiniCanvas::SceneStorage {
             node = n.parent-1;
         }
     }
-    bool renderRetained(Image& image,const sc_scene3d_v2_frame& h,const scene3d::RetainedMesh& mesh,
+    int32_t renderRetained(Image& image,const sc_scene3d_v2_frame& h,const scene3d::RetainedMesh& mesh,
                         const sc_scene3d_pose* pose,const uint8_t* layer,unsigned count) {
         const auto deadline = Clock::now() + std::chrono::milliseconds(40);
         const int bands = pose && pose->delay_ms ? pose->bands : 1;
         for (int band=0; band<bands; ++band) {
             const float delay = bands==1 ? 0.f : pose->delay_ms*.001f*band/(bands-1);
-            if (!renderBand(image,h,mesh,pose,delay,band*viewportHeight/bands,
-                            (band+1)*viewportHeight/bands,deadline)) return false;
+            const auto status=renderBand(image,h,mesh,pose,delay,band*viewportHeight/bands,
+                            (band+1)*viewportHeight/bands,deadline);
+            if (status!=SC_OK) return status;
         }
-        return !count || layers::render(scratch,image.pixels,viewportHeight,layer,count,deadline);
+#ifdef STACKCHAN_SCENE3D_FIXTURE
+        interruptSceneRender(true);
+#endif
+        if (count) return layers::render(scratch,image.pixels,viewportHeight,layer,count,deadline);
+        return SC_OK;
     }
-    bool renderBand(Image& image,const sc_scene3d_v2_frame& h,const scene3d::RetainedMesh& mesh,
+    int32_t renderBand(Image& image,const sc_scene3d_v2_frame& h,const scene3d::RetainedMesh& mesh,
                     const sc_scene3d_pose* pose,float delay,int start,int end,Clock::time_point deadline) {
         namespace gfx=shapoco::gfx3d;
         const auto rgb=[](uint16_t c)->gfx::colorf {
             return {float((c>>11)&31)/31.f,float((c>>5)&63)/63.f,float(c&31)/31.f,1.f};
         };
         const auto vector=[](sc_scene3d_v2_vertex p)->gfx::vec3f { return {p.x,p.y,p.z}; };
-        if(!renderer.isInitialized()) return false;
+        if(!renderer.isInitialized()) return SC_LIMIT;
         renderer.beginScene();
         renderer.setClearColor(rgb(h.background));
         renderer.disableParallelLight();
@@ -168,7 +177,7 @@ struct MiniCanvas::SceneStorage {
         for(uint32_t i=0;i<mesh.triangleCount;++i) {
             if ((i & 15u)==0 && Clock::now()>=deadline) {
                 renderer.endScene();
-                return false;
+                return SC_BUSY;
             }
             const auto t=mesh.triangle(i);
             gfx::Vertex v[3]{};
@@ -201,14 +210,18 @@ struct MiniCanvas::SceneStorage {
         for (int y=start; y<end; y+=16) {
             if (Clock::now()>=deadline) {
                 renderer.endRender();
-                return false;
+                return SC_BUSY;
             }
             renderer.render(0,y,width,std::min(16,end-y),surface,0,y);
+#ifdef STACKCHAN_SCENE3D_FIXTURE
+            if (y == start) interruptSceneRender(false);
+#endif
         }
         renderer.endRender();
         const auto stats=renderer.getStats();
-        return Clock::now()<deadline && !stats.triDropped && !stats.spanDropped &&
-               !stats.badIndices && !stats.nodesDropped && !stats.shadersDropped;
+        if (stats.triDropped || stats.spanDropped || stats.badIndices ||
+            stats.nodesDropped || stats.shadersDropped) return SC_LIMIT;
+        return Clock::now()<deadline ? SC_OK : SC_BUSY;
     }
 };
 #endif
@@ -337,7 +350,8 @@ int32_t MiniCanvas::presentRetained(const sc_scene3d_v2_frame& frame,const scene
     auto& images=sceneStorage_->images;
     auto spare=std::find_if(images.begin(),images.end(),[](const auto& image){return image.readers.load(std::memory_order_acquire)==0;});
     if(spare==images.end())return SC_BUSY;
-    if(!sceneStorage_->renderRetained(*spare,frame,mesh,pose,layer,count))return SC_LIMIT;
+    const auto status=sceneStorage_->renderRetained(*spare,frame,mesh,pose,layer,count);
+    if(status!=SC_OK)return status;
     spare->readers.store(1,std::memory_order_relaxed);
     if(sceneFrame_<3)images[sceneFrame_].readers.fetch_sub(1,std::memory_order_release);
     sceneFrame_=unsigned(spare-images.begin());

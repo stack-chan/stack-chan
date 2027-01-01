@@ -17,6 +17,27 @@
 using namespace stackchan;
 using Pixels=std::array<uint16_t,320*240>;
 using Bytes=std::vector<uint8_t>;
+enum class Interruption { none, hide, roundTrip, slowBand, slowLayer };
+static Interruption pending;
+static expression::DrawerModel* targetDrawer;
+static sc_mini_app_view interruptView;
+
+namespace stackchan::expression {
+void interruptSceneRender(bool afterBands) {
+    if (pending == Interruption::none || afterBands != (pending == Interruption::slowLayer))
+        return;
+    const auto action = pending;
+    pending = Interruption::none;
+    if (action == Interruption::slowBand || action == Interruption::slowLayer) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        return;
+    }
+    interruptView = {};
+    assert(targetDrawer->setMain(interruptView));
+    if (action == Interruption::roundTrip) targetDrawer->closeMain(interruptView.handle);
+}
+}
+
 struct Fixture {
     expression::DrawerModel drawer;
     scene3d::RetainedRuntime retained;
@@ -26,6 +47,7 @@ struct Fixture {
     uint64_t peak{};
     bool closing{};
     unsigned faceCalls{};
+    int32_t lastPresent=SC_INVALID;
     static int32_t dispatch(void* state,uint32_t op,uint8_t* data,uint32_t size) {
         auto& f=*static_cast<Fixture*>(state);
         f.lastOp=op;
@@ -46,7 +68,10 @@ struct Fixture {
         if (op==SC_SCHEDULE && size==sizeof(uint32_t)) {std::memcpy(&f.delay,data,4);return SC_OK;}
         if(op>=SC_SCENE3D_CAPS && op<=SC_MAIN_SCENE3D_COMPOSE){
             auto rc=f.retained.call(f.drawer,op,data,size,f.closing);
-            if(rc==SC_OK && (op==SC_MAIN_SCENE3D_V2 || op==SC_MAIN_SCENE3D_POSE || op==SC_MAIN_SCENE3D_COMPOSE))++f.frames;
+            if(op==SC_MAIN_SCENE3D_V2 || op==SC_MAIN_SCENE3D_POSE || op==SC_MAIN_SCENE3D_COMPOSE) {
+                f.lastPresent=rc;
+                if(rc==SC_OK) ++f.frames;
+            }
             return rc;
         }
         if ((op==SC_MAIN_SCENE3D || op==SC_MAIN_CANVAS) && size>4) {
@@ -234,7 +259,7 @@ void verifyBands(const Pixels& childImage) {
     for(auto bad:{SC_LAYER_END,SC_LAYER_MASK_BEGIN,SC_LAYER_TILE,SC_LAYER_LENS}) {
         std::this_thread::sleep_for(std::chrono::milliseconds(45));
         layer.commands[1].kind=bad;
-        assert(f.call(SC_MAIN_SCENE3D_COMPOSE,layer)!=SC_OK);
+        assert(f.call(SC_MAIN_SCENE3D_COMPOSE,layer)==SC_LIMIT);
         assert(draw(f.drawer.snapshot().canvas)==still);
     }
     layer.commands[1]=layer.commands[0];
@@ -329,6 +354,43 @@ void children() {
     assert(invoke(SC_CHILD_CLOSE)==SC_OK);
     std::cout<<"Foreground lease, 16 atomic refusals and V1 mixed child passed\n";
 }
+void retryInterruptedFrames(Fixture& f, avatar3d::Input input) {
+    const auto token=f.drawer.snapshot().faceSceneToken;
+    assert(token);
+    targetDrawer=&f.drawer;
+    for (auto action : {Interruption::hide, Interruption::roundTrip,
+                        Interruption::slowBand, Interruption::slowLayer}) {
+        input.scene=action==Interruption::slowBand ? ui::None : ui::Book;
+        ++input.revision;
+        input.now+=100;
+        input.palette.secondary=0x001f;
+        const auto before=f.frames;
+        const auto old=draw(f.drawer.snapshot().faceSceneCanvas);
+        f.drawer.publishFaceFrame(faceSnapshot(token,input,{}));
+        pending=action;
+        f.lastPresent=SC_INVALID;
+        f.event(SC_TIMER);
+        assert(pending==Interruption::none && f.lastPresent==SC_BUSY && f.delay==40);
+        assert(f.frames==before && draw(f.drawer.snapshot().faceSceneCanvas)==old);
+        if(action==Interruption::hide) f.drawer.closeMain(interruptView.handle);
+        if(action==Interruption::hide || action==Interruption::roundTrip) {
+            f.event(SC_TIMER);
+            assert(f.frames==before && f.delay==40);
+        }
+        // A fresh input must reach the screen through the original module and token.
+        input.now+=100;
+        input.palette.secondary=before%2 ? 0x07e0 : 0xf800;
+        f.drawer.publishFaceFrame(faceSnapshot(token,input,{}));
+        f.event(SC_TIMER);
+        auto resumed=f.drawer.snapshot();
+        assert(resumed.faceSceneToken==token && f.frames==before+1 && f.lastPresent==SC_OK);
+        auto pixels=draw(resumed.faceSceneCanvas);
+        assert(pixels!=old && pixels.front()==input.palette.secondary);
+    }
+    targetDrawer=nullptr;
+    std::cerr<<"Wasm survived hide, round-trip, mesh timeout and layer timeout on one lease\n";
+}
+
 void standardFace() {
     std::ifstream initial("face-initial.scmod",std::ios::binary);
     Bytes bundled{std::istreambuf_iterator<char>(initial),{}};
@@ -557,6 +619,7 @@ void standardFace() {
         f->drawer.publishFaceFrame(faceSnapshot(token,input,{}));
         f->event(SC_TIMER);
         assert(f->frames==beforePause+1);
+        retryInterruptedFrames(*f,input);
         f->closing=true;
         f->event(SC_CLOSE);
         assert(!f->drawer.snapshot().faceSceneToken);

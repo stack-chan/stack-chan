@@ -1,9 +1,12 @@
 #include "../local_tts_models.h"
 #include "../stackchan_local_tts/local_tts_esp.h"
 #include "../../../ports/esp_idf/target/local_speech_host.h"
-#include "../../../ports/esp_idf/target/local_speech_render.hpp"
+#ifdef TEST_SDK
 #include "stackchan/local_speech_tts.hpp"
 #include "stackchan/cascaded_conversation.hpp"
+#else
+#include "../../../ports/esp_idf/target/local_speech_render.hpp"
+#endif
 #include "../model_pack/local_tts_model_catalog.hpp"
 #include "../../../ports/esp_idf/target/stackchan_sd_card.hpp"
 #include "sd_model_stubs/esp_heap_caps.h"
@@ -104,6 +107,7 @@ static uint64_t nowUs() {
 }
 const sc_local_tts_platform sc_local_tts_esp_platform{spawn, sleepMs, nowUs, std::malloc, std::free, nullptr};
 static const sc_local_tts_model_source source{0,sc_local_tts_load_sd_models,sc_local_tts_release_sd_models};
+#ifdef TEST_SDK
 static unsigned drains{}, aborts{};
 int32_t stackchan_call(uint32_t op, void* bytes, uint32_t size) {
     if (op == SC_AUDIO_DRAIN) {++drains; return SC_OK;}
@@ -111,6 +115,7 @@ int32_t stackchan_call(uint32_t op, void* bytes, uint32_t size) {
     return sc_local_speech_host_call(op,static_cast<uint8_t*>(bytes),size);
 }
 
+#else
 struct Capture { uint32_t samples{}, hash{2166136261u}; bool nonzero{}; };
 static bool capture(void *user, const int16_t *pcm, size_t n) {
     auto &c = *static_cast<Capture *>(user);
@@ -166,6 +171,8 @@ static void checkStream(sc_local_tts_preset preset) {
         assert(r.kind==SC_LOCAL_TTS_SAMPLES&&r.status==SC_LOCAL_TTS_OK&&r.samples);}
     sc_local_tts_stream_detach(stream);assert(memory.empty());
 }
+#endif
+#ifdef TEST_SDK
 static void checkLocalSpeech() {
     using stackchan::voice::LocalSpeech;
     LocalSpeech speech;
@@ -293,6 +300,7 @@ static void checkProvider() {
     // Scope shutdown after the interrupted session must not strand the native lease.
     std::puts("local speech TTS: pending, EOF, double conversation, cancellation, reopen passed");
 }
+#else
 using namespace stackchan::voice;
 struct Audio final : AudioRuntime {
     bool leased{}, fail{};
@@ -339,12 +347,18 @@ static void checkRenderer() {
     std::puts("native playback renderer: all presets, shared output lease, cancel, write failure passed");
 }
 
+#endif
 int main(){
+#ifdef TEST_SDK
+    sc_local_tts_register_external_models(&source);
+    checkLocalSpeech();checkProvider();
+#else
     checkSdPack(); // private pack is restored before synthesis cases
     checkModels();
     sc_local_tts_register_external_models(&source);
     checkStream(SC_KOME_MIN);checkStream(SC_MAME);
-    checkLocalSpeech();checkProvider();checkRenderer();
+    checkRenderer();
+#endif
     assert(!worker.joinable()&&memory.empty());
     std::puts("Real model, SD integrity, worker, MOD ABI, cascaded provider and standard renderer passed");
 }

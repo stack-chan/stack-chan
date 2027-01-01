@@ -35,16 +35,21 @@ def real_models(work, roots):
         run("cmake", "-S", str(root), "-B", str(build), "-DCMAKE_BUILD_TYPE=Release")
         run("cmake", "--build", str(build), "--target", f"{name}_tts", "--parallel", "1")
         libraries.append(str(build / f"lib{name}_tts.a"))
-    integration = work / "integration"
-    run("g++", "-std=c++20", "-pthread", "-Wno-attributes", "-DSTACKCHAN_LOCAL_TTS_EXTERNAL_MODELS", *includes,
-        "-I", str(CORE), "-I", str(CORE / "stackchan_local_tts"), "-I", str(HERE / "sd_model_stubs"),
-        "-I", str(PORT / "components/voice/include"), "-I", str(FIRMWARE / "abi/include"),
-        "-I", str(FIRMWARE / "core/include"), "-I", str(FIRMWARE / "sdk/core/include"),
-        "-I", str(FIRMWARE / "sdk/providers/include"),
-        "local_tts.cpp", "local_tts_stream.cpp", "local_tts_models.cpp", "tests/local_tts_integration_test.cpp",
-        str(PORT / "target/local_speech_host.cpp"), str(PORT / "target/local_tts_sd_models.cpp"),
-        str(PORT / "target/stackchan_sd_card.cpp"), *libraries, "-lcrypto", "-lm", "-o", str(integration))
-    run(str(integration), cwd=work)
+    # SDK and Host define distinct public voice types; keep them in separate
+    # executables, sharing the same model libraries, harness and private SD pack.
+    for sdk in (False, True):
+        integration = work / ("integration-sdk" if sdk else "integration-host")
+        port_flags = ["-DTEST_SDK", "-I", str(FIRMWARE / "sdk/core/include"),
+                      "-I", str(FIRMWARE / "sdk/providers/include")] if sdk else [
+                          "-I", str(PORT / "components/voice/include")]
+        run("g++", "-std=c++20", "-pthread", "-Wno-attributes", "-DSTACKCHAN_LOCAL_TTS_EXTERNAL_MODELS",
+            "-DSTACKCHAN_HAS_LOCAL_TTS", *includes, *port_flags,
+            "-I", str(CORE), "-I", str(CORE / "stackchan_local_tts"), "-I", str(HERE / "sd_model_stubs"),
+            "-I", str(FIRMWARE / "abi/include"), "-I", str(FIRMWARE / "core/include"),
+            "local_tts.cpp", "local_tts_stream.cpp", "local_tts_models.cpp", "tests/local_tts_integration_test.cpp",
+            str(PORT / "target/local_speech_host.cpp"), str(PORT / "target/local_tts_sd_models.cpp"),
+            str(PORT / "target/stackchan_sd_card.cpp"), *libraries, "-lcrypto", "-lm", "-o", str(integration))
+        run(str(integration), cwd=work)
 
 
 def main():

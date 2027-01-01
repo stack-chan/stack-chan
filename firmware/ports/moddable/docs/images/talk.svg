@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="510" height="188" viewBox="0 0 510 188">
+<title>声をかける → 聞く → 返事をする</title>
+<style> .song{opacity:0}
+@media (prefers-color-scheme:dark){.ink{stroke:#fff3dc}}
+@media (prefers-reduced-motion:no-preference){
+.mouth{transform-origin:0px 0px;animation:mouth 5s ease-in-out infinite}
+@keyframes mouth{0%{transform:scale(1.000000,1.0)}53%{transform:scale(1.000000,1.0)}57%{transform:scale(0.533333,3.4)}60%{transform:scale(1.000000,1.0)}64%{transform:scale(0.533333,3.4)}69%{transform:scale(1.000000,1.0)}74%{transform:scale(0.533333,3.4)}77%{transform:scale(1.000000,1.0)}82%{transform:scale(0.533333,3.4)}88%{transform:scale(1.000000,1.0)}100%{transform:scale(1.000000,1.0)}}
+
+.ask{transform-origin:0px 0px;animation:ask 5s ease-in-out infinite}
+@keyframes ask{0%{opacity:0}2%{opacity:0}8%{opacity:1}35%{opacity:1}45%{opacity:0}100%{opacity:0}}
+.reply{transform-origin:0px 0px;animation:reply 5s ease-in-out infinite}
+@keyframes reply{0%{opacity:0}48%{opacity:0}56%{opacity:1}89%{opacity:1}98%{opacity:0}100%{opacity:0}}
+}
+</style>
+<defs>
+<g id="feet">
+<path stroke="#eeb95a" stroke-width="8" opacity=".52" d="M-49 4Q-28 0 46 2M-37 8L30 6"/>
+<path fill="#fffcf4" d="M-21-17L19-16 29-6 28 1Q16 4 5 2L2-6-3-5-5 2Q-16 4-29 2L-29-5Z"/>
+</g>
+<g id="face" fill="#fffcf4">
+<path d="M-37-76Q-36-83-28-82L28-83Q33-83 38-78L48-69Q50-51 47-24L34-13-32-12Q-39-13-38-21Z"/>
+<path d="M32-81Q37-80 36-71L35-14M41-65L41-42M44-37L40-33M43-31L40-28"/>
+<path fill="#383537" d="M-30-70Q-30-75-25-74L25-75Q30-75 29-69L28-35Q28-31 23-31L-26-30Q-31-30-30-35Z"/>
+
+<path stroke-width="4" d="M-23-21l6-.3M-4-21h6M15-22l6 .2"/>
+</g>
+
+</defs>
+<g stroke="#373434" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" fill="none">
+
+<path fill="#fffaf1" d="M48 126Q33 81 77 75Q109 71 117 99L128 111 117 114Q115 138 92 137L91 146Q124 148 132 174H28Q31 148 63 146L63 134Z"/>
+<path fill="#f9cc72" d="M48 130Q22 118 36 88T95 66Q117 67 117 88Q81 90 74 109Q57 102 59 119L49 132Z"/>
+<path d="M101 99v2m5 20 10 1"/>
+<g class="ask"><path fill="#ffebba" d="M125 22Q242 8 237 41Q238 68 161 61L135 78 143 60Q110 59 125 22Z"/>
+<path d="M155 41v4m10-11v15m10-23v28m10-20v15m10-11v6m10-10v15"/></g>
+<g transform="translate(394 159)"><use xlink:href="#feet"/><use xlink:href="#face"/><path stroke="#fffaf1" stroke-width="5" d="M-16-55v1M13-56v1"/>
+<g transform="translate(-1 -45)"><g class="mouth"><rect x="-7.5" y="-1.5" width="15" height="3" fill="white" stroke="none"/></g></g></g>
+<g class="reply"><path fill="#c1e6da" d="M276 22Q384 6 379 39Q378 58 355 58L363 73 338 60Q262 71 276 22Z"/>
+<path d="M296 38v4m10-11v17m10-13v9m10-21v30m10-22v15m10-12v9m10-14v16"/>
+</g>
+</g></svg>

@@ -15,7 +15,9 @@ Stack-chan の中身は、大きく 2 つに分かれています。
 - **本体（Host）**: 顔を表示したり、Wi-Fi につないだり、画面やモーターを動かす土台のプログラム。
 - **MOD（モッド）**: あなたが書く追加機能。`.xsa` という小さなファイルにまとめて、本体を丸ごと書き換えずに後から載せられます。
 
-![Host と MOD の関係](../images/mod-host-and-mod.png)
+<p align="center">
+  <img src="../images/host-mod.svg" alt="同じHostの上で会話や音楽のMODを入れ替える">
+</p>
 
 スマホにアプリを入れたり、ゲームに MOD を入れたりする感覚に近いです。まずは一番シンプルな MOD を見てみましょう。
 
@@ -292,6 +294,10 @@ async function recordAndPlay() {
 ### レシピ 6 音声会話（Cascaded / Live）を組み込む
 
 設定を `create(...)` で検証してから、`start()` で会話を始めます。
+
+<p align="center">
+  <img src="../images/talk.svg" alt="人が話しかけると、ｽﾀｯｸﾁｬﾝが声で返事をする">
+</p>
 
 ```ts
 const turn = context.conversation.PushToTalk.create()

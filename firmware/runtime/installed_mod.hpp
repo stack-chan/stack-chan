@@ -49,6 +49,8 @@ struct ModPlatform {
     ModAudioChannels::StartWorker startAudioWorker{};
     bool (*waitInput)(std::optional<uint32_t>, uint32_t&, uint32_t&){};
     void (*inputReady)(bool){};
+    int32_t (*localSpeechCall)(uint32_t, uint8_t*, uint32_t){};
+    ModAudioChannels::RenderSpeech (*selectSpeechRenderer)(){};
 };
 class InstalledMod {
   public:

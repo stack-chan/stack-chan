@@ -1,0 +1,155 @@
+#include "local_tts_stream.h"
+#include <atomic>
+#include <cstring>
+#include <new>
+
+namespace {
+constexpr uint32_t ringSize = SC_LOCAL_TTS_RING_SAMPLES;
+static_assert((ringSize & (ringSize - 1)) == 0);
+constexpr unsigned detached = 1, done = 2;
+constexpr uint64_t backpressureUs = 2000000;
+constexpr uint64_t maxSpeechUs = 30000000;
+std::atomic<bool> leased{false};
+}
+struct sc_local_tts_stream {
+    sc_local_tts_platform platform;
+    sc_local_tts_config config;
+    sc_local_tts_options options;
+    sc_local_tts_model_source source{};
+    int16_t *ring{};
+    char text[SC_LOCAL_TTS_MAX_TEXT_BYTES + 1]{};
+    size_t bytes{};
+    std::atomic<uint32_t> read{0}, written{0};
+    std::atomic<bool> cancelled{false};
+    std::atomic<unsigned> flags{0};
+    sc_local_tts_status result{SC_LOCAL_TTS_OK};
+    uint64_t started{}, consumerStarted{};
+    bool deadline{};
+};
+
+static void release(sc_local_tts_stream *s) {
+    if (s->ring) s->platform.free_pcm(s->ring);
+    delete s;
+    leased.store(false, std::memory_order_release);
+}
+
+static bool enqueue(void *user, const int16_t *pcm, size_t count) {
+    auto *s = static_cast<sc_local_tts_stream *>(user);
+    auto waited = s->platform.now_us();
+    uint32_t w = s->written.load(std::memory_order_relaxed);
+    for (;;) {
+        if (s->cancelled.load(std::memory_order_acquire)) return false;
+        const auto now = s->platform.now_us();
+        if (now - s->started >= maxSpeechUs || now - waited >= backpressureUs) {
+            s->deadline = true;
+            return false;
+        }
+        auto r = s->read.load(std::memory_order_acquire);
+        if (count <= ringSize - (w - r)) break;
+        s->platform.sleep_ms(1);
+    }
+    for (size_t i = 0; i < count; ++i) s->ring[(w + i) & (ringSize - 1)] = pcm[i];
+    s->written.store(w + static_cast<uint32_t>(count), std::memory_order_release);
+    return true;
+}
+
+static bool isCancelled(void *arg) {
+    auto *s = static_cast<sc_local_tts_stream *>(arg);
+    return s->cancelled.load(std::memory_order_acquire);
+}
+
+static void run(void *arg) {
+    auto *s = static_cast<sc_local_tts_stream *>(arg);
+    sc_local_tts *engine = nullptr;
+    s->started = s->platform.now_us();
+    void *modelOwner = nullptr;
+    auto result = isCancelled(s) ? SC_LOCAL_TTS_CANCELLED : SC_LOCAL_TTS_OK;
+    if (result == SC_LOCAL_TTS_OK && s->source.load)
+        result = s->source.load(s->source.preset, isCancelled, s, &s->config, &modelOwner);
+    if (result == SC_LOCAL_TTS_OK)
+        result = isCancelled(s) ? SC_LOCAL_TTS_CANCELLED : sc_local_tts_create(&s->config, &engine);
+    if (result == SC_LOCAL_TTS_OK) {
+        if (s->cancelled.load()) result = SC_LOCAL_TTS_CANCELLED;
+        else result = sc_local_tts_speak(engine, s->text, s->bytes, s->options, enqueue, s, nullptr);
+    }
+    sc_local_tts_destroy(engine);
+    if (modelOwner) s->source.release(modelOwner);
+    if (s->deadline) result = SC_LOCAL_TTS_FAILED;
+    else if (s->cancelled.load()) result = SC_LOCAL_TTS_CANCELLED;
+    s->result = result;
+    if (s->flags.fetch_or(done, std::memory_order_acq_rel) & detached) release(s);
+}
+
+static sc_local_tts_status start(const sc_local_tts_platform *p,
+    const sc_local_tts_config *c, const sc_local_tts_model_source *source, const char *text, size_t bytes,
+    sc_local_tts_options options, sc_local_tts_stream **out) {
+    if (!out) return SC_LOCAL_TTS_INVALID;
+    *out = nullptr;
+    if (!p || !p->spawn || !p->sleep_ms || !p->now_us || !p->alloc_pcm || !p->free_pcm ||
+        (!c && (!source || !source->load || !source->release)) || !text || !bytes || bytes > SC_LOCAL_TTS_MAX_TEXT_BYTES) return SC_LOCAL_TTS_INVALID;
+    bool expected = false;
+    if (!leased.compare_exchange_strong(expected, true)) return SC_LOCAL_TTS_BUSY;
+    auto *s = new (std::nothrow) sc_local_tts_stream{*p, c ? *c : sc_local_tts_config{}, options};
+    if (!s) {
+        leased.store(false);
+        return SC_LOCAL_TTS_MEMORY;
+    }
+    if (source) s->source = *source;
+    std::memcpy(s->text, text, bytes);
+    s->text[bytes] = '\0';
+    s->bytes = bytes;
+    s->consumerStarted = p->now_us();
+    s->ring = static_cast<int16_t *>(p->alloc_pcm(ringSize * sizeof(int16_t)));
+    if (!s->ring || !p->spawn(run, s)) {
+        release(s);
+        return SC_LOCAL_TTS_MEMORY;
+    }
+    *out = s;
+    return SC_LOCAL_TTS_OK;
+}
+
+sc_local_tts_status sc_local_tts_stream_start(const sc_local_tts_platform *p,
+    const sc_local_tts_config *config, const char *text, size_t bytes,
+    sc_local_tts_options options, sc_local_tts_stream **out) {
+    return start(p, config, nullptr, text, bytes, options, out);
+}
+
+sc_local_tts_status sc_local_tts_stream_start_source(const sc_local_tts_platform *p,
+    const sc_local_tts_model_source *source, const char *text, size_t bytes,
+    sc_local_tts_options options, sc_local_tts_stream **out) {
+    return start(p, nullptr, source, text, bytes, options, out);
+}
+
+sc_local_tts_status sc_local_tts_stream_read(sc_local_tts_stream *s, int16_t *dst,
+    size_t capacity, size_t *count, bool *finished) {
+    if (!s || !dst || !capacity || !count || !finished) return SC_LOCAL_TTS_INVALID;
+    *count = 0;
+    *finished = false;
+    if (s->cancelled.load(std::memory_order_acquire)) return SC_LOCAL_TTS_CANCELLED;
+    auto r = s->read.load(std::memory_order_relaxed);
+    const bool finishedProducing = (s->flags.load(std::memory_order_acquire) & done) != 0;
+    if (!finishedProducing && s->platform.now_us() - s->consumerStarted >= maxSpeechUs + 5000000) {
+        sc_local_tts_stream_cancel(s);
+        return SC_LOCAL_TTS_FAILED;
+    }
+    const auto w = s->written.load(std::memory_order_acquire);
+    size_t n = w - r;
+    if (n > capacity) n = capacity;
+    if (!n && finishedProducing) {
+        *finished = true;
+        return s->result;
+    }
+    for (size_t i = 0; i < n; ++i) dst[i] = s->ring[(r + i) & (ringSize - 1)];
+    s->read.store(r + static_cast<uint32_t>(n), std::memory_order_release);
+    *count = n;
+    return SC_LOCAL_TTS_OK;
+}
+
+void sc_local_tts_stream_cancel(sc_local_tts_stream *s) {
+    if (s) s->cancelled.store(true, std::memory_order_release);
+}
+void sc_local_tts_stream_detach(sc_local_tts_stream *s) {
+    if (!s) return;
+    sc_local_tts_stream_cancel(s);
+    if (s->flags.fetch_or(detached, std::memory_order_acq_rel) & done) release(s);
+}

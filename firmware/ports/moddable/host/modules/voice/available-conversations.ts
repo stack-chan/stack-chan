@@ -42,9 +42,15 @@ export function getWakeWordSupport(microphone: Microphone | undefined, speaker: 
 }
 
 /** Prefer the local Sano voice and fall back to the built-in Stackchan voice on supported hosts. */
-export type LocalTTS = Readonly<{ kind: 'sanotts' | 'stackchan-voice'; tts: TTS }>
+export type LocalTTS = Readonly<{ kind: 'sanotts' | 'stackchan-voice' | 'kome-min' | 'kome' | 'mame'; tts: TTS }>
 
-export function getLocalTTS(): LocalTTS | undefined {
+export function getLocalTTS(preset?: 'kome-min' | 'kome' | 'mame'): LocalTTS | undefined {
+  if (preset && Modules.has('stackchan/voice/local-model-tts')) {
+    const { createLocalModelTTS } = Modules.importNow('stackchan/voice/local-model-tts', true) as {
+      createLocalModelTTS(preset: 'kome-min' | 'kome' | 'mame', voice: number): TTS
+    }
+    return { kind: preset, tts: createLocalModelTTS(preset, preset === 'mame' ? 1 : 0) }
+  }
   if (Modules.has('stackchan/voice/sanotts')) {
     const { createSanoTTS } = Modules.importNow('stackchan/voice/sanotts', true) as { createSanoTTS(): TTS }
     return { kind: 'sanotts', tts: createSanoTTS() }

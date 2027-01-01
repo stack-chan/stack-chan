@@ -1,4 +1,11 @@
 #include "mod_platform.hpp"
+#ifdef STACKCHAN_HAS_LOCAL_TTS
+#include "local_speech_host.h"
+#include "local_speech_render.hpp"
+#include "local_tts_esp.h"
+#include "stackchan/preference_abi.h"
+#include <cstring>
+#endif
 #include "sd_mod_manager.hpp"
 #ifdef STACKCHAN_HAS_LIVE_PEER
 #include "stackchan/live_host.hpp"
@@ -30,8 +37,43 @@ int32_t stackchan_preference_call(uint32_t, uint8_t*, uint32_t);
 extern "C" int stackchan_wake_call(unsigned, const uint8_t*, unsigned);
 #endif
 
+#ifdef STACKCHAN_HAS_LOCAL_TTS
+extern "C" sc_local_tts_status sc_local_tts_load_sd_models(unsigned, sc_local_tts_cancel_check, void*, sc_local_tts_config*, void**);
+extern "C" void sc_local_tts_release_sd_models(void*);
+namespace {
+const sc_local_tts_model_source sdModelSource{0, sc_local_tts_load_sd_models, sc_local_tts_release_sd_models};
+stackchan::voice::Status renderFallback(stackchan::voice::Speaker speaker, std::string_view text,
+                                        const std::function<bool()>& aborted) {
+    ESP_LOGW("local_tts", "SD model pack unavailable; using existing speech renderer");
+    return stackchan::speech::render(speaker, text, aborted);
+}
+template <sc_local_tts_preset Preset>
+stackchan::voice::Status renderModel(stackchan::voice::Speaker speaker, std::string_view text,
+                                     const std::function<bool()>& aborted) {
+    return stackchan::speech::renderLocalSpeech(sc_local_tts_esp_platform, Preset, speaker, text, aborted, renderFallback);
+}
+ModAudioChannels::RenderSpeech selectSpeechRenderer() {
+    struct { sc_preference header{}; char value[32]{}; } request;
+    std::memcpy(request.header.domain, "tts", 4);
+    std::memcpy(request.header.key, "type", 5);
+    if (stackchan_preference_call(SC_PREF_GET, reinterpret_cast<uint8_t*>(&request), sizeof(request)) != SC_OK)
+        return nullptr;
+    if (request.header.kind == SC_PREF_MISSING) return renderModel<SC_KOME_MIN>;
+    if (request.header.kind != SC_PREF_TEXT || request.header.length >= sizeof(request.value)) return nullptr;
+    const std::string_view value(request.value, request.header.length);
+    if (value == "kome-min") return renderModel<SC_KOME_MIN>;
+    if (value == "kome") return renderModel<SC_KOME_STANDARD>;
+    if (value == "mame") return renderModel<SC_MAME>;
+    return nullptr;
+}
+}
+#endif
+
 ModPlatform espIdfModPlatform() {
-    return {
+#ifdef STACKCHAN_HAS_LOCAL_TTS
+    sc_local_tts_register_external_models(&sdModelSource);
+#endif
+    ModPlatform platform{
         [](const char* line, size_t length) {
             if (usb_serial_jtag_is_driver_installed() && usb_serial_jtag_is_connected() &&
                 usb_serial_jtag_write_bytes(line, length, pdMS_TO_TICKS(100)) == int(length))
@@ -128,4 +170,9 @@ ModPlatform espIdfModPlatform() {
             return false;
         },
     };
+#ifdef STACKCHAN_HAS_LOCAL_TTS
+    platform.localSpeechCall = sc_local_speech_host_call;
+    platform.selectSpeechRenderer = selectSpeechRenderer;
+#endif
+    return platform;
 }

@@ -3,7 +3,10 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
+import { prepareBundleManifest } from './firmware-bundle.mjs'
 import {
+  assertLocalTtsTrialSdkconfig,
+  assertLocalTtsTrialModelLink,
   firmwareDescriptorVersion,
   prepareCoreS3VersionSdkconfig,
   prepareVersionSdkconfig,
@@ -165,4 +168,59 @@ test('base SDK settings are not replayed after feature manifests', () => {
   } finally {
     rmSync(fixture, { recursive: true, force: true })
   }
+})
+
+test('local TTS trial appends sdkconfig manifest after the source manifest', (t) => {
+  const fixture = mkdtempSync(path.join(tmpdir(), 'stackchan-local-overlay-'))
+  t.after(() => rmSync(fixture, { recursive: true, force: true }))
+  const manifest = path.join(fixture, 'manifest_local_tts_trial.json')
+  writeFileSync(manifest, JSON.stringify({ build: { SDKCONFIGPATH: 'board-defaults' } }))
+  const sdkconfigDirectory = path.join(fixture, 'generated/sdkconfig')
+  const wrapper = prepareBundleManifest({ name: 'local-tts-trial', manifestPath: manifest }, sdkconfigDirectory, fixture)
+  const includes = JSON.parse(readFileSync(wrapper, 'utf8')).include
+  assert.equal(path.dirname(wrapper), path.dirname(manifest))
+  assert.equal(includes[0], manifest)
+  assert.equal(JSON.parse(readFileSync(includes[1], 'utf8')).build.SDKCONFIGPATH, sdkconfigDirectory)
+  assert.equal(JSON.parse(readFileSync(manifest, 'utf8')).build.SDKCONFIGPATH, 'board-defaults')
+})
+
+test('local TTS trial actual sdkconfig gate rejects board-default drift and missing flags', (t) => {
+  const fixture = mkdtempSync(path.join(tmpdir(), 'stackchan-local-config-'))
+  t.after(() => rmSync(fixture, { recursive: true, force: true }))
+  const expected = path.join(fixture, 'sdkconfig.defaults')
+  const actual = path.join(fixture, 'sdkconfig')
+  const config = [
+    'CONFIG_APP_PROJECT_VER_FROM_CONFIG=y', 'CONFIG_APP_PROJECT_VER="10.5.0+stackchan.9"',
+    'CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y', 'CONFIG_ESPTOOLPY_FLASHMODE_QIO=y',
+    'CONFIG_SPIRAM_MODE_QUAD=y', 'CONFIG_SPIRAM_SPEED_80M=y', 'CONFIG_CAMERA_DMA_BUFFER_SIZE_MAX=16384',
+    'CONFIG_AUDIO_ENCODER_OPUS_SUPPORT=y', 'CONFIG_AUDIO_DECODER_OPUS_SUPPORT=y',
+    'CONFIG_AUDIO_DECODER_MP3_SUPPORT=y', 'CONFIG_AUDIO_DECODER_AAC_SUPPORT=n',
+  ].join('\n') + '\n'
+  writeFileSync(expected, config)
+  writeFileSync(actual, config.replace('CONFIG_AUDIO_DECODER_AAC_SUPPORT=n', '# CONFIG_AUDIO_DECODER_AAC_SUPPORT is not set'))
+  assert.doesNotThrow(() => assertLocalTtsTrialSdkconfig(expected, actual))
+  for (const [key, before, after] of [
+    ['CONFIG_APP_PROJECT_VER', '"10.5.0+stackchan.9"', '"1"'],
+    ['CONFIG_ESPTOOLPY_FLASHMODE_QIO', 'y', 'n'], ['CONFIG_SPIRAM_SPEED_80M', 'y', 'n'],
+    ['CONFIG_CAMERA_DMA_BUFFER_SIZE_MAX', '16384', '32768'], ['CONFIG_AUDIO_ENCODER_OPUS_SUPPORT', 'y', 'n'],
+    ['CONFIG_AUDIO_DECODER_AAC_SUPPORT', 'n', 'y'],
+  ]) {
+    writeFileSync(actual, config.replace(`${key}=${before}`, `${key}=${after}`))
+    assert.throws(() => assertLocalTtsTrialSdkconfig(expected, actual), new RegExp(key))
+  }
+  writeFileSync(actual, config.replace('CONFIG_AUDIO_DECODER_OPUS_SUPPORT=y\n', ''))
+  assert.throws(() => assertLocalTtsTrialSdkconfig(expected, actual), /CONFIG_AUDIO_DECODER_OPUS_SUPPORT/)
+})
+
+test('local TTS trial model gate requires real linked addresses for all providers', (t) => {
+  const fixture = mkdtempSync(path.join(tmpdir(), 'stackchan-local-model-link-'))
+  t.after(() => rmSync(fixture, { recursive: true, force: true }))
+  const map = path.join(fixture, 'xs_esp32.map')
+  const symbols = ['kome_tts_model_voice_min', 'kome_tts_model_voice', 'kome_tts_model_yomi',
+    'mame_tts_model_voice', 'mame_tts_model_english', 'sc_local_tts_start_preset', 'xs_local_tts_start']
+  const valid = symbols.map((symbol) => `  0x42001004  ${symbol}`).join('\n') + '\n'
+  writeFileSync(map, valid)
+  assert.doesNotThrow(() => assertLocalTtsTrialModelLink(map))
+  writeFileSync(map, valid.replace(/  0x42001004  mame_tts_model_voice/, 'mame_tts_model_voice    libmame.a'))
+  assert.throws(() => assertLocalTtsTrialModelLink(map), /mame_tts_model_voice/)
 })

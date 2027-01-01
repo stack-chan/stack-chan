@@ -69,6 +69,7 @@
     "build:lin": "node scripts/run-mcconfig.mjs -m -p lin -t build \"$PWD/host/app/manifest_local.json\"",
     "smoke:lin": "bash scripts/smoke-lin.sh",
     "smoke:mini-app:lin": "bash scripts/smoke-mini-app-lin.sh",
+    "build:local-tts-trial": "node scripts/run-mcconfig.mjs -m -p esp32:./host/platforms/m5stackchan_cores3 -t build host/app/manifest_local_tts_trial.json",
     "build:wasm": "bash scripts/build-wasm.sh",
     "build:editor-tools": "bash scripts/build-editor-tools.sh",
     "bundle": "node scripts/bundle.mjs",

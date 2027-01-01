@@ -195,3 +195,43 @@ function assertDescriptorVersion(version, label = 'Moddable SDK version') {
     throw new Error(`Invalid ${label} for esp_app_desc: ${version || 'missing'}`)
   }
 }
+
+export function assertLocalTtsTrialSdkconfig(expectedPath, actualPath) {
+  const parse = (text) => {
+    const values = new Map()
+    for (const line of text.split(/\r?\n/)) {
+      const setting = /^(CONFIG_[A-Z0-9_]+)=(.*)$/.exec(line)
+      const disabled = /^# (CONFIG_[A-Z0-9_]+) is not set$/.exec(line)
+      if (setting) values.set(setting[1], setting[2])
+      else if (disabled) values.set(disabled[1], 'n')
+    }
+    return values
+  }
+  const expected = parse(readFileSync(expectedPath, 'utf8'))
+  const actual = parse(readFileSync(actualPath, 'utf8'))
+  const required = [
+    'CONFIG_APP_PROJECT_VER_FROM_CONFIG', 'CONFIG_APP_PROJECT_VER',
+    'CONFIG_ESPTOOLPY_FLASHSIZE_16MB', 'CONFIG_ESPTOOLPY_FLASHMODE_QIO',
+    'CONFIG_SPIRAM_MODE_QUAD', 'CONFIG_SPIRAM_SPEED_80M', 'CONFIG_CAMERA_DMA_BUFFER_SIZE_MAX',
+    'CONFIG_AUDIO_ENCODER_OPUS_SUPPORT', 'CONFIG_AUDIO_DECODER_OPUS_SUPPORT',
+    'CONFIG_AUDIO_DECODER_MP3_SUPPORT',
+  ]
+  const keys = new Set([...required, ...[...expected.keys()].filter((key) => /^CONFIG_AUDIO_.*_SUPPORT$/.test(key))])
+  const mismatches = []
+  for (const key of keys) {
+    if (!expected.has(key) || actual.get(key) !== expected.get(key)) {
+      mismatches.push(`${key}: expected ${expected.get(key) ?? 'missing'}, actual ${actual.get(key) ?? 'missing'}`)
+    }
+  }
+  if (mismatches.length) throw new Error(`Local TTS trial sdkconfig mismatch: ${mismatches.join('; ')}`)
+}
+
+export function assertLocalTtsTrialModelLink(mapPath) {
+  const map = readFileSync(mapPath, 'utf8')
+  for (const symbol of ['kome_tts_model_voice_min', 'kome_tts_model_voice', 'kome_tts_model_yomi',
+    'mame_tts_model_voice', 'mame_tts_model_english', 'sc_local_tts_start_preset', 'xs_local_tts_start']) {
+    if (!new RegExp(`^\\s+0x[1-9a-f][0-9a-f]*\\s+${symbol}$`, 'mi').test(map)) {
+      throw new Error(`Local TTS trial model symbol not linked: ${symbol}`)
+    }
+  }
+}

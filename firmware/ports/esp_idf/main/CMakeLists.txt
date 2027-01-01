@@ -22,3 +22,9 @@ target_sources(${COMPONENT_LIB} PRIVATE "../../../runtime/gaze_tracking.cpp" "..
 target_sources(${COMPONENT_LIB} PRIVATE avatar3d.cpp cores3_lcd.cpp)
 
 set_property(SOURCE cores3_lcd.cpp avatar3d.cpp stackchan_mod.cpp APPEND PROPERTY COMPILE_OPTIONS -O3)
+
+idf_component_optional_requires(PRIVATE stackchan_local_tts)
+if(DEFINED STACKCHAN_ENABLE_LOCAL_TTS AND STACKCHAN_ENABLE_LOCAL_TTS)
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE STACKCHAN_HAS_LOCAL_TTS)
+    target_sources(${COMPONENT_LIB} PRIVATE "../target/local_tts_sd_models.cpp")
+endif()

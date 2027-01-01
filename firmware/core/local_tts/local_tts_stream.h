@@ -1,0 +1,44 @@
+#pragma once
+#include "local_tts.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define SC_LOCAL_TTS_RING_SAMPLES 8192
+typedef struct sc_local_tts_stream sc_local_tts_stream;
+typedef struct {
+    bool (*spawn)(void (*run)(void *), void *arg);
+    void (*sleep_ms)(uint32_t);
+    uint64_t (*now_us)(void);
+    void *(*alloc_pcm)(size_t);
+    void (*free_pcm)(void *);
+} sc_local_tts_platform;
+
+typedef bool (*sc_local_tts_cancel_check)(void *user);
+typedef struct {
+    unsigned preset;
+    sc_local_tts_status (*load)(unsigned preset, sc_local_tts_cancel_check, void *cancel_user,
+                                sc_local_tts_config *config, void **model_owner);
+    void (*release)(void *model_owner);
+} sc_local_tts_model_source;
+
+/* モデルとplatformはworker終了まで有効。所有者操作は同一タスクから呼ぶ */
+sc_local_tts_status sc_local_tts_stream_start(const sc_local_tts_platform *platform,
+    const sc_local_tts_config *config, const char *text, size_t bytes,
+    sc_local_tts_options options, sc_local_tts_stream **out);
+
+/* loadはworker上で一度実行し、ownerはengine destroy後に解放する。 */
+sc_local_tts_status sc_local_tts_stream_start_source(const sc_local_tts_platform *platform,
+    const sc_local_tts_model_source *source, const char *text, size_t bytes,
+    sc_local_tts_options options, sc_local_tts_stream **out);
+
+/* count=0, finished=false はまだPCMがない。finished=true はdrain済み */
+sc_local_tts_status sc_local_tts_stream_read(sc_local_tts_stream *s, int16_t *dst,
+    size_t capacity, size_t *count, bool *finished);
+void sc_local_tts_stream_cancel(sc_local_tts_stream *s);
+/* detach後はstreamを再参照しない。workerが終了するまで排他を保持する */
+void sc_local_tts_stream_detach(sc_local_tts_stream *s);
+#ifdef __cplusplus
+}
+#endif

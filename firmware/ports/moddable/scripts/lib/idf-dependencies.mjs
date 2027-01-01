@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import {
   existsSync,
   lstatSync,
@@ -28,7 +29,7 @@ const dependenciesByPlatform = {
 
 /**
  * Seeds a generated ESP32 IDF manifest before Moddable adds dependencies.
- * @param {{outputDirectory: string, platformName: string, applicationName: string, mode: string, museSdkDirectory?: string}} options - Build output configuration.
+ * @param {{outputDirectory: string, platformName: string, applicationName: string, mode: string, museSdkDirectory?: string, localTtsRoots?: {kome: string, mame: string}}} options - Build output configuration.
  * @returns {string} Path to the prepared IDF component manifest.
  */
 export function prepareCoreS3IdfDependencies({
@@ -39,6 +40,7 @@ export function prepareCoreS3IdfDependencies({
   realtime = false,
   solutionDirectory,
   museSdkDirectory,
+  localTtsRoots,
 }) {
   if (!outputDirectory) throw new Error('Build output directory is required')
   const baseDependencies = dependenciesByPlatform[platformName]
@@ -119,6 +121,34 @@ export function prepareCoreS3IdfDependencies({
     }
   }
 
+  if (localTtsRoots) {
+    if (platformName !== 'm5stackchan_cores3') throw new Error('Local TTS trial requires M5StackChan CoreS3')
+    const components = path.join(mainDirectory, '..', 'components')
+    mkdirSync(components, { recursive: true })
+    for (const [name, source, revision] of [
+      ['kome-tts-esp32', localTtsRoots.kome, 'd08fa19898bac3d92df76974d68d7bb43ef6975a'],
+      ['mame-tts-esp32', localTtsRoots.mame, '0c93908db4c469c40ec31a9aa20f7d1a90e52ec8'],
+    ]) {
+      if (!source || !existsSync(path.join(source, 'CMakeLists.txt')))
+        throw new Error('Set STACKCHAN_KOME_ROOT and STACKCHAN_MAME_ROOT to pinned upstream checkouts')
+      const root = realpathSync(source)
+      const git = (...args) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8' }).trim()
+      if (git('rev-parse', 'HEAD') !== revision || git('status', '--porcelain'))
+        throw new Error('Expected a clean pinned local TTS checkout: ' + name)
+      linkComponent(root, path.join(components, name))
+    }
+    const source = fileURLToPath(new URL('../../../../core/local_tts/stackchan_local_tts', import.meta.url))
+    linkComponent(source, path.join(components, 'stackchan_local_tts'))
+    const tmpDirectory = path.resolve(mainDirectory, '../..')
+    const header = path.join(tmpDirectory, 'stackchan_local_tts_trial.h')
+    const base = path.dirname(source).replaceAll('\\', '/')
+    const include = '#include "' + base + '/local_tts_esp.h"\n#include "' + base + '/local_tts_models.h"\n'
+    if (needsUpdate(header, include)) {
+      const object = path.join(tmpDirectory, 'local-tts-native.c.o')
+      if (existsSync(object)) unlinkSync(object)
+      writeFileSync(header, include)
+    }
+  }
   if (realtime) {
     if (!['m5stack_cores3', 'm5stackchan_cores3'].includes(platformName) || !solutionDirectory)
       throw new Error('RealtimeConversation requires CoreS3 and ESP_WEBRTC_SOLUTION')

@@ -48,7 +48,9 @@ def real_models(work, roots):
             "-I", str(FIRMWARE / "abi/include"), "-I", str(FIRMWARE / "core/include"),
             "local_tts.cpp", "local_tts_stream.cpp", "local_tts_models.cpp", "tests/local_tts_integration_test.cpp",
             str(PORT / "target/local_speech_host.cpp"), str(PORT / "target/local_tts_sd_models.cpp"),
-            str(PORT / "target/stackchan_sd_card.cpp"), *libraries, "-lcrypto", "-lm", "-o", str(integration))
+            str(PORT / "target/stackchan_sd_card.cpp"),
+            *([str(FIRMWARE / "core/conversation/turn.cpp")] if sdk else []),
+            *libraries, "-lcrypto", "-lm", "-o", str(integration))
         run(str(integration), cwd=work)
 
 

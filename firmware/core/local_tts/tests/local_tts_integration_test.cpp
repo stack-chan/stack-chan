@@ -352,13 +352,14 @@ int main(){
 #ifdef TEST_SDK
     sc_local_tts_register_external_models(&source);
     checkLocalSpeech();checkProvider();
+    std::puts("Real model MOD ABI and cascaded provider passed");
 #else
     checkSdPack(); // private pack is restored before synthesis cases
     checkModels();
     sc_local_tts_register_external_models(&source);
     checkStream(SC_KOME_MIN);checkStream(SC_MAME);
     checkRenderer();
+    std::puts("Real model, SD integrity, worker and standard renderer passed");
 #endif
     assert(!worker.joinable()&&memory.empty());
-    std::puts("Real model, SD integrity, worker, MOD ABI, cascaded provider and standard renderer passed");
 }

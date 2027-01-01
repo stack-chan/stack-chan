@@ -36,8 +36,19 @@ guest_flags=[clang,"--target=wasm32","-mcpu=mvp","-std=c++20","-Oz","-nostdlib",
 run([*guest_flags,str(g),"-o",str(out/"retained.wasm")],timeout=10)
 sys.dont_write_bytecode=True
 sys.path.insert(0,str(src/"ports/esp_idf/tools"))
-from mod import package
+from mod import package,unpack
+import hashlib
+archive=out/"standard-face.scmod"
+run(["python3",str(src/"ports/esp_idf/tools/mod.py"),"build",str(src/"packages/standard_face/mod.cpp"),
+     "--compiler",clang,"-o",str(archive)],timeout=15)
+wasm,generation=unpack(archive.read_bytes())
+assert generation==0
+(out/"face-slot.scmod").write_bytes(package(wasm,1))
+print("standard-face SHA256",hashlib.sha256(archive.read_bytes()).hexdigest(),"wasm",hashlib.sha256(wasm).hexdigest(),flush=True)
 from child_wasm import normalize
+if os.environ.get("SC_FACE_ONLY"):
+    # Guest-only iteration against a previously built native oracle.
+    sys.exit(0)
 child_flags=[flag.replace("max-memory=524288","max-memory=131072") for flag in guest_flags]
 for i in range(17):
     source=g.with_name("child.cpp") if i<16 else src/"packages/examples/meaningless_tv/mixed_program.cpp"
@@ -52,7 +63,7 @@ items={
  "stackchan_widgets.cpp.o":compile_obj("ports/esp_idf/main/stackchan_widgets.cpp","widgets.o"),
  "fixture.cpp.o":compile_obj("packages/examples/retained_scene/fixture.cpp","fixture.o"),
 }
-extra=[compile_obj("runtime/mod_slots.cpp","slots.o"),compile_obj("core/mod/package.cpp","package.o")]
+extra=[compile_obj("ports/esp_idf/main/avatar3d.cpp","avatar.o"),compile_obj("runtime/mod_slots.cpp","slots.o"),compile_obj("core/mod/package.cpp","package.o")]
 command=shlex.split((cached/"CMakeFiles/tv_fixture.dir/link.txt").read_text())
 args=[]
 for item in command[1:]:

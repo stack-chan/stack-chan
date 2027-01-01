@@ -53,11 +53,9 @@ standard face path by default.
 
 The rigid profile below does not include textures, weighted skinning,
 clip playback or imported model assets. The face-role fixture is original
-test geometry with 162 triangles, not the existing standard 3DFace. The next
-stage publishes a readonly complete face semantic snapshot and ports its
-geometry/behaviors to a normally packaged Wasm provider; the existing
-native 3DFace tests (including every expression and prop/effect) remain its
-oracle. Pixel parity, actual device performance, signed distribution and
+test geometry with 162 triangles, not the existing standard 3DFace. The separate standard_face package uses a read-only display sample.
+The existing native 3DFace tests remain its oracle for expressions, hands,
+props and effects. Pixel parity, actual device performance, signed distribution and
 factory-vs-installed artifact equality are release gates, not implied by
 this slice. Do not enable this test face as default or claim parity.
 
@@ -206,3 +204,28 @@ oracle. On 2027-01-01 it passed 28 front-face comparisons, touch transforms,
 drawer and band redraws, voice-driven mouth input, props, effects and hand
 poses. These results apply only to the existing native renderer. The JS
 Moddable tests and standard Wasm provider parity remain separate gates.
+
+## Ordinary face provider
+
+From firmware, build the independent package with
+`python3 ports/esp_idf/tools/mod.py build packages/standard_face/mod.cpp -o standard-face.scmod`.
+It has no external assets. It is opt-in. It does not replace default_behavior.
+
+Any ordinary provider holding the current face lease can call
+`scene.readFaceFrame(sample)` (649). The display publishes the already
+resolved eyelids, mouth, gaze, breath offset in pixels, emotion and palette.
+The sample also carries the display clock, scene revision, touch contacts,
+tracked hands, reaction, effect and sampled visual key. Only use visual
+fields when animated is set. Repeated reads do not advance a timeline.
+SC_BUSY means wait for a visible face tick. A previous lease, a TV child
+or a foreground role cannot read this sample. Do not apply blink or lip
+sync a second time. No raw audio, camera buffers or device handles cross
+this boundary.
+
+The PC test builds the ordinary distribution archive, verifies its CRC,
+wraps the same Wasm in a generation-1 slot and runs loadSlots in both slots.
+The native renderer is used only to produce independent expected pixels.
+A/B slot equality is distinct from validating factory packaging or device
+installation. The 28 upright neutral/happy samples exercise eyelid and
+mouth opening at fixed times. Foreground suspension requires a fresh
+display sample on return.

@@ -2,6 +2,7 @@
 #include "stackchan/animation_timelines.hpp"
 #include "stackchan/drawer_items.hpp"
 #include "stackchan/expression.hpp"
+#include "stackchan/face_frame_abi.h"
 #include "stackchan/localization.hpp"
 #include "stackchan/mini_canvas.hpp"
 #include "stackchan/mod_abi.h"
@@ -86,6 +87,7 @@ class DrawerModel {
     std::mutex sceneWriter_;
     std::chrono::steady_clock::time_point nextScene_{};
     DrawerSnapshot state_;
+    sc_face_frame faceInput_{};
     std::unique_ptr<WidgetTree> widgets_;
     std::unique_ptr<thumbnail::Image> thumbnail_;
     struct Password {
@@ -134,6 +136,8 @@ class DrawerModel {
     bool removeFaceButton(uint32_t token);
     bool ownsFaceButton(uint32_t token) const;
     void finishFaceRecovery();
+    void publishFaceFrame(const sc_face_frame&);
+    int32_t readFaceFrame(sc_face_frame&) const;
     bool setScrollChildTop(const sc_widget_child_top& change);
     bool copyWidgets(uint32_t session, uint32_t revision, WidgetTree& out, uint16_t* changed = nullptr) const;
     bool setThumbnail(uint32_t session, uint16_t id, const thumbnail::Image&);

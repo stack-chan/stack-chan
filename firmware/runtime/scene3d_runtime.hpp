@@ -36,6 +36,13 @@ public:
             return SC_UNAVAILABLE;
         sync(drawer);
         switch(op){
+        case SC_FACE_FRAME_READ: {
+            sc_face_frame input{};
+            if (!read(data,size,input) || !owns(drawer,face_,input.token)) return SC_INVALID;
+            const auto status = drawer.readFaceFrame(input);
+            if (status == SC_OK) std::memcpy(data,&input,sizeof(input));
+            return status;
+        }
         case SC_SCENE3D_CAPS:{
             sc_scene3d_caps cap{};
             if(!read(data,size,cap))return SC_INVALID;

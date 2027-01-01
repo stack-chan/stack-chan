@@ -41,6 +41,7 @@ with open("/home/sskw/.local/share/stackchan-build/local-esp32-build.lock","a") 
  proc=subprocess.run([str(out/"out/fixture"),str(out/"out/retained.scmod")],cwd=out/"out",text=True,capture_output=True,timeout=10)
  (out/"run.log").write_text(proc.stdout+proc.stderr);print(proc.stdout+proc.stderr,flush=True)
  if proc.returncode:raise SystemExit(proc.returncode)
+ if os.environ.get("SC_FACE_ONLY"):raise SystemExit(0)
  if "SC_V1_REFERENCE" in os.environ:
   import hashlib,json,tempfile
   reference=Path(os.environ["SC_V1_REFERENCE"])/"final-candidate"

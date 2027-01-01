@@ -1,5 +1,6 @@
 #pragma once
 #include "main_screen.hpp"
+#include "stackchan/face_frame_abi.h"
 #include "stackchan/scene3d_v2_abi.h"
 
 namespace stackchan {
@@ -36,9 +37,16 @@ struct RetainedScene {
         if(mesh.role!=role || mesh.token!=token)return Status::err(SC_INVALID);
         return detail::write(SC_SCENE3D_MESH_CLOSE,mesh);
     }
+    Status readFaceFrame(sc_face_frame& input) const {
+        if (role != SC_SCENE3D_FACE) return Status::err(SC_INVALID);
+        input.token = token;
+        return detail::call(SC_FACE_FRAME_READ,&input,sizeof(input));
+    }
     Status presentPose(const sc_scene3d_pose& pose) const {
         if (pose.frame.mesh.role != role || pose.frame.mesh.token != token) return Status::err(SC_INVALID);
-        return detail::write(SC_MAIN_SCENE3D_POSE,pose);
+        sc_scene3d_pose packet;
+        detail::copy(&packet,&pose,sizeof(packet));
+        return detail::call(SC_MAIN_SCENE3D_POSE,&packet,sizeof(packet));
     }
     Status present(sc_scene3d_v2_frame frame)const {
         if(frame.mesh.role!=role || frame.mesh.token!=token)return Status::err(SC_INVALID);

@@ -7,6 +7,7 @@
 #include "../target/stackchan_units.hpp"
 #include "../target/stackchan_usb_dock.hpp"
 #include "avatar3d.hpp"
+#include "face_snapshot.hpp"
 #include "band_update.hpp"
 #include "cores3_lcd.hpp"
 #include "stackchan/balloon_model.hpp"
@@ -588,15 +589,17 @@ void renderTask(void* data) {
 #endif
         const int reaction = avatar3d::reactionScene(frame.hand.key(), frame.prop.key());
         const int effect = frame.effectBounds ? -1 : avatar3d::effectScene(frame.effect.key());
-        const bool useAvatar =
-            simpleFace && avatar.prepare({avatarScene, avatarRevision, uint32_t(ms), frame.emotion,
-                                          frame.leftEye * eyelid, frame.rightEye * eyelid, mouth,
-                                          dockMouth >= 0 || playback.active || !frame.faceMotionEnabled,
-                                          motion, avatarPalette, turn, reaction, frame.trackedHands, effect,
-                                          uint32_t(frame.effect.startMs), frame.visual.get(),
-                                          frame.visual ? VisualTrack::now() : 0},
-                                         {faceTouch && down && !menu.opened ? std::max(1, contacts) : 0, x, y,
-                                          points[1].x, points[1].y});
+        const avatar3d::Input faceInput{
+            avatarScene, avatarRevision, uint32_t(ms), frame.emotion,
+            frame.leftEye * eyelid, frame.rightEye * eyelid, mouth,
+            dockMouth >= 0 || playback.active || !frame.faceMotionEnabled,
+            motion, avatarPalette, turn, reaction, frame.trackedHands, effect,
+            uint32_t(frame.effect.startMs), frame.visual.get(), frame.visual ? VisualTrack::now() : 0};
+        const avatar3d::Touch touchInput{
+            faceTouch && down && !menu.opened ? std::max(1, contacts) : 0, x, y, points[1].x, points[1].y};
+        if (retainedFace && menu.faceSceneToken)
+            drawer.publishFaceFrame(faceSnapshot(menu.faceSceneToken,faceInput,touchInput));
+        const bool useAvatar = simpleFace && avatar.prepare(faceInput,touchInput);
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
         static int previousReaction = -1;
         if (reaction != previousReaction) {

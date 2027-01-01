@@ -1,5 +1,7 @@
 #include "scene3d_runtime.hpp"
 #include "child_module.hpp"
+#include "face_snapshot.hpp"
+#include "avatar3d/gestures.hpp"
 #include "mod_slots.hpp"
 #include "stackchan/drawer_model.hpp"
 #include <array>
@@ -20,10 +22,12 @@ struct Fixture {
     scene3d::RetainedRuntime retained;
     mod_loader::Module mod;
     unsigned frames{};
+    uint32_t lastOp{};
     bool closing{};
     unsigned faceCalls{};
     static int32_t dispatch(void* state,uint32_t op,uint8_t* data,uint32_t size) {
         auto& f=*static_cast<Fixture*>(state);
+        f.lastOp=op;
         if (op==SC_EMOTION || op==SC_FACE_GAZE || op==SC_EYE || op==SC_MOUTH || op==SC_COLOR) {
             auto matches = [&](const auto& value) {
                 return size==sizeof(value) && std::memcmp(data,&value,size)==0;
@@ -38,9 +42,10 @@ struct Fixture {
             ++f.faceCalls;
             return SC_OK;
         }
-        if(op>=SC_SCENE3D_CAPS && op<=SC_MAIN_SCENE3D_POSE){
+        if (op==SC_SCHEDULE && size==sizeof(uint32_t)) return SC_OK;
+        if(op>=SC_SCENE3D_CAPS && op<=SC_FACE_FRAME_READ){
             auto rc=f.retained.call(f.drawer,op,data,size,f.closing);
-            if(rc==SC_OK && op==SC_MAIN_SCENE3D_V2)++f.frames;
+            if(rc==SC_OK && (op==SC_MAIN_SCENE3D_V2 || op==SC_MAIN_SCENE3D_POSE))++f.frames;
             return rc;
         }
         if ((op==SC_MAIN_SCENE3D || op==SC_MAIN_CANVAS) && size>4) {
@@ -67,7 +72,7 @@ struct Fixture {
     }
     void event(uint32_t event){
         std::this_thread::sleep_for(std::chrono::milliseconds(50));
-        if(!mod.event(event)){std::cerr<<"wasm event failed "<<event<<": "<<mod.error()<<"\n";std::abort();}
+        if(!mod.event(event)){std::cerr<<"wasm event failed "<<event<<": "<<mod.error()<<" last op="<<lastOp<<" frames="<<frames<<" gas="<<mod.consumedGas()<<"\n";std::abort();}
     }
 };
 bool readSlot(const void* handle,size_t offset,uint8_t* data,size_t length){
@@ -296,7 +301,77 @@ void children() {
     assert(invoke(SC_CHILD_CLOSE)==SC_OK);
     std::cout<<"Foreground lease, 14 atomic refusals and V1 mixed child passed\n";
 }
+void standardFace() {
+    std::ifstream file("face-slot.scmod",std::ios::binary);
+    Bytes bytes{std::istreambuf_iterator<char>(file),{}};
+    Fixture a,b;
+    for (auto* f : {&a,&b}) {
+        mod_loader::SlotReader slots[2]{};
+        slots[f==&b]={&bytes,bytes.size(),readSlot};
+        assert(mod_loader::loadSlots(f->mod,Fixture::dispatch,f,nullptr,nullptr,slots,crc)==mod_loader::Installed::loaded);
+        f->event(SC_CONTEXT_CREATED);
+        sc_face_frame empty{};
+        empty.token=f->drawer.snapshot().faceSceneToken;
+        assert(f->call(SC_FACE_FRAME_READ,empty)==SC_BUSY);
+        f->event(SC_TIMER);
+        assert(!f->frames);
+    }
+    avatar3d::Renderer native;
+    avatar3d::Input input{ui::None,1,0,Emotion::neutral,1,1,0,false,{},{}};
+    unsigned differences=0;
+    uint64_t gas=0;
+    for (auto emotion : {Emotion::neutral,Emotion::happy}) {
+        for (int i=-1; i<=12; ++i) {
+            input.now+=50;
+            input.emotion=emotion;
+            input.left=i<0 ? 1.f : i/12.f;
+            input.right=i<0 ? 1.f : 1-input.left;
+            input.mouth=i<0 ? 0 : input.left;
+            assert(native.prepare(input,{}));
+            Pixels expected{};
+            native.draw({expected.data(),320,240,320});
+            for (auto* f : {&a,&b}) {
+                auto token=f->drawer.snapshot().faceSceneToken;
+                f->drawer.publishFaceFrame(faceSnapshot(token,input,{}));
+                auto previous=f->frames;
+                f->event(SC_TIMER);
+                assert(f->frames==previous+1);
+                gas=std::max(gas,f->mod.consumedGas());
+            }
+            auto actual=draw(a.drawer.snapshot().faceSceneCanvas);
+            assert(actual==draw(b.drawer.snapshot().faceSceneCanvas));
+            unsigned diff=0;
+            for (size_t j=0; j<expected.size(); ++j) diff+=expected[j]!=actual[j];
+            if (diff) std::cerr<<"emotion "<<int(emotion)<<" step "<<i<<" mismatch "<<diff<<"\n";
+            differences+=diff;
+        }
+    }
+    for (auto* f : {&a,&b}) {
+        sc_mini_app_view view{};
+        assert(f->drawer.setMain(view));
+        f->event(SC_TIMER);
+        f->drawer.closeMain(view.handle);
+        f->event(SC_TIMER);
+        assert(f->frames==28);
+        sc_face_frame paused{};
+        paused.token=f->drawer.snapshot().faceSceneToken;
+        assert(f->call(SC_FACE_FRAME_READ,paused)==SC_BUSY);
+        auto token=f->drawer.snapshot().faceSceneToken;
+        f->drawer.publishFaceFrame(faceSnapshot(token,input,{}));
+        f->event(SC_TIMER);
+        assert(f->frames==29);
+        f->closing=true;
+        f->event(SC_CLOSE);
+        assert(!f->drawer.snapshot().faceSceneToken);
+        sc_face_frame stale{};
+        stale.token=token;
+        assert(f->drawer.readFaceFrame(stale)==SC_INVALID);
+    }
+    std::cerr<<"28 standard Wasm A/B frames, native mismatched pixels "<<differences<<" peak gas "<<gas<<"\n";
+    assert(!differences);
+}
 int main(int argc,char**argv){
+    standardFace();
     children();
     assert(argc==2);
     std::ifstream file(argv[1],std::ios::binary);Bytes archive{std::istreambuf_iterator<char>(file),{}};

@@ -477,6 +477,7 @@ void DrawerModel::reveal() {
 void DrawerModel::returnToFace() {
     timelines.invalidateScreen(state_.mainSession);
     state_.mainSession = 0;
+    faceInput_ = {};
     state_.retainedMain = false;
     state_.retainedMainToken=state_.retainedMainSession=0;
     state_.fullScreen = false;
@@ -1086,6 +1087,18 @@ bool DrawerModel::removeFaceButton(uint32_t token) {
     state_.faceButton = {};
     state_.faceButtonPressed = false;
     return true;
+}
+void DrawerModel::publishFaceFrame(const sc_face_frame& input) {
+    std::lock_guard guard(lock_);
+    if (input.token && input.token == state_.faceSceneToken && state_.screen == ScreenKind::face)
+        faceInput_ = input;
+}
+int32_t DrawerModel::readFaceFrame(sc_face_frame& input) const {
+    std::lock_guard guard(lock_);
+    if (!input.token || input.token != state_.faceSceneToken) return SC_INVALID;
+    if (state_.screen != ScreenKind::face || faceInput_.token != input.token) return SC_BUSY;
+    input = faceInput_;
+    return SC_OK;
 }
 void DrawerModel::finishFaceRecovery() {
     std::lock_guard guard(lock_);

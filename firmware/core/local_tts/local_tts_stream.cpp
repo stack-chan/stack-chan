@@ -7,7 +7,29 @@
 namespace {
 constexpr uint32_t ringSize = SC_LOCAL_TTS_RING_SAMPLES;
 static_assert((ringSize & (ringSize - 1)) == 0);
-constexpr unsigned detached = 1, done = 2;
+enum class Arrival : unsigned { consumer = 1, worker = 2 };
+constexpr unsigned flag(Arrival a) { return static_cast<unsigned>(a); }
+constexpr Arrival other(Arrival a) {
+    return a == Arrival::consumer ? Arrival::worker : Arrival::consumer;
+}
+// There are exactly two legal arrival orders. Only the second arrival owns
+// destruction; the atomic exchange below implements this same transition.
+constexpr bool releases(unsigned previous, Arrival a) { return previous == flag(other(a)); }
+static_assert(!releases(0, Arrival::consumer) && !releases(0, Arrival::worker));
+static_assert(releases(flag(Arrival::consumer), Arrival::worker));
+static_assert(releases(flag(Arrival::worker), Arrival::consumer));
+static_assert(!releases(flag(Arrival::worker), Arrival::worker));
+static_assert(!releases(flag(Arrival::consumer), Arrival::consumer));
+class StreamLifetime {
+    std::atomic<unsigned> arrivals_{0};
+public:
+    bool arrive(Arrival party) {
+        return releases(arrivals_.fetch_or(flag(party), std::memory_order_acq_rel), party);
+    }
+    bool workerDone() const {
+        return (arrivals_.load(std::memory_order_acquire) & flag(Arrival::worker)) != 0;
+    }
+};
 constexpr uint64_t backpressureUs = 2000000;
 constexpr uint64_t maxSpeechUs = 30000000;
 constexpr uint64_t computeSliceUs = 250000;
@@ -23,7 +45,7 @@ struct sc_local_tts_stream {
     size_t bytes{};
     std::atomic<uint32_t> read{0}, written{0};
     std::atomic<bool> cancelled{false};
-    std::atomic<unsigned> flags{0};
+    StreamLifetime lifetime;
     sc_local_tts_status result{SC_LOCAL_TTS_OK};
     uint64_t started{}, consumerStarted{}, lastYield{}, lastCallback{};
     bool hasCallback{};
@@ -133,7 +155,7 @@ static void run(void *arg) {
     s->metrics.worker_us = s->platform.now_us() - s->started;
     const auto metrics = s->metrics;
     const auto report = s->platform.report;
-    if (s->flags.fetch_or(done, std::memory_order_acq_rel) & detached) release(s);
+    if (s->lifetime.arrive(Arrival::worker)) release(s);
     if (report) report(&metrics);
 }
 
@@ -195,7 +217,7 @@ sc_local_tts_status sc_local_tts_stream_read(sc_local_tts_stream *s, int16_t *ds
     *finished = false;
     if (s->cancelled.load(std::memory_order_acquire)) return SC_LOCAL_TTS_CANCELLED;
     auto r = s->read.load(std::memory_order_relaxed);
-    const bool finishedProducing = (s->flags.load(std::memory_order_acquire) & done) != 0;
+    const bool finishedProducing = s->lifetime.workerDone();
     if (!finishedProducing && s->platform.now_us() - s->consumerStarted >= maxSpeechUs + 5000000) {
         sc_local_tts_stream_cancel(s);
         return SC_LOCAL_TTS_FAILED;
@@ -227,5 +249,5 @@ void sc_local_tts_stream_cancel(sc_local_tts_stream *s) {
 void sc_local_tts_stream_detach(sc_local_tts_stream *s) {
     if (!s) return;
     sc_local_tts_stream_cancel(s);
-    if (s->flags.fetch_or(detached, std::memory_order_acq_rel) & done) release(s);
+    if (s->lifetime.arrive(Arrival::consumer)) release(s);
 }

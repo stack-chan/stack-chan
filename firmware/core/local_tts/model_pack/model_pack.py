@@ -31,7 +31,11 @@ def render_header(data):
         digest = ", ".join("0x" + m["sha256"][i:i + 2] for i in range(0, 64, 2))
         lines.append('    {ModelId::' + enum_name(m["id"]) + ', "' + m["file"] + '\", ' + str(m["bytes"]) + ', {' + digest + '}},')
     lines += ["};", "struct Profile { ModelId voice, reading, auxiliary; };", "inline constexpr Profile profiles[] = {"]
-    for ids in data["profiles"].values():
+    profile_order = ("kome-min", "kome", "mame")
+    if set(data["profiles"]) != set(profile_order):
+        raise ValueError("catalog presets do not match the native TTS contract")
+    for name in profile_order:
+        ids = data["profiles"][name]
         lines.append("    {" + ", ".join("ModelId::" + enum_name(model_id) for model_id in ids) + "},")
     lines += ["};", "} // namespace stackchan::local_tts_pack", ""]
     return "\n".join(lines)

@@ -5,6 +5,12 @@
 #include "stackchan/mod_abi.h"
 #include <cstring>
 
+static_assert(int(SC_LOCAL_SPEECH_KOME_MIN) == int(SC_KOME_MIN));
+static_assert(int(SC_LOCAL_SPEECH_KOME_STANDARD) == int(SC_KOME_STANDARD));
+static_assert(int(SC_LOCAL_SPEECH_MAME) == int(SC_MAME));
+static_assert(SC_LOCAL_SPEECH_RATE == SC_LOCAL_TTS_SAMPLE_RATE);
+static_assert(SC_LOCAL_SPEECH_MAX_TEXT == SC_LOCAL_TTS_MAX_TEXT_BYTES);
+
 namespace {
 sc_local_tts_stream *stream{};
 int32_t status(sc_local_tts_status s) {
@@ -31,9 +37,7 @@ int32_t sc_local_speech_host_call(uint32_t op, uint8_t *data, uint32_t size) {
             size > sizeof(sc_local_speech_options) + SC_LOCAL_SPEECH_MAX_TEXT) return SC_INVALID;
         sc_local_speech_options opts{};
         std::memcpy(&opts, data, sizeof(opts));
-        if (opts.preset > SC_MAME || opts.reserved || opts.speedPercent < 25 ||
-            opts.speedPercent > 400 || opts.volumePermille > 1000 ||
-            opts.voice > (opts.preset == SC_MAME ? 3 : 0)) return SC_INVALID;
+        if (opts.reserved || !sc_local_tts_valid_request(opts.preset, opts.voice, opts.speedPercent, opts.volumePermille)) return SC_INVALID;
         return status(sc_local_tts_start_preset(&sc_local_tts_esp_platform,
             static_cast<sc_local_tts_preset>(opts.preset),
             reinterpret_cast<const char *>(data + sizeof(opts)), size - sizeof(opts),

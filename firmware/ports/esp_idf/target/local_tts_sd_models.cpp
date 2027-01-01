@@ -8,6 +8,7 @@
 #include <new>
 
 using namespace stackchan::local_tts_pack;
+static_assert(sizeof(profiles) / sizeof(profiles[0]) == SC_MAME + 1);
 namespace {
 struct Models {
     void* blobs[3]{};

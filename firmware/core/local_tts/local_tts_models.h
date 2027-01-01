@@ -3,7 +3,12 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-typedef enum { SC_KOME_MIN, SC_KOME_STANDARD, SC_MAME } sc_local_tts_preset;
+typedef enum { SC_KOME_MIN = 0, SC_KOME_STANDARD = 1, SC_MAME = 2 } sc_local_tts_preset;
+// Both language adapters validate the same bounded request before starting a worker.
+static inline bool sc_local_tts_valid_request(unsigned preset, unsigned voice, unsigned speed, unsigned volume) {
+    return preset <= SC_MAME && voice <= (preset == SC_MAME ? 3u : 0u)
+        && speed >= 25 && speed <= 400 && volume <= 1000;
+}
 // External model sources must have static lifetime and be registered before use.
 void sc_local_tts_register_external_models(const sc_local_tts_model_source* source);
 sc_local_tts_status sc_local_tts_start_preset(const sc_local_tts_platform *platform,

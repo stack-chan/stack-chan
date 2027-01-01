@@ -10,7 +10,8 @@ public:
     LocalSpeech(const LocalSpeech&) = delete;
     LocalSpeech& operator=(const LocalSpeech&) = delete;
     ~LocalSpeech() { close(); }
-    enum class Preset : uint8_t { komeMin, kome, mame };
+    enum class Preset : uint8_t { komeMin = SC_LOCAL_SPEECH_KOME_MIN, kome = SC_LOCAL_SPEECH_KOME_STANDARD,
+                                  mame = SC_LOCAL_SPEECH_MAME };
     enum class Poll { pending, samples, finished };
     struct Chunk { Poll kind; uint32_t count; };
     Status start(Preset preset, Text text, uint8_t voice = 0, uint16_t speedPercent = 100,

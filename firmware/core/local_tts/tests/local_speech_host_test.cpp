@@ -1,5 +1,5 @@
 #include "../local_tts_esp.h"
-#include "../local_speech_host.h"
+#include "../../../ports/esp_idf/target/local_speech_host.h"
 #include "stackchan/local_speech.hpp"
 #include <cassert>
 #include <chrono>

@@ -107,12 +107,14 @@ class ModelPackTest(unittest.TestCase):
 
     def test_production_catalog_budget_and_generated_header(self):
         data = catalog()
-        self.assertEqual(list(data["profiles"]), ["kome-min", "kome", "mame"])
         sizes = {model["id"]: model["bytes"] for model in data["models"]}
         self.assertEqual(sum(sizes.values()), 696658)
         self.assertEqual({name: sum(sizes[i] for i in ids) for name, ids in data["profiles"].items()},
                          {"kome-min": 323808, "kome": 369900, "mame": 561956})
-        self.assertEqual(Path(__file__).with_name("local_tts_model_catalog.hpp").read_text(), render_header(data))
+        generated = render_header(data)
+        self.assertEqual(Path(__file__).with_name("local_tts_model_catalog.hpp").read_text(), generated)
+        data["profiles"] = dict(reversed(list(data["profiles"].items())))
+        self.assertEqual(render_header(data), generated)
 
 
 if __name__ == "__main__":

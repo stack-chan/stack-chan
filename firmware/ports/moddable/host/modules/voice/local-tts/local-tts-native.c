@@ -28,7 +28,7 @@ void xs_local_tts_start(xsMachine *the) {
     const int preset = xsmcToInteger(xsArg(1));
     const int voice = xsmcToInteger(xsArg(2));
     const int speed = xsmcToInteger(xsArg(3));
-    if (preset < SC_KOME_MIN || preset > SC_MAME || voice < 0 || voice > (preset == SC_MAME ? 3 : 0) || speed < 25 || speed > 400)
+    if (!sc_local_tts_valid_request((unsigned)preset, (unsigned)voice, (unsigned)speed, 1000))
         xsRangeError("local TTS preset");
     LocalTtsRecord *r = getRecord(the);
     if (r->stream) xsUnknownError("local TTS started");

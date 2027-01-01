@@ -24,7 +24,9 @@ struct Reader {
     }
     bool name(const char* text){
         uint32_t n{};if(!leb(n)||n!=std::strlen(text)||size_t(end-p)<n)return false;
-        if(std::memcmp(p,text,n))return false;p+=n;return true;
+        if(std::memcmp(p,text,n))return false;
+        p+=n;
+        return true;
     }
     bool done() const {return p==end;}
 };

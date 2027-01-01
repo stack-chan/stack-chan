@@ -1,6 +1,13 @@
 #include "stackchan/mini_canvas.hpp"
 #include "drawer_glyph.hpp"
 #include "stackchan/mod_abi.h"
+#ifdef STACKCHAN_SHAPOGFX_UI
+#include <shapoco/gfx3d/gfx3d.hpp>
+#include <cstdlib>
+#ifdef ESP_PLATFORM
+#include <esp_heap_caps.h>
+#endif
+#endif
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -36,21 +43,100 @@ struct MiniCanvas::Storage {
     size_t used = 0;
 };
 
-MiniCanvas::MiniCanvas(const MiniCanvas &other) : storage_(other.storage_), frame_(other.frame_) {
+#ifdef STACKCHAN_SHAPOGFX_UI
+struct MiniCanvas::SceneStorage {
+    static constexpr size_t pixelsPerFrame=width*(bottom-top);
+    struct Image {
+        std::atomic<unsigned> readers{0};
+        std::array<uint16_t,pixelsPerFrame> pixels;
+    };
+    std::atomic<unsigned> owners{1};
+    std::array<Image,3> images;
+    alignas(8) std::array<uint8_t,128*1024> arena;
+    shapoco::gfx3d::Graphics3D renderer;
+    SceneStorage() {
+        auto cfg=shapoco::gfx3d::defaultConfig(width,bottom-top,arena.data(),arena.size());
+        cfg.spanCapacity=256;
+        renderer.init(cfg);
+    }
+    static SceneStorage* allocate() {
+        static_assert(sizeof(SceneStorage)<=540*1024);
+#ifdef ESP_PLATFORM
+        void* memory=heap_caps_malloc(sizeof(SceneStorage),MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
+#else
+        void* memory=std::malloc(sizeof(SceneStorage));
+#endif
+        return memory ? new(memory) SceneStorage : nullptr;
+    }
+    static void destroy(SceneStorage* storage) {
+        storage->~SceneStorage();
+        std::free(storage);
+    }
+    bool render(Image& image,const void* data) {
+        namespace gfx=shapoco::gfx3d;
+        sc_scene3d h{};
+        std::memcpy(&h,data,sizeof(h));
+        const auto rgb=[](uint16_t c)->gfx::colorf {
+            return {float((c>>11)&31)/31.f,float((c>>5)&63)/63.f,float(c&31)/31.f,1.f};
+        };
+        const auto vector=[](sc_point p)->gfx::vec3f { return {p.x,p.y,p.z}; };
+        if(!renderer.isInitialized()) return false;
+        renderer.beginScene();
+        renderer.setClearColor(rgb(h.background));
+        renderer.disableParallelLight();
+        renderer.enableEnvironmentLight({1,1,1,1});
+        renderer.setPerspectiveProjection(h.fov_degrees*.017453292519943295f,float(width)/(bottom-top),.25f,256.f);
+        renderer.loadIdentity();
+        renderer.lookAt(vector(h.eye),vector(h.target));
+        const auto* bytes=static_cast<const uint8_t*>(data)+sizeof(h);
+        for(unsigned i=0;i<h.count;++i) {
+            sc_scene3d_triangle triangle{};
+            std::memcpy(&triangle,bytes+i*sizeof(triangle),sizeof(triangle));
+            gfx::Vertex v[3]{};
+            v[0].position=vector(triangle.a); v[1].position=vector(triangle.b); v[2].position=vector(triangle.c);
+            for(auto& vertex:v) vertex.normal={0,0,1};
+            gfx::VertexBuffer vb{3,v};
+            constexpr uint16_t indices[]{0,1,2};
+            gfx::Material material{};
+            material.diffuse=material.ambient=rgb(triangle.color);
+            material.flags=gfx::MaterialFlags::DOUBLE_SIDED;
+            renderer.putPrimitive({gfx::PrimitiveType::TRIANGLES,0,3,&vb,indices,&material});
+        }
+        renderer.endScene();
+        renderer.beginRender();
+        auto surface=shapoco::gfx2d::makeSurface(shapoco::gfx2d::PixelFormat::RGB565,width,bottom-top,image.pixels.data());
+        renderer.render(0,0,width,bottom-top,surface);
+        renderer.endRender();
+        const auto stats=renderer.getStats();
+        return !stats.triDropped && !stats.spanDropped && !stats.badIndices;
+    }
+};
+#endif
+
+MiniCanvas::MiniCanvas(const MiniCanvas &other) : storage_(other.storage_), frame_(other.frame_),
+    sceneStorage_(other.sceneStorage_),sceneFrame_(other.sceneFrame_) {
+#ifdef STACKCHAN_SHAPOGFX_UI
+    if (sceneStorage_) {
+        sceneStorage_->owners.fetch_add(1,std::memory_order_relaxed);
+        if(sceneFrame_<3) sceneStorage_->images[sceneFrame_].readers.fetch_add(1,std::memory_order_relaxed);
+    }
+#endif
     if (storage_) {
         storage_->owners.fetch_add(1,std::memory_order_relaxed);
-        if (visible()) storage_->frames[frame_].readers.fetch_add(1,std::memory_order_relaxed);
+        if (frame_<3) storage_->frames[frame_].readers.fetch_add(1,std::memory_order_relaxed);
     }
 }
 MiniCanvas &MiniCanvas::operator=(MiniCanvas other) {
     std::swap(storage_,other.storage_);
     std::swap(frame_,other.frame_);
+    std::swap(sceneStorage_,other.sceneStorage_);
+    std::swap(sceneFrame_,other.sceneFrame_);
     return *this;
 }
-MiniCanvas::~MiniCanvas() { release(); }
+MiniCanvas::~MiniCanvas() { releaseScene(); release(); }
 void MiniCanvas::release() {
     if (!storage_) return;
-    if (visible()) storage_->frames[frame_].readers.fetch_sub(1,std::memory_order_release);
+    if (frame_<3) storage_->frames[frame_].readers.fetch_sub(1,std::memory_order_release);
     if (storage_->owners.fetch_sub(1,std::memory_order_acq_rel)==1) delete storage_;
     storage_ = nullptr;
     frame_ = 3;
@@ -106,12 +192,59 @@ bool MiniCanvas::present(const void *data, size_t size, uint16_t handle) {
     }
     spare->header=header;
     spare->readers.store(1,std::memory_order_relaxed);
-    if (visible()) frames[frame_].readers.fetch_sub(1,std::memory_order_release);
+    if (frame_<3) frames[frame_].readers.fetch_sub(1,std::memory_order_release);
     frame_=unsigned(spare-frames.begin());
+    releaseScene();
     return true;
 }
+void MiniCanvas::releaseScene() {
+#ifdef STACKCHAN_SHAPOGFX_UI
+    if (sceneStorage_) {
+        if(sceneFrame_<3) sceneStorage_->images[sceneFrame_].readers.fetch_sub(1,std::memory_order_release);
+        if(sceneStorage_->owners.fetch_sub(1,std::memory_order_acq_rel)==1) SceneStorage::destroy(sceneStorage_);
+    }
+#endif
+    sceneStorage_=nullptr;
+    sceneFrame_=3;
+}
+int32_t MiniCanvas::presentScene(const void* data) {
+#ifdef STACKCHAN_SHAPOGFX_UI
+    if(!sceneStorage_) sceneStorage_=SceneStorage::allocate();
+    if(!sceneStorage_) return SC_LIMIT;
+    auto& images=sceneStorage_->images;
+    auto spare=std::find_if(images.begin(),images.end(),[](const auto& image) {
+        return image.readers.load(std::memory_order_acquire)==0;
+    });
+    if(spare==images.end()) return SC_BUSY;
+    if(!sceneStorage_->render(*spare,data)) return SC_LIMIT;
+    spare->readers.store(1,std::memory_order_relaxed);
+    if(sceneFrame_<3) images[sceneFrame_].readers.fetch_sub(1,std::memory_order_release);
+    sceneFrame_=unsigned(spare-images.begin());
+    if(frame_<3) {
+        storage_->frames[frame_].readers.fetch_sub(1,std::memory_order_release);
+        frame_=3;
+    }
+    return SC_OK;
+#else
+    return SC_UNAVAILABLE;
+#endif
+}
+void MiniCanvas::drawScene(Surface s) const {
+#ifdef STACKCHAN_SHAPOGFX_UI
+    const auto& image=sceneStorage_->images[sceneFrame_];
+    const int left=std::max(0,s.originX),right=std::min(width,s.originX+s.width);
+    const int y0=std::max(top,s.originY),y1=std::min(bottom,s.originY+s.height);
+    if(left>=right || y0>=y1) return;
+    for(int y=y0;y<y1;++y) {
+        auto* dst=s.pixels+(y-s.originY)*s.stride+left-s.originX;
+        const auto* src=image.pixels.data()+(y-top)*width+left;
+        std::copy_n(src,right-left,dst);
+    }
+#endif
+}
 void MiniCanvas::draw(Surface s) const {
-    if (!visible()) return;
+    if(sceneFrame_<3) { drawScene(s); return; }
+    if (frame_>=3) return;
     const auto &frame=storage_->frames[frame_];
     const int left=std::max(0,s.originX), right=std::min(width,s.originX+s.width);
     const int y0=std::max(top,s.originY), y1=std::min(bottom,s.originY+s.height);

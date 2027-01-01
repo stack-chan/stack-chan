@@ -1711,6 +1711,11 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
     }
     case SC_MAIN_QR:
         return ctx_.drawer ? qr::upload(*ctx_.drawer, data, size) : SC_UNAVAILABLE;
+    case SC_MAIN_SCENE3D:
+        if (!ctx_.drawer) return SC_UNAVAILABLE;
+        if (size <= sizeof(value)) return SC_INVALID;
+        std::memcpy(&value,data,sizeof(value));
+        return ctx_.drawer->setMainScene3D(value,data+sizeof(value),size-sizeof(value));
     case SC_MAIN_CURRENT:
     case SC_STARTUP_RESTART:
     case SC_MAIN_CLOSE:

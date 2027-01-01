@@ -8,6 +8,12 @@ class MiniCanvas {
     struct Storage;
     Storage *storage_ = nullptr;
     unsigned frame_ = 3;
+    struct SceneStorage;
+    SceneStorage* sceneStorage_ = nullptr;
+    unsigned sceneFrame_ = 3;
+    void releaseScene();
+    int32_t presentScene(const void* data);
+    void drawScene(Surface surface) const;
     bool reserveStorage();
     void release();
     friend class DrawerModel;
@@ -18,7 +24,7 @@ public:
     MiniCanvas(const MiniCanvas &other);
     MiniCanvas &operator=(MiniCanvas other);
     ~MiniCanvas();
-    bool visible() const { return frame_ < 3; }
+    bool visible() const { return frame_ < 3 || sceneFrame_ < 3; }
     void draw(Surface surface) const;
 };
 

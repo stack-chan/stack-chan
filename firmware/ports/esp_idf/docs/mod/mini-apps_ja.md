@@ -20,15 +20,16 @@ CoreS3（320×240）では、上部 44 px（`y = 0..43`）をホスト所有の 
   - ランチャーおよびミニアプリ実行中は左上に「戻る」ボタンが常時表示され、タップするとミニアプリを破棄して顔画面へ戻ります。
 - **`ctx.ui.setMain` との違い**：`ctx.ui.setMain` は `screenBackground` ウィジェットを使うことで 320×240 の全画面（AppBar 非表示）にできますが、ミニアプリ内の `openWidgets` では `SC_WIDGET_SCREEN_BACKGROUND` が拒否（`SC_INVALID`）され、AppBar の「戻る」導線が常に保護されます。
 
-## 3 つの描画方式と制限
+## 描画方式と制限
 
-用途に応じて次の 3 方式を使い分けます（[`mod.hpp`](../../../../sdk/core/include/stackchan/mod.hpp)、[`main_screen.hpp`](../../../../sdk/core/include/stackchan/main_screen.hpp)）。
+用途に応じて次の方式を使い分けます（[`mod.hpp`](../../../../sdk/core/include/stackchan/mod.hpp)、[`main_screen.hpp`](../../../../sdk/core/include/stackchan/main_screen.hpp)）。
 
 | 方式 | 主な API | 上限・制約 | 適した用途 |
 | --- | --- | --- | --- |
 | テキストビュー | `ctx.ui.miniApps.setView({handle, text})` | UTF-8 最大 256 バイト、自動折り返し・改行対応 | 状態表示・簡易情報画面 |
 | `MiniAppCanvas` | `setSprite`, `present`, `scheduleFrame` | 1 フレーム最大 **128 コマンド**、RGB565 スプライト最大 **16 スロット**（各最大 64×64、総計 16,384 px）、ホスト側 3 重バッファ。**`label()` は ASCII 32〜126 のみ**（非 ASCII は `SC_INVALID`） | ゲーム・高頻度アニメーション（例：`stackchan_minigames`） |
 | ウィジェット画面 | `ctx.ui.miniApps.openWidgets(handle, MainScreen)` | 同時最大 **16 ノード**（`SC_WIDGET_LIMIT`）。ボタン・ラベル・スライダー・スクロール領域・64×64 サムネイル・タイムライン対応。CJK 表示可 | プレイヤー・設定 UI（例：`media_player`） |
+| `MainScene3D` | `openWidgets` で得た `MainScreenHandle::present` | 320×196、最大128三角形（子Wasmは64）、RGB565、不透明、カメラ指定 | 3Dモデル・短編。詳しくは [3D描画API](scene3d_ja.md) |
 
 ## 登録とライフサイクル
 

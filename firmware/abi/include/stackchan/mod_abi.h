@@ -48,6 +48,7 @@ enum sc_operation {
     SC_MAIN_CANVAS,
     SC_MAIN_SPRITE,
     SC_MAIN_QR,
+    SC_MAIN_SCENE3D,
     SC_MOTION_GET_POSE = 180,
     SC_USB_DOCK_START = 166,
     SC_USB_DOCK_POLL,
@@ -144,6 +145,17 @@ struct sc_voice_timing {
     uint32_t reply_frames, reserved;
 };
 struct sc_point { float x, y, z; };
+// SC_MAIN_SCENE3D: main session, header, then count triangles. RGB565.
+enum { SC_SCENE3D_MAX_TRIANGLES = 128 };
+struct sc_scene3d {
+    uint16_t handle, count, background, reserved;
+    struct sc_point eye, target;
+    float fov_degrees;
+};
+struct sc_scene3d_triangle {
+    struct sc_point a, b, c;
+    uint16_t color, reserved;
+};
 struct sc_pose { float yaw, pitch, roll, seconds; };
 struct sc_light { uint8_t r, g, b, reserved; uint32_t duration_ms; int32_t index, count; };
 // URL, content type, Authorization header value, then request body follow the header.

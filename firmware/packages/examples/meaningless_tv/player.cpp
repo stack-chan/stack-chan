@@ -88,7 +88,7 @@ Status advance(StackchanContext& ctx){
     }
     if(state==State::launching){
         if(t>=deadline){next(true);return schedule(ctx);}
-        const auto launched=child.open(screen,download,received,catalog[channel].hash);
+        const auto launched=child.open(screen,download,received,catalog[channel].hash,static_cast<ChildDraw>(catalog[channel].permission));
         if(launched.isErr()){
             if(launched.error()!=SC_BUSY)next(true);
             return schedule(ctx);

@@ -6,6 +6,7 @@
 #include "drawer_glyph.hpp"
 #include "stackchan/chat_audioio_abi.h"
 #include "stackchan/drawer_model.hpp"
+#include "stackchan/scene3d_validation.hpp"
 #include "stackchan/round_rect.hpp"
 #include <algorithm>
 #include <cmath>
@@ -945,6 +946,26 @@ bool DrawerModel::setMainCanvas(uint32_t session,bool sprite,const void* data,si
     std::lock_guard guard(lock_);
     if (!session || session!=state_.mainSession) return false;
     return sprite ? state_.canvas.uploadSprite(data,size,1) : state_.canvas.present(data,size,1);
+}
+int32_t DrawerModel::setMainScene3D(uint32_t session,const void* data,size_t size) {
+    std::unique_lock writer(sceneWriter_,std::try_to_lock);
+    if(!writer.owns_lock()) return SC_BUSY;
+    MiniCanvas next;
+    {
+        std::lock_guard guard(lock_);
+        if(!session || session!=state_.mainSession) return SC_INVALID;
+        next=state_.canvas;
+    }
+    if(!scene3d::validate(data,size,1)) return SC_INVALID;
+    const auto now=std::chrono::steady_clock::now();
+    if(now<nextScene_) return SC_BUSY;
+    nextScene_=now+std::chrono::milliseconds(40);
+    const auto status=next.presentScene(data);
+    if(status!=SC_OK) return status;
+    std::lock_guard guard(lock_);
+    if(session!=state_.mainSession) return SC_INVALID;
+    state_.canvas=next;
+    return SC_OK;
 }
 void DrawerModel::openMiniAppLauncher() {
     std::lock_guard guard(lock_);

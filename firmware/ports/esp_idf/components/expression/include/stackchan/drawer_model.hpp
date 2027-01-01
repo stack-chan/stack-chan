@@ -9,6 +9,7 @@
 #include "stackchan/widget_abi.h"
 #include <array>
 #include <cstddef>
+#include <chrono>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -78,6 +79,8 @@ struct DrawerHit {
 };
 class DrawerModel {
     mutable std::mutex lock_;
+    std::mutex sceneWriter_;
+    std::chrono::steady_clock::time_point nextScene_{};
     DrawerSnapshot state_;
     std::unique_ptr<WidgetTree> widgets_;
     std::unique_ptr<thumbnail::Image> thumbnail_;
@@ -169,6 +172,7 @@ class DrawerModel {
     uint32_t widgetRevision(uint32_t session) const;
     bool disableButton(uint32_t session, uint16_t id);
     bool setMainCanvas(uint32_t session, bool sprite, const void* data, size_t size);
+    int32_t setMainScene3D(uint32_t session,const void* data,size_t size);
     uint16_t exitMiniApp();
     uint16_t activeMiniApp() const;
     void reset();

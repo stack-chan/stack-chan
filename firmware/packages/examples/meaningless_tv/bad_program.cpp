@@ -23,7 +23,33 @@ extern "C" __attribute__((export_name("stackchan_event"))) int32_t stackchan_eve
 #elif BAD==8
     frame.canvas.clear(1,0xffff);MainScreenHandle{777}.present(frame);return 0;
 #endif
+#if BAD>=9
+    static MainScene3D<2> scene;
+    scene.scene.clear(0x001f);
+    scene.scene.triangle({-1,-1,0},{1,-1,0},{0,1,0},0xf800);
+#if BAD==9
+    scene.scene.header.eye.x=__builtin_nanf("");
+#elif BAD==10
+    return MainScreenHandle{777}.present(scene).error();
+#elif BAD==11
+    scene.scene.header.count=65;
+    scene.session=1;
+    stackchan_call(SC_MAIN_SCENE3D,&scene,sizeof(scene));
+    return 0;
+#elif BAD==12
+    MainScreenHandle{1}.present(scene);
+#elif BAD==13
+    frame.canvas.clear(1,0xffff);
+    MainScreenHandle{1}.present(frame);
+#elif BAD==14
+    MainScreenHandle{1}.present(scene);
+    __builtin_trap();
+#endif
+    MainScreenHandle{1}.present(scene);
+    return 0;
+#else
     frame.canvas.clear(1,0xffff);
     MainScreenHandle{1}.present(frame);
     return 0;
+#endif
 }

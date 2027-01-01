@@ -10,12 +10,20 @@ m3="$cache/firmware/ports/esp_idf/.wasm3/source"
 port="$fw/ports/esp_idf"
 expr="$port/components/expression"
 python3 "$here/build.py" --compiler "$ccwasm" --out "$out" --origin http://127.0.0.1:18765 --local-fixture
-for i in {0..8}; do
+python3 "$here/build.py" --compiler "$ccwasm" --out "$out/legacy" --origin http://127.0.0.1:18765 --local-fixture --legacy-2d
+cp "$out/legacy/pudding.wasm" "$out/legacy2d.wasm"
+for i in {0..14}; do
   "$ccwasm" --target=wasm32 -mcpu=mvp -Oz -std=c++20 -nostdlib -ffreestanding -fno-builtin -fno-exceptions -fno-rtti \
     -Wl,--no-entry,--export=stackchan_abi_version,--export=stackchan_event,--export-memory,--max-memory=131072,--strip-all \
     -I"$fw/core/include" -I"$fw/abi/include" -I"$fw/sdk/core/include" -I"$fw/sdk/providers/include" \
     "$fw/sdk/src/memory.cpp" "$fw/core/conversation/turn.cpp" "$here/bad_program.cpp" -DBAD="$i" -o "$out/bad$i.wasm"
+  python3 "$port/tools/child_wasm.py" "$out/bad$i.wasm" "$out/bad$i.wasm"
 done
+"$ccwasm" --target=wasm32 -mcpu=mvp -Oz -std=c++20 -nostdlib -ffreestanding -fno-builtin -fno-exceptions -fno-rtti \
+  -Wl,--no-entry,--export=stackchan_abi_version,--export=stackchan_event,--export-memory,--max-memory=131072,--strip-all \
+  -I"$fw/core/include" -I"$fw/abi/include" -I"$fw/sdk/core/include" -I"$fw/sdk/providers/include" \
+  "$fw/sdk/src/memory.cpp" "$fw/core/conversation/turn.cpp" "$here/mixed_program.cpp" -o "$out/mixed.wasm"
+python3 "$port/tools/child_wasm.py" "$out/mixed.wasm" "$out/mixed.wasm"
 tmp="$out/native-build"
 mkdir -p "$tmp"
 ulimit -c 0
@@ -50,3 +58,10 @@ pid=$!
 sleep .3
 kill -0 "$pid"
 ./build/tv_fixture "$out" | tee "$out/fixture.log"
+cleanup
+pid=""
+python3 -m http.server 18765 --bind 127.0.0.1 --directory "$out/legacy" > "$out/legacy/http.log" 2>&1 &
+pid=$!
+sleep .3
+kill -0 "$pid"
+./build/tv_fixture "$out/legacy" --legacy | tee "$out/legacy/fixture.log"

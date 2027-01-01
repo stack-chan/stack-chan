@@ -10,6 +10,42 @@ template<size_t W,size_t H> struct MainSprite {
     uint32_t session{};
     MiniAppSprite<W,H> sprite;
 };
+// MainScene3D uses the same clear / build / present lifecycle as MainCanvas.
+template<size_t N> struct Scene3D {
+    static_assert(N>0 && N<=SC_SCENE3D_MAX_TRIANGLES);
+    sc_scene3d header{1,0,0,0,{0,0,6},{0,0,0},55};
+    sc_scene3d_triangle triangles[N]{};
+    void clear(uint16_t background) { header.count=0; header.background=background; }
+    void camera(sc_point eye,sc_point target,float fovDegrees=55) {
+        header.eye=eye; header.target=target; header.fov_degrees=fovDegrees;
+    }
+    Status triangle(const sc_point& a,const sc_point& b,const sc_point& c,uint16_t color) {
+        if(header.count>=N) return Status::err(SC_LIMIT);
+        auto& t=triangles[header.count++];
+        t.a.x=a.x; t.a.y=a.y; t.a.z=a.z;
+        t.b.x=b.x; t.b.y=b.y; t.b.z=b.z;
+        t.c.x=c.x; t.c.y=c.y; t.c.z=c.z;
+        t.color=color; t.reserved=0;
+        return Status::ok({});
+    }
+    Status quad(const sc_point& a,const sc_point& b,const sc_point& c,const sc_point& d,uint16_t color) {
+        if(header.count>N || N-header.count<2) return Status::err(SC_LIMIT);
+        triangle(a,b,c,color);
+        return triangle(a,c,d,color);
+    }
+    template<size_t V,size_t I> Status mesh(const sc_point (&vertices)[V],
+                                           const uint16_t (&indices)[I],uint16_t color) {
+        static_assert(I%3==0 && I>0);
+        if(header.count>N || I/3>N-header.count) return Status::err(SC_LIMIT);
+        for (auto index:indices) if(index>=V) return Status::err(SC_INVALID);
+        for(size_t i=0;i<I;i+=3) triangle(vertices[indices[i]],vertices[indices[i+1]],vertices[indices[i+2]],color);
+        return Status::ok({});
+    }
+};
+template<size_t N> struct MainScene3D {
+    uint32_t session{};
+    Scene3D<N> scene;
+};
 using WidgetRect = sc_widget_rect;
 struct MainScreenHandle {
     uint32_t session{};
@@ -174,6 +210,16 @@ struct MainScreenHandle {
         frame.header.handle=1;
         return detail::call(SC_MAIN_CANVAS,&content,
             sizeof(content.session)+sizeof(frame.header)+frame.header.count*sizeof(sc_mini_draw));
+    }
+    template<size_t N> Status present(MainScene3D<N>& content) const {
+        static_assert(sizeof(MainScene3D<N>)==sizeof(uint32_t)+sizeof(sc_scene3d)+N*sizeof(sc_scene3d_triangle));
+        auto& scene=content.scene;
+        if(!session) return Status::err(SC_INVALID);
+        if(scene.header.count>N) return Status::err(SC_LIMIT);
+        content.session=session;
+        scene.header.handle=1;
+        return detail::call(SC_MAIN_SCENE3D,&content,
+            sizeof(content.session)+sizeof(scene.header)+scene.header.count*sizeof(sc_scene3d_triangle));
     }
     template<size_t W,size_t H> Status setSprite(MainSprite<W,H>& content) const {
         if (content.sprite.header.width!=W || content.sprite.header.height!=H) return Status::err(SC_INVALID);

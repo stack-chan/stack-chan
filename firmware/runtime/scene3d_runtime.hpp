@@ -47,7 +47,10 @@ public:
             sc_scene3d_caps cap{};
             if(!read(data,size,cap))return SC_INVALID;
             const auto rc=drawer.retainedCaps(cap);
-            if(rc==SC_OK)std::memcpy(data,&cap,sizeof(cap));
+            if(rc==SC_OK) {
+                cap.features|=SC_SCENE3D_V2_LAYERS;
+                std::memcpy(data,&cap,sizeof(cap));
+            }
             return rc;
         }
         case SC_SCENE3D_ROLE_OPEN:{
@@ -95,14 +98,18 @@ public:
             if(!b || !owns(drawer,*b,mesh.token))return SC_INVALID;
             return op==SC_SCENE3D_MESH_COMMIT?b->store.commit(mesh):b->store.close(mesh);
         }
+        case SC_MAIN_SCENE3D_COMPOSE:
         case SC_MAIN_SCENE3D_POSE: {
             sc_scene3d_pose pose{};
-            if (!read(data,size,pose)) return SC_INVALID;
+            if (!data || size<sizeof(pose) || size>sizeof(sc_scene3d_composition)) return SC_INVALID;
+            const unsigned extra=size-sizeof(pose);
+            if ((extra!=0)!=(op==SC_MAIN_SCENE3D_COMPOSE) || extra%sizeof(sc_layer_command)) return SC_INVALID;
+            std::memcpy(&pose,data,sizeof(pose));
             const auto& ref = pose.frame.mesh;
             auto* b = binding(ref.role);
             if (!b || !owns(drawer,*b,ref.token)) return SC_INVALID;
             const auto* mesh = b->store.snapshot(ref);
-            return mesh ? drawer.setRetainedScene(pose.frame,*mesh,&pose) : SC_INVALID;
+            return mesh ? drawer.setRetainedScene(pose.frame,*mesh,&pose,data+sizeof(pose),extra/sizeof(sc_layer_command)) : SC_INVALID;
         }
         case SC_MAIN_SCENE3D_V2:{
             sc_scene3d_v2_frame frame{};

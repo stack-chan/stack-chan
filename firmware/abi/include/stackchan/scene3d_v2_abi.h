@@ -18,6 +18,7 @@ enum {
     SC_SCENE3D_V2_INDEXED = 1,
     SC_SCENE3D_V2_DYNAMIC = 2,
     SC_SCENE3D_V2_RIGID = 4,
+    SC_SCENE3D_V2_LAYERS = 8,
     SC_SCENE3D_V2_MAX_NODES = 8,
     SC_SCENE3D_V2_MAX_BANDS = 4,
     SC_SCENE3D_V2_MAX_DELAY_MS = 350,
@@ -63,4 +64,21 @@ struct sc_scene3d_pose {
     uint16_t ambient, diffuse;
     uint16_t node_count, bands, delay_ms, reserved;
     struct sc_scene3d_node nodes[SC_SCENE3D_V2_MAX_NODES];
+};
+
+// Optional synchronous overlay pass after all temporal bands. Coordinates use
+// a 480-unit square centred on the viewport. Never available to child modules.
+enum { SC_MAIN_SCENE3D_COMPOSE=650, SC_LAYER_MAX=320 };
+enum sc_layer_kind {
+    SC_LAYER_QUAD=1, SC_LAYER_DISC, SC_LAYER_FLAT_DISC, SC_LAYER_ROD,
+    SC_LAYER_MASK_BEGIN, SC_LAYER_MASK_END, SC_LAYER_LENS,
+    SC_LAYER_TILE, SC_LAYER_ELLIPSOID, SC_LAYER_CAPSULE, SC_LAYER_END
+};
+struct sc_layer_command {
+    uint32_t kind, rgb;
+    float v[12];
+};
+struct sc_scene3d_composition {
+    struct sc_scene3d_pose pose;
+    struct sc_layer_command commands[SC_LAYER_MAX];
 };

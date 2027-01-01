@@ -4,6 +4,7 @@
 #include "../../../../runtime/scene3d_retained.hpp"
 #ifdef STACKCHAN_SHAPOGFX_UI
 #include <shapoco/gfx3d/gfx3d.hpp>
+#include "scene_layer.hpp"
 #include <cstdlib>
 #ifdef ESP_PLATFORM
 #include <esp_heap_caps.h>
@@ -56,6 +57,7 @@ struct MiniCanvas::SceneStorage {
     std::atomic<unsigned> owners{1};
     std::array<Image,3> images;
     alignas(8) std::array<uint8_t,128*1024> arena;
+    layers::Scratch scratch;
     shapoco::gfx3d::Graphics3D renderer;
     explicit SceneStorage(int y):viewportTop(y),viewportHeight(bottom-y) {
         auto* pixels=reinterpret_cast<uint16_t*>(this+1);
@@ -131,7 +133,7 @@ struct MiniCanvas::SceneStorage {
         }
     }
     bool renderRetained(Image& image,const sc_scene3d_v2_frame& h,const scene3d::RetainedMesh& mesh,
-                        const sc_scene3d_pose* pose) {
+                        const sc_scene3d_pose* pose,const uint8_t* layer,unsigned count) {
         const auto deadline = Clock::now() + std::chrono::milliseconds(40);
         const int bands = pose && pose->delay_ms ? pose->bands : 1;
         for (int band=0; band<bands; ++band) {
@@ -139,7 +141,7 @@ struct MiniCanvas::SceneStorage {
             if (!renderBand(image,h,mesh,pose,delay,band*viewportHeight/bands,
                             (band+1)*viewportHeight/bands,deadline)) return false;
         }
-        return true;
+        return !count || layers::render(scratch,image.pixels,viewportHeight,layer,count,deadline);
     }
     bool renderBand(Image& image,const sc_scene3d_v2_frame& h,const scene3d::RetainedMesh& mesh,
                     const sc_scene3d_pose* pose,float delay,int start,int end,Clock::time_point deadline) {
@@ -327,7 +329,7 @@ int32_t MiniCanvas::presentScene(const void* data) {
     return SC_UNAVAILABLE;
 #endif
 }
-int32_t MiniCanvas::presentRetained(const sc_scene3d_v2_frame& frame,const scene3d::RetainedMesh& mesh,int viewportTop,const sc_scene3d_pose* pose) {
+int32_t MiniCanvas::presentRetained(const sc_scene3d_v2_frame& frame,const scene3d::RetainedMesh& mesh,int viewportTop,const sc_scene3d_pose* pose,const uint8_t* layer,unsigned count) {
 #ifdef STACKCHAN_SHAPOGFX_UI
     if(sceneStorage_ && sceneStorage_->viewportTop!=viewportTop)releaseScene();
     if(!sceneStorage_)sceneStorage_=SceneStorage::allocate(viewportTop);
@@ -335,7 +337,7 @@ int32_t MiniCanvas::presentRetained(const sc_scene3d_v2_frame& frame,const scene
     auto& images=sceneStorage_->images;
     auto spare=std::find_if(images.begin(),images.end(),[](const auto& image){return image.readers.load(std::memory_order_acquire)==0;});
     if(spare==images.end())return SC_BUSY;
-    if(!sceneStorage_->renderRetained(*spare,frame,mesh,pose))return SC_LIMIT;
+    if(!sceneStorage_->renderRetained(*spare,frame,mesh,pose,layer,count))return SC_LIMIT;
     spare->readers.store(1,std::memory_order_relaxed);
     if(sceneFrame_<3)images[sceneFrame_].readers.fetch_sub(1,std::memory_order_release);
     sceneFrame_=unsigned(spare-images.begin());

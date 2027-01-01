@@ -1716,6 +1716,7 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
     }
     case SC_MAIN_QR:
         return ctx_.drawer ? qr::upload(*ctx_.drawer, data, size) : SC_UNAVAILABLE;
+    case SC_MAIN_SCENE3D_COMPOSE:
     case SC_FACE_FRAME_READ:
     case SC_SCENE3D_CAPS:
     case SC_SCENE3D_ROLE_OPEN:

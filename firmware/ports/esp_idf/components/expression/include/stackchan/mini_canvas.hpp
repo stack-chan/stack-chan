@@ -16,7 +16,7 @@ class MiniCanvas {
     unsigned sceneFrame_ = 3;
     void releaseScene();
     int32_t presentScene(const void* data);
-    int32_t presentRetained(const sc_scene3d_v2_frame&,const scene3d::RetainedMesh&,int viewportTop,const sc_scene3d_pose*);
+    int32_t presentRetained(const sc_scene3d_v2_frame&,const scene3d::RetainedMesh&,int viewportTop,const sc_scene3d_pose* = nullptr, const uint8_t* = nullptr, unsigned = 0);
     void drawScene(Surface surface) const;
     bool reserveStorage();
     void release();

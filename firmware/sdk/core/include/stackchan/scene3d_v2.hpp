@@ -42,6 +42,12 @@ struct RetainedScene {
         input.token = token;
         return detail::call(SC_FACE_FRAME_READ,&input,sizeof(input));
     }
+    Status compose(sc_scene3d_composition& packet, unsigned count) const {
+        auto& ref=packet.pose.frame.mesh;
+        if (!count || count>SC_LAYER_MAX || ref.role!=role || ref.token!=token) return Status::err(SC_INVALID);
+        return detail::call(SC_MAIN_SCENE3D_COMPOSE,&packet,
+                            sizeof(packet.pose)+count*sizeof(sc_layer_command));
+    }
     Status presentPose(const sc_scene3d_pose& pose) const {
         if (pose.frame.mesh.role != role || pose.frame.mesh.token != token) return Status::err(SC_INVALID);
         sc_scene3d_pose packet;

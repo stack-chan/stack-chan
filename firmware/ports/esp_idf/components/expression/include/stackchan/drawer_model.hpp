@@ -186,7 +186,7 @@ class DrawerModel {
     int32_t openRetainedRole(sc_scene3d_scope&);
     bool ownsRetainedRole(uint32_t role,uint32_t token) const;
     int32_t closeRetainedRole(const sc_scene3d_scope&);
-    int32_t setRetainedScene(const sc_scene3d_v2_frame&,const scene3d::RetainedMesh&,const sc_scene3d_pose* = nullptr);
+    int32_t setRetainedScene(const sc_scene3d_v2_frame&,const scene3d::RetainedMesh&,const sc_scene3d_pose* = nullptr, const uint8_t* = nullptr, unsigned = 0);
     uint16_t exitMiniApp();
     uint16_t activeMiniApp() const;
     void reset();

@@ -1721,6 +1721,7 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
     case SC_SCENE3D_MESH_WRITE:
     case SC_SCENE3D_MESH_COMMIT:
     case SC_SCENE3D_MESH_CLOSE:
+    case SC_MAIN_SCENE3D_POSE:
     case SC_MAIN_SCENE3D_V2:
         if (!ctx_.drawer) return SC_UNAVAILABLE;
         {

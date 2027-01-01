@@ -28,6 +28,7 @@ public:
     // The caller owns the immutable WASM bytes until close().
     bool open(const uint8_t* wasm, size_t size, Dispatch dispatch, void* context, Limits limits = {});
     bool event(uint32_t kind);
+    uint64_t consumedGas() const;
     void close();
     const char* error() const { return error_.data(); }
 

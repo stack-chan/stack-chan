@@ -33,6 +33,24 @@ with open("/home/sskw/.local/share/stackchan-build/local-esp32-build.lock","a") 
  proc=subprocess.run([str(out/"out/fixture"),str(out/"out/retained.scmod")],cwd=out/"out",text=True,capture_output=True,timeout=10)
  (out/"run.log").write_text(proc.stdout+proc.stderr);print(proc.stdout+proc.stderr,flush=True)
  if proc.returncode:raise SystemExit(proc.returncode)
+ if "SC_V1_REFERENCE" in os.environ:
+  import hashlib,json,tempfile
+  reference=Path(os.environ["SC_V1_REFERENCE"])/"final-candidate"
+  manifest=json.loads((reference/"compiled-manifest.json").read_text())
+  assert manifest["all_complete"] and len(manifest["programs"])==100
+  with tempfile.TemporaryDirectory(dir=out) as tmp:
+   temp=Path(tmp)
+   for index,row in enumerate(manifest["programs"],1):
+    name=f"{index:03}.wasm"
+    data=(reference/"out"/name).read_bytes()
+    assert hashlib.sha256(data).hexdigest()==row["sha256"]
+    (temp/name).write_bytes(data)
+   with (out/"catalog.log").open("w") as log:
+    subprocess.run([str(out/"out/catalog_fixture"),tmp,"0","100"],check=True,timeout=20,stdout=log)
+   assert len(list(temp.glob("*.ppm")))==400
+   for image in temp.glob("*.ppm"):
+    assert image.read_bytes()==(reference/"out"/image.name).read_bytes(),image.name
+   print("V1 reference: 100 verified Wasm, 6500 events, 400 identical PPM images",flush=True)
  from http.server import HTTPServer, SimpleHTTPRequestHandler
  from functools import partial
  from threading import Thread

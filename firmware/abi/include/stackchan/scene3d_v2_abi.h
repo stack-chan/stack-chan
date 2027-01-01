@@ -10,12 +10,17 @@ enum sc_scene3d_v2_operation {
     SC_SCENE3D_MESH_WRITE,
     SC_SCENE3D_MESH_COMMIT,
     SC_SCENE3D_MESH_CLOSE,
-    SC_MAIN_SCENE3D_V2
+    SC_MAIN_SCENE3D_V2,
+    SC_MAIN_SCENE3D_POSE
 };
 enum sc_scene3d_role { SC_SCENE3D_FOREGROUND = 1, SC_SCENE3D_FACE = 2 };
 enum {
     SC_SCENE3D_V2_INDEXED = 1,
     SC_SCENE3D_V2_DYNAMIC = 2,
+    SC_SCENE3D_V2_RIGID = 4,
+    SC_SCENE3D_V2_MAX_NODES = 8,
+    SC_SCENE3D_V2_MAX_BANDS = 4,
+    SC_SCENE3D_V2_MAX_DELAY_MS = 350,
     SC_SCENE3D_V2_MAX_VERTICES = 1024,
     SC_SCENE3D_V2_MAX_TRIANGLES = 1024,
     SC_SCENE3D_V2_MAX_CHUNK = 4096
@@ -44,4 +49,18 @@ struct sc_scene3d_v2_frame {
     uint16_t background, reserved;
     struct sc_scene3d_v2_vertex eye, target;
     float fov_degrees;
+};
+struct sc_scene3d_node {
+    uint16_t parent, triangle_count; // 0 for root, otherwise one-based earlier node
+    struct sc_scene3d_v2_vertex translation, velocity;
+    float x, y, z, w; // local unit quaternion
+    uint16_t tint, reserved;
+};
+struct sc_scene3d_pose {
+    struct sc_scene3d_v2_frame frame;
+    float ortho_half_height; // 0 selects perspective
+    struct sc_scene3d_v2_vertex light_direction;
+    uint16_t ambient, diffuse;
+    uint16_t node_count, bands, delay_ms, reserved;
+    struct sc_scene3d_node nodes[SC_SCENE3D_V2_MAX_NODES];
 };

@@ -37,7 +37,8 @@ for i,name in enumerate(["pudding","elevator","chair"]):
     target=out/(name+".wasm")
     retained=args.retained_example and i==1
     source=here.parent/"retained_scene/child.cpp" if retained else here/("program.cpp" if args.legacy_2d else "scene_program.cpp")
-    build(source,target,f"-DTV_CHANNEL={i}",memory=131072)
+    flags=["-DTEST_MODE=11"] if retained else []
+    build(source,target,f"-DTV_CHANNEL={i}",*flags,memory=131072)
     data=normalize(target.read_bytes())
     target.write_bytes(data)
     assert 0<len(data)<=65536

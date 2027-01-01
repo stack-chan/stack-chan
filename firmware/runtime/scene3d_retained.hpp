@@ -17,7 +17,7 @@ constexpr uint32_t meshBytes(uint32_t vertices,uint32_t triangles) {
 constexpr uint32_t maxMeshBytes=meshBytes(SC_SCENE3D_V2_MAX_VERTICES,SC_SCENE3D_V2_MAX_TRIANGLES);
 constexpr bool role(uint32_t value){return value==SC_SCENE3D_FOREGROUND || value==SC_SCENE3D_FACE;}
 inline sc_scene3d_caps caps(uint32_t value) {
-    return {value,1,SC_SCENE3D_V2_INDEXED|SC_SCENE3D_V2_DYNAMIC,320,
+    return {value,1,SC_SCENE3D_V2_INDEXED|SC_SCENE3D_V2_DYNAMIC|SC_SCENE3D_V2_RIGID,320,
             value==SC_SCENE3D_FACE?240u:196u,SC_SCENE3D_V2_MAX_VERTICES,
             SC_SCENE3D_V2_MAX_TRIANGLES,maxMeshBytes,SC_SCENE3D_V2_MAX_CHUNK};
 }
@@ -28,6 +28,26 @@ inline bool validCamera(const sc_scene3d_v2_frame& f) {
     const float x=f.eye.x-f.target.x,z=f.eye.z-f.target.z;
     return !f.reserved && validVertex(f.eye) && validVertex(f.target) &&
         f.fov_degrees>=25 && f.fov_degrees<=100 && x*x+z*z>=.01f;
+}
+static_assert(sizeof(sc_scene3d_node)==48 && sizeof(sc_scene3d_pose)==456);
+inline bool validPose(const sc_scene3d_pose& pose, uint32_t triangles, uint32_t budget) {
+    if (!validCamera(pose.frame) || pose.reserved || !pose.node_count ||
+        pose.node_count > SC_SCENE3D_V2_MAX_NODES || !pose.bands ||
+        pose.bands > SC_SCENE3D_V2_MAX_BANDS || pose.delay_ms > SC_SCENE3D_V2_MAX_DELAY_MS ||
+        (pose.bands == 1 && pose.delay_ms) || triangles > budget / pose.bands) return false;
+    const auto height = pose.ortho_half_height;
+    if (height != 0 && !(height >= .25f && height <= 64)) return false;
+    const auto d = pose.light_direction;
+    if (!validVertex(d) || (pose.diffuse && d.x*d.x+d.y*d.y+d.z*d.z < .01f)) return false;
+    uint32_t total = 0;
+    for (unsigned i=0; i<pose.node_count; ++i) {
+        const auto& node = pose.nodes[i];
+        const float norm = node.x*node.x + node.y*node.y + node.z*node.z + node.w*node.w;
+        if (node.parent > i || node.reserved || !(norm >= .999f && norm <= 1.001f) ||
+            !validVertex(node.translation) || !validVertex(node.velocity)) return false;
+        total += node.triangle_count;
+    }
+    return total == triangles;
 }
 struct RetainedMesh {
     uint32_t revision{},vertexCount{},triangleCount{},size{};

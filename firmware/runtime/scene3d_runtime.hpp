@@ -88,6 +88,15 @@ public:
             if(!b || !owns(drawer,*b,mesh.token))return SC_INVALID;
             return op==SC_SCENE3D_MESH_COMMIT?b->store.commit(mesh):b->store.close(mesh);
         }
+        case SC_MAIN_SCENE3D_POSE: {
+            sc_scene3d_pose pose{};
+            if (!read(data,size,pose)) return SC_INVALID;
+            const auto& ref = pose.frame.mesh;
+            auto* b = binding(ref.role);
+            if (!b || !owns(drawer,*b,ref.token)) return SC_INVALID;
+            const auto* mesh = b->store.snapshot(ref);
+            return mesh ? drawer.setRetainedScene(pose.frame,*mesh,&pose) : SC_INVALID;
+        }
         case SC_MAIN_SCENE3D_V2:{
             sc_scene3d_v2_frame frame{};
             if(!read(data,size,frame))return SC_INVALID;

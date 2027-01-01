@@ -77,6 +77,10 @@ bool Module::open(const uint8_t* wasm, size_t size, Dispatch dispatch, void* con
     return true;
 }
 
+uint64_t Module::consumedGas() const {
+    return runtime_ ? m3_GetResourceUsage(runtime_, c_m3Limit_GasUnits) : 0;
+}
+
 bool Module::event(uint32_t kind) {
     if (!event_) return fail("MOD is not active");
     auto err = m3_SetResourceLimit(runtime_, c_m3Limit_GasUnits, gas_);

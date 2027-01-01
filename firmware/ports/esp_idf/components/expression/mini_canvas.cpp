@@ -116,7 +116,33 @@ struct MiniCanvas::SceneStorage {
         const auto stats=renderer.getStats();
         return !stats.triDropped && !stats.spanDropped && !stats.badIndices;
     }
-    bool renderRetained(Image& image,const sc_scene3d_v2_frame& h,const scene3d::RetainedMesh& mesh) {
+    using Clock = std::chrono::steady_clock;
+    using Vec = shapoco::gfx3d::vec3f;
+    static Vec transform(Vec p,const sc_scene3d_pose& pose,unsigned node,float delay) {
+        for (;;) {
+            const auto& n = pose.nodes[node];
+            const Vec axis{n.x,n.y,n.z};
+            const auto twice = shapoco::gfx3d::cross(axis,p)*2.f;
+            p = p + twice*n.w + shapoco::gfx3d::cross(axis,twice);
+            p = p + Vec{n.translation.x-delay*n.velocity.x,n.translation.y-delay*n.velocity.y,
+                        n.translation.z-delay*n.velocity.z};
+            if (!n.parent) return p;
+            node = n.parent-1;
+        }
+    }
+    bool renderRetained(Image& image,const sc_scene3d_v2_frame& h,const scene3d::RetainedMesh& mesh,
+                        const sc_scene3d_pose* pose) {
+        const auto deadline = Clock::now() + std::chrono::milliseconds(40);
+        const int bands = pose && pose->delay_ms ? pose->bands : 1;
+        for (int band=0; band<bands; ++band) {
+            const float delay = bands==1 ? 0.f : pose->delay_ms*.001f*band/(bands-1);
+            if (!renderBand(image,h,mesh,pose,delay,band*viewportHeight/bands,
+                            (band+1)*viewportHeight/bands,deadline)) return false;
+        }
+        return true;
+    }
+    bool renderBand(Image& image,const sc_scene3d_v2_frame& h,const scene3d::RetainedMesh& mesh,
+                    const sc_scene3d_pose* pose,float delay,int start,int end,Clock::time_point deadline) {
         namespace gfx=shapoco::gfx3d;
         const auto rgb=[](uint16_t c)->gfx::colorf {
             return {float((c>>11)&31)/31.f,float((c>>5)&63)/63.f,float(c&31)/31.f,1.f};
@@ -126,12 +152,17 @@ struct MiniCanvas::SceneStorage {
         renderer.beginScene();
         renderer.setClearColor(rgb(h.background));
         renderer.disableParallelLight();
-        renderer.enableEnvironmentLight({1,1,1,1});
-        renderer.setPerspectiveProjection(h.fov_degrees*.017453292519943295f,float(width)/viewportHeight,.25f,256.f);
+        renderer.enableEnvironmentLight(rgb(pose ? pose->ambient : 0xffff));
+        if (pose && pose->diffuse)
+            renderer.enableParallelLight(gfx::normalize(vector(pose->light_direction)),rgb(pose->diffuse));
+        if (pose && pose->ortho_half_height) {
+            const auto y = pose->ortho_half_height;
+            const auto x = y*width/viewportHeight;
+            renderer.setOrthographicProjection(-x,x,-y,y,.25f,256.f);
+        } else renderer.setPerspectiveProjection(h.fov_degrees*.017453292519943295f,float(width)/viewportHeight,.25f,256.f);
         renderer.loadIdentity();
         renderer.lookAt(vector(h.eye),vector(h.target));
-        using Clock = std::chrono::steady_clock;
-        const auto deadline = Clock::now() + std::chrono::milliseconds(40);
+        unsigned node = 0, next = pose ? pose->nodes[0].triangle_count : 0;
         for(uint32_t i=0;i<mesh.triangleCount;++i) {
             if ((i & 15u)==0 && Clock::now()>=deadline) {
                 renderer.endScene();
@@ -140,23 +171,37 @@ struct MiniCanvas::SceneStorage {
             const auto t=mesh.triangle(i);
             gfx::Vertex v[3]{};
             v[0].position=vector(mesh.vertex(t.a));v[1].position=vector(mesh.vertex(t.b));v[2].position=vector(mesh.vertex(t.c));
-            for(auto& vertex:v)vertex.normal={0,0,1};
+            auto color = rgb(t.color);
+            if (pose) {
+                while (i>=next) next += pose->nodes[++node].triangle_count;
+                for (auto& vertex:v) vertex.position = transform(vertex.position,*pose,node,delay);
+                const auto normal = gfx::cross(v[1].position-v[0].position,v[2].position-v[0].position);
+                if (gfx::dot(normal,normal)<1e-12f) continue;
+                const auto unit = gfx::normalize(normal);
+                for (auto& vertex:v) vertex.normal = unit;
+                const auto tint = rgb(pose->nodes[node].tint);
+                color.r *= tint.r;
+                color.g *= tint.g;
+                color.b *= tint.b;
+            } else {
+                for (auto& vertex:v) vertex.normal={0,0,1};
+            }
             gfx::VertexBuffer vb{3,v};
             constexpr uint16_t indices[]{0,1,2};
             gfx::Material material{};
-            material.diffuse=material.ambient=rgb(t.color);
+            material.diffuse=material.ambient=color;
             material.flags=gfx::MaterialFlags::DOUBLE_SIDED;
             renderer.putPrimitive({gfx::PrimitiveType::TRIANGLES,0,3,&vb,indices,&material});
         }
         renderer.endScene();
         renderer.beginRender();
         auto surface=shapoco::gfx2d::makeSurface(shapoco::gfx2d::PixelFormat::RGB565,width,viewportHeight,image.pixels);
-        for (int y=0; y<viewportHeight; y+=16) {
+        for (int y=start; y<end; y+=16) {
             if (Clock::now()>=deadline) {
                 renderer.endRender();
                 return false;
             }
-            renderer.render(0,y,width,std::min(16,viewportHeight-y),surface,0,y);
+            renderer.render(0,y,width,std::min(16,end-y),surface,0,y);
         }
         renderer.endRender();
         const auto stats=renderer.getStats();
@@ -282,7 +327,7 @@ int32_t MiniCanvas::presentScene(const void* data) {
     return SC_UNAVAILABLE;
 #endif
 }
-int32_t MiniCanvas::presentRetained(const sc_scene3d_v2_frame& frame,const scene3d::RetainedMesh& mesh,int viewportTop) {
+int32_t MiniCanvas::presentRetained(const sc_scene3d_v2_frame& frame,const scene3d::RetainedMesh& mesh,int viewportTop,const sc_scene3d_pose* pose) {
 #ifdef STACKCHAN_SHAPOGFX_UI
     if(sceneStorage_ && sceneStorage_->viewportTop!=viewportTop)releaseScene();
     if(!sceneStorage_)sceneStorage_=SceneStorage::allocate(viewportTop);
@@ -290,7 +335,7 @@ int32_t MiniCanvas::presentRetained(const sc_scene3d_v2_frame& frame,const scene
     auto& images=sceneStorage_->images;
     auto spare=std::find_if(images.begin(),images.end(),[](const auto& image){return image.readers.load(std::memory_order_acquire)==0;});
     if(spare==images.end())return SC_BUSY;
-    if(!sceneStorage_->renderRetained(*spare,frame,mesh))return SC_LIMIT;
+    if(!sceneStorage_->renderRetained(*spare,frame,mesh,pose))return SC_LIMIT;
     spare->readers.store(1,std::memory_order_relaxed);
     if(sceneFrame_<3)images[sceneFrame_].readers.fetch_sub(1,std::memory_order_release);
     sceneFrame_=unsigned(spare-images.begin());

@@ -36,6 +36,10 @@ struct RetainedScene {
         if(mesh.role!=role || mesh.token!=token)return Status::err(SC_INVALID);
         return detail::write(SC_SCENE3D_MESH_CLOSE,mesh);
     }
+    Status presentPose(const sc_scene3d_pose& pose) const {
+        if (pose.frame.mesh.role != role || pose.frame.mesh.token != token) return Status::err(SC_INVALID);
+        return detail::write(SC_MAIN_SCENE3D_POSE,pose);
+    }
     Status present(sc_scene3d_v2_frame frame)const {
         if(frame.mesh.role!=role || frame.mesh.token!=token)return Status::err(SC_INVALID);
         return detail::write(SC_MAIN_SCENE3D_V2,frame);

@@ -1,12 +1,12 @@
 from pathlib import Path
-import shutil,subprocess,shlex,sys,time
+import os,shutil,subprocess,shlex,sys
 win=Path("/mnt/c/Users/sskw/codex-work/scene3d-v2-product-20270101")
 stage=Path("/home/sskw/scene3d-v2-pc")
 base=stage/"src"; out=stage/"out"
 src=win/"firmware"; fw=base/"firmware"
 cached=Path("/tmp/meaningless-tv-3d-20270101/native-build/build")
 # Only the source needed for this PC fixture; external SDK/ShapoGFX/Wasm3 are never copied.
-for rel in ("abi/include","core/include","sdk/core/include","sdk/providers/include","ports/esp_idf/components/expression","ports/esp_idf/main","runtime","ports/esp_idf/components/mod_loader/include","core/mod","core/conversation","packages/examples/retained_scene","packages/examples/meaningless_tv","sdk/src"):
+for rel in ("abi/include","core/include","sdk/core/include","sdk/providers/include","ports/esp_idf/components/expression","ports/esp_idf/main","runtime","ports/esp_idf/components/mod_loader","core/mod","core/conversation","packages/examples/retained_scene","packages/examples/meaningless_tv","sdk/src"):
     a=src/rel;b=fw/rel
     for p in a.rglob("*"):
         if p.is_file() and p.suffix in (".h",".hpp",".cpp",".inc"):
@@ -35,13 +35,14 @@ sys.path.insert(0,str(src/"ports/esp_idf/tools"))
 from mod import package
 from child_wasm import normalize
 child_flags=[flag.replace("max-memory=524288","max-memory=131072") for flag in guest_flags]
-for i in range(12):
-    source=g.with_name("child.cpp") if i<11 else src/"packages/examples/meaningless_tv/mixed_program.cpp"
-    target=out/(f"child{i}.wasm" if i<11 else "mixed.wasm")
+for i in range(17):
+    source=g.with_name("child.cpp") if i<16 else src/"packages/examples/meaningless_tv/mixed_program.cpp"
+    target=out/(f"child{i}.wasm" if i<16 else "mixed.wasm")
     run([*child_flags,f"-DTEST_MODE={i}",str(source),"-o",str(target)],timeout=10)
     target.write_bytes(normalize(target.read_bytes()))
 (out/"retained.scmod").write_bytes(package((out/"retained.wasm").read_bytes(),1))
 items={
+ "mod_loader.cpp.o":compile_obj("ports/esp_idf/components/mod_loader/mod_loader.cpp","loader.o"),
  "drawer_model.cpp.o":compile_obj("ports/esp_idf/components/expression/drawer_model.cpp","drawer.o"),
  "mini_canvas.cpp.o":compile_obj("ports/esp_idf/components/expression/mini_canvas.cpp","canvas.o"),
  "stackchan_widgets.cpp.o":compile_obj("ports/esp_idf/main/stackchan_widgets.cpp","widgets.o"),
@@ -66,3 +67,9 @@ tv_obj=compile_obj("packages/examples/meaningless_tv/fixture.cpp","tv.o")
 args[args.index(str(out/"fixture.o"))]=str(tv_obj)
 args[args.index(str(out/"fixture"))]=str(out/"tv_fixture")
 run([command[0],*args],cwd=cached,timeout=10)
+if "SC_V1_REFERENCE" in os.environ:
+    reference=Path(os.environ["SC_V1_REFERENCE"])
+    obj=compile_obj(reference/"scene_fixture.cpp","catalog.o")
+    args[args.index(str(tv_obj))]=str(obj)
+    args[args.index(str(out/"tv_fixture"))]=str(out/"catalog_fixture")
+    run([command[0],*args],cwd=cached,timeout=10)

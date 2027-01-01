@@ -51,8 +51,8 @@ standard face path by default.
 
 ## Remaining stages (not included)
 
-This slice is procedural indexed unlit geometry, not the full SCV2
-rig/texture/lighting/temporal/skin schema. The face-role fixture is original
+The rigid profile below does not include textures, weighted skinning,
+clip playback or imported model assets. The face-role fixture is original
 test geometry with 162 triangles, not the existing standard 3DFace. The next
 stage publishes a readonly complete face semantic snapshot and ports its
 geometry/behaviors to a normally packaged Wasm provider; the existing
@@ -63,7 +63,7 @@ this slice. Do not enable this test face as default or claim parity.
 
 ## Schema 1 author contract and PC evidence
 
-Use the public constants in stackchan/scene3d_v2_abi.h (operations 640–647).
+Use the public constants in stackchan/scene3d_v2_abi.h (operations 640–648).
 Require schema 1 and both INDEXED and DYNAMIC bits for procedural updates.
 Existing child permissions keep the v1 protocol. Only the parent owns the leases.
 Write a complete replacement in ascending byte order. A short commit fails
@@ -78,8 +78,7 @@ slots (initial, updated, foreground, resumed). It rejected corruption, NaN,
 invalid indices, oversized counts, invalid offsets, replay and stale tokens.
 The fixture drives RetainedRuntime directly with a closing flag. It does
 not exercise InstalledMod event scheduling, factory provisioning or the
-standard face. Authors must query future capabilities before using rig,
-lighting, textures or temporal bands. No child opcode is reserved for them.
+standard face.
 
 ## Delegated TV drawing
 
@@ -117,9 +116,62 @@ does not preempt one renderer call or guarantee an audio deadline.
 Run packages/examples/retained_scene/guard_pc.py in the pinned PC environment.
 The 2027-01-01 loopback run rendered 158 frames through the Wasm TV parent,
 rejecting the intentionally corrupted first download, then switching V2 to
-V1 automatically and V1 to V1 by touch. Ten invalid child cases preserved
+V1 automatically and V1 to V1 by touch. Fourteen invalid child cases preserved
 the old image. The fixture uses the native child runtime and a test dispatcher.
 It measures neither device HTTPS nor the full InstalledMod lifecycle.
+
+Set SC_V1_REFERENCE=/home/sskw/tv-random-all-100 to also rebuild the
+archived V1 harness against the current loader and renderer. On 2027-01-01
+all 100 final-candidate Wasm SHA-256 values matched, all 6500 events completed
+under the original limits, and 400 PPM files matched byte for byte. This
+harness captures V1 calls directly. The nested TV test separately exercises
+the child dispatcher and the parent download path.
+
+## Rigid pose profile
+
+Check schema 1 and feature SC_SCENE3D_V2_RIGID before presentPose (648).
+The packet is 456 bytes, including the original 44-byte frame. Zero-initialize
+it each tick. It references a committed mesh and never retains a guest pointer.
+
+| Feature | Accepted values for ordinary MODs and delegated children |
+| --- | --- |
+| Local pose | 1–8 nodes, XYZW unit quaternion and XYZ translation |
+| Hierarchy | parent 0 means root, otherwise one-based index of an earlier node |
+| Material | RGB565 triangle color multiplied by node tint, white preserves color |
+| Light | RGB565 ambient and directional diffuse with computed flat face normals |
+| Camera | eye and target with Y up, FOV 25–100 degrees, orthographic half-height 0.25–64 or 0 for perspective |
+| Time | 1–4 horizontal bands, 0–350 ms total delay, zero delay for one band |
+| Work | triangles × requested bands ≤ 128 for children or 1024 for ordinary MODs |
+
+Nodes consume contiguous triangles in order. Their counts must sum to the
+mesh triangle count. A zero-count node can act as a pivot. The host applies
+local rotation then translation, walking toward the root. Positions, velocities
+and translations use components in [-64,64]. A nonzero diffuse color requires
+a light direction of length at least 0.1. The renderer normalizes it.
+
+```cpp
+// One rigid part. Reuse the committed mesh across ticks.
+sc_scene3d_pose p{};
+p.frame = {mesh, 0x1082, 0, {0,0,6}, {0,0,0}, 55};
+p.node_count = 1;
+p.nodes[0].triangle_count = triangleCount;
+p.nodes[0].w = 1;
+p.nodes[0].tint = 0xffff;
+p.ambient = 0x4208;
+p.diffuse = 0xffff;
+p.light_direction = {0,0,-1};
+p.bands = 1;
+return scene.presentPose(p);
+```
+
+For a second proof, use a rotating zero-count parent and a translated child
+with parent=1. Set ortho_half_height=1.25, bands=4 and delay_ms=300.
+Set the parent velocity.x to 2 units/s. Band j samples the current local
+translation minus velocity × 0.1 × j. Supply the current pose once per tick.
+This is linear motion sampling. Rotations and camera remain constant across
+bands. No gameplay, audio or input callback runs per band. The PC fixture
+compares the delegated Wasm result with four full native images using baked
+geometry and tint, then checks zero delay and reversed lighting.
 
 ## Face compatibility gate
 

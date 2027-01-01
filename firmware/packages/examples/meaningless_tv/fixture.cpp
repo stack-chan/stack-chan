@@ -65,7 +65,7 @@ struct Fixture {
     }
     static int32_t dispatch(void* ctx,uint32_t op,uint8_t* data,uint32_t n){
         auto& f=*static_cast<Fixture*>(ctx);
-        if (op>=SC_SCENE3D_CAPS && op<=SC_MAIN_SCENE3D_V2)
+        if (op>=SC_SCENE3D_CAPS && op<=SC_MAIN_SCENE3D_POSE)
             return f.retained.call(f.drawer,op,data,n,false);
         switch(op){
         case SC_MAIN_OPEN: {

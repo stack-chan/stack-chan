@@ -1018,7 +1018,8 @@ int32_t DrawerModel::closeRetainedRole(const sc_scene3d_scope& scope) {
     }
     return SC_INVALID;
 }
-int32_t DrawerModel::setRetainedScene(const sc_scene3d_v2_frame& frame,const scene3d::RetainedMesh& mesh) {
+int32_t DrawerModel::setRetainedScene(const sc_scene3d_v2_frame& frame,const scene3d::RetainedMesh& mesh,const sc_scene3d_pose* pose) {
+    if (pose && !scene3d::validPose(*pose,mesh.triangleCount,SC_SCENE3D_V2_MAX_TRIANGLES)) return SC_INVALID;
     if(!scene3d::validCamera(frame))return SC_INVALID;
     std::unique_lock writer(sceneWriter_,std::try_to_lock);
     if(!writer.owns_lock())return SC_BUSY;
@@ -1037,7 +1038,7 @@ int32_t DrawerModel::setRetainedScene(const sc_scene3d_v2_frame& frame,const sce
     const auto now=std::chrono::steady_clock::now();
     if(now<nextScene_)return SC_BUSY;
     nextScene_=now+std::chrono::milliseconds(40);
-    const auto result=next.presentRetained(frame,mesh,face?0:44);
+    const auto result=next.presentRetained(frame,mesh,face?0:44,pose);
     if(result!=SC_OK)return result;
     std::lock_guard guard(lock_);
     if(!owns() || (face && state_.screen!=ScreenKind::face))return SC_INVALID;

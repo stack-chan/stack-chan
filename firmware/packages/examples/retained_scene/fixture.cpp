@@ -23,7 +23,7 @@ struct Fixture {
     bool closing{};
     static int32_t dispatch(void* state,uint32_t op,uint8_t* data,uint32_t size) {
         auto& f=*static_cast<Fixture*>(state);
-        if(op>=SC_SCENE3D_CAPS && op<=SC_MAIN_SCENE3D_V2){
+        if(op>=SC_SCENE3D_CAPS && op<=SC_MAIN_SCENE3D_POSE){
             auto rc=f.retained.call(f.drawer,op,data,size,f.closing);
             if(rc==SC_OK && op==SC_MAIN_SCENE3D_V2)++f.frames;
             return rc;
@@ -148,6 +148,69 @@ std::vector<Pixels> run(Bytes& archive,unsigned slot,bool capture){
     std::cout<<"slot "<<slot<<" ordinary package: 4 real frames, retained update, rejected invalid mesh, stale scope, face recovery\n";
     return {initial,updated,foreground,resumed};
 }
+void verifyBands(const Pixels& childImage) {
+    Fixture f;
+    sc_mini_app_view view{};
+    assert(f.drawer.setMain(view));
+    sc_scene3d_scope scope{SC_SCENE3D_FOREGROUND,view.handle,0};
+    assert(f.call(SC_SCENE3D_ROLE_OPEN,scope)==SC_OK);
+    sc_scene3d_mesh_open open{scope.role,scope.token,0,3,1};
+    assert(f.call(SC_SCENE3D_MESH_OPEN,open)==SC_OK);
+    // Independent oracle: bake the 90 degree parent rotation, child offset
+    // and material tint into the mesh. Sample each time as a full viewport.
+    struct Upload {
+        sc_scene3d_mesh_write header;
+        sc_scene3d_v2_vertex vertices[3];
+        sc_scene3d_v2_triangle triangle;
+    } upload{{{scope.role,scope.token,open.revision},0},
+             {{1.25f,-1,0},{1.25f,1,0},{-.75f,0,0}}, {0,1,2,0x8000}};
+    assert(f.call(SC_SCENE3D_MESH_WRITE,upload)==SC_OK);
+    assert(f.call(SC_SCENE3D_MESH_COMMIT,upload.header.mesh)==SC_OK);
+    sc_scene3d_pose pose{};
+    pose.frame={upload.header.mesh,0x07e0,0,{0,0,6},{0,0,0},55};
+    pose.ortho_half_height=1.25f;
+    pose.ambient=0xffff;
+    pose.node_count=pose.bands=1;
+    auto& root=pose.nodes[0];
+    root.triangle_count=1;
+    root.w=1;
+    root.tint=0xffff;
+    auto render=[&] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(45));
+        assert(f.call(SC_MAIN_SCENE3D_POSE,pose)==SC_OK);
+        return draw(f.drawer.snapshot().canvas);
+    };
+    const auto still=render();
+    assert(still!=childImage);
+    pose.bands=4;
+    assert(render()==still);
+    pose.bands=1;
+    for (int i=0;i<4;++i) {
+        root.translation.x=-.2f*i;
+        auto full=render();
+        const int start=(44+49*i)*320;
+        assert(std::equal(full.begin()+start,full.begin()+start+49*320,childImage.begin()+start));
+    }
+    root.translation.x=0;
+    pose.ambient=0;
+    pose.diffuse=0xffff;
+    pose.light_direction={0,0,-1};
+    auto front=render();
+    pose.light_direction.z=1;
+    auto back=render();
+    assert(front!=back);
+    pose.light_direction.z=0;
+    assert(f.call(SC_MAIN_SCENE3D_POSE,pose)==SC_INVALID);
+    assert(draw(f.drawer.snapshot().canvas)==back);
+    assert(!scene3d::validPose(pose,1,128));
+    pose.diffuse=0;
+    pose.bands=4;
+    root.triangle_count=33;
+    assert(!scene3d::validPose(pose,33,128));
+    root.triangle_count=32;
+    assert(scene3d::validPose(pose,32,128));
+    std::cout<<"Rigid pose, flat light, zero delay, four independent time samples and cost cap passed\n";
+}
 void children() {
     Fixture f;
     sc_mini_app_view view{};
@@ -187,7 +250,12 @@ void children() {
     role.token=0;
     assert(f.call(SC_SCENE3D_ROLE_OPEN,role)==SC_OK);
     assert(invoke(SC_CHILD_FRAME)==SC_INVALID && !child.active());
-    for (int mode=1;mode<=10;++mode) {
+    assert(invoke(SC_CHILD_OPEN,packet("child11.wasm",SC_CHILD_RETAINED))==SC_OK);
+    assert(invoke(SC_CHILD_FRAME)==SC_OK);
+    verifyBands(draw(f.drawer.snapshot().canvas));
+    assert(invoke(SC_CHILD_CLOSE)==SC_OK);
+    for (int mode=1;mode<=15;++mode) {
+        if (mode==11) continue;
         auto bad = packet("child"+std::to_string(mode)+".wasm",SC_CHILD_RETAINED);
         assert(invoke(SC_CHILD_OPEN,bad)==SC_OK);
         assert(invoke(SC_CHILD_FRAME)==SC_INVALID && !child.active());
@@ -199,7 +267,7 @@ void children() {
     assert(invoke(SC_CHILD_FRAME)==SC_OK);
     assert(draw(f.drawer.snapshot().canvas)[142*320+160]==0xf800);
     assert(invoke(SC_CHILD_CLOSE)==SC_OK);
-    std::cout<<"Foreground lease, ten atomic refusals and V1 mixed child passed\n";
+    std::cout<<"Foreground lease, 14 atomic refusals and V1 mixed child passed\n";
 }
 int main(int argc,char**argv){
     children();

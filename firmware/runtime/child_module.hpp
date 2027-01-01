@@ -34,7 +34,7 @@ class Module {
     uint32_t lease_{}, calls_{};
     bool opened_{};
     scene3d::RetainedStore meshes_;
-    sc_scene3d_v2_frame pending_{};
+    sc_scene3d_pose pending_{};
     std::unique_ptr<uint8_t[]> bytes_;
     mod_loader::Module guest_;
     Clock::time_point next_{};
@@ -85,13 +85,19 @@ class Module {
             auto result = op == SC_SCENE3D_MESH_COMMIT ? meshes_.commit(ref) : meshes_.close(ref);
             return result == SC_OK ? SC_OK : deny();
         }
-        case SC_MAIN_SCENE3D_V2:
-            if (size != sizeof(pending_)) return deny();
+        case SC_MAIN_SCENE3D_POSE:
+        case SC_MAIN_SCENE3D_V2: {
+            const bool posed = op == SC_MAIN_SCENE3D_POSE;
+            if (size != (posed ? sizeof(pending_) : sizeof(pending_.frame))) return deny();
             std::memcpy(&pending_,data,size);
-            if (!scene3d::validCamera(pending_) || !meshes_.snapshot(pending_.mesh)) return deny();
+            const auto* mesh = meshes_.snapshot(pending_.frame.mesh);
+            if (!mesh || !scene3d::validCamera(pending_.frame)) return deny();
+            if (posed && !scene3d::validPose(pending_,mesh->triangleCount,SC_CHILD_RETAINED_TRIANGLES))
+                return deny();
             operation_ = op;
             frameSize_ = size;
             return SC_OK;
+        }
         default:
             return deny();
         }
@@ -145,10 +151,11 @@ class Module {
         frameSize_=0;violated_=false;
         if(!guest_.event(event) || violated_ || !frameSize_) {clear();return SC_INVALID;}
         int32_t status;
-        if (operation_ == SC_MAIN_SCENE3D_V2) {
-            const auto* mesh = meshes_.snapshot(pending_.mesh);
-            pending_.mesh.token = lease_;
-            status = drawer && mesh ? drawer->setRetainedScene(pending_,*mesh) : SC_INVALID;
+        if (lease_) {
+            const auto* mesh = meshes_.snapshot(pending_.frame.mesh);
+            pending_.frame.mesh.token = lease_;
+            auto* pose = operation_ == SC_MAIN_SCENE3D_POSE ? &pending_ : nullptr;
+            status = drawer && mesh ? drawer->setRetainedScene(pending_.frame,*mesh,pose) : SC_INVALID;
         } else {
             uint8_t* data;
             if (operation_==SC_MAIN_SCENE3D) {

@@ -6,7 +6,6 @@ extern "C" {
 #endif
 
 #define SC_LOCAL_TTS_RING_SAMPLES 8192
-#define SC_LOCAL_TTS_BUFFERED_SAMPLES 262144
 typedef struct sc_local_tts_stream sc_local_tts_stream;
 typedef struct {
     // UINT32_MAX indicates a caller-supplied model configuration.
@@ -44,12 +43,6 @@ sc_local_tts_status sc_local_tts_stream_start_source(const sc_local_tts_platform
     const sc_local_tts_model_source *source, const char *text, size_t bytes,
     sc_local_tts_options options, sc_local_tts_stream **out);
 
-/* Buffered delivery holds at most 512 KiB of PSRAM. No partial PCM is exposed
-   before successful completion. Exactly one of config or source is required. */
-sc_local_tts_status sc_local_tts_stream_start_buffered(const sc_local_tts_platform *platform,
-    const sc_local_tts_config *config, const sc_local_tts_model_source *source,
-    const char *text, size_t bytes, sc_local_tts_options options, sc_local_tts_stream **out);
-
 /* A single delivery relation shared by native, C++ MOD and XS adapters. */
 typedef enum { SC_LOCAL_TTS_PENDING, SC_LOCAL_TTS_SAMPLES, SC_LOCAL_TTS_END, SC_LOCAL_TTS_ERROR } sc_local_tts_poll_kind;
 typedef struct {
@@ -58,6 +51,11 @@ typedef struct {
     size_t samples;              /* positive only for SAMPLES */
 } sc_local_tts_poll_result;
 sc_local_tts_poll_result sc_local_tts_stream_poll(sc_local_tts_stream *s, int16_t *dst, size_t capacity);
+/* Wait for a bounded initial supply without allocating another PCM buffer.
+   A completed shorter successful utterance is ready; a terminal failure
+   never exposes any further samples to a speaker consumer. */
+sc_local_tts_poll_result sc_local_tts_stream_poll_ready(sc_local_tts_stream *s, int16_t *dst,
+    size_t capacity, size_t minimum_ready);
 void sc_local_tts_stream_cancel(sc_local_tts_stream *s);
 /* detach後はstreamを再参照しない。workerが終了するまで排他を保持する */
 void sc_local_tts_stream_detach(sc_local_tts_stream *s);

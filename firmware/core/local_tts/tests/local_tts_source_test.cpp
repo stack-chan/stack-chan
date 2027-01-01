@@ -13,19 +13,23 @@ void* pendingArg{};
 uint64_t clockUs{};
 int loads{}, releases{}, creates{}, destroys{}, fallbackCalls{}, sampleWrites{};
 bool ownerAlive{}, engineAlive{}, cancelInLoader{}, detachInLoader{}, denySpawn{};
-bool expectUnprepared{}, speakerPrepared{};
+bool expectPrepared{}, speakerPrepared{};
 int successfulLoads = -1;
 unsigned lastPreset{};
 unsigned speakChunks=1, reportCalls{};
-size_t allocatedBytes{}, overflowAboveBytes{};
+size_t allocatedBytes{};
 unsigned pcmAllocations{}, pcmReleases{};
 void* allocatedPcm{};
-bool denyBufferedAllocation{};
+bool denyPcmAllocation{};
+sc_local_tts_stream* interleavedConsumer{};
+size_t firstReadyAt{}, interleavedSamples{};
+bool recordText{};
 std::vector<std::string> synthesizedText;
 void* allocatePcm(size_t bytes) {
     assert(!allocatedPcm);
     allocatedBytes=bytes;
-    if (denyBufferedAllocation&&bytes>SC_LOCAL_TTS_RING_SAMPLES*sizeof(int16_t)) return nullptr;
+    assert(bytes==SC_LOCAL_TTS_RING_SAMPLES*sizeof(int16_t));
+    if (denyPcmAllocation) return nullptr;
     allocatedPcm=std::malloc(bytes);
     if (allocatedPcm) ++pcmAllocations;
     return allocatedPcm;
@@ -40,7 +44,7 @@ sc_local_tts_stream_metrics lastMetrics{};
 void report(const sc_local_tts_stream_metrics* metrics) { lastMetrics=*metrics; ++reportCalls; }
 
 bool spawn(void (*run)(void*), void* arg) {
-    if (expectUnprepared) assert(!speakerPrepared);
+    if (expectPrepared) assert(speakerPrepared);
     if (denySpawn) return false;
     assert(!pending);
     pending = run;
@@ -108,7 +112,7 @@ bool matches(sc_local_tts_poll_result result,sc_local_tts_poll_kind kind, size_t
 using namespace stackchan::voice;
 struct Output : AudioRuntime {
     unsigned prepareCalls{}, drainCalls{};
-    bool supportsPrepare{};
+    bool supportsPrepare{true};
     std::optional<Failure> prepareError, drainError;
     Status preparePlayback(PcmFormat f) override {
         assert(f.sampleRate==24000 && f.channels==1);
@@ -124,8 +128,6 @@ struct Output : AudioRuntime {
     Status setVolume(float) override { return success(); }
     Status read(PcmFormat,int16_t*,size_t) override { assert(false); return Failure::provider_failed; }
     Status write(PcmFormat,const int16_t*,size_t n) override {
-        // The standard renderer never submits PCM before the buffered worker completes.
-        assert(!ownerAlive && !engineAlive);
         if (supportsPrepare) assert(speakerPrepared);
         sampleWrites += int(n);
         return success();
@@ -159,19 +161,20 @@ extern "C" sc_local_tts_status sc_local_tts_create(const sc_local_tts_config* co
 extern "C" sc_local_tts_status sc_local_tts_speak(sc_local_tts*, const char* text, size_t bytes, sc_local_tts_options,
     sc_local_tts_write write, void* user, sc_local_tts_stats*) {
     assert(ownerAlive && engineAlive);
-    if (overflowAboveBytes) {
-        synthesizedText.emplace_back(text,bytes);
-        if (bytes>overflowAboveBytes) {
-            int16_t block[128]{};
-            for (unsigned i=0;i<=SC_LOCAL_TTS_BUFFERED_SAMPLES/128;++i)
-                if (!write(user,block,128)) return SC_LOCAL_TTS_CANCELLED;
-            assert(false);
-        }
-    }
+    if (recordText) synthesizedText.emplace_back(text,bytes);
     int16_t pcm[]{1,2};
     for (unsigned i=0;i<speakChunks;++i) {
         clockUs += advancePerChunk;
         if (!write(user, pcm, 2)) return SC_LOCAL_TTS_CANCELLED;
+        if (interleavedConsumer) {
+            const auto r=sc_local_tts_stream_poll_ready(interleavedConsumer,pcm,2,
+                firstReadyAt?1:stackchan::speech::localSpeechPrefillSamples);
+            if (r.kind==SC_LOCAL_TTS_SAMPLES) {
+                assert(ownerAlive&&engineAlive&&r.samples==2);
+                if (!firstReadyAt) firstReadyAt=(i+1)*2;
+                interleavedSamples+=r.samples;
+            } else assert(r.kind==SC_LOCAL_TTS_PENDING);
+        }
     }
     return SC_LOCAL_TTS_OK;
 }
@@ -191,7 +194,8 @@ int main() {
     Output startupOutput;
     assert(std::holds_alternative<std::monostate>(stackchan::speech::renderLocalSpeech(platform,SC_KOME_MIN,
         {startupOutput},"abc",{},fallback)));
-    assert(fallbackCalls == 1 && sampleWrites == 0 && startupOutput.prepareCalls==0);
+    assert(fallbackCalls == 1 && sampleWrites == 0 && startupOutput.prepareCalls==1);
+    startupOutput.release();
     fallbackCalls = 0;
     sc_local_tts_register_external_models(&source);
     auto* stream = start();
@@ -222,17 +226,16 @@ int main() {
     assert(matches(poll(stream),SC_LOCAL_TTS_ERROR,0,SC_LOCAL_TTS_UNAVAILABLE) && releases == 4);
     sc_local_tts_stream_detach(stream);
 
-    // Reserve output after synthesis has released the model. A reservation
-    // failure submits no PCM; unsupported native implementations retain lazy behavior.
+    // Reserve output before inference. Reservation failure must not start a worker.
     Output prepared;
     prepared.supportsPrepare=true;
     prepared.prepareError=Failure::provider_failed;
     successfulLoads=-1;
-    expectUnprepared=true;
+    expectPrepared=true;
     const auto beforeLoads=loads;
     assert(std::get<Failure>(stackchan::speech::renderLocalSpeech(platform,SC_KOME_MIN,
         {prepared},"abc",{},fallback)) == Failure::provider_failed);
-    assert(prepared.prepareCalls==1 && loads==beforeLoads+1 && !pending && !sampleWrites && !fallbackCalls);
+    assert(prepared.prepareCalls==1 && loads==beforeLoads && !pending && !sampleWrites && !fallbackCalls);
     prepared.prepareError.reset();
     assert(std::get<Failure>(stackchan::speech::renderLocalSpeech(platform,SC_KOME_MIN,
         {prepared},"abc",[]{return true;},fallback)) == Failure::cancelled);
@@ -245,9 +248,9 @@ int main() {
     sampleWrites=0;
     assert(std::get<Failure>(stackchan::speech::renderLocalSpeech(platform,SC_KOME_MIN,
         {prepared},"abc",[&]{return prepared.prepareCalls==cancelAtPrepare;},fallback))==Failure::cancelled);
-    assert(!sampleWrites&&speakerPrepared&&!allocatedPcm);
+    assert(!sampleWrites&&speakerPrepared&&!allocatedPcm&&!pending);
     prepared.abortPlayback();
-    expectUnprepared=false;
+    expectPrepared=false;
     sampleWrites=0;
     successfulLoads=0;
 
@@ -255,13 +258,16 @@ int main() {
     Output output;
     using stackchan::speech::renderLocalSpeech;
     assert(std::holds_alternative<std::monostate>(renderLocalSpeech(platform,SC_KOME_MIN,{output},"abc",{},fallback)));
-    assert(fallbackCalls == 1 && sampleWrites == 0 && output.prepareCalls==0);
+    assert(fallbackCalls == 1 && sampleWrites == 0 && output.prepareCalls==1);
+    output.release();
     successfulLoads = 1;
     const std::string longText(SC_LOCAL_TTS_MAX_TEXT_BYTES + 1, 'x');
     assert(std::get<Failure>(renderLocalSpeech(platform,SC_KOME_MIN,{output},longText,{},fallback)) == Failure::unsupported_capability);
     assert(fallbackCalls == 1 && sampleWrites == 2);
+    output.abortPlayback();
     assert(std::get<Failure>(renderLocalSpeech(platform,SC_KOME_MIN,{output},"abc",{},nullptr)) == Failure::unsupported_capability);
     assert(fallbackCalls == 1 && releases == loads);
+    output.abortPlayback();
     successfulLoads = -1;
     assert(sc_local_tts_start_preset(&platform,SC_MAME,"x",1,{},&stream) == SC_LOCAL_TTS_OK);
     // Registered source is copied at start; removing the registration does not invalidate the worker.
@@ -304,130 +310,109 @@ int main() {
     sc_local_tts_stream_detach(stream);
     assert(releases==loads && !ownerAlive && !engineAlive);
 
-    // Whole-segment buffering has a separate hard PSRAM budget, and never
-    // exposes an incomplete or unsuccessful synthesis to its consumer.
-    auto bufferedStart = [&] {
-        sc_local_tts_stream* s{};
-        assert(sc_local_tts_start_preset_buffered(&platform,SC_KOME_MIN,"abc",3,{},&s)==SC_LOCAL_TTS_OK);
-        assert(allocatedBytes==SC_LOCAL_TTS_BUFFERED_SAMPLES*sizeof(int16_t));
-        return s;
-    };
-    speakChunks=SC_LOCAL_TTS_RING_SAMPLES/2+10;
-    stream=bufferedStart();
+    // A real interleaving consumes the shared bounded ring before synthesis
+    // finishes. The first poll waits for exactly the selected watermark.
+    speakChunks=SC_LOCAL_TTS_RING_SAMPLES;
+    stream=start();
+    assert(allocatedBytes==SC_LOCAL_TTS_RING_SAMPLES*sizeof(int16_t));
+    assert(matches(sc_local_tts_stream_poll_ready(stream,nullptr,2,1),SC_LOCAL_TTS_ERROR,0,SC_LOCAL_TTS_INVALID));
     assert(matches(poll(stream),SC_LOCAL_TTS_PENDING));
+    interleavedConsumer=stream;firstReadyAt=interleavedSamples=0;
     worker();
-    assert(lastMetrics.result==SC_LOCAL_TTS_OK && lastMetrics.samples==SC_LOCAL_TTS_RING_SAMPLES+20);
-    assert(!lastMetrics.backpressure_us);
-    size_t total{};
+    interleavedConsumer=nullptr;
+    assert(firstReadyAt==stackchan::speech::localSpeechPrefillSamples);
+    assert(interleavedSamples>SC_LOCAL_TTS_RING_SAMPLES&&lastMetrics.result==SC_LOCAL_TTS_OK);
+    size_t total=interleavedSamples;
     for(;;){const auto r=poll(stream); if(matches(r,SC_LOCAL_TTS_END)) break;
         assert(r.kind==SC_LOCAL_TTS_SAMPLES&&r.status==SC_LOCAL_TTS_OK);total+=r.samples;}
-    assert(total==SC_LOCAL_TTS_RING_SAMPLES+20);
+    assert(total==2*speakChunks);
     sc_local_tts_stream_detach(stream);
 
-    speakChunks=SC_LOCAL_TTS_BUFFERED_SAMPLES/2+1;
-    stream=bufferedStart();worker();
-    assert(lastMetrics.result==SC_LOCAL_TTS_OUTPUT_LIMIT);
-    assert(matches(poll(stream),SC_LOCAL_TTS_ERROR,0,SC_LOCAL_TTS_OUTPUT_LIMIT));
+    // A short successful utterance must not wait forever for a full watermark.
+    speakChunks=1;stream=start();worker();
+    int16_t pcm[2]{};
+    assert(matches(sc_local_tts_stream_poll_ready(stream,pcm,2,stackchan::speech::localSpeechPrefillSamples),
+        SC_LOCAL_TTS_SAMPLES,2));
+    assert(matches(poll(stream),SC_LOCAL_TTS_END));
     sc_local_tts_stream_detach(stream);
+
+    // A failed producer with queued samples cannot leak further audio to the
+    // standard speaker even though explicit low-level readers retain their ABI.
+    speakChunks=SC_LOCAL_TTS_RING_SAMPLES/2+1;stream=start();worker();
+    assert(matches(sc_local_tts_stream_poll_ready(stream,pcm,2,1),SC_LOCAL_TTS_ERROR,0,SC_LOCAL_TTS_FAILED));
+    assert(matches(poll(stream),SC_LOCAL_TTS_SAMPLES,2));
+    sc_local_tts_stream_detach(stream);
+
     speakChunks=6;advancePerChunk=100000;
-    stream=bufferedStart();sc_local_tts_stream_cancel(stream);worker();
-    assert(lastMetrics.result==SC_LOCAL_TTS_CANCELLED && !lastMetrics.samples);
+    stream=start();sc_local_tts_stream_cancel(stream);worker();
+    assert(lastMetrics.result==SC_LOCAL_TTS_CANCELLED&&!lastMetrics.samples);
     assert(matches(poll(stream),SC_LOCAL_TTS_ERROR,0,SC_LOCAL_TTS_CANCELLED));
     sc_local_tts_stream_detach(stream);
-    stream=bufferedStart();cancelOnYield=stream;worker();
-    assert(lastMetrics.result==SC_LOCAL_TTS_CANCELLED && lastMetrics.samples==6);
+    stream=start();worker();sc_local_tts_stream_cancel(stream);
     assert(matches(poll(stream),SC_LOCAL_TTS_ERROR,0,SC_LOCAL_TTS_CANCELLED));
     sc_local_tts_stream_detach(stream);
-    stream=bufferedStart();worker();sc_local_tts_stream_cancel(stream);
-    assert(matches(poll(stream),SC_LOCAL_TTS_ERROR,0,SC_LOCAL_TTS_CANCELLED));
-    sc_local_tts_stream_detach(stream);
-    assert(!ownerAlive&&!engineAlive&&releases==loads);
 
     // Consumer timeout does not free storage owned by a not-yet-run worker.
-    stream=bufferedStart();
-    clockUs+=35000000;
+    stream=start();clockUs+=35000000;
     assert(matches(poll(stream),SC_LOCAL_TTS_ERROR,0,SC_LOCAL_TTS_FAILED));
-    sc_local_tts_stream_detach(stream);
-    assert(allocatedPcm);
-    worker();
+    sc_local_tts_stream_detach(stream);assert(allocatedPcm);worker();
     assert(!allocatedPcm&&pcmAllocations==pcmReleases);
 
     speakChunks=1;advancePerChunk=0;
-    Output bufferedOutput;bufferedOutput.supportsPrepare=true;
+    Output streamingOutput;
     sampleWrites=0;
     auto before=loads;
-    expectUnprepared=true;
-    denyBufferedAllocation=true;
-    assert(std::get<Failure>(renderLocalSpeech(platform,SC_KOME_MIN,{bufferedOutput},"abc",{},fallback))==Failure::resource_exhausted);
-    assert(!sampleWrites&&loads==before&&!pending&&!bufferedOutput.prepareCalls);
-    denyBufferedAllocation=false;
-    auto prepareBefore=bufferedOutput.prepareCalls;
-    assert(renderLocalSpeech(platform,SC_KOME_MIN,{bufferedOutput},"",{},fallback)==success());
-    assert(bufferedOutput.prepareCalls==prepareBefore&&loads==before);
-    assert(renderLocalSpeech(platform,SC_KOME_MIN,{bufferedOutput},"hello",{},fallback)==success());
-    assert(sampleWrites==2&&loads==before+1&&bufferedOutput.prepareCalls==prepareBefore+1);
-    bufferedOutput.release();
+    expectPrepared=true;
+    denyPcmAllocation=true;
+    assert(std::get<Failure>(renderLocalSpeech(platform,SC_KOME_MIN,{streamingOutput},"abc",{},fallback))==Failure::resource_exhausted);
+    assert(!sampleWrites&&loads==before&&!pending&&streamingOutput.prepareCalls==1);
+    streamingOutput.abortPlayback();
+    denyPcmAllocation=false;
+    auto prepareBefore=streamingOutput.prepareCalls;
+    assert(renderLocalSpeech(platform,SC_KOME_MIN,{streamingOutput},"",{},fallback)==success());
+    assert(streamingOutput.prepareCalls==prepareBefore&&loads==before);
+    assert(renderLocalSpeech(platform,SC_KOME_MIN,{streamingOutput},"hello",{},fallback)==success());
+    assert(sampleWrites==2&&loads==before+1&&streamingOutput.prepareCalls==prepareBefore+1);
+    streamingOutput.release();
     assert(!allocatedPcm&&pcmAllocations==pcmReleases);
     sampleWrites=0;
     auto completedBefore=reportCalls;
-    prepareBefore=bufferedOutput.prepareCalls;
-    assert(std::get<Failure>(renderLocalSpeech(platform,SC_KOME_MIN,{bufferedOutput},"hello",
+    assert(std::get<Failure>(renderLocalSpeech(platform,SC_KOME_MIN,{streamingOutput},"hello",
         [&]{return reportCalls>completedBefore;},fallback))==Failure::cancelled);
-    assert(!sampleWrites&&!allocatedPcm&&bufferedOutput.prepareCalls==prepareBefore);
+    assert(!sampleWrites&&!allocatedPcm);
+    streamingOutput.abortPlayback();
     speakChunks=300;
-    assert(std::get<Failure>(renderLocalSpeech(platform,SC_KOME_MIN,{bufferedOutput},"hello",
+    assert(std::get<Failure>(renderLocalSpeech(platform,SC_KOME_MIN,{streamingOutput},"hello",
         [&]{return sampleWrites>=512;},fallback))==Failure::cancelled);
     assert(sampleWrites==512&&!allocatedPcm);
-    bufferedOutput.abortPlayback();
+    streamingOutput.abortPlayback();
     speakChunks=1;
 
-    // Overflow retries only the unplayed segment; preserving all UTF-8 bytes.
+    // The text input limit remains independent of PCM length. UTF-8 text is
+    // reconstructed without truncation or repeated fallback on a later failure.
     const std::string english="   Hello. More text to read now.";
     assert(stackchan::speech::localSegment(english,24)==9);
-    const std::string leading="   "+std::string(150,'x');
-    assert(stackchan::speech::localSegment(leading)==stackchan::speech::localSpeechSegmentBytes);
     std::string japanese;
-    for(unsigned i=0;i<12;++i)japanese+="こんにちは。";
+    for(unsigned i=0;i<200;++i)japanese+="こんにちは。";
     std::string reconstructed;
     size_t offset=0;
     unsigned parts=0;
     while(offset<japanese.size()){
         const auto n=stackchan::speech::localSegment(std::string_view(japanese).substr(offset));
-        assert(n>0&&n<=stackchan::speech::localSpeechSegmentBytes);
-        reconstructed+=japanese.substr(offset,n);
-        offset+=n;++parts;
+        assert(n>0&&n<=SC_LOCAL_TTS_MAX_TEXT_BYTES);
+        reconstructed+=japanese.substr(offset,n);offset+=n;++parts;
         if(offset<japanese.size())assert((static_cast<unsigned char>(japanese[offset])&0xc0)!=0x80);
     }
     assert(parts>=2&&reconstructed==japanese);
-    overflowAboveBytes=42;
-    synthesizedText.clear();sampleWrites=0;
-    prepareBefore=bufferedOutput.prepareCalls;
-    const auto drainBefore=bufferedOutput.drainCalls;
-    assert(renderLocalSpeech(platform,SC_KOME_MIN,{bufferedOutput},japanese,{},fallback)==success());
-    reconstructed.clear();unsigned successfulSegments=0, overflowingSegments=0;
-    for(const auto& piece:synthesizedText) {
-        if(piece.size()<=overflowAboveBytes){reconstructed+=piece;++successfulSegments;}
-        else ++overflowingSegments;
-    }
-    assert(overflowingSegments>0&&successfulSegments>1&&reconstructed==japanese);
-    assert(sampleWrites==int(successfulSegments*2));
-    assert(bufferedOutput.prepareCalls==prepareBefore+successfulSegments);
-    assert(bufferedOutput.drainCalls==drainBefore+successfulSegments-1);
-    bufferedOutput.release();
-    overflowAboveBytes=0;
-    bufferedOutput.drainError=Failure::provider_failed;
-    sampleWrites=0;
-    const auto failedDrainLoads=loads;
-    assert(std::get<Failure>(renderLocalSpeech(platform,SC_KOME_MIN,{bufferedOutput},japanese,{},fallback))==Failure::provider_failed);
-    assert(loads==failedDrainLoads+1&&sampleWrites==2);
-    bufferedOutput.abortPlayback();bufferedOutput.drainError.reset();
-    sampleWrites=0;
-    const auto cancelAtDrain=bufferedOutput.drainCalls+1;
-    assert(std::get<Failure>(renderLocalSpeech(platform,SC_KOME_MIN,{bufferedOutput},japanese,
-        [&]{return bufferedOutput.drainCalls==cancelAtDrain;},fallback))==Failure::cancelled);
-    assert(sampleWrites==2&&!speakerPrepared);
-    expectUnprepared=false;
-    // The worker itself never owns an output; all stream/engine leases are gone.
+    recordText=true;synthesizedText.clear();sampleWrites=0;
+    prepareBefore=streamingOutput.prepareCalls;
+    assert(renderLocalSpeech(platform,SC_KOME_MIN,{streamingOutput},japanese,{},fallback)==success());
+    reconstructed.clear();
+    for(const auto& piece:synthesizedText) reconstructed+=piece;
+    assert(reconstructed==japanese&&sampleWrites==int(parts*2));
+    assert(streamingOutput.prepareCalls==prepareBefore+1&&!streamingOutput.drainCalls);
+    streamingOutput.release();recordText=false;
+    expectPrepared=false;
     assert(!ownerAlive&&!engineAlive&&releases==loads);
     assert(!allocatedPcm&&pcmAllocations==pcmReleases);
 }

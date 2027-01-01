@@ -1,6 +1,8 @@
 #include "stackchan/cores3_audio.hpp"
 #include "stackchan/mod_abi.h"
 #include "cores3_stream.hpp"
+#include "playback_pcm.hpp"
+#include <vector>
 #include "freertos/task.h"
 #include <atomic>
 #include <cassert>
@@ -53,6 +55,24 @@ Status CoreS3Stream::write(const int16_t*,size_t n,size_t& accepted){
 }
 
 int main(){
+    // Compare the optimized exact 24->48 kHz path against the original
+    // interpolation equation across split writes and signed extremes.
+    const std::vector<int16_t> input{-32768,32767,-3,0,2,-1,100,-99};
+    std::vector<int16_t> reference{input.front()}, actual;
+    for(size_t i=1;i<input.size();++i) {
+        reference.push_back((int32_t(input[i-1])*24000+int32_t(input[i])*24000)/48000);
+        reference.push_back(input[i]);
+    }
+    reference.push_back(input.back());
+    PlaybackPcm pcm24(24000);
+    auto submit=[&](int16_t* mono,size_t count)->Status {
+        actual.insert(actual.end(),mono,mono+count);return success();
+    };
+    assert(pcm24.render(input.data(),3,false,submit)==success());
+    assert(pcm24.render(input.data()+3,input.size()-3,false,submit)==success());
+    assert(pcm24.render(nullptr,0,true,submit)==success());
+    assert(actual==reference);
+
     static_assert(SC_AUDIO_PREPARE==78&&SC_AUDIO_DRAIN==79&&SC_AUDIO_WRITE==15);
     auto& audio=coreS3Audio();
     const PcmFormat mono{24000,1};

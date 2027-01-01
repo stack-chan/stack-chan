@@ -309,6 +309,7 @@ struct Audio final : AudioRuntime {
     Status acquire(MediaBudget, LevelListener = {}) override { assert(!leased); leased = true; return success(); }
     Status setInputEnabled(bool) override { return Failure::unsupported_capability; }
     Status setVolume(float) override { return success(); }
+    Status preparePlayback(PcmFormat f) override { assert(leased&&f.sampleRate==24000&&f.channels==1); return success(); }
     Status read(PcmFormat, int16_t*, size_t) override { return Failure::unsupported_capability; }
     Status write(PcmFormat format, const int16_t* data, size_t count) override {
         assert(leased && format.sampleRate == 24000 && format.channels == 1 && data && count && count <= 512);

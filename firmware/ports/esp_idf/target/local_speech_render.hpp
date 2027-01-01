@@ -16,9 +16,19 @@ inline voice::Status localFailure(sc_local_tts_status status) {
     default: return Failure::provider_failed;
     }
 }
-// Start with a conservative 128-byte segment; actual sample count is checked
-// by the fixed PCM budget, and only an unplayed overflowing segment is retried.
-inline constexpr size_t localSpeechSegmentBytes = 128;
+// Split only at the bounded native input limit, not a whole-output PCM budget.
+inline constexpr size_t localSpeechSegmentBytes = SC_LOCAL_TTS_MAX_TEXT_BYTES;
+// Initial experimental watermark: half of the existing ring, not a second
+// utterance buffer. Real-time acceptance must be evaluated on CoreS3.
+inline constexpr size_t localSpeechPrefillSamples = SC_LOCAL_TTS_RING_SAMPLES / 2;
+static_assert(localSpeechPrefillSamples && localSpeechPrefillSamples < SC_LOCAL_TTS_RING_SAMPLES);
+enum class Delivery { awaiting, submitted };
+constexpr bool mayFallback(Delivery phase, sc_local_tts_status code) {
+    return phase == Delivery::awaiting && code == SC_LOCAL_TTS_UNAVAILABLE;
+}
+static_assert(mayFallback(Delivery::awaiting, SC_LOCAL_TTS_UNAVAILABLE));
+static_assert(!mayFallback(Delivery::submitted, SC_LOCAL_TTS_UNAVAILABLE));
+static_assert(!mayFallback(Delivery::awaiting, SC_LOCAL_TTS_FAILED));
 inline size_t localSegment(std::string_view text, size_t limit = localSpeechSegmentBytes) {
     auto n = std::min({text.size(), limit, size_t(SC_LOCAL_TTS_MAX_TEXT_BYTES)});
     if (n == text.size()) return n;
@@ -48,75 +58,57 @@ inline voice::Status renderLocalSpeech(const sc_local_tts_platform& platform, sc
     const auto cancelled = [&] { return aborted && aborted(); };
     if (cancelled()) return Failure::cancelled;
     if (text.empty()) return voice::success();
-    bool submitted = false;
+    Delivery delivered = Delivery::awaiting;
     const auto failure = [&](sc_local_tts_status code) -> voice::Status {
         if (cancelled()) return Failure::cancelled;
-        if (code == SC_LOCAL_TTS_UNAVAILABLE && !submitted && fallback)
+        if (mayFallback(delivered, code) && fallback)
             return fallback(speaker, text, aborted);
         return localFailure(code);
     };
+    // The physical speaker reservation must precede inference allocation on
+    // CoreS3. The enclosing job still owns the logical lease and final abort/drain.
+    const auto prepared = speaker.runtime.preparePlayback({24000, 1});
+    if (std::holds_alternative<Failure>(prepared)) return prepared;
+    if (cancelled()) return Failure::cancelled;
     for (size_t offset = 0; offset < text.size();) {
-        if (cancelled()) return Failure::cancelled;
-        auto bytes = localSegment(text.substr(offset));
+        const auto bytes = localSegment(text.substr(offset));
         if (!bytes) return Failure::unsupported_capability;
-        for (unsigned retry = 0;; ++retry) {
-            if (cancelled()) return Failure::cancelled;
-            sc_local_tts_stream* stream{};
-            const auto result = sc_local_tts_start_preset_buffered(&platform, preset, text.data() + offset, bytes,
-                {preset == SC_MAME ? 1 : 0, 1, 1, 42}, &stream);
-            if (result != SC_LOCAL_TTS_OK) return failure(result);
-            sc_local_tts_status terminal = SC_LOCAL_TTS_OK;
-            bool playing = false;
-            {
-                struct Owner {
-                    sc_local_tts_stream* stream;
-                    ~Owner() { sc_local_tts_stream_detach(stream); }
-                } owner{stream};
-                const auto begin = platform.now_us();
-                for (;;) {
+        if (cancelled()) return Failure::cancelled;
+        sc_local_tts_stream* stream{};
+        const auto result = sc_local_tts_start_preset(&platform, preset, text.data() + offset, bytes,
+            {preset == SC_MAME ? 1 : 0, 1, 1, 42}, &stream);
+        if (result != SC_LOCAL_TTS_OK) return failure(result);
+        sc_local_tts_status terminal = SC_LOCAL_TTS_OK;
+        {
+            struct Owner {
+                sc_local_tts_stream* stream;
+                ~Owner() { sc_local_tts_stream_detach(stream); }
+            } owner{stream};
+            auto ready = delivered == Delivery::awaiting ? localSpeechPrefillSamples : size_t(1);
+            int16_t pcm[512];
+            for (;;) {
+                if (cancelled()) return Failure::cancelled;
+                const auto read = sc_local_tts_stream_poll_ready(stream, pcm, 512, ready);
+                switch (read.kind) {
+                case SC_LOCAL_TTS_ERROR: terminal = read.status; break;
+                case SC_LOCAL_TTS_END: break;
+                case SC_LOCAL_TTS_PENDING: platform.sleep_ms(1); continue;
+                case SC_LOCAL_TTS_SAMPLES:
                     if (cancelled()) return Failure::cancelled;
-                    if (!playing && platform.now_us() - begin >= 35000000)
-                        return Failure::deadline_exceeded;
-                    int16_t pcm[512];
-                    const auto read = sc_local_tts_stream_poll(stream, pcm, 512);
-                    if (read.kind == SC_LOCAL_TTS_ERROR) { terminal = read.status; break; }
-                    if (read.kind == SC_LOCAL_TTS_END) break;
-                    if (read.kind == SC_LOCAL_TTS_SAMPLES) {
-                        if (cancelled()) return Failure::cancelled;
-                        if (!playing) {
-                            // Buffered PCM is exposed only after the model and its workspace
-                            // are destroyed. Retain the logical lease but reserve DMA now.
-                            const auto prepared = speaker.runtime.preparePlayback({24000, 1});
-                            if (const auto* failure = std::get_if<Failure>(&prepared);
-                                failure && *failure != Failure::unsupported_capability)
-                                return *failure;
-                            if (cancelled()) return Failure::cancelled;
-                        }
-                        playing = submitted = true;
-                        auto written = speaker.write({24000, 1}, pcm, read.samples);
-                        if (std::holds_alternative<Failure>(written)) return written;
-                    } else platform.sleep_ms(1);
-                }
-            }
-            if (terminal == SC_LOCAL_TTS_OK) {
-                // Release the physical output before another segment's model allocations.
-                // The enclosing speech job still owns the logical lease and final drain.
-                if (playing && offset + bytes < text.size()) {
-                    if (cancelled()) return Failure::cancelled;
-                    const auto drained = speaker.runtime.drainPlayback();
-                    if (const auto* failure = std::get_if<Failure>(&drained);
-                        failure && *failure != Failure::unsupported_capability)
-                        return *failure;
-                    if (cancelled()) return Failure::cancelled;
+                    // Once any sample is submitted, fallback/retry would repeat
+                    // speech. Treat all later producer/output failures as errors.
+                    delivered = Delivery::submitted;
+                    ready = 1;
+                    if (auto written = speaker.write({24000, 1}, pcm, read.samples);
+                        std::holds_alternative<Failure>(written)) return written;
+                    continue;
                 }
                 break;
             }
-            if (terminal != SC_LOCAL_TTS_OUTPUT_LIMIT) return failure(terminal);
-            // The buffered mode exposes no partial output on overflow.
-            const auto smaller = localSegment(text.substr(offset, bytes), bytes / 2);
-            if (retry >= 6 || !smaller || smaller >= bytes) return Failure::resource_exhausted;
-            bytes = smaller;
         }
+        if (terminal != SC_LOCAL_TTS_OK) return failure(terminal);
+        // No physical drain/reopen between input segments. The same output lease
+        // remains active; subsequent model setup can still create a boundary gap.
         offset += bytes;
     }
     return voice::success();

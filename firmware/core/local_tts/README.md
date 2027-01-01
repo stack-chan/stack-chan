@@ -61,11 +61,11 @@ An unset TTS provider retains the existing FormantTTS on C++ and board
 StackchanVoice default on Moddable, even in model-enabled developer builds.
 Select `tts.type=kome-min`, `kome`, or `mame` explicitly through preferences
 or, on Moddable, MOD configuration. Saved settings take priority and are not
-rewritten. Existing non-model builds retain their prior provider. Ordinary Moddable playback
-keeps its tested streaming behavior. C++ standard speech generates one bounded
-segment entirely before it starts playback, because actual CoreS3 C++ synthesis
-runs slower than real time. The slower startup is intentional. The default
-speaker renderer falls back to the existing offline renderer if the needed SD
+rewritten. Existing non-model builds retain their prior provider. Both ordinary
+model speech and explicit PCM streaming now use the same bounded worker. C++
+streaming is a developer candidate, not a demonstrated continuous playback
+replacement yet. The standard speaker renderer falls back to the existing
+offline renderer if the needed SD
 pack is unavailable, only before PCM is submitted. Explicit provider calls
 report unavailability rather than silently playing a different engine.
 
@@ -83,36 +83,43 @@ report unavailability rather than silently playing a different engine.
   without submitting any PCM. Check the returned status; abort the lease on
   failure. Older Hosts may return `SC_UNAVAILABLE` for this additive ABI 1
   operation; do not attempt model playback on an incompatible Host. For other
-  PCM destinations, no speaker lease or preparation is required. Buffered standard `startSay` instead prepares after successful synthesis
-  and model destruction; it retains the logical speaker lease. Poll pending
+  PCM destinations, no speaker lease or preparation is required. Standard
+  `startSay` also prepares before synthesis and retains one logical speaker
+  lease until the enclosing job completes or aborts. Poll pending
   PCM on a timer, not a blocking MOD event. `SC_BUSY` means pending, not EOF.
   Drain the speaker on successful completion; release the stream and speaker
   on failure or cancellation. For a WASM module, construct these nontrivial
   resource owners during its lifecycle, following existing SDK ownership examples,
   rather than as globals requiring C++ static destructor registration.
 
-The low-level streaming worker uses a bounded 8,192-sample (16 KiB) PSRAM
-PCM ring. The C++ ordinary renderer uses the same worker in buffered mode,
-with a single fixed 262,144-sample (512 KiB, 10.92 seconds at 24 kHz) PSRAM
-allocation instead of the ring, using the existing explicit PSRAM allocator
-rather than consuming DMA-capable internal RAM. No PCM is exposed until a
-segment has successfully completed. Text is split at sentence or phrase boundaries
-within an initial conservative 128-byte UTF-8 bound. If a segment exceeds
-the audio capacity, it is discarded before playback and retried with a
-smaller UTF-8-safe segment, with a bounded retry count. Remaining text is
-not truncated. Each segment loads and verifies the SD model independently.
-A long utterance can pause between segments; a future measured optimization
-should record model load counts and the audible inter-segment gaps. Playback
-can report a
-resource limit if even the smaller segment cannot fit. Each segment owns and
-releases its own model worker, so the pause can include model initialization.
-The renderer drains and closes physical playback between segments so that
-I2S DMA resources do not overlap the next model allocation. This deferred
-reservation is specific to buffered standard speech; explicit streaming
-callers must continue to reserve speaker resources before synthesis.
-Allocation errors, cancellation during synthesis and failed synthesis expose no
-partial segment. Cancellation during playback stops that playback through the
-existing speaker lease.
+Every model speech path uses one bounded 8,192-sample (16 KiB, 341 ms at
+24 kHz) PSRAM ring, with no whole-utterance PCM allocation. A callback can
+publish progressively if its samples exceed available space. Only the first
+speaker poll of C++ standard speech uses an experimental 4,096-sample
+watermark in that same ring; short completed utterances may start earlier.
+The existing speaker queue has its own 40 ms speech budget and physical DMA
+reservation. After the first poll, consume available chunks immediately. The
+watermark does not increase memory allocation or promise uninterrupted
+speech if production is persistently slower than playback.
+
+Input uses the existing 2,048-byte UTF-8-safe native limit. Longer text is
+split at a sentence/phrase boundary when possible, without truncation.
+Each segment releases its model worker but retains the speaker lease and
+physical preparation. This avoids repeated physical drain/reopen, though
+SD verification and initialization per segment can still cause a gap.
+Measure model-load counts and audible inter-segment gaps before introducing
+a persistent model cache. The standard speaker fails immediately on a
+terminal producer error. Fallback to Formant is permitted only for an
+unavailable model before any PCM is submitted; a later error/cancellation
+stops playback rather than repeating partial speech or starting another engine.
+Explicit stream clients retain their prior typed poll/ABI mapping.
+
+The shared worker uses an atomic single-producer/single-consumer transfer
+relation. Compile-time checks exhaust valid transfers for a small ring,
+including unsigned counter wrap, and check both ownership-release orders.
+Runtime tests exercise the actual ring, prefill before completion, short
+terminal success, failure with queued samples, stall, cancellation and
+late worker release. These contracts bound memory, not vendor liveness.
 
 Streaming backpressure waits are bounded to 2 seconds; speech callback work has
 a 30-second deadline. At PCM callback and model-initialization boundaries the
@@ -189,7 +196,7 @@ RTOS/heap and playback paths, so this is not an intrinsic model benchmark.
 No-speaker C++ synthesis of the same phrase took 989 ms, with 2,369 ms total
 worker lifetime.
 
-A matched comparison of FormantTTS and Kome-min on the same CoreS3 Host,
+A previous buffered-candidate comparison of FormantTTS and Kome-min on the same CoreS3 Host,
 voice volume and kana phrases ran 16 cases, including silent PCM consumption
 and actual playback, two repetitions each. The following medians are not
 model-intrinsic benchmarks; durations differ between renderers. Direct PCM
@@ -213,13 +220,29 @@ were comparable in this short benchmark, but it did not measure active CPU
 utilization or equivalent phonetic quality. These substantial latency and
 memory differences are why the existing default is retained. Moddable's
 StackchanVoice and local model were not compared under these same conditions.
- Optimize the SD load phase separately before considering a
-persistent model cache. Buffered playback primarily trades startup latency
-for continuity; delaying DMA reservation avoids concurrent hardware/model
-allocation. Numeric terminal producer metrics report
-sample count, first PCM, synthesis time, callback gaps and time spent yielding
-or waiting for backpressure; no spoken text or PCM is logged. Measure actual
-production real-time factor before choosing a startup prebuffer.
+Optimize and measure the streaming candidate before changing the current
+provider defaults or calling it ready for uninterrupted speech. On the same
+orange diagnostic, direct Kome-min long synthesis took 2.516 s for 3.25 s
+of PCM (RTF 0.77); preprepared speaker without writes took 2.806 s (0.86),
+while speaker-active streaming took 4.921 s (1.51). A sustained RTF greater
+than 1 cannot be compensated by any fixed finite prebuffer for unbounded
+utterances. The observed slowdown during physical playback, rather than
+SD setup alone, needs isolation.
+
+For the next matched device comparison, measure model initialization/read
+and verification, direct sink, prepared-only sink, and actual playback with
+identical text/volume/rate, including cold/warm and repeated segments.
+Record worker core/priority and time, active producer RTF excluding
+backpressure, maximum callback gap, queue occupancy, I2S output gaps,
+internal/DMA/PSRAM peak and UI cadence. Prefer a sustained RTF at or below
+0.85 and zero output gaps/watchdog, including cancellation and replay.
+Compare speaker feed/mix time and worker scheduling before changing
+priorities; the current 24 kHz to 48 kHz interpolation can use an exact
+factor-two midpoint implementation without changing the hardware rate.
+Only 16/48 kHz amplifier configurations are currently evidenced in this
+driver; do not assume that native 24 kHz is supported. Numeric terminal
+metrics do not log speech text or PCM. The prior buffered diagnostics
+are not acceptance of this streaming candidate.
 
 The upstream ports declare Apache-2.0 and identify derivative Chibi-TTS and
 Irodori-TTS voice-model lineage, IPA dictionary, Unicode and English resources.

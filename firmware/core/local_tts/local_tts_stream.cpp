@@ -7,6 +7,27 @@
 namespace {
 constexpr uint32_t ringSize = SC_LOCAL_TTS_RING_SAMPLES;
 static_assert((ringSize & (ringSize - 1)) == 0);
+constexpr uint32_t available(uint32_t written, uint32_t read) { return written-read; }
+constexpr uint32_t writable(uint32_t capacity, uint32_t written, uint32_t read) {
+    return capacity-available(written, read);
+}
+constexpr bool ready(uint32_t queued, size_t minimum, bool done) { return done || queued >= minimum; }
+// Exhaust every occupancy and legal single-step transfer for a small bounded
+// ring, including counter wrap. Production uses these same unsigned relations.
+constexpr bool boundedTransfers() {
+    constexpr uint32_t capacity=8, origin=UINT32_MAX-4;
+    for (uint32_t filled=0; filled<=capacity; ++filled) {
+        const uint32_t written=origin+filled;
+        for (uint32_t n=0;n<=capacity;++n) {
+            if (n<=writable(capacity,written,origin) && available(written+n,origin)>capacity) return false;
+            if (n<=available(written,origin) && available(written,origin+n)>capacity) return false;
+            if (n>0 && ready(filled,n,false)!=(filled>=n)) return false;
+            if (n>0 && !ready(filled,n,true)) return false;
+        }
+    }
+    return true;
+}
+static_assert(boundedTransfers());
 enum class Arrival : unsigned { consumer = 1, worker = 2 };
 constexpr unsigned flag(Arrival a) { return static_cast<unsigned>(a); }
 constexpr Arrival other(Arrival a) {
@@ -50,7 +71,7 @@ struct sc_local_tts_stream {
     uint64_t started{}, consumerStarted{}, lastYield{}, lastCallback{};
     bool hasCallback{};
     sc_local_tts_stream_metrics metrics{};
-    bool deadline{}, buffered{}, overflow{};
+    bool deadline{};
 };
 
 static void release(sc_local_tts_stream *s) {
@@ -81,37 +102,32 @@ static bool enqueue(void *user, const int16_t *pcm, size_t count) {
     }
     s->lastCallback = waited;
     uint32_t w = s->written.load(std::memory_order_relaxed);
-    if (s->buffered) {
-        if (s->cancelled.load(std::memory_order_acquire)) return false;
-        if (waited - s->started >= maxSpeechUs) {
-            s->deadline = true;
-            return false;
-        }
-        if (count > SC_LOCAL_TTS_BUFFERED_SAMPLES - w) {
-            s->overflow = true;
-            return false;
-        }
-        std::memcpy(s->pcm + w, pcm, count * sizeof(int16_t));
-        s->written.store(w + static_cast<uint32_t>(count), std::memory_order_release);
-        cooperate(s);
-        return !s->cancelled.load(std::memory_order_acquire);
-    }
-    for (;;) {
+    // A vendor callback need not match the ring size. Publish bounded chunks
+    // as space becomes available, resetting the stall deadline on progress.
+    while (count) {
         if (s->cancelled.load(std::memory_order_acquire)) return false;
         const auto now = s->platform.now_us();
         if (now - s->started >= maxSpeechUs || now - waited >= backpressureUs) {
             s->deadline = true;
             return false;
         }
-        auto r = s->read.load(std::memory_order_acquire);
-        if (count <= ringSize - (w - r)) break;
-        const auto before = s->platform.now_us();
-        s->platform.sleep_ms(1);
-        s->lastYield = s->platform.now_us();
-        s->metrics.backpressure_us += s->lastYield - before;
+        const auto r = s->read.load(std::memory_order_acquire);
+        const auto n = std::min<size_t>(count, writable(ringSize,w,r));
+        if (!n) {
+            s->platform.sleep_ms(1);
+            s->lastYield = s->platform.now_us();
+            s->metrics.backpressure_us += s->lastYield - now;
+            continue;
+        }
+        const auto index = w & (ringSize - 1);
+        const auto first = std::min<size_t>(n, ringSize-index);
+        std::memcpy(s->pcm+index,pcm,first*sizeof(int16_t));
+        if (n>first) std::memcpy(s->pcm,pcm+first,(n-first)*sizeof(int16_t));
+        w += static_cast<uint32_t>(n);
+        pcm += n; count -= n;
+        s->written.store(w, std::memory_order_release);
+        waited = s->platform.now_us();
     }
-    for (size_t i = 0; i < count; ++i) s->pcm[(w + i) & (ringSize - 1)] = pcm[i];
-    s->written.store(w + static_cast<uint32_t>(count), std::memory_order_release);
     cooperate(s);
     return !s->cancelled.load(std::memory_order_acquire);
 }
@@ -147,7 +163,6 @@ static void run(void *arg) {
     if (modelOwner) s->source.release(modelOwner);
     if (s->deadline) result = SC_LOCAL_TTS_FAILED;
     else if (s->cancelled.load()) result = SC_LOCAL_TTS_CANCELLED;
-    else if (s->overflow) result = SC_LOCAL_TTS_OUTPUT_LIMIT;
     s->result = result;
     s->metrics.kind = s->config.kind;
     s->metrics.samples = s->written.load(std::memory_order_relaxed);
@@ -161,7 +176,7 @@ static void run(void *arg) {
 
 static sc_local_tts_status start(const sc_local_tts_platform *p,
     const sc_local_tts_config *c, const sc_local_tts_model_source *source, const char *text, size_t bytes,
-    sc_local_tts_options options, sc_local_tts_stream **out, bool buffered = false) {
+    sc_local_tts_options options, sc_local_tts_stream **out) {
     if (!out) return SC_LOCAL_TTS_INVALID;
     *out = nullptr;
     if (!p || !p->spawn || !p->sleep_ms || !p->now_us || !p->alloc_pcm || !p->free_pcm ||
@@ -174,12 +189,11 @@ static sc_local_tts_status start(const sc_local_tts_platform *p,
         return SC_LOCAL_TTS_MEMORY;
     }
     if (source) s->source = *source;
-    s->buffered = buffered;
     std::memcpy(s->text, text, bytes);
     s->text[bytes] = '\0';
     s->bytes = bytes;
     s->consumerStarted = p->now_us();
-    s->pcm = static_cast<int16_t *>(p->alloc_pcm((buffered ? SC_LOCAL_TTS_BUFFERED_SAMPLES : ringSize) * sizeof(int16_t)));
+    s->pcm = static_cast<int16_t *>(p->alloc_pcm(ringSize * sizeof(int16_t)));
     if (!s->pcm || !p->spawn(run, s)) {
         release(s);
         return SC_LOCAL_TTS_MEMORY;
@@ -200,21 +214,12 @@ sc_local_tts_status sc_local_tts_stream_start_source(const sc_local_tts_platform
     return start(p, nullptr, source, text, bytes, options, out);
 }
 
-sc_local_tts_status sc_local_tts_stream_start_buffered(const sc_local_tts_platform *p,
-    const sc_local_tts_config *config, const sc_local_tts_model_source *source, const char *text, size_t bytes,
-    sc_local_tts_options options, sc_local_tts_stream **out) {
-    if (!out || (!!config == !!source)) {
-        if (out) *out = nullptr;
-        return SC_LOCAL_TTS_INVALID;
-    }
-    return start(p, config, source, text, bytes, options, out, true);
-}
-
-sc_local_tts_poll_result sc_local_tts_stream_poll(sc_local_tts_stream *s, int16_t *dst, size_t capacity) {
+static sc_local_tts_poll_result poll(sc_local_tts_stream *s, int16_t *dst, size_t capacity,
+    size_t minimumReady, bool failFast) {
     const auto fail = [](sc_local_tts_status status) -> sc_local_tts_poll_result {
         return {SC_LOCAL_TTS_ERROR, status, 0};
     };
-    if (!s || !dst || !capacity) return fail(SC_LOCAL_TTS_INVALID);
+    if (!s || !dst || !capacity || !minimumReady || minimumReady > ringSize) return fail(SC_LOCAL_TTS_INVALID);
     if (s->cancelled.load(std::memory_order_acquire)) return fail(SC_LOCAL_TTS_CANCELLED);
     auto r = s->read.load(std::memory_order_relaxed);
     const bool finishedProducing = s->lifetime.workerDone();
@@ -222,21 +227,30 @@ sc_local_tts_poll_result sc_local_tts_stream_poll(sc_local_tts_stream *s, int16_
         sc_local_tts_stream_cancel(s);
         return fail(SC_LOCAL_TTS_FAILED);
     }
-    if (s->buffered) {
-        if (!finishedProducing) return {SC_LOCAL_TTS_PENDING, SC_LOCAL_TTS_OK, 0};
-        if (s->result != SC_LOCAL_TTS_OK) return fail(s->result);
-    }
+    if (finishedProducing && failFast && s->result != SC_LOCAL_TTS_OK)
+        return fail(s->result);
     const auto w = s->written.load(std::memory_order_acquire);
-    const size_t n = std::min<size_t>(w-r, capacity);
+    if (!ready(available(w,r),minimumReady,finishedProducing)) return {SC_LOCAL_TTS_PENDING, SC_LOCAL_TTS_OK, 0};
+    const size_t n = std::min<size_t>(available(w,r), capacity);
     if (!n) {
         if (!finishedProducing) return {SC_LOCAL_TTS_PENDING, SC_LOCAL_TTS_OK, 0};
         if (s->result != SC_LOCAL_TTS_OK) return fail(s->result);
         return {SC_LOCAL_TTS_END, SC_LOCAL_TTS_OK, 0};
     }
-    if (s->buffered) std::memcpy(dst, s->pcm + r, n * sizeof(int16_t));
-    else for (size_t i = 0; i < n; ++i) dst[i] = s->pcm[(r + i) & (ringSize - 1)];
+    const auto index=r & (ringSize-1);
+    const auto first=std::min<size_t>(n,ringSize-index);
+    std::memcpy(dst,s->pcm+index,first*sizeof(int16_t));
+    if(n>first) std::memcpy(dst+first,s->pcm,(n-first)*sizeof(int16_t));
     s->read.store(r + static_cast<uint32_t>(n), std::memory_order_release);
     return {SC_LOCAL_TTS_SAMPLES, SC_LOCAL_TTS_OK, n};
+}
+
+sc_local_tts_poll_result sc_local_tts_stream_poll(sc_local_tts_stream *s, int16_t *dst, size_t capacity) {
+    return poll(s, dst, capacity, 1, false);
+}
+sc_local_tts_poll_result sc_local_tts_stream_poll_ready(sc_local_tts_stream *s, int16_t *dst,
+    size_t capacity, size_t minimum_ready) {
+    return poll(s, dst, capacity, minimum_ready, true);
 }
 
 void sc_local_tts_stream_cancel(sc_local_tts_stream *s) {

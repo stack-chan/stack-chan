@@ -43,7 +43,8 @@ test('local model uses streaming TTS PCM, releases and cancels', (t) => {
     }),
   )
   const require = createRequire(import.meta.url)
-  const compiler = process.env.TSC_JS || require.resolve('typescript/bin/tsc')
+  const compiler =
+    process.env.TSC_JS || path.join(path.dirname(require.resolve('typescript/package.json')), 'bin', 'tsc')
   const compiled = spawnSync(process.execPath, [compiler, '-p', path.join(work, 'tsconfig.json')], { encoding: 'utf8' })
   assert.equal(compiled.status, 0, compiled.stderr + compiled.stdout)
   const modules = path.join(built, 'node_modules')

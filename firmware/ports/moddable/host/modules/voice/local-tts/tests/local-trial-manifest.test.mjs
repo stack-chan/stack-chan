@@ -19,7 +19,10 @@ test('local trial manifest registers runtime voice imports', () => {
     const mapping = trial[name] ?? base[name]
     assert.equal(typeof mapping, 'string', `missing runtime alias ${name}`)
     const target = path.join(name in trial ? local : voice, mapping)
-    assert.ok(['.ts', '.js'].some((ext) => existsSync(target + ext)), `missing runtime module ${name}`)
+    assert.ok(
+      ['.ts', '.js'].some((ext) => existsSync(target + ext)),
+      `missing runtime module ${name}`,
+    )
   }
 })
 

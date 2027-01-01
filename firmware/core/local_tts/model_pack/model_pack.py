@@ -62,19 +62,100 @@ def inspect_pack(directory, data):
     return {"models": statuses, "profiles": available}
 
 
+def verify_source(name, root, data):
+    revision = data["upstream"][name]
+    git = lambda *args: subprocess.check_output(["git", "-C", str(root), *args], text=True).strip()
+    if (git("rev-parse", "HEAD") != revision
+            or git("status", "--porcelain", "--untracked-files=all")
+            or git("status", "--porcelain", "--ignored=matching", "--untracked-files=all",
+                   "--", "src", "models", "CMakeLists.txt", "Kconfig", "LICENSE", "NOTICE", "LICENSES")):
+        raise ValueError(f"{name}: expected clean pinned checkout {revision}")
+    if not (root / "CMakeLists.txt").is_file():
+        raise ValueError(f"{name}: missing component CMakeLists.txt")
+    notice_files(root)
+    for model in data["models"]:
+        if model["source"] == name or (name == "mame" and model["id"] == "yomi"):
+            status = check_blob(root / "models" / model["file"], model)
+            if status != "ok":
+                raise ValueError(f'{name}/{model["id"]}: {status}')
+
+
 def verify_sources(roots, data):
-    for name, revision in data["upstream"].items():
-        root = roots[name]
-        git = lambda *args: subprocess.check_output(["git", "-C", str(root), *args], text=True).strip()
-        if git("rev-parse", "HEAD") != revision or git("status", "--porcelain"):
-            raise ValueError(f"{name}: expected clean pinned checkout {revision}")
-    for m in data["models"]:
-        status = check_blob(roots[m["source"]] / "models" / m["file"], m)
-        if status != "ok":
-            raise ValueError(f'{m["id"]}: {status}')
-    yomi = next(m for m in data["models"] if m["id"] == "yomi")
-    if check_blob(roots["mame"] / "models" / yomi["file"], yomi) != "ok":
-        raise ValueError("mame yomi is not identical to the pinned common model")
+    for name in data["upstream"]:
+        verify_source(name, roots[name], data)
+
+
+def prepare_sources(cache, data):
+    if cache.is_symlink():
+        raise ValueError(f"dependency cache is a symlink: {cache}")
+    cache.mkdir(parents=True, exist_ok=True)
+    destinations = {name: cache / f"{name}-tts-esp32" for name in data["upstream"]}
+    existing = {name: path for name, path in destinations.items() if path.exists() or path.is_symlink()}
+    for name, path in existing.items():
+        verify_source(name, path, data)
+    with tempfile.TemporaryDirectory(prefix=".stackchan-tts-sources-", dir=cache) as temporary:
+        roots = {}
+        for name, destination in destinations.items():
+            if destination.exists() or destination.is_symlink():
+                roots[name] = destination
+                continue
+            staged = Path(temporary) / destination.name
+            staged.mkdir()
+            def git(*args):
+                subprocess.run(["git", "-C", str(staged), *args], check=True)
+            git("init", "--quiet")
+            git("config", "core.autocrlf", "false")
+            git("fetch", "--depth=1", data["repositories"][name], data["upstream"][name])
+            git("checkout", "--detach", "--quiet", data["upstream"][name])
+            roots[name] = staged
+        verify_sources(roots, data)
+        for name, destination in destinations.items():
+            if roots[name] != destination:
+                if destination.exists() or destination.is_symlink():
+                    raise FileExistsError(destination)
+                roots[name].rename(destination)
+    return destinations
+
+
+
+def notice_files(root):
+    paths = [root / "LICENSE", root / "NOTICE"]
+    directory = root / "LICENSES"
+    if directory.is_symlink() or not directory.is_dir():
+        raise ValueError(f"missing license directory: {directory}")
+    extras = sorted(directory.rglob("*"))
+    paths += [path for path in extras if not path.is_dir() or path.is_symlink()]
+    if len(paths) == 2:
+        raise ValueError(f"empty license directory: {directory}")
+    for path in paths:
+        if path.is_symlink() or not path.is_file() or not path.stat().st_size:
+            raise ValueError(f"invalid license record: {path}")
+    return paths
+
+
+def copy_notices(roots, output):
+    for source, root in roots.items():
+        for file in notice_files(root):
+            target = output / source / file.relative_to(root)
+            parent = output
+            for part in target.relative_to(output).parts[:-1]:
+                parent /= part
+                if parent.is_symlink():
+                    raise ValueError(f"notice destination is a symlink: {parent}")
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if target.exists() or target.is_symlink():
+                if target.is_symlink() or not target.is_file() or target.read_bytes() != file.read_bytes():
+                    raise ValueError(f"existing notice does not match the pinned source: {target}")
+            else:
+                shutil.copyfile(file, target)
+
+
+def stage_notices(roots, output, data):
+    verify_sources(roots, data)
+    if output.is_symlink():
+        raise ValueError(f"notice destination is a symlink: {output}")
+    copy_notices(roots, output)
+
 
 
 def stage_pack(roots, output, data):
@@ -87,12 +168,7 @@ def stage_pack(roots, output, data):
         stage.mkdir()
         for m in data["models"]:
             shutil.copyfile(roots[m["source"]] / "models" / m["file"], stage / m["file"])
-        for source, root in roots.items():
-            notices = stage / "licenses" / source
-            notices.mkdir(parents=True)
-            for name in ("LICENSE", "NOTICE"):
-                shutil.copyfile(root / name, notices / name)
-            shutil.copytree(root / "LICENSES", notices / "LICENSES")
+        copy_notices(roots, stage / "licenses")
         if not all(inspect_pack(stage, data)["profiles"].values()):
             raise ValueError("staged model verification failed")
         if output.exists() or output.is_symlink():
@@ -104,13 +180,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("emit-header")
+    prepare = sub.add_parser("prepare-sources", help="explicitly fetch missing pinned checkouts")
+    prepare.add_argument("--cache", required=True, type=Path)
     local = sub.add_parser("verify-pack")
     local.add_argument("directory", type=Path)
-    for command in ("verify-sources", "stage"):
+    for command in ("verify-sources", "stage", "stage-notices"):
         task = sub.add_parser(command)
         task.add_argument("--kome", required=True, type=Path)
         task.add_argument("--mame", required=True, type=Path)
-        if command == "stage":
+        if command in ("stage", "stage-notices"):
             task.add_argument("--output", required=True, type=Path, help="new local content directory (not an existing pack)")
     args = parser.parse_args()
     data = catalog()
@@ -121,9 +199,14 @@ def main():
         result = inspect_pack(args.directory, data)
         print(json.dumps(result, indent=2))
         return 0 if result["profiles"]["kome-min"] else 1
+    if args.command == "prepare-sources":
+        print(json.dumps({name: str(root) for name, root in prepare_sources(args.cache, data).items()}, indent=2))
+        return 0
     roots = {"kome": args.kome, "mame": args.mame}
     if args.command == "stage":
         stage_pack(roots, args.output, data)
+    elif args.command == "stage-notices":
+        stage_notices(roots, args.output, data)
     else:
         verify_sources(roots, data)
     print("Pinned models verified; no network or device used.")

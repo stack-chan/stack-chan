@@ -39,6 +39,22 @@ if(STACKCHAN_ENABLE_LOCAL_TTS)
     if(NOT EXISTS "${STACKCHAN_KOME_ROOT}/CMakeLists.txt" OR NOT EXISTS "${STACKCHAN_MAME_ROOT}/CMakeLists.txt")
         message(FATAL_ERROR "Set STACKCHAN_KOME_ROOT and STACKCHAN_MAME_ROOT to the pinned upstream checkouts")
     endif()
+    foreach(component IN ITEMS KOME MAME)
+        string(TOLOWER "${component}" component_name)
+        get_filename_component(root_name "${STACKCHAN_${component}_ROOT}" NAME)
+        if(NOT root_name STREQUAL "${component_name}-tts-esp32")
+            message(FATAL_ERROR "Use a named ${component_name}-tts-esp32 checkout or symlink for the IDF component")
+        endif()
+    endforeach()
+    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    execute_process(
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/../../core/local_tts/model_pack/model_pack.py"
+                stage-notices --kome "${STACKCHAN_KOME_ROOT}" --mame "${STACKCHAN_MAME_ROOT}"
+                --output "${CMAKE_BINARY_DIR}/stackchan-local-tts-notices"
+        RESULT_VARIABLE tts_dependencies_status)
+    if(NOT tts_dependencies_status STREQUAL "0")
+        message(FATAL_ERROR "Local TTS dependencies must be verified pinned checkouts. Build never downloads them.")
+    endif()
     list(APPEND EXTRA_COMPONENT_DIRS "${STACKCHAN_KOME_ROOT}" "${STACKCHAN_MAME_ROOT}"
                                     "${CMAKE_CURRENT_SOURCE_DIR}/../../core/local_tts/stackchan_local_tts")
 endif()

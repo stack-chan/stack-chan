@@ -125,17 +125,28 @@ export function prepareCoreS3IdfDependencies({
     if (platformName !== 'm5stackchan_cores3') throw new Error('Local TTS trial requires M5StackChan CoreS3')
     const components = path.join(mainDirectory, '..', 'components')
     mkdirSync(components, { recursive: true })
-    for (const [name, source, revision] of [
-      ['kome-tts-esp32', localTtsRoots.kome, 'd08fa19898bac3d92df76974d68d7bb43ef6975a'],
-      ['mame-tts-esp32', localTtsRoots.mame, '0c93908db4c469c40ec31a9aa20f7d1a90e52ec8'],
+    if (!localTtsRoots.kome || !localTtsRoots.mame)
+      throw new Error('Set STACKCHAN_KOME_ROOT and STACKCHAN_MAME_ROOT to pinned upstream checkouts')
+    const modelPack = fileURLToPath(new URL('../../../../core/local_tts/model_pack/model_pack.py', import.meta.url))
+    execFileSync(
+      'python3',
+      [
+        modelPack,
+        'stage-notices',
+        '--kome',
+        realpathSync(localTtsRoots.kome),
+        '--mame',
+        realpathSync(localTtsRoots.mame),
+        '--output',
+        path.join(outputDirectory, 'generated', 'local-tts-notices'),
+      ],
+      { stdio: 'inherit' },
+    )
+    for (const [name, source] of [
+      ['kome-tts-esp32', localTtsRoots.kome],
+      ['mame-tts-esp32', localTtsRoots.mame],
     ]) {
-      if (!source || !existsSync(path.join(source, 'CMakeLists.txt')))
-        throw new Error('Set STACKCHAN_KOME_ROOT and STACKCHAN_MAME_ROOT to pinned upstream checkouts')
-      const root = realpathSync(source)
-      const git = (...args) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8' }).trim()
-      if (git('rev-parse', 'HEAD') !== revision || git('status', '--porcelain'))
-        throw new Error('Expected a clean pinned local TTS checkout: ' + name)
-      linkComponent(root, path.join(components, name))
+      linkComponent(realpathSync(source), path.join(components, name))
     }
     const source = fileURLToPath(new URL('../../../../core/local_tts/stackchan_local_tts', import.meta.url))
     linkComponent(source, path.join(components, 'stackchan_local_tts'))

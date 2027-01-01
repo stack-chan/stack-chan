@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
@@ -319,5 +319,27 @@ test('a pinned dependency applies its patch once and rebuilds offline', async ()
     assert.equal(readFileSync(file, 'utf8'), 'unexpected\n')
   } finally {
     rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('local TTS build requires explicitly provisioned pinned roots and does not create component links on failure', () => {
+  const outputDirectory = mkdtempSync(path.join(tmpdir(), 'stackchan-local-tts-deps-'))
+  try {
+    const options = {
+      outputDirectory,
+      platformName: 'm5stackchan_cores3',
+      applicationName: 'stack-chan-host',
+      mode: 'release',
+      localTtsRoots: { kome: undefined, mame: undefined },
+    }
+    assert.throws(() => prepareCoreS3IdfDependencies(options), /pinned upstream checkouts/)
+    const components = path.join(
+      outputDirectory,
+      'tmp/esp32/m5stackchan_cores3/release/stack-chan-host/xsProj-esp32s3/components',
+    )
+    assert.equal(existsSync(path.join(components, 'kome-tts-esp32')), false)
+    assert.equal(existsSync(path.join(components, 'mame-tts-esp32')), false)
+  } finally {
+    rmSync(outputDirectory, { recursive: true, force: true })
   }
 })

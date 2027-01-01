@@ -5,6 +5,10 @@
     "kome": "d08fa19898bac3d92df76974d68d7bb43ef6975a",
     "mame": "0c93908db4c469c40ec31a9aa20f7d1a90e52ec8"
   },
+  "repositories": {
+    "kome": "https://github.com/kyoro/kome-tts-esp32.git",
+    "mame": "https://github.com/kyoro/mame-tts-esp32.git"
+  },
   "models": [
     {"id": "kome-min", "file": "kome-min.bin", "source": "kome", "bytes": 17564, "sha256": "9c540c85d87dc3fb0c364c74f8bf87e34c2c3dbdf1f72b9cb77f28599f25c63a"},
     {"id": "kome-voice", "file": "kome.bin", "source": "kome", "bytes": 63656, "sha256": "54121f3982e4a3922a81563ebfad1c95f1a728e2ad2831aeec6a66b084df7f9d"},

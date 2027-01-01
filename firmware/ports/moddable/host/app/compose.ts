@@ -173,12 +173,13 @@ export function createStackchanContext(
   }
   const trialSpeechKeys = ['kome-min', 'kome', 'mame'] as const
   if (Modules.has('speech-playback-local-model')) {
-    for (const preset of trialSpeechKeys) speechPlayers.set(preset, (param) => {
-      const { SpeechPlayback } = Modules.importNow('speech-playback-local-model', true) as {
-        SpeechPlayback: new (preset: (typeof trialSpeechKeys)[number], options: unknown) => SpeakerSpeechPlayback
-      }
-      return new SpeechPlayback(preset, param)
-    })
+    for (const preset of trialSpeechKeys)
+      speechPlayers.set(preset, (param) => {
+        const { SpeechPlayback } = Modules.importNow('speech-playback-local-model', true) as {
+          SpeechPlayback: new (preset: (typeof trialSpeechKeys)[number], options: unknown) => SpeakerSpeechPlayback
+        }
+        return new SpeechPlayback(preset, param)
+      })
   }
   const uiControllers = new Map<string, (param: unknown) => RobotUI>([
     ['dog', (param) => createStackchanUI(new DogFace(), asUIOptions(param))],

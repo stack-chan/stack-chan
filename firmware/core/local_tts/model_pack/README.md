@@ -1,8 +1,9 @@
 # C++ Host 4 MiB: SD model pack v1
 
 Status: catalog, provisioning, typed SD reader, and worker-owned model loader
-implemented and exercised in native tests. **Actual ESP-IDF 4 MiB link and
-real-device acceptance are not yet verified.** Model bytes
+implemented and exercised in native tests. The model-enabled C++ ESP-IDF Host
+linked inside 4 MiB; standard-say physical acceptance is currently blocked
+by a device diagnostic failure. Model bytes
 are not checked into this repository. The checked-in catalog is the trust root;
 an SD file does not get to redefine allowable input IDs, names, sizes or hashes.
 
@@ -18,9 +19,9 @@ GC-discarded. The six remaining model files are 696,658 B total.
 | Embed all models | 4,758,080 B actual | Does not fit; no flash |
 | Kome min only, discard Mame all + normal Kome | ~502 KB saving | Still ~60 KB overflow; Mame unavailable; removing words further sacrifices reading quality and still needs size proof |
 | Existing voice_dict | 138 B free | The 2,097,014 B existing dictionary in 2 MiB has no useful room; do not modify it |
-| Externalize all 6 models | 4,061,422 B projected | About 132,882 B headroom before reader/alignment; both engines retained, default usable when SD pack present |
+| Externalize all 6 models | 4,063,664 B actual | 130,640 B remaining in 4 MiB; both engines retained |
 
-These are not re-link measurements. Do not change NVS, PHY, factory, MOD slots,
+The embedded and SD figures are actual full image sizes; the single-model row is estimated. Do not change NVS, PHY, factory, MOD slots,
 voice_dict, or bootloader to fit. Keep existing camera, WebRTC, wakeword, voice
 and song features. Keeping the min acoustic blob in flash alone would not enable
 Japanese text without the separate reading blob and would consume ~17.5 KB of
@@ -46,12 +47,15 @@ model provider, without changing existing JS or C++ MOD interfaces.
 
 ## Provisioning (PC only, not an on-device-write operation)
 
-The local script validates already-authorized pinned upstream checkouts; no
-fetch, API, or hardware access. First check both roots. To create a new local
+The local script validates pinned checkouts. The optional explicit
+`prepare-sources` command prepares absent roots in a shared cache; firmware
+builds and pack staging never fetch. First check both roots. To create a new local
 content directory, run `stage` with an explicit new path, not over an existing
 pack; it copies all model assets and both upstream LICENSE/NOTICE/LICENSES
 records, verifies every blob, and renames from staging only after validation.
-Review distribution licenses/notices separately before release publication.
+Both developer firmware builds also copy the full source notices to their
+generated output; the existing C++ public release packaging refuses this
+model-enabled variant pending a license-capable release format.
 
 ```
 python3 model_pack.py verify-sources --kome /path/kome --mame /path/mame

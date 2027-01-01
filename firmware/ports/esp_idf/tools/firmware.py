@@ -221,6 +221,8 @@ def release_notices(source):
 
 def package_release(args):
     source = args.build_dir
+    if (source / "stackchan-local-tts-notices").exists():
+        raise ValueError("Model-enabled TTS firmware is a developer build; the public release format cannot yet carry its full license notices")
     paths = (
         source / "bootloader/bootloader.bin",
         source / "partition_table/partition-table.bin",

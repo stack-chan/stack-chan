@@ -3,7 +3,6 @@
 import { spawnSync } from 'node:child_process'
 import { rmSync } from 'node:fs'
 import path from 'node:path'
-import { prepareBundleManifest, readFirmwareVersion } from './lib/firmware-bundle.mjs'
 import {
   assertNoCustomBuildOutput,
   buildOutputDirectory,
@@ -11,8 +10,13 @@ import {
   hostApplicationName,
   moddableOutputArguments,
 } from './lib/build-output.mjs'
+import { prepareBundleManifest, readFirmwareVersion } from './lib/firmware-bundle.mjs'
 import { prepareCoreS3IdfDependencies } from './lib/idf-dependencies.mjs'
-import { prepareCoreS3VersionSdkconfig, assertLocalTtsTrialSdkconfig, assertLocalTtsTrialModelLink } from './lib/moddable-version.mjs'
+import {
+  assertLocalTtsTrialModelLink,
+  assertLocalTtsTrialSdkconfig,
+  prepareCoreS3VersionSdkconfig,
+} from './lib/moddable-version.mjs'
 import { manifestUsesWebRtc, prepareWebRtcSolution } from './lib/webrtc-solution.mjs'
 
 const args = process.argv.slice(2)
@@ -66,7 +70,10 @@ if (targetsM5StackChanCoreS3(args)) {
     })
     subprocessEnvironment = { ...subprocessEnvironment, SDKCONFIGPATH: versionSdkconfig.directory }
     if (isLocalTtsTrial) {
-      if (args[args.indexOf('-t') + 1] !== 'build' || args.some((arg) => ['-d', '-dn', '-dl', '-dx', '-i'].includes(arg))) {
+      if (
+        args[args.indexOf('-t') + 1] !== 'build' ||
+        args.some((arg) => ['-d', '-dn', '-dl', '-dx', '-i'].includes(arg))
+      ) {
         throw new Error('Local TTS trial supports release build only')
       }
       wrapperManifest = prepareBundleManifest(
@@ -88,11 +95,19 @@ try {
     stdio: 'inherit',
   })
   if (isLocalTtsTrial && result.status === 0) {
-    const project = path.join(buildOutputDirectory, 'tmp/esp32', platformName, 'release', hostApplicationName, 'xsProj-esp32s3')
+    const project = path.join(
+      buildOutputDirectory,
+      'tmp/esp32',
+      platformName,
+      'release',
+      hostApplicationName,
+      'xsProj-esp32s3',
+    )
     assertLocalTtsTrialSdkconfig(versionSdkconfig.filePath, path.join(project, 'sdkconfig'))
     assertLocalTtsTrialModelLink(path.join(project, 'build/xs_esp32.map'))
     const actualVersion = readFirmwareVersion(path.join(project, 'build/xs_esp32.bin'))
-    if (actualVersion !== versionSdkconfig.version) throw new Error('Local TTS trial app descriptor mismatch: ' + actualVersion)
+    if (actualVersion !== versionSdkconfig.version)
+      throw new Error('Local TTS trial app descriptor mismatch: ' + actualVersion)
   }
 } catch (error) {
   console.error('[stack-chan] Local TTS trial verification failed: ' + error.message)

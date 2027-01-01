@@ -1,8 +1,8 @@
 import type { SpeakerSpeechPlayback } from 'speech-playback-types'
 import type { AudioLevel, Speaker } from 'stackchan/voice/contracts'
+import { createLocalModelTTS, type ModelPreset } from 'stackchan/voice/local-model-tts'
 import { playSpeech } from 'stackchan/voice/play-speech'
 import { createStackchanVoiceTTS } from 'stackchan/voice/stackchan-voice'
-import { createLocalModelTTS, type ModelPreset } from 'stackchan/voice/local-model-tts'
 
 export class SpeechPlayback implements SpeakerSpeechPlayback {
   readonly #tts

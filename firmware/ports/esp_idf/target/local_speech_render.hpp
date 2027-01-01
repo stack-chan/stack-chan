@@ -48,11 +48,6 @@ inline voice::Status renderLocalSpeech(const sc_local_tts_platform& platform, sc
     const auto cancelled = [&] { return aborted && aborted(); };
     if (cancelled()) return Failure::cancelled;
     if (text.empty()) return voice::success();
-    // Reserve hardware output before model allocation, without sending PCM.
-    const auto prepared = speaker.runtime.preparePlayback({24000, 1});
-    if (const auto* failure = std::get_if<Failure>(&prepared);
-        failure && *failure != Failure::unsupported_capability)
-        return *failure;
     bool submitted = false;
     const auto failure = [&](sc_local_tts_status code) -> voice::Status {
         if (cancelled()) return Failure::cancelled;
@@ -71,13 +66,13 @@ inline voice::Status renderLocalSpeech(const sc_local_tts_platform& platform, sc
                 {preset == SC_MAME ? 1 : 0, 1, 1, 42}, &stream);
             if (result != SC_LOCAL_TTS_OK) return failure(result);
             sc_local_tts_status terminal = SC_LOCAL_TTS_OK;
+            bool playing = false;
             {
                 struct Owner {
                     sc_local_tts_stream* stream;
                     ~Owner() { sc_local_tts_stream_detach(stream); }
                 } owner{stream};
                 const auto begin = platform.now_us();
-                bool playing = false;
                 for (;;) {
                     if (cancelled()) return Failure::cancelled;
                     if (!playing && platform.now_us() - begin >= 35000000)
@@ -89,6 +84,15 @@ inline voice::Status renderLocalSpeech(const sc_local_tts_platform& platform, sc
                     if (read != SC_LOCAL_TTS_OK) { terminal = read; break; }
                     if (count) {
                         if (cancelled()) return Failure::cancelled;
+                        if (!playing) {
+                            // Buffered PCM is exposed only after the model and its workspace
+                            // are destroyed. Retain the logical lease but reserve DMA now.
+                            const auto prepared = speaker.runtime.preparePlayback({24000, 1});
+                            if (const auto* failure = std::get_if<Failure>(&prepared);
+                                failure && *failure != Failure::unsupported_capability)
+                                return *failure;
+                            if (cancelled()) return Failure::cancelled;
+                        }
                         playing = submitted = true;
                         auto written = speaker.write({24000, 1}, pcm, count);
                         if (std::holds_alternative<Failure>(written)) return written;
@@ -96,7 +100,19 @@ inline voice::Status renderLocalSpeech(const sc_local_tts_platform& platform, sc
                     if (done) break;
                 }
             }
-            if (terminal == SC_LOCAL_TTS_OK) break;
+            if (terminal == SC_LOCAL_TTS_OK) {
+                // Release the physical output before another segment's model allocations.
+                // The enclosing speech job still owns the logical lease and final drain.
+                if (playing && offset + bytes < text.size()) {
+                    if (cancelled()) return Failure::cancelled;
+                    const auto drained = speaker.runtime.drainPlayback();
+                    if (const auto* failure = std::get_if<Failure>(&drained);
+                        failure && *failure != Failure::unsupported_capability)
+                        return *failure;
+                    if (cancelled()) return Failure::cancelled;
+                }
+                break;
+            }
             if (terminal != SC_LOCAL_TTS_OUTPUT_LIMIT) return failure(terminal);
             // The buffered mode exposes no partial output on overflow.
             const auto smaller = localSegment(text.substr(offset, bytes), bytes / 2);

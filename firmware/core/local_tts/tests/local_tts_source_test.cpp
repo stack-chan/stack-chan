@@ -13,7 +13,7 @@ void* pendingArg{};
 uint64_t clockUs{};
 int loads{}, releases{}, creates{}, destroys{}, fallbackCalls{}, sampleWrites{};
 bool ownerAlive{}, engineAlive{}, cancelInLoader{}, detachInLoader{}, denySpawn{};
-bool expectPrepared{}, speakerPrepared{};
+bool expectUnprepared{}, speakerPrepared{};
 int successfulLoads = -1;
 unsigned lastPreset{};
 unsigned speakChunks=1, reportCalls{};
@@ -40,7 +40,7 @@ sc_local_tts_stream_metrics lastMetrics{};
 void report(const sc_local_tts_stream_metrics* metrics) { lastMetrics=*metrics; ++reportCalls; }
 
 bool spawn(void (*run)(void*), void* arg) {
-    if (expectPrepared) assert(speakerPrepared);
+    if (expectUnprepared) assert(!speakerPrepared);
     if (denySpawn) return false;
     assert(!pending);
     pending = run;
@@ -104,11 +104,12 @@ sc_local_tts_status read(sc_local_tts_stream* stream, size_t& count, bool& done)
 
 using namespace stackchan::voice;
 struct Output : AudioRuntime {
-    unsigned prepareCalls{};
+    unsigned prepareCalls{}, drainCalls{};
     bool supportsPrepare{};
-    std::optional<Failure> prepareError;
+    std::optional<Failure> prepareError, drainError;
     Status preparePlayback(PcmFormat f) override {
         assert(f.sampleRate==24000 && f.channels==1);
+        assert(!ownerAlive && !engineAlive && !speakerPrepared);
         ++prepareCalls;
         if (prepareError) return *prepareError;
         if (!supportsPrepare) return Failure::unsupported_capability;
@@ -122,11 +123,19 @@ struct Output : AudioRuntime {
     Status write(PcmFormat,const int16_t*,size_t n) override {
         // The standard renderer never submits PCM before the buffered worker completes.
         assert(!ownerAlive && !engineAlive);
+        if (supportsPrepare) assert(speakerPrepared);
         sampleWrites += int(n);
         return success();
     }
-    Status release() override {return success();}
-    Status abortPlayback() override {return success();}
+    Status drainPlayback() override {
+        assert(!ownerAlive && !engineAlive);
+        ++drainCalls;
+        if (drainError) return *drainError;
+        speakerPrepared=false;
+        return success();
+    }
+    Status release() override {speakerPrepared=false;return success();}
+    Status abortPlayback() override {speakerPrepared=false;return success();}
 };
 
 Status fallback(Speaker, std::string_view text, const std::function<bool()>&) {
@@ -179,7 +188,7 @@ int main() {
     Output startupOutput;
     assert(std::holds_alternative<std::monostate>(stackchan::speech::renderLocalSpeech(platform,SC_KOME_MIN,
         {startupOutput},"abc",{},fallback)));
-    assert(fallbackCalls == 1 && sampleWrites == 0);
+    assert(fallbackCalls == 1 && sampleWrites == 0 && startupOutput.prepareCalls==0);
     fallbackCalls = 0;
     sc_local_tts_register_external_models(&source);
     size_t count{}; bool done{};
@@ -211,25 +220,32 @@ int main() {
     assert(read(stream,count,done) == SC_LOCAL_TTS_UNAVAILABLE && done && releases == 4);
     sc_local_tts_stream_detach(stream);
 
-    // Reserve output before starting the model. An actual reservation failure
-    // must prevent allocation; unsupported native implementations retain lazy behavior.
+    // Reserve output after synthesis has released the model. A reservation
+    // failure submits no PCM; unsupported native implementations retain lazy behavior.
     Output prepared;
     prepared.supportsPrepare=true;
     prepared.prepareError=Failure::provider_failed;
+    successfulLoads=-1;
+    expectUnprepared=true;
     const auto beforeLoads=loads;
     assert(std::get<Failure>(stackchan::speech::renderLocalSpeech(platform,SC_KOME_MIN,
         {prepared},"abc",{},fallback)) == Failure::provider_failed);
-    assert(prepared.prepareCalls==1 && loads==beforeLoads && !pending && !sampleWrites && !fallbackCalls);
+    assert(prepared.prepareCalls==1 && loads==beforeLoads+1 && !pending && !sampleWrites && !fallbackCalls);
     prepared.prepareError.reset();
     assert(std::get<Failure>(stackchan::speech::renderLocalSpeech(platform,SC_KOME_MIN,
         {prepared},"abc",[]{return true;},fallback)) == Failure::cancelled);
     assert(prepared.prepareCalls==1 && !speakerPrepared);
-    successfulLoads=-1;
-    expectPrepared=true;
     assert(std::holds_alternative<std::monostate>(stackchan::speech::renderLocalSpeech(platform,SC_KOME_MIN,
         {prepared},"abc",{},fallback)));
     assert(prepared.prepareCalls==2 && speakerPrepared && sampleWrites==2 && !pending);
-    expectPrepared=speakerPrepared=false;
+    prepared.release();
+    const auto cancelAtPrepare=prepared.prepareCalls+1;
+    sampleWrites=0;
+    assert(std::get<Failure>(stackchan::speech::renderLocalSpeech(platform,SC_KOME_MIN,
+        {prepared},"abc",[&]{return prepared.prepareCalls==cancelAtPrepare;},fallback))==Failure::cancelled);
+    assert(!sampleWrites&&speakerPrepared&&!allocatedPcm);
+    prepared.abortPlayback();
+    expectUnprepared=false;
     sampleWrites=0;
     successfulLoads=0;
 
@@ -237,7 +253,7 @@ int main() {
     Output output;
     using stackchan::speech::renderLocalSpeech;
     assert(std::holds_alternative<std::monostate>(renderLocalSpeech(platform,SC_KOME_MIN,{output},"abc",{},fallback)));
-    assert(fallbackCalls == 1 && sampleWrites == 0);
+    assert(fallbackCalls == 1 && sampleWrites == 0 && output.prepareCalls==0);
     successfulLoads = 1;
     const std::string longText(SC_LOCAL_TTS_MAX_TEXT_BYTES + 1, 'x');
     assert(std::get<Failure>(renderLocalSpeech(platform,SC_KOME_MIN,{output},longText,{},fallback)) == Failure::unsupported_capability);
@@ -337,25 +353,29 @@ int main() {
     Output bufferedOutput;bufferedOutput.supportsPrepare=true;
     sampleWrites=0;
     auto before=loads;
+    expectUnprepared=true;
     denyBufferedAllocation=true;
     assert(std::get<Failure>(renderLocalSpeech(platform,SC_KOME_MIN,{bufferedOutput},"abc",{},fallback))==Failure::resource_exhausted);
-    assert(!sampleWrites&&loads==before&&!pending);
+    assert(!sampleWrites&&loads==before&&!pending&&!bufferedOutput.prepareCalls);
     denyBufferedAllocation=false;
     auto prepareBefore=bufferedOutput.prepareCalls;
     assert(renderLocalSpeech(platform,SC_KOME_MIN,{bufferedOutput},"",{},fallback)==success());
     assert(bufferedOutput.prepareCalls==prepareBefore&&loads==before);
     assert(renderLocalSpeech(platform,SC_KOME_MIN,{bufferedOutput},"hello",{},fallback)==success());
-    assert(sampleWrites==2&&loads==before+1);
+    assert(sampleWrites==2&&loads==before+1&&bufferedOutput.prepareCalls==prepareBefore+1);
+    bufferedOutput.release();
     assert(!allocatedPcm&&pcmAllocations==pcmReleases);
     sampleWrites=0;
     auto completedBefore=reportCalls;
+    prepareBefore=bufferedOutput.prepareCalls;
     assert(std::get<Failure>(renderLocalSpeech(platform,SC_KOME_MIN,{bufferedOutput},"hello",
         [&]{return reportCalls>completedBefore;},fallback))==Failure::cancelled);
-    assert(!sampleWrites&&!allocatedPcm);
+    assert(!sampleWrites&&!allocatedPcm&&bufferedOutput.prepareCalls==prepareBefore);
     speakChunks=300;
     assert(std::get<Failure>(renderLocalSpeech(platform,SC_KOME_MIN,{bufferedOutput},"hello",
         [&]{return sampleWrites>=512;},fallback))==Failure::cancelled);
     assert(sampleWrites==512&&!allocatedPcm);
+    bufferedOutput.abortPlayback();
     speakChunks=1;
 
     // Overflow retries only the unplayed segment; preserving all UTF-8 bytes.
@@ -378,6 +398,8 @@ int main() {
     assert(parts>=2&&reconstructed==japanese);
     overflowAboveBytes=42;
     synthesizedText.clear();sampleWrites=0;
+    prepareBefore=bufferedOutput.prepareCalls;
+    const auto drainBefore=bufferedOutput.drainCalls;
     assert(renderLocalSpeech(platform,SC_KOME_MIN,{bufferedOutput},japanese,{},fallback)==success());
     reconstructed.clear();unsigned successfulSegments=0, overflowingSegments=0;
     for(const auto& piece:synthesizedText) {
@@ -386,7 +408,22 @@ int main() {
     }
     assert(overflowingSegments>0&&successfulSegments>1&&reconstructed==japanese);
     assert(sampleWrites==int(successfulSegments*2));
+    assert(bufferedOutput.prepareCalls==prepareBefore+successfulSegments);
+    assert(bufferedOutput.drainCalls==drainBefore+successfulSegments-1);
+    bufferedOutput.release();
     overflowAboveBytes=0;
+    bufferedOutput.drainError=Failure::provider_failed;
+    sampleWrites=0;
+    const auto failedDrainLoads=loads;
+    assert(std::get<Failure>(renderLocalSpeech(platform,SC_KOME_MIN,{bufferedOutput},japanese,{},fallback))==Failure::provider_failed);
+    assert(loads==failedDrainLoads+1&&sampleWrites==2);
+    bufferedOutput.abortPlayback();bufferedOutput.drainError.reset();
+    sampleWrites=0;
+    const auto cancelAtDrain=bufferedOutput.drainCalls+1;
+    assert(std::get<Failure>(renderLocalSpeech(platform,SC_KOME_MIN,{bufferedOutput},japanese,
+        [&]{return bufferedOutput.drainCalls==cancelAtDrain;},fallback))==Failure::cancelled);
+    assert(sampleWrites==2&&!speakerPrepared);
+    expectUnprepared=false;
     // The worker itself never owns an output; all stream/engine leases are gone.
     assert(!ownerAlive&&!engineAlive&&releases==loads);
     assert(!allocatedPcm&&pcmAllocations==pcmReleases);

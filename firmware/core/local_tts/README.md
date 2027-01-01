@@ -77,7 +77,8 @@ report unavailability rather than silently playing a different engine.
   failure. Older Hosts may return `SC_UNAVAILABLE` for this additive ABI 1
   operation; do not attempt model playback on an incompatible Host. For other
   PCM destinations, no speaker lease or preparation is required. Standard
-  `startSay` performs this preparation internally. Poll pending
+  Buffered standard `startSay` instead prepares after successful synthesis
+  and model destruction; it retains the logical speaker lease. Poll pending
   PCM on a timer, not a blocking MOD event. `SC_BUSY` means pending, not EOF.
   Drain the speaker on successful completion; release the stream and speaker
   on failure or cancellation. For a WASM module, construct these nontrivial
@@ -96,6 +97,10 @@ smaller UTF-8-safe segment, with a bounded retry count. Remaining text is
 not truncated. A long utterance can pause between segments, or report a
 resource limit if even the smaller segment cannot fit. Each segment owns and
 releases its own model worker, so the pause can include model initialization.
+The renderer drains and closes physical playback between segments so that
+I2S DMA resources do not overlap the next model allocation. This deferred
+reservation is specific to buffered standard speech; explicit streaming
+callers must continue to reserve speaker resources before synthesis.
 Allocation errors, cancellation during synthesis and failed synthesis expose no
 partial segment. Cancellation during playback stops that playback through the
 existing speaker lease.

@@ -20,7 +20,10 @@ The CoreS3 C++ host and [C++ MOD SDK](../../../../sdk/README.md) separate host b
 > and `AudioLease::startSay()`. It defaults to Kome min when no type is saved,
 > and falls back to the existing renderer if the required SD model pack is
 > unavailable before playback. Explicit `LocalSpeech` calls report unavailable
-> instead. See [offline local models](../../../../core/local_tts/README.md)
+> instead. For explicit local-model playback on CoreS3, acquire the raw
+> speaker lease and call `ctx.audio.speaker.runtime.preparePlayback(24000)`
+> before starting the model. This reserves the output without writing PCM;
+> release or abort the lease if preparation fails. See [offline local models](../../../../core/local_tts/README.md)
 > for provisioning and build steps. The saved `tts.volume` remains the shared
 > speaker volume setting.
 

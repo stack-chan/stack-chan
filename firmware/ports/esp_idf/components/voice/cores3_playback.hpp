@@ -20,6 +20,7 @@ class CoreS3Playback {
     PlaybackStats stats() const;
     ReplyTiming& reply() { return meter_.reply; }
     const ReplyTiming& reply() const { return meter_.reply; }
+    Status prepare(PcmFormat format, MediaBudget budget);
     Status write(PcmFormat format, MediaBudget budget, const int16_t* samples, size_t count);
     void cancel() { discard_ = true; }
     Status drain();

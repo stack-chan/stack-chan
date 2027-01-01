@@ -30,6 +30,14 @@ inline voice::Status renderLocalSpeech(const sc_local_tts_platform& platform, sc
     using voice::Failure;
     if (text.find('\0') != text.npos) return Failure::unsupported_capability;
     const auto cancelled = [&] { return aborted && aborted(); };
+    if (cancelled()) return Failure::cancelled;
+    if (text.empty()) return voice::success();
+    // The inference workspace competes with I2S for internal DMA-capable RAM.
+    // Reserve output before starting the worker, without sending a silent block.
+    const auto prepared = speaker.runtime.preparePlayback({24000, 1});
+    if (const auto* failure = std::get_if<Failure>(&prepared);
+        failure && *failure != Failure::unsupported_capability)
+        return *failure;
     bool submitted = false;
     const auto failure = [&](sc_local_tts_status code) -> voice::Status {
         if (cancelled()) return Failure::cancelled;

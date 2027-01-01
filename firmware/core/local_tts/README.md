@@ -66,7 +66,15 @@ report unavailability rather than silently playing a different engine.
 - C++ `ctx.audio.acquire(AudioChannel::speech)` and `startSay(text)`
   use the ordinary selected renderer and asynchronous completion event. For a
   custom streaming pipeline use `stackchan::voice::LocalSpeechTTS` or the
-  low-level `LocalSpeech` from `stackchan/local_speech.hpp`. Poll pending
+  low-level `LocalSpeech` from `stackchan/local_speech.hpp`. Before starting
+  a local model for playback on CoreS3, acquire the raw speaker lease and call
+  `ctx.audio.speaker.runtime.preparePlayback(24000)`. This reserves speaker
+  DMA and worker resources before the model allocates its inference workspace,
+  without submitting any PCM. Check the returned status; abort the lease on
+  failure. Older Hosts may return `SC_UNAVAILABLE` for this additive ABI 1
+  operation; do not attempt model playback on an incompatible Host. For other
+  PCM destinations, no speaker lease or preparation is required. Standard
+  `startSay` performs this preparation internally. Poll pending
   PCM on a timer, not a blocking MOD event. `SC_BUSY` means pending, not EOF.
   Drain the speaker on successful completion; release the stream and speaker
   on failure or cancellation. For a WASM module, construct these nontrivial
@@ -96,9 +104,11 @@ playback 45/45 utterances, cancellation 3/3, and ordinary say/sing accepted
 by the owner; median first visible output level Kome min 318 ms, Kome 444 ms,
 Mame 579 ms. The C++ SD-model Host linked 4,063,664 B versus 4,194,304 B
 factory (130,640 B remaining). Host link and mock checks do not establish C++
-real-device voice quality or a 100-utterance memory-recovery result. At the
-current review checkpoint the C++ ordinary-say physical diagnostic has failed;
-the direct speaker and explicit model paths require separate diagnosis.
+real-device voice quality or a 100-utterance memory-recovery result. A C++ order-isolation diagnostic played PCM with the speaker reserved before
+model initialization (28,160 submitted samples, 56,320 output frames), but
+the same 512-frame write failed when model initialization preceded speaker
+reservation. This motivates the preparation contract above. The corrected
+standard renderer and all three explicit presets still require physical retest.
 
 The upstream ports declare Apache-2.0 and identify derivative Chibi-TTS and
 Irodori-TTS voice-model lineage, IPA dictionary, Unicode and English resources.

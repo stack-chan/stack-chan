@@ -3,6 +3,7 @@
 #include <cassert>
 #include <cstdlib>
 #include <string>
+#include <optional>
 #include <utility>
 
 namespace {
@@ -11,10 +12,12 @@ void* pendingArg{};
 uint64_t clockUs{};
 int loads{}, releases{}, creates{}, destroys{}, fallbackCalls{}, sampleWrites{};
 bool ownerAlive{}, engineAlive{}, cancelInLoader{}, detachInLoader{}, denySpawn{};
+bool expectPrepared{}, speakerPrepared{};
 int successfulLoads = -1;
 unsigned lastPreset{};
 
 bool spawn(void (*run)(void*), void* arg) {
+    if (expectPrepared) assert(speakerPrepared);
     if (denySpawn) return false;
     assert(!pending);
     pending = run;
@@ -71,6 +74,17 @@ sc_local_tts_status read(sc_local_tts_stream* stream, size_t& count, bool& done)
 
 using namespace stackchan::voice;
 struct Output : AudioRuntime {
+    unsigned prepareCalls{};
+    bool supportsPrepare{};
+    std::optional<Failure> prepareError;
+    Status preparePlayback(PcmFormat f) override {
+        assert(f.sampleRate==24000 && f.channels==1);
+        ++prepareCalls;
+        if (prepareError) return *prepareError;
+        if (!supportsPrepare) return Failure::unsupported_capability;
+        speakerPrepared=true;
+        return success();
+    }
     Status acquire(MediaBudget, LevelListener = {}) override { return success(); }
     Status setInputEnabled(bool) override { assert(false); return Failure::provider_failed; }
     Status setVolume(float) override { return success(); }
@@ -148,6 +162,28 @@ int main() {
     successfulLoads = 0; stream=start(); worker();
     assert(read(stream,count,done) == SC_LOCAL_TTS_UNAVAILABLE && done && releases == 4);
     sc_local_tts_stream_detach(stream);
+
+    // Reserve output before starting the model. An actual reservation failure
+    // must prevent allocation; unsupported native implementations retain lazy behavior.
+    Output prepared;
+    prepared.supportsPrepare=true;
+    prepared.prepareError=Failure::provider_failed;
+    const auto beforeLoads=loads;
+    assert(std::get<Failure>(stackchan::speech::renderLocalSpeech(platform,SC_KOME_MIN,
+        {prepared},"abc",{},fallback)) == Failure::provider_failed);
+    assert(prepared.prepareCalls==1 && loads==beforeLoads && !pending && !sampleWrites && !fallbackCalls);
+    prepared.prepareError.reset();
+    assert(std::get<Failure>(stackchan::speech::renderLocalSpeech(platform,SC_KOME_MIN,
+        {prepared},"abc",[]{return true;},fallback)) == Failure::cancelled);
+    assert(prepared.prepareCalls==1 && !speakerPrepared);
+    successfulLoads=-1;
+    expectPrepared=true;
+    assert(std::holds_alternative<std::monostate>(stackchan::speech::renderLocalSpeech(platform,SC_KOME_MIN,
+        {prepared},"abc",{},fallback)));
+    assert(prepared.prepareCalls==2 && speakerPrepared && sampleWrites==2 && !pending);
+    expectPrepared=speakerPrepared=false;
+    sampleWrites=0;
+    successfulLoads=0;
 
     // Default renderer may fallback only before PCM; explicit provider never does.
     Output output;

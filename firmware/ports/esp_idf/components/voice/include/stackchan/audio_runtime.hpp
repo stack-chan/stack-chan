@@ -64,6 +64,7 @@ class AudioRuntime {
     virtual VoiceTiming timing() const { return {}; }
     virtual void framePresented() {}
     virtual Status release() = 0;
+    virtual Status preparePlayback(PcmFormat) { return Failure::unsupported_capability; }
     virtual Status drainPlayback() { return Failure::unsupported_capability; }
     virtual Status abortPlayback() { return release(); }
     virtual ~AudioRuntime() = default;

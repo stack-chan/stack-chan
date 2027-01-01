@@ -20,6 +20,9 @@ CoreS3 の C++ ホストおよび [CoreS3 C++ MOD SDK](../../../../sdk/README.md
 > と `AudioLease::startSay()` に反映します。未指定の場合はKome minです。
 > 必要なSDモデルが再生前に利用できない場合は従来の合成エンジンに戻ります。
 > 明示的な `LocalSpeech` 呼び出しは利用不可を返します。
+> CoreS3で明示的にモデルを再生する場合は、音声出力を確保した後、モデルの開始前に
+> `ctx.audio.speaker.runtime.preparePlayback(24000)` を呼び出します。PCMは生成・送信せず、
+> 出力資源だけを先に確保します。利用不可などの失敗時はリースを解放します。
 > モデルの準備とビルドは[オフライン音声合成モデル](../../../../core/local_tts/README.md)
 > を参照してください。全体の音量は従来どおり `tts.volume` で設定します。
 

@@ -1270,6 +1270,12 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
 #endif
         return transfer(false, data, size);
     }
+    case SC_AUDIO_PREPARE:
+        if (!read(data, size, value) || value < 8000 || value > 48000)
+            return SC_INVALID;
+        if (auto* output = audioChannels_.rawOutput())
+            return status(output->preparePlayback({value, 1}));
+        return SC_UNAVAILABLE;
     case SC_AUDIO_DRAIN:
         if (size)
             return SC_INVALID;

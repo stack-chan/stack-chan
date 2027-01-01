@@ -154,6 +154,17 @@ class CoreS3Audio final : public AudioRuntime {
         playback_.reply().presented(now, playback_.stats().active);
     }
 
+    Status preparePlayback(PcmFormat format) override {
+        std::lock_guard<std::mutex> lock(mutex_);
+        auto status = validate(format, nullptr, 0);
+        if (std::holds_alternative<Failure>(status))
+            return status;
+        status = stopInput();
+        if (std::holds_alternative<Failure>(status))
+            return status;
+        return playback_.prepare(format, budget_);
+    }
+
     Status drainPlayback() override {
         std::lock_guard<std::mutex> lock(mutex_);
         if (!leased_)

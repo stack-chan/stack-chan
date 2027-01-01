@@ -36,6 +36,16 @@ Status CoreS3Playback::start(PcmFormat format, MediaBudget budget) {
     return success();
 }
 
+Status CoreS3Playback::prepare(PcmFormat format, MediaBudget budget) {
+    if (rate_) {
+        std::lock_guard lock(mutex_);
+        if (error_) return *error_;
+        if (discard_) return Failure::cancelled;
+        return rate_ == format.sampleRate && !draining_ ? success() : Status(Failure::device_busy);
+    }
+    return start(format, budget);
+}
+
 Status CoreS3Playback::write(PcmFormat format, MediaBudget budget, const int16_t* samples, size_t count) {
     if (rate_ && rate_ != format.sampleRate) {
         auto stopped = drain();

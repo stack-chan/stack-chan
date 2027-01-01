@@ -45,6 +45,20 @@ def main():
             str(FIRMWARE / "runtime/audio_channels.cpp"), "tests/local_speech_channels_test.cpp",
             "-o", str(channels))
         run(str(channels))
+        voice = PORT / "components/voice"
+        playback = work / "playback"
+        run("g++", "-std=c++17", "-pthread", "-Wall", "-Wextra", "-Werror",
+            "-I", str(HERE / "platform_stubs"), "-I", str(voice / "include"),
+            "-I", str(voice / "internal"), "-I", str(voice),
+            "-I", str(FIRMWARE / "core/include"), "-I", str(FIRMWARE / "abi/include"),
+            str(voice / "voice.cpp"), str(voice / "cores3_audio.cpp"), str(voice / "cores3_playback.cpp"),
+            "tests/playback_prepare_test.cpp", "-o", str(playback))
+        run(str(playback))
+        sdk = work / "sdk-prepare"
+        run("g++", "-std=c++20", "-Wno-attributes",
+            "-I", str(FIRMWARE / "sdk/core/include"), "-I", str(FIRMWARE / "abi/include"),
+            "-I", str(FIRMWARE / "core/include"), "tests/sdk_prepare_test.cpp", "-o", str(sdk))
+        run(str(sdk))
 
 
 if __name__ == "__main__":

@@ -1,4 +1,5 @@
 #pragma once
+#include "acting.hpp"
 #include <stackchan/face_frame_abi.h>
 #include <stackchan/scene3d_v2_abi.h>
 
@@ -6,23 +7,19 @@ namespace standard_face {
 inline float clamp(float value, float low, float high) {
     return value < low ? low : value > high ? high : value;
 }
-struct Head {
-    float yaw{}, pitch{}, zoom{1};
-};
+using Head = acting::face::Pose;
 
 class Controls {
-    uint32_t revision{}, previous{}, start{}, lastTap{};
+    bool manual{};
+    uint32_t previous{}, start{}, lastTap{};
     bool moved{}, multi{}, pending{};
     float x0{}, y0{}, span{};
     Head held{}, anchor{};
     static float squared(float x, float y) { return x*x+y*y; }
 public:
-    Head update(const sc_face_frame& input) {
-        if (input.revision != revision) {
-            *this = {};
-            revision = input.revision;
-        }
-        const auto now = input.now_ms;
+    void select(bool automatic) { manual = !automatic; }
+    Head update(const sc_face_frame& input, uint32_t now) {
+        const auto live = manual ? held : acting::face::sample(now);
         const auto n = input.contacts;
         // Gesture distances use the original 480-unit interaction plane.
         const float x = input.x*2.f, y = input.y*2.f;
@@ -31,17 +28,18 @@ public:
             moved = multi = false;
             x0 = x;
             y0 = y;
-            anchor = held;
+            anchor = live;
         }
         if (n == 2) {
             const float distance = __builtin_sqrtf(squared(x-input.x2*2.f,y-input.y2*2.f));
             const float center = (y+input.y2*2.f)*.5f;
             if (previous != 2) {
-                anchor = held;
+                if (manual) anchor = held;
                 span = distance;
                 y0 = center;
             }
-            multi = true;
+            multi = manual = true;
+            held = anchor;
             const float pinch = (distance-span)*(1.f/210);
             const float drag = (y0-center)*(1.f/220);
             const float delta = __builtin_fabsf(pinch)>__builtin_fabsf(drag) ? pinch : drag;
@@ -49,12 +47,15 @@ public:
         } else if (n == 1 && !multi) {
             moved = moved || squared(x-x0,y-y0)>81;
             if (moved) {
+                manual = true;
+                held = anchor;
                 held.yaw = clamp(anchor.yaw+(x-x0)*.006f,-1.1f,1.1f);
                 held.pitch = clamp(anchor.pitch+(y-y0)*.006f,-.9f,.9f);
             }
         } else if (!n && previous) {
             if (!multi && !moved && now-start<=240) {
                 if (pending && start-lastTap<=320 && squared(x0-lastX,y0-lastY)<42*42) {
+                    manual = true;
                     held = {};
                     pending = false;
                 } else {
@@ -66,7 +67,7 @@ public:
             } else pending = false;
         }
         previous = n;
-        return held;
+        return manual ? held : live;
     }
 private:
     float lastX{}, lastY{};
@@ -85,7 +86,7 @@ inline void orient(sc_scene3d_node& head, Head held, const sc_face_frame& input)
     const auto& key = input.visual;
     const HalfAngle x(held.pitch+(input.animated ? key.pitch : 0));
     const HalfAngle y(held.yaw+(input.animated ? key.yaw : 0));
-    const HalfAngle z(input.animated ? key.roll : 0);
+    const HalfAngle z(held.roll+(input.animated ? key.roll : 0));
     // Local yaw, then pitch, then roll around the virtual cube centre.
     head.x = z.c*x.s*y.c-z.s*x.c*y.s;
     head.y = z.c*x.c*y.s+z.s*x.s*y.c;

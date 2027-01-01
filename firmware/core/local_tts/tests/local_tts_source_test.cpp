@@ -15,6 +15,11 @@ bool ownerAlive{}, engineAlive{}, cancelInLoader{}, detachInLoader{}, denySpawn{
 bool expectPrepared{}, speakerPrepared{};
 int successfulLoads = -1;
 unsigned lastPreset{};
+unsigned speakChunks=1, reportCalls{};
+uint64_t advancePerChunk{};
+sc_local_tts_stream* cancelOnYield{};
+sc_local_tts_stream_metrics lastMetrics{};
+void report(const sc_local_tts_stream_metrics* metrics) { lastMetrics=*metrics; ++reportCalls; }
 
 bool spawn(void (*run)(void*), void* arg) {
     if (expectPrepared) assert(speakerPrepared);
@@ -29,9 +34,16 @@ void worker() {
     assert(run);
     run(pendingArg);
 }
-void sleep(uint32_t ms) { clockUs += ms * 1000u; if (pending) worker(); }
+void sleep(uint32_t ms) {
+    clockUs += ms * 1000u;
+    if (cancelOnYield) {
+        sc_local_tts_stream_cancel(cancelOnYield);
+        cancelOnYield=nullptr;
+    }
+    if (pending) worker();
+}
 uint64_t now() { return clockUs; }
-const sc_local_tts_platform platform{spawn, sleep, now, std::malloc, std::free};
+const sc_local_tts_platform platform{spawn, sleep, now, std::malloc, std::free, report};
 sc_local_tts_status load(unsigned preset, sc_local_tts_cancel_check cancel, void* cancelUser,
                          sc_local_tts_config* config, void** owner) {
     assert(!ownerAlive && !engineAlive && !cancel(cancelUser));
@@ -113,7 +125,11 @@ extern "C" sc_local_tts_status sc_local_tts_speak(sc_local_tts*, const char*, si
     sc_local_tts_write write, void* user, sc_local_tts_stats*) {
     assert(ownerAlive && engineAlive);
     int16_t pcm[]{1,2};
-    return write(user, pcm, 2) ? SC_LOCAL_TTS_OK : SC_LOCAL_TTS_CANCELLED;
+    for (unsigned i=0;i<speakChunks;++i) {
+        clockUs += advancePerChunk;
+        if (!write(user, pcm, 2)) return SC_LOCAL_TTS_CANCELLED;
+    }
+    return SC_LOCAL_TTS_OK;
 }
 extern "C" void sc_local_tts_destroy(sc_local_tts* engine) {
     if (!engine) return;
@@ -204,4 +220,37 @@ int main() {
     assert(lastPreset == SC_MAME && releases == loads);
     sc_local_tts_stream_detach(stream);
     assert(sc_local_tts_start_preset(&platform,SC_MAME,"x",1,{},&unavailable) == SC_LOCAL_TTS_UNAVAILABLE);
+
+    // A slow producer with an empty ring must still yield, at bounded checkpoints.
+    sc_local_tts_register_external_models(&source);
+    speakChunks=6;
+    advancePerChunk=100000;
+    auto reportsBefore=reportCalls;
+    stream=start();worker();
+    assert(reportCalls==reportsBefore+1 && lastMetrics.result==SC_LOCAL_TTS_OK);
+    assert(lastMetrics.samples==12 && lastMetrics.first_pcm_us==100000);
+    assert(lastMetrics.synthesis_us==602000 && lastMetrics.worker_us==602000);
+    assert(lastMetrics.yields==2 && lastMetrics.cooperative_us==2000 && !lastMetrics.backpressure_us);
+    assert(lastMetrics.max_callback_gap_us==101000 && lastMetrics.preset==SC_KOME_MIN);
+    sc_local_tts_stream_detach(stream);
+
+    // Cancellation arriving during a cooperative sleep must stop synthesis and release ownership.
+    stream=start();
+    cancelOnYield=stream;
+    worker();
+    assert(!cancelOnYield && lastMetrics.result==SC_LOCAL_TTS_CANCELLED);
+    assert(lastMetrics.samples==6 && lastMetrics.yields==1 && lastMetrics.cooperative_us==1000);
+    assert(read(stream,count,done)==SC_LOCAL_TTS_CANCELLED);
+    sc_local_tts_stream_detach(stream);
+    assert(releases==loads && !ownerAlive && !engineAlive);
+
+    // A full ring already sleeps for backpressure; do not add cooperative sleeps.
+    speakChunks=SC_LOCAL_TTS_RING_SAMPLES/2+1;
+    advancePerChunk=0;
+    stream=start();worker();
+    assert(lastMetrics.result==SC_LOCAL_TTS_FAILED);
+    assert(lastMetrics.samples==SC_LOCAL_TTS_RING_SAMPLES && lastMetrics.backpressure_us==2000000);
+    assert(!lastMetrics.yields&&!lastMetrics.cooperative_us);
+    sc_local_tts_stream_detach(stream);
+    assert(releases==loads && !ownerAlive && !engineAlive);
 }

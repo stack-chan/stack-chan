@@ -1,5 +1,6 @@
 #include "local_tts_stream.h"
 #include <atomic>
+#include <algorithm>
 #include <cstring>
 #include <new>
 
@@ -9,6 +10,7 @@ static_assert((ringSize & (ringSize - 1)) == 0);
 constexpr unsigned detached = 1, done = 2;
 constexpr uint64_t backpressureUs = 2000000;
 constexpr uint64_t maxSpeechUs = 30000000;
+constexpr uint64_t computeSliceUs = 250000;
 std::atomic<bool> leased{false};
 }
 struct sc_local_tts_stream {
@@ -23,7 +25,9 @@ struct sc_local_tts_stream {
     std::atomic<bool> cancelled{false};
     std::atomic<unsigned> flags{0};
     sc_local_tts_status result{SC_LOCAL_TTS_OK};
-    uint64_t started{}, consumerStarted{};
+    uint64_t started{}, consumerStarted{}, lastYield{}, lastCallback{};
+    bool hasCallback{};
+    sc_local_tts_stream_metrics metrics{};
     bool deadline{};
 };
 
@@ -33,9 +37,27 @@ static void release(sc_local_tts_stream *s) {
     leased.store(false, std::memory_order_release);
 }
 
+// Yield only at worker-owned boundaries, not while holding the SD bus.
+static void cooperate(sc_local_tts_stream *s) {
+    if (s->cancelled.load(std::memory_order_acquire)) return;
+    const auto now = s->platform.now_us();
+    if (now - s->lastYield < computeSliceUs) return;
+    s->platform.sleep_ms(1);
+    s->lastYield = s->platform.now_us();
+    s->metrics.cooperative_us += s->lastYield - now;
+    ++s->metrics.yields;
+}
+
 static bool enqueue(void *user, const int16_t *pcm, size_t count) {
     auto *s = static_cast<sc_local_tts_stream *>(user);
     auto waited = s->platform.now_us();
+    if (s->hasCallback)
+        s->metrics.max_callback_gap_us = std::max(s->metrics.max_callback_gap_us, waited - s->lastCallback);
+    else {
+        s->hasCallback = true;
+        s->metrics.first_pcm_us = waited - s->started;
+    }
+    s->lastCallback = waited;
     uint32_t w = s->written.load(std::memory_order_relaxed);
     for (;;) {
         if (s->cancelled.load(std::memory_order_acquire)) return false;
@@ -46,11 +68,15 @@ static bool enqueue(void *user, const int16_t *pcm, size_t count) {
         }
         auto r = s->read.load(std::memory_order_acquire);
         if (count <= ringSize - (w - r)) break;
+        const auto before = s->platform.now_us();
         s->platform.sleep_ms(1);
+        s->lastYield = s->platform.now_us();
+        s->metrics.backpressure_us += s->lastYield - before;
     }
     for (size_t i = 0; i < count; ++i) s->ring[(w + i) & (ringSize - 1)] = pcm[i];
     s->written.store(w + static_cast<uint32_t>(count), std::memory_order_release);
-    return true;
+    cooperate(s);
+    return !s->cancelled.load(std::memory_order_acquire);
 }
 
 static bool isCancelled(void *arg) {
@@ -61,23 +87,38 @@ static bool isCancelled(void *arg) {
 static void run(void *arg) {
     auto *s = static_cast<sc_local_tts_stream *>(arg);
     sc_local_tts *engine = nullptr;
-    s->started = s->platform.now_us();
+    s->started = s->lastYield = s->platform.now_us();
+    s->metrics.preset = s->source.load ? s->source.preset : UINT32_MAX;
     void *modelOwner = nullptr;
     auto result = isCancelled(s) ? SC_LOCAL_TTS_CANCELLED : SC_LOCAL_TTS_OK;
     if (result == SC_LOCAL_TTS_OK && s->source.load)
         result = s->source.load(s->source.preset, isCancelled, s, &s->config, &modelOwner);
-    if (result == SC_LOCAL_TTS_OK)
-        result = isCancelled(s) ? SC_LOCAL_TTS_CANCELLED : sc_local_tts_create(&s->config, &engine);
     if (result == SC_LOCAL_TTS_OK) {
+        cooperate(s);
+        result = isCancelled(s) ? SC_LOCAL_TTS_CANCELLED : sc_local_tts_create(&s->config, &engine);
+    }
+    if (result == SC_LOCAL_TTS_OK) {
+        cooperate(s);
         if (s->cancelled.load()) result = SC_LOCAL_TTS_CANCELLED;
-        else result = sc_local_tts_speak(engine, s->text, s->bytes, s->options, enqueue, s, nullptr);
+        else {
+            const auto synthesisStart = s->platform.now_us();
+            result = sc_local_tts_speak(engine, s->text, s->bytes, s->options, enqueue, s, nullptr);
+            s->metrics.synthesis_us = s->platform.now_us() - synthesisStart;
+        }
     }
     sc_local_tts_destroy(engine);
     if (modelOwner) s->source.release(modelOwner);
     if (s->deadline) result = SC_LOCAL_TTS_FAILED;
     else if (s->cancelled.load()) result = SC_LOCAL_TTS_CANCELLED;
     s->result = result;
+    s->metrics.kind = s->config.kind;
+    s->metrics.samples = s->written.load(std::memory_order_relaxed);
+    s->metrics.result = result;
+    s->metrics.worker_us = s->platform.now_us() - s->started;
+    const auto metrics = s->metrics;
+    const auto report = s->platform.report;
     if (s->flags.fetch_or(done, std::memory_order_acq_rel) & detached) release(s);
+    if (report) report(&metrics);
 }
 
 static sc_local_tts_status start(const sc_local_tts_platform *p,

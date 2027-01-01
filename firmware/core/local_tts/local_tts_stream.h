@@ -8,11 +8,21 @@ extern "C" {
 #define SC_LOCAL_TTS_RING_SAMPLES 8192
 typedef struct sc_local_tts_stream sc_local_tts_stream;
 typedef struct {
+    // UINT32_MAX indicates a caller-supplied model configuration.
+    uint32_t preset, kind, samples, yields;
+    sc_local_tts_status result;
+    // Relative worker time to first callback; synthesis excludes load/create/destroy.
+    uint64_t first_pcm_us, synthesis_us, worker_us, max_callback_gap_us;
+    uint64_t backpressure_us, cooperative_us;
+} sc_local_tts_stream_metrics;
+typedef struct {
     bool (*spawn)(void (*run)(void *), void *arg);
     void (*sleep_ms)(uint32_t);
     uint64_t (*now_us)(void);
     void *(*alloc_pcm)(size_t);
     void (*free_pcm)(void *);
+    // Optional synchronous terminal report; do not retain the metrics pointer.
+    void (*report)(const sc_local_tts_stream_metrics *);
 } sc_local_tts_platform;
 
 typedef bool (*sc_local_tts_cancel_check)(void *user);

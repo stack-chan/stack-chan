@@ -19,7 +19,7 @@ static uint64_t nowUs() {
     return std::chrono::duration_cast<std::chrono::microseconds>(
         std::chrono::steady_clock::now().time_since_epoch()).count();
 }
-const sc_local_tts_platform sc_local_tts_esp_platform{spawn, sleepMs, nowUs, std::malloc, std::free};
+const sc_local_tts_platform sc_local_tts_esp_platform{spawn, sleepMs, nowUs, std::malloc, std::free, nullptr};
 static unsigned drains{}, aborts{};
 int32_t stackchan_call(uint32_t op, void *bytes, uint32_t size) {
     if (op == SC_AUDIO_DRAIN) {++drains; return SC_OK;}

@@ -83,8 +83,13 @@ report unavailability rather than silently playing a different engine.
 
 The shared worker uses a bounded 8,192-sample (16 KiB) PSRAM PCM ring.
 Backpressure waits are bounded to 2 seconds; speech callback work has a
-30-second deadline. A consumer can cancel and detach without joining the
-worker; the exclusive lease and model memory remain owned through worker exit
+30-second deadline. At PCM callback and model-initialization boundaries the
+worker sleeps for one scheduler tick when it has not yielded for 250 ms.
+A ring-full wait already yields, so it does not incur an extra cooperative
+delay. This gives the idle task CPU time without resetting or disabling the
+watchdog. A long synchronous vendor call without checkpoints remains bounded
+only by the existing consumer deadline and cannot be forcibly interrupted.
+A consumer can cancel and detach without joining the worker; the exclusive lease and model memory remain owned through worker exit
 and engine destruction. A synchronous vendor call that never returns before
 a callback is not safely killable. These are bounded handoff contracts,
 not a complete proof of native liveness.
@@ -107,8 +112,17 @@ factory (130,640 B remaining). Host link and mock checks do not establish C++
 real-device voice quality or a 100-utterance memory-recovery result. A C++ order-isolation diagnostic played PCM with the speaker reserved before
 model initialization (28,160 submitted samples, 56,320 output frames), but
 the same 512-frame write failed when model initialization preceded speaker
-reservation. This motivates the preparation contract above. The corrected
-standard renderer and all three explicit presets still require physical retest.
+reservation. This motivates the preparation contract above. The corrected standard renderer completed two utterances (27,648 input
+samples and 55,296 output frames each) and a cancellation on CoreS3.
+All three explicit presets completed. Kome and Mame triggered the idle-task
+watchdog on that diagnostic build, and the measured output gaps ranged from
+about 199 ms (Kome min) to 821 ms (Mame). The standard short phrases had
+maximum gaps of 58–72 ms; these counters do not establish audible quality.
+Cooperative scheduling must be retested physically before claiming that
+the watchdog issue is resolved. Numeric terminal producer metrics report
+sample count, first PCM, synthesis time, callback gaps and time spent yielding
+or waiting for backpressure; no spoken text or PCM is logged. Measure actual
+production real-time factor before choosing a startup prebuffer.
 
 The upstream ports declare Apache-2.0 and identify derivative Chibi-TTS and
 Irodori-TTS voice-model lineage, IPA dictionary, Unicode and English resources.

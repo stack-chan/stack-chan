@@ -23,7 +23,7 @@ static uint64_t nowUs() {
     return std::chrono::duration_cast<std::chrono::microseconds>(
         std::chrono::steady_clock::now().time_since_epoch()).count();
 }
-static const sc_local_tts_platform platform{spawn, sleepMs, nowUs, std::malloc, std::free};
+static const sc_local_tts_platform platform{spawn, sleepMs, nowUs, std::malloc, std::free, nullptr};
 static void (*delayedRun)(void*){};
 static void* delayedArg{};
 static uint64_t fakeClock{};
@@ -35,7 +35,7 @@ static bool delayedSpawn(void (*run)(void*), void* arg) {
 }
 static uint64_t fakeNow() { return fakeClock; }
 static void checkPendingDeadline() {
-    const sc_local_tts_platform delayed{delayedSpawn, sleepMs, fakeNow, std::malloc, std::free};
+    const sc_local_tts_platform delayed{delayedSpawn, sleepMs, fakeNow, std::malloc, std::free, nullptr};
     const sc_local_tts_config config{};
     sc_local_tts_stream *s = nullptr, *other = nullptr;
     assert(sc_local_tts_stream_start(&delayed, &config, "test", 4, {0,1,1,42}, &s) == SC_LOCAL_TTS_OK);

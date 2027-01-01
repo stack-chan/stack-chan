@@ -18,7 +18,7 @@ static uint64_t nowUs() {
     return std::chrono::duration_cast<std::chrono::microseconds>(
         std::chrono::steady_clock::now().time_since_epoch()).count();
 }
-const sc_local_tts_platform sc_local_tts_esp_platform{spawn, sleepMs, nowUs, std::malloc, std::free};
+const sc_local_tts_platform sc_local_tts_esp_platform{spawn, sleepMs, nowUs, std::malloc, std::free, nullptr};
 int32_t stackchan_call(uint32_t op, void *bytes, uint32_t size) {
     return sc_local_speech_host_call(op, static_cast<uint8_t *>(bytes), size);
 }

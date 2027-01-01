@@ -17,7 +17,7 @@ static void sleepMs(uint32_t ms) { std::this_thread::sleep_for(std::chrono::mill
 static uint64_t nowUs() {
     return std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
-const sc_local_tts_platform sc_local_tts_esp_platform{spawn, sleepMs, nowUs, std::malloc, std::free};
+const sc_local_tts_platform sc_local_tts_esp_platform{spawn, sleepMs, nowUs, std::malloc, std::free, nullptr};
 struct Audio final : AudioRuntime {
     bool leased{}, fail{};
     unsigned writes{}, releases{}, aborts{};

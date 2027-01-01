@@ -1,5 +1,6 @@
 #include "local_tts_esp.h"
 #include "esp_heap_caps.h"
+#include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -34,5 +35,14 @@ void sleepMs(uint32_t ms) {
 uint64_t nowUs() { return static_cast<uint64_t>(esp_timer_get_time()); }
 void *allocPcm(size_t bytes) { return heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT); }
 void freePcm(void *p) { heap_caps_free(p); }
+void report(const sc_local_tts_stream_metrics *m) {
+    ESP_LOGI("local_tts", "preset=%u kind=%u result=%d samples=%u first_pcm_us=%llu synthesis_us=%llu worker_us=%llu "
+                         "max_callback_gap_us=%llu backpressure_us=%llu cooperative_us=%llu yields=%u",
+        unsigned(m->preset), unsigned(m->kind), int(m->result), unsigned(m->samples),
+        static_cast<unsigned long long>(m->first_pcm_us), static_cast<unsigned long long>(m->synthesis_us),
+        static_cast<unsigned long long>(m->worker_us), static_cast<unsigned long long>(m->max_callback_gap_us),
+        static_cast<unsigned long long>(m->backpressure_us), static_cast<unsigned long long>(m->cooperative_us),
+        unsigned(m->yields));
 }
-const sc_local_tts_platform sc_local_tts_esp_platform{spawn, sleepMs, nowUs, allocPcm, freePcm};
+}
+const sc_local_tts_platform sc_local_tts_esp_platform{spawn, sleepMs, nowUs, allocPcm, freePcm, report};

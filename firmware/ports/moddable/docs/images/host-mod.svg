@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="510" height="192" viewBox="0 0 510 192">
+<title>同じHOSTの上で、会話や音楽のMODを入れ替える</title>
+<style> .song{opacity:0}
+@media (prefers-color-scheme:dark){.ink{stroke:#fff3dc}}
+@media (prefers-reduced-motion:no-preference){
+.lift{transform-origin:0px 0px;animation:lift 6s ease-in-out infinite}
+@keyframes lift{0%{transform:translateY(0px)}22%{transform:translateY(0px)}34%{transform:translateY(-28px)}45%{transform:translateY(0px)}72%{transform:translateY(0px)}84%{transform:translateY(-28px)}95%{transform:translateY(0px)}100%{transform:translateY(0px)}}
+.chat{transform-origin:0px 0px;animation:chat 6s ease-in-out infinite}
+@keyframes chat{0%{opacity:1}31%{opacity:1}34%{opacity:0}81%{opacity:0}84%{opacity:1}100%{opacity:1}}
+.song{transform-origin:0px 0px;animation:song 6s ease-in-out infinite}
+@keyframes song{0%{opacity:0}31%{opacity:0}34%{opacity:1}81%{opacity:1}84%{opacity:0}100%{opacity:0}}
+}
+</style>
+<defs>
+<g id="feet">
+<path stroke="#eeb95a" stroke-width="8" opacity=".52" d="M-49 4Q-28 0 46 2M-37 8L30 6"/>
+<path fill="#fffcf4" d="M-21-17L19-16 29-6 28 1Q16 4 5 2L2-6-3-5-5 2Q-16 4-29 2L-29-5Z"/>
+</g>
+<g id="face" fill="#fffcf4">
+<path d="M-37-76Q-36-83-28-82L28-83Q33-83 38-78L48-69Q50-51 47-24L34-13-32-12Q-39-13-38-21Z"/>
+<path d="M32-81Q37-80 36-71L35-14M41-65L41-42M44-37L40-33M43-31L40-28"/>
+<path fill="#383537" d="M-30-70Q-30-75-25-74L25-75Q30-75 29-69L28-35Q28-31 23-31L-26-30Q-31-30-30-35Z"/>
+
+<path stroke-width="4" d="M-23-21l6-.3M-4-21h6M15-22l6 .2"/>
+</g>
+
+</defs>
+<g stroke="#373434" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" fill="none">
+<g transform="translate(96 146)"><use xlink:href="#feet"/><use xlink:href="#face"/><path stroke="#fffaf1" stroke-width="5" d="M-16-55v1M13-56v1"/><path stroke="#fffaf1" d="M-7-45h12"/></g>
+<g class="ink"><path d="M164 105q18-10 36-5m-8-9 10 9-12 6"/></g>
+<path fill="#f7d58b" d="M225 110Q224 105 231 105L444 103 446 152 226 155Z"/>
+<path d="M282 119v22m15-22v22m-15-11h15M315 119c-14 0-13 23 0 22s13-23 0-22M349 120c-15-7-23 9-7 10s6 16-8 10M358 119h20m-10 1v21"/>
+<g class="lift"><path fill="#c1e6da" d="M249 46L421 43 423 95 248 97Z"/>
+<path d="M273 81l1-22 9 14 9-14 1 22M312 59c-14 0-13 23 0 22s13-23 0-22M331 59v22q26-1 13-19l-13-3"/>
+<g class="chat"><path fill="#fffaf1" d="M364 58Q405 48 405 63T380 77L369 84 371 76Q360 75 364 58Z"/><path d="M375 66h1m7 0h1m7 0h1"/></g>
+<g class="song" stroke="#236862"><path d="M378 77V60l17-4v17"/><path stroke-width="7" d="M373 78h4m13-4h4"/></g></g>
+</g></svg>

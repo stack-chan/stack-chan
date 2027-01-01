@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="244" height="150" viewBox="0 0 244 150">
+<title>おやすみ、ｽﾀｯｸﾁｬﾝ</title>
+<style>
+@media (prefers-color-scheme:dark){.ink{stroke:#fff3dc}}
+@media (prefers-reduced-motion:no-preference){
+.breath{transform-origin:114px 110px;animation:breath 4s ease-in-out infinite}
+@keyframes breath{0%{transform:translateY(1px)}43%{transform:translateY(-4px)}88%{transform:translateY(1px)}100%{transform:translateY(1px)}}
+.rise{transform-origin:0px 0px;animation:rise 4s ease-in-out infinite}
+@keyframes rise{0%{transform:translateY(6px)}100%{transform:translateY(-12px)}}
+.drift{transform-origin:0px 0px;animation:drift 4s ease-in-out infinite}
+@keyframes drift{0%{transform:translateY(10px)}100%{transform:translateY(-14px)}}
+.fade{transform-origin:0px 0px;animation:fade 4s ease-in-out infinite}
+@keyframes fade{0%{opacity:0}20%{opacity:1}50%{opacity:1}77%{opacity:0}100%{opacity:0}}
+.gone{transform-origin:0px 0px;animation:gone 4s ease-in-out infinite}
+@keyframes gone{0%{opacity:0}22%{opacity:0}44%{opacity:1}69%{opacity:1}100%{opacity:0}}
+}
+</style>
+<defs>
+<g id="feet">
+<path stroke="#eeb95a" stroke-width="8" opacity=".52" d="M-49 4Q-28 0 46 2M-37 8L30 6"/>
+<path fill="#fffcf4" d="M-21-17L19-16 29-6 28 1Q16 4 5 2L2-6-3-5-5 2Q-16 4-29 2L-29-5Z"/>
+</g>
+<g id="face" fill="#fffcf4">
+<path d="M-37-76Q-36-83-28-82L28-83Q33-83 38-78L48-69Q50-51 47-24L34-13-32-12Q-39-13-38-21Z"/>
+<path d="M32-81Q37-80 36-71L35-14M41-65L41-42M44-37L40-33M43-31L40-28"/>
+<path fill="#383537" d="M-30-70Q-30-75-25-74L25-75Q30-75 29-69L28-35Q28-31 23-31L-26-30Q-31-30-30-35Z"/>
+
+<path stroke-width="4" d="M-23-21l6-.3M-4-21h6M15-22l6 .2"/>
+</g>
+
+</defs>
+<g stroke="#373434" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" fill="none">
+
+<path fill="#f6bf50" stroke="#e7a235" stroke-width="2" d="M44 28Q22 34 31 53Q40 68 56 54Q33 54 44 28Z"/>
+<path stroke="#eab048" d="M64 25v10m-5-5h10M24 81v6m-3-3h6"/>
+<use xlink:href="#feet" x="114" y="125"/>
+<g class="breath"><g transform="translate(114 128) rotate(9)">
+<use xlink:href="#face"/>
+<path stroke="#fffcf4" d="M-23-54q5 5 11 0M7-54q6 5 11-1M-5-43h7"/>
+</g></g>
+<g stroke="#319b96" stroke-width="4">
+<g class="rise"><g class="fade"><path d="M180 59l12-1-11 13 13-2"/></g></g>
+<g class="drift"><g class="gone"><path d="M202 36l18-3-15 21 19-4"/></g></g>
+</g>
+</g></svg>

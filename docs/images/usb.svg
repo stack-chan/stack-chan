@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="510" height="166" viewBox="0 0 510 166">
+<title>USBをつなぐ → ファームウェアを書き込む</title>
+<style> .song{opacity:0}
+@media (prefers-color-scheme:dark){.ink{stroke:#fff3dc}}
+@media (prefers-reduced-motion:no-preference){
+.cord{transform-origin:171px 0px;animation:cord 6s ease-in-out infinite}
+@keyframes cord{0%{transform:scaleX(0.8108108108108109)}10%{transform:scaleX(0.8108108108108109)}24%{transform:scaleX(1)}100%{transform:scaleX(1)}}
+.plug{transform-origin:0px 0px;animation:plug 6s ease-in-out infinite}
+@keyframes plug{0%{transform:translateX(-28px)}10%{transform:translateX(-28px)}24%{transform:translateX(0px)}100%{transform:translateX(0px)}}
+.bar{transform-origin:79px 0px;animation:bar 6s ease-in-out infinite}
+@keyframes bar{0%{transform:scaleX(0)}33%{transform:scaleX(0)}73%{transform:scaleX(1)}100%{transform:scaleX(1)}}
+.click{transform-origin:0px 0px;animation:click 6s ease-in-out infinite}
+@keyframes click{0%{opacity:0}20%{opacity:0}24%{opacity:1}29%{opacity:1}34%{opacity:0}100%{opacity:0}}
+.done{transform-origin:0px 0px;animation:done 6s ease-in-out infinite}
+@keyframes done{0%{opacity:0}73%{opacity:0}78%{opacity:1}100%{opacity:1}}
+}
+</style>
+<defs>
+<g id="feet">
+<path stroke="#eeb95a" stroke-width="8" opacity=".52" d="M-49 4Q-28 0 46 2M-37 8L30 6"/>
+<path fill="#fffcf4" d="M-21-17L19-16 29-6 28 1Q16 4 5 2L2-6-3-5-5 2Q-16 4-29 2L-29-5Z"/>
+</g>
+<g id="face" fill="#fffcf4">
+<path d="M-37-76Q-36-83-28-82L28-83Q33-83 38-78L48-69Q50-51 47-24L34-13-32-12Q-39-13-38-21Z"/>
+<path d="M32-81Q37-80 36-71L35-14M41-65L41-42M44-37L40-33M43-31L40-28"/>
+<path fill="#383537" d="M-30-70Q-30-75-25-74L25-75Q30-75 29-69L28-35Q28-31 23-31L-26-30Q-31-30-30-35Z"/>
+
+<path stroke-width="4" d="M-23-21l6-.3M-4-21h6M15-22l6 .2"/>
+</g>
+
+</defs>
+<g stroke="#373434" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" fill="none">
+
+<g class="cord"><path stroke="#e59e36" stroke-width="5" d="M171 105C221 106 174 148 241 144Q282 143 282 102Q282 87 298 87H319"/></g>
+<g class="plug">
+<path fill="#fffcf4" d="M337 81h22v12h-22zM319 77l27 1v19l-27-1Z"/><path d="M325 84v5m6-5v5"/></g>
+<path fill="#fffaf1" d="M62 45Q61 37 68 37L179 35Q185 35 185 42L184 110 62 111ZM62 111L43 128Q105 132 204 127L184 110Z"/>
+<path d="M109 119h30M75 98l95-1" stroke-width="2"/>
+<path stroke="#268d86" d="M122 49v27m-10-10 10 11 11-11"/>
+<g class="bar"><path stroke="#268d86" stroke-width="7" d="M79 89L166 88"/></g>
+<g transform="translate(397 130)"><use xlink:href="#feet"/><use xlink:href="#face"/><g class="done"><path stroke="#fffaf1" stroke-width="5" d="M-16-55v1M13-56v1"/><path stroke="#fffaf1" d="M-7-45h12"/></g></g>
+<g class="click" stroke="#e59e36"><path d="M344 66l-8-10m15 6-2-14"/></g>
+<g class="done" stroke="#26978b" stroke-width="5"><path d="M446 42l9 9 19-24"/></g>
+</g></svg>

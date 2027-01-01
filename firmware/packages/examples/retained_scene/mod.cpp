@@ -42,7 +42,12 @@ Status update(RetainedScene role,sc_scene3d_mesh_ref& ref,bool shifted) {
 Status present(RetainedScene role,sc_scene3d_mesh_ref meshRef) {
     return role.present({meshRef,0x18c3,0,{0,0,6},{0,0,0},55});
 }
-Status setup(StackchanContext&) {
+Status setup(StackchanContext& ctx) {
+    if (ctx.face.setEmotion(Emotion::happy).isErr() ||
+        ctx.face.setGaze(Eye::left,.25f,-.5f).isErr() ||
+        ctx.face.setEyeOpen(Eye::right,.75f).isErr() ||
+        ctx.face.setMouthOpen(.5f).isErr() ||
+        ctx.face.setColor(Theme::primary,12,34,56).isErr()) return Status::err(SC_INVALID);
     const auto caps=RetainedScene::capabilities(SC_SCENE3D_FACE);
     if(caps.isErr()||caps.value().width!=320||caps.value().height!=240||caps.value().max_triangles<162)return Status::err(SC_UNAVAILABLE);
     const auto opened=RetainedScene::open(SC_SCENE3D_FACE);

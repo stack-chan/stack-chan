@@ -21,8 +21,23 @@ struct Fixture {
     mod_loader::Module mod;
     unsigned frames{};
     bool closing{};
+    unsigned faceCalls{};
     static int32_t dispatch(void* state,uint32_t op,uint8_t* data,uint32_t size) {
         auto& f=*static_cast<Fixture*>(state);
+        if (op==SC_EMOTION || op==SC_FACE_GAZE || op==SC_EYE || op==SC_MOUTH || op==SC_COLOR) {
+            auto matches = [&](const auto& value) {
+                return size==sizeof(value) && std::memcmp(data,&value,size)==0;
+            };
+            switch (op) {
+            case SC_EMOTION: assert(matches(uint32_t(Emotion::happy))); break;
+            case SC_FACE_GAZE: assert(matches(sc_gaze{0,.25f,-.5f})); break;
+            case SC_EYE: assert(matches(sc_eye{1,.75f})); break;
+            case SC_MOUTH: assert(matches(.5f)); break;
+            case SC_COLOR: assert(matches(sc_color{0,12,34,56})); break;
+            }
+            ++f.faceCalls;
+            return SC_OK;
+        }
         if(op>=SC_SCENE3D_CAPS && op<=SC_MAIN_SCENE3D_POSE){
             auto rc=f.retained.call(f.drawer,op,data,size,f.closing);
             if(rc==SC_OK && op==SC_MAIN_SCENE3D_V2)++f.frames;
@@ -79,8 +94,16 @@ std::vector<Pixels> run(Bytes& archive,unsigned slot,bool capture){
     assert(mod_loader::loadSlots(f.mod,Fixture::dispatch,&f,nullptr,&report,slots,crc)==mod_loader::Installed::loaded);
     assert(report.preferredSlot==slot);
     f.event(SC_CONTEXT_CREATED);
+    assert(f.faceCalls==5);
     auto first=f.drawer.snapshot();
     assert(first.faceSceneToken && first.faceSceneCanvas.visible() && first.screen==expression::ScreenKind::face);
+    sc_face_button button{};
+    button.width=button.height=16;
+    button.label[0]='A';
+    assert(f.drawer.addFaceButton(button)==SC_OK);
+    assert(f.drawer.removeFaceButton(button.token));
+    f.drawer.finishFaceRecovery();
+    assert(f.drawer.snapshot().faceSceneToken==first.faceSceneToken);
     const auto initial=draw(first.faceSceneCanvas);
     assert(initial[0]!=0x1234 && initial.back()!=0x1234);
     assert(std::any_of(initial.begin(),initial.end(),[&](auto p){return p!=initial.front();}));
@@ -145,6 +168,10 @@ std::vector<Pixels> run(Bytes& archive,unsigned slot,bool capture){
     f.event(SC_CLOSE);
     assert(!f.drawer.snapshot().faceSceneToken && !f.drawer.snapshot().faceSceneCanvas.visible() && f.drawer.snapshot().faceSceneRecovery);
     f.retained.close(f.drawer);f.mod.close();assert(f.frames==4);
+    f.drawer.reset();
+    assert(f.drawer.snapshot().faceSceneRecovery);
+    f.drawer.finishFaceRecovery();
+    assert(!f.drawer.snapshot().faceSceneRecovery && !f.drawer.snapshot().faceSceneToken);
     std::cout<<"slot "<<slot<<" ordinary package: 4 real frames, retained update, rejected invalid mesh, stale scope, face recovery\n";
     return {initial,updated,foreground,resumed};
 }

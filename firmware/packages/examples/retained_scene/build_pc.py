@@ -21,6 +21,10 @@ def run(cmd,**kw):
  subprocess.run(cmd,check=True,**kw)
 def compile_obj(rel,name):
  tgt=out/name;run(["c++",*cflags,"-c",str(fw/rel),"-o",str(tgt)],timeout=20);return tgt
+host_paths=["abi/include","core","core/include","vendor/stackchan-voice/include","ports/esp_idf/main"]
+host_paths += ["ports/esp_idf/components/"+component+"/include" for component in ("mod_host","mod_loader","voice","expression","robot_io","speech")]
+run(["c++","-std=c++20","-fsyntax-only",*["-I"+str(src/p) for p in host_paths],
+     str(src/"runtime/installed_mod.cpp")],timeout=20)
 # Normal guest, standard package() implementation below.
 clang=shutil.which("clang++")
 assert clang

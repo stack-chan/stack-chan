@@ -125,7 +125,11 @@ archived V1 harness against the current loader and renderer. On 2027-01-01
 all 100 final-candidate Wasm SHA-256 values matched, all 6500 events completed
 under the original limits, and 400 PPM files matched byte for byte. This
 harness captures V1 calls directly. The nested TV test separately exercises
-the child dispatcher and the parent download path.
+the child dispatcher and the parent download path. The same option also
+runs the archived TV binaries from temporary copies. The final run rendered
+157 frames in the mixed V2/V1 player, 158 in V1 and 158 in 2D. The original
+15 rejected guests and the busy-frame recovery checks passed. The initial
+channel 0 error is an intentional corrupted download in each run.
 
 ## Rigid pose profile
 
@@ -178,12 +182,27 @@ geometry and tint, then checks zero delay and reversed lighting.
 Applications keep the C++, JS and Wasm Face interfaces, including expression,
 gaze, eye openness, lip sync, palette and motion. Preserve Simple, 2D, 3D,
 custom avatar selection and defaults. Applications never need mesh commands.
-The host resolves semantic state once per display tick. A selectable renderer
-can consume a read-only snapshot and use the same public drawing ABI as any
-other provider. The face lease does not confer input, audio or camera access.
+The current host resolves semantic state once per display tick. For the
+future Wasm renderer, publish a read-only snapshot of that state and use the
+same public drawing ABI as any other provider. The face lease does not confer input, audio or camera access.
 
 Before migration, compile existing clients and replay identical inputs and
 timestamps against existing renderers and both package origins. Verify gaze,
 blink, speech, touch, props, hands, effects, overlays, cancellation, resume,
 provider exit and restoration of the selected design. Keep native oracle
 captures separate from MOD output and record recovery as a failure path.
+
+A face button and a face provider have independent lifetimes. Removing a
+button must leave the provider and its pixels intact. On provider loss the
+host displays the explicit 2D recovery face. After the next MOD successfully
+creates its context, a MOD without a face lease uses the configured design
+again. A failed startup must not clear recovery.
+
+The PC sample uses the existing C++ Face methods from Wasm in both slots.
+Its dispatcher verifies emotion, gaze, eyelid, mouth and color payloads.
+The harness syntax-checks installed_mod.cpp separately. It does not run the
+device event loop. Run guard_pc.py --avatar for the existing CoreS3 native
+oracle. On 2027-01-01 it passed 28 front-face comparisons, touch transforms,
+drawer and band redraws, voice-driven mouth input, props, effects and hand
+poses. These results apply only to the existing native renderer. The JS
+Moddable tests and standard Wasm provider parity remain separate gates.

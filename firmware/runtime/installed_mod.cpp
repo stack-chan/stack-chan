@@ -210,6 +210,8 @@ mod_loader::Installed InstalledMod::start(bool setup) {
             return why;
         }
         mod.active_ = true;
+        if (mod.ctx_.drawer)
+            mod.ctx_.drawer->finishFaceRecovery();
         if (mod.ctx_.inputDevices)
             mod.ctx_.inputDevices->reservePower(mod.startup_.ownsPower());
         bootRecord(mod.platform_, "mod-boot: ready slot=%s generation=%lu\n", slot,

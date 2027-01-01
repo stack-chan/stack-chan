@@ -1,5 +1,5 @@
 from pathlib import Path
-import fcntl,os,subprocess,signal,time,re
+import fcntl,os,subprocess,signal,time,re,sys
 src=Path("/mnt/c/Users/sskw/codex-work/scene3d-v2-product-20270101/firmware/packages/examples/retained_scene")
 win="/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
 def resources():
@@ -19,8 +19,13 @@ with open("/home/sskw/.local/share/stackchan-build/local-esp32-build.lock","a") 
  if ram<6144 or disk<16 or guest<6144 or others(-1):raise SystemExit(20)
  started=time.monotonic()
  out=Path("/home/sskw/scene3d-v2-pc");out.mkdir(exist_ok=True)
- with (out/"build.log").open("w") as log:
-  proc=subprocess.Popen(["python3",str(src/"build_pc.py")],stdout=log,stderr=subprocess.STDOUT,start_new_session=True)
+ avatar=sys.argv[1:]==["--avatar"]
+ script=src.parents[2]/"ports/esp_idf/tests/avatar3d.py" if avatar else src/"build_pc.py"
+ if avatar:
+  os.environ.setdefault("STACKCHAN_SHAPOGFX_SOURCE","/home/sskw/host61-pr/firmware/ports/esp_idf/.shapo-gfx")
+ logfile=out/("avatar.log" if avatar else "build.log")
+ with logfile.open("w") as log:
+  proc=subprocess.Popen(["python3",str(script)],stdout=log,stderr=subprocess.STDOUT,start_new_session=True)
   try:
    while proc.poll() is None:
     time.sleep(1);ram,disk,guest=resources()
@@ -29,6 +34,9 @@ with open("/home/sskw/.local/share/stackchan-build/local-esp32-build.lock","a") 
   except BaseException:
    os.killpg(proc.pid,signal.SIGTERM);proc.wait();raise
  print("compile rc",proc.returncode,"elapsed",time.monotonic()-started,flush=True)
+ if avatar:
+  print(logfile.read_text()[-1500:])
+  raise SystemExit(proc.returncode)
  if proc.returncode:raise SystemExit(proc.returncode)
  proc=subprocess.run([str(out/"out/fixture"),str(out/"out/retained.scmod")],cwd=out/"out",text=True,capture_output=True,timeout=10)
  (out/"run.log").write_text(proc.stdout+proc.stderr);print(proc.stdout+proc.stderr,flush=True)
@@ -54,16 +62,25 @@ with open("/home/sskw/.local/share/stackchan-build/local-esp32-build.lock","a") 
  from http.server import HTTPServer, SimpleHTTPRequestHandler
  from functools import partial
  from threading import Thread
- tv=out/"out/tv"
- handler=partial(SimpleHTTPRequestHandler,directory=str(tv))
- with HTTPServer(("127.0.0.1",18765),handler) as server:
-  thread=Thread(target=server.serve_forever,daemon=True)
-  thread.start()
-  try:
-   proc=subprocess.run([str(out/"out/tv_fixture"),str(tv),"--retained"],cwd=tv,text=True,capture_output=True,timeout=16)
-   (out/"tv.log").write_text(proc.stdout+proc.stderr)
-   print(proc.stdout+proc.stderr,flush=True)
-   raise SystemExit(proc.returncode)
-  finally:
-   server.shutdown()
-   thread.join()
+ def run_tv(tv,name,*args):
+  handler=partial(SimpleHTTPRequestHandler,directory=str(tv))
+  with HTTPServer(("127.0.0.1",18765),handler) as server:
+   thread=Thread(target=server.serve_forever,daemon=True)
+   thread.start()
+   try:
+    proc=subprocess.run([str(out/"out/tv_fixture"),str(tv),*args],cwd=tv,text=True,capture_output=True,timeout=20)
+    (out/(name+".log")).write_text(proc.stdout+proc.stderr)
+    print(name,proc.stdout+proc.stderr,flush=True)
+    if proc.returncode:raise SystemExit(proc.returncode)
+   finally:
+    server.shutdown()
+    thread.join()
+ run_tv(out/"out/tv","tv","--retained")
+ if "SC_V1_REFERENCE" in os.environ:
+  import shutil
+  cache=Path("/tmp/meaningless-tv-3d-20270101")
+  for name,folder,args in [("v1",cache,[]),("legacy",cache/"legacy",["--legacy"])]:
+   with tempfile.TemporaryDirectory(dir=out) as tmp:
+    for wasm in folder.glob("*.wasm"):
+     shutil.copyfile(wasm,Path(tmp)/wasm.name)
+    run_tv(Path(tmp),name,*args)

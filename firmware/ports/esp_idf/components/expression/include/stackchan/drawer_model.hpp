@@ -133,6 +133,7 @@ class DrawerModel {
     int32_t addFaceButton(sc_face_button&);
     bool removeFaceButton(uint32_t token);
     bool ownsFaceButton(uint32_t token) const;
+    void finishFaceRecovery();
     bool setScrollChildTop(const sc_widget_child_top& change);
     bool copyWidgets(uint32_t session, uint32_t revision, WidgetTree& out, uint16_t* changed = nullptr) const;
     bool setThumbnail(uint32_t session, uint16_t id, const thumbnail::Image&);

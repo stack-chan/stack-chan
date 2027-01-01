@@ -611,10 +611,11 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
         return SC_UNAVAILABLE;
     if (op==SC_CHILD_OPEN || op==SC_CHILD_FRAME || op==SC_CHILD_CLOSE) {
         if (!ctx_.drawer || closeRequested_ || disposingApp_) return SC_UNAVAILABLE;
-        return child_.call(op,data,size,ctx_.drawer->currentMain(),
+        const auto current = ctx_.drawer->currentMain();
+        return child_.call(op,data,size,current,
             [](void* context,uint32_t operation,uint8_t* bytes,uint32_t length){
                 return static_cast<InstalledMod*>(context)->call(operation,bytes,length);
-            },this);
+            },this,ctx_.drawer,retainedScene_.foregroundToken(current));
     }
     const auto text = std::string_view(size ? reinterpret_cast<const char*>(data) : "", size);
     uint32_t value{};
@@ -1722,7 +1723,12 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
     case SC_SCENE3D_MESH_CLOSE:
     case SC_MAIN_SCENE3D_V2:
         if (!ctx_.drawer) return SC_UNAVAILABLE;
-        return retainedScene_.call(*ctx_.drawer, op, data, size, closeRequested_ || disposingApp_);
+        {
+            const auto result = retainedScene_.call(*ctx_.drawer, op, data, size, closeRequested_ || disposingApp_);
+            if (result == SC_OK && op == SC_SCENE3D_ROLE_CLOSE)
+                child_.reconcileLease(retainedScene_.foregroundToken(ctx_.drawer->currentMain()));
+            return result;
+        }
     case SC_MAIN_SCENE3D:
         if (!ctx_.drawer) return SC_UNAVAILABLE;
         if (size <= sizeof(value)) return SC_INVALID;

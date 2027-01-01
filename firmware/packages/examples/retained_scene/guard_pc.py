@@ -32,4 +32,20 @@ with open("/home/sskw/.local/share/stackchan-build/local-esp32-build.lock","a") 
  if proc.returncode:raise SystemExit(proc.returncode)
  proc=subprocess.run([str(out/"out/fixture"),str(out/"out/retained.scmod")],cwd=out/"out",text=True,capture_output=True,timeout=10)
  (out/"run.log").write_text(proc.stdout+proc.stderr);print(proc.stdout+proc.stderr,flush=True)
- raise SystemExit(proc.returncode)
+ if proc.returncode:raise SystemExit(proc.returncode)
+ from http.server import HTTPServer, SimpleHTTPRequestHandler
+ from functools import partial
+ from threading import Thread
+ tv=out/"out/tv"
+ handler=partial(SimpleHTTPRequestHandler,directory=str(tv))
+ with HTTPServer(("127.0.0.1",18765),handler) as server:
+  thread=Thread(target=server.serve_forever,daemon=True)
+  thread.start()
+  try:
+   proc=subprocess.run([str(out/"out/tv_fixture"),str(tv),"--retained"],cwd=tv,text=True,capture_output=True,timeout=16)
+   (out/"tv.log").write_text(proc.stdout+proc.stderr)
+   print(proc.stdout+proc.stderr,flush=True)
+   raise SystemExit(proc.returncode)
+  finally:
+   server.shutdown()
+   thread.join()

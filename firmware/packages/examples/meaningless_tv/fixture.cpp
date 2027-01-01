@@ -1,4 +1,5 @@
 #include "child_module.hpp"
+#include "scene3d_runtime.hpp"
 #include "stackchan/drawer_model.hpp"
 #include <algorithm>
 #include <cassert>
@@ -26,6 +27,7 @@ struct Fixture {
     std::filesystem::path output;
     expression::DrawerModel drawer;
     child::Module child;
+    scene3d::RetainedRuntime retained;
     mod_loader::Module parent;
     unsigned delay=50, frameCount=0, totalRequests=0;
     unsigned currentChannel=0, downloaded=0, offset=0;
@@ -63,6 +65,8 @@ struct Fixture {
     }
     static int32_t dispatch(void* ctx,uint32_t op,uint8_t* data,uint32_t n){
         auto& f=*static_cast<Fixture*>(ctx);
+        if (op>=SC_SCENE3D_CAPS && op<=SC_MAIN_SCENE3D_V2)
+            return f.retained.call(f.drawer,op,data,n,false);
         switch(op){
         case SC_MAIN_OPEN: {
             if(n!=sizeof(sc_mini_app_view))return SC_INVALID;
@@ -111,7 +115,10 @@ struct Fixture {
         }
         case SC_HTTP_CLOSE: f.response.clear();f.offset=0;return SC_OK;
         case SC_CHILD_OPEN:case SC_CHILD_FRAME:case SC_CHILD_CLOSE: {
-            const auto status=f.child.call(op,data,n,f.drawer.currentMain(),present,&f);
+            const auto current=f.drawer.currentMain();
+            const auto status=f.child.call(op,data,n,current,present,&f,&f.drawer,f.retained.foregroundToken(current));
+            if (status==SC_OK && op!=SC_CHILD_CLOSE && f.drawer.snapshot().retainedMain)
+                f.render();
             if(f.record && status!=SC_OK && status!=SC_BUSY)
                 std::cerr<<"child op="<<op<<" returned "<<status<<" channel="<<f.currentChannel<<"\n";
             return status;
@@ -279,7 +286,8 @@ static void sceneRenderChecks() {
 }
 int main(int argc,char** argv){
     std::cout.setf(std::ios::unitbuf);
-    assert(argc==2 || (argc==3 && std::string(argv[2])=="--legacy"));
+    const bool retained=argc==3 && std::string(argv[2])=="--retained";
+    assert(argc==2 || retained || (argc==3 && std::string(argv[2])=="--legacy"));
     Fixture f(argv[1]);
     if(argc==2) { sceneRenderChecks();guardTests(f); }
     else f.record=true;
@@ -294,8 +302,13 @@ int main(int argc,char** argv){
         if(tapped && f.shown.size()>afterTap && f.stationFrames>=30)break;
     }
     assert(autoSeen && tapped && f.shown.size()>=3 && f.shown[0]==1 && f.shown[1]==2 && f.shown[2]==0);
+    if (retained) {
+        assert(f.drawer.snapshot().retainedMainToken && !f.drawer.snapshot().retainedMain);
+        assert(!f.drawer.snapshot().faceSceneToken);
+    }
     assert(f.totalRequests>=4 && f.frameCount>=75 && f.noForbidden);
     assert(f.event(SC_CLOSE));assert(!f.child.active() && f.response.empty());
+    if (retained) assert(!f.drawer.snapshot().retainedMainToken);
     auto report=[](const char* name,std::vector<double> v){
         assert(!v.empty());std::sort(v.begin(),v.end());
         auto p=[&](double q){return v[std::min(v.size()-1,size_t(std::ceil(q*v.size())-1))];};

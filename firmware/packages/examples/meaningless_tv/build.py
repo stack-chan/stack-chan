@@ -13,7 +13,10 @@ parser.add_argument("--out",type=Path,required=True)
 parser.add_argument("--origin",default="https://example.invalid")
 parser.add_argument("--local-fixture",action="store_true")
 parser.add_argument("--legacy-2d",action="store_true",help="Keep the original 2D programs for regression tests.")
+parser.add_argument("--retained-example",action="store_true",help="Use the delegated V2 sample on channel 1.")
 args=parser.parse_args()
+if args.retained_example and (args.legacy_2d or not args.local_fixture):
+    parser.error("The retained sample is a separate PC fixture.")
 if not (re.fullmatch(r"https://[A-Za-z0-9.-]+(?::[0-9]{1,5})?",args.origin) or args.local_fixture and args.origin=="http://127.0.0.1:18765"):
     parser.error("Use an approved fixed HTTPS origin or the exact local fixture.")
 fw=Path(__file__).resolve().parents[3]
@@ -32,11 +35,13 @@ def build(source, target, *flags, memory=524288):
 rows=[]
 for i,name in enumerate(["pudding","elevator","chair"]):
     target=out/(name+".wasm")
-    build(here/("program.cpp" if args.legacy_2d else "scene_program.cpp"),target,f"-DTV_CHANNEL={i}",memory=131072)
+    retained=args.retained_example and i==1
+    source=here.parent/"retained_scene/child.cpp" if retained else here/("program.cpp" if args.legacy_2d else "scene_program.cpp")
+    build(source,target,f"-DTV_CHANNEL={i}",memory=131072)
     data=normalize(target.read_bytes())
     target.write_bytes(data)
     assert 0<len(data)<=65536
-    rows.append(dict(path="/"+target.name,length=len(data),sha256=hashlib.sha256(data).hexdigest(),permission=1 if args.legacy_2d else 2))
+    rows.append(dict(path="/"+target.name,length=len(data),sha256=hashlib.sha256(data).hexdigest(),permission=4 if retained else 1 if args.legacy_2d else 2))
 json_path=out/"catalog.json"
 json_path.write_text(json.dumps(rows,indent=2)+"\n")
 line=lambda r:'{"%s",%d,{%s},%d}'%(r["path"],r["length"],",".join("0x"+r["sha256"][i:i+2] for i in range(0,64,2)),r["permission"])

@@ -1,8 +1,7 @@
 # Retained Scene3D v2, first product slice
 
 This additive capability leaves the v1 triangle packet, its opcodes, and the
-64-triangle child-Wasm profile unchanged. No new operation is in the child
-allowlist. A normal installed Wasm MOD and a native C++ MOD use the same
+64-triangle child-Wasm profile unchanged. The parent may explicitly delegate V2 foreground drawing. A normal installed Wasm MOD and a native C++ MOD use the same
 SDK interface, host dispatcher and rasterizer.
 
 ## Scope and viewport
@@ -61,11 +60,12 @@ native 3DFace tests (including every expression and prop/effect) remain its
 oracle. Pixel parity, actual device performance, signed distribution and
 factory-vs-installed artifact equality are release gates, not implied by
 this slice. Do not enable this test face as default or claim parity.
+
 ## Schema 1 author contract and PC evidence
 
 Use the public constants in stackchan/scene3d_v2_abi.h (operations 640–647).
 Require schema 1 and both INDEXED and DYNAMIC bits for procedural updates.
-Child modules keep the v1 protocol. Only the parent can hold these leases.
+Existing child permissions keep the v1 protocol. Only the parent owns the leases.
 Write a complete replacement in ascending byte order. A short commit fails
 and leaves staging open for the remaining bytes or discard. A complete mesh
 with invalid indices or coordinates consumes staging and preserves the active
@@ -80,3 +80,58 @@ The fixture drives RetainedRuntime directly with a closing flag. It does
 not exercise InstalledMod event scheduling, factory provisioning or the
 standard face. Authors must query future capabilities before using rig,
 lighting, textures or temporal bands. No child opcode is reserved for them.
+
+## Delegated TV drawing
+
+| Capability | Ordinary MOD | V2 child | V1 child |
+| --- | --- | --- | --- |
+| Role | Foreground or face | Borrowed foreground only | Virtual main only |
+| Mesh vertices / triangles | 1024 / 1024 | 256 / 128 | 64 explicit triangles |
+| Active + staging payload | 2 × 20480 B per role | 2 × 4096 B per guest | One event packet |
+| Draw calls | Shared 40 ms gate | One present last, up to 12 ABI calls, one mesh begin per event | One present |
+| Network, nesting, role open/close | Parent policy | Denied | Denied |
+
+Use permission 4 alone in the trusted parent catalog. Pin the exact normalized
+Wasm length and SHA-256 before downloading. The parent owns the current main
+screen and retains its foreground lease across channel changes.
+
+```cpp
+// Parent, after checking the download length
+auto lease = RetainedScene::open(SC_SCENE3D_FOREGROUND, screen);
+if (lease.isErr()) return Status::err(lease.error());
+return child.open(screen, download, received, entry.hash, ChildDraw::retained);
+```
+
+Keep the lease handle for cleanup. Call child.frame() on subsequent events,
+child.close() on zap and close the lease when leaving TV. The child includes
+stackchan/child.hpp and uses auto scene = childForeground() in place of open.
+Use the same capabilities, begin, write, commit, discard and present methods.
+The local token cannot address the parent store. A new guest starts empty.
+Any invalid child operation ends that guest. A trap after present leaves the
+published image unchanged. SC_BUSY on a timer keeps the guest alive, including
+its committed mesh. A busy launch requires reopening. The host checks lease
+ownership before rendering and again before publishing. Native rendering
+checks a cooperative 40 ms deadline every 16 primitives and 16 rows. This
+does not preempt one renderer call or guarantee an audio deadline.
+
+Run packages/examples/retained_scene/guard_pc.py in the pinned PC environment.
+The 2027-01-01 loopback run rendered 158 frames through the Wasm TV parent,
+rejecting the intentionally corrupted first download, then switching V2 to
+V1 automatically and V1 to V1 by touch. Ten invalid child cases preserved
+the old image. The fixture uses the native child runtime and a test dispatcher.
+It measures neither device HTTPS nor the full InstalledMod lifecycle.
+
+## Face compatibility gate
+
+Applications keep the C++, JS and Wasm Face interfaces, including expression,
+gaze, eye openness, lip sync, palette and motion. Preserve Simple, 2D, 3D,
+custom avatar selection and defaults. Applications never need mesh commands.
+The host resolves semantic state once per display tick. A selectable renderer
+can consume a read-only snapshot and use the same public drawing ABI as any
+other provider. The face lease does not confer input, audio or camera access.
+
+Before migration, compile existing clients and replay identical inputs and
+timestamps against existing renderers and both package origins. Verify gaze,
+blink, speech, touch, props, hands, effects, overlays, cancellation, resume,
+provider exit and restoration of the selected design. Keep native oracle
+captures separate from MOD output and record recovery as a failure path.

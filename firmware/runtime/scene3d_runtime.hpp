@@ -18,6 +18,9 @@ class RetainedRuntime {
     }
     static void clear(Binding& b){b.store.clear();b.scope={};}
 public:
+    uint32_t foregroundToken(uint32_t session) const {
+        return foreground_.scope.main_session == session ? foreground_.scope.token : 0;
+    }
     void sync(expression::DrawerModel& drawer) {
         for(auto* b:{&foreground_,&face_})
             if(b->scope.token && !drawer.ownsRetainedRole(b->scope.role,b->scope.token))clear(*b);

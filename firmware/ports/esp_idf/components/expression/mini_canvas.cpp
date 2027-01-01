@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cstring>
 #include <new>
 #include <utility>
@@ -129,7 +130,13 @@ struct MiniCanvas::SceneStorage {
         renderer.setPerspectiveProjection(h.fov_degrees*.017453292519943295f,float(width)/viewportHeight,.25f,256.f);
         renderer.loadIdentity();
         renderer.lookAt(vector(h.eye),vector(h.target));
+        using Clock = std::chrono::steady_clock;
+        const auto deadline = Clock::now() + std::chrono::milliseconds(40);
         for(uint32_t i=0;i<mesh.triangleCount;++i) {
+            if ((i & 15u)==0 && Clock::now()>=deadline) {
+                renderer.endScene();
+                return false;
+            }
             const auto t=mesh.triangle(i);
             gfx::Vertex v[3]{};
             v[0].position=vector(mesh.vertex(t.a));v[1].position=vector(mesh.vertex(t.b));v[2].position=vector(mesh.vertex(t.c));
@@ -144,10 +151,17 @@ struct MiniCanvas::SceneStorage {
         renderer.endScene();
         renderer.beginRender();
         auto surface=shapoco::gfx2d::makeSurface(shapoco::gfx2d::PixelFormat::RGB565,width,viewportHeight,image.pixels);
-        renderer.render(0,0,width,viewportHeight,surface);
+        for (int y=0; y<viewportHeight; y+=16) {
+            if (Clock::now()>=deadline) {
+                renderer.endRender();
+                return false;
+            }
+            renderer.render(0,y,width,std::min(16,viewportHeight-y),surface,0,y);
+        }
         renderer.endRender();
         const auto stats=renderer.getStats();
-        return !stats.triDropped && !stats.spanDropped && !stats.badIndices;
+        return Clock::now()<deadline && !stats.triDropped && !stats.spanDropped &&
+               !stats.badIndices && !stats.nodesDropped && !stats.shadersDropped;
     }
 };
 #endif

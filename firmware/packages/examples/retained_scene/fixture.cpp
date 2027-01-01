@@ -1,4 +1,5 @@
 #include "scene3d_runtime.hpp"
+#include "child_module.hpp"
 #include "mod_slots.hpp"
 #include "stackchan/drawer_model.hpp"
 #include <array>
@@ -26,6 +27,12 @@ struct Fixture {
             auto rc=f.retained.call(f.drawer,op,data,size,f.closing);
             if(rc==SC_OK && op==SC_MAIN_SCENE3D_V2)++f.frames;
             return rc;
+        }
+        if ((op==SC_MAIN_SCENE3D || op==SC_MAIN_CANVAS) && size>4) {
+            uint32_t session{};
+            std::memcpy(&session,data,4);
+            if (op==SC_MAIN_SCENE3D) return f.drawer.setMainScene3D(session,data+4,size-4);
+            return f.drawer.setMainCanvas(session,false,data+4,size-4) ? SC_OK : SC_INVALID;
         }
         if(op==SC_MAIN_OPEN && size==sizeof(sc_mini_app_view)){
             sc_mini_app_view view{};std::memcpy(&view,data,size);
@@ -141,7 +148,61 @@ std::vector<Pixels> run(Bytes& archive,unsigned slot,bool capture){
     std::cout<<"slot "<<slot<<" ordinary package: 4 real frames, retained update, rejected invalid mesh, stale scope, face recovery\n";
     return {initial,updated,foreground,resumed};
 }
+void children() {
+    Fixture f;
+    sc_mini_app_view view{};
+    assert(f.drawer.setMain(view));
+    sc_scene3d_scope role{SC_SCENE3D_FOREGROUND,view.handle,0};
+    child::Module child;
+    auto invoke = [&](uint32_t op, const Bytes& bytes = {}) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(45));
+        child.beginParentEvent();
+        return child.call(op,bytes.data(),bytes.size(),view.handle,Fixture::dispatch,&f,
+                          &f.drawer,f.retained.foregroundToken(view.handle));
+    };
+    auto packet = [&](std::string name,uint32_t permission) {
+        std::ifstream file(name,std::ios::binary);
+        Bytes wasm{std::istreambuf_iterator<char>(file),{}};
+        assert(!wasm.empty());
+        sc_child_open header{view.handle,permission,{}};
+        auto hash = child::sha256(wasm.data(),wasm.size());
+        std::copy(hash.begin(),hash.end(),header.sha256);
+        Bytes bytes(sizeof(header));
+        std::memcpy(bytes.data(),&header,sizeof(header));
+        bytes.insert(bytes.end(),wasm.begin(),wasm.end());
+        return bytes;
+    };
+    auto good = packet("child0.wasm",SC_CHILD_RETAINED);
+    assert(invoke(SC_CHILD_OPEN,good)==SC_INVALID);
+    assert(f.call(SC_SCENE3D_ROLE_OPEN,role)==SC_OK);
+    assert(invoke(SC_CHILD_OPEN,packet("child0.wasm",SC_CHILD_SCENE3D))==SC_INVALID);
+    assert(invoke(SC_CHILD_OPEN,good)==SC_OK);
+    auto first = f.drawer.snapshot();
+    auto original = draw(first.canvas);
+    assert(original[0]==0x1234 && original[44*320]==0x001f && original[142*320+160]==0xf800);
+    assert(invoke(SC_CHILD_FRAME)==SC_OK);
+    assert(draw(f.drawer.snapshot().canvas)[44*320]==0x07e0 && draw(first.canvas)==original);
+    first={};
+    assert(f.call(SC_SCENE3D_ROLE_CLOSE,role)==SC_OK);
+    role.token=0;
+    assert(f.call(SC_SCENE3D_ROLE_OPEN,role)==SC_OK);
+    assert(invoke(SC_CHILD_FRAME)==SC_INVALID && !child.active());
+    for (int mode=1;mode<=10;++mode) {
+        auto bad = packet("child"+std::to_string(mode)+".wasm",SC_CHILD_RETAINED);
+        assert(invoke(SC_CHILD_OPEN,bad)==SC_OK);
+        assert(invoke(SC_CHILD_FRAME)==SC_INVALID && !child.active());
+        assert(draw(f.drawer.snapshot().canvas)==original && !f.drawer.snapshot().faceSceneToken);
+    }
+    assert(f.call(SC_SCENE3D_ROLE_CLOSE,role)==SC_OK);
+    assert(invoke(SC_CHILD_OPEN,packet("mixed.wasm",SC_CHILD_CANVAS|SC_CHILD_SCENE3D))==SC_OK);
+    assert(draw(f.drawer.snapshot().canvas)[142*320+160]==0x07e0);
+    assert(invoke(SC_CHILD_FRAME)==SC_OK);
+    assert(draw(f.drawer.snapshot().canvas)[142*320+160]==0xf800);
+    assert(invoke(SC_CHILD_CLOSE)==SC_OK);
+    std::cout<<"Foreground lease, ten atomic refusals and V1 mixed child passed\n";
+}
 int main(int argc,char**argv){
+    children();
     assert(argc==2);
     std::ifstream file(argv[1],std::ios::binary);Bytes archive{std::istreambuf_iterator<char>(file),{}};
     assert(!archive.empty());

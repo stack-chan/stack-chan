@@ -1,5 +1,7 @@
 #pragma once
 #include "child_sha256.hpp"
+#include "scene3d_retained.hpp"
+#include "stackchan/drawer_model.hpp"
 #include "child_profile.hpp"
 #include "stackchan/child_abi.h"
 #include "stackchan/mod_abi.h"
@@ -29,6 +31,10 @@ class Module {
     static_assert(sizeof(SceneFrame)==sizeof(uint32_t)+sizeof(sc_scene3d)+SC_CHILD_MAX_TRIANGLES*sizeof(sc_scene3d_triangle));
     uint32_t session_{}, frameSize_{}, operation_{}, permission_{};
     bool violated_{}, used_{};
+    uint32_t lease_{}, calls_{};
+    bool opened_{};
+    scene3d::RetainedStore meshes_;
+    sc_scene3d_v2_frame pending_{};
     std::unique_ptr<uint8_t[]> bytes_;
     mod_loader::Module guest_;
     Clock::time_point next_{};
@@ -36,8 +42,63 @@ class Module {
         return static_cast<Module*>(context)->stage(op,data,size);
     }
     int32_t deny() { violated_=true; return SC_INVALID; }
-    int32_t stage(uint32_t op,const uint8_t* data,uint32_t size) {
-        if (frameSize_) return deny();
+    // Never forward guest operations to the parent's dispatcher. Only the final
+    // validated frame crosses the boundary, after the event returns successfully.
+    int32_t retained(uint32_t op,uint8_t* data,uint32_t size) {
+        if (++calls_ > SC_CHILD_RETAINED_CALLS || !data) return deny();
+        constexpr auto role = SC_SCENE3D_FOREGROUND;
+        switch (op) {
+        case SC_SCENE3D_CAPS: {
+            sc_scene3d_caps caps{};
+            if (size != sizeof(caps)) return deny();
+            std::memcpy(&caps,data,size);
+            if (caps.role != role) return deny();
+            caps = scene3d::caps(role);
+            caps.max_vertices = SC_CHILD_RETAINED_VERTICES;
+            caps.max_triangles = SC_CHILD_RETAINED_TRIANGLES;
+            caps.max_mesh_bytes = scene3d::meshBytes(caps.max_vertices,caps.max_triangles);
+            std::memcpy(data,&caps,size);
+            return SC_OK;
+        }
+        case SC_SCENE3D_MESH_OPEN: {
+            sc_scene3d_mesh_open request{};
+            if (opened_ || size != sizeof(request)) return deny();
+            std::memcpy(&request,data,size);
+            if (request.vertex_count > SC_CHILD_RETAINED_VERTICES ||
+                request.triangle_count > SC_CHILD_RETAINED_TRIANGLES) return deny();
+            opened_ = true;
+            if (meshes_.open(request) != SC_OK) return deny();
+            std::memcpy(data,&request,size);
+            return SC_OK;
+        }
+        case SC_SCENE3D_MESH_WRITE: {
+            sc_scene3d_mesh_write write{};
+            if (size <= sizeof(write)) return deny();
+            std::memcpy(&write,data,sizeof(write));
+            return meshes_.write(write,data+sizeof(write),size-sizeof(write)) == SC_OK ? SC_OK : deny();
+        }
+        case SC_SCENE3D_MESH_COMMIT:
+        case SC_SCENE3D_MESH_CLOSE: {
+            sc_scene3d_mesh_ref ref{};
+            if (size != sizeof(ref)) return deny();
+            std::memcpy(&ref,data,size);
+            auto result = op == SC_SCENE3D_MESH_COMMIT ? meshes_.commit(ref) : meshes_.close(ref);
+            return result == SC_OK ? SC_OK : deny();
+        }
+        case SC_MAIN_SCENE3D_V2:
+            if (size != sizeof(pending_)) return deny();
+            std::memcpy(&pending_,data,size);
+            if (!scene3d::validCamera(pending_) || !meshes_.snapshot(pending_.mesh)) return deny();
+            operation_ = op;
+            frameSize_ = size;
+            return SC_OK;
+        default:
+            return deny();
+        }
+    }
+    int32_t stage(uint32_t op,uint8_t* data,uint32_t size) {
+        if (frameSize_ || violated_) return deny();
+        if (permission_ == SC_CHILD_RETAINED) return retained(op,data,size);
         if (op==SC_MAIN_SCENE3D) {
             if (!(permission_&SC_CHILD_SCENE3D) || size<sizeof(uint32_t)+sizeof(sc_scene3d) ||
                 size>sizeof(scene_)) return deny();
@@ -73,21 +134,32 @@ class Module {
     void clear() {
         guest_.close();
         bytes_.reset();
+        meshes_.clear();
+        lease_ = 0;
         session_=frameSize_=operation_=permission_=0;
         violated_=false;
     }
-    int32_t event(uint32_t event,Dispatch present,void* context) {
+    int32_t event(uint32_t event,Dispatch present,void* context,expression::DrawerModel* drawer) {
+        calls_ = 0;
+        opened_ = false;
         frameSize_=0;violated_=false;
         if(!guest_.event(event) || violated_ || !frameSize_) {clear();return SC_INVALID;}
-        uint8_t* data;
-        if (operation_==SC_MAIN_SCENE3D) {
-            scene_.session=session_;
-            data=reinterpret_cast<uint8_t*>(&scene_);
+        int32_t status;
+        if (operation_ == SC_MAIN_SCENE3D_V2) {
+            const auto* mesh = meshes_.snapshot(pending_.mesh);
+            pending_.mesh.token = lease_;
+            status = drawer && mesh ? drawer->setRetainedScene(pending_,*mesh) : SC_INVALID;
         } else {
-            frame_.session=session_;
-            data=reinterpret_cast<uint8_t*>(&frame_);
+            uint8_t* data;
+            if (operation_==SC_MAIN_SCENE3D) {
+                scene_.session=session_;
+                data=reinterpret_cast<uint8_t*>(&scene_);
+            } else {
+                frame_.session=session_;
+                data=reinterpret_cast<uint8_t*>(&frame_);
+            }
+            status=present(context,operation_,data,frameSize_);
         }
-        const auto status=present(context,operation_,data,frameSize_);
         if(status!=SC_OK){if(status!=SC_BUSY || event==SC_LAUNCH)clear();return status;}
         return SC_OK;
     }
@@ -95,26 +167,36 @@ public:
     ~Module(){clear();}
     bool active() const {return session_!=0;}
     void reset(){clear();}
+    void reconcileLease(uint32_t token) { if (lease_ && lease_ != token) clear(); }
     void reconcile(uint32_t current){if(session_ && session_!=current)clear();}
     // Parent cannot fit multiple child executions into one parent event.
     void beginParentEvent() {used_=false;}
-    int32_t call(uint32_t op,const uint8_t* data,uint32_t size,uint32_t current,Dispatch present,void* context) {
+    int32_t call(uint32_t op,const uint8_t* data,uint32_t size,uint32_t current,Dispatch present,void* context,
+                 expression::DrawerModel* drawer=nullptr,uint32_t token=0) {
         reconcile(current);
         if(op==SC_CHILD_CLOSE){if(size)return SC_INVALID;clear();return SC_OK;}
+        reconcileLease(token);
+        if (lease_ && (!drawer || !drawer->ownsRetainedRole(SC_SCENE3D_FOREGROUND,lease_))) {
+            clear();
+            return SC_INVALID;
+        }
         if(used_ || !current || !present)return SC_BUSY;
         const auto now=Clock::now();
         if(now<next_)return SC_BUSY;
         used_=true;next_=now+std::chrono::milliseconds(40);
         if(op==SC_CHILD_FRAME){
             if(size || !active())return SC_INVALID;
-            return event(SC_TIMER,present,context);
+            return event(SC_TIMER,present,context,drawer);
         }
         if(op!=SC_CHILD_OPEN || active() || !data || size<=sizeof(sc_child_open) ||
            size>sizeof(sc_child_open)+SC_CHILD_MAX_BYTES)return SC_INVALID;
         sc_child_open head{};
         std::memcpy(&head,data,sizeof(head));
         constexpr uint32_t permissions=SC_CHILD_CANVAS|SC_CHILD_SCENE3D;
-        if(head.session!=current || !head.permission || (head.permission&~permissions))return SC_INVALID;
+        if(head.session!=current || !head.permission)return SC_INVALID;
+        if (head.permission == SC_CHILD_RETAINED) {
+            if (!drawer || !token || !drawer->ownsRetainedRole(SC_SCENE3D_FOREGROUND,token)) return SC_INVALID;
+        } else if (head.permission&~permissions) return SC_INVALID;
         const auto* source=data+sizeof(head);
         const auto n=size-sizeof(head);
         if(sha256(source,n)!=std::to_array(head.sha256) || !childProfile(source,n))return SC_INVALID;
@@ -124,7 +206,11 @@ public:
         if(!guest_.open(bytes_.get(),n,dispatch,this,{128*1024,8*1024,750000,SC_CHILD_MAX_BYTES})){clear();return SC_INVALID;}
         permission_=head.permission;
         session_=current;
-        return event(SC_LAUNCH,present,context);
+        if (permission_ == SC_CHILD_RETAINED) {
+            lease_ = token;
+            meshes_.bind(SC_SCENE3D_FOREGROUND,1);
+        }
+        return event(SC_LAUNCH,present,context,drawer);
     }
 };
 }

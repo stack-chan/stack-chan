@@ -16,6 +16,7 @@ uint64_t deadline{}, switchAt{};
 bool zap{}, httpOpen{};
 ChildArtifact<SC_CHILD_MAX_BYTES> download;
 ChildCanvas child;
+RetainedScene foreground{};
 Http::Request<256> request{};
 Http::Chunk<1024> chunk{};
 Http http;
@@ -29,7 +30,10 @@ void release(){
     received=0;
 }
 void stop(){
-    release();state=State::stopped;screen={};
+    release();
+    if (foreground.token) foreground.close();
+    foreground={};
+    state=State::stopped;screen={};
 }
 Status schedule(StackchanContext& ctx,unsigned ms=50){return ctx.lifecycle.schedule(ms);}
 void next(bool failed){
@@ -88,6 +92,11 @@ Status advance(StackchanContext& ctx){
     }
     if(state==State::launching){
         if(t>=deadline){next(true);return schedule(ctx);}
+        if (catalog[channel].permission == SC_CHILD_RETAINED && !foreground.token) {
+            auto opened = RetainedScene::open(SC_SCENE3D_FOREGROUND,screen);
+            if (opened.isErr()) { next(true); return schedule(ctx); }
+            foreground = opened.value();
+        }
         const auto launched=child.open(screen,download,received,catalog[channel].hash,static_cast<ChildDraw>(catalog[channel].permission));
         if(launched.isErr()){
             if(launched.error()!=SC_BUSY)next(true);

@@ -107,10 +107,10 @@ try {
     assertLocalTtsTrialModelLink(path.join(project, 'build/xs_esp32.map'))
     const actualVersion = readFirmwareVersion(path.join(project, 'build/xs_esp32.bin'))
     if (actualVersion !== versionSdkconfig.version)
-      throw new Error('Local TTS trial app descriptor mismatch: ' + actualVersion)
+      throw new Error(`Local TTS trial app descriptor mismatch: ${actualVersion}`)
   }
 } catch (error) {
-  console.error('[stack-chan] Local TTS trial verification failed: ' + error.message)
+  console.error(`[stack-chan] Local TTS trial verification failed: ${error.message}`)
   result = { status: 1 }
 } finally {
   if (wrapperManifest) rmSync(wrapperManifest, { force: true })

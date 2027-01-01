@@ -20,7 +20,7 @@ test('local trial manifest registers runtime voice imports', () => {
     assert.equal(typeof mapping, 'string', `missing runtime alias ${name}`)
     const target = path.join(name in trial ? local : voice, mapping)
     assert.ok(
-      ['.ts', '.js'].some((ext) => existsSync(target + ext)),
+      ['.ts', '.js'].some((ext) => existsSync(`${target}${ext}`)),
       `missing runtime module ${name}`,
     )
   }
@@ -31,7 +31,7 @@ test('local trial playback imports are resolvable by their deployed XS module na
   const trial = readJson(path.join(local, 'manifest.json')).modules
   const aliases = { ...voiceManifest.modules, ...voiceManifest.platforms['esp32/m5stackchan_cores3'].modules, ...trial }
   const moduleName = 'speech-playback-local-model'
-  const source = readFileSync(path.join(local, trial[moduleName] + '.ts'), 'utf8')
+  const source = readFileSync(path.join(local, `${trial[moduleName]}.ts`), 'utf8')
   const imports = [...source.matchAll(/^import (?!type ).* from ['"]([^'"]+)['"]/gm)].map((match) => match[1])
   assert.ok(imports.length > 0)
   for (const specifier of imports) {

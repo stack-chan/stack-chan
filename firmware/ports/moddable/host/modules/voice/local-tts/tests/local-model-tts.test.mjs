@@ -51,7 +51,7 @@ test('local model uses streaming TTS PCM, releases and cancels', (t) => {
   for (const name of ['stackchan/voice', 'timer', 'local-tts-native'])
     mkdirSync(path.join(modules, name), { recursive: true })
   for (const name of ['scope', 'media', 'synthesis', 'contracts'])
-    copyFileSync(path.join(built, name + '.js'), path.join(modules, 'stackchan/voice', name + '.js'))
+    copyFileSync(path.join(built, `${name}.js`), path.join(modules, 'stackchan/voice', `${name}.js`))
   writeFileSync(path.join(modules, 'timer/index.js'), 'module.exports = {set:setTimeout,clear:clearTimeout}')
   writeFileSync(
     path.join(modules, 'local-tts-native/index.js'),

@@ -6,6 +6,8 @@ extern "C" {
 #endif
 
 #define SC_LOCAL_TTS_RING_SAMPLES 8192
+/* Per-stream output bound, independent of input bytes and ring capacity. */
+#define SC_LOCAL_TTS_MAX_STREAM_SAMPLES (60u * SC_LOCAL_TTS_SAMPLE_RATE)
 typedef struct sc_local_tts_stream sc_local_tts_stream;
 typedef struct {
     // UINT32_MAX indicates a caller-supplied model configuration.
@@ -13,7 +15,7 @@ typedef struct {
     sc_local_tts_status result;
     // Relative worker time to first callback; synthesis excludes load/create/destroy.
     uint64_t first_pcm_us, synthesis_us, worker_us, max_callback_gap_us;
-    uint64_t backpressure_us, cooperative_us;
+    uint64_t backpressure_us, progress_backpressure_us, cooperative_us;
 } sc_local_tts_stream_metrics;
 typedef struct {
     bool (*spawn)(void (*run)(void *), void *arg);

@@ -102,17 +102,20 @@ reservation. After the first poll, consume available chunks immediately. The
 watermark does not increase memory allocation or promise uninterrupted
 speech if production is persistently slower than playback.
 
-Input uses the existing 2,048-byte UTF-8-safe native limit. Longer text is
-split at a sentence/phrase boundary when possible, without truncation.
+Explicit streaming uses the existing 2,048-byte UTF-8-safe native limit.
+Standard speech conservatively splits at up to 128 bytes on a sentence/phrase
+boundary when possible, without truncation. This bounds input latency while
+segment lengths and SD load time are measured; it is not a PCM-buffer limit.
 Each segment releases its model worker but retains the speaker lease and
 physical preparation. This avoids repeated physical drain/reopen, though
 SD verification and initialization per segment can still cause a gap.
 Measure model-load counts and audible inter-segment gaps before introducing
 a persistent model cache. The standard speaker fails immediately on a
-terminal producer error. Fallback to Formant is permitted only for an
+terminal producer error; low-level streams retain their legacy drain-before-
+error semantics and typed poll/ABI mapping. Fallback to Formant is permitted only for an
 unavailable model before any PCM is submitted; a later error/cancellation
 stops playback rather than repeating partial speech or starting another engine.
-Explicit stream clients retain their prior typed poll/ABI mapping.
+
 
 The shared worker uses an atomic single-producer/single-consumer transfer
 relation. Compile-time checks exhaust valid transfers for a small ring,
@@ -121,8 +124,17 @@ Runtime tests exercise the actual ring, prefill before completion, short
 terminal success, failure with queued samples, stall, cancellation and
 late worker release. These contracts bound memory, not vendor liveness.
 
-Streaming backpressure waits are bounded to 2 seconds; speech callback work has
-a 30-second deadline. At PCM callback and model-initialization boundaries the
+The stream has a 30-second active work budget (including setup and teardown),
+a 60-second output limit (1,440,000 PCM samples), a two-second ring-full
+no-progress deadline, a 35-second consumer producer-progress deadline, and
+a derived 95-second wall limit per stream. Only actual consumer advancement
+confirms a preceding measured backpressure sleep as legitimate pacing; that
+time is deducted from active work. A terminal stall is not deducted. This
+permits normal real-time draining of more than 30 seconds without increasing
+the active deadline indefinitely. Output-limit errors are explicit; the
+standard speaker stops after any partial playback. Actual interleaved
+31-second playback-clock and output-limit sample ledgers exercise these
+contracts without increasing memory. At PCM callback and model-initialization boundaries the
 worker sleeps for one scheduler tick when it has not yielded for 250 ms.
 A ring-full wait already yields, so it does not incur an extra cooperative
 delay. This gives the idle task CPU time without resetting or disabling the

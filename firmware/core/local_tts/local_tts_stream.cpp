@@ -52,7 +52,19 @@ public:
     }
 };
 constexpr uint64_t backpressureUs = 2000000;
-constexpr uint64_t maxSpeechUs = 30000000;
+constexpr uint64_t activeBudgetUs = 30000000;
+constexpr uint64_t consumerStallUs = activeBudgetUs + 5000000;
+constexpr uint64_t outputBudgetUs = uint64_t(SC_LOCAL_TTS_MAX_STREAM_SAMPLES) * 1000000 / SC_LOCAL_TTS_SAMPLE_RATE;
+// Wall bound includes real-time playback of the complete permitted output plus
+// active synthesis/setup and handoff margin. It does not extend the active or
+// no-progress deadlines.
+constexpr uint64_t wallBudgetUs = consumerStallUs + outputBudgetUs;
+static_assert(SC_LOCAL_TTS_MAX_STREAM_SAMPLES < UINT32_MAX);
+constexpr bool activeExpired(uint64_t elapsed, uint64_t backpressure) {
+    return elapsed >= backpressure && elapsed-backpressure >= activeBudgetUs;
+}
+static_assert(!activeExpired(31000000, 30000000));
+static_assert(activeExpired(31000000, 1000000));
 constexpr uint64_t computeSliceUs = 250000;
 std::atomic<bool> leased{false};
 }
@@ -68,10 +80,11 @@ struct sc_local_tts_stream {
     std::atomic<bool> cancelled{false};
     StreamLifetime lifetime{};
     sc_local_tts_status result{SC_LOCAL_TTS_OK};
-    uint64_t started{}, consumerStarted{}, lastYield{}, lastCallback{};
+    uint64_t started{}, consumerStarted{}, consumerProgress{}, lastYield{}, lastCallback{};
+    uint32_t consumerWritten{};
     bool hasCallback{};
     sc_local_tts_stream_metrics metrics{};
-    bool deadline{};
+    bool deadline{}, outputLimit{};
 };
 
 static void release(sc_local_tts_stream *s) {
@@ -91,6 +104,15 @@ static void cooperate(sc_local_tts_stream *s) {
     ++s->metrics.yields;
 }
 
+static bool budgetExpired(sc_local_tts_stream* s,uint64_t now) {
+    if (activeExpired(now-s->started,s->metrics.progress_backpressure_us) ||
+        now-s->started>=wallBudgetUs) {
+        s->deadline=true;
+        return true;
+    }
+    return false;
+}
+
 static bool enqueue(void *user, const int16_t *pcm, size_t count) {
     auto *s = static_cast<sc_local_tts_stream *>(user);
     auto waited = s->platform.now_us();
@@ -102,18 +124,32 @@ static bool enqueue(void *user, const int16_t *pcm, size_t count) {
     }
     s->lastCallback = waited;
     uint32_t w = s->written.load(std::memory_order_relaxed);
+    if (count > SC_LOCAL_TTS_MAX_STREAM_SAMPLES - w) {
+        s->outputLimit = true;
+        return false;
+    }
     // A vendor callback need not match the ring size. Publish bounded chunks
     // as space becomes available, resetting the stall deadline on progress.
+    bool blocked=false;
+    uint64_t blockedWait{};
+    uint32_t blockedRead{};
     while (count) {
         if (s->cancelled.load(std::memory_order_acquire)) return false;
         const auto now = s->platform.now_us();
-        if (now - s->started >= maxSpeechUs || now - waited >= backpressureUs) {
+        const auto r = s->read.load(std::memory_order_acquire);
+        if (blocked && r!=blockedRead) {
+            // Only a confirmed consumer advance makes the preceding wait
+            // legitimate output pacing. A terminal stall is never deducted.
+            s->metrics.progress_backpressure_us += s->metrics.backpressure_us-blockedWait;
+            blocked=false;
+        }
+        if (budgetExpired(s,now) || now-waited>=backpressureUs) {
             s->deadline = true;
             return false;
         }
-        const auto r = s->read.load(std::memory_order_acquire);
         const auto n = std::min<size_t>(count, writable(ringSize,w,r));
         if (!n) {
+            if (!blocked) {blocked=true;blockedWait=s->metrics.backpressure_us;blockedRead=r;}
             s->platform.sleep_ms(1);
             s->lastYield = s->platform.now_us();
             s->metrics.backpressure_us += s->lastYield - now;
@@ -148,11 +184,12 @@ static void run(void *arg) {
         result = s->source.load(s->source.preset, isCancelled, s, &s->config, &modelOwner);
     if (result == SC_LOCAL_TTS_OK) {
         cooperate(s);
-        result = isCancelled(s) ? SC_LOCAL_TTS_CANCELLED : sc_local_tts_create(&s->config, &engine);
+        result = isCancelled(s) ? SC_LOCAL_TTS_CANCELLED : budgetExpired(s,s->platform.now_us()) ? SC_LOCAL_TTS_FAILED : sc_local_tts_create(&s->config, &engine);
     }
     if (result == SC_LOCAL_TTS_OK) {
         cooperate(s);
         if (s->cancelled.load()) result = SC_LOCAL_TTS_CANCELLED;
+        else if (budgetExpired(s,s->platform.now_us())) result = SC_LOCAL_TTS_FAILED;
         else {
             const auto synthesisStart = s->platform.now_us();
             result = sc_local_tts_speak(engine, s->text, s->bytes, s->options, enqueue, s, nullptr);
@@ -161,8 +198,10 @@ static void run(void *arg) {
     }
     sc_local_tts_destroy(engine);
     if (modelOwner) s->source.release(modelOwner);
+    budgetExpired(s,s->platform.now_us());
     if (s->deadline) result = SC_LOCAL_TTS_FAILED;
     else if (s->cancelled.load()) result = SC_LOCAL_TTS_CANCELLED;
+    else if (s->outputLimit) result = SC_LOCAL_TTS_OUTPUT_LIMIT;
     s->result = result;
     s->metrics.kind = s->config.kind;
     s->metrics.samples = s->written.load(std::memory_order_relaxed);
@@ -192,7 +231,7 @@ static sc_local_tts_status start(const sc_local_tts_platform *p,
     std::memcpy(s->text, text, bytes);
     s->text[bytes] = '\0';
     s->bytes = bytes;
-    s->consumerStarted = p->now_us();
+    s->consumerStarted = s->consumerProgress = p->now_us();
     s->pcm = static_cast<int16_t *>(p->alloc_pcm(ringSize * sizeof(int16_t)));
     if (!s->pcm || !p->spawn(run, s)) {
         release(s);
@@ -223,13 +262,19 @@ static sc_local_tts_poll_result poll(sc_local_tts_stream *s, int16_t *dst, size_
     if (s->cancelled.load(std::memory_order_acquire)) return fail(SC_LOCAL_TTS_CANCELLED);
     auto r = s->read.load(std::memory_order_relaxed);
     const bool finishedProducing = s->lifetime.workerDone();
-    if (!finishedProducing && s->platform.now_us() - s->consumerStarted >= maxSpeechUs + 5000000) {
+    const auto w = s->written.load(std::memory_order_acquire);
+    const auto now = s->platform.now_us();
+    if (w != s->consumerWritten) {
+        s->consumerWritten=w;
+        s->consumerProgress=now;
+    }
+    if (!finishedProducing && (now - s->consumerProgress >= consumerStallUs ||
+                               now - s->consumerStarted >= wallBudgetUs)) {
         sc_local_tts_stream_cancel(s);
         return fail(SC_LOCAL_TTS_FAILED);
     }
     if (finishedProducing && failFast && s->result != SC_LOCAL_TTS_OK)
         return fail(s->result);
-    const auto w = s->written.load(std::memory_order_acquire);
     if (!ready(available(w,r),minimumReady,finishedProducing)) return {SC_LOCAL_TTS_PENDING, SC_LOCAL_TTS_OK, 0};
     const size_t n = std::min<size_t>(available(w,r), capacity);
     if (!n) {

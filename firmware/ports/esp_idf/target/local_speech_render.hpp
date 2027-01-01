@@ -16,8 +16,9 @@ inline voice::Status localFailure(sc_local_tts_status status) {
     default: return Failure::provider_failed;
     }
 }
-// Split only at the bounded native input limit, not a whole-output PCM budget.
-inline constexpr size_t localSpeechSegmentBytes = SC_LOCAL_TTS_MAX_TEXT_BYTES;
+// Keep short phrase boundaries to limit model work and time to first PCM.
+// This is an input policy, not a whole-output buffer requirement.
+inline constexpr size_t localSpeechSegmentBytes = 128;
 // Initial experimental watermark: half of the existing ring, not a second
 // utterance buffer. Real-time acceptance must be evaluated on CoreS3.
 inline constexpr size_t localSpeechPrefillSamples = SC_LOCAL_TTS_RING_SAMPLES / 2;

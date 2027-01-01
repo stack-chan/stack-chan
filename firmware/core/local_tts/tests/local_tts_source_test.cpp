@@ -16,13 +16,22 @@ bool ownerAlive{}, engineAlive{}, cancelInLoader{}, detachInLoader{}, denySpawn{
 bool expectPrepared{}, speakerPrepared{};
 int successfulLoads = -1;
 unsigned lastPreset{};
-unsigned speakChunks=1, reportCalls{};
+unsigned speakChunks=1, speakChunkSize=2, reportCalls{};
 size_t allocatedBytes{};
 unsigned pcmAllocations{}, pcmReleases{};
 void* allocatedPcm{};
 bool denyPcmAllocation{};
 sc_local_tts_stream* interleavedConsumer{};
 size_t firstReadyAt{}, interleavedSamples{};
+sc_local_tts_stream* pacedConsumer{};
+size_t pacedSamples{};
+unsigned paceMs=1, paceCount=24, sincePace{};
+bool oversizedCallback{};
+void checkSamples(const int16_t* samples,size_t count) {
+    for(size_t i=0;i<count;++i)
+        assert(samples[i]==int16_t((pacedSamples+i)%speakChunkSize+1));
+    pacedSamples+=count;
+}
 bool recordText{};
 std::vector<std::string> synthesizedText;
 void* allocatePcm(size_t bytes) {
@@ -61,6 +70,16 @@ void sleep(uint32_t ms) {
     if (cancelOnYield) {
         sc_local_tts_stream_cancel(cancelOnYield);
         cancelOnYield=nullptr;
+    }
+    if (pacedConsumer) {
+        sincePace+=ms;
+        if (sincePace>=paceMs) {
+            sincePace=0;
+            int16_t pcm[24]{};
+            const auto r=sc_local_tts_stream_poll(pacedConsumer,pcm,paceCount);
+            if(r.kind==SC_LOCAL_TTS_SAMPLES) checkSamples(pcm,r.samples);
+            else assert(r.kind==SC_LOCAL_TTS_PENDING||r.kind==SC_LOCAL_TTS_ERROR);
+        }
     }
     if (pending) worker();
 }
@@ -162,10 +181,16 @@ extern "C" sc_local_tts_status sc_local_tts_speak(sc_local_tts*, const char* tex
     sc_local_tts_write write, void* user, sc_local_tts_stats*) {
     assert(ownerAlive && engineAlive);
     if (recordText) synthesizedText.emplace_back(text,bytes);
-    int16_t pcm[]{1,2};
+    int16_t pcm[128]{};
+    assert(speakChunkSize<=128);
+    for(unsigned i=0;i<speakChunkSize;++i)pcm[i]=int16_t(i+1);
+    if(oversizedCallback) {
+        assert(!write(user,pcm,SC_LOCAL_TTS_MAX_STREAM_SAMPLES+1));
+        return SC_LOCAL_TTS_CANCELLED;
+    }
     for (unsigned i=0;i<speakChunks;++i) {
         clockUs += advancePerChunk;
-        if (!write(user, pcm, 2)) return SC_LOCAL_TTS_CANCELLED;
+        if (!write(user, pcm, speakChunkSize)) return SC_LOCAL_TTS_CANCELLED;
         if (interleavedConsumer) {
             const auto r=sc_local_tts_stream_poll_ready(interleavedConsumer,pcm,2,
                 firstReadyAt?1:stackchan::speech::localSpeechPrefillSamples);
@@ -306,7 +331,7 @@ int main() {
     stream=start();worker();
     assert(lastMetrics.result==SC_LOCAL_TTS_FAILED);
     assert(lastMetrics.samples==SC_LOCAL_TTS_RING_SAMPLES && lastMetrics.backpressure_us==2000000);
-    assert(!lastMetrics.yields&&!lastMetrics.cooperative_us);
+    assert(!lastMetrics.yields&&!lastMetrics.cooperative_us&&!lastMetrics.progress_backpressure_us);
     sc_local_tts_stream_detach(stream);
     assert(releases==loads && !ownerAlive && !engineAlive);
 
@@ -326,6 +351,54 @@ int main() {
     for(;;){const auto r=poll(stream); if(matches(r,SC_LOCAL_TTS_END)) break;
         assert(r.kind==SC_LOCAL_TTS_SAMPLES&&r.status==SC_LOCAL_TTS_OK);total+=r.samples;}
     assert(total==2*speakChunks);
+    sc_local_tts_stream_detach(stream);
+
+    // An actual 31-second PCM ledger drained at the real 24 kHz rate.
+    // The producer has little active work but more than 30 seconds of
+    // confirmed backpressure. The old wall-only synthesis deadline failed it.
+    speakChunkSize=120;speakChunks=6200;advancePerChunk=0;
+    stream=start();pacedConsumer=stream;pacedSamples=sincePace=0;paceMs=1;paceCount=24;
+    worker();pacedConsumer=nullptr;
+    assert(lastMetrics.result==SC_LOCAL_TTS_OK&&lastMetrics.samples==744000);
+    assert(lastMetrics.worker_us>30000000&&lastMetrics.progress_backpressure_us>30000000);
+    assert(lastMetrics.worker_us-lastMetrics.progress_backpressure_us<30000000);
+    assert(lastMetrics.progress_backpressure_us<=lastMetrics.backpressure_us);
+    int16_t remainder[128]{};
+    for(;;){const auto r=sc_local_tts_stream_poll(stream,remainder,128);
+        if(matches(r,SC_LOCAL_TTS_END))break;
+        assert(r.kind==SC_LOCAL_TTS_SAMPLES);checkSamples(remainder,r.samples);}
+    assert(pacedSamples==744000);
+    sc_local_tts_stream_detach(stream);
+
+    // Sparse progress avoids the two-second stall but cannot extend the
+    // explicit per-stream wall budget forever.
+    stream=start();pacedConsumer=stream;pacedSamples=sincePace=0;paceMs=1000;paceCount=1;
+    worker();pacedConsumer=nullptr;
+    assert(lastMetrics.result==SC_LOCAL_TTS_FAILED&&lastMetrics.worker_us>=95000000);
+    assert(lastMetrics.worker_us<=95001000&&lastMetrics.samples<744000);
+    sc_local_tts_stream_detach(stream);
+
+    // The output ledger reaches exactly the declared cap; one further
+    // otherwise valid callback is refused rather than extending the stream.
+    speakChunks=SC_LOCAL_TTS_MAX_STREAM_SAMPLES/speakChunkSize+1;
+    stream=start();pacedConsumer=stream;pacedSamples=sincePace=0;paceMs=1;paceCount=24;
+    worker();pacedConsumer=nullptr;
+    assert(lastMetrics.result==SC_LOCAL_TTS_OUTPUT_LIMIT);
+    assert(lastMetrics.samples==SC_LOCAL_TTS_MAX_STREAM_SAMPLES);
+    for(;;){const auto r=sc_local_tts_stream_poll(stream,remainder,128);
+        if(matches(r,SC_LOCAL_TTS_ERROR,0,SC_LOCAL_TTS_OUTPUT_LIMIT))break;
+        assert(r.kind==SC_LOCAL_TTS_SAMPLES);checkSamples(remainder,r.samples);}
+    assert(pacedSamples==SC_LOCAL_TTS_MAX_STREAM_SAMPLES);
+    sc_local_tts_stream_detach(stream);
+
+    // Active synthesis time and the explicit PCM cap remain hard limits.
+    speakChunkSize=2;speakChunks=2;advancePerChunk=15000000;
+    stream=start();worker();
+    assert(lastMetrics.result==SC_LOCAL_TTS_FAILED&&lastMetrics.samples==2&&!lastMetrics.progress_backpressure_us);
+    sc_local_tts_stream_detach(stream);
+    advancePerChunk=0;oversizedCallback=true;
+    stream=start();worker();oversizedCallback=false;
+    assert(lastMetrics.result==SC_LOCAL_TTS_OUTPUT_LIMIT&&!lastMetrics.samples);
     sc_local_tts_stream_detach(stream);
 
     // A short successful utterance must not wait forever for a full watermark.

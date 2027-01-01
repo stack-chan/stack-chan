@@ -1,0 +1,123 @@
+#include "scene3d_runtime.hpp"
+#include "mod_slots.hpp"
+#include "stackchan/drawer_model.hpp"
+#include <array>
+#include <algorithm>
+#include <cassert>
+#include <chrono>
+#include <cstdio>
+#include <fstream>
+#include <iostream>
+#include <thread>
+#include <vector>
+
+using namespace stackchan;
+using Pixels=std::array<uint16_t,320*240>;
+using Bytes=std::vector<uint8_t>;
+struct Fixture {
+    expression::DrawerModel drawer;
+    scene3d::RetainedRuntime retained;
+    mod_loader::Module mod;
+    unsigned frames{};
+    static int32_t dispatch(void* state,uint32_t op,uint8_t* data,uint32_t size) {
+        auto& f=*static_cast<Fixture*>(state);
+        if(op>=SC_SCENE3D_CAPS && op<=SC_MAIN_SCENE3D_V2){
+            auto rc=f.retained.call(f.drawer,op,data,size);
+            if(rc==SC_OK && op==SC_MAIN_SCENE3D_V2)++f.frames;
+            return rc;
+        }
+        if(op==SC_MAIN_OPEN && size==sizeof(sc_mini_app_view)){
+            sc_mini_app_view view{};std::memcpy(&view,data,size);
+            if(!f.drawer.setMain(view))return SC_INVALID;
+            f.retained.sync(f.drawer);std::memcpy(data,&view,size);return SC_OK;
+        }
+        if(op==SC_MAIN_CURRENT && size==sizeof(uint32_t)){
+            auto v=f.drawer.currentMain();std::memcpy(data,&v,size);return SC_OK;
+        }
+        if(op==SC_MAIN_CLOSE && size==sizeof(uint32_t)){
+            uint32_t v{};std::memcpy(&v,data,size);f.drawer.closeMain(v);f.retained.sync(f.drawer);return SC_OK;
+        }
+        return SC_UNAVAILABLE;
+    }
+    template<class T> int32_t call(uint32_t op,T& value){
+        return dispatch(this,op,reinterpret_cast<uint8_t*>(&value),sizeof(value));
+    }
+    void event(uint32_t event){
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        if(!mod.event(event)){std::cerr<<"wasm event failed "<<event<<": "<<mod.error()<<"\n";std::abort();}
+    }
+};
+bool readSlot(const void* handle,size_t offset,uint8_t* data,size_t length){
+    const auto& src=*static_cast<const Bytes*>(handle);
+    if(offset>src.size()||length>src.size()-offset)return false;
+    std::memcpy(data,src.data()+offset,length);return true;
+}
+uint32_t crc(const uint8_t* bytes,size_t length){
+    uint32_t v=0xffffffffu;while(length--){v^=*bytes++;for(unsigned k=0;k<8;++k)v=v&1?(v>>1)^0xedb88320u:v>>1;}return ~v;
+}
+Pixels draw(const expression::MiniCanvas& canvas){
+    Pixels p;p.fill(0x1234);canvas.draw({p.data(),320,240,320});return p;
+}
+void ppm(const char* name,const Pixels& pixels){
+    std::ofstream out(name,std::ios::binary);out<<"P6\n320 240\n255\n";
+    for(auto p:pixels){char rgb[]{char(((p>>11)&31)*255/31),char(((p>>5)&63)*255/63),char((p&31)*255/31)};out.write(rgb,3);}
+}
+Pixels run(Bytes& archive,unsigned slot,bool capture){
+    Fixture f;mod_loader::SlotReader slots[2]{};slots[slot]={&archive,archive.size(),readSlot};
+    mod_loader::BootReport report{};
+    assert(mod_loader::loadSlots(f.mod,Fixture::dispatch,&f,nullptr,&report,slots,crc)==mod_loader::Installed::loaded);
+    assert(report.preferredSlot==slot);
+    f.event(SC_CONTEXT_CREATED);
+    auto first=f.drawer.snapshot();
+    assert(first.faceSceneToken && first.faceSceneCanvas.visible() && first.screen==expression::ScreenKind::face);
+    const auto initial=draw(first.faceSceneCanvas);
+    assert(initial[0]!=0x1234 && initial.back()!=0x1234);
+    assert(std::any_of(initial.begin(),initial.end(),[&](auto p){return p!=initial.front();}));
+    if(capture)ppm("first.ppm",initial);
+    // A malformed staged transaction cannot replace the old committed canvas.
+    sc_scene3d_mesh_open open{SC_SCENE3D_FACE,first.faceSceneToken,0,3,1};
+    assert(f.call(SC_SCENE3D_MESH_OPEN,open)==SC_OK);
+    struct Packet {sc_scene3d_mesh_write header;sc_scene3d_v2_vertex v[3];sc_scene3d_v2_triangle t;} bad{
+        {{open.role,open.token,open.revision},0},{{-1,-1,0},{1,-1,0},{0,1,0}},{0,1,9,0xffff}};
+    assert(f.call(SC_SCENE3D_MESH_WRITE,bad)==SC_OK);
+    assert(f.call(SC_SCENE3D_MESH_COMMIT,bad.header.mesh)==SC_INVALID);
+    assert(draw(f.drawer.snapshot().faceSceneCanvas)==initial);
+    f.event(SC_TIMER);
+    auto moved=f.drawer.snapshot();auto updated=draw(moved.faceSceneCanvas);
+    assert(updated!=initial && draw(first.faceSceneCanvas)==initial);
+    if(capture)ppm("updated.ppm",updated);
+    f.event(SC_TIMER);
+    auto app=f.drawer.snapshot();assert(app.mainSession && app.retainedMain && app.canvas.visible());
+    auto foreground=draw(app.canvas);assert(foreground[0]==0x1234 && foreground[43*320]==0x1234 && foreground[44*320]!=0x1234);
+    assert(draw(app.faceSceneCanvas)==updated);
+    if(capture)ppm("foreground.ppm",foreground);
+    f.event(SC_TIMER);
+    assert(!f.drawer.currentMain() && draw(f.drawer.snapshot().faceSceneCanvas)==updated);
+    sc_scene3d_mesh_ref stale{SC_SCENE3D_FOREGROUND,app.retainedMainToken,1};
+    assert(f.call(SC_SCENE3D_MESH_COMMIT,stale)==SC_INVALID);
+    sc_mini_app_view view{};assert(f.drawer.setMain(view));
+    sc_scene3d_scope aScope{SC_SCENE3D_FOREGROUND,view.handle,0};
+    assert(f.call(SC_SCENE3D_ROLE_OPEN,aScope)==SC_OK);
+    assert(f.call(SC_SCENE3D_ROLE_CLOSE,aScope)==SC_OK);
+    sc_scene3d_scope bScope{SC_SCENE3D_FOREGROUND,view.handle,0};
+    assert(f.call(SC_SCENE3D_ROLE_OPEN,bScope)==SC_OK && aScope.token!=bScope.token);
+    assert(f.call(SC_SCENE3D_ROLE_CLOSE,aScope)==SC_INVALID);
+    assert(f.call(SC_SCENE3D_ROLE_CLOSE,bScope)==SC_OK);
+    f.drawer.closeMain(view.handle);
+    f.event(SC_CLOSE);
+    assert(!f.drawer.snapshot().faceSceneToken && !f.drawer.snapshot().faceSceneCanvas.visible() && f.drawer.snapshot().faceSceneRecovery);
+    f.retained.close(f.drawer);f.mod.close();assert(f.frames==4);
+    std::cout<<"slot "<<slot<<" ordinary package: 4 real frames, retained update, rejected invalid mesh, stale scope, face recovery\n";
+    return updated;
+}
+int main(int argc,char**argv){
+    assert(argc==2);
+    std::ifstream file(argv[1],std::ios::binary);Bytes archive{std::istreambuf_iterator<char>(file),{}};
+    assert(!archive.empty());
+    auto a=run(archive,0,true),b=run(archive,1,false);
+    assert(a==b);
+    archive.back()^=1;
+    Fixture invalid;mod_loader::SlotReader slots[2]{{&archive,archive.size(),readSlot},{}};
+    assert(mod_loader::loadSlots(invalid.mod,Fixture::dispatch,&invalid,nullptr,nullptr,slots,crc)==mod_loader::Installed::invalid);
+    std::cout<<"A/B pixel-identical; corrupt normal package rejected; no native face fallback\n";
+}

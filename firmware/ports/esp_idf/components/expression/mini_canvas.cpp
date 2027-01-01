@@ -1,6 +1,7 @@
 #include "stackchan/mini_canvas.hpp"
 #include "drawer_glyph.hpp"
 #include "stackchan/mod_abi.h"
+#include "../../../../runtime/scene3d_retained.hpp"
 #ifdef STACKCHAN_SHAPOGFX_UI
 #include <shapoco/gfx3d/gfx3d.hpp>
 #include <cstdlib>
@@ -45,28 +46,32 @@ struct MiniCanvas::Storage {
 
 #ifdef STACKCHAN_SHAPOGFX_UI
 struct MiniCanvas::SceneStorage {
-    static constexpr size_t pixelsPerFrame=width*(bottom-top);
+    const int viewportTop;
+    const int viewportHeight;
     struct Image {
         std::atomic<unsigned> readers{0};
-        std::array<uint16_t,pixelsPerFrame> pixels;
+        uint16_t* pixels{};
     };
     std::atomic<unsigned> owners{1};
     std::array<Image,3> images;
     alignas(8) std::array<uint8_t,128*1024> arena;
     shapoco::gfx3d::Graphics3D renderer;
-    SceneStorage() {
-        auto cfg=shapoco::gfx3d::defaultConfig(width,bottom-top,arena.data(),arena.size());
+    explicit SceneStorage(int y):viewportTop(y),viewportHeight(bottom-y) {
+        auto* pixels=reinterpret_cast<uint16_t*>(this+1);
+        for(auto& image:images){image.pixels=pixels;pixels+=width*viewportHeight;}
+        auto cfg=shapoco::gfx3d::defaultConfig(width,viewportHeight,arena.data(),arena.size());
         cfg.spanCapacity=256;
         renderer.init(cfg);
     }
-    static SceneStorage* allocate() {
-        static_assert(sizeof(SceneStorage)<=540*1024);
+    static SceneStorage* allocate(int y) {
+        if(y!=0 && y!=top)return nullptr;
+        const size_t bytes=sizeof(SceneStorage)+3*width*(bottom-y)*sizeof(uint16_t);
 #ifdef ESP_PLATFORM
-        void* memory=heap_caps_malloc(sizeof(SceneStorage),MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
+        void* memory=heap_caps_malloc(bytes,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
 #else
-        void* memory=std::malloc(sizeof(SceneStorage));
+        void* memory=std::malloc(bytes);
 #endif
-        return memory ? new(memory) SceneStorage : nullptr;
+        return memory ? new(memory) SceneStorage(y) : nullptr;
     }
     static void destroy(SceneStorage* storage) {
         storage->~SceneStorage();
@@ -85,7 +90,7 @@ struct MiniCanvas::SceneStorage {
         renderer.setClearColor(rgb(h.background));
         renderer.disableParallelLight();
         renderer.enableEnvironmentLight({1,1,1,1});
-        renderer.setPerspectiveProjection(h.fov_degrees*.017453292519943295f,float(width)/(bottom-top),.25f,256.f);
+        renderer.setPerspectiveProjection(h.fov_degrees*.017453292519943295f,float(width)/viewportHeight,.25f,256.f);
         renderer.loadIdentity();
         renderer.lookAt(vector(h.eye),vector(h.target));
         const auto* bytes=static_cast<const uint8_t*>(data)+sizeof(h);
@@ -104,8 +109,42 @@ struct MiniCanvas::SceneStorage {
         }
         renderer.endScene();
         renderer.beginRender();
-        auto surface=shapoco::gfx2d::makeSurface(shapoco::gfx2d::PixelFormat::RGB565,width,bottom-top,image.pixels.data());
-        renderer.render(0,0,width,bottom-top,surface);
+        auto surface=shapoco::gfx2d::makeSurface(shapoco::gfx2d::PixelFormat::RGB565,width,viewportHeight,image.pixels);
+        renderer.render(0,0,width,viewportHeight,surface);
+        renderer.endRender();
+        const auto stats=renderer.getStats();
+        return !stats.triDropped && !stats.spanDropped && !stats.badIndices;
+    }
+    bool renderRetained(Image& image,const sc_scene3d_v2_frame& h,const scene3d::RetainedMesh& mesh) {
+        namespace gfx=shapoco::gfx3d;
+        const auto rgb=[](uint16_t c)->gfx::colorf {
+            return {float((c>>11)&31)/31.f,float((c>>5)&63)/63.f,float(c&31)/31.f,1.f};
+        };
+        const auto vector=[](sc_scene3d_v2_vertex p)->gfx::vec3f { return {p.x,p.y,p.z}; };
+        if(!renderer.isInitialized()) return false;
+        renderer.beginScene();
+        renderer.setClearColor(rgb(h.background));
+        renderer.disableParallelLight();
+        renderer.enableEnvironmentLight({1,1,1,1});
+        renderer.setPerspectiveProjection(h.fov_degrees*.017453292519943295f,float(width)/viewportHeight,.25f,256.f);
+        renderer.loadIdentity();
+        renderer.lookAt(vector(h.eye),vector(h.target));
+        for(uint32_t i=0;i<mesh.triangleCount;++i) {
+            const auto t=mesh.triangle(i);
+            gfx::Vertex v[3]{};
+            v[0].position=vector(mesh.vertex(t.a));v[1].position=vector(mesh.vertex(t.b));v[2].position=vector(mesh.vertex(t.c));
+            for(auto& vertex:v)vertex.normal={0,0,1};
+            gfx::VertexBuffer vb{3,v};
+            constexpr uint16_t indices[]{0,1,2};
+            gfx::Material material{};
+            material.diffuse=material.ambient=rgb(t.color);
+            material.flags=gfx::MaterialFlags::DOUBLE_SIDED;
+            renderer.putPrimitive({gfx::PrimitiveType::TRIANGLES,0,3,&vb,indices,&material});
+        }
+        renderer.endScene();
+        renderer.beginRender();
+        auto surface=shapoco::gfx2d::makeSurface(shapoco::gfx2d::PixelFormat::RGB565,width,viewportHeight,image.pixels);
+        renderer.render(0,0,width,viewportHeight,surface);
         renderer.endRender();
         const auto stats=renderer.getStats();
         return !stats.triDropped && !stats.spanDropped && !stats.badIndices;
@@ -209,7 +248,7 @@ void MiniCanvas::releaseScene() {
 }
 int32_t MiniCanvas::presentScene(const void* data) {
 #ifdef STACKCHAN_SHAPOGFX_UI
-    if(!sceneStorage_) sceneStorage_=SceneStorage::allocate();
+    if(!sceneStorage_) sceneStorage_=SceneStorage::allocate(top);
     if(!sceneStorage_) return SC_LIMIT;
     auto& images=sceneStorage_->images;
     auto spare=std::find_if(images.begin(),images.end(),[](const auto& image) {
@@ -229,15 +268,33 @@ int32_t MiniCanvas::presentScene(const void* data) {
     return SC_UNAVAILABLE;
 #endif
 }
+int32_t MiniCanvas::presentRetained(const sc_scene3d_v2_frame& frame,const scene3d::RetainedMesh& mesh,int viewportTop) {
+#ifdef STACKCHAN_SHAPOGFX_UI
+    if(sceneStorage_ && sceneStorage_->viewportTop!=viewportTop)releaseScene();
+    if(!sceneStorage_)sceneStorage_=SceneStorage::allocate(viewportTop);
+    if(!sceneStorage_)return SC_LIMIT;
+    auto& images=sceneStorage_->images;
+    auto spare=std::find_if(images.begin(),images.end(),[](const auto& image){return image.readers.load(std::memory_order_acquire)==0;});
+    if(spare==images.end())return SC_BUSY;
+    if(!sceneStorage_->renderRetained(*spare,frame,mesh))return SC_LIMIT;
+    spare->readers.store(1,std::memory_order_relaxed);
+    if(sceneFrame_<3)images[sceneFrame_].readers.fetch_sub(1,std::memory_order_release);
+    sceneFrame_=unsigned(spare-images.begin());
+    if(frame_<3){storage_->frames[frame_].readers.fetch_sub(1,std::memory_order_release);frame_=3;}
+    return SC_OK;
+#else
+    return SC_UNAVAILABLE;
+#endif
+}
 void MiniCanvas::drawScene(Surface s) const {
 #ifdef STACKCHAN_SHAPOGFX_UI
     const auto& image=sceneStorage_->images[sceneFrame_];
     const int left=std::max(0,s.originX),right=std::min(width,s.originX+s.width);
-    const int y0=std::max(top,s.originY),y1=std::min(bottom,s.originY+s.height);
+    const int y0=std::max(sceneStorage_->viewportTop,s.originY),y1=std::min(bottom,s.originY+s.height);
     if(left>=right || y0>=y1) return;
     for(int y=y0;y<y1;++y) {
         auto* dst=s.pixels+(y-s.originY)*s.stride+left-s.originX;
-        const auto* src=image.pixels.data()+(y-top)*width+left;
+        const auto* src=image.pixels+(y-sceneStorage_->viewportTop)*width+left;
         std::copy_n(src,right-left,dst);
     }
 #endif

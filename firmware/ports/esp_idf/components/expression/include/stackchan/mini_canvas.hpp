@@ -2,6 +2,8 @@
 #include "stackchan/expression.hpp"
 #include <cstddef>
 
+namespace stackchan::scene3d { struct RetainedMesh; }
+struct sc_scene3d_v2_frame;
 namespace stackchan::expression {
 
 class MiniCanvas {
@@ -13,6 +15,7 @@ class MiniCanvas {
     unsigned sceneFrame_ = 3;
     void releaseScene();
     int32_t presentScene(const void* data);
+    int32_t presentRetained(const sc_scene3d_v2_frame&,const scene3d::RetainedMesh&,int viewportTop);
     void drawScene(Surface surface) const;
     bool reserveStorage();
     void release();

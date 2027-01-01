@@ -1,0 +1,47 @@
+#pragma once
+#include <stdint.h>
+
+// Additive ABI; the existing triangle packet and child allowlist are unchanged.
+enum sc_scene3d_v2_operation {
+    SC_SCENE3D_CAPS = 640,
+    SC_SCENE3D_ROLE_OPEN,
+    SC_SCENE3D_ROLE_CLOSE,
+    SC_SCENE3D_MESH_OPEN,
+    SC_SCENE3D_MESH_WRITE,
+    SC_SCENE3D_MESH_COMMIT,
+    SC_SCENE3D_MESH_CLOSE,
+    SC_MAIN_SCENE3D_V2
+};
+enum sc_scene3d_role { SC_SCENE3D_FOREGROUND = 1, SC_SCENE3D_FACE = 2 };
+enum {
+    SC_SCENE3D_V2_INDEXED = 1,
+    SC_SCENE3D_V2_DYNAMIC = 2,
+    SC_SCENE3D_V2_MAX_VERTICES = 1024,
+    SC_SCENE3D_V2_MAX_TRIANGLES = 1024,
+    SC_SCENE3D_V2_MAX_CHUNK = 4096
+};
+struct sc_scene3d_caps {
+    uint32_t role, schema, features, width, height, max_vertices, max_triangles, max_mesh_bytes, max_chunk;
+};
+struct sc_scene3d_scope {
+    uint32_t role, main_session, token;
+};
+struct sc_scene3d_mesh_open {
+    uint32_t role, token, revision, vertex_count, triangle_count;
+};
+struct sc_scene3d_mesh_ref {
+    uint32_t role, token, revision;
+};
+// Sequential payload: vertices (IEEE binary32 XYZ), then indexed RGB565 triangles.
+struct sc_scene3d_v2_vertex { float x, y, z; };
+struct sc_scene3d_v2_triangle { uint16_t a, b, c, color; };
+struct sc_scene3d_mesh_write {
+    struct sc_scene3d_mesh_ref mesh;
+    uint32_t offset;
+};
+struct sc_scene3d_v2_frame {
+    struct sc_scene3d_mesh_ref mesh;
+    uint16_t background, reserved;
+    struct sc_scene3d_v2_vertex eye, target;
+    float fov_degrees;
+};

@@ -5,6 +5,7 @@
 #include "stackchan/localization.hpp"
 #include "stackchan/mini_canvas.hpp"
 #include "stackchan/mod_abi.h"
+#include "stackchan/scene3d_v2_abi.h"
 #include "stackchan/thumbnail_image.hpp"
 #include "stackchan/widget_abi.h"
 #include <array>
@@ -52,6 +53,9 @@ struct DrawerSnapshot {
     std::array<sc_mini_app, 8> apps{};
     sc_mini_app_view view{};
     MiniCanvas canvas;
+    MiniCanvas faceSceneCanvas;
+    uint32_t faceSceneToken{},retainedMainToken{},retainedMainSession{};
+    bool faceSceneRecovery{},retainedMain{};
     unsigned count = 0;
     unsigned appCount = 0;
     uint32_t appRevision{};
@@ -173,6 +177,11 @@ class DrawerModel {
     bool disableButton(uint32_t session, uint16_t id);
     bool setMainCanvas(uint32_t session, bool sprite, const void* data, size_t size);
     int32_t setMainScene3D(uint32_t session,const void* data,size_t size);
+    int32_t retainedCaps(sc_scene3d_caps&) const;
+    int32_t openRetainedRole(sc_scene3d_scope&);
+    bool ownsRetainedRole(uint32_t role,uint32_t token) const;
+    int32_t closeRetainedRole(const sc_scene3d_scope&);
+    int32_t setRetainedScene(const sc_scene3d_v2_frame&,const scene3d::RetainedMesh&);
     uint16_t exitMiniApp();
     uint16_t activeMiniApp() const;
     void reset();

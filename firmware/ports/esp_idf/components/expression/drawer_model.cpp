@@ -6,6 +6,7 @@
 #include "drawer_glyph.hpp"
 #include "stackchan/chat_audioio_abi.h"
 #include "stackchan/drawer_model.hpp"
+#include "../../../../runtime/scene3d_retained.hpp"
 #include "stackchan/scene3d_validation.hpp"
 #include "stackchan/round_rect.hpp"
 #include <algorithm>
@@ -476,6 +477,7 @@ void DrawerModel::reveal() {
 void DrawerModel::returnToFace() {
     timelines.invalidateScreen(state_.mainSession);
     state_.mainSession = 0;
+    state_.retainedMainToken=state_.retainedMainSession=0;
     state_.fullScreen = false;
     state_.widgetRevision = 0;
     password_.reset();
@@ -940,12 +942,15 @@ bool DrawerModel::setMainText(const sc_mini_app_view& view) {
     if (!view.handle || view.handle!=state_.mainSession) return false;
     state_.view=view;
     state_.canvas={};
+    state_.retainedMain=false;
     return true;
 }
 bool DrawerModel::setMainCanvas(uint32_t session,bool sprite,const void* data,size_t size) {
     std::lock_guard guard(lock_);
     if (!session || session!=state_.mainSession) return false;
-    return sprite ? state_.canvas.uploadSprite(data,size,1) : state_.canvas.present(data,size,1);
+    const auto ok=sprite ? state_.canvas.uploadSprite(data,size,1) : state_.canvas.present(data,size,1);
+    if(ok && !sprite)state_.retainedMain=false;
+    return ok;
 }
 int32_t DrawerModel::setMainScene3D(uint32_t session,const void* data,size_t size) {
     std::unique_lock writer(sceneWriter_,std::try_to_lock);
@@ -965,6 +970,79 @@ int32_t DrawerModel::setMainScene3D(uint32_t session,const void* data,size_t siz
     std::lock_guard guard(lock_);
     if(session!=state_.mainSession) return SC_INVALID;
     state_.canvas=next;
+    state_.retainedMain=false;
+    return SC_OK;
+}
+int32_t DrawerModel::retainedCaps(sc_scene3d_caps& cap) const {
+#ifndef STACKCHAN_SHAPOGFX_UI
+    return SC_UNAVAILABLE;
+#else
+    if(!scene3d::role(cap.role))return SC_INVALID;
+    cap=scene3d::caps(cap.role);return SC_OK;
+#endif
+}
+int32_t DrawerModel::openRetainedRole(sc_scene3d_scope& scope) {
+    sc_scene3d_caps cap{};cap.role=scope.role;
+    const auto supported=retainedCaps(cap);
+    if(supported!=SC_OK)return supported;
+    std::lock_guard guard(lock_);
+    if(scope.token)return SC_INVALID;
+    if(scope.role==SC_SCENE3D_FOREGROUND) {
+        if(!scope.main_session || scope.main_session!=state_.mainSession)return SC_INVALID;
+        if(state_.retainedMainToken)return SC_BUSY;
+        if(!nextMain_)return SC_LIMIT;
+        state_.retainedMainSession=scope.main_session;
+        scope.token=state_.retainedMainToken=nextMain_++;return SC_OK;
+    }
+    if(scope.main_session || state_.faceSceneToken)return SC_BUSY;
+    if(!nextMain_)return SC_LIMIT;
+    state_.faceSceneToken=nextMain_++;state_.faceSceneRecovery=true;
+    state_.faceSceneCanvas={};scope.token=state_.faceSceneToken;return SC_OK;
+}
+bool DrawerModel::ownsRetainedRole(uint32_t role,uint32_t token) const {
+    std::lock_guard guard(lock_);
+    return token && ((role==SC_SCENE3D_FOREGROUND && state_.retainedMainToken==token && state_.retainedMainSession==state_.mainSession) ||
+                     (role==SC_SCENE3D_FACE && state_.faceSceneToken==token));
+}
+int32_t DrawerModel::closeRetainedRole(const sc_scene3d_scope& scope) {
+    std::lock_guard guard(lock_);
+    if(!scope.token)return SC_INVALID;
+    if(scope.role==SC_SCENE3D_FOREGROUND && scope.token==state_.retainedMainToken && scope.main_session==state_.retainedMainSession && state_.mainSession==scope.main_session){
+        if(state_.retainedMain){state_.canvas={};state_.retainedMain=false;}
+        state_.retainedMainToken=state_.retainedMainSession=0;return SC_OK;
+    }
+    if(scope.role==SC_SCENE3D_FACE && !scope.main_session && state_.faceSceneToken==scope.token){
+        state_.faceSceneCanvas={};state_.faceSceneToken=0;
+        // A failed or closed face provider returns to the ordinary 2D recovery design.
+        state_.faceSceneRecovery=true;return SC_OK;
+    }
+    return SC_INVALID;
+}
+int32_t DrawerModel::setRetainedScene(const sc_scene3d_v2_frame& frame,const scene3d::RetainedMesh& mesh) {
+    if(!scene3d::validCamera(frame))return SC_INVALID;
+    std::unique_lock writer(sceneWriter_,std::try_to_lock);
+    if(!writer.owns_lock())return SC_BUSY;
+    const bool face=frame.mesh.role==SC_SCENE3D_FACE;
+    auto owns=[&]{
+        return frame.mesh.token && (face ? state_.faceSceneToken==frame.mesh.token :
+            frame.mesh.role==SC_SCENE3D_FOREGROUND && state_.retainedMainToken==frame.mesh.token && state_.retainedMainSession==state_.mainSession);
+    };
+    MiniCanvas next;
+    {
+        std::lock_guard guard(lock_);
+        if(!owns())return SC_INVALID;
+        if(face && state_.screen!=ScreenKind::face)return SC_BUSY;
+        next=face?state_.faceSceneCanvas:state_.canvas;
+    }
+    const auto now=std::chrono::steady_clock::now();
+    if(now<nextScene_)return SC_BUSY;
+    nextScene_=now+std::chrono::milliseconds(40);
+    const auto result=next.presentRetained(frame,mesh,face?0:44);
+    if(result!=SC_OK)return result;
+    std::lock_guard guard(lock_);
+    if(!owns() || (face && state_.screen!=ScreenKind::face))return SC_INVALID;
+    if(face)state_.faceSceneCanvas=next;
+    else {state_.canvas=next;state_.retainedMain=true;}
     return SC_OK;
 }
 void DrawerModel::openMiniAppLauncher() {
@@ -1004,6 +1082,7 @@ bool DrawerModel::removeFaceButton(uint32_t token) {
     if (!token || token != state_.faceButton.token)
         return false;
     state_.faceButton = {};
+    if(state_.faceSceneToken){state_.faceSceneToken=0;state_.faceSceneRecovery=true;state_.faceSceneCanvas={};}
     state_.faceButtonPressed = false;
     return true;
 }
@@ -1026,6 +1105,7 @@ void DrawerModel::reset() {
     state_.scroll = state_.listScroll = 0;
     touching_ = false;
     state_.faceButton = {};
+    if(state_.faceSceneToken){state_.faceSceneToken=0;state_.faceSceneRecovery=true;state_.faceSceneCanvas={};}
     state_.faceButtonPressed = false;
     if (drawerTimeline_)
         timelines.dispose(animation::Owner::host, drawerTimeline_);

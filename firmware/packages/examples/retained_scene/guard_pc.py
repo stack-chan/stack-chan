@@ -1,0 +1,35 @@
+from pathlib import Path
+import fcntl,os,subprocess,signal,time,re
+src=Path("/mnt/c/Users/sskw/codex-work/scene3d-v2-product-20270101/firmware/packages/examples/retained_scene")
+win="/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
+def resources():
+ vals=[int(x.strip()) for x in subprocess.check_output([win,"-NoProfile","-Command","(Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory; (Get-PSDrive C).Free"],text=True,timeout=30).splitlines() if x.strip().isdigit()]
+ assert len(vals)==2
+ return vals[0]/1024,vals[1]/1024**3,int(re.search(r"MemAvailable:\s+(\d+)",Path("/proc/meminfo").read_text())[1])/1024
+def others(sid):
+ ret=[]
+ for l in subprocess.check_output(["ps","-eo","pid,sid,comm"],text=True).splitlines()[1:]:
+  pid,s,c=l.split(None,2)
+  if int(s)!=sid and re.fullmatch(r"(.{0,8}(gcc|g\+\+)|cc1plus|cc1|ninja|clang.*|xtensa.*|riscv.*gcc)",c):ret.append(l)
+ return ret
+with open("/home/sskw/.local/share/stackchan-build/local-esp32-build.lock","a") as lock:
+ fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+ ram,disk,guest=resources()
+ print(f"Win={ram:.0f}MiB C={disk:.2f}GiB guest={guest:.0f}MiB compilers={others(-1)}",flush=True)
+ if ram<6144 or disk<16 or guest<6144 or others(-1):raise SystemExit(20)
+ started=time.monotonic()
+ out=Path("/home/sskw/scene3d-v2-pc");out.mkdir(exist_ok=True)
+ with (out/"build.log").open("w") as log:
+  proc=subprocess.Popen(["python3",str(src/"build_pc.py")],stdout=log,stderr=subprocess.STDOUT,start_new_session=True)
+  try:
+   while proc.poll() is None:
+    time.sleep(1);ram,disk,guest=resources()
+    print(f"elapsed={time.monotonic()-started:.1f}s Win={ram:.0f} C={disk:.2f} guest={guest:.0f}",flush=True)
+    if ram<4096 or disk<10 or guest<2048 or others(proc.pid) or time.monotonic()-started>45:raise RuntimeError("resource/time gate")
+  except BaseException:
+   os.killpg(proc.pid,signal.SIGTERM);proc.wait();raise
+ print("compile rc",proc.returncode,"elapsed",time.monotonic()-started,flush=True)
+ if proc.returncode:raise SystemExit(proc.returncode)
+ proc=subprocess.run([str(out/"out/fixture"),str(out/"out/retained.scmod")],cwd=out/"out",text=True,capture_output=True,timeout=10)
+ (out/"run.log").write_text(proc.stdout+proc.stderr);print(proc.stdout+proc.stderr,flush=True)
+ raise SystemExit(proc.returncode)

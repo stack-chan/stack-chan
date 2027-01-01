@@ -45,7 +45,7 @@ struct sc_local_tts_stream {
     size_t bytes{};
     std::atomic<uint32_t> read{0}, written{0};
     std::atomic<bool> cancelled{false};
-    StreamLifetime lifetime;
+    StreamLifetime lifetime{};
     sc_local_tts_status result{SC_LOCAL_TTS_OK};
     uint64_t started{}, consumerStarted{}, lastYield{}, lastCallback{};
     bool hasCallback{};

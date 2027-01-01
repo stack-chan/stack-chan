@@ -153,7 +153,7 @@ export function prepareCoreS3IdfDependencies({
     const tmpDirectory = path.resolve(mainDirectory, '../..')
     const header = path.join(tmpDirectory, 'stackchan_local_tts_trial.h')
     const base = path.dirname(source).replaceAll('\\', '/')
-    const include = '#include "' + base + '/local_tts_esp.h"\n#include "' + base + '/local_tts_models.h"\n'
+    const include = '#include "' + base + '/stackchan_local_tts/local_tts_esp.h"\n#include "' + base + '/local_tts_models.h"\n'
     if (needsUpdate(header, include)) {
       const object = path.join(tmpDirectory, 'local-tts-native.c.o')
       if (existsSync(object)) unlinkSync(object)

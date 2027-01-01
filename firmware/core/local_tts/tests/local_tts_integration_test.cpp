@@ -1,5 +1,5 @@
 #include "../local_tts_models.h"
-#include "../local_tts_esp.h"
+#include "../stackchan_local_tts/local_tts_esp.h"
 #include "../../../ports/esp_idf/target/local_speech_host.h"
 #include "../../../ports/esp_idf/target/local_speech_render.hpp"
 #include "stackchan/local_speech_tts.hpp"
@@ -148,19 +148,22 @@ static void checkStream(sc_local_tts_preset preset) {
     const sc_local_tts_options options{preset==SC_MAME?1:0,1,0.5f,42};
     auto start=[&]{assert(sc_local_tts_start_preset(&sc_local_tts_esp_platform,preset,text,sizeof(text)-1,options,&stream)==SC_LOCAL_TTS_OK);};
     start();
-    int16_t block[512];size_t total=0,count=0;bool finished=false;
+    int16_t block[512];size_t total=0;
     const auto deadline=nowUs()+5000000;
-    while(!finished){assert(nowUs()<deadline);assert(sc_local_tts_stream_read(stream,block,512,&count,&finished)==SC_LOCAL_TTS_OK);
-        total+=count;if(!count)sleepMs(1);}
+    for(;;){assert(nowUs()<deadline);const auto r=sc_local_tts_stream_poll(stream,block,512);
+        assert(r.kind!=SC_LOCAL_TTS_ERROR&&r.status==SC_LOCAL_TTS_OK);
+        if(r.kind==SC_LOCAL_TTS_END)break;
+        if(r.kind==SC_LOCAL_TTS_PENDING)sleepMs(1);else total+=r.samples;}
     assert(total>SC_LOCAL_TTS_RING_SAMPLES);sc_local_tts_stream_detach(stream);worker.join();
     start();sc_local_tts_stream_cancel(stream);
-    assert(sc_local_tts_stream_read(stream,block,512,&count,&finished)==SC_LOCAL_TTS_CANCELLED);
+    {const auto r=sc_local_tts_stream_poll(stream,block,512);assert(r.kind==SC_LOCAL_TTS_ERROR&&r.status==SC_LOCAL_TTS_CANCELLED&&!r.samples);}
     sc_local_tts_stream_detach(stream);worker.join();
     start();sc_local_tts_stream_detach(stream);worker.join();
     // Stalled consumer must not leave the actual producer waiting forever.
-    start();worker.join();finished=false;
-    while(!finished){auto status=sc_local_tts_stream_read(stream,block,512,&count,&finished);
-        assert(status==(finished?SC_LOCAL_TTS_FAILED:SC_LOCAL_TTS_OK));}
+    start();worker.join();
+    for(;;){const auto r=sc_local_tts_stream_poll(stream,block,512);
+        if(r.kind==SC_LOCAL_TTS_ERROR){assert(r.status==SC_LOCAL_TTS_FAILED&&!r.samples);break;}
+        assert(r.kind==SC_LOCAL_TTS_SAMPLES&&r.status==SC_LOCAL_TTS_OK&&r.samples);}
     sc_local_tts_stream_detach(stream);assert(memory.empty());
 }
 static void checkLocalSpeech() {

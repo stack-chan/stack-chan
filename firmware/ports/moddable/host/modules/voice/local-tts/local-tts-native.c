@@ -48,11 +48,13 @@ void xs_local_tts_read(xsMachine *the) {
         xsRangeError("local TTS PCM buffer");
     LocalTtsRecord *r = getRecord(the);
     if (!r->stream) xsUnknownError("local TTS not started");
-    size_t count = 0;
-    bool done = false;
-    const sc_local_tts_status status = sc_local_tts_stream_read(r->stream, buffer, bytes / 2, &count, &done);
-    if (status != SC_LOCAL_TTS_OK) xsUnknownError("local TTS render failed (%d)", status);
-    xsmcSetInteger(xsResult, done ? -1 : (int)count);
+    const sc_local_tts_poll_result result = sc_local_tts_stream_poll(r->stream, buffer, bytes / 2);
+    switch (result.kind) {
+    case SC_LOCAL_TTS_PENDING: xsmcSetInteger(xsResult, 0); break;
+    case SC_LOCAL_TTS_END: xsmcSetInteger(xsResult, -1); break;
+    case SC_LOCAL_TTS_SAMPLES: xsmcSetInteger(xsResult, (int)result.samples); break;
+    case SC_LOCAL_TTS_ERROR: xsUnknownError("local TTS render failed (%d)", result.status); break;
+    }
 }
 void xs_local_tts_close(xsMachine *the) {
     LocalTtsRecord *r = xsmcGetHostDataValidate(xsThis, xs_local_tts_destructor);

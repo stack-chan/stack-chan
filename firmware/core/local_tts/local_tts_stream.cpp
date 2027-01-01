@@ -210,37 +210,33 @@ sc_local_tts_status sc_local_tts_stream_start_buffered(const sc_local_tts_platfo
     return start(p, config, source, text, bytes, options, out, true);
 }
 
-sc_local_tts_status sc_local_tts_stream_read(sc_local_tts_stream *s, int16_t *dst,
-    size_t capacity, size_t *count, bool *finished) {
-    if (!s || !dst || !capacity || !count || !finished) return SC_LOCAL_TTS_INVALID;
-    *count = 0;
-    *finished = false;
-    if (s->cancelled.load(std::memory_order_acquire)) return SC_LOCAL_TTS_CANCELLED;
+sc_local_tts_poll_result sc_local_tts_stream_poll(sc_local_tts_stream *s, int16_t *dst, size_t capacity) {
+    const auto fail = [](sc_local_tts_status status) -> sc_local_tts_poll_result {
+        return {SC_LOCAL_TTS_ERROR, status, 0};
+    };
+    if (!s || !dst || !capacity) return fail(SC_LOCAL_TTS_INVALID);
+    if (s->cancelled.load(std::memory_order_acquire)) return fail(SC_LOCAL_TTS_CANCELLED);
     auto r = s->read.load(std::memory_order_relaxed);
     const bool finishedProducing = s->lifetime.workerDone();
     if (!finishedProducing && s->platform.now_us() - s->consumerStarted >= maxSpeechUs + 5000000) {
         sc_local_tts_stream_cancel(s);
-        return SC_LOCAL_TTS_FAILED;
+        return fail(SC_LOCAL_TTS_FAILED);
     }
     if (s->buffered) {
-        if (!finishedProducing) return SC_LOCAL_TTS_OK;
-        if (s->result != SC_LOCAL_TTS_OK) {
-            *finished = true;
-            return s->result;
-        }
+        if (!finishedProducing) return {SC_LOCAL_TTS_PENDING, SC_LOCAL_TTS_OK, 0};
+        if (s->result != SC_LOCAL_TTS_OK) return fail(s->result);
     }
     const auto w = s->written.load(std::memory_order_acquire);
-    size_t n = w - r;
-    if (n > capacity) n = capacity;
-    if (!n && finishedProducing) {
-        *finished = true;
-        return s->result;
+    const size_t n = std::min<size_t>(w-r, capacity);
+    if (!n) {
+        if (!finishedProducing) return {SC_LOCAL_TTS_PENDING, SC_LOCAL_TTS_OK, 0};
+        if (s->result != SC_LOCAL_TTS_OK) return fail(s->result);
+        return {SC_LOCAL_TTS_END, SC_LOCAL_TTS_OK, 0};
     }
     if (s->buffered) std::memcpy(dst, s->pcm + r, n * sizeof(int16_t));
     else for (size_t i = 0; i < n; ++i) dst[i] = s->pcm[(r + i) & (ringSize - 1)];
     s->read.store(r + static_cast<uint32_t>(n), std::memory_order_release);
-    *count = n;
-    return SC_LOCAL_TTS_OK;
+    return {SC_LOCAL_TTS_SAMPLES, SC_LOCAL_TTS_OK, n};
 }
 
 void sc_local_tts_stream_cancel(sc_local_tts_stream *s) {

@@ -48,13 +48,16 @@ int32_t sc_local_speech_host_call(uint32_t op, uint8_t *data, uint32_t size) {
         if (!stream) return SC_UNAVAILABLE;
         if (!data || !size || (size & 1) || size > 2 * SC_LOCAL_SPEECH_CHUNK) return SC_INVALID;
         int16_t pcm[SC_LOCAL_SPEECH_CHUNK];
-        size_t count = 0;
-        bool finished = false;
-        auto result = sc_local_tts_stream_read(stream, pcm, size / sizeof(int16_t), &count, &finished);
-        if (result != SC_LOCAL_TTS_OK) return status(result);
-        if (!count) return finished ? 0 : SC_BUSY;
-        std::memcpy(data, pcm, count * sizeof(int16_t));
-        return count;
+        const auto result = sc_local_tts_stream_poll(stream, pcm, size / sizeof(int16_t));
+        switch (result.kind) {
+        case SC_LOCAL_TTS_PENDING: return SC_BUSY;
+        case SC_LOCAL_TTS_END: return 0;
+        case SC_LOCAL_TTS_ERROR: return status(result.status);
+        case SC_LOCAL_TTS_SAMPLES:
+            std::memcpy(data, pcm, result.samples * sizeof(int16_t));
+            return result.samples;
+        }
+        return SC_IO;
     }
     default: return SC_UNAVAILABLE;
     }

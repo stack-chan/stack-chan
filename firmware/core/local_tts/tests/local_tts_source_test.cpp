@@ -97,9 +97,12 @@ sc_local_tts_stream* start() {
     assert(sc_local_tts_stream_start_source(&platform, &source, "x", 1, {}, &s) == SC_LOCAL_TTS_OK);
     return s;
 }
-sc_local_tts_status read(sc_local_tts_stream* stream, size_t& count, bool& done) {
-    int16_t sample[2]{};
-    return sc_local_tts_stream_read(stream, sample, 2, &count, &done);
+sc_local_tts_poll_result poll(sc_local_tts_stream* stream) {
+    int16_t pcm[2]{};return sc_local_tts_stream_poll(stream,pcm,2);
+}
+bool matches(sc_local_tts_poll_result result,sc_local_tts_poll_kind kind, size_t samples=0,
+              sc_local_tts_status status=SC_LOCAL_TTS_OK) {
+    return result.kind==kind&&result.samples==samples&&result.status==status;
 }
 
 using namespace stackchan::voice;
@@ -191,13 +194,12 @@ int main() {
     assert(fallbackCalls == 1 && sampleWrites == 0 && startupOutput.prepareCalls==0);
     fallbackCalls = 0;
     sc_local_tts_register_external_models(&source);
-    size_t count{}; bool done{};
     auto* stream = start();
-    assert(loads == 0 && read(stream, count, done) == SC_LOCAL_TTS_OK && !count && !done);
+    assert(loads == 0 && matches(poll(stream),SC_LOCAL_TTS_PENDING));
     worker();
     assert(loads == 1 && creates == 1 && destroys == 1 && releases == 1 && !ownerAlive);
-    assert(read(stream, count, done) == SC_LOCAL_TTS_OK && count == 2);
-    assert(read(stream, count, done) == SC_LOCAL_TTS_OK && !count && done);
+    assert(matches(poll(stream),SC_LOCAL_TTS_SAMPLES,2));
+    assert(matches(poll(stream),SC_LOCAL_TTS_END));
     sc_local_tts_stream_detach(stream);
 
     // Before worker runs, detach keeps lease until worker exits, no model allocation.
@@ -208,7 +210,7 @@ int main() {
 
     cancelInLoader = true; stream = start(); worker();
     assert(loads == 2 && creates == 1 && releases == 2);
-    assert(read(stream,count,done) == SC_LOCAL_TTS_CANCELLED);
+    assert(matches(poll(stream),SC_LOCAL_TTS_ERROR,0,SC_LOCAL_TTS_CANCELLED));
     sc_local_tts_stream_detach(stream); cancelInLoader = false;
     detachInLoader = true; start(); worker(); detachInLoader = false;
     assert(loads == 3 && creates == 1 && releases == 3);
@@ -217,7 +219,7 @@ int main() {
     assert(sc_local_tts_stream_start_source(&platform,&source,"x",1,{},&other) == SC_LOCAL_TTS_MEMORY);
     denySpawn = false; assert(loads == 3 && releases == 3);
     successfulLoads = 0; stream=start(); worker();
-    assert(read(stream,count,done) == SC_LOCAL_TTS_UNAVAILABLE && done && releases == 4);
+    assert(matches(poll(stream),SC_LOCAL_TTS_ERROR,0,SC_LOCAL_TTS_UNAVAILABLE) && releases == 4);
     sc_local_tts_stream_detach(stream);
 
     // Reserve output after synthesis has released the model. A reservation
@@ -288,7 +290,7 @@ int main() {
     worker();
     assert(!cancelOnYield && lastMetrics.result==SC_LOCAL_TTS_CANCELLED);
     assert(lastMetrics.samples==6 && lastMetrics.yields==1 && lastMetrics.cooperative_us==1000);
-    assert(read(stream,count,done)==SC_LOCAL_TTS_CANCELLED);
+    assert(matches(poll(stream),SC_LOCAL_TTS_ERROR,0,SC_LOCAL_TTS_CANCELLED));
     sc_local_tts_stream_detach(stream);
     assert(releases==loads && !ownerAlive && !engineAlive);
 
@@ -312,38 +314,39 @@ int main() {
     };
     speakChunks=SC_LOCAL_TTS_RING_SAMPLES/2+10;
     stream=bufferedStart();
-    assert(read(stream,count,done)==SC_LOCAL_TTS_OK && !count && !done);
+    assert(matches(poll(stream),SC_LOCAL_TTS_PENDING));
     worker();
     assert(lastMetrics.result==SC_LOCAL_TTS_OK && lastMetrics.samples==SC_LOCAL_TTS_RING_SAMPLES+20);
     assert(!lastMetrics.backpressure_us);
     size_t total{};
-    do {assert(read(stream,count,done)==SC_LOCAL_TTS_OK);total+=count;} while(!done);
+    for(;;){const auto r=poll(stream); if(matches(r,SC_LOCAL_TTS_END)) break;
+        assert(r.kind==SC_LOCAL_TTS_SAMPLES&&r.status==SC_LOCAL_TTS_OK);total+=r.samples;}
     assert(total==SC_LOCAL_TTS_RING_SAMPLES+20);
     sc_local_tts_stream_detach(stream);
 
     speakChunks=SC_LOCAL_TTS_BUFFERED_SAMPLES/2+1;
     stream=bufferedStart();worker();
     assert(lastMetrics.result==SC_LOCAL_TTS_OUTPUT_LIMIT);
-    assert(read(stream,count,done)==SC_LOCAL_TTS_OUTPUT_LIMIT && !count && done);
+    assert(matches(poll(stream),SC_LOCAL_TTS_ERROR,0,SC_LOCAL_TTS_OUTPUT_LIMIT));
     sc_local_tts_stream_detach(stream);
     speakChunks=6;advancePerChunk=100000;
     stream=bufferedStart();sc_local_tts_stream_cancel(stream);worker();
     assert(lastMetrics.result==SC_LOCAL_TTS_CANCELLED && !lastMetrics.samples);
-    assert(read(stream,count,done)==SC_LOCAL_TTS_CANCELLED && !count);
+    assert(matches(poll(stream),SC_LOCAL_TTS_ERROR,0,SC_LOCAL_TTS_CANCELLED));
     sc_local_tts_stream_detach(stream);
     stream=bufferedStart();cancelOnYield=stream;worker();
     assert(lastMetrics.result==SC_LOCAL_TTS_CANCELLED && lastMetrics.samples==6);
-    assert(read(stream,count,done)==SC_LOCAL_TTS_CANCELLED && !count);
+    assert(matches(poll(stream),SC_LOCAL_TTS_ERROR,0,SC_LOCAL_TTS_CANCELLED));
     sc_local_tts_stream_detach(stream);
     stream=bufferedStart();worker();sc_local_tts_stream_cancel(stream);
-    assert(read(stream,count,done)==SC_LOCAL_TTS_CANCELLED && !count);
+    assert(matches(poll(stream),SC_LOCAL_TTS_ERROR,0,SC_LOCAL_TTS_CANCELLED));
     sc_local_tts_stream_detach(stream);
     assert(!ownerAlive&&!engineAlive&&releases==loads);
 
     // Consumer timeout does not free storage owned by a not-yet-run worker.
     stream=bufferedStart();
     clockUs+=35000000;
-    assert(read(stream,count,done)==SC_LOCAL_TTS_FAILED&&!count);
+    assert(matches(poll(stream),SC_LOCAL_TTS_ERROR,0,SC_LOCAL_TTS_FAILED));
     sc_local_tts_stream_detach(stream);
     assert(allocatedPcm);
     worker();

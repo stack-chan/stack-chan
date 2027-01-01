@@ -6,6 +6,11 @@ text locally, including kanji and numbers, into 24 kHz mono PCM. The existing
 speaker owns gain, playback, lip sync, and completion. Neither engine owns a
 microphone or speaker device.
 
+The portable worker exposes one typed polling result (pending, samples, end,
+or error). The shared ESP-IDF component supplies task scheduling, time, and
+PSRAM allocation to both ports. Only their adapters translate results to the
+existing Wasm or XS ABI; neither owns a second worker.
+
 ## Prepare dependencies once
 
 `model_pack/catalog.json` pins the two upstream C++ ports and six model files
@@ -78,8 +83,7 @@ report unavailability rather than silently playing a different engine.
   without submitting any PCM. Check the returned status; abort the lease on
   failure. Older Hosts may return `SC_UNAVAILABLE` for this additive ABI 1
   operation; do not attempt model playback on an incompatible Host. For other
-  PCM destinations, no speaker lease or preparation is required. Standard
-  Buffered standard `startSay` instead prepares after successful synthesis
+  PCM destinations, no speaker lease or preparation is required. Buffered standard `startSay` instead prepares after successful synthesis
   and model destruction; it retains the logical speaker lease. Poll pending
   PCM on a timer, not a blocking MOD event. `SC_BUSY` means pending, not EOF.
   Drain the speaker on successful completion; release the stream and speaker
@@ -96,7 +100,10 @@ segment has successfully completed. Text is split at sentence or phrase boundari
 within an initial conservative 128-byte UTF-8 bound. If a segment exceeds
 the audio capacity, it is discarded before playback and retried with a
 smaller UTF-8-safe segment, with a bounded retry count. Remaining text is
-not truncated. A long utterance can pause between segments, or report a
+not truncated. Each segment loads and verifies the SD model independently.
+A long utterance can pause between segments; a future measured optimization
+should record model load counts and the audible inter-segment gaps. Playback
+can report a
 resource limit if even the smaller segment cannot fit. Each segment owns and
 releases its own model worker, so the pause can include model initialization.
 The renderer drains and closes physical playback between segments so that

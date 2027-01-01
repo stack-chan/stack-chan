@@ -78,11 +78,10 @@ inline voice::Status renderLocalSpeech(const sc_local_tts_platform& platform, sc
                     if (!playing && platform.now_us() - begin >= 35000000)
                         return Failure::deadline_exceeded;
                     int16_t pcm[512];
-                    size_t count{};
-                    bool done{};
-                    const auto read = sc_local_tts_stream_read(stream, pcm, 512, &count, &done);
-                    if (read != SC_LOCAL_TTS_OK) { terminal = read; break; }
-                    if (count) {
+                    const auto read = sc_local_tts_stream_poll(stream, pcm, 512);
+                    if (read.kind == SC_LOCAL_TTS_ERROR) { terminal = read.status; break; }
+                    if (read.kind == SC_LOCAL_TTS_END) break;
+                    if (read.kind == SC_LOCAL_TTS_SAMPLES) {
                         if (cancelled()) return Failure::cancelled;
                         if (!playing) {
                             // Buffered PCM is exposed only after the model and its workspace
@@ -94,10 +93,9 @@ inline voice::Status renderLocalSpeech(const sc_local_tts_platform& platform, sc
                             if (cancelled()) return Failure::cancelled;
                         }
                         playing = submitted = true;
-                        auto written = speaker.write({24000, 1}, pcm, count);
+                        auto written = speaker.write({24000, 1}, pcm, read.samples);
                         if (std::holds_alternative<Failure>(written)) return written;
-                    } else if (!done) platform.sleep_ms(1);
-                    if (done) break;
+                    } else platform.sleep_ms(1);
                 }
             }
             if (terminal == SC_LOCAL_TTS_OK) {

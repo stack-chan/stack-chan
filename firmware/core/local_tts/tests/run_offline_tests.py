@@ -37,7 +37,7 @@ def real_models(work, roots):
         libraries.append(str(build / f"lib{name}_tts.a"))
     integration = work / "integration"
     run("g++", "-std=c++20", "-pthread", "-Wno-attributes", "-DSTACKCHAN_LOCAL_TTS_EXTERNAL_MODELS", *includes,
-        "-I", str(CORE), "-I", str(HERE / "sd_model_stubs"),
+        "-I", str(CORE), "-I", str(CORE / "stackchan_local_tts"), "-I", str(HERE / "sd_model_stubs"),
         "-I", str(PORT / "components/voice/include"), "-I", str(FIRMWARE / "abi/include"),
         "-I", str(FIRMWARE / "core/include"), "-I", str(FIRMWARE / "sdk/core/include"),
         "-I", str(FIRMWARE / "sdk/providers/include"),

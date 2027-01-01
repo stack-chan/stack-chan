@@ -13,6 +13,7 @@
 #include "sd_model_stubs/mbedtls/md.h"
 #include <openssl/sha.h>
 #include <cassert>
+#include <atomic>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -28,6 +29,7 @@ namespace fs = std::filesystem;
 using namespace stackchan::local_tts_pack;
 namespace {
 std::map<void*,size_t> memory;
+std::atomic<unsigned> loadedBuffers{};
 int allocationsUntilFailure = -1;
 const mbedtls_md_info_t sha{};
 struct Cancel { int checksBeforeCancel = -1; };
@@ -53,11 +55,11 @@ void* heap_caps_malloc(size_t n, unsigned mask) {
     assert(mask==(MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT));
     if (allocationsUntilFailure==0) return nullptr;
     if (allocationsUntilFailure>0) --allocationsUntilFailure;
-    auto* p=std::malloc(n); assert(p && memory.emplace(p,n).second); return p;
+    auto* p=std::malloc(n); assert(p && memory.emplace(p,n).second); ++loadedBuffers; return p;
 }
 void heap_caps_free(void* p) {
     if (!p) return;
-    assert(memory.erase(p)==1); std::free(p);
+    assert(memory.erase(p)==1); std::free(p); --loadedBuffers;
 }
 const mbedtls_md_info_t* mbedtls_md_info_from_type(int type) {return type==MBEDTLS_MD_SHA256? &sha:nullptr;}
 int mbedtls_md(const mbedtls_md_info_t*, const uint8_t* bytes,size_t n,uint8_t* output) {return SHA256(bytes,n,output)?0:-1;}
@@ -303,16 +305,20 @@ static void checkProvider() {
 #else
 using namespace stackchan::voice;
 struct Audio final : AudioRuntime {
-    bool leased{}, fail{};
+    bool leased{}, fail{}, prepared{}, firstWriteWithModel{};
     unsigned writes{}, releases{}, aborts{};
     size_t samples{};
-    Status acquire(MediaBudget, LevelListener = {}) override { assert(!leased); leased = true; return success(); }
+    Status acquire(MediaBudget, LevelListener = {}) override { assert(!leased); leased = true; prepared=false; firstWriteWithModel=false; writes=0; return success(); }
     Status setInputEnabled(bool) override { return Failure::unsupported_capability; }
     Status setVolume(float) override { return success(); }
-    Status preparePlayback(PcmFormat f) override { assert(leased&&f.sampleRate==24000&&f.channels==1); return success(); }
+    Status preparePlayback(PcmFormat f) override {
+        assert(leased&&!prepared&&f.sampleRate==24000&&f.channels==1&&!loadedBuffers.load());
+        prepared=true; return success();
+    }
     Status read(PcmFormat, int16_t*, size_t) override { return Failure::unsupported_capability; }
     Status write(PcmFormat format, const int16_t* data, size_t count) override {
-        assert(leased && format.sampleRate == 24000 && format.channels == 1 && data && count && count <= 512);
+        assert(leased && prepared && format.sampleRate == 24000 && format.channels == 1 && data && count && count <= 512);
+        if (!writes) firstWriteWithModel=loadedBuffers.load()==3;
         ++writes;
         samples += count;
         return fail ? Status(Failure::provider_failed) : success();
@@ -327,7 +333,10 @@ static void checkRenderer() {
         audio.acquire({40, 2048});
         auto status = renderLocalSpeech(sc_local_tts_esp_platform, preset, {audio}, "こんにちは。", {});
         assert(std::holds_alternative<std::monostate>(status));
-        assert(audio.samples > 0 && audio.leased && !audio.releases && !audio.aborts);
+        assert(audio.samples > SC_LOCAL_TTS_RING_SAMPLES && audio.leased && !audio.releases && !audio.aborts);
+        // This phrase exceeds the ring. First output must occur while the
+        // actual external model is alive, not after whole-utterance generation.
+        assert(audio.firstWriteWithModel);
         audio.release();
         worker.join();
         audio.releases = 0;
@@ -345,7 +354,7 @@ static void checkRenderer() {
     assert(std::get<Failure>(failed) == Failure::provider_failed && audio.leased);
     audio.abortPlayback();
     worker.join();
-    std::puts("native playback renderer: all presets, shared output lease, cancel, write failure passed");
+    std::puts("native playback renderer: all presets streamed during model lifetime; shared output lease, cancel, write failure passed");
 }
 
 #endif
@@ -368,5 +377,5 @@ int main(){
     checkRenderer();
     std::puts("Real model, SD integrity, worker and standard renderer passed");
 #endif
-    assert(!worker.joinable()&&memory.empty());
+    assert(!worker.joinable()&&memory.empty()&&!loadedBuffers.load());
 }

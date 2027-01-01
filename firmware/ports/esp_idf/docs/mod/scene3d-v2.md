@@ -114,7 +114,7 @@ does not preempt one renderer call or guarantee an audio deadline.
 Run packages/examples/retained_scene/guard_pc.py in the pinned PC environment.
 The 2027-01-01 loopback run rendered 158 frames through the Wasm TV parent,
 rejecting the intentionally corrupted first download, then switching V2 to
-V1 automatically and V1 to V1 by touch. Fourteen invalid child cases preserved
+V1 automatically and V1 to V1 by touch. Fifteen invalid child cases preserved
 the old image. The fixture uses the native child runtime and a test dispatcher.
 It measures neither device HTTPS nor the full InstalledMod lifecycle.
 
@@ -229,3 +229,22 @@ A/B slot equality is distinct from validating factory packaging or device
 installation. The 28 upright neutral/happy samples exercise eyelid and
 mouth opening at fixed times. Foreground suspension requires a fresh
 display sample on return.
+
+### PC results, 2027-01-02
+
+The two slots matched exactly across all 48 compared display samples.
+Against the existing avatar3d renderer the 28 neutral/happy samples and
+six additional upright emotions matched exactly. The interaction sequence
+covers drag, pinch, double tap, asymmetric gaze, breath, palette, speech,
+timeline and release. Rotation uses a reduced iris contour. The test allowed
+up to 24 different pixels per transformed frame and observed at most 4.
+Peak measured timer gas was 1,046,496 of 2,000,000. The child test rejects
+face input reads. The V1 archive regression passed again.
+
+- Distribution SHA-256 7c877fa0a22603f24e01a73ec66667ffdcf139b36af582455ccc5835ea41288d
+- Wasm SHA-256 211a687805b1118d8c6c7bdbf5b640b694425ead231338f4b584ed2637d765d4
+
+This package renders the head only. Tracked hands, prop occlusion, effects,
+automatic gesture sequences and integration with bundled behavior remain
+open. The native comparison uses simulated display inputs. It cannot establish
+device timing, audio coexistence or touch sampling fidelity.

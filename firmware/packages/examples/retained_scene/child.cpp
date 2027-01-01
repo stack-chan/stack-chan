@@ -35,6 +35,10 @@ extern "C" int32_t stackchan_event(uint32_t event) {
         detail::call(SC_HTTP_OPEN);
 #elif TEST_MODE == 10
         for (int i=0;i<12;++i) scene.capabilities(scene.role);
+#elif TEST_MODE == 16
+        sc_face_frame input{};
+        input.token=1;
+        detail::call(SC_FACE_FRAME_READ,&input,sizeof(input));
 #elif TEST_MODE == 6
         mesh.token++;
 #endif

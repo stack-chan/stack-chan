@@ -1,3 +1,4 @@
+#include "controls.hpp"
 #include <stackchan/mod.hpp>
 #include <stackchan/scene3d_v2.hpp>
 
@@ -5,9 +6,8 @@ using namespace stackchan;
 namespace {
 RetainedScene face;
 constexpr float unit = 1.f / 16.f;
-float clamp(float value, float low, float high) {
-    return value < low ? low : value > high ? high : value;
-}
+using standard_face::clamp;
+standard_face::Controls controls;
 int nearest(float v) { return int(v < 0 ? v - .5f : v + .5f); }
 
 struct Mesh {
@@ -15,9 +15,10 @@ struct Mesh {
     sc_scene3d_v2_triangle triangles[224];
     unsigned count, faces;
     uint16_t color;
+    float scale;
 
     void point(float x, float y) {
-        vertices[count++] = {(x - 160) * unit, (120 - y) * unit, 0};
+        vertices[count++] = {(x - 160) * scale, (120 - y) * scale, 0};
     }
     void fan(unsigned first) {
         for (unsigned i = first + 2; i < count; ++i)
@@ -82,6 +83,8 @@ struct Mesh {
 } mesh;
 
 Status draw(const sc_face_frame& input) {
+    const auto held = controls.update(input);
+    mesh.scale = unit * held.zoom * (input.animated ? input.visual.scale : 1.f);
     mesh.build(input.pose);
     auto candidate = face.begin(mesh.count,mesh.faces);
     if (candidate.isErr()) return Status::err(candidate.error());
@@ -100,8 +103,13 @@ Status draw(const sc_face_frame& input) {
     pose.node_count = 2;
     pose.bands = 1;
     auto& head = pose.nodes[0];
-    head.w = 1;
-    head.translation.y = -input.pose.breath*unit;
+    standard_face::orient(head,held,input);
+    head.translation = {0,-input.pose.breath*unit,0};
+    if (input.animated) {
+        head.translation.x = input.visual.x*unit;
+        head.translation.y += input.visual.y*unit;
+        head.translation.z = input.visual.z*unit;
+    }
     auto& plane = pose.nodes[1];
     plane.parent = 1;
     plane.w = 1;

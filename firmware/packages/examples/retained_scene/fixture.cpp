@@ -286,7 +286,7 @@ void children() {
     assert(invoke(SC_CHILD_FRAME)==SC_OK);
     verifyBands(draw(f.drawer.snapshot().canvas));
     assert(invoke(SC_CHILD_CLOSE)==SC_OK);
-    for (int mode=1;mode<=15;++mode) {
+    for (int mode=1;mode<=16;++mode) {
         if (mode==11) continue;
         auto bad = packet("child"+std::to_string(mode)+".wasm",SC_CHILD_RETAINED);
         assert(invoke(SC_CHILD_OPEN,bad)==SC_OK);
@@ -299,7 +299,7 @@ void children() {
     assert(invoke(SC_CHILD_FRAME)==SC_OK);
     assert(draw(f.drawer.snapshot().canvas)[142*320+160]==0xf800);
     assert(invoke(SC_CHILD_CLOSE)==SC_OK);
-    std::cout<<"Foreground lease, 14 atomic refusals and V1 mixed child passed\n";
+    std::cout<<"Foreground lease, 15 atomic refusals and V1 mixed child passed\n";
 }
 void standardFace() {
     std::ifstream file("face-slot.scmod",std::ios::binary);
@@ -346,20 +346,86 @@ void standardFace() {
             differences+=diff;
         }
     }
+    input.emotion=Emotion::neutral;
+    input.left=input.right=1;
+    input.mouth=0;
+    unsigned worst=0;
+    auto sample=[&](avatar3d::Touch touch, bool exact) {
+        input.now+=50;
+        assert(native.prepare(input,touch));
+        Pixels expected{};
+        native.draw({expected.data(),320,240,320});
+        for (auto* f : {&a,&b}) {
+            auto token=f->drawer.snapshot().faceSceneToken;
+            f->drawer.publishFaceFrame(faceSnapshot(token,input,touch));
+            unsigned previous=f->frames;
+            f->event(SC_TIMER);
+            assert(f->frames==previous+1);
+            gas=std::max(gas,f->mod.consumedGas());
+        }
+        auto actual=draw(a.drawer.snapshot().faceSceneCanvas);
+        assert(actual==draw(b.drawer.snapshot().faceSceneCanvas));
+        unsigned diff=0;
+        for (size_t j=0;j<expected.size();++j) diff+=actual[j]!=expected[j];
+        worst=std::max(worst,diff);
+        if (diff) std::cerr<<"touch sample "<<input.now<<" mismatch "<<diff<<"\n";
+        // Projected eye contours use fewer samples in Wasm. Keep a strict
+        // whole-image budget even for rotation, with exact A/B equality.
+        assert(diff<=(exact ? 0u : 24u));
+        return actual;
+    };
+    const auto front=sample({},true);
+    for (auto emotion : {Emotion::angry,Emotion::sad,Emotion::doubtful,Emotion::sleepy,
+                         Emotion::hot,Emotion::cold}) {
+        input.emotion=emotion;
+        sample({},true);
+    }
+    input.emotion=Emotion::neutral;
+    sample({1,140,120},true);
+    const auto rotated=sample({1,204,160},false);
+    assert(rotated!=front && sample({},false)==rotated);
+    sample({2,110,120,190,120},false);
+    const auto zoom=sample({2,70,120,230,120},false);
+    assert(zoom!=rotated && sample({},false)==zoom);
+    sample({1,140,120},false);
+    sample({},false);
+    sample({1,140,120},false);
+    assert(sample({},true)==front);
+    input.motion={{.6f,-1},{-.6f,1},4};
+    input.palette={0x07e0,0x001f};
+    input.speaking=true;
+    input.mouth=.75f;
+    const auto speaking=sample({},true);
+    assert(speaking!=front);
+    VisualTrack track{};
+    track.animation.count=1;
+    track.animation.plan.duration_ms=500;
+    track.animation.keys[0].yaw=.3f;
+    track.animation.keys[0].roll=.14f;
+    track.animation.keys[0].scale=1.1f;
+    track.animation.keys[0].x=12;
+    assert(track.valid());
+    input.visual=&track;
+    input.clockMs=100;
+    assert(sample({},false)!=speaking);
+    input.clockMs=500;
+    assert(sample({},true)==speaking);
+    std::cerr<<"touch, zoom, double tap, gaze, palette, speech and visual track worst diff "<<worst<<"\n";
     for (auto* f : {&a,&b}) {
+        const auto beforePause=f->frames;
         sc_mini_app_view view{};
         assert(f->drawer.setMain(view));
         f->event(SC_TIMER);
         f->drawer.closeMain(view.handle);
         f->event(SC_TIMER);
-        assert(f->frames==28);
+        assert(f->frames==beforePause);
         sc_face_frame paused{};
         paused.token=f->drawer.snapshot().faceSceneToken;
         assert(f->call(SC_FACE_FRAME_READ,paused)==SC_BUSY);
         auto token=f->drawer.snapshot().faceSceneToken;
         f->drawer.publishFaceFrame(faceSnapshot(token,input,{}));
         f->event(SC_TIMER);
-        assert(f->frames==29);
+        assert(f->frames==beforePause+1);
         f->closing=true;
         f->event(SC_CLOSE);
         assert(!f->drawer.snapshot().faceSceneToken);

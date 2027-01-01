@@ -50,9 +50,9 @@ if os.environ.get("SC_FACE_ONLY"):
     # Guest-only iteration against a previously built native oracle.
     sys.exit(0)
 child_flags=[flag.replace("max-memory=524288","max-memory=131072") for flag in guest_flags]
-for i in range(17):
-    source=g.with_name("child.cpp") if i<16 else src/"packages/examples/meaningless_tv/mixed_program.cpp"
-    target=out/(f"child{i}.wasm" if i<16 else "mixed.wasm")
+for i in range(18):
+    source=g.with_name("child.cpp") if i<17 else src/"packages/examples/meaningless_tv/mixed_program.cpp"
+    target=out/(f"child{i}.wasm" if i<17 else "mixed.wasm")
     run([*child_flags,f"-DTEST_MODE={i}",str(source),"-o",str(target)],timeout=10)
     target.write_bytes(normalize(target.read_bytes()))
 (out/"retained.scmod").write_bytes(package((out/"retained.wasm").read_bytes(),1))

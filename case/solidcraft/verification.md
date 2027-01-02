@@ -99,11 +99,9 @@
 
 ## 再検査
 
-[README](README.md) の環境でリポジトリのルートから実行する。`compare.py` は移行時の寸法を検査する。通常の設計変更を阻害しないよう CI とは別に実行する。`--avatar` には保管先の元 STEP のパスを指定する。省くと公開21仕様のみ比較する。`check_pose.py` は指定姿勢の全組を STEP から検査し、重なりを列挙する。モデルには保存しない。
+[README](README.md) の環境でリポジトリのルートから実行する。`check_pose.py` は指定姿勢の全組を STEP から検査し、重なりを列挙する。モデルには保存しない。
 
 ```powershell
-& $python case/solidcraft/compare.py stack-chan-cases.zip --csv public.csv
-& $python case/solidcraft/compare.py stack-chan-cases.zip --avatar '.\avatar2-v52.step' --csv all.csv
 & $python case/solidcraft/check_pose.py avatar2/mechanism.sc --tilt -25
 & $python case/solidcraft/check_pose.py SG90.sc --row 640mAh --tilt -25
 & $python case/solidcraft/check_pose.py XL330.sc --row AAA --pan 135

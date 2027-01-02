@@ -236,7 +236,7 @@ static sc_local_tts_status start(bool utterance, const sc_local_tts_platform *p,
     if (!out) return SC_LOCAL_TTS_INVALID;
     *out = nullptr;
     if (!p || !p->spawn || !p->sleep_ms || !p->now_us || !p->alloc_pcm || !p->free_pcm ||
-        (!c && (!source || !source->load || !source->release)) || !text || !bytes || bytes > (utterance ? SC_LOCAL_TTS_MAX_UTTERANCE_BYTES : SC_LOCAL_TTS_MAX_TEXT_BYTES)) return SC_LOCAL_TTS_INVALID;
+        ((c != nullptr) == (source != nullptr)) || (source && (!source->load || !source->release)) || !text || !bytes || bytes > (utterance ? SC_LOCAL_TTS_MAX_UTTERANCE_BYTES : SC_LOCAL_TTS_MAX_TEXT_BYTES)) return SC_LOCAL_TTS_INVALID;
     bool expected = false;
     if (!leased.compare_exchange_strong(expected, true)) return SC_LOCAL_TTS_BUSY;
     auto *s = new (std::nothrow) sc_local_tts_stream{*p, c ? *c : sc_local_tts_config{}, options};

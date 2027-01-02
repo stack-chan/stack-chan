@@ -564,4 +564,26 @@ int main() {
     assert(matches(sc_local_tts_stream_poll_ready(utterance,pcm,2,1),SC_LOCAL_TTS_ERROR,0,SC_LOCAL_TTS_OUTPUT_LIMIT));
     sc_local_tts_stream_detach(utterance);
     assert(!allocatedPcm&&!allocatedText&&!ownerAlive&&!engineAlive&&releases==loads&&destroys==creates);
+
+    // The internal utterance entry accepts exactly one source of model data.
+    // Reject invalid callbacks before lease acquisition/allocation/spawn.
+    const sc_local_tts_config directConfig{};
+    const sc_local_tts_model_source noLoad{SC_KOME_MIN,nullptr,release}, noRelease{SC_KOME_MIN,load,nullptr};
+    const auto beforeInvalidPcm=pcmAllocations,beforeInvalidText=textAllocations;
+    const auto beforeInvalidLoad=loads;
+    sc_local_tts_stream* invalid{};
+    assert(sc_local_tts_stream_start_utterance(&platform,&directConfig,&source,"x",1,{},&invalid)==SC_LOCAL_TTS_INVALID);
+    assert(!invalid);
+    assert(sc_local_tts_stream_start_utterance(&platform,nullptr,nullptr,"x",1,{},&invalid)==SC_LOCAL_TTS_INVALID);
+    assert(!invalid);
+    assert(sc_local_tts_stream_start_utterance(&platform,nullptr,&noLoad,"x",1,{},&invalid)==SC_LOCAL_TTS_INVALID);
+    assert(!invalid);
+    assert(sc_local_tts_stream_start_utterance(&platform,nullptr,&noRelease,"x",1,{},&invalid)==SC_LOCAL_TTS_INVALID);
+    assert(!invalid&&!pending&&!allocatedPcm&&!allocatedText);
+    assert(pcmAllocations==beforeInvalidPcm&&textAllocations==beforeInvalidText&&loads==beforeInvalidLoad);
+    assert(sc_local_tts_stream_start_utterance(&platform,nullptr,&source,"x",1,{},&utterance)==SC_LOCAL_TTS_OK);
+    assert(sc_local_tts_stream_start_utterance(&platform,&directConfig,&source,"x",1,{},&invalid)==SC_LOCAL_TTS_INVALID);
+    assert(sc_local_tts_stream_start_utterance(&platform,nullptr,&source,"x",1,{},&invalid)==SC_LOCAL_TTS_BUSY);
+    sc_local_tts_stream_detach(utterance);worker();
+    assert(!allocatedPcm&&!allocatedText&&!pending&&loads==beforeInvalidLoad);
 }

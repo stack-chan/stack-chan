@@ -23,7 +23,7 @@ void* allocatedPcm{};
 void* allocatedText{};
 unsigned textAllocations{},textReleases{};
 int speaksUntilFailure=-1;
-bool denyPcmAllocation{};
+bool denyPcmAllocation{},denyRingOnly{},cancelAfterSpeak{};
 sc_local_tts_stream* interleavedConsumer{};
 size_t firstReadyAt{}, interleavedSamples{};
 sc_local_tts_stream* pacedConsumer{};
@@ -46,7 +46,7 @@ void* allocatePcm(size_t bytes) {
     assert(!allocatedPcm);
     allocatedBytes=bytes;
     assert(bytes==SC_LOCAL_TTS_RING_SAMPLES*sizeof(int16_t));
-    if (denyPcmAllocation) return nullptr;
+    if (denyPcmAllocation || denyRingOnly) return nullptr;
     allocatedPcm=std::malloc(bytes);
     if (allocatedPcm) ++pcmAllocations;
     return allocatedPcm;
@@ -212,6 +212,7 @@ extern "C" sc_local_tts_status sc_local_tts_speak(sc_local_tts*, const char* tex
             } else assert(r.kind==SC_LOCAL_TTS_PENDING);
         }
     }
+    if(cancelAfterSpeak) sc_local_tts_stream_cancel(static_cast<sc_local_tts_stream*>(user));
     return SC_LOCAL_TTS_OK;
 }
 extern "C" void sc_local_tts_destroy(sc_local_tts* engine) {
@@ -523,4 +524,44 @@ int main() {
     expectPrepared=false;
     assert(!ownerAlive&&!engineAlive&&releases==loads);
     assert(!allocatedPcm&&pcmAllocations==pcmReleases);
+
+    // A later-segment failure after actual consumption must not leak queued
+    // PCM through fail-fast. Same worker and owner survive until terminal.
+    const std::string twoSegments(200,'x');
+    const auto beforeReuseLoads=loads,beforeReuseCreates=creates;
+    sc_local_tts_stream* utterance{};
+    speakChunks=2050;speaksUntilFailure=1;firstReadyAt=0;interleavedSamples=0;
+    assert(sc_local_tts_start_utterance(&platform,SC_KOME_MIN,twoSegments.data(),twoSegments.size(),{},&utterance)==SC_LOCAL_TTS_OK);
+    interleavedConsumer=utterance;worker();interleavedConsumer=nullptr;
+    assert(interleavedSamples>0&&loads==beforeReuseLoads+1&&creates==beforeReuseCreates+1);
+    assert(matches(sc_local_tts_stream_poll_ready(utterance,pcm,2,1),SC_LOCAL_TTS_ERROR,0,SC_LOCAL_TTS_UNAVAILABLE));
+    assert(!ownerAlive&&!engineAlive);sc_local_tts_stream_detach(utterance);
+    speaksUntilFailure=-1;speakChunks=1;
+
+    // Cancel at a segment return: no second speak, owner destroyed exactly once.
+    recordText=true;synthesizedText.clear();cancelAfterSpeak=true;
+    assert(sc_local_tts_start_utterance(&platform,SC_KOME_MIN,twoSegments.data(),twoSegments.size(),{},&utterance)==SC_LOCAL_TTS_OK);
+    worker();cancelAfterSpeak=false;recordText=false;
+    assert(synthesizedText.size()==1&&matches(poll(utterance),SC_LOCAL_TTS_ERROR,0,SC_LOCAL_TTS_CANCELLED));
+    sc_local_tts_stream_detach(utterance);assert(!allocatedPcm&&!allocatedText&&!engineAlive&&!ownerAlive);
+
+    // A long-input allocation must be freed if ring creation or spawn fails.
+    denyRingOnly=true;
+    assert(sc_local_tts_start_utterance(&platform,SC_KOME_MIN,japanese.data(),japanese.size(),{},&utterance)==SC_LOCAL_TTS_MEMORY);
+    denyRingOnly=false;denySpawn=true;
+    assert(sc_local_tts_start_utterance(&platform,SC_KOME_MIN,japanese.data(),japanese.size(),{},&utterance)==SC_LOCAL_TTS_MEMORY);
+    denySpawn=false;assert(!allocatedText&&!allocatedPcm&&textAllocations==textReleases&&pcmAllocations==pcmReleases);
+    const std::string tooLong(SC_LOCAL_TTS_MAX_UTTERANCE_BYTES+1,'x');
+    assert(sc_local_tts_start_utterance(&platform,SC_KOME_MIN,tooLong.data(),tooLong.size(),{},&utterance)==SC_LOCAL_TTS_INVALID);
+
+    // A paced consumer makes progress across segments; the output cap is
+    // utterance-wide, not reset at each engine call.
+    std::string threeSegments(300,'x');
+    speakChunks=5625;speakChunkSize=128;advancePerChunk=0;paceMs=1;paceCount=24;sincePace=0;pacedSamples=0;
+    assert(sc_local_tts_start_utterance(&platform,SC_KOME_MIN,threeSegments.data(),threeSegments.size(),{},&utterance)==SC_LOCAL_TTS_OK);
+    pacedConsumer=utterance;worker();pacedConsumer=nullptr;
+    assert(lastMetrics.result==SC_LOCAL_TTS_OUTPUT_LIMIT&&lastMetrics.samples==SC_LOCAL_TTS_MAX_STREAM_SAMPLES);
+    assert(matches(sc_local_tts_stream_poll_ready(utterance,pcm,2,1),SC_LOCAL_TTS_ERROR,0,SC_LOCAL_TTS_OUTPUT_LIMIT));
+    sc_local_tts_stream_detach(utterance);
+    assert(!allocatedPcm&&!allocatedText&&!ownerAlive&&!engineAlive&&releases==loads&&destroys==creates);
 }

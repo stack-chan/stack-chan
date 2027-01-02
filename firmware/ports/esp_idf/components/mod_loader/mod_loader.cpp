@@ -6,7 +6,6 @@
 
 namespace stackchan::mod_loader {
 namespace {
-constexpr uint32_t gas = 2000000;
 bool signature(IM3Function f, uint32_t arguments) {
     return m3_GetArgCount(f) == arguments && m3_GetRetCount(f) == 1 &&
            m3_GetRetType(f, 0) == c_m3Type_i32 &&
@@ -30,20 +29,21 @@ bool Module::fail(const char* reason) {
     return false;
 }
 
-bool Module::open(const uint8_t* wasm, size_t size, Dispatch dispatch, void* context) {
+bool Module::open(const uint8_t* wasm, size_t size, Dispatch dispatch, void* context, Limits limits) {
     close();
     error_[0] = 0;
-    if (!wasm || !size || size > 512 * 1024 || !dispatch) return fail("invalid module input");
+    if (!wasm || !size || size > limits.moduleBytes || !dispatch || !limits.gas) return fail("invalid module input");
+    gas_ = limits.gas;
     env_ = m3_NewEnvironment();
     if (!env_) return fail("no memory for interpreter");
     binding_ = {dispatch, context, false};
-    runtime_ = m3_NewRuntime(env_, 16 * 1024, &binding_);
+    runtime_ = m3_NewRuntime(env_, limits.stackBytes, &binding_);
     if (!runtime_) return fail("no memory for runtime");
     IM3Module mod{};
     IM3Function version{}, handler{};
-    M3Result err = m3_SetResourceLimit(runtime_, c_m3Limit_MemoryBytes, 512 * 1024);
+    M3Result err = m3_SetResourceLimit(runtime_, c_m3Limit_MemoryBytes, limits.memoryBytes);
     if (!err) err = m3_SetResourceLimit(runtime_, c_m3Limit_TableElements, 256);
-    if (!err) err = m3_SetResourceLimit(runtime_, c_m3Limit_GasUnits, gas);
+    if (!err) err = m3_SetResourceLimit(runtime_, c_m3Limit_GasUnits, gas_);
     if (!err) err = m3_ParseModule(env_, &mod, wasm, size);
     if (!err) err = m3_LoadModule(runtime_, mod);
     if (!err) {
@@ -77,9 +77,13 @@ bool Module::open(const uint8_t* wasm, size_t size, Dispatch dispatch, void* con
     return true;
 }
 
+uint64_t Module::consumedGas() const {
+    return runtime_ ? m3_GetResourceUsage(runtime_, c_m3Limit_GasUnits) : 0;
+}
+
 bool Module::event(uint32_t kind) {
     if (!event_) return fail("MOD is not active");
-    auto err = m3_SetResourceLimit(runtime_, c_m3Limit_GasUnits, gas);
+    auto err = m3_SetResourceLimit(runtime_, c_m3Limit_GasUnits, gas_);
     if (!err) err = m3_CallV(event_, kind);
     int32_t status{};
     if (!err) err = m3_GetResultsV(event_, &status);

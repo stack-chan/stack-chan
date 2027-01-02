@@ -194,10 +194,12 @@ mod_loader::Installed InstalledMod::start(bool setup) {
                                              [&](auto entry) { return mod.runLauncher(entry); });
         if (!why) {
             mod.available_ = true;
+            mod.child_.beginParentEvent();
             if (!mod.module_.event(SC_CONTEXT_CREATED))
                 why = mod.module_.error();
             else if (mod.closeRequested_) {
                 why = "closed during startup";
+                mod.child_.reset();
                 if (!mod.module_.event(SC_CLOSE))
                     bootRecord(mod.platform_, "mod-boot: close failed: %s\n", mod.module_.error());
             }
@@ -209,6 +211,8 @@ mod_loader::Installed InstalledMod::start(bool setup) {
             return why;
         }
         mod.active_ = true;
+        if (mod.ctx_.drawer)
+            mod.ctx_.drawer->finishFaceRecovery();
         if (mod.ctx_.inputDevices)
             mod.ctx_.inputDevices->reservePower(mod.startup_.ownsPower());
         bootRecord(mod.platform_, "mod-boot: ready slot=%s generation=%lu\n", slot,
@@ -243,6 +247,8 @@ void InstalledMod::release(bool discardPlayback) {
     if (!ownsRuntime_)
         return;
     ownsRuntime_ = false;
+    child_.reset();
+    if(ctx_.drawer)retainedScene_.close(*ctx_.drawer);
     audioChannels_.beginClose();
     audioChannels_.releaseRaw(discardPlayback);
     audioChannels_.reset();
@@ -333,6 +339,7 @@ void InstalledMod::touchEnded(uint32_t event, uint32_t mainSession) {
     if (event == SC_INPUT_CHANGED && (!ctx_.inputDevices || !ctx_.inputDevices->pending()))
         return;
     expression::DrawerModel::CanvasCallback canvas;
+    if(ctx_.drawer)retainedScene_.sync(*ctx_.drawer);
     const auto main = ui::routeMainEvent(event, mainSession, ctx_.drawer);
     if (main == ui::MainEvent::discard)
         return;
@@ -356,7 +363,10 @@ void InstalledMod::touchEnded(uint32_t event, uint32_t mainSession) {
         }
     }
     disposingApp_ = event > SC_MINI_APP_DISPOSE_BASE && event <= SC_MINI_APP_DISPOSE_BASE + UINT16_MAX;
+    child_.reconcile(ctx_.drawer ? ctx_.drawer->currentMain() : 0);
+    child_.beginParentEvent();
     const bool success = module_.event(event);
+    child_.reconcile(ctx_.drawer ? ctx_.drawer->currentMain() : 0);
     disposingApp_ = false;
     callbackCanvas_ = nullptr;
     if (!success) {
@@ -379,6 +389,8 @@ void InstalledMod::disposeMiniApp() {
     const auto handle = guestMiniApp_;
     guestMiniApp_ = 0;
     disposingApp_ = true;
+    // The callback may already have opened a child on the replacement main.
+    child_.reconcile(ctx_.drawer ? ctx_.drawer->currentMain() : 0);
     if (handle && !module_.event(SC_MINI_APP_DISPOSE_BASE + handle))
         hostLog(platform_, LogLevel::error, "stackchan", "MiniApp dispose failed: %s", module_.error());
     disposingApp_ = false;
@@ -500,6 +512,7 @@ void InstalledMod::close() {
     if (!ownsRuntime_)
         return;
     closeRequested_ = true;
+    child_.reset();
     audioChannels_.beginClose();
     disposeMiniApp();
     const bool closeFailed = active_ && !module_.event(SC_CLOSE);
@@ -601,6 +614,14 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
         return startup_.call(data, size);
     if (!available_ && !(ownsRuntime_ && op == SC_DYNAMIXEL_REGISTER))
         return SC_UNAVAILABLE;
+    if (op==SC_CHILD_OPEN || op==SC_CHILD_FRAME || op==SC_CHILD_CLOSE) {
+        if (!ctx_.drawer || closeRequested_ || disposingApp_) return SC_UNAVAILABLE;
+        const auto current = ctx_.drawer->currentMain();
+        return child_.call(op,data,size,current,
+            [](void* context,uint32_t operation,uint8_t* bytes,uint32_t length){
+                return static_cast<InstalledMod*>(context)->call(operation,bytes,length);
+            },this,ctx_.drawer,retainedScene_.foregroundToken(current));
+    }
     const auto text = std::string_view(size ? reinterpret_cast<const char*>(data) : "", size);
     uint32_t value{};
     float gain{};
@@ -1711,6 +1732,29 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
     }
     case SC_MAIN_QR:
         return ctx_.drawer ? qr::upload(*ctx_.drawer, data, size) : SC_UNAVAILABLE;
+    case SC_MAIN_SCENE3D_COMPOSE:
+    case SC_FACE_FRAME_READ:
+    case SC_SCENE3D_CAPS:
+    case SC_SCENE3D_ROLE_OPEN:
+    case SC_SCENE3D_ROLE_CLOSE:
+    case SC_SCENE3D_MESH_OPEN:
+    case SC_SCENE3D_MESH_WRITE:
+    case SC_SCENE3D_MESH_COMMIT:
+    case SC_SCENE3D_MESH_CLOSE:
+    case SC_MAIN_SCENE3D_POSE:
+    case SC_MAIN_SCENE3D_V2:
+        if (!ctx_.drawer) return SC_UNAVAILABLE;
+        {
+            const auto result = retainedScene_.call(*ctx_.drawer, op, data, size, closeRequested_ || disposingApp_);
+            if (result == SC_OK && op == SC_SCENE3D_ROLE_CLOSE)
+                child_.reconcileLease(retainedScene_.foregroundToken(ctx_.drawer->currentMain()));
+            return result;
+        }
+    case SC_MAIN_SCENE3D:
+        if (!ctx_.drawer) return SC_UNAVAILABLE;
+        if (size <= sizeof(value)) return SC_INVALID;
+        std::memcpy(&value,data,sizeof(value));
+        return ctx_.drawer->setMainScene3D(value,data+sizeof(value),size-sizeof(value));
     case SC_MAIN_CURRENT:
     case SC_STARTUP_RESTART:
     case SC_MAIN_CLOSE:
@@ -1739,11 +1783,13 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
             if (!read(data, size, value))
                 return SC_INVALID;
             ctx_.drawer->closeMain(value);
+            retainedScene_.sync(*ctx_.drawer);
         } else if (op == SC_MAIN_SHOW_FACE) {
             if (size)
                 return SC_INVALID;
             if (!disposingApp_)
                 ctx_.drawer->exitMiniApp();
+            retainedScene_.sync(*ctx_.drawer);
         } else if (op == SC_MAIN_TEXT || op == SC_MAIN_OPEN || op == SC_MINI_APP_OPEN_WIDGETS) {
             sc_mini_app_view view;
             if (!read(data, size, view))
@@ -1754,6 +1800,7 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
                     return SC_INVALID;
                 if (!ctx_.drawer->setMain(view, app))
                     return SC_INVALID;
+                retainedScene_.sync(*ctx_.drawer);
                 std::memcpy(data, &view, sizeof(view));
             } else if (!ctx_.drawer->setMainText(view))
                 return SC_INVALID;
@@ -1765,6 +1812,7 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
                                             size - sizeof(value)))
                 return SC_INVALID;
         }
+        child_.reconcile(ctx_.drawer->currentMain());
         if (widgetTimer_ && widgetTimerSession_ != ctx_.drawer->currentMain())
             widgetTimer_.reset();
         if (guestMiniApp_ && ctx_.drawer->activeMiniApp() != guestMiniApp_)
@@ -1804,6 +1852,7 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
                 ctx_.drawer->openMiniAppLauncher();
             else if (!disposingApp_)
                 ctx_.drawer->exitMiniApp();
+            retainedScene_.sync(*ctx_.drawer);
         }
         if (guestMiniApp_ && ctx_.drawer->activeMiniApp() != guestMiniApp_)
             disposeRequested_ = true;

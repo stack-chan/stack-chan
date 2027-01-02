@@ -2,13 +2,16 @@
 #include "stackchan/animation_timelines.hpp"
 #include "stackchan/drawer_items.hpp"
 #include "stackchan/expression.hpp"
+#include "stackchan/face_frame_abi.h"
 #include "stackchan/localization.hpp"
 #include "stackchan/mini_canvas.hpp"
 #include "stackchan/mod_abi.h"
+#include "stackchan/scene3d_v2_abi.h"
 #include "stackchan/thumbnail_image.hpp"
 #include "stackchan/widget_abi.h"
 #include <array>
 #include <cstddef>
+#include <chrono>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -51,6 +54,11 @@ struct DrawerSnapshot {
     std::array<sc_mini_app, 8> apps{};
     sc_mini_app_view view{};
     MiniCanvas canvas;
+    MiniCanvas faceSceneCanvas;
+    uint32_t faceVisibilityEpoch{1};
+    bool hasFaceFrame() const { return faceSceneToken && faceSceneCanvas.visible(); }
+    uint32_t faceSceneToken{},retainedMainToken{},retainedMainSession{};
+    bool faceSceneRecovery{},retainedMain{};
     unsigned count = 0;
     unsigned appCount = 0;
     uint32_t appRevision{};
@@ -78,7 +86,10 @@ struct DrawerHit {
 };
 class DrawerModel {
     mutable std::mutex lock_;
+    std::mutex sceneWriter_;
+    std::chrono::steady_clock::time_point nextScene_{};
     DrawerSnapshot state_;
+    sc_face_frame faceInput_{};
     std::unique_ptr<WidgetTree> widgets_;
     std::unique_ptr<thumbnail::Image> thumbnail_;
     struct Password {
@@ -126,6 +137,9 @@ class DrawerModel {
     int32_t addFaceButton(sc_face_button&);
     bool removeFaceButton(uint32_t token);
     bool ownsFaceButton(uint32_t token) const;
+    void finishFaceRecovery();
+    void publishFaceFrame(const sc_face_frame&, uint32_t visibility);
+    int32_t readFaceFrame(sc_face_frame&, uint32_t* visibility = nullptr) const;
     bool setScrollChildTop(const sc_widget_child_top& change);
     bool copyWidgets(uint32_t session, uint32_t revision, WidgetTree& out, uint16_t* changed = nullptr) const;
     bool setThumbnail(uint32_t session, uint16_t id, const thumbnail::Image&);
@@ -169,6 +183,12 @@ class DrawerModel {
     uint32_t widgetRevision(uint32_t session) const;
     bool disableButton(uint32_t session, uint16_t id);
     bool setMainCanvas(uint32_t session, bool sprite, const void* data, size_t size);
+    int32_t setMainScene3D(uint32_t session,const void* data,size_t size);
+    int32_t retainedCaps(sc_scene3d_caps&) const;
+    int32_t openRetainedRole(sc_scene3d_scope&);
+    bool ownsRetainedRole(uint32_t role,uint32_t token) const;
+    int32_t closeRetainedRole(const sc_scene3d_scope&);
+    int32_t setRetainedScene(const sc_scene3d_v2_frame&,const scene3d::RetainedMesh&,const sc_scene3d_pose* = nullptr, const uint8_t* = nullptr, unsigned = 0, uint32_t sampleEpoch = 0);
     uint16_t exitMiniApp();
     uint16_t activeMiniApp() const;
     void reset();

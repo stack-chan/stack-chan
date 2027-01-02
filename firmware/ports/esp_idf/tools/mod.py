@@ -60,7 +60,7 @@ def build(args):
                 "--target=wasm32",
                 "-mcpu=mvp",
                 f"-std={args.std}",
-                "-Oz",
+                "-O3" if getattr(args,"speed",False) else "-Oz",
                 "-nostdlib",
                 "-ffreestanding",
                 "-fno-builtin",
@@ -210,6 +210,8 @@ def export_sdk(args):
     files.extend((FIRMWARE / "sdk/core/include").rglob("*.hpp"))
     files.extend((FIRMWARE / "sdk/providers/include").rglob("*.hpp"))
     files.append(FIRMWARE / "sdk/src/memory.cpp")
+    files.extend(path for path in (FIRMWARE / "packages/standard_face").glob("*")
+                 if path.is_file() and path.suffix in {".cpp", ".hpp"})
     files.extend(path for path in (FIRMWARE / "packages/examples").rglob("*")
                  if path.is_file() and (path.suffix in {".cpp", ".c", ".hpp", ".h", ".inc"}
                                         or path.name.startswith("LICENSE")))
@@ -242,6 +244,7 @@ def main():
         default="c++17",
         help="C++ standard; SceneBuilder requires C++20",
     )
+    compile_mod.add_argument("--speed", action="store_true", help="Optimize for execution cost instead of package size")
     compile_mod.add_argument("--compiler", help="wasm32-capable clang++ with wasm-ld")
     compile_mod.add_argument("--linker", help="Explicit path to wasm-ld, if clang cannot locate it")
     compile_mod.set_defaults(run=build)

@@ -18,6 +18,7 @@ struct BootReport {
 };
 enum class Installed { empty, loaded, invalid };
 struct SlotReader;
+struct Limits { uint32_t memoryBytes=512*1024, stackBytes=16*1024, gas=2000000, moduleBytes=512*1024; };
 class Module {
 public:
     Module() = default;
@@ -25,8 +26,9 @@ public:
     Module& operator=(const Module&) = delete;
     ~Module();
     // The caller owns the immutable WASM bytes until close().
-    bool open(const uint8_t* wasm, size_t size, Dispatch dispatch, void* context);
+    bool open(const uint8_t* wasm, size_t size, Dispatch dispatch, void* context, Limits limits = {});
     bool event(uint32_t kind);
+    uint64_t consumedGas() const;
     void close();
     const char* error() const { return error_.data(); }
 
@@ -37,6 +39,7 @@ private:
   M3Environment* env_{};
   M3Runtime* runtime_{};
   M3Function* event_{};
+  uint32_t gas_{};
   struct Binding {
       Dispatch dispatch{};
       void* context{};

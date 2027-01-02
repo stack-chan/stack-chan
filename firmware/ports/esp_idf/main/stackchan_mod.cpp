@@ -7,6 +7,7 @@
 #include "../target/stackchan_units.hpp"
 #include "../target/stackchan_usb_dock.hpp"
 #include "avatar3d.hpp"
+#include "face_snapshot.hpp"
 #include "band_update.hpp"
 #include "cores3_lcd.hpp"
 #include "stackchan/balloon_model.hpp"
@@ -567,9 +568,12 @@ void renderTask(void* data) {
         else if (frame.faceMotionEnabled && frame.design != expression::FaceDesign::jitome)
             motion.breathOffset = std::lround(6.f * std::sin(float(ms % 6000) * (6.2831853f / 6000.f)));
         expression::Palette avatarPalette{frame.primary,frame.secondary};
-        const bool customReady = frame.avatar && frame.avatar->prepare(frame.emotion, frame.leftEye*eyelid,
+        const bool retainedFace = menu.screen == expression::ScreenKind::face &&
+            (menu.faceSceneToken || menu.faceSceneRecovery);
+        const bool retainedReady = retainedFace && menu.hasFaceFrame();
+        const bool customReady = !retainedFace && frame.avatar && frame.avatar->prepare(frame.emotion, frame.leftEye*eyelid,
             frame.rightEye*eyelid, mouth, avatarPalette, motion, ms-frame.avatarStart);
-        const bool simpleFace = !customReady && frame.design == expression::FaceDesign::simple &&
+        const bool simpleFace = !retainedFace && !customReady && frame.design == expression::FaceDesign::simple &&
                                 menu.screen == expression::ScreenKind::face;
         bool turn = false;
         int avatarScene = menu.avatarScene;
@@ -585,15 +589,17 @@ void renderTask(void* data) {
 #endif
         const int reaction = avatar3d::reactionScene(frame.hand.key(), frame.prop.key());
         const int effect = frame.effectBounds ? -1 : avatar3d::effectScene(frame.effect.key());
-        const bool useAvatar =
-            simpleFace && avatar.prepare({avatarScene, avatarRevision, uint32_t(ms), frame.emotion,
-                                          frame.leftEye * eyelid, frame.rightEye * eyelid, mouth,
-                                          dockMouth >= 0 || playback.active || !frame.faceMotionEnabled,
-                                          motion, avatarPalette, turn, reaction, frame.trackedHands, effect,
-                                          uint32_t(frame.effect.startMs), frame.visual.get(),
-                                          frame.visual ? VisualTrack::now() : 0},
-                                         {faceTouch && down && !menu.opened ? std::max(1, contacts) : 0, x, y,
-                                          points[1].x, points[1].y});
+        const avatar3d::Input faceInput{
+            avatarScene, avatarRevision, uint32_t(ms), frame.emotion,
+            frame.leftEye * eyelid, frame.rightEye * eyelid, mouth,
+            dockMouth >= 0 || playback.active || !frame.faceMotionEnabled,
+            motion, avatarPalette, turn, reaction, frame.trackedHands, effect,
+            uint32_t(frame.effect.startMs), frame.visual.get(), frame.visual ? VisualTrack::now() : 0};
+        const avatar3d::Touch touchInput{
+            faceTouch && down && !menu.opened ? std::max(1, contacts) : 0, x, y, points[1].x, points[1].y};
+        if (retainedFace && menu.faceSceneToken)
+            drawer.publishFaceFrame(faceSnapshot(menu.faceSceneToken,faceInput,touchInput),menu.faceVisibilityEpoch);
+        const bool useAvatar = simpleFace && avatar.prepare(faceInput,touchInput);
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
         static int previousReaction = -1;
         if (reaction != previousReaction) {
@@ -649,19 +655,20 @@ void renderTask(void* data) {
                 menu.drawerEdge == expression::drawerOpenX)
                 faceBand.width = expression::drawerOpenX;
             expression::Palette palette{frame.primary,frame.secondary};
-            if (customReady) frame.avatar->draw(surface);
+            if (retainedReady) menu.faceSceneCanvas.draw(faceBand);
+            else if (customReady) frame.avatar->draw(surface);
             else if (useAvatar)
                 avatar.draw(faceBand);
-            else
+            else if (!retainedFace || menu.faceSceneRecovery)
                 expression::drawFaceDesign(faceBand, frame.design, frame.emotion, frame.leftEye * eyelid,
                                            frame.rightEye * eyelid, mouth, palette, motion);
-            if (!useAvatar || reaction < 0)
+            if ((!retainedReady && !useAvatar) || reaction < 0)
                 expression::drawHandAnimation(faceBand, frame.hand.key(), ms - frame.hand.startMs, palette);
-            if (!useAvatar)
+            if (!retainedReady && !useAvatar)
                 expression::drawHandPose(faceBand, frame.trackedHands, palette);
-            if (!useAvatar || reaction < 0)
+            if ((!retainedReady && !useAvatar) || reaction < 0)
                 expression::drawHandProp(faceBand, frame.prop.key(), ms - frame.prop.startMs, palette);
-            if (!useAvatar || effect < 0)
+            if ((!retainedReady && !useAvatar) || effect < 0)
                 expression::drawEmoticon(faceBand, frame.effect.key(), ms - frame.effect.startMs,
                                          frame.primary, frame.effectBounds);
             if (menu.screen == expression::ScreenKind::face)

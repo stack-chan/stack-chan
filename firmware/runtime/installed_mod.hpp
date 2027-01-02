@@ -1,5 +1,7 @@
 #pragma once
 #include "audio_channels.hpp"
+#include "child_module.hpp"
+#include "scene3d_runtime.hpp"
 #include "installed_scene.hpp"
 #include "host_startup.hpp"
 #include "stackchan/context.hpp"
@@ -83,6 +85,8 @@ class InstalledMod {
     uint32_t bootGeneration_{};
     bool ownsWakeDetector_{};
     stackchan::mod_loader::Module module_;
+    stackchan::child::Module child_;
+    stackchan::scene3d::RetainedRuntime retainedScene_;
     struct RegisteredAvatar {
         std::array<char, 40> name{};
         std::shared_ptr<stackchan::expression::Avatar> avatar;

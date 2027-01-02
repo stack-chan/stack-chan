@@ -141,8 +141,9 @@ Status showCount(StackchanContext& ctx, uint32_t count) {
 
 - **吹き出し**（[`balloon_abi.h`](../../../../abi/include/stackchan/balloon_abi.h)）：最大 `SC_BALLOON_MAX_TEXT`（1,024 バイト UTF-8）、明示行は最大 `SC_BALLOON_MAX_ROWS`（8 行）。`ShowBalloonOptions::tail` は `automatic` / `topLeft` / `topRight` / `bottomLeft` / `bottomRight` を指定でき、`automatic` では `top` 指定時に `bottomLeft`、未指定時に `topLeft` が選ばれます。
 - **ドロワー**（[`drawer_abi.h`](../../../../abi/include/stackchan/drawer_abi.h)）：最大 16 項目。`setDrawerButtons`、`addDrawerButton`、`addDrawerItem`（トグル `SC_DRAWER_TOGGLE`、選択肢 `SC_DRAWER_CHOICE`、色見本 `SC_DRAWER_SWATCH`、各最大 32 選択肢）に対応します。
-- **メイン画面とミニアプリ**（[`main_screen.hpp`](../../../../sdk/core/include/stackchan/main_screen.hpp)）：`ctx.ui.miniApps.registerApp` で最大 8 本のミニアプリを登録できます。描画手段はテキスト表示（`setView`）、コマンド上限 128・スプライト 16 スロットの `MiniAppCanvas`、最大 16 ノードのウィジェット画面（`openWidgets` / `setMain`）の 3 系統です。詳細は [ミニアプリ](./mini-apps_ja.md) を参照してください。
+- **メイン画面とミニアプリ**（[`main_screen.hpp`](../../../../sdk/core/include/stackchan/main_screen.hpp)）：`ctx.ui.miniApps.registerApp` で最大 8 本のミニアプリを登録できます。描画手段はテキスト表示（`setView`）、コマンド上限 128・スプライト 16 スロットの `MiniAppCanvas`、最大 16 ノードのウィジェット画面（`openWidgets` / `setMain`）と3D描画の MainScene3D です。詳細は [ミニアプリ](./mini-apps_ja.md) を参照してください。
 - **ローカライズ**：`ctx.i18n.useCatalog(...)` と呼び出し側バッファ `MessageBuffer<N>` を用いて `ctx.i18n.localize(...)` を呼びます。詳細は [ファームウェアのローカライズ](./localization_ja.md) を参照してください。
+- **3D 描画**：[MainScene3D と子Wasmの3D描画API](scene3d_ja.md)。2DのMainCanvasと同じ画面・タイマー・presentを使います。
 
 ### 音声と会話パイプライン
 

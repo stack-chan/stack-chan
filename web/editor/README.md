@@ -21,6 +21,48 @@ milliseconds, romanizes each one-kana-mora lyric, and calls
 M5StackChan CoreS3 and WASM simulator profiles, which both run the same bundled
 engine.
 
+## Compose blocks through WebMCP
+
+On the Blockly editor page, call `stackchan_blockly_describe_blocks` with `{}` to list the block types for the current device profile. Pass a type, for example `{"type":"stackchan_on_button"}`, to discover its editable fields, dropdown values and connection names.
+
+Copy the returned `revision` into `expectedRevision` on the write. If the project, toolbox or workspace changes before the request arrives, read the catalog again and check your intended edit. Repeating a successful request with its old revision cannot add a duplicate stack.
+
+Pass up to 100 new blocks to `stackchan_blockly_append_blocks` together. The catalog includes the fixed block entries for the current target. Variable and procedure flyouts are available through the ordinary Blockly UI. Give each block an ID for use within the request. A named input points to a value or statement block, and `next` points to the following statement. For example, this adds a button B handler that shows a custom message.
+
+```json
+{
+  "expectedRevision": "<revision returned by describe_blocks>",
+  "blocks": [
+    {"id":"button","type":"stackchan_on_button","fields":{"BUTTON":"b"},"inputs":{"DO":"show"}},
+    {"id":"show","type":"stackchan_show_balloon","inputs":{"TEXT":"message"}},
+    {"id":"message","type":"text","fields":{"TEXT":"Tea is ready!"}}
+  ]
+}
+```
+
+The editor validates the batch before adding it to the current workspace. Existing stacks stay in place. You can inspect the generated source and undo the addition in Blockly. From `web/`, run `node editor/block-edit-browser-check.mjs` with Chrome installed to verify discovery, editing and persistence in a temporary browser profile.
+
+### Edit blocks already on the canvas
+
+Call `stackchan_blockly_read_workspace` with `{}` to read the current revision, the IDs of the top-level stacks and a flat list of blocks. Follow a block's `inputs` map to its children and `next` to the following statement. Use the returned workspace IDs for edits, including after reloading a project. The short names used in an append request are local to that request.
+
+Send the revision and an ordered list of operations to `stackchan_blockly_edit_blocks`. For example, given a button handler whose `DO` input holds an emotion block followed by a balloon, this request changes the balloon text and moves it ahead of the emotion. Substitute the IDs from the read response.
+
+```json
+{
+  "expectedRevision": "<revision>",
+  "operations": [
+    {"op":"set_field","id":"<text-id>","field":"TEXT","value":"Time for a break"},
+    {"op":"disconnect","id":"<balloon-id>"},
+    {"op":"disconnect","id":"<emotion-id>"},
+    {"op":"connect","id":"<balloon-id>","parentId":"<button-id>","input":"DO"},
+    {"op":"connect","id":"<emotion-id>","parentId":"<balloon-id>"}
+  ]
+}
+```
+
+A disconnect detaches a block and its descendants from their parent. A connect with an input name attaches the block at that input. Omitting the input attaches it as the next statement. After a stale revision error, read the workspace again before choosing which IDs to edit. Undo reverses the batch in one step.
+
 ## Files
 
 | File                                       | Role                                                                 |

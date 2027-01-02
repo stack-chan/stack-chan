@@ -478,7 +478,7 @@ void DrawerModel::returnToFace() {
     timelines.invalidateScreen(state_.mainSession);
     state_.mainSession = 0;
     faceInput_ = {};
-    ++faceVisibilityEpoch_;
+    if (!++state_.faceVisibilityEpoch) ++state_.faceVisibilityEpoch;
     state_.retainedMain = false;
     state_.retainedMainToken=state_.retainedMainSession=0;
     state_.fullScreen = false;
@@ -1021,7 +1021,7 @@ int32_t DrawerModel::closeRetainedRole(const sc_scene3d_scope& scope) {
     }
     return SC_INVALID;
 }
-int32_t DrawerModel::setRetainedScene(const sc_scene3d_v2_frame& frame,const scene3d::RetainedMesh& mesh,const sc_scene3d_pose* pose,const uint8_t* layer,unsigned count) {
+int32_t DrawerModel::setRetainedScene(const sc_scene3d_v2_frame& frame,const scene3d::RetainedMesh& mesh,const sc_scene3d_pose* pose,const uint8_t* layer,unsigned count,uint32_t sampleEpoch) {
     if (pose && !scene3d::validPose(*pose,mesh.triangleCount,SC_SCENE3D_V2_MAX_TRIANGLES)) return SC_INVALID;
     if(!scene3d::validCamera(frame))return SC_INVALID;
     std::unique_lock writer(sceneWriter_,std::try_to_lock);
@@ -1037,7 +1037,8 @@ int32_t DrawerModel::setRetainedScene(const sc_scene3d_v2_frame& frame,const sce
         std::lock_guard guard(lock_);
         if(!owns())return SC_INVALID;
         if(face && state_.screen!=ScreenKind::face)return SC_BUSY;
-        visibilityEpoch=faceVisibilityEpoch_;
+        visibilityEpoch=state_.faceVisibilityEpoch;
+        if(face && sampleEpoch && sampleEpoch!=visibilityEpoch) return SC_BUSY;
         next=face?state_.faceSceneCanvas:state_.canvas;
     }
     const auto now=std::chrono::steady_clock::now();
@@ -1047,7 +1048,7 @@ int32_t DrawerModel::setRetainedScene(const sc_scene3d_v2_frame& frame,const sce
     if(result!=SC_OK)return result;
     std::lock_guard guard(lock_);
     if(!owns())return SC_INVALID;
-    if(face && (state_.screen!=ScreenKind::face || visibilityEpoch!=faceVisibilityEpoch_))
+    if(face && (state_.screen!=ScreenKind::face || visibilityEpoch!=state_.faceVisibilityEpoch))
         return SC_BUSY;
     if(face)state_.faceSceneCanvas=next;
     else {state_.canvas=next;state_.retainedMain=true;}
@@ -1093,15 +1094,16 @@ bool DrawerModel::removeFaceButton(uint32_t token) {
     state_.faceButtonPressed = false;
     return true;
 }
-void DrawerModel::publishFaceFrame(const sc_face_frame& input) {
+void DrawerModel::publishFaceFrame(const sc_face_frame& input,uint32_t visibility) {
     std::lock_guard guard(lock_);
-    if (input.token && input.token == state_.faceSceneToken && state_.screen == ScreenKind::face)
+    if (visibility == state_.faceVisibilityEpoch && input.token && input.token == state_.faceSceneToken && state_.screen == ScreenKind::face)
         faceInput_ = input;
 }
-int32_t DrawerModel::readFaceFrame(sc_face_frame& input) const {
+int32_t DrawerModel::readFaceFrame(sc_face_frame& input,uint32_t* visibility) const {
     std::lock_guard guard(lock_);
     if (!input.token || input.token != state_.faceSceneToken) return SC_INVALID;
     if (state_.screen != ScreenKind::face || faceInput_.token != input.token) return SC_BUSY;
+    if (visibility) *visibility=state_.faceVisibilityEpoch;
     input = faceInput_;
     return SC_OK;
 }

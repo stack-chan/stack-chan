@@ -6,7 +6,7 @@ namespace stackchan::scene3d {
 // Called only from the owning InstalledMod event thread. No renderer callback
 // is retained, and the GFX renderer receives no guest pointer or executable code.
 class RetainedRuntime {
-    struct Binding {sc_scene3d_scope scope{};RetainedStore store;};
+    struct Binding {sc_scene3d_scope scope{};RetainedStore store;uint32_t sampleEpoch{};bool awaitingSample{};};
     Binding foreground_,face_;
     Binding* binding(uint32_t role){return role==SC_SCENE3D_FOREGROUND?&foreground_:role==SC_SCENE3D_FACE?&face_:nullptr;}
     template<class T> static bool read(const uint8_t* data,uint32_t size,T& value) {
@@ -16,7 +16,7 @@ class RetainedRuntime {
     bool owns(expression::DrawerModel& drawer,Binding& b,uint32_t token) {
         return token && token==b.scope.token && drawer.ownsRetainedRole(b.scope.role,token);
     }
-    static void clear(Binding& b){b.store.clear();b.scope={};}
+    static void clear(Binding& b){b.store.clear();b.scope={};b.sampleEpoch=0;b.awaitingSample=false;}
 public:
     uint32_t foregroundToken(uint32_t session) const {
         return foreground_.scope.main_session == session ? foreground_.scope.token : 0;
@@ -39,7 +39,20 @@ public:
         case SC_FACE_FRAME_READ: {
             sc_face_frame input{};
             if (!read(data,size,input) || !owns(drawer,face_,input.token)) return SC_INVALID;
-            const auto status = drawer.readFaceFrame(input);
+            // Keep the public packet unchanged. The first read after a hidden
+            // interval cancels any staged work, even if a fresh sample exists.
+            uint32_t epoch{};
+            const auto status = drawer.readFaceFrame(input,&epoch);
+            if (status==SC_BUSY) face_.awaitingSample=true;
+            if (status==SC_OK) {
+                const bool changed=face_.sampleEpoch && face_.sampleEpoch!=epoch;
+                if (changed && !face_.awaitingSample) {
+                    face_.awaitingSample=true;
+                    return SC_BUSY;
+                }
+                face_.sampleEpoch=epoch;
+                face_.awaitingSample=false;
+            }
             if (status == SC_OK) std::memcpy(data,&input,sizeof(input));
             return status;
         }
@@ -108,16 +121,18 @@ public:
             const auto& ref = pose.frame.mesh;
             auto* b = binding(ref.role);
             if (!b || !owns(drawer,*b,ref.token)) return SC_INVALID;
+            if(b->awaitingSample) return SC_BUSY;
             const auto* mesh = b->store.snapshot(ref);
-            return mesh ? drawer.setRetainedScene(pose.frame,*mesh,&pose,data+sizeof(pose),extra/sizeof(sc_layer_command)) : SC_INVALID;
+            return mesh ? drawer.setRetainedScene(pose.frame,*mesh,&pose,data+sizeof(pose),extra/sizeof(sc_layer_command),b->sampleEpoch) : SC_INVALID;
         }
         case SC_MAIN_SCENE3D_V2:{
             sc_scene3d_v2_frame frame{};
             if(!read(data,size,frame))return SC_INVALID;
             auto* b=binding(frame.mesh.role);
             if(!b || !owns(drawer,*b,frame.mesh.token))return SC_INVALID;
+            if(b->awaitingSample) return SC_BUSY;
             const auto* mesh=b->store.snapshot(frame.mesh);
-            return mesh?drawer.setRetainedScene(frame,*mesh):SC_INVALID;
+            return mesh?drawer.setRetainedScene(frame,*mesh,nullptr,nullptr,0,b->sampleEpoch):SC_INVALID;
         }
         default:return SC_UNAVAILABLE;
         }

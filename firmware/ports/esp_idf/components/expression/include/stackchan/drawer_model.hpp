@@ -55,6 +55,8 @@ struct DrawerSnapshot {
     sc_mini_app_view view{};
     MiniCanvas canvas;
     MiniCanvas faceSceneCanvas;
+    uint32_t faceVisibilityEpoch{1};
+    bool hasFaceFrame() const { return faceSceneToken && faceSceneCanvas.visible(); }
     uint32_t faceSceneToken{},retainedMainToken{},retainedMainSession{};
     bool faceSceneRecovery{},retainedMain{};
     unsigned count = 0;
@@ -88,8 +90,6 @@ class DrawerModel {
     std::chrono::steady_clock::time_point nextScene_{};
     DrawerSnapshot state_;
     sc_face_frame faceInput_{};
-    // A face can be covered and uncovered while its lease remains valid.
-    uint32_t faceVisibilityEpoch_{};
     std::unique_ptr<WidgetTree> widgets_;
     std::unique_ptr<thumbnail::Image> thumbnail_;
     struct Password {
@@ -138,8 +138,8 @@ class DrawerModel {
     bool removeFaceButton(uint32_t token);
     bool ownsFaceButton(uint32_t token) const;
     void finishFaceRecovery();
-    void publishFaceFrame(const sc_face_frame&);
-    int32_t readFaceFrame(sc_face_frame&) const;
+    void publishFaceFrame(const sc_face_frame&, uint32_t visibility);
+    int32_t readFaceFrame(sc_face_frame&, uint32_t* visibility = nullptr) const;
     bool setScrollChildTop(const sc_widget_child_top& change);
     bool copyWidgets(uint32_t session, uint32_t revision, WidgetTree& out, uint16_t* changed = nullptr) const;
     bool setThumbnail(uint32_t session, uint16_t id, const thumbnail::Image&);
@@ -188,7 +188,7 @@ class DrawerModel {
     int32_t openRetainedRole(sc_scene3d_scope&);
     bool ownsRetainedRole(uint32_t role,uint32_t token) const;
     int32_t closeRetainedRole(const sc_scene3d_scope&);
-    int32_t setRetainedScene(const sc_scene3d_v2_frame&,const scene3d::RetainedMesh&,const sc_scene3d_pose* = nullptr, const uint8_t* = nullptr, unsigned = 0);
+    int32_t setRetainedScene(const sc_scene3d_v2_frame&,const scene3d::RetainedMesh&,const sc_scene3d_pose* = nullptr, const uint8_t* = nullptr, unsigned = 0, uint32_t sampleEpoch = 0);
     uint16_t exitMiniApp();
     uint16_t activeMiniApp() const;
     void reset();

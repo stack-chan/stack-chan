@@ -570,7 +570,7 @@ void renderTask(void* data) {
         expression::Palette avatarPalette{frame.primary,frame.secondary};
         const bool retainedFace = menu.screen == expression::ScreenKind::face &&
             (menu.faceSceneToken || menu.faceSceneRecovery);
-        const bool retainedReady = retainedFace && menu.faceSceneCanvas.visible();
+        const bool retainedReady = retainedFace && menu.hasFaceFrame();
         const bool customReady = !retainedFace && frame.avatar && frame.avatar->prepare(frame.emotion, frame.leftEye*eyelid,
             frame.rightEye*eyelid, mouth, avatarPalette, motion, ms-frame.avatarStart);
         const bool simpleFace = !retainedFace && !customReady && frame.design == expression::FaceDesign::simple &&
@@ -598,7 +598,7 @@ void renderTask(void* data) {
         const avatar3d::Touch touchInput{
             faceTouch && down && !menu.opened ? std::max(1, contacts) : 0, x, y, points[1].x, points[1].y};
         if (retainedFace && menu.faceSceneToken)
-            drawer.publishFaceFrame(faceSnapshot(menu.faceSceneToken,faceInput,touchInput));
+            drawer.publishFaceFrame(faceSnapshot(menu.faceSceneToken,faceInput,touchInput),menu.faceVisibilityEpoch);
         const bool useAvatar = simpleFace && avatar.prepare(faceInput,touchInput);
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
         static int previousReaction = -1;
@@ -662,13 +662,13 @@ void renderTask(void* data) {
             else if (!retainedFace || menu.faceSceneRecovery)
                 expression::drawFaceDesign(faceBand, frame.design, frame.emotion, frame.leftEye * eyelid,
                                            frame.rightEye * eyelid, mouth, palette, motion);
-            if ((!retainedFace && !useAvatar) || reaction < 0)
+            if ((!retainedReady && !useAvatar) || reaction < 0)
                 expression::drawHandAnimation(faceBand, frame.hand.key(), ms - frame.hand.startMs, palette);
-            if (!retainedFace && !useAvatar)
+            if (!retainedReady && !useAvatar)
                 expression::drawHandPose(faceBand, frame.trackedHands, palette);
-            if ((!retainedFace && !useAvatar) || reaction < 0)
+            if ((!retainedReady && !useAvatar) || reaction < 0)
                 expression::drawHandProp(faceBand, frame.prop.key(), ms - frame.prop.startMs, palette);
-            if ((!retainedFace && !useAvatar) || effect < 0)
+            if ((!retainedReady && !useAvatar) || effect < 0)
                 expression::drawEmoticon(faceBand, frame.effect.key(), ms - frame.effect.startMs,
                                          frame.primary, frame.effectBounds);
             if (menu.screen == expression::ScreenKind::face)

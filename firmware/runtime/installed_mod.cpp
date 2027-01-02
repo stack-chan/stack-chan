@@ -387,7 +387,8 @@ void InstalledMod::disposeMiniApp() {
     const auto handle = guestMiniApp_;
     guestMiniApp_ = 0;
     disposingApp_ = true;
-    child_.reset();
+    // The callback may already have opened a child on the replacement main.
+    child_.reconcile(ctx_.drawer ? ctx_.drawer->currentMain() : 0);
     if (handle && !module_.event(SC_MINI_APP_DISPOSE_BASE + handle))
         hostLog(platform_, LogLevel::error, "stackchan", "MiniApp dispose failed: %s", module_.error());
     disposingApp_ = false;

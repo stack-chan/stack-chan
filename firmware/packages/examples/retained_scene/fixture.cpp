@@ -325,6 +325,8 @@ void children() {
     assert(f.call(SC_SCENE3D_ROLE_OPEN,role)==SC_OK);
     assert(invoke(SC_CHILD_OPEN,packet("child0.wasm",SC_CHILD_SCENE3D))==SC_INVALID);
     assert(invoke(SC_CHILD_OPEN,good)==SC_OK);
+    child.reconcile(f.drawer.currentMain());
+    assert(child.active());
     auto first = f.drawer.snapshot();
     auto original = draw(first.canvas);
     assert(original[0]==0x1234 && original[44*320]==0x001f && original[142*320+160]==0xf800);
@@ -366,7 +368,7 @@ void retryInterruptedFrames(Fixture& f, avatar3d::Input input) {
         input.palette.secondary=0x001f;
         const auto before=f.frames;
         const auto old=draw(f.drawer.snapshot().faceSceneCanvas);
-        f.drawer.publishFaceFrame(faceSnapshot(token,input,{}));
+        f.drawer.publishFaceFrame(faceSnapshot(token,input,{}),f.drawer.snapshot().faceVisibilityEpoch);
         pending=action;
         f.lastPresent=SC_INVALID;
         f.event(SC_TIMER);
@@ -380,7 +382,7 @@ void retryInterruptedFrames(Fixture& f, avatar3d::Input input) {
         // A fresh input must reach the screen through the original module and token.
         input.now+=100;
         input.palette.secondary=before%2 ? 0x07e0 : 0xf800;
-        f.drawer.publishFaceFrame(faceSnapshot(token,input,{}));
+        f.drawer.publishFaceFrame(faceSnapshot(token,input,{}),f.drawer.snapshot().faceVisibilityEpoch);
         f.event(SC_TIMER);
         auto resumed=f.drawer.snapshot();
         assert(resumed.faceSceneToken==token && f.frames==before+1 && f.lastPresent==SC_OK);
@@ -433,7 +435,7 @@ void standardFace() {
             native.draw({expected.data(),320,240,320});
             for (auto* f : {&a,&b}) {
                 auto token=f->drawer.snapshot().faceSceneToken;
-                f->drawer.publishFaceFrame(faceSnapshot(token,input,{}));
+                f->drawer.publishFaceFrame(faceSnapshot(token,input,{}),f->drawer.snapshot().faceVisibilityEpoch);
                 auto previous=f->frames;
                 f->event(SC_TIMER);
                 assert(f->frames==previous+1);
@@ -459,7 +461,7 @@ void standardFace() {
         native.draw({expected.data(),320,240,320});
         for (auto* f : {&a,&b}) {
             auto token=f->drawer.snapshot().faceSceneToken;
-            f->drawer.publishFaceFrame(faceSnapshot(token,input,touch));
+            f->drawer.publishFaceFrame(faceSnapshot(token,input,touch),f->drawer.snapshot().faceVisibilityEpoch);
             unsigned previous=f->frames;
             f->event(SC_TIMER);
             assert(f->frames==previous+1);
@@ -603,7 +605,7 @@ void standardFace() {
         const auto beforePause=f->frames;
         auto prior=draw(f->drawer.snapshot().faceSceneCanvas);
         std::this_thread::sleep_for(std::chrono::milliseconds(45));
-        f->drawer.publishFaceFrame(faceSnapshot(f->drawer.snapshot().faceSceneToken,input,{}));
+        f->drawer.publishFaceFrame(faceSnapshot(f->drawer.snapshot().faceSceneToken,input,{}),f->drawer.snapshot().faceVisibilityEpoch);
         assert(f->mod.event(SC_TIMER) && f->delay==1);
         assert(f->frames==beforePause && draw(f->drawer.snapshot().faceSceneCanvas)==prior);
         sc_mini_app_view view{};
@@ -616,13 +618,30 @@ void standardFace() {
         paused.token=f->drawer.snapshot().faceSceneToken;
         assert(f->call(SC_FACE_FRAME_READ,paused)==SC_BUSY);
         auto token=f->drawer.snapshot().faceSceneToken;
-        f->drawer.publishFaceFrame(faceSnapshot(token,input,{}));
+        f->drawer.publishFaceFrame(faceSnapshot(token,input,{}),f->drawer.snapshot().faceVisibilityEpoch);
         f->event(SC_TIMER);
         assert(f->frames==beforePause+1);
+        // An entire cover/uncover cycle fits between two guest callbacks.
+        const auto epoch=f->drawer.snapshot().faceVisibilityEpoch;
+        const auto delayed=faceSnapshot(token,input,{});
+        assert(f->drawer.snapshot().hasFaceFrame());
+        assert(f->mod.event(SC_TIMER) && f->delay==1);
+        assert(f->drawer.setMain(view));
+        f->drawer.closeMain(view.handle);
+        f->drawer.publishFaceFrame(delayed,epoch);
+        assert(f->drawer.readFaceFrame(paused)==SC_BUSY);
+        const auto fresh=f->drawer.snapshot().faceVisibilityEpoch;
+        assert(fresh!=epoch);
+        f->drawer.publishFaceFrame(delayed,fresh);
+        f->event(SC_TIMER);
+        assert(f->frames==beforePause+1 && f->delay==40);
+        f->event(SC_TIMER);
+        assert(f->frames==beforePause+2);
         retryInterruptedFrames(*f,input);
         f->closing=true;
         f->event(SC_CLOSE);
-        assert(!f->drawer.snapshot().faceSceneToken);
+        const auto recovery=f->drawer.snapshot();
+        assert(!recovery.faceSceneToken && recovery.faceSceneRecovery && !recovery.hasFaceFrame());
         sc_face_frame stale{};
         stale.token=token;
         assert(f->drawer.readFaceFrame(stale)==SC_INVALID);

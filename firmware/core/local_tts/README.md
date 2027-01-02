@@ -101,8 +101,9 @@ watermark does not increase memory allocation or promise uninterrupted
 speech if production is persistently slower than playback.
 
 Explicit streaming uses the existing 2,048-byte UTF-8-safe native limit.
-Standard speech conservatively splits at up to 128 bytes on a sentence/phrase
-boundary when possible, without truncation. This bounds input latency while
+Standard speech rejects inputs over 4,096 bytes and conservatively splits
+accepted inputs at up to 128 bytes on a sentence/phrase boundary when possible,
+without truncation. This bounds input latency while
 segment lengths and SD load time are measured; it is not a PCM-buffer limit.
 Within one standard utterance, all segments share one verified model
 owner, engine, PCM ring and speaker lease. The next utterance loads again;
@@ -120,10 +121,11 @@ Runtime tests exercise the actual ring, prefill before completion, short
 terminal success, failure with queued samples, stall, cancellation and
 late worker release. These contracts bound memory, not vendor liveness.
 
-The stream has a 30-second active work budget (including setup and teardown),
-a 60-second output limit (1,440,000 PCM samples), a two-second ring-full
+Each synthesis segment has a 30-second active work budget, including setup
+for the first segment and teardown for the last. Each utterance has a
+60-second output limit (1,440,000 PCM samples), a two-second ring-full
 no-progress deadline, a 35-second consumer producer-progress deadline, and
-a derived 95-second wall limit per stream. Only actual consumer advancement
+a derived 95-second wall limit. Only actual consumer advancement
 confirms a preceding measured backpressure sleep as legitimate pacing; that
 time is deducted from active work. A terminal stall is not deducted. This
 permits normal real-time draining of more than 30 seconds without increasing

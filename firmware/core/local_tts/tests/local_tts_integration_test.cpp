@@ -179,8 +179,8 @@ static void checkStream(sc_local_tts_preset preset) {
     const auto total=readToEnd([&]()->ReadChunk {
         const auto r=sc_local_tts_stream_poll(stream,block,512);
         assert(r.kind!=SC_LOCAL_TTS_ERROR&&r.status==SC_LOCAL_TTS_OK);
-        if(r.kind==SC_LOCAL_TTS_END)return {ReadOutcome::end};
-        if(r.kind==SC_LOCAL_TTS_PENDING)return {ReadOutcome::pending};
+        if(r.kind==SC_LOCAL_TTS_END)return {ReadOutcome::end,r.samples};
+        if(r.kind==SC_LOCAL_TTS_PENDING)return {ReadOutcome::pending,r.samples};
         assert(r.kind==SC_LOCAL_TTS_SAMPLES);return {ReadOutcome::samples,r.samples};
     });
     assert(total>SC_LOCAL_TTS_RING_SAMPLES);sc_local_tts_stream_detach(stream);worker.join();
@@ -209,9 +209,9 @@ static void checkLocalSpeech() {
         const auto total=readToEnd([&]()->ReadChunk {
             auto result=speech.poll(pcm,SC_LOCAL_SPEECH_CHUNK);
             assert(result.isOk());const auto chunk=result.value();
-            if(chunk.kind==LocalSpeech::Poll::finished)return {ReadOutcome::end};
-            if(chunk.kind==LocalSpeech::Poll::pending)return {ReadOutcome::pending};
-            return {ReadOutcome::samples,chunk.count};
+            if(chunk.kind==LocalSpeech::Poll::finished)return {ReadOutcome::end,chunk.count};
+            if(chunk.kind==LocalSpeech::Poll::pending)return {ReadOutcome::pending,chunk.count};
+            assert(chunk.kind==LocalSpeech::Poll::samples);return {ReadOutcome::samples,chunk.count};
         });
         assert(total > 0);
         speech.close();

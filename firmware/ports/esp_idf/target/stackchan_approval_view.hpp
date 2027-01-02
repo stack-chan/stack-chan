@@ -22,7 +22,9 @@ class ApprovalView {
         n.bounds = bounds;
         n.color = color;
         std::strncpy(n.text, icon, sizeof(n.text) - 1);
-        return drawer_->createWidget(n) == SC_OK ? n.id : 0;
+        n.component = sc_component(kind);
+        sui_request request{SUI_VERSION, SUI_CREATE, 0, n};
+        return drawer_->applyUI(request) == SC_OK ? request.node.id : 0;
     }
     bool label(uint16_t kind, sc_widget_rect bounds, const std::string& text, uint16_t color = 0xffff,
                uint16_t parent = 0) {

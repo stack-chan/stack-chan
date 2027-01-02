@@ -268,6 +268,7 @@ const motionError = (cause: unknown): ModOperationError => {
 }
 
 type HostControllerUI = RobotUI & {
+  releaseDisplay?: () => void
   readonly isFaceForeground?: boolean
   subscribeScreenChange?: (listener: ScreenChangeListener) => () => void
   exitMiniApp?: () => void
@@ -1395,6 +1396,7 @@ export class StackchanRuntimeContext implements StackchanContext {
         () => this.#inputRuntime.close(),
         () => this.#audioRuntime.close(),
         () => this.#lightingRuntime.close(),
+        () => (this.#uiRuntime.ui as HostControllerUI).releaseDisplay?.(),
       ]) {
         try {
           await closeRuntime()

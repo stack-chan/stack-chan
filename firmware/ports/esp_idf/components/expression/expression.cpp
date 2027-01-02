@@ -93,15 +93,24 @@ void drawIcon(Surface s, Icon icon, int x, int y, int alpha, int left, int top, 
 }
 
 constexpr float eighthTurn = 0.7853981633974483f;
-void hand(Surface s, HandState pose, bool left, const uint16_t *colors) {
+} // namespace
+
+int handSprite(const HandState& pose, bool left) {
     if (!std::isfinite(pose.rotation) || unsigned(pose.shape) > unsigned(HandShape::sideOpen))
-        return;
+        return -1;
     float octants = std::fmod(pose.rotation / eighthTurn, 8.0f);
     int column = (int(std::floor(octants + 0.5f)) + 8) % 8;
     int row = int(pose.shape) + (left ? 5 : 0);
-    drawMask(s, hands[row * 8 + column], pose.position.x - 44, pose.position.y - 44, colors);
+    return row * 8 + column;
 }
 
+void drawHandSprite(Surface s, int sprite, int x, int y, Palette palette) {
+    if (unsigned(sprite) >= std::size(hands)) return;
+    uint16_t colors[]{palette.primary, palette.secondary};
+    drawMask(s, hands[sprite], x, y, colors);
+}
+
+namespace {
 struct GestureFrame {
     HandShape shape;
     int x, y;
@@ -117,7 +126,7 @@ constexpr GestureFrame think[] = {{HandShape::point, 114, 168, 1, 720, 620},
                                   {HandShape::point, 120, 172, 1, 820, 620}};
 
 template <size_t N>
-void gesture(Surface s, const GestureFrame (&frames)[N], uint32_t elapsed, bool left, Palette palette) {
+HandPairState gesture(const GestureFrame (&frames)[N], uint32_t elapsed, bool left) {
     unsigned period = 0;
     for (const auto &frame : frames)
         period += frame.hold + frame.transition;
@@ -141,9 +150,9 @@ void gesture(Surface s, const GestureFrame (&frames)[N], uint32_t elapsed, bool 
         if (left)
             poses.left = HandState{shape, {x, y}, rotation};
         poses.right = HandState{shape, {static_cast<int16_t>(320 - x), y}, -rotation};
-        drawHandPose(s, poses, palette);
-        return;
+        return poses;
     }
+    return {};
 }
 } // namespace
 
@@ -194,17 +203,24 @@ void drawFaceEye(Surface s, int cx, int cy, int radius, bool left, Emotion emoti
         }
     }
 }
-void drawRectMouth(Surface s, int cx, int cy, float mouthOpen, int minWidth, int maxWidth,
-                   int minHeight, int maxHeight, uint16_t color) {
+EffectRect mouthBounds(int cx, int cy, float mouthOpen, int minWidth, int maxWidth,
+                   int minHeight, int maxHeight) {
     float open = bounded(mouthOpen, 0, 1);
     float w = maxWidth + (minWidth - maxWidth) * open;
     float h = minHeight + (maxHeight - minHeight) * open;
     int left = cx - maxWidth / 2 + std::lround((maxWidth - w) / 2);
     int top = cy - maxHeight / 2 + std::lround((maxHeight - h) / 2);
-    int x0 = std::max(left, s.originX), x1 = std::min(left + int(std::lround(w)), s.originX + s.width);
+    return {int16_t(left), int16_t(top), int16_t(std::lround(w)), int16_t(std::lround(h))};
+}
+
+void drawRectMouth(Surface s, int cx, int cy, float mouthOpen, int minWidth, int maxWidth,
+                   int minHeight, int maxHeight, uint16_t color) {
+    const auto box = mouthBounds(cx, cy, mouthOpen, minWidth, maxWidth, minHeight, maxHeight);
+    const int top = box.top;
+    int x0 = std::max(int(box.left), s.originX), x1 = std::min(box.left + box.width, s.originX + s.width);
     if (x0 >= x1)
         return;
-    int y1 = std::min(top + int(std::lround(h)), s.originY + s.height);
+    int y1 = std::min(top + box.height, s.originY + s.height);
     for (int y = std::max(top, s.originY); y < y1; ++y) {
         auto *row = s.pixels + (y - s.originY) * s.stride;
         std::fill(row + x0 - s.originX, row + x1 - s.originX, color);
@@ -248,23 +264,24 @@ bool drawDrawerIcon(Surface s, std::string_view name, Point topLeft, bool enable
 }
 
 void drawHandPose(Surface s, const HandPairState &pair, Palette palette) {
-    uint16_t colors[]{palette.primary, palette.secondary};
-    if (pair.left)
-        hand(s, *pair.left, true, colors);
-    if (pair.right)
-        hand(s, *pair.right, false, colors);
+    auto draw = [&](const HandState& pose, bool left) {
+        drawHandSprite(s, handSprite(pose, left), pose.position.x - 44, pose.position.y - 44, palette);
+    };
+    if (pair.left) draw(*pair.left, true);
+    if (pair.right) draw(*pair.right, false);
+}
+
+HandPairState sampleHands(std::string_view name, uint32_t ms) {
+    if (name == "rock-paper-scissors") return gesture(rps, ms, true);
+    if (name == "clap") return gesture(clap, ms, true);
+    if (name == "thinking") return gesture(think, ms, false);
+    return {};
 }
 
 bool drawHandAnimation(Surface s, std::string_view name, uint32_t ms, Palette palette) {
-    if (name == "rock-paper-scissors")
-        gesture(s, rps, ms, true, palette);
-    else if (name == "clap")
-        gesture(s, clap, ms, true, palette);
-    else if (name == "thinking")
-        gesture(s, think, ms, false, palette);
-    else
-        return name == "none";
-    return true;
+    const auto poses = sampleHands(name, ms);
+    drawHandPose(s, poses, palette);
+    return poses.left || poses.right || name == "none";
 }
 
 bool drawHandProp(Surface s, std::string_view name, uint32_t ms, Palette palette,

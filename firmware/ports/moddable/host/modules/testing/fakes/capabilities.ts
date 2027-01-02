@@ -101,6 +101,7 @@ export type MainScreenOptions = {
   onClose?: () => void
 }
 export type RobotUI = {
+  createBalloon?(text: string, options: ShowBalloonOptions): UIEffect
   readonly miniApps: { register: (...args: unknown[]) => () => void }
   update: (interval: number, faceState: FaceState) => void
   addEffect(effect: UIEffect, key?: string | symbol): void

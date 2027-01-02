@@ -1653,34 +1653,17 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
         sc_timeline_binding b;
         return ctx_.drawer && read(data, size, b) && ctx_.drawer->bindAnimation(b) ? SC_OK : SC_INVALID;
     }
-    case SC_WIDGET_SLIDER_VALUE: {
-        sc_widget n;
-        return ctx_.drawer && read(data, size, n) && ctx_.drawer->setWidgetSlider(n) ? SC_OK : SC_INVALID;
-    }
-    case SC_WIDGET_BUTTON_COLOR: {
-        sc_widget_button_color change;
-        return ctx_.drawer && read(data, size, change) && ctx_.drawer->setButtonColor(change) ? SC_OK
-                                                                                              : SC_INVALID;
-    }
-    case SC_WIDGET_SCROLL_CHILD_TOP: {
-        sc_widget_child_top change;
-        return ctx_.drawer && read(data, size, change) && ctx_.drawer->setScrollChildTop(change) ? SC_OK
-                                                                                                 : SC_INVALID;
-    }
-    case SC_WIDGET_CREATE:
-    case SC_WIDGET_LABEL: {
-        sc_widget item;
-        if (!ctx_.drawer || !read(data, size, item))
+    case SC_UI_REQUEST: {
+        sui_request request;
+        if (!ctx_.drawer || !read(data, size, request))
             return SC_INVALID;
-        if (op == SC_WIDGET_LABEL)
-            return ctx_.drawer->setWidgetLabel(item) ? SC_OK : SC_INVALID;
-        auto status = ctx_.drawer->createWidget(item);
+        const auto status = ctx_.drawer->applyUI(request);
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
-        if (status == SC_OK && item.kind == SC_WIDGET_SLIDER)
-            hostLog(platform_, LogLevel::info, "ui-slider", "mounted value=%u", unsigned(item.color));
+        if (status == SC_OK && request.operation == SUI_CREATE && request.node.kind == SC_WIDGET_SLIDER)
+            hostLog(platform_, LogLevel::info, "ui-slider", "mounted value=%u", unsigned(request.node.color));
 #endif
-        if (status == SC_OK)
-            std::memcpy(data, &item, sizeof(item));
+        if (status == SC_OK && request.operation == SUI_CREATE)
+            std::memcpy(data, &request, sizeof(request));
         return status;
     }
     case SC_WIDGET_SCHEDULE: {

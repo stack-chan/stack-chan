@@ -2,7 +2,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
-#include <shapoco/gfx3d/gfx3d.hpp>
+#include "../../../../../../libraries/shapoui/viewport3d.hpp"
 
 namespace face {
 using namespace shapoco::gfx3d;
@@ -141,6 +141,7 @@ struct Canvas {
     BookMask bookMask{};
     vec2f eyeAnchor[2]{};
     Rect previous{0, 0, 480, 480};
+    Rect projected{};
     Rect draw(Pose p, bool partial = false, Rect extra = {480, 480, 0, 0}) {
         constexpr float distance = 540;
         // Rotate around the centre of a virtual cube behind the face.
@@ -153,7 +154,7 @@ struct Canvas {
                      mat4f::scaling(p.zoom, p.zoom, p.zoom);
         auto m = mat4f::perspective(fov, float(w) / h, 1, 1100) * model;
         Rect area{0, 0, w, h};
-        if (partial) {
+        {
             // All three contours lie in this local rectangle. Their projection
             // and the previous frame cover both the new ink and the old ink.
             Rect bounds{w, h, 0, 0};
@@ -167,16 +168,15 @@ struct Canvas {
                         {std::max(0, u - 3), std::max(0, v - 3), std::min(w, u + 4), std::min(h, v + 4)});
                 }
             bounds = bounds.united(extra);
-            area = previous.united(bounds);
-            previous = bounds;
-        } else
-            previous = area;
+            projected = bounds;
+        }
+        if (partial) area = previous.united(projected);
+        previous = partial ? projected : area;
         if (!renderer)
             for (int j = area.y; j < area.b; j++)
                 std::fill(pixels + j * w + area.x, pixels + j * w + area.r, 0);
         if (renderer) {
             renderer->beginScene();
-            renderer->setClearColor({0, 0, 0, 1});
             renderer->disableParallelLight();
             renderer->enableEnvironmentLight({1, 1, 1, 1});
             renderer->setPerspectiveProjection(fov, float(w) / h, 1, 1100);
@@ -209,10 +209,14 @@ struct Canvas {
         polygon(m, corners, 4, 0);
         if (renderer) {
             renderer->endScene();
-            renderer->beginRender();
-            auto surface = shapoco::gfx2d::makeSurface(shapoco::gfx2d::PixelFormat::RGB565, w, h, pixels);
-            renderer->render(area.x, area.y, area.r - area.x, area.b - area.y, surface, area.x, area.y);
-            renderer->endRender();
+            // Keep the full projection when only the union of old and new ink needs updating.
+            const shapoui::Band frame{pixels, w, h, w, 0, 0};
+            const auto band = frame.clip({area.x, area.y, area.r - area.x, area.b - area.y});
+            shapoui::Viewport3D viewport{*renderer};
+            viewport.prepare(shapoui::Viewport3D::Background::black);
+            if (band.pixels)
+                viewport.paint(band, {0, 0, w, h});
+            viewport.finish();
         }
         return area;
     }

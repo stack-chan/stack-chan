@@ -156,7 +156,7 @@ export class StackchanRuntimeUI {
       }
     }
     this.#removeBalloon()
-    this.#balloon = new SpeechBalloon({ ...option, text })
+    this.#balloon = this.#ui.createBalloon?.(text, option) ?? new SpeechBalloon({ ...option, text })
     this.#balloonOptions = { ...option }
     this.#ui.addEffect(this.#balloon)
   }

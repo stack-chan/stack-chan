@@ -1,0 +1,3 @@
+{
+  "include": ["./manifest.json", "../modules/ui/shapoui/manifest.json"]
+}

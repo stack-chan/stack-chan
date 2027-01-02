@@ -76,6 +76,7 @@ export type MainScreenOptions = {
 }
 
 export type RobotUI = {
+  createBalloon?(text: string, options: ShowBalloonOptions): UIEffect
   readonly miniApps: MiniAppRegistryCapability
   update: (interval: number, faceState: FaceState) => void
   addEffect(effect: UIEffect, key?: string | symbol): void
@@ -360,6 +361,7 @@ export type ShowBalloonOptions = {
 
 export type RuntimeUICapability = Omit<
   RobotUI,
+  | 'createBalloon'
   | 'update'
   | 'setDrawerButtons'
   | 'addDrawerButton'

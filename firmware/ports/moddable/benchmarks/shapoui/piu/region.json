@@ -1,0 +1,48 @@
+{
+  "include": [
+    "../../../host/modules/ui/manifest.json"
+  ],
+  "modules": {
+    "main": "./region",
+    "ui-meter": "../meter",
+    "ui-trial": "../trial"
+  },
+  "resources": {
+    "*-mask": [
+      {
+        "source": "../../../host/modules/ui/assets/fonts/k8x12",
+        "size": 12,
+        "characterFiles": "../../../host/modules/ui/assets/fonts/k8x12-chars.txt",
+        "monochrome": true
+      }
+    ],
+    "*-alpha": [
+      {
+        "source": "../../../host/modules/ui/assets/fonts/k8x12",
+        "size": 24,
+        "characters": "Stack-chan[\u30fb\uff3f\u30fb]0123456789:ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+        "monochrome": true
+      }
+    ]
+  },
+  "creation": {
+    "static": 262144,
+    "chunk": {
+      "initial": 8192,
+      "incremental": 2048
+    },
+    "heap": {
+      "initial": 2048,
+      "incremental": 512
+    },
+    "stack": 1024,
+    "keys": {
+      "available": 1024
+    }
+  },
+  "defines": {
+    "xs": {
+      "abortHook": 1
+    }
+  }
+}

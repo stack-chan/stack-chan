@@ -39,8 +39,136 @@ static void splitDrawerTransfer() {
     assert(update.changed(band, 0, false).w == 2);
 }
 
+// A moving viewport must erase the old pose even when only the ink bounds are rendered.
+// A non-default palette forces a full redraw of the same geometry.
+static void compareRotatingInk() {
+    avatar3d::Renderer partial, full;
+    avatar3d::Input input{ui::None, 1, 0, Emotion::neutral, 1, 1, 0, false, {}, {}};
+    input.turn = true;
+    std::vector<uint16_t> actual(320 * 240), expected(actual.size());
+    for (input.now = 0; input.now <= 3600; input.now += 40) {
+        input.palette = {};
+        assert(partial.prepare(input, {}));
+        input.palette = {0xfffe, 0};
+        assert(full.prepare(input, {}));
+        partial.draw({actual.data(), 320, 240, 320});
+        full.draw({expected.data(), 320, 240, 320});
+        for (auto& pixel : expected)
+            if (pixel == 0xfffe)
+                pixel = 0xffff;
+        assert(actual == expected);
+    }
+}
+
+// At the same position the front hand covers the rear hand, including after moving
+// both from the middle of the stage to a clipped edge of the full face.
+static void compareHandLayers() {
+    avatar3d::Renderer renderer;
+    avatar3d::Input input{ui::None, 1, 0, Emotion::neutral, 1, 1, 0, false, {}, {}};
+    auto draw = [&] {
+        std::vector<uint16_t> frame(320 * 240);
+        assert(renderer.prepare(input, {}));
+        renderer.draw({frame.data(), 320, 240, 320});
+        return frame;
+    };
+    const auto face = draw();
+    for (const int16_t x : {194, 40, 340}) {
+        const HandState left{HandShape::fist, {x, 230}, .2f};
+        const HandState right{HandShape::open, {x, 230}, -.4f};
+        input.tracked = {};
+        input.tracked.left = left;
+        const auto rear = draw();
+        input.tracked = {};
+        input.tracked.right = right;
+        const auto front = draw();
+        input.tracked.left = left;
+        const auto both = draw();
+        bool overlap = false;
+        for (size_t i = 0; i < both.size(); ++i) {
+            if (front[i] != face[i] && rear[i] != face[i] && front[i] != rear[i])
+                overlap = true;
+            assert(both[i] == (front[i] == face[i] ? rear[i] : front[i]));
+        }
+        assert(overlap);
+    }
+    input.tracked = {};
+    assert(draw() == face);
+}
+
+static void viewportDamage() {
+    avatar3d::Renderer renderer;
+    avatar3d::Input in{ui::None, 1, 0, Emotion::neutral, 1, 1, .1f, true, {}, {}};
+    std::vector<uint16_t> lcd(320*240, 0xabcd), full(lcd.size());
+    auto frame = [&](avatar3d::Touch touch = {}) {
+        assert(renderer.prepare(in, touch));
+        const auto r = renderer.damage();
+        if (!r.empty()) {
+            assert(r.x >= 0 && r.y >= 0 && r.x + r.w <= 320 && r.y + r.h <= 240);
+            for (int y = r.y; y < r.y+r.h; y += 13)
+                renderer.draw({lcd.data()+y*320+r.x, r.w, std::min(13,r.y+r.h-y),320,r.x,y});
+        }
+        renderer.draw({full.data(),320,240,320,0,0});
+        assert(lcd == full);
+        return r.empty() ? 0 : r.w*r.h;
+    };
+    assert(frame() == 320*240);
+    in.now += 40;
+    assert(frame() == 0);
+    in.turn = true;
+    in.now = 480;
+    assert(frame() > 0);
+    assert(frame() == 0);
+    in.mouth = .8f;
+    const int area = frame();
+    assert(area > 0 && area < 320*240);
+    for (int i = 0; i < 91; ++i) {
+        in.now += 40;
+        in.motion.breathOffset = i%13-6;
+        in.emotion = Emotion(i%8);
+        frame();
+    }
+    in.palette = {0xabc1,0x50};
+    assert(frame() == 320*240);
+    assert(frame() == 0);
+    in.tracked.left = HandState{HandShape::point, {8,210}, .4f};
+    frame();
+    in.tracked.left->position = {312,24};
+    frame();
+    in.tracked = {};
+    frame();
+    in.effect = avatar3d::effectScene("heart");
+    in.effectStart = in.now;
+    for (int i = 0; i < 20; ++i) {
+        in.now += 40;
+        assert(frame() > 0);
+    }
+    in.effect = -1;
+    frame();
+    in.palette = {};
+    assert(frame() == 320*240);
+    for (int scene : {ui::Clap,ui::Book,ui::Guitar,ui::None}) {
+        ++in.revision;
+        in.scene = scene;
+        for (int i = 0; i < 26; ++i) {
+            in.now += 80;
+            frame();
+        }
+    }
+    in.turn = false;
+    frame({1,120,110});
+    frame({1,190,180});
+    frame();
+    in.scene = -1;
+    assert(!renderer.prepare(in, {}));
+    in.scene = ui::None;
+    assert(frame() == 320*240);
+}
+
 int main(int argc, char** argv) {
+    viewportDamage();
     splitDrawerTransfer();
+    compareRotatingInk();
+    compareHandLayers();
     avatar3d::Renderer renderer;
     DrawerModel drawer;
     drawer.enableAvatar3d();

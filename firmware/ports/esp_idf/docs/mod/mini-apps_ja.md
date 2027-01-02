@@ -116,7 +116,7 @@ Moddable JS 版の「`miniapp` モジュール単体の外部 `.xsa` archive」�
 C++ MOD はすべて `wasm3` インタプリタ上で動作し、以下の隔離を受けます（[`mod_loader.cpp`](../../components/mod_loader/mod_loader.cpp)）。
 
 - Wasm メモリ上限 512 KiB、テーブル要素 256、イベント 1 回あたり 2,000,000 ガスの制限
-- `stackchan::call` ABI の境界チェックと、コマンド配列（`MiniAppCanvas`）・定型ノード（`WidgetTree`）の検証のみを通じた描画（ホスト内部オブジェクトや生ポインタへは到達不可）
+- `stackchan::call` ABI の境界チェックと、コマンド配列（`MiniAppCanvas`）・定型ノード（`WidgetComponents`）の検証のみを通じた描画（ホスト内部オブジェクトや生ポインタへは到達不可）
 
 一方で、同一の `.scmod` はネットワーク・音声・サーボ・設定を含む MOD API 全体を呼び出せるため、**未信頼の `.scmod` を安全に隔離する権限境界ではありません**。信頼できるコードのみをインストールしてください。
 

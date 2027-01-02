@@ -8,6 +8,8 @@
 #include "../target/stackchan_usb_dock.hpp"
 #include "avatar3d.hpp"
 #include "band_update.hpp"
+#include "main_view.hpp"
+#include "face_damage.hpp"
 #include "cores3_lcd.hpp"
 #include "stackchan/balloon_model.hpp"
 #include "stackchan/board_bus.hpp"
@@ -195,6 +197,8 @@ void renderTask(void* data) {
 #endif
     std::array<stackchan::BandUpdate, (height + rows - 1) / rows> updates{};
     static expression::DrawerSnapshot menu;
+    static views::MainView mainView;
+    static views::FaceDamage damage;
     widgets::Display widgetDisplay;
     widgets::FaceButtonDisplay faceButtonDisplay;
     usb::TaskBadge taskBadge;
@@ -510,12 +514,13 @@ void renderTask(void* data) {
 #endif
         };
         if (update == DrawerUpdate::panelFirst) {
+            mainView.layoutPanel(menu);
             constexpr int left = expression::drawerOpenX, panelWidth = width - left;
             constexpr int panelRows = width * rows / panelWidth;
             for (int top = 0; top < height; top += panelRows) {
                 expression::Surface band{pixels.data(), panelWidth, std::min(panelRows, height - top),
                                          panelWidth,    left,       top};
-                expression::drawDrawerOverlay(band, menu);
+                mainView.paintPanel(band, menu);
                 writeBand(band);
             }
             finishTransfer();
@@ -602,6 +607,9 @@ void renderTask(void* data) {
         }
         const auto drawEnd = esp_timer_get_time();
 #endif
+        const views::Avatar avatarView{customReady, useAvatar, reaction, effect, eyelid, mouth,
+                                       avatarPalette, motion, int64_t(ms)};
+        mainView.layout(menu, balloonFrame, captionFrame.get(), customReady);
         bool widgetFrame = false;
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
         const bool captureApproval = !approvalProofSession &&
@@ -614,7 +622,7 @@ void renderTask(void* data) {
             force = captureApproval || refreshEdge || proofRequested || (lastPixel < 0 && watchY >= (menu.fullScreen ? 0 : 44));
 #endif
             auto flushWidgets = [&](expression::Surface band) {
-                expression::drawDrawerOverlay(band, menu);
+                mainView.paintPanel(band, menu);
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
                 captureEdge(band);
                 if (captureApproval && band.originX == 0 && band.width == width &&
@@ -638,42 +646,51 @@ void renderTask(void* data) {
             widgetDisplay.reset();
         if (widgetFrame)
             updates.fill({});
-        const int endY = widgetFrame ? widgetDisplay.originY() : height;
+        const bool overlaysTracked = (!useAvatar || frame.hand.key().empty() || reaction >= 0) &&
+            (frame.prop.key().empty() || (useAvatar && reaction >= 0)) &&
+            (frame.effect.key().empty() || (useAvatar && effect >= 0));
+        bool partial = simpleFace && overlaysTracked && !widgetFrame && !menu.opened &&
+            menu.drawerEdge == expression::drawerHiddenX && !menu.faceButton.token &&
+            !balloonFrame.lineCount && !captionFrame &&
+            taskBadge.frame(ms) < 0 && statusBadge.frame(ms) < 0;
+#if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
+        partial = partial && !proofRequested && !panelRequested && edgeMode == 2 && watchY < 0;
+#endif
+        if (partial && useAvatar)
+            damage.viewport(menu, avatarPalette, avatar.damage());
+        else
+            damage.update(menu, {frame.leftEye * eyelid, frame.rightEye * eyelid, mouth, motion,
+                             frame.emotion, avatarPalette}, partial, frame.hand.key(),
+                      uint32_t(ms - frame.hand.startMs), frame.trackedHands);
+        if (partial) {
+            // The fallback's ink bounds no longer describe the display after a clipped transfer.
+            updates.fill({});
+            damage.paint(pixels.data(), pixels.size(), [&](expression::Surface s) {
+                auto empty = [](expression::Surface) {};
+                mainView.paint(s, menu, update, balloonFrame, nullptr, avatarPalette,
+                               [&](expression::Surface dst) {
+                                   if (useAvatar) avatar.draw(dst);
+                                   else damage.draw(dst);
+                               },
+                               empty, empty);
+            }, writeBand);
+        }
+        const int endY = partial ? 0 : widgetFrame ? widgetDisplay.originY() : height;
         for (int y = 0; y < endY; y += rows) {
             const int stripHeight = std::min(rows, endY - y);
             if (!useAvatar || customReady)
                 pixels.fill(frame.secondary);
             expression::Surface surface{pixels.data(), width, stripHeight, width, 0, y};
-            auto faceBand = surface;
-            if (!customReady && menu.screen == expression::ScreenKind::face && menu.opened &&
-                menu.drawerEdge == expression::drawerOpenX)
-                faceBand.width = expression::drawerOpenX;
-            expression::Palette palette{frame.primary,frame.secondary};
-            if (customReady) frame.avatar->draw(surface);
-            else if (useAvatar)
-                avatar.draw(faceBand);
-            else
-                expression::drawFaceDesign(faceBand, frame.design, frame.emotion, frame.leftEye * eyelid,
-                                           frame.rightEye * eyelid, mouth, palette, motion);
-            if (!useAvatar || reaction < 0)
-                expression::drawHandAnimation(faceBand, frame.hand.key(), ms - frame.hand.startMs, palette);
-            if (!useAvatar)
-                expression::drawHandPose(faceBand, frame.trackedHands, palette);
-            if (!useAvatar || reaction < 0)
-                expression::drawHandProp(faceBand, frame.prop.key(), ms - frame.prop.startMs, palette);
-            if (!useAvatar || effect < 0)
-                expression::drawEmoticon(faceBand, frame.effect.key(), ms - frame.effect.startMs,
-                                         frame.primary, frame.effectBounds);
-            if (menu.screen == expression::ScreenKind::face)
-                expression::drawBalloon(faceBand, balloonFrame, palette);
-            if (menu.screen == expression::ScreenKind::face && captionFrame)
-                expression::drawBalloon(faceBand, *captionFrame, palette);
-            faceButtonDisplay.compose(surface, menu.faceButton);
-            taskBadge.draw(surface, ms);
-            statusBadge.draw(surface, ms);
-            expression::drawDrawerBase(surface, menu);
-            if (update == DrawerUpdate::full)
-                expression::drawDrawerOverlay(surface, menu);
+            const expression::Palette palette{frame.primary, frame.secondary};
+            auto drawAvatar = [&](expression::Surface faceBand) {
+                avatarView.draw(faceBand, frame, avatar);
+            };
+            mainView.paint(surface, menu, update, balloonFrame, captionFrame.get(), palette, drawAvatar,
+                             [&](expression::Surface s) { faceButtonDisplay.compose(s, menu.faceButton); },
+                             [&](expression::Surface s) {
+                                 taskBadge.draw(s, ms);
+                                 statusBadge.draw(s, ms);
+                             });
 #if CONFIG_STACKCHAN_TEST_TOUCH_CONSOLE
             if (badgeFrame >= 0)
                 for (int row = std::max(y, 8); row < std::min(y + stripHeight, 36); ++row)

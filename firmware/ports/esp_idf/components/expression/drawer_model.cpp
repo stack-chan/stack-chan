@@ -199,79 +199,20 @@ void drawChatMeter(Surface surface, const DrawerSnapshot& state) {
     rect(surface, 28, 14, 4, 16, 0x2965);
     rect(surface, 28, 30 - state.chatMeter, 4, state.chatMeter, 0x4d6a);
 }
-void drawFaceBar(Surface s, const DrawerSnapshot& state) {
-    if (s.originY >= 44 || s.originY + s.height <= 0) return;
-    rect(s, 0, 0, 320, 44, 0x2125);
-    if (state.pressedBarButton != FaceBarButton::none) {
-        const int left = state.pressedBarButton == FaceBarButton::menu ? 276 : 232;
-        const int x = std::max(left, s.originX), end = std::min(left + 44, s.originX + s.width);
-        if (end > x) {
-            for (int y = std::max(0, s.originY); y < std::min(44, s.originY + s.height); ++y) {
-                auto* row = s.pixels + (y - s.originY) * s.stride + x - s.originX;
-                graphics::paintRoundRectSpan(row, x - left, y, 44, 44, end - x, 0x31a7);
-            }
-        }
-    }
-    if (state.batteryPercent >= 0) {
-        rect(s,8,10,40,4,0xffff);
-        rect(s,8,30,40,4,0xffff);
-        rect(s,8,14,4,16,0xffff);
-        rect(s,44,14,4,16,0xffff);
-        rect(s,48,18,6,8,0xffff);
-        for (int i=0; i<(state.batteryPercent+24)/25; ++i)
-            rect(s,14+i*8,16,6,12,0xffff);
-    }
-    char clock[6] = "--:--";
-    if (state.hour >= 0 && state.minute >= 0) {
-        clock[0] = char('0'+state.hour/10); clock[1] = char('0'+state.hour%10);
-        clock[3] = char('0'+state.minute/10); clock[4] = char('0'+state.minute%10);
-    }
-    int width = 0;
-    for (const char c : std::string_view(clock)) {
-        width += font::drawerGlyph(c).width();
-    }
-    int x = right / 2 - width;
-    for (const char c : std::string_view(clock)) {
-        const auto glyph = font::drawerGlyph(c);
-        for (unsigned y = 0; y < glyph.height; ++y)
-            for (unsigned col = 0; col < glyph.width(); ++col)
-                if (glyph.ink(col, y))
-                    rect(s, x + int(col * 2), 10 + int(y * 2), 2, 2, 0xffff);
-        x += int(glyph.width() * 2);
-    }
-    drawChatIndicator(s, state);
-    if (state.appCount)
-        drawDrawerIcon(s, "apps", {238, 6});
-    drawDrawerIcon(s, "menu", {282, 6});
-}
-
-void drawScreen(Surface s, const DrawerSnapshot& state) {
-    if (state.screen == ScreenKind::main) {
-        if (state.canvas.visible()) state.canvas.draw(s);
-        else { rect(s,0,44,right,height-44,0x1082); contentText(s,state.view.text); }
-        if (state.appBarVisible)
-            drawFaceBar(s, state);
+void drawContent(Surface s, const DrawerSnapshot& state) {
+    if (state.screen == ScreenKind::face)
         return;
-    }
-    if (state.screen == ScreenKind::face) {
-        drawChatMeter(s, state);
-        if (state.appBarVisible)
-            drawFaceBar(s, state);
-        return;
-    }
     constexpr uint16_t background = 0x1082, surface = 0x2125, pressed = 0x31a7, border = 0x4a8b;
-    if (state.screen != ScreenKind::app || !state.canvas.visible())
-        rect(s,0,44,right,height-44,background);
-    rect(s,0,0,right,44,surface);
-    drawDrawerIcon(s,"back",{6,6});
-    if (state.screen == ScreenKind::app) {
-        for (unsigned i=0;i<state.appCount;++i)
-            if (state.apps[i].handle == state.activeHandle) label(s,48,15,state.apps[i].title);
-        if (state.canvas.visible()) state.canvas.draw(s);
-        else contentText(s,state.view.text);
+    if (state.screen == ScreenKind::main || state.screen == ScreenKind::app) {
+        if (state.canvas.visible())
+            state.canvas.draw(s);
+        else {
+            rect(s, 0, 44, right, height - 44, background);
+            contentText(s, state.view.text);
+        }
         return;
     }
-    label(s,48,15,hostMessage(state.locale,"miniApps.title"));
+    rect(s, 0, 44, right, height - 44, background);
     if (!state.appCount) {
         label(s, 12, 136, hostMessage(Locale::ja, "miniApps.empty"), 0xbe19);
         return;
@@ -703,6 +644,36 @@ void DrawerModel::applyAnimation(const sc_timeline_binding& target, int32_t valu
         ++state_.widgetRevision;
     }
 }
+int32_t DrawerModel::applyUI(sui_request& request) {
+    if (request.version != SUI_VERSION)
+        return SC_INVALID;
+    auto& n = request.node;
+    if (request.operation == SUI_CREATE && !request.property) {
+        if (!n.kind) {
+            switch (n.component) {
+            case SUI_CONTAINER: n.kind = SC_WIDGET_CONTAINER; break;
+            case SUI_BUTTON: n.kind = SC_WIDGET_BUTTON; break;
+            case SUI_LABEL: n.kind = SC_WIDGET_TEXT; break;
+            case SUI_SLIDER: n.kind = SC_WIDGET_SLIDER; break;
+            case SUI_SCROLL: n.kind = SC_WIDGET_SCROLL_REGION; break;
+            default: return SC_INVALID;
+            }
+        }
+        if (n.component != sc_component(n.kind))
+            return SC_INVALID;
+        return createWidget(n);
+    }
+    if (request.operation != SUI_SET)
+        return SC_INVALID;
+    switch (request.property) {
+    case SUI_TEXT: return setWidgetLabel(n) ? SC_OK : SC_INVALID;
+    case SUI_VALUE: return setWidgetSlider(n) ? SC_OK : SC_INVALID;
+    case SUI_COLOR: return setButtonColor({n.session, n.id, n.color}) ? SC_OK : SC_INVALID;
+    case SUI_TOP: return setScrollChildTop({n.session, n.id, n.bounds.y}) ? SC_OK : SC_INVALID;
+    default: return SC_INVALID;
+    }
+}
+
 int32_t DrawerModel::createWidget(sc_widget& n) {
     std::lock_guard guard(lock_);
     const bool background = n.kind == SC_WIDGET_SCREEN_BACKGROUND;
@@ -744,7 +715,7 @@ int32_t DrawerModel::createWidget(sc_widget& n) {
     if (background &&
         (widgets_ || n.parent || n.bounds.x || n.bounds.y || n.bounds.width != 320 || n.bounds.height != 240))
         return SC_INVALID;
-    if (!n.session || n.session != state_.mainSession || n.id || n.kind < SC_WIDGET_CONTAINER ||
+    if (n.layout > SUI_STACK || !n.session || n.session != state_.mainSession || n.id || n.kind < SC_WIDGET_CONTAINER ||
         (n.kind > SC_WIDGET_PASSWORD && !sc_widget_is_button(n.kind) && !background && !label && !icon &&
          !image && !stencil && !seek && !styled) ||
         (n.kind == SC_WIDGET_SLIDER && (n.color > 100 || n.bounds.width <= 24)) || n.bounds.width <= 0 ||
@@ -762,7 +733,7 @@ int32_t DrawerModel::createWidget(sc_widget& n) {
     if (count == SC_WIDGET_LIMIT)
         return SC_LIMIT;
     if (!widgets_)
-        widgets_.reset(new (std::nothrow) WidgetTree);
+        widgets_.reset(new (std::nothrow) WidgetComponents);
     if (!widgets_)
         return SC_LIMIT;
     if (n.kind == SC_WIDGET_PASSWORD) {
@@ -774,12 +745,13 @@ int32_t DrawerModel::createWidget(sc_widget& n) {
             return SC_LIMIT;
         password_->node = uint16_t(count + 1);
     }
-    n.id = uint16_t(++widgets_->count);
+    n.component = sc_component(n.kind);
+    if (!widgets_->append(n))
+        return SC_INVALID;
     if (background) {
         state_.fullScreen = true;
         state_.appBarVisible = false;
     }
-    widgets_->nodes[count] = n;
     ++state_.widgetRevision;
     return SC_OK;
 }
@@ -815,7 +787,7 @@ bool DrawerModel::setWidgetText(uint32_t session, uint16_t id, std::string text,
     ++state_.widgetRevision;
     return true;
 }
-bool DrawerModel::copyWidgets(uint32_t session, uint32_t revision, WidgetTree& out, uint16_t* changed) const {
+bool DrawerModel::copyWidgets(uint32_t session, uint32_t revision, WidgetComponents& out, uint16_t* changed) const {
     std::lock_guard guard(lock_);
     if (!widgets_ || session != state_.mainSession || revision != state_.widgetRevision)
         return false;
@@ -863,7 +835,9 @@ bool DrawerModel::setWidgetSlider(const sc_widget& n) {
     if (!sc_widget_is_slider(target.kind) && target.kind != SC_WIDGET_SEEK_DISABLED)
         return false;
     if (target.color != n.color) {
-        target.color = n.color;
+        sui_request request{SUI_VERSION, SUI_SET, SUI_VALUE, n};
+        if (!widgets_->apply(request))
+            return false;
         ++state_.widgetRevision;
     }
     return true;
@@ -1217,22 +1191,106 @@ DrawerHit DrawerModel::touchEnd(int x,int y) {
     state_.pressed = state_.listPressed = -1;
     return hit;
 }
+void drawScreenContent(Surface s, const DrawerSnapshot& state) {
+    drawContent(s, state);
+}
+
+void drawBarPart(Surface s, const DrawerSnapshot& state, BarPart part) {
+    switch (part) {
+    case BarPart::Background:
+        rect(s, 0, 0, 320, 44, 0x2125);
+        if ((state.screen == ScreenKind::face || state.screen == ScreenKind::main) &&
+            state.pressedBarButton != FaceBarButton::none) {
+            const int left = state.pressedBarButton == FaceBarButton::menu ? 276 : 232;
+            const int x = std::max(left, s.originX), end = std::min(left + 44, s.originX + s.width);
+            if (end > x) {
+                for (int y = std::max(0, s.originY); y < std::min(44, s.originY + s.height); ++y) {
+                    auto* row = s.pixels + (y - s.originY) * s.stride + x - s.originX;
+                    graphics::paintRoundRectSpan(row, x - left, y, 44, 44, end - x, 0x31a7);
+                }
+            }
+        }
+        break;
+    case BarPart::Battery:
+        if (state.batteryPercent >= 0) {
+            rect(s,8,10,40,4,0xffff);
+            rect(s,8,30,40,4,0xffff);
+            rect(s,8,14,4,16,0xffff);
+            rect(s,44,14,4,16,0xffff);
+            rect(s,48,18,6,8,0xffff);
+            for (int i=0; i<(state.batteryPercent+24)/25; ++i)
+                rect(s,14+i*8,16,6,12,0xffff);
+        }
+        break;
+    case BarPart::Clock: {
+        char clock[6] = "--:--";
+        if (state.hour >= 0 && state.minute >= 0) {
+            clock[0] = char('0'+state.hour/10); clock[1] = char('0'+state.hour%10);
+            clock[3] = char('0'+state.minute/10); clock[4] = char('0'+state.minute%10);
+        }
+        int width = 0;
+        for (const char c : std::string_view(clock)) {
+            width += font::drawerGlyph(c).width();
+        }
+        int x = right / 2 - width;
+        for (const char c : std::string_view(clock)) {
+            const auto glyph = font::drawerGlyph(c);
+            for (unsigned y = 0; y < glyph.height; ++y)
+                for (unsigned col = 0; col < glyph.width(); ++col)
+                    if (glyph.ink(col, y))
+                        rect(s, x + int(col * 2), 10 + int(y * 2), 2, 2, 0xffff);
+            x += int(glyph.width() * 2);
+        }
+        break;
+    }
+    case BarPart::Connection: drawChatIndicator(s, state); break;
+    case BarPart::Meter: drawChatMeter(s, state); break;
+    case BarPart::Apps:
+        if (state.appCount)
+            drawDrawerIcon(s, "apps", {238, 6});
+        break;
+    case BarPart::Menu: drawDrawerIcon(s, "menu", {282, 6}); break;
+    case BarPart::Back: drawDrawerIcon(s, "back", {6, 6}); break;
+    case BarPart::Title:
+        if (state.screen == ScreenKind::app) {
+            for (unsigned i = 0; i < state.appCount; ++i)
+                if (state.apps[i].handle == state.activeHandle)
+                    label(s, 48, 15, state.apps[i].title);
+        } else
+            label(s, 48, 15, hostMessage(state.locale, "miniApps.title"));
+        break;
+    }
+}
+
+void drawAppBar(Surface s, const DrawerSnapshot& state) {
+    if (state.screen == ScreenKind::main || state.screen == ScreenKind::face) {
+        if (state.screen == ScreenKind::face)
+            drawBarPart(s, state, BarPart::Meter);
+        if (state.appBarVisible)
+            for (auto part : {BarPart::Background, BarPart::Battery, BarPart::Clock, BarPart::Connection,
+                              BarPart::Apps, BarPart::Menu})
+                drawBarPart(s, state, part);
+    } else {
+        for (auto part : {BarPart::Background, BarPart::Back, BarPart::Title})
+            drawBarPart(s, state, part);
+    }
+}
+
 void drawDrawerBase(Surface s, const DrawerSnapshot& state) {
-    drawScreen(s, state);
+    drawScreenContent(s, state);
+    drawAppBar(s, state);
 }
 void drawDrawer(Surface s, const DrawerSnapshot& state) {
     drawDrawer(s, state, 0);
 }
 void drawDrawer(Surface s, const DrawerSnapshot& state, uint16_t) {
-    drawScreen(s, state);
+    drawDrawerBase(s, state);
     drawDrawerOverlay(s, state);
 }
-void drawDrawerOverlay(Surface s, const DrawerSnapshot& state, bool showHeading) {
+void drawMenuRow(Surface s, const DrawerSnapshot& state, unsigned i, int y) {
     const int left = state.drawerEdge;
-    if (left >= right)
-        return;
-    constexpr uint16_t background = 0x2125, pressed = 0x31a7, border = 0x4a8b;
-    rect(s, left, 0, right - left, height, background);
+    const int bottom = y + drawerRowHeight(state, i);
+    constexpr uint16_t pressed = 0x31a7, border = 0x4a8b;
     auto text = [&](int x, int y, std::string_view value) {
         label(s, left + x, y, value, 0xffff, left + right - drawerOpenX - 12);
     };
@@ -1249,66 +1307,80 @@ void drawDrawerOverlay(Surface s, const DrawerSnapshot& state, bool showHeading)
         text(x, y, {bytes.data(), size_t(out - bytes.data())});
     };
     const bool submenu = state.drawerPage >= 0;
-    const int heading = submenu ? drawerRowHeight(state, 0) : 0;
-    int bottom = heading - state.scroll;
-    for (unsigned i = submenu ? 1 : 0; i < drawerRowCount(state); ++i) {
-        const int y = bottom;
-        bottom += drawerRowHeight(state, i);
-        if (bottom <= s.originY || y >= s.originY + s.height)
-            continue;
-        const bool scenes = state.drawerPage == avatarPageAfterModSlots;
-        if (scenes || (!submenu && state.avatarEnabled && i == state.count)) {
-            bool selected = scenes && avatarChoices[i - 1].scene == state.avatarScene;
-            if (selected || int(i) == state.pressed)
-                rect(s, left, y, right - left, bottom - y, pressed);
-            rect(s, left, bottom - 1, right - left, 1, selected ? border : pressed);
-            if (selected)
-                valueText(12, y + 16, avatarChoices[i - 1].label, true);
-            else
-                text(12, y + 16, scenes ? avatarChoices[i - 1].label : "3D Avatar  >");
-            continue;
-        }
-        const auto& item = state.items[submenu ? unsigned(state.drawerPage) : i];
-        const bool highlighted = submenu ? int(i - 1) == item.selected : int(i) == state.pressed;
-        if (highlighted)
+    const bool scenes = state.drawerPage == avatarPageAfterModSlots;
+    if (scenes || (!submenu && state.avatarEnabled && i == state.count)) {
+        bool selected = scenes && avatarChoices[i - 1].scene == state.avatarScene;
+        if (selected || int(i) == state.pressed)
             rect(s, left, y, right - left, bottom - y, pressed);
-        rect(s, left, bottom - 1, right - left, 1, highlighted ? border : pressed);
-        if (submenu) {
-            const auto& option = item.spec->options[i - 1];
-            const int x = option.has_color ? 38 : 12;
-            if (option.has_color)
-                rect(s, left + 12, y + 14, 16, 16, option.color);
-            if (highlighted)
-                valueText(x, y + 16, option.label, true);
-            else
-                text(x, y + 16, option.label);
-            continue;
-        }
-        const auto& button = state.buttons[i];
-        if (item.spec && (item.spec->kind == SC_DRAWER_CHOICE || item.spec->kind == SC_DRAWER_SWATCH)) {
-            text(12, y + 8, button.label);
-            const bool swatch = item.spec->kind == SC_DRAWER_SWATCH;
-            const auto* option = item.selected >= 0 ? &item.spec->options[item.selected] : nullptr;
-            if (swatch && option && option->has_color)
-                rect(s, left + 12, y + 27, 16, 16, option->color);
-            valueText(swatch ? 36 : 20, y + 30, option ? option->label : "", false);
-        } else {
-            const bool toggle = item.spec && item.spec->kind == SC_DRAWER_TOGGLE;
-            if (toggle)
-                rect(s, left + 12, y + 14, 16, 16, item.active ? 0x464f : 0x632d);
-            else if (button.icon[0])
-                drawDrawerIcon(s, button.icon, {int16_t(left + 4), int16_t(y + 6)});
-            text(toggle || button.icon[0] ? 36 : 12, y + 16, button.label);
-        }
+        rect(s, left, bottom - 1, right - left, 1, selected ? border : pressed);
+        if (selected)
+            valueText(12, y + 16, avatarChoices[i - 1].label, true);
+        else
+            text(12, y + 16, scenes ? avatarChoices[i - 1].label : "3D Avatar  >");
+        return;
     }
+    const auto& item = state.items[submenu ? unsigned(state.drawerPage) : i];
+    const bool highlighted = submenu ? int(i - 1) == item.selected : int(i) == state.pressed;
+    if (highlighted)
+        rect(s, left, y, right - left, bottom - y, pressed);
+    rect(s, left, bottom - 1, right - left, 1, highlighted ? border : pressed);
     if (submenu) {
-        rect(s, left, 0, right - left, heading, background);
-        rect(s, left, heading - 1, right - left, 1, pressed);
-        drawDrawerIcon(s, "back", {int16_t(left + 6), 6});
-        if (showHeading)
-            text(40, 15,
-                 state.drawerPage == avatarPageAfterModSlots ? "3D Avatar"
-                                                             : state.buttons[state.drawerPage].label);
+        const auto& option = item.spec->options[i - 1];
+        const int x = option.has_color ? 38 : 12;
+        if (option.has_color)
+            rect(s, left + 12, y + 14, 16, 16, option.color);
+        if (highlighted)
+            valueText(x, y + 16, option.label, true);
+        else
+            text(x, y + 16, option.label);
+        return;
     }
+    const auto& button = state.buttons[i];
+    if (item.spec && (item.spec->kind == SC_DRAWER_CHOICE || item.spec->kind == SC_DRAWER_SWATCH)) {
+        text(12, y + 8, button.label);
+        const bool swatch = item.spec->kind == SC_DRAWER_SWATCH;
+        const auto* option = item.selected >= 0 ? &item.spec->options[item.selected] : nullptr;
+        if (swatch && option && option->has_color)
+            rect(s, left + 12, y + 27, 16, 16, option->color);
+        valueText(swatch ? 36 : 20, y + 30, option ? option->label : "", false);
+    } else {
+        const bool toggle = item.spec && item.spec->kind == SC_DRAWER_TOGGLE;
+        if (toggle)
+            rect(s, left + 12, y + 14, 16, 16, item.active ? 0x464f : 0x632d);
+        else if (button.icon[0])
+            drawDrawerIcon(s, button.icon, {int16_t(left + 4), int16_t(y + 6)});
+        text(toggle || button.icon[0] ? 36 : 12, y + 16, button.label);
+    }
+}
+
+void drawMenuHeading(Surface s, const DrawerSnapshot& state, bool showHeading) {
+    const int left = state.drawerEdge;
+    const int heading = drawerRowHeight(state, 0);
+    constexpr uint16_t background = 0x2125, pressed = 0x31a7;
+    rect(s, left, 0, right - left, heading, background);
+    rect(s, left, heading - 1, right - left, 1, pressed);
+    drawDrawerIcon(s, "back", {int16_t(left + 6), 6});
+    if (showHeading)
+        label(s, left + 40, 15,
+             state.drawerPage == avatarPageAfterModSlots ? "3D Avatar"
+                                                         : state.buttons[state.drawerPage].label,
+              0xffff, left + right - drawerOpenX - 12);
+}
+
+void drawDrawerOverlay(Surface s, const DrawerSnapshot& state, bool showHeading) {
+    const int left = state.drawerEdge;
+    if (left >= right)
+        return;
+    rect(s, left, 0, right - left, height, 0x2125);
+    const bool submenu = state.drawerPage >= 0;
+    int y = (submenu ? drawerRowHeight(state, 0) : 0) - state.scroll;
+    for (unsigned i = submenu ? 1 : 0; i < drawerRowCount(state); ++i) {
+        const int bottom = y + drawerRowHeight(state, i);
+        if (bottom > s.originY && y < s.originY + s.height)
+            drawMenuRow(s, state, i, y);
+        y = bottom;
+    }
+    if (submenu)
+        drawMenuHeading(s, state, showHeading);
 }
 } // namespace stackchan::expression

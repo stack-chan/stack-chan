@@ -7,6 +7,7 @@
 #include "stackchan/mod_abi.h"
 #include "stackchan/thumbnail_image.hpp"
 #include "stackchan/widget_abi.h"
+#include "../../../../../../libraries/shapoui/component_tree.hpp"
 #include <array>
 #include <cstddef>
 #include <memory>
@@ -17,14 +18,12 @@ namespace stackchan::expression {
 enum class ScreenKind { face, launcher, app, main };
 enum class DrawerUpdate : uint8_t { full, panelFirst, faceOnly };
 enum class FaceBarButton : uint8_t { none, apps, menu };
-struct WidgetTree {
-    std::array<sc_widget, SC_WIDGET_LIMIT> nodes{};
+struct WidgetComponents : shapoui::ComponentTree<SC_WIDGET_LIMIT> {
     std::array<std::shared_ptr<const std::string>, SC_WIDGET_LIMIT> extendedText{};
     std::array<uint8_t, SC_WIDGET_LIMIT> lineHeights{};
     const char* text(unsigned index) const {
         return extendedText[index] ? extendedText[index]->c_str() : nodes[index].text;
     }
-    uint16_t count{};
     uint16_t disabledButtons{};
     uint16_t imageNode{};
     uint32_t imageRevision{};
@@ -79,7 +78,7 @@ struct DrawerHit {
 class DrawerModel {
     mutable std::mutex lock_;
     DrawerSnapshot state_;
-    std::unique_ptr<WidgetTree> widgets_;
+    std::unique_ptr<WidgetComponents> widgets_;
     std::unique_ptr<thumbnail::Image> thumbnail_;
     struct Password {
         char bytes[65]{};
@@ -119,6 +118,7 @@ class DrawerModel {
     uint32_t createModTimeline(int32_t initial, uint32_t scope);
     bool bindAnimation(const sc_timeline_binding& target);
     void applyAnimation(const sc_timeline_binding& target, int32_t value);
+    int32_t applyUI(sui_request& request);
     int32_t createWidget(sc_widget& node);
     bool setWidgetText(uint32_t session, uint16_t id, std::string text, uint8_t lineHeight = 0);
     bool setWidgetLabel(const sc_widget& node);
@@ -127,7 +127,7 @@ class DrawerModel {
     bool removeFaceButton(uint32_t token);
     bool ownsFaceButton(uint32_t token) const;
     bool setScrollChildTop(const sc_widget_child_top& change);
-    bool copyWidgets(uint32_t session, uint32_t revision, WidgetTree& out, uint16_t* changed = nullptr) const;
+    bool copyWidgets(uint32_t session, uint32_t revision, WidgetComponents& out, uint16_t* changed = nullptr) const;
     bool setThumbnail(uint32_t session, uint16_t id, const thumbnail::Image&);
     bool copyThumbnail(uint32_t session, uint32_t revision, thumbnail::Image&) const;
     bool setWidgetSlider(const sc_widget& node);
@@ -179,6 +179,12 @@ class DrawerModel {
     void touchMove(int x, int y);
     DrawerHit touchEnd(int x, int y);
 };
+void drawScreenContent(Surface, const DrawerSnapshot&);
+enum class BarPart : uint8_t { Background, Battery, Clock, Connection, Apps, Menu, Back, Title, Meter };
+void drawBarPart(Surface, const DrawerSnapshot&, BarPart);
+void drawMenuRow(Surface, const DrawerSnapshot&, unsigned index, int y);
+void drawMenuHeading(Surface, const DrawerSnapshot&, bool showHeading);
+void drawAppBar(Surface, const DrawerSnapshot&);
 void drawDrawerBase(Surface, const DrawerSnapshot&);
 void drawDrawerOverlay(Surface, const DrawerSnapshot&, bool showHeading = true);
 void drawDrawer(Surface surface, const DrawerSnapshot &state);

@@ -1,4 +1,5 @@
 #include "stackchan_widgets.hpp"
+#include "../../../libraries/shapoui/shapoui.hpp"
 #include "stackchan/round_rect.hpp"
 #include "stackchan_password_keys.hpp"
 #include "stackchan_widget_font.hpp"
@@ -10,61 +11,25 @@
 namespace stackchan::widgets {
 namespace {
 using expression::Surface;
-namespace gfx = shapoco::gfx2d;
+using shapoui::Rect;
 
-// Half-open coordinates in the widget viewport. The LCD offset is applied only at flush.
-struct Rect {
-    int x{}, y{}, w{}, h{};
-    bool empty() const { return w <= 0 || h <= 0; }
-    bool contains(int px, int py) const { return px >= x && px < x + w && py >= y && py < y + h; }
-    Rect intersect(Rect b) const {
-        const int l = std::max(x, b.x), t = std::max(y, b.y);
-        return {l, t, std::min(x + w, b.x + b.w) - l, std::min(y + h, b.y + b.h) - t};
-    }
-    void include(Rect b) {
-        if (b.empty())
-            return;
-        if (empty()) {
-            *this = b;
-            return;
-        }
-        const int l = std::min(x, b.x), t = std::min(y, b.y);
-        *this = {l, t, std::max(x + w, b.x + b.w) - l, std::max(y + h, b.y + b.h) - t};
-    }
-};
+Surface surface(shapoui::Band b) {
+    return {b.pixels, b.width, b.height, b.stride, b.originX, b.originY};
+}
 
-Surface clipped(Surface s, Rect rect) {
-    auto a = rect.intersect({s.originX, s.originY, s.width, s.height});
-    if (a.empty())
-        return {};
-    return {s.pixels + (a.y - s.originY) * s.stride + (a.x - s.originX), a.w, a.h, s.stride, a.x, a.y};
+shapoui::Band bandOf(Surface s) {
+    return {s.pixels, s.width, s.height, s.stride, s.originX, s.originY};
 }
 
 void fill(Surface s, Rect r, uint16_t color, uint8_t opacity = 255) {
-    gfx::Graphics2D target(
-        gfx::makeSurface(gfx::PixelFormat::RGB565, s.width, s.height, s.pixels, s.stride * sizeof(uint16_t)));
-    target.setOpacity(opacity);
-    target.fillRect(r.x - s.originX, r.y - s.originY, r.w, r.h, gfx::rgb565ToColor(color));
+    bandOf(s).fill(r, color, opacity);
 }
 
-int inset(uint16_t kind) {
-    return kind == SC_WIDGET_SLIDER ? 12 : 8;
-}
-
-void drawSlider(Surface s, Rect r, uint16_t kind, int percent) {
-    const bool seek = kind != SC_WIDGET_SLIDER;
-    const int margin = inset(kind);
-    const int width = r.w - 2 * margin;
-    const int y = r.y + (seek ? 13 : (r.h - 4) / 2);
-    const int x = r.x + margin;
-    const int value = (width * percent + 50) / 100;
-    fill(s, {x, y, width, 4}, seek ? 0xcebc : 0x4a8b);
-    if (value)
-        fill(s, {x, y, value, 4}, seek ? 0x231d : 0x45fd);
-    if (seek)
-        fill(s, {x + value - 4, y - 5, 8, 14}, kind == SC_WIDGET_SEEK ? 0x231d : 0x9517);
-    else
-        fill(s, {x + value - 7, y - 9, 14, 22}, 0xffff);
+shapoui::SliderStyle sliderStyle(uint16_t kind, int height) {
+    if (kind == SC_WIDGET_SLIDER)
+        return {12, (height - 4) / 2, 14, 22, 0x4a8b, 0x45fd, 0xffff};
+    const uint16_t knob = kind == SC_WIDGET_SEEK ? 0x231d : 0x9517;
+    return {8, 13, 8, 14, 0xcebc, 0x231d, knob};
 }
 
 void drawBox(Surface s, Rect r, const sc_widget& node, bool pressed) {
@@ -120,8 +85,8 @@ void drawButton(Surface s, Rect r, const sc_widget& node, bool pressed, bool ena
 }
 } // namespace
 
-struct Display::Projection {
-    expression::WidgetTree tree{};
+struct Display::Projection : shapoui::Projection<SC_WIDGET_LIMIT> {
+    expression::WidgetComponents tree{};
     expression::DrawerModel* model{};
     std::unique_ptr<thumbnail::Image> thumbnail;
     uint32_t thumbnailRevision{};
@@ -139,63 +104,36 @@ struct Display::Projection {
     bool launcher{};
     uint32_t appRevision{};
     int listPressed{-1}, listScroll{};
-    Rect dirty{};
-    std::array<Rect, SC_WIDGET_LIMIT> bounds{}, visible{};
-    std::array<uint8_t, SC_WIDGET_LIMIT> order{};
-
     Rect viewport() const { return {0, 0, 320, 240 - originY}; }
 
-    void layout(uint16_t changed) {
-        for (unsigned i = 0; i < tree.count; ++i) {
+    bool syncLayout(uint16_t changed) {
+        expression::WidgetComponents::Cursor cursor{};
+        return layout(viewport(), tree.count, [&](unsigned i) {
             const auto& n = tree.nodes[i];
-            auto r = n.bounds;
-            const Rect parent = n.parent ? bounds[n.parent - 1] : viewport();
-            bounds[i] = {parent.x + r.x, parent.y + r.y, r.width, r.height};
-            const Rect clip = n.parent ? visible[n.parent - 1] : viewport();
-            if (changed & (1u << i)) {
-                dirty.include(visible[i]);
-                dirty.include(bounds[i].intersect(clip));
-            }
-            visible[i] = bounds[i].intersect(clip);
+            const auto pos = tree.position(i, cursor);
+            const auto r = n.bounds;
             if (n.kind == SC_WIDGET_PASSWORD && !keyNode) {
                 keyNode = n.id;
                 passwordKeys.mount(r.width, r.height);
             }
-        }
-        // Parents precede children in the ABI, but siblings may have been added
-        // before their older sibling's children. Paint each subtree together.
-        unsigned next = 0;
-        auto visit = [&](auto& self, unsigned parent) -> void {
-            for (unsigned i = parent; i < tree.count; ++i)
-                if (tree.nodes[i].parent == parent) {
-                    order[next++] = i;
-                    self(self, i + 1);
-                }
-        };
-        visit(visit, 0);
+            return shapoui::Node{n.parent, {pos.x, pos.y, r.width, r.height}, bool(changed & (1u << i))};
+        });
     }
 
-    const sc_widget* hit(int x, int y) const {
-        for (unsigned k = tree.count; k; --k) {
-            unsigned i = order[k - 1];
-            const auto& n = tree.nodes[i];
-            if (!visible[i].contains(x, y))
-                continue;
-            if (sc_widget_is_slider(n.kind) || sc_widget_is_button(n.kind)) {
-                if ((tree.disabledButtons & (1u << i)) || (n.kind == SC_WIDGET_LEVEL_ROW && !n.color))
-                    return nullptr;
-                return &n;
-            }
-        }
-        return nullptr;
-    }
-
-    void paint(Surface band, unsigned i) const {
-        const auto s = clipped(band, visible[i]);
-        if (!s.pixels)
-            return;
+    const sc_widget* controlAt(int x, int y) const {
+        const unsigned i = hit(x, y, [&](unsigned index) {
+            const auto kind = tree.nodes[index].kind;
+            return sc_widget_is_slider(kind) || sc_widget_is_button(kind);
+        });
+        if (i == count || (tree.disabledButtons & (1u << i)))
+            return nullptr;
         const auto& n = tree.nodes[i];
-        const auto r = bounds[i];
+        return n.kind == SC_WIDGET_LEVEL_ROW && !n.color ? nullptr : &n;
+    }
+
+    void paintWidget(unsigned i, shapoui::Band canvas, Rect r) const {
+        const auto s = surface(canvas);
+        const auto& n = tree.nodes[i];
         const bool pressed = n.id == pressedButton && !(tree.disabledButtons & (1u << i));
         if (sc_widget_is_label(n.kind)) {
             const Font font = n.kind == SC_WIDGET_BRAND_TEXT ? Font::brand
@@ -211,7 +149,7 @@ struct Display::Projection {
         } else if (sc_widget_is_button(n.kind) || n.kind == SC_WIDGET_ICON) {
             drawButton(s, r, n, pressed, !(tree.disabledButtons & (1u << i)));
         } else if (sc_widget_is_slider(n.kind) || n.kind == SC_WIDGET_SEEK_DISABLED) {
-            drawSlider(s, r, n.kind, preview == n.id ? lastPercent : n.color);
+            sliderStyle(n.kind, r.h).paint(canvas, r, preview == n.id ? lastPercent : n.color);
         } else if (n.kind == SC_WIDGET_PASSWORD) {
             passwordKeys.draw(s, r.x, r.y);
         } else if (n.kind == SC_WIDGET_IMAGE64) {
@@ -306,8 +244,8 @@ bool Display::endScroll() {
 uint16_t Display::button(uint32_t owner, int x, int y) const {
     if (!owner || !view_ || view_->session != owner || x < 0 || x >= 320 || y < 0 || y >= 240 - originY())
         return 0;
-    const auto* node = view_->hit(x, y);
-    return node && sc_widget_is_button(node->kind) ? node->id : 0;
+    const auto* node = view_->controlAt(x, y);
+    return node && view_->tree.accepts({owner, node->id, SUI_PRESS, 1, 0}) ? node->id : 0;
 }
 uint16_t Display::buttonPointer(Drag phase, int x, int y, bool enabled) {
     if (!view_)
@@ -348,11 +286,11 @@ uint32_t Display::slide(Drag phase, int x, int y, bool enabled) {
         auto percent = v.tree.nodes[id - 1].color;
         v.preview = 0;
         v.dirty.include(v.visible[id - 1]);
-        return SC_WIDGET_SLIDE_BASE + (unsigned(id) << 8) + percent;
+        return sc_slider_event({v.session, id, SUI_CHANGE, 0, percent});
     }
     if (phase == Drag::begin) {
         v.dragged = 0;
-        const auto* n = v.hit(x, y);
+        const auto* n = v.controlAt(x, y);
         if (n && sc_widget_is_slider(n->kind)) {
             if (v.preview)
                 v.dirty.include(v.visible[v.preview - 1]);
@@ -363,9 +301,7 @@ uint32_t Display::slide(Drag phase, int x, int y, bool enabled) {
     if (!v.dragged)
         return 0;
     const auto& r = v.bounds[v.dragged - 1];
-    const int margin = inset(v.tree.nodes[v.dragged - 1].kind);
-    const int track = r.w - 2 * margin;
-    const int p = (std::clamp(x - r.x - margin, 0, track) * 100 + track / 2) / track;
+    const int p = sliderStyle(v.tree.nodes[v.dragged - 1].kind, r.h).percentAt(r, x);
     const unsigned id = v.dragged;
     if (phase == Drag::end)
         v.dragged = 0;
@@ -374,7 +310,8 @@ uint32_t Display::slide(Drag phase, int x, int y, bool enabled) {
     v.preview = id;
     v.dirty.include(v.visible[id - 1]);
     v.lastPercent = p;
-    return SC_WIDGET_SLIDE_BASE + (id << 8) + (phase == Drag::end ? 128 : 0) + unsigned(p);
+    const sui_event event{v.session, uint16_t(id), SUI_CHANGE, phase == Drag::end, p};
+    return v.tree.accepts(event) ? sc_slider_event(event) : 0;
 }
 bool Display::keyboardPointer(bool down, int x, int y, bool enabled, uint16_t& confirm) {
     if (!view_ || !view_->keyNode)
@@ -455,7 +392,8 @@ bool Display::draw(expression::DrawerModel& model, const expression::DrawerSnaps
             v.dirty.include(v.visible[v.preview - 1]);
             v.preview = 0;
         }
-        v.layout(changed);
+        if (!v.syncLayout(changed))
+            return false;
         if (v.tree.imageNode && v.tree.imageRevision != v.thumbnailRevision) {
             if (!v.thumbnail)
                 v.thumbnail.reset(new (std::nothrow) thumbnail::Image);
@@ -467,23 +405,16 @@ bool Display::draw(expression::DrawerModel& model, const expression::DrawerSnaps
     }
     if (v.keyNode && v.passwordKeys.tick())
         v.dirty.include(v.visible[v.keyNode - 1]);
-    const auto area = v.dirty;
-    if (area.empty())
-        return true;
-    const int rows = std::min<size_t>(area.h, bytes / (sizeof(uint16_t) * area.w));
-    for (int y = area.y; y < area.y + area.h; y += rows) {
-        Surface band{pixels, area.w, std::min(rows, area.y + area.h - y), area.w, area.x, y};
+    return v.render(pixels, bytes / sizeof(uint16_t), [&](shapoui::Band band) {
         if (!launcher) {
-            fill(band, {band.originX, band.originY, band.width, band.height}, 0xffff);
-            for (unsigned i = 0; i < v.tree.count; ++i)
-                v.paint(band, v.order[i]);
+            band.fill(v.viewport(), 0xffff);
+            v.paint(band, [&](unsigned i, shapoui::Band canvas, Rect r) { v.paintWidget(i, canvas, r); });
         }
-        band.originY += top;
+        auto outputBand = surface(band);
+        outputBand.originY += top;
         if (launcher)
-            expression::drawDrawerBase(band, screen);
-        flush(output, band);
-    }
-    v.dirty = {};
-    return true;
+            expression::drawDrawerBase(outputBand, screen);
+        flush(output, outputBand);
+    });
 }
 } // namespace stackchan::widgets

@@ -20,6 +20,10 @@ struct MainScreenHandle {
                                    uint16_t background = 0xffff) const {
         return createNode(parent, bounds, SC_WIDGET_CONTAINER, background, {});
     }
+    Result<WidgetHandle> layout(WidgetHandle parent, WidgetRect bounds, uint8_t direction,
+                                uint8_t gap = 0, uint8_t padding = 0, uint16_t background = 0xffff) const {
+        return createNode(parent, bounds, SC_WIDGET_CONTAINER, background, {}, direction, gap, padding);
+    }
     Result<WidgetHandle> scrollRegion(WidgetHandle parent, WidgetRect bounds,
                                       bool pixelScroll = false) const {
         return createNode(parent, bounds, SC_WIDGET_SCROLL_REGION, pixelScroll ? 1 : 0xffff, {});
@@ -48,12 +52,18 @@ struct MainScreenHandle {
     Status setButtonColor(WidgetHandle node, uint16_t background) const {
         if (!session || node.session != session || !node.id)
             return Status::err(SC_INVALID);
-        return detail::write(SC_WIDGET_BUTTON_COLOR, sc_widget_button_color{session, node.id, background});
+        sui_node n{};
+        n.id = node.id;
+        n.color = background;
+        return setProperty(n, SUI_COLOR);
     }
     Status setScrollChildTop(WidgetHandle node, int16_t top) const {
         if (!session || node.session != session || !node.id)
             return Status::err(SC_INVALID);
-        return detail::write(SC_WIDGET_SCROLL_CHILD_TOP, sc_widget_child_top{session, node.id, top});
+        sui_node n{};
+        n.id = node.id;
+        n.bounds.y = top;
+        return setProperty(n, SUI_TOP);
     }
     Result<WidgetHandle> brandLabel(WidgetHandle parent, WidgetRect bounds, Text text) const {
         return createNode(parent, bounds, SC_WIDGET_BRAND_TEXT, 0xffff, text);
@@ -101,7 +111,7 @@ struct MainScreenHandle {
         item.color = bars;
         item.bounds.y = top;
         detail::copy(item.text, caption.data, caption.size);
-        return detail::write(SC_WIDGET_LABEL, item);
+        return setProperty(item, SUI_TEXT);
     }
     Result<WidgetHandle> passwordKeyboard(WidgetHandle parent, WidgetRect bounds,
                                           WidgetHandle confirm = {}) const {
@@ -123,7 +133,7 @@ struct MainScreenHandle {
         n.session = session;
         n.id = node.id;
         n.color = percent;
-        return detail::call(SC_WIDGET_SLIDER_VALUE, &n, sizeof(n));
+        return setProperty(n, SUI_VALUE);
     }
     Status setLabel(WidgetHandle node, Text text) const {
         sc_widget item{};
@@ -133,16 +143,25 @@ struct MainScreenHandle {
         item.session = session;
         item.id = node.id;
         detail::copy(item.text, text.data, text.size);
-        return detail::write(SC_WIDGET_LABEL, item);
+        return setProperty(item, SUI_TEXT);
     }
     Status schedule(uint32_t delayMs) const {
         return detail::write(SC_WIDGET_SCHEDULE, sc_widget_delay{session, delayMs});
     }
 
   private:
+    Status setProperty(sui_node n, uint8_t property) const {
+        n.session = session;
+        sui_request request{SUI_VERSION, SUI_SET, property, n};
+        return detail::call(SC_UI_REQUEST, &request, sizeof(request));
+    }
     Result<WidgetHandle> createNode(WidgetHandle parent, WidgetRect bounds, uint16_t kind, uint16_t color,
-                                    Text text) const {
+                                    Text text, uint8_t layout = SUI_ABSOLUTE, uint8_t gap = 0,
+                                    uint8_t padding = 0) const {
         sc_widget item{};
+        item.layout = layout;
+        item.gap = gap;
+        item.padding = padding;
         if ((parent.id && parent.session != session) || (!parent.id && parent.session) ||
             text.size >= sizeof(item.text) || (text.size && !text.data))
             return Result<WidgetHandle>::err(SC_INVALID);
@@ -152,10 +171,12 @@ struct MainScreenHandle {
         item.color = color;
         item.bounds = bounds;
         detail::copy(item.text, text.data, text.size);
-        auto result = detail::call(SC_WIDGET_CREATE, &item, sizeof(item));
+        item.component = sc_component(kind);
+        sui_request request{SUI_VERSION, SUI_CREATE, 0, item};
+        auto result = detail::call(SC_UI_REQUEST, &request, sizeof(request));
         if (result.isErr())
             return Result<WidgetHandle>::err(result.error());
-        return Result<WidgetHandle>::ok({session, item.id});
+        return Result<WidgetHandle>::ok({session, request.node.id});
     }
 
   public:

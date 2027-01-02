@@ -50,17 +50,16 @@ struct Device {
             session = draw = 0;
             widgets.clear();
             break;
-        case SC_WIDGET_CREATE: {
-            auto& node = *reinterpret_cast<sc_widget*>(bytes);
-            assert(node.session == session && widgets.size() < SC_WIDGET_LIMIT);
-            node.id = uint16_t(widgets.size() + 1);
-            widgets.push_back(node);
-            break;
-        }
-        case SC_WIDGET_LABEL: {
-            auto& node = *reinterpret_cast<sc_widget*>(bytes);
-            assert(node.session == session);
-            std::strcpy(widgets.at(node.id - 1).text, node.text);
+        case SC_UI_REQUEST: {
+            auto& req = *reinterpret_cast<sui_request*>(bytes);
+            auto& node = req.node;
+            assert(req.version == SUI_VERSION && node.session == session);
+            if (req.operation == SUI_CREATE) {
+                assert(widgets.size() < SC_WIDGET_LIMIT && node.component == sc_component(node.kind));
+                node.id = uint16_t(widgets.size() + 1);
+                widgets.push_back(node);
+            } else if (req.property == SUI_TEXT)
+                std::strcpy(widgets.at(node.id - 1).text, node.text);
             break;
         }
         case SC_WIDGET_SCHEDULE:
@@ -69,9 +68,6 @@ struct Device {
         case SC_SCHEDULE:
             timer = *reinterpret_cast<uint32_t*>(bytes);
             break;
-        case SC_WIDGET_SLIDER_VALUE:
-        case SC_WIDGET_BUTTON_COLOR:
-        case SC_WIDGET_SCROLL_CHILD_TOP:
         case SC_PREF_GET:
             break;
         case SC_PREF_SET: {

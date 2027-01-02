@@ -1,12 +1,8 @@
 #pragma once
-#include <stdint.h>
+#include "shapoui.h"
 enum {
-    SC_WIDGET_CREATE = 370,
-    SC_WIDGET_LABEL,
-    SC_WIDGET_SCHEDULE,
-    SC_WIDGET_SLIDER_VALUE,
-    SC_WIDGET_BUTTON_COLOR = 375,
-    SC_WIDGET_SCROLL_CHILD_TOP = 376,
+    SC_UI_REQUEST = 370,
+    SC_WIDGET_SCHEDULE = 372,
     SC_WIDGET_CONTAINER = 1,
     SC_WIDGET_TEXT,
     SC_WIDGET_BUTTON,
@@ -57,17 +53,18 @@ static inline int sc_widget_is_slider(uint16_t kind) {
 static inline int sc_widget_is_label(uint16_t kind) {
     return kind == SC_WIDGET_TEXT || kind == SC_WIDGET_LEFT_TEXT || kind == SC_WIDGET_PARAGRAPH || kind == SC_WIDGET_BRAND_TEXT;
 }
-struct sc_widget_rect {
-    int16_t x, y, width, height;
-};
+typedef sui_rect sc_widget_rect;
+typedef sui_node sc_widget;
+static inline uint8_t sc_component(uint16_t kind) {
+    if (sc_widget_is_button(kind)) return SUI_BUTTON;
+    if (sc_widget_is_label(kind)) return SUI_LABEL;
+    if (sc_widget_is_slider(kind) || kind == SC_WIDGET_SEEK_DISABLED) return SUI_SLIDER;
+    if (kind == SC_WIDGET_CONTAINER) return SUI_CONTAINER;
+    if (kind == SC_WIDGET_SCROLL_REGION) return SUI_SCROLL;
+    return SUI_EXTENSION;
+}
 struct sc_widget_span {
     uint8_t x, y, width, height;
-};
-struct sc_widget {
-    uint32_t session;
-    uint16_t id, parent, kind, color;
-    sc_widget_rect bounds;
-    char text[64];
 };
 struct sc_widget_delay {
     uint32_t session, ms;
@@ -81,3 +78,9 @@ struct sc_widget_child_top {
     uint16_t id;
     int16_t top;
 };
+
+// The host event loop transports one uint32_t per notification.
+static inline uint32_t sc_slider_event(sui_event event) {
+    return SC_WIDGET_SLIDE_BASE + ((uint32_t)event.target << 8) +
+           (event.final_value ? 128u : 0u) + (uint32_t)event.value;
+}

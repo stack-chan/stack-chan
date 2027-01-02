@@ -1,0 +1,33 @@
+{
+  "include": [
+    "../../../host/modules/ui/shapoui/manifest.json"
+  ],
+  "modules": {
+    "main": "./parts",
+    "ui-meter": "../meter",
+    "ui-trial": "../trial",
+    "setup/commodetto": "$(BUILD)/devices/esp32/setup/commodetto",
+    "avatar-clock": "../avatar-clock",
+    "verify-pixels": "../verify"
+  },
+  "creation": {
+    "static": 262144,
+    "chunk": {
+      "initial": 8192,
+      "incremental": 2048
+    },
+    "heap": {
+      "initial": 2048,
+      "incremental": 512
+    },
+    "stack": 1024,
+    "keys": {
+      "available": 1024
+    }
+  },
+  "defines": {
+    "shapoui": {
+      "parts": 1
+    }
+  }
+}

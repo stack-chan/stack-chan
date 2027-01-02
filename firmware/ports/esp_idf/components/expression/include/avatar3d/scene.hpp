@@ -471,12 +471,10 @@ inline face::Rect bounds(Gesture g) {
         return {30, 12, 450, 360};
     return {480, 480, 0, 0};
 }
-inline void paint(face::Canvas& canvas, const GestureState& m, uint16_t background = 0, InkRow* ink = nullptr) {
+inline void paint(face::Canvas& canvas, const GestureState& m, uint16_t background, Brush b) {
     auto g = m.gesture;
     if (g < Angry)
         return;
-    // The square stage is centered on both the 320x240 and 480x480 canvases.
-    Brush b{canvas.pixels + (canvas.w - canvas.h) / 2, nullptr, canvas.h, canvas.w, ink};
     Rig r(m.lastFrame - m.gestureStart, m.wideFace);
     float a = r.phase, spin = .55f * sinf(2 * a), pulse = 1 + .11f * sinf(3 * a);
     if (g == Book) {

@@ -1,5 +1,6 @@
 #include "avatar3d.hpp"
 #include "avatar3d/hands.hpp"
+#include "../../../libraries/shapoui/shapoui.hpp"
 #include <cstdlib>
 #include <new>
 #ifdef ESP_PLATFORM
@@ -70,12 +71,15 @@ struct Layers {
 };
 
 struct Renderer::Frame {
+    enum Part { Face, Gesture, Effect, BackHand, FrontHand, PartCount };
+    shapoui::Projection<PartCount> tree;
     uint16_t facePixels[320 * 240];
     face::Canvas canvas{facePixels, 320, 240};
     Layers* layers = nullptr;
     hands::Motion hands;
     ui::GestureState state;
     uint32_t revision = UINT32_MAX;
+    int activeScene = -1;
     int reaction = -1;
     struct HandLayer {
         hands::HandTile<2> tile;
@@ -92,6 +96,38 @@ struct Renderer::Frame {
     bool hasOverlay = false;
     bool previousMono = false;
 
+    struct SceneKey {
+        uint32_t revision;
+        bool curls;
+        int gesture, reaction, effect, front;
+        uint16_t fg, bg;
+        face::Pose pose;
+        hands::Placement hand[2];
+
+        bool operator==(const SceneKey& b) const {
+            if (curls || b.curls || revision != b.revision || gesture != b.gesture || reaction != b.reaction ||
+                effect != b.effect || front != b.front || fg != b.fg || bg != b.bg)
+                return false;
+            const auto& p = pose;
+            const auto& q = b.pose;
+            if (p.x != q.x || p.y != q.y || p.z != q.z || p.yaw != q.yaw || p.pitch != q.pitch ||
+                p.roll != q.roll || p.zoom != q.zoom || p.left != q.left || p.right != q.right ||
+                p.mouth != q.mouth || p.brow != q.brow || p.strength != q.strength || p.smile != q.smile)
+                return false;
+            for (int i = 0; i < 2; ++i) {
+                if (p.gazeX[i] != q.gazeX[i] || p.gazeY[i] != q.gazeY[i]) return false;
+                const auto& a = hand[i];
+                const auto& h = b.hand[i];
+                if (a.visible != h.visible) return false;
+                if (a.visible && (a.x != h.x || a.y != h.y || a.yaw != h.yaw || a.pitch != h.pitch ||
+                                  a.roll != h.roll || a.from != h.from || a.to != h.to || a.mix != h.mix))
+                    return false;
+            }
+            return true;
+        }
+    };
+    shapoui::Viewport3D::Cache<SceneKey> cache;
+
     Frame() {
         for (auto& layer : handLayers)
             layer.tile.init();
@@ -102,7 +138,8 @@ struct Renderer::Frame {
     ~Frame() { release(layers); }
 
     bool render(const Input& in, Touch touch) {
-        const bool revisionChanged = revision != in.revision;
+        const bool revisionChanged = revision != in.revision || activeScene != in.scene;
+        activeScene = in.scene;
         if (revisionChanged || reaction != in.reaction) {
             revision = in.revision;
             reaction = in.reaction;
@@ -178,6 +215,43 @@ struct Renderer::Frame {
         // Clear only the previous and current face bounds on the monochrome path.
         // A full draw initializes the 320x240 bounds and clears any prior palette.
         const bool mono = in.palette.primary == 0xffff && in.palette.secondary == 0;
+        // Both hands are siblings of the square stage: they can extend into its side margins.
+        constexpr shapoui::Rect screen{0, 0, 320, 240};
+        constexpr shapoui::Rect stage{40, 0, 240, 240};
+        const bool extra = in.effect >= 0 && in.effect != state.gesture;
+        hands::Placement placements[2];
+        if (square) {
+            hands.update(state, in.now);
+            for (int side = 0; side < 2; ++side) {
+                placements[side] = hands.current[side];
+                auto& h = placements[side];
+                const auto& tracked = side ? in.tracked.right : in.tracked.left;
+                if (tracked && unsigned(tracked->shape) < 5 && std::isfinite(tracked->rotation)) {
+                    h = {};
+                    h.visible = true;
+                    h.x = (tracked->position.x - 40) * 2 - hands::size;
+                    h.y = tracked->position.y * 2 - hands::size;
+                    h.roll = side ? -tracked->rotation : tracked->rotation;
+                    h.from = h.to = int(tracked->shape);
+                }
+                if (mask & (1u << side)) {
+                    const auto& target = key.hands[side];
+                    h = {};
+                    h.visible = true;
+                    h.x = int(target.x * 2) - 80 - hands::size;
+                    h.y = int(target.y * 2) - hands::size;
+                    h.yaw = target.yaw;
+                    h.pitch = target.pitch;
+                    h.roll = side ? -target.roll : target.roll;
+                }
+            }
+        }
+        // Sample even on cache hits: touch, gesture transitions and visual tracks
+        // must keep advancing. Procedural props and finger curls have extra inputs.
+        const SceneKey keyNow{revision, mask != 0, state.gesture, reaction, in.effect, int(hands.front),
+                              in.palette.primary, in.palette.secondary, pose, {placements[0], placements[1]}};
+        const bool procedural = mask || state.gesture >= ui::Angry || state.gesture == ui::Demo || in.effect >= 0;
+        if (!revisionChanged && !procedural && cache.reuse(keyNow)) return true;
         if (hasOverlay) {
             for (int y = 0; y < 240; ++y) {
                 auto& row = overlay[y];
@@ -186,10 +260,76 @@ struct Renderer::Frame {
                 row = {};
             }
         }
-        hasOverlay = mono && square;
+        hasOverlay = square;
+        const auto sideOf = [&](unsigned part) { return part == FrontHand ? hands.front : 1 - hands.front; };
+        const unsigned count = square ? PartCount : 1;
+        if (!tree.layout(screen, count, [&](unsigned part) -> shapoui::Node {
+                if (part == Face)
+                    return {0, screen, true};
+                if (part == Gesture)
+                    return {Face + 1, stage, true};
+                if (part == Effect)
+                    return {Gesture + 1, {0, 0, extra ? stage.w : 0, stage.h}, true};
+                const auto& h = placements[sideOf(part)];
+                const int x = stage.x + (h.x + (h.x > 0)) / 2, y = (h.y + (h.y > 0)) / 2;
+                constexpr int size = hands::HandTile<2>::size;
+                return {Face + 1, {x, y, h.visible ? size : 0, size}, true};
+            }))
+            return false;
+
+        // Composite once into the retained face image. LCD bands read it without advancing motion.
+        auto* ink = square ? overlay : nullptr;
+        tree.paint({facePixels, screen.w, screen.h, screen.w, 0, 0},
+                   [&](unsigned part, shapoui::Band band, shapoui::Rect bounds) {
+            switch (part) {
+            case Face:
+                paintFace(pose, mono, in.palette);
+                break;
+            case Gesture:
+                for (auto& eye : canvas.eyeAnchor) {
+                    eye.x = (eye.x - bounds.x) * 2;
+                    eye.y = (eye.y - bounds.y) * 2;
+                }
+                scene::paint(canvas, state, in.palette.secondary,
+                             {band.pixels, nullptr, band.height, band.stride, ink});
+                break;
+            case Effect: {
+                ui::GestureState fx{};
+                fx.gesture = ui::Gesture(in.effect);
+                fx.gestureStart = in.effectStart;
+                fx.lastFrame = in.now;
+                fx.wideFace = true;
+                scene::paint(canvas, fx, in.palette.secondary,
+                             {band.pixels, nullptr, band.height, band.stride, ink});
+                break;
+            }
+            case BackHand:
+            case FrontHand: {
+                const int side = sideOf(part);
+                const float* curls = mask & (1u << side) ? key.hands[side].curl : nullptr;
+                paintHand(side, placements[side], curls, band, bounds, ink);
+                break;
+            }
+            }
+        });
+        const auto r = canvas.projected;
+        shapoui::Rect bounds{r.x, r.y, r.r - r.x, r.b - r.y};
+        if (square) {
+            for (int y = 0; y < 240; ++y) {
+                const auto row = overlay[y];
+                if (row.left < row.right)
+                    bounds.include({40 + row.left, y, row.right - row.left, 1});
+            }
+        }
+        if (cache.valid && cache.previous.bg != in.palette.secondary) cache.valid = false;
+        cache.publish(keyNow, screen, bounds);
+        return true;
+    }
+
+    void paintFace(const face::Pose& pose, bool mono, expression::Palette palette) {
         canvas.draw(pose, previousMono && mono);
         previousMono = mono;
-        if (rotated) {
+        if (canvas.renderer) {
             const auto stats = layers->graphics.getStats();
             if (stats.triDropped || stats.spanDropped) {
                 canvas.renderer = nullptr;
@@ -198,82 +338,40 @@ struct Renderer::Frame {
         }
         if (!mono)
             for (auto& pixel : facePixels)
-                pixel = pixel ? in.palette.primary : in.palette.secondary;
-        if (!square)
-            return true;
-        // Rasterize the rig directly into the middle 240 columns of the face.
-        auto* ink = mono ? overlay : nullptr;
-        for (auto& eye : canvas.eyeAnchor) {
-            eye.x = (eye.x - 40) * 2;
-            eye.y *= 2;
+                pixel = pixel ? palette.primary : palette.secondary;
+    }
+
+    void paintHand(int side, const hands::Placement& h, const float* curls, shapoui::Band band,
+                   shapoui::Rect bounds, scene::InkRow* ink) {
+        auto& layer = handLayers[side];
+        auto& tile = layer.tile;
+        const bool dynamic = curls || state.gesture == ui::Demo;
+        if (dynamic || !layer.matches(h)) {
+            tile.draw(side, h, state, curls);
+            layer.last = h;
+            layer.last.visible = !dynamic;
         }
-        scene::paint(canvas, state, in.palette.secondary, ink);
-        if (in.effect >= 0 && in.effect != state.gesture) {
-            ui::GestureState fx{};
-            fx.gesture = ui::Gesture(in.effect);
-            fx.gestureStart = in.effectStart;
-            fx.lastFrame = in.now;
-            fx.wideFace = true;
-            scene::paint(canvas, fx, in.palette.secondary, ink);
-        }
-        hands.update(state, in.now);
-        for (int side : {1 - hands.front, hands.front}) {
-            auto h = hands.current[side];
-            const auto& tracked = side ? in.tracked.right : in.tracked.left;
-            if (tracked && unsigned(tracked->shape) < 5 && std::isfinite(tracked->rotation)) {
-                h = {};
-                h.visible = true;
-                h.x = (tracked->position.x - 40) * 2 - hands::size;
-                h.y = tracked->position.y * 2 - hands::size;
-                h.roll = side ? -tracked->rotation : tracked->rotation;
-                h.from = h.to = int(tracked->shape);
-            }
-            const float* curls = nullptr;
-            if (mask & (1u << side)) {
-                const auto& target = key.hands[side];
-                h = {};
-                h.visible = true;
-                h.x = int(target.x * 2) - 80 - hands::size;
-                h.y = int(target.y * 2) - hands::size;
-                h.yaw = target.yaw;
-                h.pitch = target.pitch;
-                h.roll = side ? -target.roll : target.roll;
-                curls = target.curl;
-            }
-            if (!h.visible)
-                continue;
-            auto& layer = handLayers[side];
-            auto& tile = layer.tile;
-            const bool dynamic = curls || state.gesture == ui::Demo;
-            if (dynamic || !layer.matches(h)) {
-                tile.draw(side, h, state, curls);
-                layer.last = h;
-                layer.last.visible = !dynamic;
-            }
-            const int left = (h.x + (h.x > 0)) / 2, top = (h.y + (h.y > 0)) / 2;
-            const int begin = std::max(0, -40 - left), end = std::min(tile.size, 280 - left);
-            if (end <= begin)
-                continue;
-            const int first = std::max(0, -top), last = std::min(tile.size, 240 - top);
-            if (first >= last)
-                continue;
-            const bool behindBook = state.gesture == ui::Book && !side;
-            for (int j = first; j < last; ++j) {
-                if (ink)
-                    ink[top + j].include(left + begin, left + end);
-                auto* dst = facePixels + (top + j) * 320 + (40 + left + begin);
-                auto* src = tile.color + j * tile.size;
-                for (int x = begin; x < end; ++x) {
-                    const auto color = src[x];
-                    if (color && !(behindBook && unsigned(left + x) < 480 &&
-                                   canvas.bookMask.covers(left + x, top + j)))
-                        dst[x - begin] = color;
-                }
+        const int left = band.originX - tree.bounds[Gesture].x;
+        const int srcX = band.originX - bounds.x, srcY = band.originY - bounds.y;
+        const bool behindBook = state.gesture == ui::Book && !side;
+        for (int row = 0; row < band.height; ++row) {
+            const int y = band.originY + row;
+            if (ink)
+                ink[y].include(left, left + band.width);
+            auto* dst = band.pixels + row * band.stride;
+            const auto* src = tile.color + (srcY + row) * tile.size + srcX;
+            for (int x = 0; x < band.width; ++x) {
+                const auto color = src[x];
+                if (color && !(behindBook && unsigned(left + x) < 480 && canvas.bookMask.covers(left + x, y)))
+                    dst[x] = color;
             }
         }
-        return true;
     }
 };
+
+shapoui::Rect Renderer::damage() const {
+    return frame ? frame->cache.dirty : shapoui::Rect{};
+}
 
 size_t Renderer::storage() const {
     return frame ? sizeof(Frame) + (frame->layers ? sizeof(Layers) : 0) : 0;

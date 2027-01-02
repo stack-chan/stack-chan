@@ -210,7 +210,15 @@ export function createStackchanContext(
   const uiPrefs = preferences.ui
   const configuredFace = uiPrefs.type ?? 'simple'
   const uiKey = configuredFace === 'guruguru' && !uiControllers.has(configuredFace) ? 'simple' : configuredFace
-  const UI = uiControllers.get(uiKey)
+  // Only the experimental manifest links the native ShapoUI module.
+  const UI = Modules.has('shapoui')
+    ? (param: unknown) => {
+        const { createRobotUI } = Modules.importNow('shapoui', true) as {
+          createRobotUI(options: UIOptions & { readBatteryLevel?: BatteryLevelReader }): RobotUI
+        }
+        return createRobotUI({ ...asUIOptions(param), readBatteryLevel: loadBatteryLevelReader() })
+      }
+    : uiControllers.get(uiKey)
 
   if (!Driver || !UI) {
     for (const [key, klass] of [

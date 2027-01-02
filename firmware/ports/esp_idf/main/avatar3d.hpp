@@ -2,6 +2,7 @@
 #include "../../../runtime/visual_track.hpp"
 #include "stackchan/expression.hpp"
 #include <string_view>
+#include "../../../libraries/shapoui/shapoui.hpp"
 
 namespace stackchan::avatar3d {
 int reactionScene(std::string_view hand, std::string_view prop);
@@ -40,6 +41,8 @@ class Renderer {
     ~Renderer();
     bool prepare(const Input&, Touch);
     void draw(expression::Surface) const;
+    // Screen coordinates for the most recent successful prepare. Empty on reuse.
+    shapoui::Rect damage() const;
     size_t storage() const;
 };
 } // namespace stackchan::avatar3d

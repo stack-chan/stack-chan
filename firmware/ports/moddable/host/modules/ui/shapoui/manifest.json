@@ -1,0 +1,46 @@
+{
+  "include": [
+    "$(MODDABLE)/examples/manifest_base.json",
+    "$(MODDABLE)/examples/manifest_typings.json",
+    "$(EMBEDDED)/display"
+  ],
+  "modules": {
+    "screen-coordinator": "../application/screen-coordinator",
+    "face-state": "../state/face-state",
+    "shapoui": "./main-view",
+    "shapoui/native": "./binding",
+    "shapoui/controller": "./controller",
+    "*": [
+      "../../../../../esp_idf/components/expression/expression",
+      "../../../../../esp_idf/components/expression/face_design",
+      "../../../../../esp_idf/components/expression/drawer_model",
+      "../../../../../esp_idf/components/expression/mini_canvas",
+      "../../../../../esp_idf/components/expression/localization",
+      "../../../../../esp_idf/components/expression/balloon",
+      "../../../../../esp_idf/main/avatar3d",
+      "./assets",
+      "../../../../../esp_idf/.shapo-gfx/src/gfx2d/graphics2d",
+      "../../../../../esp_idf/.shapo-gfx/src/gfx2d/images",
+      "../../../../../esp_idf/.shapo-gfx/src/gfx2d/inflate",
+      "../../../../../esp_idf/.shapo-gfx/src/gfx2d/lvfont",
+      "../../../../../esp_idf/.shapo-gfx/src/gfx2d/rig",
+      "../../../../../esp_idf/.shapo-gfx/src/gfx2d/shapes",
+      "../../../../../esp_idf/.shapo-gfx/src/gfx2d/text_effect",
+      "../../../../../esp_idf/.shapo-gfx/src/gfx2d/vg",
+      "../../../../../esp_idf/.shapo-gfx/src/gfx3d/depth_of_field",
+      "../../../../../esp_idf/.shapo-gfx/src/gfx3d/gfx3d",
+      "../../../../../esp_idf/.shapo-gfx/src/gfx3d/metaballs",
+      "./gfx3d_rig",
+      "../../../../../esp_idf/.shapo-gfx/src/gfx3d/scene",
+      "./gfx3d_shapes",
+      "../../../../../esp_idf/.shapo-gfx/src/gfx3d/stream"
+    ]
+  },
+  "typescript": {
+    "tsconfig": {
+      "compilerOptions": {
+        "noImplicitAny": false
+      }
+    }
+  }
+}

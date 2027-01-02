@@ -1,0 +1,7 @@
+/print/
+/fit/
+/reference/
+*.sc.bak
+*.sc.lock
+*.zip
+__pycache__/

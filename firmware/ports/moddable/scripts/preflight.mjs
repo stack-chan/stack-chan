@@ -86,10 +86,7 @@ const hardwareTestPaths = new Set([
   'firmware/ports/moddable/docs/host/hardware-test_ja.md',
 ])
 
-export function planChecks(
-  paths,
-  { full = false, hasManifest = () => false, hardwarePackageOnly = false, hasHardwareTest = false } = {},
-) {
+export function planChecks(paths, { full = false, hasManifest = () => false, hasHardwareTest = false } = {}) {
   const selected = new Set()
   const mods = new Set()
   const add = (...names) => {
@@ -109,7 +106,6 @@ export function planChecks(
     if (
       hasHardwareTest &&
       (hardwareTestPaths.has(path) ||
-        (hardwarePackageOnly && path === 'firmware/ports/moddable/package.json') ||
         ((path === 'firmware/ports/moddable/docs/README.md' || path === 'firmware/ports/moddable/docs/README_ja.md') &&
           paths.some((changed) => hardwareTestPaths.has(changed))))
     ) {
@@ -168,30 +164,6 @@ function git(...args) {
     maxBuffer: 32 * 1024 * 1024,
     ...(args[0] === 'ls-remote' ? { timeout: 10000, stdio: ['ignore', 'pipe', 'ignore'] } : {}),
   })
-}
-
-export function isHardwarePackageAddition(before, after) {
-  try {
-    const previous = JSON.parse(before)
-    const next = JSON.parse(after)
-    if (
-      Object.hasOwn(previous.scripts, 'test:hardware') ||
-      next.scripts['test:hardware'] !== 'node scripts/hardware-test.mjs' ||
-      typeof previous.scripts['test:unit'] !== 'string' ||
-      typeof next.scripts['test:unit'] !== 'string'
-    ) {
-      return false
-    }
-    const token = ' scripts/hardware-test.test.mjs'
-    if (previous.scripts['test:unit'].includes(token) || !next.scripts['test:unit'].includes(`${token} `)) {
-      return false
-    }
-    delete next.scripts['test:hardware']
-    next.scripts['test:unit'] = next.scripts['test:unit'].replace(`${token} `, ' ')
-    return isDeepStrictEqual(previous, next)
-  } catch {
-    return false
-  }
 }
 
 function githubRepository(remoteUrl) {
@@ -321,7 +293,6 @@ export function verifiedPrScope(
 export function pushPaths(updates, runGit = git, { resolvePrScope } = {}) {
   const paths = new Set()
   let full = false
-  let hardwarePackageOnly = true
   for (const update of updates) {
     const { local, remote } = update
     if (local === remote) continue
@@ -334,28 +305,14 @@ export function pushPaths(updates, runGit = git, { resolvePrScope } = {}) {
       const comparisons = resolvePrScope?.(update) ?? [[remote, local]]
       for (const [before, after] of comparisons) {
         const diff = runGit('diff', '--no-renames', '--name-only', '-z', before, after, '--')
-        for (const path of diff.split('\0').filter(Boolean)) {
-          paths.add(path)
-          if (path === 'firmware/ports/moddable/package.json') {
-            hardwarePackageOnly &&= isHardwarePackageAddition(
-              runGit('show', `${before}:${path}`),
-              runGit('show', `${after}:${path}`),
-            )
-          }
-        }
+        for (const path of diff.split('\0').filter(Boolean)) paths.add(path)
       }
     } catch {
       // The remote may advertise an object absent from a shallow/local clone.
       full = true
     }
   }
-  return {
-    paths: [...paths],
-    full,
-    ...(paths.has('firmware/ports/moddable/package.json') && hardwarePackageOnly && !full
-      ? { hardwarePackageOnly: true }
-      : {}),
-  }
+  return { paths: [...paths], full }
 }
 
 function ensureCleanHead(updates) {
@@ -524,7 +481,6 @@ function main() {
     ? lightChecks(selection)
     : planChecks(selection.paths, {
         full: selection.full,
-        hardwarePackageOnly: selection.hardwarePackageOnly,
         hasHardwareTest: ['hardware-test.mjs', 'hardware-test.test.mjs'].every((name) =>
           existsSync(join(firmware, 'scripts', name)),
         ),

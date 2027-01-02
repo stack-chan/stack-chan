@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { isHardwarePackageAddition, parsePushUpdates, planChecks, pushPaths, verifiedPrScope } from '../preflight.mjs'
+import { parsePushUpdates, planChecks, pushPaths, verifiedPrScope } from '../preflight.mjs'
 
 const names = (paths, options) => planChecks(paths, options).map(({ name }) => name)
 const local = 'a'.repeat(40)
@@ -100,33 +100,19 @@ const hardwarePaths = [
   'firmware/ports/moddable/scripts/hardware-test.test.mjs',
   'firmware/ports/moddable/docs/host/hardware-test.md',
   'firmware/ports/moddable/docs/README.md',
-  'firmware/ports/moddable/package.json',
 ]
-const hardwareOptions = { hasHardwareTest: true, hardwarePackageOnly: true }
-const originalPackage = {
-  name: 'firmware',
-  scripts: { 'test:unit': 'node --test test.mjs other.mjs', 'test:build': 'build' },
-  dependencies: { some: '1.0.0' },
-}
-const hardwarePackage = {
-  ...originalPackage,
-  scripts: {
-    ...originalPackage.scripts,
-    'test:unit': 'node --test test.mjs scripts/hardware-test.test.mjs other.mjs',
-    'test:hardware': 'node scripts/hardware-test.mjs',
-  },
-}
-const encode = (value) => JSON.stringify(value)
+const hardwareOptions = { hasHardwareTest: true }
 
-test('standalone hardware test CLI addition runs fast and targeted regression checks without SDK', () => {
+test('standalone hardware test CLI changes run fast and targeted regression checks without SDK', () => {
   assert.deepEqual(names(hardwarePaths, hardwareOptions), ['biome', 'fast', 'hardwareTest'])
   assert.deepEqual(planChecks(hardwarePaths, hardwareOptions).find(({ name }) => name === 'hardwareTest').commands, [
     ['node', '--test', 'scripts/hardware-test.test.mjs', '../../../web/editor/esptool-installer.test.mjs'],
     ['npm', 'run', 'test:hardware', '--', '--help'],
   ])
-  for (const options of [{}, { hasHardwareTest: true }]) assert.ok(names(hardwarePaths, options).includes('release'))
+  assert.ok(names(hardwarePaths).includes('release'))
   for (const path of [
     'firmware/ports/moddable/host/app/runtime-context.ts',
+    'firmware/ports/moddable/package.json',
     'firmware/ports/moddable/package-lock.json',
     'unknown/path',
   ]) {
@@ -136,23 +122,6 @@ test('standalone hardware test CLI addition runs fast and targeted regression ch
   assert.ok(names([], { ...hardwareOptions, full: true }).includes('hardwareTest'))
   assert.ok(names(['firmware/ports/moddable/host/runtime-context.ts'], hardwareOptions).includes('hardwareTest'))
   assert.ok(!names([], { full: true }).includes('hardwareTest'))
-})
-
-test('package exception allows only the exact standalone hardware script and unit-test registration', () => {
-  assert.equal(isHardwarePackageAddition(encode(originalPackage), encode(hardwarePackage)), true)
-  const variants = [
-    { ...hardwarePackage, dependencies: { some: '2.0.0' } },
-    { ...hardwarePackage, scripts: { ...hardwarePackage.scripts, 'test:build': 'changed' } },
-    { ...hardwarePackage, scripts: { ...hardwarePackage.scripts, 'test:hardware': 'other' } },
-    { ...hardwarePackage, scripts: { ...hardwarePackage.scripts, 'test:unit': originalPackage.scripts['test:unit'] } },
-    {
-      ...hardwarePackage,
-      scripts: { ...hardwarePackage.scripts, 'test:unit': 'node --test scripts/hardware-test.test.mjs other.mjs' },
-    },
-  ]
-  for (const changed of variants)
-    assert.equal(isHardwarePackageAddition(encode(originalPackage), encode(changed)), false)
-  assert.equal(isHardwarePackageAddition('bad json', encode(hardwarePackage)), false)
 })
 
 test('verified PR target excludes target-parent changes but retains old PR changes including reverts', (t) => {
@@ -175,12 +144,10 @@ test('verified PR target excludes target-parent changes but retains old PR chang
   run('config', 'commit.gpgsign', 'false')
   // Isolate fixture commits from local hooks.
   run('config', 'core.hooksPath', join(dir, 'no-hooks'))
-  set('firmware/ports/moddable/package.json', encode(originalPackage))
   set('firmware/ports/moddable/host/target-only.ts', 'base')
   set('firmware/ports/moddable/host/reverted.ts', 'base')
   const base = commit('base')
   run('checkout', '-qb', 'topic')
-  set('firmware/ports/moddable/package.json', encode(hardwarePackage))
   set('firmware/ports/moddable/scripts/hardware-test.mjs', 'export {}')
   set('firmware/ports/moddable/scripts/hardware-test.test.mjs', 'export {}')
   set('firmware/ports/moddable/host/reverted.ts', 'old PR change')
@@ -268,7 +235,6 @@ test('verified PR target excludes target-parent changes but retains old PR chang
   const scoped = pushPaths([update], remoteRun, { resolvePrScope: resolve })
   assert.ok(!scoped.paths.includes('firmware/ports/moddable/host/target-only.ts'))
   assert.ok(scoped.paths.includes('firmware/ports/moddable/host/reverted.ts'))
-  assert.equal(scoped.hardwarePackageOnly, true)
   assert.ok(names(scoped.paths, { ...hardwareOptions, ...scoped }).includes('release'))
   const original = pushPaths([update], remoteRun)
   assert.ok(original.paths.includes('firmware/ports/moddable/host/target-only.ts'))

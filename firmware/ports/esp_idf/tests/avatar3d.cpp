@@ -288,9 +288,21 @@ int main(int argc, char** argv) {
     sc_visual_key key{};
     assert(track.sample(400, key) && key.yaw == .3f && key.hands[0].curl[2] == .5f);
     input.visual = &track;
-    input.clockMs = 400;
-    render();
+    for (int ms : {400, 700, 0, 400}) {
+        input.clockMs = ms;
+        render();
+        compareFresh();
+    }
     assert(pixels != reference);
+    const auto rotatedStorage = renderer.storage();
+    assert(rotatedStorage > frontStorage);
+    input.scene = -1;
+    assert(!renderer.prepare(input, {}));
+    assert(renderer.storage() == 0);
+    input.scene = ui::None;
+    render();
+    assert(renderer.storage() == rotatedStorage);
+    compareFresh();
     input.clockMs = 1000;
     render();
     assert(pixels == reference);

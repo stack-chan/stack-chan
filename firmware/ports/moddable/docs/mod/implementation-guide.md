@@ -15,7 +15,9 @@ Inside Stack-chan, software is split into two parts:
 - **Host (base firmware)**: The foundation that draws the face, connects to Wi-Fi, and drives the screen, audio, and motors.
 - **MOD**: Your custom add-on, packaged into a small `.xsa` file that loads on top of the host without reflashing the whole firmware.
 
-![Host and MOD](../images/mod-host-and-mod.png)
+<p align="center">
+  <img src="../images/host-mod.svg" alt="Switch between conversation and music MODs on the same host.">
+</p>
 
 Think of it like installing an app on a phone or a mod in a game. Here is the smallest possible MOD:
 
@@ -283,6 +285,10 @@ If the MOD or Mini-App closes while recording, subsequent `playAudio()` calls sa
 - Beep: `await context.audio.tone(880, 200)`
 
 ### Recipe 6: Voice Conversation (Cascaded / Live)
+
+<p align="center">
+  <img src="../images/talk.svg" alt="Stack-chan listens and replies aloud.">
+</p>
 
 ```ts
 const turn = context.conversation.PushToTalk.create()

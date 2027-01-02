@@ -1,0 +1,25 @@
+{
+  "format": 1,
+  "sd_directory": "stackchan/tts/v1",
+  "upstream": {
+    "kome": "d08fa19898bac3d92df76974d68d7bb43ef6975a",
+    "mame": "0c93908db4c469c40ec31a9aa20f7d1a90e52ec8"
+  },
+  "repositories": {
+    "kome": "https://github.com/kyoro/kome-tts-esp32.git",
+    "mame": "https://github.com/kyoro/mame-tts-esp32.git"
+  },
+  "models": [
+    {"id": "kome-min", "file": "kome-min.bin", "source": "kome", "bytes": 17564, "sha256": "9c540c85d87dc3fb0c364c74f8bf87e34c2c3dbdf1f72b9cb77f28599f25c63a"},
+    {"id": "kome-voice", "file": "kome.bin", "source": "kome", "bytes": 63656, "sha256": "54121f3982e4a3922a81563ebfad1c95f1a728e2ad2831aeec6a66b084df7f9d"},
+    {"id": "yomi", "file": "mame-yomi.bin", "source": "kome", "bytes": 252762, "sha256": "b2e9f8dc40592dbf43c9857792a651c7f029acb1b11437a34b046595280f6da2"},
+    {"id": "kome-words", "file": "words.bin", "source": "kome", "bytes": 53482, "sha256": "edb8ff364846787a4b4d8b24208c49b1779235b5276f65f0fbc7669a26da8edd"},
+    {"id": "mame-voice", "file": "chibi-tts-looped-cnn.bin", "source": "mame", "bytes": 201735, "sha256": "822d872f044e4539c97d127acd390b8d7fd147b4519e24acf532dbe7c31d44df"},
+    {"id": "mame-english", "file": "english.bin", "source": "mame", "bytes": 107459, "sha256": "2747cdcea5d39ffd50a0305d5c3ddc6adef1d69d56a05264c1bce63aef37bc5a"}
+  ],
+  "profiles": {
+    "kome-min": ["kome-min", "yomi", "kome-words"],
+    "kome": ["kome-voice", "yomi", "kome-words"],
+    "mame": ["mame-voice", "yomi", "mame-english"]
+  }
+}

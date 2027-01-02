@@ -154,6 +154,21 @@ class CoreS3Audio final : public AudioRuntime {
         playback_.reply().presented(now, playback_.stats().active);
     }
 
+    Status preparePlayback(PcmFormat format) override {
+        return preparePlaybackOn(format, CoreS3Playback::Placement::scheduler);
+    }
+
+    Status preparePlaybackOn(PcmFormat format, CoreS3Playback::Placement placement) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        auto status = validate(format, nullptr, 0);
+        if (std::holds_alternative<Failure>(status))
+            return status;
+        status = stopInput();
+        if (std::holds_alternative<Failure>(status))
+            return status;
+        return playback_.prepare(format, budget_, placement);
+    }
+
     Status drainPlayback() override {
         std::lock_guard<std::mutex> lock(mutex_);
         if (!leased_)
@@ -229,6 +244,11 @@ class CoreS3Audio final : public AudioRuntime {
 AudioRuntime& coreS3Audio() {
     static CoreS3Audio audio;
     return audio;
+}
+
+Status prepareCoreS3LocalSpeech(AudioRuntime& runtime, PcmFormat format) {
+    if (&runtime != &coreS3Audio()) return Failure::unsupported_capability;
+    return static_cast<CoreS3Audio&>(runtime).preparePlaybackOn(format, CoreS3Playback::Placement::core0);
 }
 
 uint8_t coreS3DirectPcmGain(float gain) {

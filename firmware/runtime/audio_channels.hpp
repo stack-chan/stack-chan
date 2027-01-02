@@ -23,8 +23,8 @@ class ModAudioChannels {
     ModAudioChannels(Runtime& runtime, RenderSpeech render, StartWorker startWorker)
         : runtime_(runtime), render_(render), startWorker_(startWorker) {}
     ~ModAudioChannels();
-    int32_t call(uint32_t op, uint8_t* data, uint32_t size);
-    sc_status say(Speaker legacy, std::string_view text);
+    int32_t call(uint32_t op, uint8_t* data, uint32_t size, RenderSpeech selected = nullptr);
+    sc_status say(Speaker legacy, std::string_view text, RenderSpeech selected = nullptr);
     sc_status acquireRaw(stackchan::voice::MediaBudget budget);
     sc_status releaseRaw(bool discard = false);
     Runtime* rawOutput() const { return raw_ ? &raw_->runtime() : nullptr; }

@@ -149,3 +149,18 @@ test('loadPreferences reads the selected time zone from preferences', async () =
 
   assert.equal(loadPreferences(DOMAIN.time).timezone, 'london')
 })
+
+test('local model selection is explicit and saved TTS preferences take precedence', async () => {
+  const { loadPreferences, config, modules, preference } = await setup()
+  config.resetConfig({ tts: { type: 'stackchan-voice', voice: 'normal', speed: 100, volume: 0.1 } })
+  assert.equal(loadPreferences(DOMAIN.tts).type, 'stackchan-voice')
+  assert.equal(preference.default.get(DOMAIN.tts, 'type'), undefined)
+  modules.resetModules({ 'mod/config': { tts: { type: 'kome-min', speed: 125 } } })
+  const freshModule = await import(new URL('./loadPreference.js?tts-default', import.meta.url).href)
+  assert.equal(freshModule.default(DOMAIN.tts).type, 'kome-min')
+  for (const type of ['stackchan-voice', 'local', 'remote', 'voicevox', 'kome-min', 'kome', 'mame']) {
+    preference.resetPreference({ 'tts.type': type, 'tts.speed': 140, 'tts.volume': 0.2, 'tts.voice': 'cute' })
+    assert.deepEqual(freshModule.default(DOMAIN.tts), { type, voice: 'cute', speed: 140, volume: 0.2 })
+    assert.equal(preference.default.get(DOMAIN.tts, 'type'), type)
+  }
+})

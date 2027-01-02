@@ -1,0 +1,13 @@
+{
+  "modules": {
+    "local-tts-native": "./local-tts-native",
+    "stackchan/voice/local-model-tts": "./local-model-tts",
+    "stackchan/voice/synthesis": "../synthesis",
+    "speech-playback-local-model": "./local-model-playback",
+    "*": ["./local-tts-native.c"]
+  },
+  "dependencies": [
+    { "name": "stackchan_local_tts", "idf": "stackchan_local_tts" }
+  ],
+  "preload": ["local-tts-native"]
+}

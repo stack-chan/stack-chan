@@ -14,7 +14,19 @@ The CoreS3 C++ host and [C++ MOD SDK](../../../../sdk/README.md) separate host b
 | OpenAI Speech | [`openai_speech_tts.hpp`](../../../../sdk/providers/include/stackchan/openai_speech_tts.hpp) (`OpenAISpeechTTS`) | UTF-8 text (max 4,096 UTF-16 units) | 24 kHz mono raw PCM | Internet / HTTPS | Default model `tts-1`, voice `alloy` |
 | Windows TTS bridge | [`windows_tts.hpp`](../../../../sdk/providers/include/stackchan/windows_tts.hpp) (`WindowsTts`) | UTF-8 text (max 3,000 B) | 16 kHz mono raw PCM | LAN / HTTP(S) | `POST text/plain; charset=utf-8` |
 
-> Unlike the Moddable JS host, setting `tts.type` in NVS preferences does **not** switch the backend behind `ctx.audio.say()`. On the C++ host, `ctx.audio.say()` always invokes the local `FormantTTS` renderer ([`formant_tts.cpp`](../../components/speech/formant_tts.cpp)), and NVS `tts.volume` (default `10`%) controls overall speaker volume ([`cores3_audio.cpp`](../../components/voice/cores3_audio.cpp)).
+> The regular C++ Host uses the existing `FormantTTS` renderer. A CoreS3
+> developer Host built with `STACKCHAN_ENABLE_LOCAL_TTS=ON` also accepts
+> `tts.type` values `kome-min`, `kome`, and `mame` for ordinary `ctx.audio.say()`
+> and `AudioLease::startSay()`. An unset type retains `FormantTTS`.
+> Kome-min is opt-in; Kome and Mame are experimental and can stutter.
+> An explicit local-model selection falls back to the existing renderer if the required SD model pack is
+> unavailable before playback. Explicit `LocalSpeech` calls report unavailable
+> instead. For explicit local-model playback on CoreS3, acquire the raw
+> speaker lease and call `ctx.audio.speaker.runtime.preparePlayback(24000)`
+> before starting the model. This reserves the output without writing PCM;
+> release or abort the lease if preparation fails. See [offline local models](../../../../core/local_tts/README.md)
+> for provisioning and build steps. The saved `tts.volume` remains the shared
+> speaker volume setting.
 
 ## Offline Speech in a MOD
 

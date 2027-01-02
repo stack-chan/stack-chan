@@ -28,6 +28,7 @@
       "stackchan/voice/device": ["./host/modules/voice/pcm-device"],
       "stackchan/ai": ["./host/modules/ai/index"],
       "stackchan/voice": ["./host/modules/voice/index"],
+      "stackchan/voice/local-model-tts": ["./host/modules/voice/local-tts/local-model-tts"],
       "stackchan/voice/*": ["./host/modules/voice/*"],
       "stackchan/voice/contracts": ["./host/modules/voice/contracts"],
       "media-player": [

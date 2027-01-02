@@ -104,6 +104,7 @@ protected: ~AudioSink() = default;
 };
 struct AudioSource {
     virtual PcmFormat format() const = 0;
+    // After endInput, zero is EOF. deviceBusy means PCM is pending; retry on a later tick.
     virtual ProviderResult<uint32_t> read(int16_t* samples, uint32_t capacity) = 0;
 protected: ~AudioSource() = default;
 };

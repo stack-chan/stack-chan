@@ -14,7 +14,18 @@ CoreS3 の C++ ホストおよび [CoreS3 C++ MOD SDK](../../../../sdk/README.md
 | OpenAI Speech | [`openai_speech_tts.hpp`](../../../../sdk/providers/include/stackchan/openai_speech_tts.hpp)（`OpenAISpeechTTS`） | UTF-8 テキスト（最大 4,096 UTF-16 単位） | 24 kHz モノラル生 PCM | インターネット / HTTPS | 既定モデル `tts-1`、話者 `alloy` |
 | Windows TTS ブリッジ | [`windows_tts.hpp`](../../../../sdk/providers/include/stackchan/windows_tts.hpp)（`WindowsTts`） | UTF-8 テキスト（最大 3,000 B） | 16 kHz モノラル生 PCM | LAN / HTTP(S) | `POST text/plain; charset=utf-8` |
 
-> Moddable JS 版とは異なり、NVS の `tts.type` を変更しても `ctx.audio.say()` の合成エンジンは切り替わりません。C++ ホストの `ctx.audio.say()` は常に内蔵の `FormantTTS`（[`formant_tts.cpp`](../../components/speech/formant_tts.cpp)）を使います。全体の音量は NVS の `tts.volume`（既定値 `10`%）で決まります（[`cores3_audio.cpp`](../../components/voice/cores3_audio.cpp)）。
+> 通常のC++ホストは従来の `FormantTTS` を使います。
+> `STACKCHAN_ENABLE_LOCAL_TTS=ON` でビルドしたCoreS3開発用ホストでは
+> `tts.type` に `kome-min`、`kome`、`mame` を指定でき、`ctx.audio.say()`
+> と `AudioLease::startSay()` に反映します。未指定の場合は従来の `FormantTTS` を使います。
+> Kome min は明示選択が必要です。Kome と Mame は実験的な選択肢で、音切れが起こることがあります。
+> 必要なSDモデルが再生前に利用できない場合は従来の合成エンジンに戻ります。
+> 明示的な `LocalSpeech` 呼び出しは利用不可を返します。
+> CoreS3で明示的にモデルを再生する場合は、音声出力を確保した後、モデルの開始前に
+> `ctx.audio.speaker.runtime.preparePlayback(24000)` を呼び出します。PCMは生成・送信せず、
+> 出力資源だけを先に確保します。利用不可などの失敗時はリースを解放します。
+> モデルの準備とビルドは[オフライン音声合成モデル](../../../../core/local_tts/README.md)
+> を参照してください。全体の音量は従来どおり `tts.volume` で設定します。
 
 ## オフライン音声合成を使う
 

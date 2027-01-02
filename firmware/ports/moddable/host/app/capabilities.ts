@@ -272,6 +272,9 @@ export type PreparedConversation = {
 }
 
 export type ConversationCapability = {
+  readonly LocalModelTTS?: {
+    create(options?: { preset?: 'kome-min' | 'kome' | 'mame'; voice?: number }): Result<TTS, ModOperationError>
+  }
   readonly GeminiSpeechTTS?: {
     create(options: { apiKey: string; model?: string; instructions?: string }): Result<TTS, ModOperationError>
   }

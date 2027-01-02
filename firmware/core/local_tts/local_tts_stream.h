@@ -6,6 +6,7 @@ extern "C" {
 #endif
 
 #define SC_LOCAL_TTS_RING_SAMPLES 8192
+#define SC_LOCAL_TTS_MAX_UTTERANCE_BYTES 4096
 /* Per-stream output bound, independent of input bytes and ring capacity. */
 #define SC_LOCAL_TTS_MAX_STREAM_SAMPLES (60u * SC_LOCAL_TTS_SAMPLE_RATE)
 typedef struct sc_local_tts_stream sc_local_tts_stream;
@@ -44,6 +45,12 @@ sc_local_tts_status sc_local_tts_stream_start(const sc_local_tts_platform *platf
 sc_local_tts_status sc_local_tts_stream_start_source(const sc_local_tts_platform *platform,
     const sc_local_tts_model_source *source, const char *text, size_t bytes,
     sc_local_tts_options options, sc_local_tts_stream **out);
+
+/* Internal standard renderer: one worker, engine, model owner and bounded ring
+   for all segments. The existing single-preset APIs remain unchanged. */
+sc_local_tts_status sc_local_tts_stream_start_utterance(const sc_local_tts_platform *platform,
+    const sc_local_tts_config *config, const sc_local_tts_model_source *source,
+    const char *text, size_t bytes, sc_local_tts_options options, sc_local_tts_stream **out);
 
 /* A single delivery relation shared by native, C++ MOD and XS adapters. */
 typedef enum { SC_LOCAL_TTS_PENDING, SC_LOCAL_TTS_SAMPLES, SC_LOCAL_TTS_END, SC_LOCAL_TTS_ERROR } sc_local_tts_poll_kind;

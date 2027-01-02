@@ -14,6 +14,9 @@ void sc_local_tts_register_external_models(const sc_local_tts_model_source* sour
 sc_local_tts_status sc_local_tts_start_preset(const sc_local_tts_platform *platform,
     sc_local_tts_preset preset, const char *text, size_t bytes, sc_local_tts_options options,
     sc_local_tts_stream **out);
+sc_local_tts_status sc_local_tts_start_utterance(const sc_local_tts_platform *platform,
+    sc_local_tts_preset preset, const char *text, size_t bytes, sc_local_tts_options options,
+    sc_local_tts_stream **out);
 #ifdef __cplusplus
 }
 #include <optional>

@@ -20,6 +20,9 @@ unsigned speakChunks=1, speakChunkSize=2, reportCalls{};
 size_t allocatedBytes{};
 unsigned pcmAllocations{}, pcmReleases{};
 void* allocatedPcm{};
+void* allocatedText{};
+unsigned textAllocations{},textReleases{};
+int speaksUntilFailure=-1;
 bool denyPcmAllocation{};
 sc_local_tts_stream* interleavedConsumer{};
 size_t firstReadyAt{}, interleavedSamples{};
@@ -35,6 +38,11 @@ void checkSamples(const int16_t* samples,size_t count) {
 bool recordText{};
 std::vector<std::string> synthesizedText;
 void* allocatePcm(size_t bytes) {
+    if(bytes!=SC_LOCAL_TTS_RING_SAMPLES*sizeof(int16_t)) {
+        assert(!allocatedText&&bytes>SC_LOCAL_TTS_MAX_TEXT_BYTES&&bytes<=SC_LOCAL_TTS_MAX_UTTERANCE_BYTES+1);
+        if(denyPcmAllocation)return nullptr;
+        allocatedText=std::malloc(bytes);if(allocatedText)++textAllocations;return allocatedText;
+    }
     assert(!allocatedPcm);
     allocatedBytes=bytes;
     assert(bytes==SC_LOCAL_TTS_RING_SAMPLES*sizeof(int16_t));
@@ -44,6 +52,7 @@ void* allocatePcm(size_t bytes) {
     return allocatedPcm;
 }
 void freePcm(void* ptr) {
+    if(ptr&&ptr==allocatedText){std::free(ptr);allocatedText=nullptr;++textReleases;return;}
     assert(ptr&&ptr==allocatedPcm);
     std::free(ptr);allocatedPcm=nullptr;++pcmReleases;
 }
@@ -181,6 +190,8 @@ extern "C" sc_local_tts_status sc_local_tts_speak(sc_local_tts*, const char* tex
     sc_local_tts_write write, void* user, sc_local_tts_stats*) {
     assert(ownerAlive && engineAlive);
     if (recordText) synthesizedText.emplace_back(text,bytes);
+    if(speaksUntilFailure==0)return SC_LOCAL_TTS_UNAVAILABLE;
+    if(speaksUntilFailure>0)--speaksUntilFailure;
     int16_t pcm[128]{};
     assert(speakChunkSize<=128);
     for(unsigned i=0;i<speakChunkSize;++i)pcm[i]=int16_t(i+1);
@@ -305,13 +316,15 @@ int main() {
     assert(std::holds_alternative<std::monostate>(renderLocalSpeech(platform,SC_KOME_MIN,{output},"abc",{},fallback)));
     assert(fallbackCalls == 1 && sampleWrites == 0 && output.prepareCalls==1);
     output.release();
-    successfulLoads = 1;
+    successfulLoads = 1; speaksUntilFailure=1;
     const std::string longText(SC_LOCAL_TTS_MAX_TEXT_BYTES + 1, 'x');
-    assert(std::get<Failure>(renderLocalSpeech(platform,SC_KOME_MIN,{output},longText,{},fallback)) == Failure::unsupported_capability);
-    assert(fallbackCalls == 1 && sampleWrites == 2);
-    output.abortPlayback();
+    // Synchronous fake completes the second-segment error before any consumer
+    // delivery. Fail-fast exposes no partial ring data; fallback remains legal.
+    assert(renderLocalSpeech(platform,SC_KOME_MIN,{output},longText,{},fallback)==success());
+    assert(fallbackCalls == 2 && sampleWrites == 0 && !allocatedText);
+    output.abortPlayback();speaksUntilFailure=-1;
     assert(std::get<Failure>(renderLocalSpeech(platform,SC_KOME_MIN,{output},"abc",{},nullptr)) == Failure::unsupported_capability);
-    assert(fallbackCalls == 1 && releases == loads);
+    assert(fallbackCalls == 2 && releases == loads);
     output.abortPlayback();
     successfulLoads = -1;
     assert(sc_local_tts_start_preset(&platform,SC_MAME,"x",1,{},&stream) == SC_LOCAL_TTS_OK);
@@ -499,7 +512,9 @@ int main() {
     assert(parts>=2&&reconstructed==japanese);
     recordText=true;synthesizedText.clear();sampleWrites=0;
     prepareBefore=streamingOutput.prepareCalls;
+    const auto beforeOwner=loads,beforeEngine=creates;
     assert(renderLocalSpeech(platform,SC_KOME_MIN,{streamingOutput},japanese,{},fallback)==success());
+    assert(loads==beforeOwner+1&&creates==beforeEngine+1&&!allocatedText&&textAllocations==textReleases);
     reconstructed.clear();
     for(const auto& piece:synthesizedText) reconstructed+=piece;
     assert(reconstructed==japanese&&sampleWrites==int(parts*2));

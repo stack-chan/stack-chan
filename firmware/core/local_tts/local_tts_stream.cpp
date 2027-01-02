@@ -1,4 +1,5 @@
 #include "local_tts_stream.h"
+#include "local_tts_segments.hpp"
 #include <atomic>
 #include <algorithm>
 #include <cstring>
@@ -75,12 +76,15 @@ struct sc_local_tts_stream {
     sc_local_tts_model_source source{};
     int16_t *pcm{};
     char text[SC_LOCAL_TTS_MAX_TEXT_BYTES + 1]{};
+    char *longText{};
+    bool utterance{};
+    const char* input() const { return longText ? longText : text; }
     size_t bytes{};
     std::atomic<uint32_t> read{0}, written{0};
     std::atomic<bool> cancelled{false};
     StreamLifetime lifetime{};
     sc_local_tts_status result{SC_LOCAL_TTS_OK};
-    uint64_t started{}, consumerStarted{}, consumerProgress{}, lastYield{}, lastCallback{};
+    uint64_t started{}, activeStarted{}, activeProgressStart{}, consumerStarted{}, consumerProgress{}, lastYield{}, lastCallback{};
     uint32_t consumerWritten{};
     bool hasCallback{};
     sc_local_tts_stream_metrics metrics{};
@@ -89,6 +93,7 @@ struct sc_local_tts_stream {
 
 static void release(sc_local_tts_stream *s) {
     if (s->pcm) s->platform.free_pcm(s->pcm);
+    if (s->longText) s->platform.free_pcm(s->longText);
     delete s;
     leased.store(false, std::memory_order_release);
 }
@@ -105,7 +110,7 @@ static void cooperate(sc_local_tts_stream *s) {
 }
 
 static bool budgetExpired(sc_local_tts_stream* s,uint64_t now) {
-    if (activeExpired(now-s->started,s->metrics.progress_backpressure_us) ||
+    if (activeExpired(now-s->activeStarted,s->metrics.progress_backpressure_us-s->activeProgressStart) ||
         now-s->started>=wallBudgetUs) {
         s->deadline=true;
         return true;
@@ -176,7 +181,7 @@ static bool isCancelled(void *arg) {
 static void run(void *arg) {
     auto *s = static_cast<sc_local_tts_stream *>(arg);
     sc_local_tts *engine = nullptr;
-    s->started = s->lastYield = s->platform.now_us();
+    s->started = s->activeStarted = s->lastYield = s->platform.now_us();
     s->metrics.preset = s->source.load ? s->source.preset : UINT32_MAX;
     void *modelOwner = nullptr;
     auto result = isCancelled(s) ? SC_LOCAL_TTS_CANCELLED : SC_LOCAL_TTS_OK;
@@ -191,9 +196,21 @@ static void run(void *arg) {
         if (s->cancelled.load()) result = SC_LOCAL_TTS_CANCELLED;
         else if (budgetExpired(s,s->platform.now_us())) result = SC_LOCAL_TTS_FAILED;
         else {
-            const auto synthesisStart = s->platform.now_us();
-            result = sc_local_tts_speak(engine, s->text, s->bytes, s->options, enqueue, s, nullptr);
-            s->metrics.synthesis_us = s->platform.now_us() - synthesisStart;
+            for (size_t offset=0; offset<s->bytes && result==SC_LOCAL_TTS_OK;) {
+                if (isCancelled(s)) { result=SC_LOCAL_TTS_CANCELLED; break; }
+                if (budgetExpired(s,s->platform.now_us())) { result=SC_LOCAL_TTS_FAILED; break; }
+                if (offset) {
+                    s->activeStarted=s->platform.now_us();
+                    s->activeProgressStart=s->metrics.progress_backpressure_us;
+                }
+                const auto remaining=std::string_view(s->input()+offset,s->bytes-offset);
+                const size_t bytes=s->utterance ? stackchan::local_tts::localSegment(remaining) : remaining.size();
+                if (!bytes) { result=SC_LOCAL_TTS_INVALID; break; }
+                const auto synthesisStart=s->platform.now_us();
+                result=sc_local_tts_speak(engine,remaining.data(),bytes,s->options,enqueue,s,nullptr);
+                s->metrics.synthesis_us+=s->platform.now_us()-synthesisStart;
+                offset+=bytes;
+            }
         }
     }
     sc_local_tts_destroy(engine);
@@ -213,13 +230,13 @@ static void run(void *arg) {
     if (report) report(&metrics);
 }
 
-static sc_local_tts_status start(const sc_local_tts_platform *p,
+static sc_local_tts_status start(bool utterance, const sc_local_tts_platform *p,
     const sc_local_tts_config *c, const sc_local_tts_model_source *source, const char *text, size_t bytes,
     sc_local_tts_options options, sc_local_tts_stream **out) {
     if (!out) return SC_LOCAL_TTS_INVALID;
     *out = nullptr;
     if (!p || !p->spawn || !p->sleep_ms || !p->now_us || !p->alloc_pcm || !p->free_pcm ||
-        (!c && (!source || !source->load || !source->release)) || !text || !bytes || bytes > SC_LOCAL_TTS_MAX_TEXT_BYTES) return SC_LOCAL_TTS_INVALID;
+        (!c && (!source || !source->load || !source->release)) || !text || !bytes || bytes > (utterance ? SC_LOCAL_TTS_MAX_UTTERANCE_BYTES : SC_LOCAL_TTS_MAX_TEXT_BYTES)) return SC_LOCAL_TTS_INVALID;
     bool expected = false;
     if (!leased.compare_exchange_strong(expected, true)) return SC_LOCAL_TTS_BUSY;
     auto *s = new (std::nothrow) sc_local_tts_stream{*p, c ? *c : sc_local_tts_config{}, options};
@@ -228,8 +245,14 @@ static sc_local_tts_status start(const sc_local_tts_platform *p,
         return SC_LOCAL_TTS_MEMORY;
     }
     if (source) s->source = *source;
-    std::memcpy(s->text, text, bytes);
-    s->text[bytes] = '\0';
+    s->utterance=utterance;
+    if (bytes>SC_LOCAL_TTS_MAX_TEXT_BYTES) {
+        s->longText=static_cast<char*>(p->alloc_pcm(bytes+1));
+        if (!s->longText) {release(s);return SC_LOCAL_TTS_MEMORY;}
+    }
+    auto* input=s->longText?s->longText:s->text;
+    std::memcpy(input,text,bytes);
+    input[bytes]='\0';
     s->bytes = bytes;
     s->consumerStarted = s->consumerProgress = p->now_us();
     s->pcm = static_cast<int16_t *>(p->alloc_pcm(ringSize * sizeof(int16_t)));
@@ -244,13 +267,19 @@ static sc_local_tts_status start(const sc_local_tts_platform *p,
 sc_local_tts_status sc_local_tts_stream_start(const sc_local_tts_platform *p,
     const sc_local_tts_config *config, const char *text, size_t bytes,
     sc_local_tts_options options, sc_local_tts_stream **out) {
-    return start(p, config, nullptr, text, bytes, options, out);
+    return start(false,p, config, nullptr, text, bytes, options, out);
 }
 
 sc_local_tts_status sc_local_tts_stream_start_source(const sc_local_tts_platform *p,
     const sc_local_tts_model_source *source, const char *text, size_t bytes,
     sc_local_tts_options options, sc_local_tts_stream **out) {
-    return start(p, nullptr, source, text, bytes, options, out);
+    return start(false,p, nullptr, source, text, bytes, options, out);
+}
+
+sc_local_tts_status sc_local_tts_stream_start_utterance(const sc_local_tts_platform *p,
+    const sc_local_tts_config *config, const sc_local_tts_model_source *source,
+    const char *text, size_t bytes, sc_local_tts_options options, sc_local_tts_stream **out) {
+    return start(true,p,config,source,text,bytes,options,out);
 }
 
 static sc_local_tts_poll_result poll(sc_local_tts_stream *s, int16_t *dst, size_t capacity,

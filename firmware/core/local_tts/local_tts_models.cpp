@@ -17,7 +17,7 @@ void sc_local_tts_register_external_models(const sc_local_tts_model_source* sour
 #endif
 }
 
-sc_local_tts_status sc_local_tts_start_preset(const sc_local_tts_platform *platform,
+static sc_local_tts_status startPreset(bool utterance, const sc_local_tts_platform *platform,
     sc_local_tts_preset preset, const char *text, size_t bytes, sc_local_tts_options options,
     sc_local_tts_stream **out) {
     if (!out) return SC_LOCAL_TTS_INVALID;
@@ -27,7 +27,8 @@ sc_local_tts_status sc_local_tts_start_preset(const sc_local_tts_platform *platf
     const auto* registered = externalSource.load(std::memory_order_acquire);
     if (!registered) return SC_LOCAL_TTS_UNAVAILABLE;
     const sc_local_tts_model_source source{static_cast<unsigned>(preset), registered->load, registered->release};
-    return sc_local_tts_stream_start_source(platform, &source, text, bytes, options, out);
+    return utterance ? sc_local_tts_stream_start_utterance(platform, nullptr, &source, text, bytes, options, out)
+                     : sc_local_tts_stream_start_source(platform, &source, text, bytes, options, out);
 #else
     sc_local_tts_config config{};
     config.low_memory = true;
@@ -48,6 +49,18 @@ sc_local_tts_status sc_local_tts_start_preset(const sc_local_tts_platform *platf
         config.voice = {voice.data, voice.size};
         config.english = {words.data, words.size};
     } else return SC_LOCAL_TTS_INVALID;
-    return sc_local_tts_stream_start(platform, &config, text, bytes, options, out);
+    return utterance ? sc_local_tts_stream_start_utterance(platform, &config, nullptr, text, bytes, options, out)
+                     : sc_local_tts_stream_start(platform, &config, text, bytes, options, out);
 #endif
+}
+
+sc_local_tts_status sc_local_tts_start_preset(const sc_local_tts_platform *platform,
+    sc_local_tts_preset preset, const char *text, size_t bytes, sc_local_tts_options options,
+    sc_local_tts_stream **out) {
+    return startPreset(false, platform, preset, text, bytes, options, out);
+}
+sc_local_tts_status sc_local_tts_start_utterance(const sc_local_tts_platform *platform,
+    sc_local_tts_preset preset, const char *text, size_t bytes, sc_local_tts_options options,
+    sc_local_tts_stream **out) {
+    return startPreset(true, platform, preset, text, bytes, options, out);
 }

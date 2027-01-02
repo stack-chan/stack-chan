@@ -430,7 +430,7 @@ function moddableOutputArgumentsFor(outputDirectory) {
  * @param {string} outputDirectory - Repository-local build output root.
  * @returns {string} Generated wrapper manifest path.
  */
-function prepareBundleManifest(target, sdkconfigDirectory, outputDirectory) {
+export function prepareBundleManifest(target, sdkconfigDirectory, outputDirectory) {
   const directory = path.join(outputDirectory, 'generated', 'bundle-manifests', target.name)
   const overrideManifestPath = path.join(directory, 'sdkconfig.json')
   const bundleManifestPath = path.join(

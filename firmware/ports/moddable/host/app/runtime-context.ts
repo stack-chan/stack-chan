@@ -1014,6 +1014,28 @@ export class StackchanRuntimeContext implements StackchanContext {
       }, 'conversation-failed')
     }
     const capability: ConversationCapability = {
+      LocalModelTTS: {
+        create: (options = {}) => {
+          if (this.#closed) return contextClosed()
+          const module = 'stackchan/voice/local-model-tts'
+          if (!Modules.has(module)) return err({ code: 'unsupported', message: 'Local model speech is unavailable' })
+          return attempt(() => {
+            const preset = options.preset ?? 'kome-min'
+            const voice = options.voice ?? (preset === 'mame' ? 1 : 0)
+            if (
+              !['kome-min', 'kome', 'mame'].includes(preset) ||
+              !Number.isInteger(voice) ||
+              voice < 0 ||
+              voice > (preset === 'mame' ? 3 : 0)
+            )
+              throw new RangeError('Invalid local model speech options')
+            const { createLocalModelTTS } = Modules.importNow(module, true) as {
+              createLocalModelTTS(preset: 'kome-min' | 'kome' | 'mame', voice: number): TTS
+            }
+            return scopeSpeechTTS(createLocalModelTTS(preset, voice), this.#lifecycleCapability)
+          }, 'conversation-failed')
+        },
+      },
       GeminiSpeechTTS: {
         create: (options) => {
           if (this.#closed) return contextClosed()

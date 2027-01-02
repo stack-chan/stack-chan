@@ -610,6 +610,64 @@ for (const name of ['CascadedConversation', 'LiveConversation']) {
   })
 }
 
+test('a scoped MOD can use the local model TTS in CascadedConversation', async () => {
+  const root = createContext()
+  const scope = root.createScopedContext()
+  const { LocalModelTTS, CascadedConversation } = scope.conversation
+  assert.ok(LocalModelTTS)
+  resetModules({})
+  expectError(LocalModelTTS.create(), 'unsupported')
+  const requests: unknown[][] = []
+  const signals: Array<{ aborted: boolean }> = []
+  const tts = {
+    capabilities: { input: 'segmented', output: 'streaming' },
+    async open({ signal }) {
+      signals.push(signal)
+      return { async close() {} }
+    },
+  }
+  resetModules({
+    'stackchan/voice/local-model-tts': {
+      createLocalModelTTS: (...args) => {
+        requests.push(args)
+        return tts
+      },
+    },
+    'stackchan/voice': { CascadedConversation: { create: (provider) => provider } },
+    'mod-conversation': {
+      async openModConversation({ conversation }) {
+        return { ok: true, value: { ...conversation, async close() {} } }
+      },
+    },
+  })
+  assert.ok(LocalModelTTS.create({ preset: 'kome', voice: 0 }).ok)
+  assert.ok(LocalModelTTS.create({ preset: 'mame' }).ok)
+  expectError(LocalModelTTS.create({ preset: 'kome', voice: 1 }), 'conversation-failed')
+  const speech = LocalModelTTS.create()
+  assert.ok(speech.ok)
+  assert.deepEqual(requests, [
+    ['kome', 0],
+    ['mame', 1],
+    ['kome-min', 0],
+  ])
+  const prepared = CascadedConversation.create({ provider: { tts: speech.value } })
+  assert.ok(prepared.ok)
+  const started = await prepared.value.start()
+  assert.ok(started.ok)
+  assert.equal(started.value.tts, speech.value)
+  const opened = await speech.value.open({
+    signal: root.lifecycle.signal,
+    format: { encoding: 'pcm_s16le', sampleRate: 24000, channels: 1 },
+    voice: 'default',
+  })
+  assert.equal(signals[0].aborted, false)
+  await scope.lifecycle.close()
+  assert.equal(signals[0].aborted, true)
+  assert.equal(root.lifecycle.signal.aborted, false)
+  await opened.close()
+  expectError(LocalModelTTS.create(), 'context-closed')
+  await root.lifecycle.close()
+})
 test('a scoped MOD can pass host Gemini speech directly to CascadedConversation', async () => {
   const root = createContext()
   const scope = root.createScopedContext()

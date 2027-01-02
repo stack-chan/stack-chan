@@ -595,8 +595,15 @@ export function createScopedContext(
       close: clearTouchListeners,
     },
   }
+  const localModel = conversation?.LocalModelTTS
   const gemini = conversation?.GeminiSpeechTTS
   const scopedConversation: ConversationCapability | undefined = conversation && {
+    LocalModelTTS: localModel && {
+      create(options) {
+        const result = closed() ?? localModel.create(options)
+        return result.ok ? ok(scopeSpeechTTS(result.value, lifecycle)) : result
+      },
+    },
     GeminiSpeechTTS: gemini && {
       create(options) {
         const result = closed() ?? gemini.create(options)

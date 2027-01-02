@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import {
   existsSync,
   lstatSync,
@@ -28,7 +29,7 @@ const dependenciesByPlatform = {
 
 /**
  * Seeds a generated ESP32 IDF manifest before Moddable adds dependencies.
- * @param {{outputDirectory: string, platformName: string, applicationName: string, mode: string, museSdkDirectory?: string}} options - Build output configuration.
+ * @param {{outputDirectory: string, platformName: string, applicationName: string, mode: string, museSdkDirectory?: string, localTtsRoots?: {kome: string, mame: string}}} options - Build output configuration.
  * @returns {string} Path to the prepared IDF component manifest.
  */
 export function prepareCoreS3IdfDependencies({
@@ -39,6 +40,7 @@ export function prepareCoreS3IdfDependencies({
   realtime = false,
   solutionDirectory,
   museSdkDirectory,
+  localTtsRoots,
 }) {
   if (!outputDirectory) throw new Error('Build output directory is required')
   const baseDependencies = dependenciesByPlatform[platformName]
@@ -119,6 +121,45 @@ export function prepareCoreS3IdfDependencies({
     }
   }
 
+  if (localTtsRoots) {
+    if (platformName !== 'm5stackchan_cores3') throw new Error('Local TTS trial requires M5StackChan CoreS3')
+    const components = path.join(mainDirectory, '..', 'components')
+    mkdirSync(components, { recursive: true })
+    if (!localTtsRoots.kome || !localTtsRoots.mame)
+      throw new Error('Set STACKCHAN_KOME_ROOT and STACKCHAN_MAME_ROOT to pinned upstream checkouts')
+    const modelPack = fileURLToPath(new URL('../../../../core/local_tts/model_pack/model_pack.py', import.meta.url))
+    execFileSync(
+      'python3',
+      [
+        modelPack,
+        'stage-notices',
+        '--kome',
+        realpathSync(localTtsRoots.kome),
+        '--mame',
+        realpathSync(localTtsRoots.mame),
+        '--output',
+        path.join(outputDirectory, 'generated', 'local-tts-notices'),
+      ],
+      { stdio: 'inherit' },
+    )
+    for (const [name, source] of [
+      ['kome-tts-esp32', localTtsRoots.kome],
+      ['mame-tts-esp32', localTtsRoots.mame],
+    ]) {
+      linkComponent(realpathSync(source), path.join(components, name))
+    }
+    const source = fileURLToPath(new URL('../../../../core/local_tts/stackchan_local_tts', import.meta.url))
+    linkComponent(source, path.join(components, 'stackchan_local_tts'))
+    const tmpDirectory = path.resolve(mainDirectory, '../..')
+    const header = path.join(tmpDirectory, 'stackchan_local_tts_trial.h')
+    const base = path.dirname(source).replaceAll('\\', '/')
+    const include = `#include "${base}/stackchan_local_tts/local_tts_esp.h"\n#include "${base}/local_tts_models.h"\n`
+    if (needsUpdate(header, include)) {
+      const object = path.join(tmpDirectory, 'local-tts-native.c.o')
+      if (existsSync(object)) unlinkSync(object)
+      writeFileSync(header, include)
+    }
+  }
   if (realtime) {
     if (!['m5stack_cores3', 'm5stackchan_cores3'].includes(platformName) || !solutionDirectory)
       throw new Error('RealtimeConversation requires CoreS3 and ESP_WEBRTC_SOLUTION')

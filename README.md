@@ -18,6 +18,10 @@ This repository provides firmware with M5StackChan CoreS3 as its standard config
 
 If this is your first Stack-chan, start with a preassembled M5StackChan and the browser tools.
 
+<p align="center">
+  <img src="./docs/images/usb.svg" alt="Connect via USB. The face appears when flashing finishes.">
+</p>
+
 ### 1. Get an M5StackChan
 
 The standard M5StackChan AI Desktop Robot (K151) package is enough to get started.
@@ -118,3 +122,7 @@ See [LICENSE](./LICENSE).
   note         = {Open-source hardware and software.},
 }
 ```
+
+<p align="center">
+  <img src="./docs/images/sleep.svg" alt="Good night, Stack-chan">
+</p>

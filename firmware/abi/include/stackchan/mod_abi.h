@@ -108,6 +108,7 @@ enum sc_operation {
     SC_FACE_GAZE,
     SC_FACE_MOTION,
     SC_AUDIO_ABORT = 374,
+    SC_AUDIO_PREPARE = 78,
     SC_AUDIO_DRAIN = 79,
     SC_CAMERA_AVAILABLE = 80,
     SC_CAMERA_START,

@@ -8,7 +8,7 @@ PlaybackStats CoreS3Playback::stats() const {
     return meter_.get(esp_timer_get_time());
 }
 
-Status CoreS3Playback::start(PcmFormat format, MediaBudget budget) {
+Status CoreS3Playback::start(PcmFormat format, MediaBudget budget, Placement placement) {
     const auto bytes = capacity(budget, format);
     if (auto* failure = std::get_if<Failure>(&bytes))
         return *failure;
@@ -25,7 +25,10 @@ Status CoreS3Playback::start(PcmFormat format, MediaBudget budget) {
     const uint32_t storageMs = uint64_t(std::get<size_t>(bytes)) * 1000 / (2 * rate_);
     timeoutMs_ = 1000 + storageMs;
     meter_.arm(CoreS3Stream::playbackDmaFrames);
-    if (xTaskCreate(loop, "speaker-feed", 6144, this, 3, &task_) != pdPASS) {
+    const auto created=placement==Placement::core0
+        ? xTaskCreatePinnedToCore(loop, "speaker-feed", 6144, this, 3, &task_, 0)
+        : xTaskCreate(loop, "speaker-feed", 6144, this, 3, &task_);
+    if (created != pdPASS) {
         task_ = nullptr;
         rate_ = 0;
         meter_.end();
@@ -33,7 +36,18 @@ Status CoreS3Playback::start(PcmFormat format, MediaBudget budget) {
         queue_.close();
         return Failure::resource_exhausted;
     }
+    placement_=placement;
     return success();
+}
+
+Status CoreS3Playback::prepare(PcmFormat format, MediaBudget budget, Placement placement) {
+    if (rate_) {
+        std::lock_guard lock(mutex_);
+        if (error_) return *error_;
+        if (discard_) return Failure::cancelled;
+        return rate_ == format.sampleRate && placement_==placement && !draining_ ? success() : Status(Failure::device_busy);
+    }
+    return start(format, budget, placement);
 }
 
 Status CoreS3Playback::write(PcmFormat format, MediaBudget budget, const int16_t* samples, size_t count) {

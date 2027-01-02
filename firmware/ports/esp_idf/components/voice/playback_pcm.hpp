@@ -30,6 +30,12 @@ class PlaybackPcm {
                     return result;
                 started_ = true;
                 phase_ = step_;
+            } else if (step_ == rate / 2) {
+                // The 24 kHz local-TTS wire path is exactly factor two.
+                // Its midpoint is bit-identical to the general interpolator;
+                // preserve the codec's existing 48 kHz clock and output frames.
+                if (!emit((int32_t(previous_) + sample) / 2) || !emit(sample))
+                    return result;
             } else {
                 while (phase_ <= rate) {
                     if (!emit((previous_ * (rate - phase_) + sample * phase_) / rate))

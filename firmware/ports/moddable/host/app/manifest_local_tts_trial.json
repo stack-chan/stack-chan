@@ -1,0 +1,6 @@
+{
+  "include": [
+    "./manifest_m5stackchan_cores3.json",
+    "../modules/voice/local-tts/manifest.json"
+  ]
+}

@@ -61,6 +61,10 @@ export default defineMod({
 ｽﾀｯｸﾁｬﾝの API においては **座標の単位はメートル、角度の単位はラジアンになります**。
 座標系との対応は実際のソースコード（[`mods/examples/media_player/look-around.js`](../../mods/examples/media_player/look-around.js) など）も参考にしてください。
 
+<p align="center">
+  <img src="../images/axes.svg" alt="緑の点を目で追い、続いて首を動かすｽﾀｯｸﾁｬﾝ">
+</p>
+
 ## 型
 
 ### StackchanContext

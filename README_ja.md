@@ -18,6 +18,10 @@
 
 初めてｽﾀｯｸﾁｬﾝを使う場合は、組み立て済みのM5StackChanを用意し、Webツールから始めるのが簡単です。
 
+<p align="center">
+  <img src="./docs/images/usb.svg" alt="USBで接続し、書き込みが完了すると顔が表示される">
+</p>
+
 ### 1. M5StackChanを用意する
 
 M5StackChan AIデスクトップロボット（K151）単体で始められます。
@@ -118,3 +122,7 @@ Stack-chan RTとタカオ版Core2 + SG90向けのファームウェアは、ソ�
   note         = {Open-source hardware and software.},
 }
 ```
+
+<p align="center">
+  <img src="./docs/images/sleep.svg" alt="おやすみ、ｽﾀｯｸﾁｬﾝ">
+</p>

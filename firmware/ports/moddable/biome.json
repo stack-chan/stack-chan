@@ -14,7 +14,8 @@
       "!mods/examples/avatar-dsl/tests/oracle.json",
       "!host/modules/camera/wasm/runtime-bitmap-port.js",
       "!host/modules/audio/wasm/audio-bridge.js",
-      "!host/modules/camera/wasm/camera-bridge.js"
+      "!host/modules/camera/wasm/camera-bridge.js",
+      "!host/modules/voice/local-tts/local-tts-native.js"
     ],
     "ignoreUnknown": false
   },

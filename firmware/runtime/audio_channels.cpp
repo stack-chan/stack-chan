@@ -173,14 +173,14 @@ sc_status ModAudioChannels::stopMedia(bool discard) {
     return result;
 }
 
-sc_status ModAudioChannels::say(Speaker legacy, std::string_view text) {
+sc_status ModAudioChannels::say(Speaker legacy, std::string_view text, RenderSpeech selected) {
     if (!permits(Use::transient))
         return SC_BUSY;
     std::optional<OutputLease> lease;
     if (const auto result = acquireTransient(legacy.runtime, lease); result != SC_OK)
         return result;
-    const auto rendered = status(render_({lease->runtime()}, text, {}));
-    const auto released = status(lease->finish(false));
+    const auto rendered = status((selected ? selected : render_)({lease->runtime()}, text, {}));
+    const auto released = status(lease->finish(rendered != SC_OK));
     restoreMedia();
     return rendered == SC_OK ? released : rendered;
 }
@@ -269,7 +269,7 @@ void ModAudioChannels::reset() {
     job_.reset();
 }
 
-int32_t ModAudioChannels::call(uint32_t op, uint8_t* data, uint32_t size) {
+int32_t ModAudioChannels::call(uint32_t op, uint8_t* data, uint32_t size, RenderSpeech selected) {
     switch (op) {
     case SC_AUDIO_LEASE_OPEN: {
         if (closing_)
@@ -328,7 +328,7 @@ int32_t ModAudioChannels::call(uint32_t op, uint8_t* data, uint32_t size) {
         }
         if (!permits(Use::transient))
             return SC_BUSY;
-        auto work = std::unique_ptr<Job>(new (std::nothrow) Job(render_, token, id()));
+        auto work = std::unique_ptr<Job>(new (std::nothrow) Job(selected ? selected : render_, token, id()));
         if (!work)
             return SC_LIMIT;
         if (op == SC_AUDIO_START_SAY) {

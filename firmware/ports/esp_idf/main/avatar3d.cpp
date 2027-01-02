@@ -65,6 +65,8 @@ int effectScene(std::string_view key) {
 struct Layers {
     uint8_t arena[460800];
     face::Graphics3D graphics;
+
+    Layers() { graphics.init(320, 240, arena, sizeof(arena)); }
 };
 
 struct Renderer::Frame {
@@ -165,9 +167,8 @@ struct Renderer::Frame {
         if (rotated) {
             if (!layers)
                 layers = allocate<Layers>();
-            if (!layers)
+            if (!layers || !layers->graphics.isInitialized())
                 return false;
-            layers->graphics.init(320, 240, layers->arena, sizeof(layers->arena));
             canvas.renderer = &layers->graphics;
         } else {
             if (revisionChanged)

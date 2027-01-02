@@ -1,3 +1,4 @@
+#include "stackchan/local_speech_abi.h"
 #include "installed_mod.hpp"
 #include "chat_audioio_wire.hpp"
 #include "dynamixel_host.hpp"
@@ -275,6 +276,7 @@ void InstalledMod::release(bool discardPlayback) {
     motionTimer_.reset();
     motionInterval_ = 0;
     motionTick_ = false;
+    if (platform_.localSpeechCall) platform_.localSpeechCall(SC_LOCAL_SPEECH_CLOSE, nullptr, 0);
     koe_.close();
     mp3_.close();
     frameTimer_.reset();
@@ -917,6 +919,10 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
     case SC_INPUT_TEST_CAPTURE:
     case SC_INPUT_TEST_DELIVERED:
         return ctx_.inputDevices ? ctx_.inputDevices->call(op, data, size) : SC_UNAVAILABLE;
+    case SC_LOCAL_SPEECH_START:
+    case SC_LOCAL_SPEECH_READ:
+    case SC_LOCAL_SPEECH_CLOSE:
+        return platform_.localSpeechCall ? platform_.localSpeechCall(op, data, size) : int32_t(SC_UNAVAILABLE);
     case SC_KOE_READ24:
     case SC_KOE_READ: {
 #if CONFIG_STACKCHAN_TRACE_PLAYBACK_RENDER
@@ -1204,7 +1210,8 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
     case SC_SAY:
         if (size > SC_AUDIO_SAY_MAX_BYTES)
             return SC_LIMIT;
-        return audioChannels_.say(ctx_.conversation.speaker, text);
+        return audioChannels_.say(ctx_.conversation.speaker, text,
+                                  platform_.selectSpeechRenderer ? platform_.selectSpeechRenderer() : nullptr);
     case SC_AUDIO_LEASE_OPEN:
     case SC_AUDIO_LEASE_CLOSE:
     case SC_AUDIO_LEASE_ABORT:
@@ -1213,7 +1220,9 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
     case SC_AUDIO_MEDIA_START:
     case SC_AUDIO_MEDIA_STATE:
     case SC_AUDIO_MEDIA_GAIN:
-        return audioChannels_.call(op, data, size);
+        return audioChannels_.call(op, data, size,
+                                   op == SC_AUDIO_START_SAY && platform_.selectSpeechRenderer
+                                       ? platform_.selectSpeechRenderer() : nullptr);
     case SC_AUDIO_END_READ:
         if (size != sizeof(sc_audio_end))
             return SC_INVALID;
@@ -1282,6 +1291,12 @@ int32_t InstalledMod::call(uint32_t op, uint8_t* data, uint32_t size) {
 #endif
         return transfer(false, data, size);
     }
+    case SC_AUDIO_PREPARE:
+        if (!read(data, size, value) || value < 8000 || value > 48000)
+            return SC_INVALID;
+        if (auto* output = audioChannels_.rawOutput())
+            return status(output->preparePlayback({value, 1}));
+        return SC_UNAVAILABLE;
     case SC_AUDIO_DRAIN:
         if (size)
             return SC_INVALID;

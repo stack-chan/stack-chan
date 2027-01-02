@@ -9,6 +9,9 @@
 #include "driver/sdspi_host.h"
 #include "esp_rom_gpio.h"
 #include "esp_vfs_fat.h"
+#include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include "soc/gpio_sig_map.h"
 #include "stackchan/board_bus.hpp"
 #include <mutex>
@@ -20,23 +23,37 @@ namespace {
 constexpr char mountPoint[] = "/sdcard";
 constexpr char directory[] = "/sdcard/mods";
 std::mutex cardMutex;
+bool lock(std::unique_lock<std::mutex>& guard, CancelCheck cancel, void* context) {
+    if (!cancel) { guard.lock(); return true; }
+    const auto start = esp_timer_get_time();
+    while (!cancel(context) && esp_timer_get_time() - start < 2000000) {
+        if (guard.try_lock()) return true;
+        vTaskDelay(1);
+    }
+    return false;
+}
 class Bus {
-    std::lock_guard<std::mutex> guard_{board::spiBus()};
+    std::unique_lock<std::mutex> guard_{board::spiBus(), std::defer_lock};
 
   public:
-    Bus() {
+    Bus(CancelCheck cancel = nullptr, void* context = nullptr) {
+        if (!lock(guard_, cancel, context)) return;
         esp_rom_gpio_connect_in_signal(GPIO_NUM_35, FSPIQ_IN_IDX, false);
         gpio_set_direction(GPIO_NUM_35, GPIO_MODE_INPUT);
     }
-    ~Bus() { gpio_set_direction(GPIO_NUM_35, GPIO_MODE_OUTPUT); }
+    explicit operator bool() const { return guard_.owns_lock(); }
+    ~Bus() { if (guard_.owns_lock()) gpio_set_direction(GPIO_NUM_35, GPIO_MODE_OUTPUT); }
 };
 class Card {
-    std::lock_guard<std::mutex> guard_{cardMutex};
+    std::unique_lock<std::mutex> guard_{cardMutex, std::defer_lock};
     sdmmc_card_t* card_{};
 
   public:
-    bool open() {
-        Bus bus;
+    Card(CancelCheck cancel = nullptr, void* context = nullptr) { lock(guard_, cancel, context); }
+    bool open(CancelCheck cancel = nullptr, void* context = nullptr) {
+        if (!guard_.owns_lock()) return false;
+        Bus bus(cancel, context);
+        if (!bus) return false;
         sdmmc_host_t host = SDSPI_HOST_DEFAULT();
         host.slot = SPI2_HOST;
         sdspi_device_config_t device = SDSPI_DEVICE_CONFIG_DEFAULT();
@@ -55,9 +72,13 @@ class Card {
 };
 #else
 constexpr char directory[] = "mods";
-struct Bus {};
+struct Bus {
+    Bus(CancelCheck = nullptr, void* = nullptr) {}
+    explicit operator bool() const { return true; }
+};
 struct Card {
-    bool open() const { return true; }
+    Card(CancelCheck = nullptr, void* = nullptr) {}
+    bool open(CancelCheck = nullptr, void* = nullptr) const { return true; }
 };
 #endif
 bool filename(const char* name) {
@@ -118,33 +139,34 @@ Result list(void* context, Entry entry) {
     return closedir(files) == 0 ? result : Result::io;
 }
 
-Result read(const char* name, uint8_t* output, size_t capacity, size_t& used) {
+static Result readMounted(const char* path, uint8_t* output, size_t capacity, size_t& used,
+                       CancelCheck cancel, void* context, bool exact) {
     used = 0;
-    if (!filename(name) || !output || !capacity)
-        return Result::invalid;
-    Card card;
-    if (!card.open())
-        return Result::unavailable;
-    const FilePath path(name);
+    if (!output || !capacity) return Result::invalid;
+    if (cancel && cancel(context)) return Result::unavailable;
     FILE* file;
     size_t length;
     {
-        [[maybe_unused]] Bus bus;
+        Bus bus(cancel, context);
+        if (!bus || (cancel && cancel(context))) return Result::unavailable;
         struct stat info{};
-        if (stat(path.text, &info) != 0)
+        if (stat(path, &info) != 0)
             return filesystemError();
         if (!S_ISREG(info.st_mode) || info.st_size <= 0)
             return Result::invalid;
         if (uint64_t(info.st_size) > capacity)
             return Result::tooLarge;
         length = size_t(info.st_size);
-        file = std::fopen(path.text, "rb");
+        if (exact && length != capacity) return Result::invalid;
+        file = std::fopen(path, "rb");
         if (!file)
             return filesystemError();
     }
     size_t offset = 0;
     while (offset < length) {
-        [[maybe_unused]] Bus bus;
+        if (cancel && cancel(context)) break;
+        Bus bus(cancel, context);
+        if (!bus) break;
         const size_t count = length - offset > 4096 ? 4096 : length - offset;
         if (std::fread(output + offset, 1, count, file) != count)
             break;
@@ -157,4 +179,40 @@ Result read(const char* name, uint8_t* output, size_t capacity, size_t& used) {
     used = offset;
     return Result::ok;
 }
+Result read(const char* name, uint8_t* output, size_t capacity, size_t& used) {
+    used = 0;
+    if (!filename(name) || !output || !capacity) return Result::invalid;
+    const FilePath path(name);
+    Card card;
+    if (!card.open()) return Result::unavailable;
+    return readMounted(path.text, output, capacity, used, nullptr, nullptr, false);
+}
+#ifdef STACKCHAN_HAS_LOCAL_TTS
+Result readModels(const local_tts_pack::ModelId (&ids)[3], uint8_t* const (&outputs)[3],
+                  const size_t (&sizes)[3], CancelCheck cancel, void* context) {
+    using namespace local_tts_pack;
+    const Model* selected[3]{};
+    for (unsigned i = 0; i < 3; ++i) {
+        for (const auto& model : models) if (model.id == ids[i]) selected[i] = &model;
+        if (!selected[i] || !outputs[i] || sizes[i] != selected[i]->bytes) return Result::invalid;
+    }
+    if (cancel && cancel(context)) return Result::unavailable;
+    Card card(cancel, context);
+    if (!card.open(cancel, context)) return Result::unavailable;
+    for (unsigned i = 0; i < 3; ++i) {
+        char path[128]{};
+#ifdef ESP_PLATFORM
+        constexpr char prefix[] = "/sdcard/";
+#else
+        constexpr char prefix[] = "";
+#endif
+        const int length = std::snprintf(path, sizeof(path), "%s%s/%s", prefix, local_tts_pack::directory, selected[i]->filename);
+        if (length < 0 || size_t(length) >= sizeof(path)) return Result::invalid;
+        size_t used = 0;
+        auto result = readMounted(path, outputs[i], sizes[i], used, cancel, context, true);
+        if (result != Result::ok || used != sizes[i]) return result == Result::ok ? Result::io : result;
+    }
+    return Result::ok;
+}
+#endif
 } // namespace stackchan::sd_card

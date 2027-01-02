@@ -58,6 +58,10 @@ Rotation follows the right-hand rule around the positive direction of each axis:
 **Coordinates use meters and angles use radians.**
 See how the [media player example](../../mods/examples/media_player/look-around.js) passes gaze coordinates to `context.motion.lookAt()`.
 
+<p align="center">
+  <img src="../images/axes.svg" alt="Stack-chan follows the green dot with its eyes, then turns its head.">
+</p>
+
 ## Public types
 
 ### StackchanContext

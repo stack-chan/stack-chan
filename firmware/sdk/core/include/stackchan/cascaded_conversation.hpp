@@ -249,7 +249,7 @@ class CascadedConversation {
         if (!owns(owner, SC_TURN_PLAYING))
             return Result<uint32_t>::err(SC_BUSY);
         if (read.isErr())
-            return Result<uint32_t>::err(SC_IO);
+            return Result<uint32_t>::err(read.error().code == Failure::Code::deviceBusy ? SC_BUSY : SC_IO);
         if (!read.value())
             advance(SC_TURN_EOF);
         return Result<uint32_t>::ok(read.value());

@@ -171,6 +171,16 @@ export function createStackchanContext(
       return new SpeechPlayback(param)
     })
   }
+  const trialSpeechKeys = ['kome-min', 'kome', 'mame'] as const
+  if (Modules.has('speech-playback-local-model')) {
+    for (const preset of trialSpeechKeys)
+      speechPlayers.set(preset, (param) => {
+        const { SpeechPlayback } = Modules.importNow('speech-playback-local-model', true) as {
+          SpeechPlayback: new (preset: (typeof trialSpeechKeys)[number], options: unknown) => SpeakerSpeechPlayback
+        }
+        return new SpeechPlayback(preset, param)
+      })
+  }
   const uiControllers = new Map<string, (param: unknown) => RobotUI>([
     ['dog', (param) => createStackchanUI(new DogFace(), asUIOptions(param))],
     ['jitome', (param) => createStackchanUI(createJitomeFace().content, asUIOptions(param))],
@@ -202,8 +212,12 @@ export function createStackchanContext(
 
   // Standalone speech playback
   const ttsPrefs = preferences.tts
+  const configuredTts = ttsPrefs.type ?? 'local'
   const ttsKey =
-    ttsPrefs.type === 'sanotts' && !speechPlayers.has('sanotts') ? 'stackchan-voice' : (ttsPrefs.type ?? 'local')
+    (configuredTts === 'sanotts' || trialSpeechKeys.some((key) => key === configuredTts)) &&
+    !speechPlayers.has(configuredTts)
+      ? 'stackchan-voice'
+      : configuredTts
   const createSpeechPlayback = speechPlayers.get(ttsKey)
 
   // UI

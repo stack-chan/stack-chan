@@ -24,6 +24,7 @@
       "stackchanBorrowedChatIO": ["./host/modules/conversation/chat-audioio/borrowed-io"],
       "stackchanPcmRingWriter": ["./host/modules/conversation/chat-audioio/pcm-ring-writer-native"],
       "stackchan/voice/device": ["./host/modules/voice/pcm-device.ts"],
+      "stackchan/voice/local-model-tts": ["./host/modules/voice/local-tts/local-model-tts.ts"],
       "stackchan/voice/*": ["./host/modules/voice/*.ts"],
       "stackchan/ai": ["./host/modules/ai/index.ts"],
       "stackchan/voice": ["./host/modules/voice/index.ts"],

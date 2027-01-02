@@ -2,6 +2,7 @@
 #include "stackchan/mod_abi.h"
 #include "cores3_stream.hpp"
 #include "playback_pcm.hpp"
+#include "../stackchan_local_tts/task_affinity.hpp"
 #include <vector>
 #include "freertos/task.h"
 #include <atomic>
@@ -14,6 +15,7 @@ namespace {
 std::thread worker;
 std::atomic<unsigned> opens{}, closes{}, frames{};
 bool failOpen{}, failTask{};
+unsigned pinnedCalls{};
 void join() { if (worker.joinable()) worker.join(); }
 }
 
@@ -24,6 +26,12 @@ BaseType_t xTaskCreate(void (*entry)(void*), const char*, uint32_t, void* contex
     *task = context;
     worker=std::thread(entry,context);
     return pdPASS;
+}
+BaseType_t xTaskCreatePinnedToCore(void (*entry)(void*), const char* name, uint32_t stack, void* context,
+                                 unsigned priority, TaskHandle_t* task, BaseType_t core) {
+    assert(core==0);
+    ++pinnedCalls;
+    return xTaskCreate(entry,name,stack,context,priority,task);
 }
 void vTaskDelete(TaskHandle_t) {}
 void vTaskDelay(TickType_t) {std::this_thread::sleep_for(std::chrono::milliseconds(1));}
@@ -83,6 +91,8 @@ int main(){
     assert(!opens);
     assert(audio.preparePlayback(mono)==success());
     assert(audio.preparePlayback(mono)==success()&&opens==1);
+    assert(pinnedCalls==0);
+    assert(std::get<Failure>(prepareCoreS3LocalSpeech(audio,mono))==Failure::device_busy);
     assert(std::get<Failure>(audio.preparePlayback({16000,1}))==Failure::device_busy);
     assert(audio.playbackStats().submittedFrames==0&&audio.playbackStats().outputFrames==0);
     assert(audio.abortPlayback()==success());join();
@@ -115,4 +125,16 @@ int main(){
         assert(audio.playbackStats().outputFrames==1024);
     }
     assert(opens==6&&closes==5&&frames==2048);
+    // Only a selected local model requests fixed feeder placement, under the same lease.
+    const auto previousOpens=opens.load(), previousCloses=closes.load();
+    assert(audio.acquire({40,2048})==success());
+    assert(prepareCoreS3LocalSpeech(audio,mono)==success());
+    assert(prepareCoreS3LocalSpeech(audio,mono)==success()&&pinnedCalls==1);
+    assert(std::get<Failure>(audio.preparePlayback(mono))==Failure::device_busy);
+    assert(audio.abortPlayback()==success());join();
+    assert(opens==previousOpens+1&&closes==previousCloses+1);
+    assert(audio.acquire({40,2048})==success());
+    assert(audio.preparePlayback(mono)==success()&&pinnedCalls==1);
+    assert(audio.release()==success());join();
+    assert(opens==previousOpens+2&&closes==previousCloses+2);
 }

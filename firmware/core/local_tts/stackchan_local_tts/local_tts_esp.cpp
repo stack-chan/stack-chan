@@ -1,4 +1,5 @@
 #include "local_tts_esp.h"
+#include "task_affinity.hpp"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -16,17 +17,24 @@ void entry(void *arg) {
     run(user);
     vTaskDelete(nullptr);
 }
-bool spawn(void (*run)(void *), void *arg) {
+bool spawnAt(void (*run)(void *), void *arg, stackchan::local_tts::WorkerPlacement placement) {
     auto *w = new (std::nothrow) Work{run, arg};
     if (!w) return false;
 #if CONFIG_FREERTOS_UNICORE
-    const auto core = 0;
+    constexpr bool unicore = true;
 #else
-    const auto core = 1 - xPortGetCoreID();
+    constexpr bool unicore = false;
 #endif
+    const auto core = stackchan::local_tts::workerCore(unicore, placement, xPortGetCoreID());
     if (xTaskCreatePinnedToCore(entry, "localTTS", 16384, w, 1, nullptr, core) == pdPASS) return true;
     delete w;
     return false;
+}
+bool spawn(void (*run)(void *), void *arg) {
+    return spawnAt(run, arg, stackchan::local_tts::WorkerPlacement::oppositeCaller);
+}
+bool spawnCore1(void (*run)(void *), void *arg) {
+    return spawnAt(run, arg, stackchan::local_tts::WorkerPlacement::core1);
 }
 void sleepMs(uint32_t ms) {
     auto ticks = pdMS_TO_TICKS(ms);
@@ -47,3 +55,4 @@ void report(const sc_local_tts_stream_metrics *m) {
 }
 }
 const sc_local_tts_platform sc_local_tts_esp_platform{spawn, sleepMs, nowUs, allocPcm, freePcm, report};
+const sc_local_tts_platform sc_local_tts_esp_platform_core1{spawnCore1, sleepMs, nowUs, allocPcm, freePcm, report};

@@ -3,6 +3,7 @@
 #include "local_speech_host.h"
 #include "local_speech_render.hpp"
 #include "local_tts_esp.h"
+#include "stackchan/cores3_audio.hpp"
 #include "stackchan/preference_abi.h"
 #include <cstring>
 #endif
@@ -50,7 +51,7 @@ stackchan::voice::Status renderFallback(stackchan::voice::Speaker speaker, std::
 template <sc_local_tts_preset Preset>
 stackchan::voice::Status renderModel(stackchan::voice::Speaker speaker, std::string_view text,
                                      const std::function<bool()>& aborted) {
-    return stackchan::speech::renderLocalSpeech(sc_local_tts_esp_platform, Preset, speaker, text, aborted, renderFallback);
+    return stackchan::speech::renderLocalSpeech(sc_local_tts_esp_platform_core1, Preset, speaker, text, aborted, renderFallback, stackchan::voice::prepareCoreS3LocalSpeech);
 }
 ModAudioChannels::RenderSpeech selectSpeechRenderer() {
     struct { sc_preference header{}; char value[32]{}; } request;

@@ -20,7 +20,8 @@ class CoreS3Playback {
     PlaybackStats stats() const;
     ReplyTiming& reply() { return meter_.reply; }
     const ReplyTiming& reply() const { return meter_.reply; }
-    Status prepare(PcmFormat format, MediaBudget budget);
+    enum class Placement { scheduler, core0 };
+    Status prepare(PcmFormat format, MediaBudget budget, Placement placement=Placement::scheduler);
     Status write(PcmFormat format, MediaBudget budget, const int16_t* samples, size_t count);
     void cancel() { discard_ = true; }
     Status drain();
@@ -28,7 +29,7 @@ class CoreS3Playback {
   private:
     static void loop(void* self);
     void feed();
-    Status start(PcmFormat format, MediaBudget budget);
+    Status start(PcmFormat format, MediaBudget budget, Placement placement=Placement::scheduler);
 
     std::mutex mutex_;
     PlaybackMeter meter_;
@@ -41,5 +42,6 @@ class CoreS3Playback {
     std::optional<Failure> error_;
     uint32_t rate_ = 0;
     uint32_t timeoutMs_ = 0;
+    Placement placement_=Placement::scheduler;
 };
 } // namespace stackchan::voice

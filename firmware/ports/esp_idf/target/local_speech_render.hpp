@@ -51,9 +51,10 @@ inline size_t localSegment(std::string_view text, size_t limit = localSpeechSegm
     return wordBoundary ? wordBoundary : n;
 }
 using SpeechFallback = voice::Status (*)(voice::Speaker, std::string_view, const std::function<bool()>&);
+using SpeechPrepare = voice::Status (*)(voice::AudioRuntime&, voice::PcmFormat);
 inline voice::Status renderLocalSpeech(const sc_local_tts_platform& platform, sc_local_tts_preset preset,
                                       voice::Speaker speaker, std::string_view text,
-                                      const std::function<bool()>& aborted, SpeechFallback fallback = nullptr) {
+                                      const std::function<bool()>& aborted, SpeechFallback fallback = nullptr, SpeechPrepare prepare = nullptr) {
     using voice::Failure;
     if (text.find('\0') != text.npos) return Failure::unsupported_capability;
     const auto cancelled = [&] { return aborted && aborted(); };
@@ -68,7 +69,7 @@ inline voice::Status renderLocalSpeech(const sc_local_tts_platform& platform, sc
     };
     // The physical speaker reservation must precede inference allocation on
     // CoreS3. The enclosing job still owns the logical lease and final abort/drain.
-    const auto prepared = speaker.runtime.preparePlayback({24000, 1});
+    const auto prepared = prepare ? prepare(speaker.runtime, {24000, 1}) : speaker.runtime.preparePlayback({24000, 1});
     if (std::holds_alternative<Failure>(prepared)) return prepared;
     if (cancelled()) return Failure::cancelled;
     for (size_t offset = 0; offset < text.size();) {

@@ -130,7 +130,7 @@ bool matches(sc_local_tts_poll_result result,sc_local_tts_poll_kind kind, size_t
 
 using namespace stackchan::voice;
 struct Output : AudioRuntime {
-    unsigned prepareCalls{}, drainCalls{};
+    unsigned prepareCalls{}, drainCalls{}, releaseCalls{}, abortCalls{};
     bool supportsPrepare{true};
     std::optional<Failure> prepareError, drainError;
     Status preparePlayback(PcmFormat f) override {
@@ -158,8 +158,8 @@ struct Output : AudioRuntime {
         speakerPrepared=false;
         return success();
     }
-    Status release() override {speakerPrepared=false;return success();}
-    Status abortPlayback() override {speakerPrepared=false;return success();}
+    Status release() override {++releaseCalls;speakerPrepared=false;return success();}
+    Status abortPlayback() override {++abortCalls;speakerPrepared=false;return success();}
 };
 
 Status fallback(Speaker, std::string_view text, const std::function<bool()>&) {
@@ -221,6 +221,26 @@ int main() {
         {startupOutput},"abc",{},fallback)));
     assert(fallbackCalls == 1 && sampleWrites == 0 && startupOutput.prepareCalls==1);
     startupOutput.release();
+    fallbackCalls = 0;
+    const auto scopedPrepare=[](AudioRuntime& runtime, PcmFormat f) {return runtime.preparePlayback(f);};
+    const auto legacyAfterClose=[](Speaker speaker,std::string_view text,const std::function<bool()>& aborted) {
+        auto& output=static_cast<Output&>(speaker.runtime);
+        assert(!speakerPrepared&&output.drainCalls==1&&!output.releaseCalls&&!output.abortCalls);
+        return fallback(speaker,text,aborted);
+    };
+    Output scoped;
+    assert(stackchan::speech::renderLocalSpeech(platform,SC_KOME_MIN,{scoped},"abc",{},legacyAfterClose,scopedPrepare)==success());
+    assert(fallbackCalls==1&&!sampleWrites&&scoped.prepareCalls==1&&scoped.drainCalls==1&&!scoped.releaseCalls);
+    scoped.release();
+    Output closeFailed;closeFailed.drainError=Failure::provider_failed;
+    assert(std::get<Failure>(stackchan::speech::renderLocalSpeech(platform,SC_KOME_MIN,{closeFailed},"abc",{},legacyAfterClose,scopedPrepare))==Failure::provider_failed);
+    assert(fallbackCalls==1&&closeFailed.drainCalls==1&&!closeFailed.releaseCalls);
+    closeFailed.abortPlayback();
+    Output cancelOnClose;
+    assert(std::get<Failure>(stackchan::speech::renderLocalSpeech(platform,SC_KOME_MIN,{cancelOnClose},"abc",
+        [&]{return cancelOnClose.drainCalls>0;},legacyAfterClose,scopedPrepare))==Failure::cancelled);
+    assert(fallbackCalls==1&&cancelOnClose.drainCalls==1&&!cancelOnClose.releaseCalls);
+    cancelOnClose.abortPlayback();
     fallbackCalls = 0;
     sc_local_tts_register_external_models(&source);
     auto* stream = start();

@@ -63,8 +63,17 @@ inline voice::Status renderLocalSpeech(const sc_local_tts_platform& platform, sc
     Delivery delivered = Delivery::awaiting;
     const auto failure = [&](sc_local_tts_status code) -> voice::Status {
         if (cancelled()) return Failure::cancelled;
-        if (mayFallback(delivered, code) && fallback)
+        if (mayFallback(delivered, code) && fallback) {
+            // The local-only feeder was reserved but never submitted PCM.
+            // Close just that physical playback before legacy lazy playback;
+            // the enclosing OutputLease still owns the shared audio device.
+            if (prepare) {
+                const auto closed = speaker.runtime.drainPlayback();
+                if (std::holds_alternative<Failure>(closed)) return closed;
+                if (cancelled()) return Failure::cancelled;
+            }
             return fallback(speaker, text, aborted);
+        }
         return localFailure(code);
     };
     // The physical speaker reservation must precede inference allocation on

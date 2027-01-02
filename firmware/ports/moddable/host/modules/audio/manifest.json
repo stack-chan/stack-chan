@@ -17,6 +17,7 @@
     "../../app/manifest_typings.json"
   ],
   "modules": {
+    "stackchan/voice/openai-tts": "../voice/openai-tts",
     "realtimeConversation/http-core": [
       "../realtime-conversation/http-core",
       "../ai/http-core-types.d.ts"

@@ -19,6 +19,7 @@
     "stackchan/voice/media": "./voice-media.d.ts",
     "stackchan/voice/pipeline": "./voice-pipeline.d.ts",
     "stackchan/voice/cascaded": "./voice-cascaded.d.ts",
+    "stackchan/voice/openai-tts": "./voice-openai-tts.d.ts",
     "stackchan/voice/speech": "./voice-speech.d.ts",
     "stackchan/voice/pcm-http": "./voice-pcm-http.d.ts",
     "stackchan/voice/adapters": "./voice-adapters.d.ts",

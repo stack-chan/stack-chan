@@ -10,6 +10,7 @@ const aliases: Record<string, string> = {
   'stt-whisper': 'data:text/javascript,export default class {}',
   timer: '../../testing/fakes/timer.js',
   'stackchan/voice/media': '../media.js',
+  'stackchan/voice/openai-tts': '../openai-tts.js',
   'stackchan/voice/pcm-http': '../pcm-http.js',
   'stackchan/voice/scope': '../scope.js',
   'realtimeConversation/http-core': '../../../../../host/modules/realtime-conversation/http-core.js',

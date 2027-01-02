@@ -218,10 +218,14 @@ auto withResourceScope(ModScope<N>& scope, Run run) -> decltype(run(scope)) {
     if (result.isErr()) scope.close();
     return result;
 }
+// The native launcher links against host types with the same names and different layouts.
+// An inline namespace preserves SDK source names while giving these types distinct identities.
+inline namespace mod_sdk {
 enum class Emotion : uint32_t { neutral, angry, sad, happy, sleepy, doubtful, cold, hot };
 enum class Eye : uint32_t { left, right };
 enum class Theme : uint8_t { primary, secondary };
 enum class NetworkState : uint32_t { connecting, connected, skipped, failed };
+}
 using DrawerButton = sc_drawer_button;
 using DrawerItem = sc_drawer_item;
 using DrawerOption = sc_drawer_option;
@@ -483,6 +487,7 @@ template<size_t N> struct MonoPcm {
     uint32_t sampleRate;
     int16_t samples[N];
 };
+inline namespace mod_sdk {
 struct AudioRuntime {
     Result<sc_voice_timing> timing() const { return detail::read<sc_voice_timing>(SC_VOICE_TIMING); }
     Result<sc_audio_stats> playbackStats() const { return detail::read<sc_audio_stats>(SC_AUDIO_STATS); }
@@ -517,6 +522,7 @@ struct Speaker {
         return detail::call(SC_AUDIO_WRITE, const_cast<MonoPcm<N>*>(&pcm), sizeof(uint32_t) + count * sizeof(int16_t));
     }
 };
+}
 }
 enum class AudioChannel : uint8_t { media = SC_AUDIO_MEDIA, speech = SC_AUDIO_SPEECH, sfx = SC_AUDIO_SFX };
 enum class SpeechEndReason : uint8_t {
@@ -589,6 +595,7 @@ class AudioLease {
         return detail::write(SC_AUDIO_MEDIA_GAIN, sc_audio_media_gain{id_, gain});
     }
 };
+inline namespace mod_sdk {
 struct ConversationCapability {
     Status say(Text text) const { return detail::text(SC_SAY, text); }
 };
@@ -607,6 +614,7 @@ struct Audio : ConversationCapability {
     voice::Speaker speaker;
     Result<AudioLease> acquire(AudioChannel channel) const { return AudioLease::open(channel); }
 };
+}
 
 // Each caller supplies storage large enough for its request. The host owns one
 // active response until close; neither the request nor the read buffer escapes.
@@ -670,6 +678,7 @@ struct Http {
 #include "dnssd.hpp"
 #include "local_peer.hpp"
 namespace stackchan {
+inline namespace mod_sdk {
 struct Connectivity {
     Beacon beacon;
     DnsSd dnssd;
@@ -681,6 +690,7 @@ struct Connectivity {
     }
     Result<NetworkState> network() const { return detail::read<NetworkState>(SC_NETWORK); }
 };
+}
 struct Lifecycle {
     Result<uint64_t> epochMilliseconds() const { return detail::read<uint64_t>(SC_EPOCH_MILLISECONDS); }
     Status schedule(uint32_t delayMs) const { return detail::write(SC_SCHEDULE, delayMs); }
@@ -722,6 +732,7 @@ struct Camera {
 #include "inputs.hpp"
 #include "scene_event.hpp"
 namespace stackchan {
+inline namespace mod_sdk {
 struct StackchanContext {
     Inputs input;
     I18n i18n;
@@ -738,6 +749,7 @@ struct StackchanContext {
     Connectivity connectivity;
     Lifecycle lifecycle;
 };
+}
 struct Mod {
     Status (*onLaunch)();
     Status (*onContextCreated)(StackchanContext&);

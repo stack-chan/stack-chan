@@ -1,8 +1,7 @@
 #pragma once
 #include "settings_chrome.hpp"
 
-namespace default_behavior {
-using namespace stackchan;
+namespace stackchan::startup_ui {
 struct SettingsRows : SettingsHeader {
     WidgetHandle wifiRow, volumeRow, zoneRow, languageRow, choices[3];
     unsigned next{};
@@ -70,4 +69,4 @@ struct SettingsRows : SettingsHeader {
         return next < steps + (languages ? 6u : 8u) ? view.schedule(1) : Status::ok({});
     }
 };
-} // namespace default_behavior
+} // namespace stackchan::startup_ui

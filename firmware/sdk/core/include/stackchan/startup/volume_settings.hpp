@@ -3,8 +3,7 @@
 #include "stackchan/preferences.hpp"
 #include "stackchan/volume.hpp"
 
-namespace default_behavior {
-using namespace stackchan;
+namespace stackchan::startup_ui {
 class VolumeSettings {
     static constexpr unsigned defaultPercent = 10;
     WidgetHandle slider_{}, value_{};
@@ -114,4 +113,4 @@ class VolumeSettings {
         playing_ = pending_ = false;
     }
 };
-} // namespace default_behavior
+} // namespace stackchan::startup_ui

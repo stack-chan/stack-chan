@@ -3,8 +3,7 @@
 #include "stackchan/preferences.hpp"
 #include "stackchan/timezone.hpp"
 
-namespace default_behavior {
-using namespace stackchan;
+namespace stackchan::startup_ui {
 struct ZoneSettings : SettingsHeader {
     static constexpr int visible = 5, height = 44, viewportHeight = 140;
     static constexpr unsigned regionStep = steps, rowStep = regionStep + 1,
@@ -142,4 +141,4 @@ struct ZoneSettings : SettingsHeader {
         return Status::ok({});
     }
 };
-} // namespace default_behavior
+} // namespace stackchan::startup_ui

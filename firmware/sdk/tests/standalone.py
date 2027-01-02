@@ -22,6 +22,7 @@ def main():
         for cli, unavailable in [(local, "export-sdk"), (local.with_name("firmware.py"), "package")]:
             help_text = subprocess.check_output([sys.executable, cli, "--help"], text=True)
             assert unavailable not in help_text
+        compare_builds(work, (tool, local), work / "packages/default_behavior/mod.cpp")
         sample = work / "packages/examples/hello_balloon/mod.cpp"
         for source in sorted((FIRMWARE / "packages/examples").glob("*/mod.cpp")):
             entry = work / source.relative_to(FIRMWARE)

@@ -107,6 +107,26 @@ static uint64_t nowUs() {
     return std::chrono::duration_cast<std::chrono::microseconds>(
         std::chrono::steady_clock::now().time_since_epoch()).count();
 }
+enum class ReadOutcome { pending, samples, end };
+struct ReadChunk {
+    ReadOutcome outcome;
+    size_t count{};
+};
+template<typename Read>
+static size_t readToEnd(Read read,bool* sawPending=nullptr) {
+    const auto deadline=nowUs()+5000000;
+    size_t total=0;
+    for (;;) {
+        assert(nowUs()<deadline);
+        const auto chunk=read();
+        switch(chunk.outcome) {
+        case ReadOutcome::end: assert(!chunk.count); return total;
+        case ReadOutcome::pending:
+            assert(!chunk.count); if(sawPending)*sawPending=true; sleepMs(1); break;
+        case ReadOutcome::samples: assert(chunk.count); total+=chunk.count; break;
+        }
+    }
+}
 const sc_local_tts_platform sc_local_tts_esp_platform{spawn, sleepMs, nowUs, std::malloc, std::free, nullptr};
 static const sc_local_tts_model_source source{0,sc_local_tts_load_sd_models,sc_local_tts_release_sd_models};
 #ifdef TEST_SDK
@@ -155,12 +175,14 @@ static void checkStream(sc_local_tts_preset preset) {
     const sc_local_tts_options options{preset==SC_MAME?1:0,1,0.5f,42};
     auto start=[&]{assert(sc_local_tts_start_preset(&sc_local_tts_esp_platform,preset,text,sizeof(text)-1,options,&stream)==SC_LOCAL_TTS_OK);};
     start();
-    int16_t block[512];size_t total=0;
-    const auto deadline=nowUs()+5000000;
-    for(;;){assert(nowUs()<deadline);const auto r=sc_local_tts_stream_poll(stream,block,512);
+    int16_t block[512];
+    const auto total=readToEnd([&]()->ReadChunk {
+        const auto r=sc_local_tts_stream_poll(stream,block,512);
         assert(r.kind!=SC_LOCAL_TTS_ERROR&&r.status==SC_LOCAL_TTS_OK);
-        if(r.kind==SC_LOCAL_TTS_END)break;
-        if(r.kind==SC_LOCAL_TTS_PENDING)sleepMs(1);else total+=r.samples;}
+        if(r.kind==SC_LOCAL_TTS_END)return {ReadOutcome::end};
+        if(r.kind==SC_LOCAL_TTS_PENDING)return {ReadOutcome::pending};
+        assert(r.kind==SC_LOCAL_TTS_SAMPLES);return {ReadOutcome::samples,r.samples};
+    });
     assert(total>SC_LOCAL_TTS_RING_SAMPLES);sc_local_tts_stream_detach(stream);worker.join();
     start();sc_local_tts_stream_cancel(stream);
     {const auto r=sc_local_tts_stream_poll(stream,block,512);assert(r.kind==SC_LOCAL_TTS_ERROR&&r.status==SC_LOCAL_TTS_CANCELLED&&!r.samples);}
@@ -184,17 +206,13 @@ static void checkLocalSpeech() {
     for (const auto preset : presets) {
         assert(speech.start(preset, "こんにちは。", preset == LocalSpeech::Preset::mame ? 1 : 0).isOk());
         assert(speech.start(preset, "こんにちは。").error() == SC_BUSY);
-        size_t total = 0;
-        const auto deadline = nowUs() + 5000000;
-        for (;;) {
-            assert(nowUs() < deadline);
-            auto result = speech.poll(pcm, SC_LOCAL_SPEECH_CHUNK);
-            assert(result.isOk());
-            auto chunk = result.value();
-            if (chunk.kind == LocalSpeech::Poll::finished) break;
-            if (chunk.kind == LocalSpeech::Poll::pending) sleepMs(1);
-            else total += chunk.count;
-        }
+        const auto total=readToEnd([&]()->ReadChunk {
+            auto result=speech.poll(pcm,SC_LOCAL_SPEECH_CHUNK);
+            assert(result.isOk());const auto chunk=result.value();
+            if(chunk.kind==LocalSpeech::Poll::finished)return {ReadOutcome::end};
+            if(chunk.kind==LocalSpeech::Poll::pending)return {ReadOutcome::pending};
+            return {ReadOutcome::samples,chunk.count};
+        });
         assert(total > 0);
         speech.close();
         worker.join();
@@ -232,13 +250,12 @@ void checkConversation() {
     assert(conversation.writeReply().isOk() && conversation.sealReply().isOk());
     int16_t pcm[512];
     bool pending=false;
-    auto deadline=nowUs()+5000000;
-    for (;;) {
-        assert(nowUs()<deadline);
+    readToEnd([&]()->ReadChunk {
         const auto result=conversation.readReply(pcm,512);
-        if (result.isErr()) { assert(result.error()==SC_BUSY); pending=true; assert(first.value().done().error()==SC_BUSY); sleepMs(1); continue; }
-        if (!result.value()) break;
-    }
+        if(result.isErr()){assert(result.error()==SC_BUSY&&first.value().done().error()==SC_BUSY);return {ReadOutcome::pending};}
+        if(!result.value())return {ReadOutcome::end};
+        return {ReadOutcome::samples,result.value()};
+    },&pending);
     assert(pending && first.value().done().error()==SC_BUSY && !drains);
     assert(conversation.drainTurn().isOk() && drains==1 && first.value().done().value().status==TurnStatus::completed);
     worker.join();
@@ -269,21 +286,13 @@ static void checkProvider() {
     assert(other.value()->write("第二の会話").isOk());
     assert(other.value()->endInput().error().code == Failure::Code::deviceBusy);
     other.value()->close();
-    uint32_t count = 0;
-    bool pending = false;
-    auto deadline = nowUs() + 5000000;
-    for (;;) {
-        assert(nowUs() < deadline);
-        auto result = speech.output().read(pcm, 512);
-        if (result.isErr()) {
-            assert(result.error().code == Failure::Code::deviceBusy);
-            pending = true;
-            sleepMs(1);
-            continue;
-        }
-        if (!result.value()) break;
-        count += result.value();
-    }
+    bool pending=false;
+    const auto count=readToEnd([&]()->ReadChunk {
+        auto result=speech.output().read(pcm,512);
+        if(result.isErr()){assert(result.error().code==Failure::Code::deviceBusy);return {ReadOutcome::pending};}
+        if(!result.value())return {ReadOutcome::end};
+        return {ReadOutcome::samples,result.value()};
+    },&pending);
     assert(count > 0 && pending);
     speech.close();
     worker.join();

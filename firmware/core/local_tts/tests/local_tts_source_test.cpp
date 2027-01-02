@@ -240,19 +240,16 @@ int main() {
         assert(!speakerPrepared&&output.drainCalls==1&&!output.releaseCalls&&!output.abortCalls);
         return fallback(speaker,text,aborted);
     };
-    Output scoped;
-    assert(stackchan::speech::renderLocalSpeech(platform,SC_KOME_MIN,{scoped},"abc",{},legacyAfterClose,scopedPrepare)==success());
-    assert(fallbackCalls==1&&!sampleWrites&&scoped.prepareCalls==1&&scoped.drainCalls==1&&!scoped.releaseCalls);
-    scoped.release();
-    Output closeFailed;closeFailed.drainError=Failure::provider_failed;
-    assert(std::get<Failure>(stackchan::speech::renderLocalSpeech(platform,SC_KOME_MIN,{closeFailed},"abc",{},legacyAfterClose,scopedPrepare))==Failure::provider_failed);
-    assert(fallbackCalls==1&&closeFailed.drainCalls==1&&!closeFailed.releaseCalls);
-    closeFailed.abortPlayback();
-    Output cancelOnClose;
-    assert(std::get<Failure>(stackchan::speech::renderLocalSpeech(platform,SC_KOME_MIN,{cancelOnClose},"abc",
-        [&]{return cancelOnClose.drainCalls>0;},legacyAfterClose,scopedPrepare))==Failure::cancelled);
-    assert(fallbackCalls==1&&cancelOnClose.drainCalls==1&&!cancelOnClose.releaseCalls);
-    cancelOnClose.abortPlayback();
+    struct CloseCase { std::optional<Failure> drainError, result; bool cancel; };
+    for(const auto c:{CloseCase{{},{},false},CloseCase{Failure::provider_failed,Failure::provider_failed,false},
+                      CloseCase{{},Failure::cancelled,true}}) {
+        Output output;output.drainError=c.drainError;fallbackCalls=0;
+        const auto result=stackchan::speech::renderLocalSpeech(platform,SC_KOME_MIN,{output},"abc",
+            [&]{return c.cancel&&output.drainCalls>0;},legacyAfterClose,scopedPrepare);
+        assert(!sampleWrites&&output.prepareCalls==1&&output.drainCalls==1&&!output.releaseCalls);
+        assert(c.result ? std::get<Failure>(result)==*c.result&&!fallbackCalls : result==success()&&fallbackCalls==1);
+        if(c.result)output.abortPlayback();else output.release();
+    }
     fallbackCalls = 0;
     sc_local_tts_register_external_models(&source);
     auto* stream = start();
@@ -546,11 +543,12 @@ int main() {
     sc_local_tts_stream_detach(utterance);assert(!allocatedPcm&&!allocatedText&&!engineAlive&&!ownerAlive);
 
     // A long-input allocation must be freed if ring creation or spawn fails.
-    denyRingOnly=true;
-    assert(sc_local_tts_start_utterance(&platform,SC_KOME_MIN,japanese.data(),japanese.size(),{},&utterance)==SC_LOCAL_TTS_MEMORY);
-    denyRingOnly=false;denySpawn=true;
-    assert(sc_local_tts_start_utterance(&platform,SC_KOME_MIN,japanese.data(),japanese.size(),{},&utterance)==SC_LOCAL_TTS_MEMORY);
-    denySpawn=false;assert(!allocatedText&&!allocatedPcm&&textAllocations==textReleases&&pcmAllocations==pcmReleases);
+    for(bool ringFailure:{true,false}) {
+        denyRingOnly=ringFailure;denySpawn=!ringFailure;
+        assert(sc_local_tts_start_utterance(&platform,SC_KOME_MIN,japanese.data(),japanese.size(),{},&utterance)==SC_LOCAL_TTS_MEMORY);
+        assert(!allocatedText&&!allocatedPcm&&textAllocations==textReleases&&pcmAllocations==pcmReleases);
+    }
+    denySpawn=denyRingOnly=false;
     const std::string tooLong(SC_LOCAL_TTS_MAX_UTTERANCE_BYTES+1,'x');
     assert(sc_local_tts_start_utterance(&platform,SC_KOME_MIN,tooLong.data(),tooLong.size(),{},&utterance)==SC_LOCAL_TTS_INVALID);
 
@@ -572,15 +570,13 @@ int main() {
     const auto beforeInvalidPcm=pcmAllocations,beforeInvalidText=textAllocations;
     const auto beforeInvalidLoad=loads;
     sc_local_tts_stream* invalid{};
-    assert(sc_local_tts_stream_start_utterance(&platform,&directConfig,&source,"x",1,{},&invalid)==SC_LOCAL_TTS_INVALID);
-    assert(!invalid);
-    assert(sc_local_tts_stream_start_utterance(&platform,nullptr,nullptr,"x",1,{},&invalid)==SC_LOCAL_TTS_INVALID);
-    assert(!invalid);
-    assert(sc_local_tts_stream_start_utterance(&platform,nullptr,&noLoad,"x",1,{},&invalid)==SC_LOCAL_TTS_INVALID);
-    assert(!invalid);
-    assert(sc_local_tts_stream_start_utterance(&platform,nullptr,&noRelease,"x",1,{},&invalid)==SC_LOCAL_TTS_INVALID);
-    assert(!invalid&&!pending&&!allocatedPcm&&!allocatedText);
-    assert(pcmAllocations==beforeInvalidPcm&&textAllocations==beforeInvalidText&&loads==beforeInvalidLoad);
+    struct InvalidSource { const sc_local_tts_config* config; const sc_local_tts_model_source* source; };
+    for(const auto input:{InvalidSource{&directConfig,&source},InvalidSource{nullptr,nullptr},
+                          InvalidSource{nullptr,&noLoad},InvalidSource{nullptr,&noRelease}}) {
+        assert(sc_local_tts_stream_start_utterance(&platform,input.config,input.source,"x",1,{},&invalid)==SC_LOCAL_TTS_INVALID);
+        assert(!invalid&&!pending&&!allocatedPcm&&!allocatedText);
+        assert(pcmAllocations==beforeInvalidPcm&&textAllocations==beforeInvalidText&&loads==beforeInvalidLoad);
+    }
     assert(sc_local_tts_stream_start_utterance(&platform,nullptr,&source,"x",1,{},&utterance)==SC_LOCAL_TTS_OK);
     assert(sc_local_tts_stream_start_utterance(&platform,&directConfig,&source,"x",1,{},&invalid)==SC_LOCAL_TTS_INVALID);
     assert(sc_local_tts_stream_start_utterance(&platform,nullptr,&source,"x",1,{},&invalid)==SC_LOCAL_TTS_BUSY);

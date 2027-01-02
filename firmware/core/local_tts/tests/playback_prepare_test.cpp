@@ -137,4 +137,14 @@ int main(){
     assert(audio.preparePlayback(mono)==success()&&pinnedCalls==1);
     assert(audio.release()==success());join();
     assert(opens==previousOpens+2&&closes==previousCloses+2);
+    assert(audio.acquire({40,2048})==success());
+    failTask=true;
+    assert(std::get<Failure>(prepareCoreS3LocalSpeech(audio,mono))==Failure::resource_exhausted);
+    failTask=false;
+    assert(audio.abortPlayback()==success());join();
+    assert(opens==previousOpens+3&&closes==previousCloses+3);
+    assert(audio.acquire({40,2048})==success());
+    assert(audio.preparePlayback(mono)==success());
+    assert(audio.release()==success());join();
+    assert(opens==previousOpens+4&&closes==previousCloses+4&&pinnedCalls==2);
 }

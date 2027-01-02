@@ -34,6 +34,12 @@ if not os.environ.get("SC_FACE_ONLY"):run(["c++","-std=c++20","-fsyntax-only",*[
 # Normal guest, standard package() implementation below.
 clang=shutil.which("clang++")
 assert clang
+# Compile the installed public include first and instantiate the documented child call.
+example=(src/"ports/esp_idf/docs/mod/scene3d_ja.md").read_text().split("## 動的な子Wasm")[1].split("```cpp")[1].split("```")[0]
+run([clang,"--target=wasm32","-std=c++20","-ffreestanding","-fsyntax-only","-x","c++",
+     *["-I"+str(fw/p) for p in ("core/include","abi/include","sdk/core/include","sdk/providers/include")],"-"],
+    input=("#include <stackchan/scene3d_v2.hpp>\n"+example+
+           "\ntemplate stackchan::Status startChannel<64>(stackchan::MainScreenHandle, stackchan::ChildArtifact<64>&, uint32_t, const uint8_t (&)[32]);").encode())
 g=fw/"packages/examples/retained_scene/mod.cpp"
 guest_flags=[clang,"--target=wasm32","-mcpu=mvp","-std=c++20","-Oz","-nostdlib","-ffreestanding","-fno-builtin","-fno-exceptions","-fno-rtti",
  "-Wl,--no-entry,--export=stackchan_abi_version,--export=stackchan_event","-Wl,--export-memory,--strip-all","-Wl,--max-memory=524288",

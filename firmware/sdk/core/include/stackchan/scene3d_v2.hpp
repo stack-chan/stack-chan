@@ -1,4 +1,5 @@
 #pragma once
+#include "mod.hpp"
 #include "main_screen.hpp"
 #include "stackchan/face_frame_abi.h"
 #include "stackchan/scene3d_v2_abi.h"

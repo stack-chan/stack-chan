@@ -32,8 +32,11 @@ def build(source, target, *flags, memory=524288):
         "-Wl,--no-entry,--export=stackchan_abi_version,--export=stackchan_event","-Wl,--export-memory,--strip-all",f"-Wl,--max-memory={memory}",
         *["-I"+str(fw/p) for p in ["core/include","abi/include","sdk/core/include","sdk/providers/include"]],
         "-I"+str(out),*flags,str(fw/"sdk/src/memory.cpp"),str(fw/"core/conversation/turn.cpp"),str(source),"-o",str(target)],check=True)
+names = ["pudding","elevator","chair"]
+if any(len((args.origin + "/" + name + ".wasm").encode()) >= 256 for name in names):
+    parser.error("Complete channel URLs must fit in 255 bytes.")
 rows=[]
-for i,name in enumerate(["pudding","elevator","chair"]):
+for i,name in enumerate(names):
     target=out/(name+".wasm")
     retained=args.retained_example and i==1
     source=here.parent/"retained_scene/child.cpp" if retained else here/("program.cpp" if args.legacy_2d else "scene_program.cpp")

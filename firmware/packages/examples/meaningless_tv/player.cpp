@@ -62,9 +62,15 @@ Status advance(StackchanContext& ctx){
         char url[256]{};
         constexpr char origin[]=TV_ORIGIN;
         const auto& c=catalog[channel];
+        static_assert(sizeof(origin)<=sizeof(url));
+        unsigned length=0;
+        while(c.path[length]) {
+            if(length>=sizeof(url)-sizeof(origin)) {next(true);return schedule(ctx);}
+            ++length;
+        }
         unsigned n=0;
         for(unsigned i=0;i<sizeof(origin)-1;++i)url[n++]=origin[i];
-        for(const char* p=c.path;*p && n<sizeof(url)-1;++p)url[n++]=*p;
+        for(unsigned i=0;i<length;++i)url[n++]=c.path[i];
         deadline=t+3000;
         screen.setText("Tuning channel...");
         auto opened=http.open(request,Http::Method::get,{url,n});

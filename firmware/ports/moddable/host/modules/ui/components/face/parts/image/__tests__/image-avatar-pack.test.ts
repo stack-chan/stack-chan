@@ -35,3 +35,17 @@ test('image avatar state helpers clamp ratios and map emotions to expressions', 
   assert.equal(resolveExpressionName(pack, Emotion.ANGRY), 'angry')
   assert.equal(resolveExpressionName(pack, Emotion.DOUBTFUL), 'normal')
 })
+
+test('image avatar registry handles prototype names as pack ids', () => {
+  const fallback = IMAGE_AVATAR_PACKS['stackchan-demo']
+  for (const id of ['toString', 'constructor', '__proto__']) {
+    assert.equal(getImageAvatarPack(id), fallback)
+    const pack = { ...fallback, id }
+    assert.equal(registerImageAvatarPack(pack), pack)
+    assert.equal(getImageAvatarPack(id), pack)
+    assert.equal(Object.prototype.hasOwnProperty.call(IMAGE_AVATAR_PACKS, id), true)
+    delete IMAGE_AVATAR_PACKS[id]
+    assert.equal(getImageAvatarPack(id), fallback)
+  }
+})
+

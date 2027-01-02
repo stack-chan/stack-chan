@@ -8,6 +8,14 @@ function(stackchan_shapogfx_ui target root)
     target_include_directories(${target} PUBLIC "${root}/include")
     file(GLOB gfx_sources "${root}/src/gfx2d/*.cpp" "${root}/src/gfx3d/*.cpp")
     target_sources(${target} PRIVATE ${gfx_sources})
+    # Xtensa GCC 15 warns about the unused SpanTex reference in v1.36.2's
+    # TexFmt::NONE rasterLoop. With the default perspective mode (1) that
+    # specialization reads no texture fields. Recheck on the next pin.
+    if(IDF_TARGET STREQUAL "esp32s3" AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU"
+       AND CMAKE_CXX_COMPILER_VERSION VERSION_EQUAL 15.2.0)
+        set_property(SOURCE "${root}/src/gfx3d/gfx3d.cpp" APPEND PROPERTY
+            COMPILE_OPTIONS -Wno-error=maybe-uninitialized)
+    endif()
     target_compile_definitions(${target} PUBLIC STACKCHAN_SHAPOGFX_UI=1
         SHAPOGFX_FORMAT_RGB565=1 SHAPOGFX_FORMAT_RGB565_SWAPPED=0 SHAPOGFX_FORMAT_GRAY1=0
         SHAPOGFX_FORMAT_RGB444=0 SHAPOGFX_FORMAT_ARGB4444=0 SHAPOGFX2D_LVGL_FONT=0
